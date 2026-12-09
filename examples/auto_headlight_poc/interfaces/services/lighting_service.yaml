@@ -1,0 +1,54 @@
+services:
+  - id: svc:lighting.set_beam_state
+    name: ExteriorLightingService
+    description: SOME/IP service interface commanding front exterior headlight beam state.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    service_id: 0x1201
+    major_version: 1
+    minor_version: 0
+    datatypes:
+      - name: BeamMode
+        kind: enum
+        values:
+          0: "OFF"
+          1: "LOW_BEAM"
+          2: "HIGH_BEAM"
+          3: "MATRIX_ADB"
+    methods:
+      - name: set_beam_state
+        method_id: 0x0001
+        inputs:
+          - name: mode
+            type: BeamMode
+        outputs:
+          - name: accepted
+            type: bool
+
+  - id: svc:lighting.set_rear_tail_state
+    name: RearLightingService
+    description: SOME/IP service interface commanding rear tail-light mode over Ethernet backbone.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    service_id: 0x1202
+    major_version: 1
+    minor_version: 0
+    datatypes:
+      - name: TailMode
+        kind: enum
+        values:
+          0: "OFF"
+          1: "POSITION"
+          2: "BRAKE"
+          3: "HAZARD"
+    methods:
+      - name: set_rear_tail_state
+        method_id: 0x0001
+        inputs:
+          - name: mode
+            type: TailMode
+        outputs:
+          - name: accepted
+            type: bool

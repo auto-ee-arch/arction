@@ -1,0 +1,63 @@
+ecus:
+  - id: ecu:zonal_front
+    name: FrontZoneController
+    description: Front zonal gateway bridging Front CAN-FD bus and Automotive Ethernet backbone.
+    ecu_type: ZONAL
+    asil_capability: ASIL_D
+    os_platform: AUTOSAR_CP
+    wake_capable: true
+    ip_address: "10.10.1.20"
+    power_in:
+      source_ref: pwr:pdc_main.efuse_04
+      nominal_voltage_v: 12.0
+      max_current_a: 30.0
+    connectors:
+      - id: conn:zf_a
+        pins:
+          - pin: "A1"
+            role: CAN_H
+          - pin: "A2"
+            role: CAN_L
+          - pin: "A10"
+            role: HSD_OUT
+            max_current_a: 10.0
+          - pin: "A20"
+            role: ETH_1000BASE_T1
+
+  - id: ecu:sensor_ambient_light
+    name: AmbientLightSensor
+    description: Smart windshield-mounted ambient light sensor on Front CAN-FD.
+    ecu_type: SMART_SENSOR
+    asil_capability: ASIL_B
+    os_platform: BAREMETAL
+    wake_capable: false
+    power_in:
+      source_ref: pwr:pdc_main.efuse_05
+      nominal_voltage_v: 12.0
+      max_current_a: 0.5
+    connectors:
+      - id: conn:als_a
+        pins:
+          - pin: "1"
+            role: CAN_H
+          - pin: "2"
+            role: CAN_L
+
+  - id: ecu:actuator_matrix_headlight
+    name: MatrixHeadlightModule
+    description: Front matrix LED headlight actuator module.
+    ecu_type: ACTUATOR
+    asil_capability: ASIL_B
+    os_platform: AUTOSAR_CP
+    wake_capable: false
+    power_in:
+      source_ref: pwr:pdc_main.efuse_06
+      nominal_voltage_v: 12.0
+      max_current_a: 8.0
+    connectors:
+      - id: conn:hl_a
+        pins:
+          - pin: "1"
+            role: CAN_H
+          - pin: "2"
+            role: CAN_L

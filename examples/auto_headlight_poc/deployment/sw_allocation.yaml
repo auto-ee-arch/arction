@@ -1,0 +1,59 @@
+software_allocations:
+  - id: alloc:sensor.ambient_light
+    component_ref: comp:sensor.ambient_light
+    ecu_ref: ecu:sensor_ambient_light
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+
+  - id: alloc:logic.lighting_ctrl
+    component_ref: comp:logic.lighting_ctrl
+    ecu_ref: ecu:central_compute
+    partition: safety_asil_b
+    partition_asil: ASIL_B
+    core: core_0
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+
+  - id: alloc:logic.welcome_animation
+    component_ref: comp:logic.welcome_animation
+    ecu_ref: ecu:central_compute
+    partition: comfort_qm
+    partition_asil: QM
+    core: core_1
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003
+
+  - id: alloc:gateway.front_light_bridge
+    component_ref: comp:gateway.front_light_bridge
+    ecu_ref: ecu:zonal_front
+    partition: safety_asil_b
+    partition_asil: ASIL_B
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+
+  - id: alloc:actuator.headlight_driver
+    component_ref: comp:actuator.headlight_driver
+    ecu_ref: ecu:actuator_matrix_headlight
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+
+  - id: alloc:gateway.rear_light_bridge
+    component_ref: comp:gateway.rear_light_bridge
+    ecu_ref: ecu:zonal_rear
+    partition: safety_asil_b
+    partition_asil: ASIL_B
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+
+  - id: alloc:actuator.tail_light_driver
+    component_ref: comp:actuator.tail_light_driver
+    ecu_ref: ecu:actuator_tail_light
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025

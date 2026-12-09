@@ -1,0 +1,738 @@
+{
+  "$defs": {
+    "ASIL": {
+      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "enum": [
+        "QM",
+        "ASIL_A",
+        "ASIL_B",
+        "ASIL_C",
+        "ASIL_D"
+      ],
+      "title": "ASIL",
+      "type": "string"
+    },
+    "E2EProfile": {
+      "description": "AUTOSAR E2E protection profile.",
+      "enum": [
+        "NONE",
+        "PROFILE_01",
+        "PROFILE_04",
+        "PROFILE_05",
+        "PROFILE_11"
+      ],
+      "title": "E2EProfile",
+      "type": "string"
+    },
+    "E2EProtection": {
+      "additionalProperties": false,
+      "description": "AUTOSAR E2E protection metadata attached to a Frame/PDU.",
+      "properties": {
+        "counter_signal_ref": {
+          "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Counter Signal Ref",
+          "type": "string"
+        },
+        "crc_signal_ref": {
+          "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Crc Signal Ref",
+          "type": "string"
+        },
+        "data_id": {
+          "minimum": 0,
+          "title": "Data Id",
+          "type": "integer"
+        },
+        "profile": {
+          "$ref": "#/$defs/E2EProfile"
+        }
+      },
+      "required": [
+        "profile",
+        "data_id",
+        "crc_signal_ref",
+        "counter_signal_ref"
+      ],
+      "title": "E2EProtection",
+      "type": "object"
+    },
+    "Frame": {
+      "additionalProperties": false,
+      "description": "CAN / CAN-FD / LIN frame layout packing signals.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "bus_type": {
+          "enum": [
+            "CAN",
+            "CAN_FD",
+            "LIN"
+          ],
+          "title": "Bus Type",
+          "type": "string"
+        },
+        "can_id": {
+          "minimum": 0,
+          "title": "Can Id",
+          "type": "integer"
+        },
+        "cycle_time_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cycle Time Ms"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "dlc": {
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Dlc",
+          "type": "integer"
+        },
+        "e2e_protection": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/E2EProtection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^frm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "is_extended": {
+          "default": false,
+          "title": "Is Extended",
+          "type": "boolean"
+        },
+        "is_fd": {
+          "default": false,
+          "title": "Is Fd",
+          "type": "boolean"
+        },
+        "min_debounce_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Debounce Ms"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "send_type": {
+          "default": "cyclic",
+          "enum": [
+            "cyclic",
+            "event",
+            "cyclic_if_active"
+          ],
+          "title": "Send Type",
+          "type": "string"
+        },
+        "signals": {
+          "items": {
+            "$ref": "#/$defs/FrameSignalMapping"
+          },
+          "title": "Signals",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "bus_type",
+        "can_id",
+        "dlc"
+      ],
+      "title": "Frame",
+      "type": "object"
+    },
+    "FrameSignalMapping": {
+      "additionalProperties": false,
+      "description": "Packing layout of a Signal inside a Frame.\n\nFor `byte_order: motorola`, `start_bit` follows the Vector DBC sawtooth MSB\nconvention (bit 0 = LSB of byte 0, bit 7 = MSB of byte 0).",
+      "properties": {
+        "byte_order": {
+          "default": "motorola",
+          "enum": [
+            "intel",
+            "motorola"
+          ],
+          "title": "Byte Order",
+          "type": "string"
+        },
+        "signal_ref": {
+          "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Signal Ref",
+          "type": "string"
+        },
+        "start_bit": {
+          "minimum": 0,
+          "title": "Start Bit",
+          "type": "integer"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "signal_ref",
+        "start_bit"
+      ],
+      "title": "FrameSignalMapping",
+      "type": "object"
+    },
+    "ServiceDatatype": {
+      "additionalProperties": false,
+      "description": "Named struct/array/enum type declared inside a ServiceInterface.",
+      "properties": {
+        "element_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Element Type"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ServiceFieldParam"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "kind": {
+          "default": "struct",
+          "enum": [
+            "struct",
+            "array",
+            "enum"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Values",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ServiceDatatype",
+      "type": "object"
+    },
+    "ServiceEvent": {
+      "additionalProperties": false,
+      "description": "Event published by a SOME/IP or DDS ServiceInterface.",
+      "properties": {
+        "event_id": {
+          "maximum": 65535,
+          "minimum": 32768,
+          "title": "Event Id",
+          "type": "integer"
+        },
+        "eventgroup_id": {
+          "default": 1,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Eventgroup Id",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "payload": {
+          "items": {
+            "$ref": "#/$defs/ServiceFieldParam"
+          },
+          "title": "Payload",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "event_id"
+      ],
+      "title": "ServiceEvent",
+      "type": "object"
+    },
+    "ServiceField": {
+      "additionalProperties": false,
+      "description": "Field with optional getter/setter/notifier on a ServiceInterface.",
+      "properties": {
+        "has_getter": {
+          "default": true,
+          "title": "Has Getter",
+          "type": "boolean"
+        },
+        "has_notifier": {
+          "default": false,
+          "title": "Has Notifier",
+          "type": "boolean"
+        },
+        "has_setter": {
+          "default": false,
+          "title": "Has Setter",
+          "type": "boolean"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "ServiceField",
+      "type": "object"
+    },
+    "ServiceFieldParam": {
+      "additionalProperties": false,
+      "description": "Parameter or struct field in a ServiceInterface.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "ServiceFieldParam",
+      "type": "object"
+    },
+    "ServiceInterface": {
+      "additionalProperties": false,
+      "description": "SOA / SOME/IP / DDS service contract.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "datatypes": {
+          "items": {
+            "$ref": "#/$defs/ServiceDatatype"
+          },
+          "title": "Datatypes",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/ServiceEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ServiceField"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "major_version": {
+          "default": 1,
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Major Version",
+          "type": "integer"
+        },
+        "methods": {
+          "items": {
+            "$ref": "#/$defs/ServiceMethod"
+          },
+          "title": "Methods",
+          "type": "array"
+        },
+        "minor_version": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Minor Version",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "service_id": {
+          "maximum": 65534,
+          "minimum": 1,
+          "title": "Service Id",
+          "type": "integer"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "service_id"
+      ],
+      "title": "ServiceInterface",
+      "type": "object"
+    },
+    "ServiceMethod": {
+      "additionalProperties": false,
+      "description": "RPC method on a SOME/IP or DDS ServiceInterface.",
+      "properties": {
+        "fire_and_forget": {
+          "default": false,
+          "title": "Fire And Forget",
+          "type": "boolean"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/ServiceFieldParam"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "method_id": {
+          "maximum": 32767,
+          "minimum": 0,
+          "title": "Method Id",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/ServiceFieldParam"
+          },
+          "title": "Outputs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "method_id"
+      ],
+      "title": "ServiceMethod",
+      "type": "object"
+    },
+    "Signal": {
+      "additionalProperties": false,
+      "description": "Physical communication signal decoupled from physical bus packing.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "bit_length": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Bit Length",
+          "type": "integer"
+        },
+        "datatype": {
+          "enum": [
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "float32",
+            "float64",
+            "bool",
+            "enum"
+          ],
+          "title": "Datatype",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "e2e_profile": {
+          "$ref": "#/$defs/E2EProfile",
+          "default": "NONE"
+        },
+        "id": {
+          "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "initial_value": {
+          "default": 0.0,
+          "title": "Initial Value",
+          "type": "number"
+        },
+        "invalid_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Invalid Value"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0.0,
+          "title": "Offset",
+          "type": "number"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "scale": {
+          "default": 1.0,
+          "title": "Scale",
+          "type": "number"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "unit": {
+          "default": "",
+          "title": "Unit",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Values",
+          "type": "object"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "datatype",
+        "bit_length"
+      ],
+      "title": "Signal",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/interfaces.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under interfaces/.",
+  "properties": {
+    "frames": {
+      "items": {
+        "$ref": "#/$defs/Frame"
+      },
+      "title": "Frames",
+      "type": "array"
+    },
+    "services": {
+      "items": {
+        "$ref": "#/$defs/ServiceInterface"
+      },
+      "title": "Services",
+      "type": "array"
+    },
+    "signals": {
+      "items": {
+        "$ref": "#/$defs/Signal"
+      },
+      "title": "Signals",
+      "type": "array"
+    }
+  },
+  "title": "Arction interfaces/ Layer Schema",
+  "type": "object"
+}

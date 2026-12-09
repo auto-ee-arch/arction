@@ -1,0 +1,34 @@
+networks:
+  - id: bus:front_can
+    name: FrontCANFD
+    description: Front zonal CAN-FD network connecting ambient light sensor and front headlights.
+    bus_type: CAN_FD
+    bitrate_kbps: 500
+    data_bitrate_kbps: 2000
+    wake_capable: true
+    nodes:
+      - ecu:zonal_front
+      - ecu:sensor_ambient_light
+      - ecu:actuator_matrix_headlight
+
+  - id: bus:rear_can
+    name: RearCAN
+    description: Rear zonal classical CAN network connecting RearZoneController and rear tail lamps.
+    bus_type: CAN
+    bitrate_kbps: 500
+    wake_capable: true
+    nodes:
+      - ecu:zonal_rear
+      - ecu:actuator_tail_light
+
+  - id: bus:eth_backbone
+    name: EthBackbone
+    description: 1000BASE-T1 Automotive Ethernet backbone between Central Compute and Zonal Controllers.
+    bus_type: AUTOMOTIVE_ETHERNET
+    bitrate_kbps: 1000000
+    vlan_id: 10
+    wake_capable: true
+    nodes:
+      - ecu:central_compute
+      - ecu:zonal_front
+      - ecu:zonal_rear

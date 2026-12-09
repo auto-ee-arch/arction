@@ -1,0 +1,49 @@
+pinout_mappings:
+  - id: pinout:zf.front_can_h
+    ecu_ref: ecu:zonal_front
+    connector_id: conn:zf_a
+    pin: "A1"
+    logical_ref: bus:front_can
+    expected_role: CAN_H
+
+  - id: pinout:zf.front_can_l
+    ecu_ref: ecu:zonal_front
+    connector_id: conn:zf_a
+    pin: "A2"
+    logical_ref: bus:front_can
+    expected_role: CAN_L
+
+  - id: pinout:zf.eth_backbone
+    ecu_ref: ecu:zonal_front
+    connector_id: conn:zf_a
+    pin: "A20"
+    logical_ref: bus:eth_backbone
+    expected_role: ETH_1000BASE_T1
+
+  - id: pinout:cc.eth_backbone
+    ecu_ref: ecu:central_compute
+    connector_id: conn:cc_eth
+    pin: "E1"
+    logical_ref: bus:eth_backbone
+    expected_role: ETH_1000BASE_T1
+
+  - id: pinout:zr.rear_can_h
+    ecu_ref: ecu:zonal_rear
+    connector_id: conn:zr_a
+    pin: "B1"
+    logical_ref: bus:rear_can
+    expected_role: CAN_H
+
+  - id: pinout:zr.rear_can_l
+    ecu_ref: ecu:zonal_rear
+    connector_id: conn:zr_a
+    pin: "B2"
+    logical_ref: bus:rear_can
+    expected_role: CAN_L
+
+  - id: pinout:zr.eth_backbone
+    ecu_ref: ecu:zonal_rear
+    connector_id: conn:zr_a
+    pin: "B20"
+    logical_ref: bus:eth_backbone
+    expected_role: ETH_1000BASE_T1

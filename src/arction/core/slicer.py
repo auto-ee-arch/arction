@@ -1,0 +1,287 @@
+"""150% -> 100% Vehicle Variant Slicer and Tier-1 Supplier ECU Slicer."""
+
+from __future__ import annotations
+
+from arction.core.graph import ArchitectureGraph, build_graph
+from arction.core.loader import LoadedProject
+from arction.core.variant_expr import evaluate_variant_spec
+from arction.schema.common import VariantSpec
+from arction.schema.functional import FunctionalChain, LogicalComponent
+from arction.schema.interfaces import Frame
+from arction.schema.topology import ECU, NetworkBus, PowerDomain
+from arction.schema.variants import FeatureFlag, VehicleVariant
+
+
+def _is_active(
+    spec: VariantSpec | None,
+    variant: VehicleVariant,
+    features: dict[str, FeatureFlag],
+) -> bool:
+    return evaluate_variant_spec(spec, variant, features)
+
+
+def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProject:
+    """Slice a 150% LoadedProject into a 100% LoadedProject for `variant_id`.
+
+    Evaluates `variants` on all top-level entities AND child-level `variants`
+    on `FrameSignalMapping`, `FunctionalChainStep`, and `Port`.
+    """
+    variant_map = {v.id: v for v in project.variants}
+    if variant_id not in variant_map:
+        available = ", ".join(sorted(variant_map)) or "(none)"
+        raise ValueError(f"Unknown variant '{variant_id}' (declared: {available})")
+
+    variant = variant_map[variant_id]
+    features = {f.id: f for f in project.features}
+
+    sliced_components: list[LogicalComponent] = []
+    for comp in project.logical_components:
+        if not _is_active(comp.variants, variant, features):
+            continue
+        active_inputs = [p for p in comp.inputs if _is_active(p.variants, variant, features)]
+        active_outputs = [p for p in comp.outputs if _is_active(p.variants, variant, features)]
+        sliced_components.append(
+            comp.model_copy(update={"inputs": active_inputs, "outputs": active_outputs})
+        )
+
+    sliced_chains: list[FunctionalChain] = []
+    for chain in project.functional_chains:
+        if not _is_active(chain.variants, variant, features):
+            continue
+        active_steps = [s for s in chain.steps if _is_active(s.variants, variant, features)]
+        if active_steps:
+            sliced_chains.append(chain.model_copy(update={"steps": active_steps}))
+
+    sliced_frames: list[Frame] = []
+    for frame in project.frames:
+        if not _is_active(frame.variants, variant, features):
+            continue
+        active_mappings = [m for m in frame.signals if _is_active(m.variants, variant, features)]
+        sliced_frames.append(frame.model_copy(update={"signals": active_mappings}))
+
+    return LoadedProject(
+        root=project.root,
+        config=project.config,
+        requirements=[r for r in project.requirements if _is_active(r.variants, variant, features)],
+        logical_components=sliced_components,
+        functional_chains=sliced_chains,
+        signals=[s for s in project.signals if _is_active(s.variants, variant, features)],
+        frames=sliced_frames,
+        services=[s for s in project.services if _is_active(s.variants, variant, features)],
+        ecus=[e for e in project.ecus if _is_active(e.variants, variant, features)],
+        networks=[b for b in project.networks if _is_active(b.variants, variant, features)],
+        power_domains=[
+            p for p in project.power_domains if _is_active(p.variants, variant, features)
+        ],
+        software_allocations=[
+            a for a in project.software_allocations if _is_active(a.variants, variant, features)
+        ],
+        communication_bindings=[
+            b for b in project.communication_bindings if _is_active(b.variants, variant, features)
+        ],
+        signal_routings=[
+            r for r in project.signal_routings if _is_active(r.variants, variant, features)
+        ],
+        pinout_mappings=[
+            p for p in project.pinout_mappings if _is_active(p.variants, variant, features)
+        ],
+        features=list(project.features),
+        variants=list(project.variants),
+        locations=dict(project.locations),
+        all_locations={k: list(v) for k, v in project.all_locations.items()},
+        errors=list(project.errors),
+    )
+
+
+def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
+    """Extract a self-contained Tier-1 supplier ArchitectureGraph for `ecu_id`.
+
+    Includes only the buses, frames, signals, services, pinouts, allocations,
+    power feeds, and requirements directly relevant to `ecu_id`, stripping all
+    unrelated OEM vehicle IP. Peer ECUs that directly communicate with `ecu_id`
+    are retained as minimal boundary stubs (no internal connectors or power).
+    """
+    target_ecu = graph.ecus.get(ecu_id)
+    if target_ecu is None:
+        available = ", ".join(sorted(graph.ecus)) or "(none)"
+        raise ValueError(f"Unknown ECU '{ecu_id}' (available: {available})")
+
+    # 1. Select relevant communication bindings, frames, signals, services, buses, peer ECUs
+    kept_bindings = []
+    kept_frame_ids: set[str] = set()
+    kept_signal_ids: set[str] = set()
+    kept_service_ids: set[str] = set()
+    kept_bus_ids: set[str] = set()
+    peer_ecu_ids: set[str] = set()
+
+    for bind in graph.sorted_values(graph.comm_bindings):
+        if bind.frame_binding is not None:
+            fb = bind.frame_binding
+            if fb.tx_ecu_ref == ecu_id or ecu_id in fb.rx_ecu_refs:
+                kept_bindings.append(bind)
+                kept_frame_ids.add(fb.frame_ref)
+                kept_bus_ids.add(fb.bus_ref)
+                if fb.tx_ecu_ref != ecu_id:
+                    peer_ecu_ids.add(fb.tx_ecu_ref)
+                for rx in fb.rx_ecu_refs:
+                    if rx != ecu_id:
+                        peer_ecu_ids.add(rx)
+        elif bind.service_binding is not None:
+            sb = bind.service_binding
+            if sb.provider_ecu_ref == ecu_id or ecu_id in sb.consumer_ecu_refs:
+                kept_bindings.append(bind)
+                kept_service_ids.add(sb.service_ref)
+                kept_bus_ids.add(sb.bus_ref)
+                if sb.provider_ecu_ref != ecu_id:
+                    peer_ecu_ids.add(sb.provider_ecu_ref)
+                for cons in sb.consumer_ecu_refs:
+                    if cons != ecu_id:
+                        peer_ecu_ids.add(cons)
+
+    # Also include buses connected to ecu_id via bus.nodes or pinouts
+    for bus in graph.sorted_values(graph.buses):
+        if ecu_id in bus.nodes:
+            kept_bus_ids.add(bus.id)
+
+    kept_pinouts = [p for p in graph.sorted_values(graph.pinouts) if p.ecu_ref == ecu_id]
+    for p in kept_pinouts:
+        if p.logical_ref.startswith("bus:"):
+            kept_bus_ids.add(p.logical_ref)
+
+    kept_routings = [
+        r for r in graph.sorted_values(graph.routings) if r.gateway_ecu_ref == ecu_id
+    ]
+    for r in kept_routings:
+        kept_bus_ids.add(r.source_bus_ref)
+        kept_bus_ids.add(r.target_bus_ref)
+        if r.signal_ref is not None:
+            kept_signal_ids.add(r.signal_ref)
+        if r.frame_ref is not None:
+            kept_frame_ids.add(r.frame_ref)
+        if r.target_frame_ref is not None:
+            kept_frame_ids.add(r.target_frame_ref)
+
+    # Collect all signals packed in kept frames (including E2E CRC/Counter signals)
+    kept_frames = [graph.frames[fid] for fid in sorted(kept_frame_ids) if fid in graph.frames]
+    for frm in kept_frames:
+        for mapping in frm.signals:
+            kept_signal_ids.add(mapping.signal_ref)
+        if frm.e2e_protection is not None:
+            kept_signal_ids.add(frm.e2e_protection.crc_signal_ref)
+            kept_signal_ids.add(frm.e2e_protection.counter_signal_ref)
+
+    # 2. Select allocations and logical components deployed on ecu_id
+    kept_allocs = [a for a in graph.sorted_values(graph.allocations) if a.ecu_ref == ecu_id]
+    kept_comp_ids = {a.component_ref for a in kept_allocs}
+    kept_comps = [
+        graph.components[cid] for cid in sorted(kept_comp_ids) if cid in graph.components
+    ]
+    for comp in kept_comps:
+        for port in (*comp.inputs, *comp.outputs):
+            if port.interface_ref.startswith("sig:"):
+                kept_signal_ids.add(port.interface_ref)
+            elif port.interface_ref.startswith("svc:"):
+                kept_service_ids.add(port.interface_ref)
+
+    # 3. Build minimal peer ECU stubs (no peer connectors, power_in, or internal req_refs)
+    sliced_ecus: list[ECU] = [target_ecu]
+    for peer_id in sorted(peer_ecu_ids):
+        peer = graph.ecus.get(peer_id)
+        if peer is not None:
+            sliced_ecus.append(
+                peer.model_copy(
+                    update={
+                        "connectors": [],
+                        "power_in": None,
+                        "req_refs": [],
+                        "description": f"Boundary peer ECU communicating with {ecu_id}",
+                    }
+                )
+            )
+    valid_ecu_ids = {e.id for e in sliced_ecus}
+
+    # 4. Trim buses to only valid ECUs in this slice
+    sliced_buses: list[NetworkBus] = []
+    for bus_id in sorted(kept_bus_ids):
+        target_bus = graph.buses.get(bus_id)
+        if target_bus is not None:
+            sliced_buses.append(
+                target_bus.model_copy(
+                    update={"nodes": [n for n in target_bus.nodes if n in valid_ecu_ids]}
+                )
+            )
+
+    # 5. Trim power domains to only fuse channels feeding ecu_id (or hosted by ecu_id)
+    needed_fuse_id = target_ecu.power_in.source_ref if target_ecu.power_in else None
+    sliced_pdoms: list[PowerDomain] = []
+    for pdom in graph.sorted_values(graph.power_domains):
+        if pdom.host_ecu_ref == ecu_id:
+            sliced_pdoms.append(pdom)
+        elif needed_fuse_id is not None:
+            matching_ch = [ch for ch in pdom.channels if ch.id == needed_fuse_id]
+            if matching_ch:
+                sliced_pdoms.append(
+                    pdom.model_copy(
+                        update={
+                            "host_ecu_ref": (
+                                pdom.host_ecu_ref if pdom.host_ecu_ref in valid_ecu_ids else None
+                            ),
+                            "channels": matching_ch,
+                        }
+                    )
+                )
+
+    kept_signals = [graph.signals[sid] for sid in sorted(kept_signal_ids) if sid in graph.signals]
+    kept_services = [
+        graph.services[sid] for sid in sorted(kept_service_ids) if sid in graph.services
+    ]
+
+    # 6. Retain only requirements referenced by surviving entities
+    needed_req_ids: set[str] = set()
+    for entity in (
+        *kept_comps,
+        *kept_signals,
+        *kept_frames,
+        *kept_services,
+        *sliced_ecus,
+        *sliced_buses,
+        *sliced_pdoms,
+        *kept_allocs,
+        *kept_bindings,
+        *kept_routings,
+        *kept_pinouts,
+    ):
+        needed_req_ids.update(entity.req_refs)
+
+    kept_reqs = [
+        graph.requirements[rid] for rid in sorted(needed_req_ids) if rid in graph.requirements
+    ]
+
+    # Reconstruct clean ArchitectureGraph via LoadedProject
+    from pathlib import Path
+
+    sliced_project = LoadedProject(
+        root=Path("."),
+        config=graph.config,
+        requirements=kept_reqs,
+        logical_components=kept_comps,
+        functional_chains=[],
+        signals=kept_signals,
+        frames=kept_frames,
+        services=kept_services,
+        ecus=sliced_ecus,
+        networks=sliced_buses,
+        power_domains=sliced_pdoms,
+        software_allocations=kept_allocs,
+        communication_bindings=kept_bindings,
+        signal_routings=kept_routings,
+        pinout_mappings=kept_pinouts,
+        features=graph.sorted_values(graph.features),
+        variants=graph.sorted_values(graph.variants),
+        locations=dict(graph.locations),
+    )
+    sliced_graph, diags = build_graph(sliced_project)
+    if diags:
+        summary = "; ".join(d.format() for d in diags)
+        raise RuntimeError(f"Internal error while slicing ECU '{ecu_id}': {summary}")
+    return sliced_graph

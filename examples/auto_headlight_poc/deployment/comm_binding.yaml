@@ -1,0 +1,74 @@
+communication_bindings:
+  - id: bind:front_can.sensor_cluster_01
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    frame_binding:
+      frame_ref: frm:front_can.sensor_cluster_01
+      bus_ref: bus:front_can
+      tx_ecu_ref: ecu:sensor_ambient_light
+      rx_ecu_refs:
+        - ecu:zonal_front
+
+  - id: bind:front_can.lighting_cmd_01
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    frame_binding:
+      frame_ref: frm:front_can.lighting_cmd_01
+      bus_ref: bus:front_can
+      tx_ecu_ref: ecu:zonal_front
+      rx_ecu_refs:
+        - ecu:actuator_matrix_headlight
+
+  - id: bind:front_can.welcome_cmd_01
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003
+    frame_binding:
+      frame_ref: frm:front_can.welcome_cmd_01
+      bus_ref: bus:front_can
+      tx_ecu_ref: ecu:zonal_front
+      rx_ecu_refs:
+        - ecu:actuator_matrix_headlight
+
+  - id: bind:rear_can.tail_cmd_01
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    frame_binding:
+      frame_ref: frm:rear_can.tail_cmd_01
+      bus_ref: bus:rear_can
+      tx_ecu_ref: ecu:zonal_rear
+      rx_ecu_refs:
+        - ecu:actuator_tail_light
+
+  - id: bind:eth.lighting_service
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    service_binding:
+      service_ref: svc:lighting.set_beam_state
+      bus_ref: bus:eth_backbone
+      provider_ecu_ref: ecu:central_compute
+      consumer_ecu_refs:
+        - ecu:zonal_front
+      vlan_id: 10
+      protocol: UDP
+      port: 30501
+      max_rpc_latency_ms: 5.0
+
+  - id: bind:eth.rear_lighting_service
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    service_binding:
+      service_ref: svc:lighting.set_rear_tail_state
+      bus_ref: bus:eth_backbone
+      provider_ecu_ref: ecu:central_compute
+      consumer_ecu_refs:
+        - ecu:zonal_rear
+      vlan_id: 10
+      protocol: UDP
+      port: 30502
+      max_rpc_latency_ms: 4.0

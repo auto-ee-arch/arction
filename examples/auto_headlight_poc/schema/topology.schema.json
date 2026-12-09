@@ -1,0 +1,566 @@
+{
+  "$defs": {
+    "ASIL": {
+      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "enum": [
+        "QM",
+        "ASIL_A",
+        "ASIL_B",
+        "ASIL_C",
+        "ASIL_D"
+      ],
+      "title": "ASIL",
+      "type": "string"
+    },
+    "Connector": {
+      "additionalProperties": false,
+      "description": "Physical connector housing pins on an ECU.",
+      "properties": {
+        "id": {
+          "pattern": "^conn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "pins": {
+          "items": {
+            "$ref": "#/$defs/Pin"
+          },
+          "title": "Pins",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Connector",
+      "type": "object"
+    },
+    "ECU": {
+      "additionalProperties": false,
+      "description": "Physical Electronic Control Unit, Zonal Controller, Sensor, or Actuator.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "asil_capability": {
+          "$ref": "#/$defs/ASIL"
+        },
+        "connectors": {
+          "items": {
+            "$ref": "#/$defs/Connector"
+          },
+          "title": "Connectors",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "ecu_type": {
+          "enum": [
+            "CENTRAL_COMPUTE",
+            "ZONAL",
+            "DOMAIN",
+            "SMART_SENSOR",
+            "ACTUATOR"
+          ],
+          "title": "Ecu Type",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "ip_address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ip Address"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "os_platform": {
+          "enum": [
+            "AUTOSAR_CP",
+            "AUTOSAR_AP",
+            "LINUX",
+            "QNX",
+            "BAREMETAL"
+          ],
+          "title": "Os Platform",
+          "type": "string"
+        },
+        "power_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        },
+        "wake_capable": {
+          "default": false,
+          "title": "Wake Capable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ecu_type",
+        "asil_capability",
+        "os_platform"
+      ],
+      "title": "ECU",
+      "type": "object"
+    },
+    "FuseChannel": {
+      "additionalProperties": false,
+      "description": "Protected eFuse or relay channel within a PowerDomain.",
+      "properties": {
+        "derating_factor": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derating Factor"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "rated_current_a": {
+          "exclusiveMinimum": 0.0,
+          "title": "Rated Current A",
+          "type": "number"
+        },
+        "wake_capable": {
+          "default": false,
+          "title": "Wake Capable",
+          "type": "boolean"
+        },
+        "wire_gauge_mm2": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wire Gauge Mm2"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "rated_current_a"
+      ],
+      "title": "FuseChannel",
+      "type": "object"
+    },
+    "NetworkBus": {
+      "additionalProperties": false,
+      "description": "Physical communication bus or Automotive Ethernet segment.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "bitrate_kbps": {
+          "exclusiveMinimum": 0,
+          "title": "Bitrate Kbps",
+          "type": "integer"
+        },
+        "bus_type": {
+          "enum": [
+            "CAN",
+            "CAN_FD",
+            "LIN",
+            "AUTOMOTIVE_ETHERNET"
+          ],
+          "title": "Bus Type",
+          "type": "string"
+        },
+        "data_bitrate_kbps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data Bitrate Kbps"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "max_bus_load_error": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Bus Load Error"
+        },
+        "max_bus_load_warn": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Bus Load Warn"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        },
+        "vlan_id": {
+          "anyOf": [
+            {
+              "maximum": 4094,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vlan Id"
+        },
+        "wake_capable": {
+          "default": false,
+          "title": "Wake Capable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "bus_type",
+        "bitrate_kbps"
+      ],
+      "title": "NetworkBus",
+      "type": "object"
+    },
+    "Pin": {
+      "additionalProperties": false,
+      "description": "Physical ECU connector pin capability (no bus_ref; bindings live in deployment/).",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "max_current_a": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Current A"
+        },
+        "pin": {
+          "minLength": 1,
+          "title": "Pin",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "CAN_H",
+            "CAN_L",
+            "LIN",
+            "ETH_100BASE_T1",
+            "ETH_1000BASE_T1",
+            "HSD_OUT",
+            "LSD_OUT",
+            "GPIO_IN",
+            "GPIO_OUT",
+            "ADC_IN",
+            "PWM_OUT",
+            "PWR_IN",
+            "GND"
+          ],
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pin",
+        "role"
+      ],
+      "title": "Pin",
+      "type": "object"
+    },
+    "PowerDomain": {
+      "additionalProperties": false,
+      "description": "Power Distribution Center (PDC) or Zonal eFuse domain.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "channels": {
+          "items": {
+            "$ref": "#/$defs/FuseChannel"
+          },
+          "title": "Channels",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "host_ecu_ref": {
+          "anyOf": [
+            {
+              "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Host Ecu Ref"
+        },
+        "id": {
+          "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "supply_voltage_v": {
+          "default": 12.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Supply Voltage V",
+          "type": "number"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "PowerDomain",
+      "type": "object"
+    },
+    "PowerInput": {
+      "additionalProperties": false,
+      "description": "Power supply connection feeding an ECU from a FuseChannel.",
+      "properties": {
+        "max_current_a": {
+          "exclusiveMinimum": 0.0,
+          "title": "Max Current A",
+          "type": "number"
+        },
+        "nominal_voltage_v": {
+          "default": 12.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Nominal Voltage V",
+          "type": "number"
+        },
+        "source_ref": {
+          "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Source Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_ref",
+        "max_current_a"
+      ],
+      "title": "PowerInput",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/topology.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under topology/.",
+  "properties": {
+    "ecus": {
+      "items": {
+        "$ref": "#/$defs/ECU"
+      },
+      "title": "Ecus",
+      "type": "array"
+    },
+    "networks": {
+      "items": {
+        "$ref": "#/$defs/NetworkBus"
+      },
+      "title": "Networks",
+      "type": "array"
+    },
+    "power_domains": {
+      "items": {
+        "$ref": "#/$defs/PowerDomain"
+      },
+      "title": "Power Domains",
+      "type": "array"
+    }
+  },
+  "title": "Arction topology/ Layer Schema",
+  "type": "object"
+}

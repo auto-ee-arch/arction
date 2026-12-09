@@ -1,0 +1,41 @@
+functional_chains:
+  - id: fc:lighting.auto_headlight
+    name: AutoHeadlightControl
+    description: End-to-end automatic headlight control from ambient light sensor through front zonal gateway and central compute to front headlight actuator.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    safety_goal_ref: REQ-SAF-LIGHT-001
+    e2e_latency_budget_ms: 100
+    active_in_standby: false
+    steps:
+      - from: comp:sensor.ambient_light.out.lux_value
+        to: comp:logic.lighting_ctrl.in.ambient_lux
+        interface: sig:body.ambient_light_lux
+      - from: comp:logic.lighting_ctrl.out.beam_cmd
+        to: comp:gateway.front_light_bridge.in.beam_cmd
+        interface: svc:lighting.set_beam_state
+      - from: comp:gateway.front_light_bridge.out.can_beam_cmd
+        to: comp:actuator.headlight_driver.in.can_beam_cmd
+        interface: sig:body.headlight_beam_cmd
+      - from: comp:gateway.front_light_bridge.out.can_matrix_mask
+        to: comp:actuator.headlight_driver.in.can_matrix_mask
+        interface: sig:body.matrix_zone_mask
+        variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"
+
+  - id: fc:lighting.rear_tail_light
+    name: RearTailLightControl
+    description: Wake-capable standby rear tail-light activation from central compute through rear zonal gateway to rear tail-lamp module.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    safety_goal_ref: REQ-SAF-LIGHT-001
+    e2e_latency_budget_ms: 80
+    active_in_standby: true
+    steps:
+      - from: comp:logic.lighting_ctrl.out.rear_tail_cmd
+        to: comp:gateway.rear_light_bridge.in.rear_tail_cmd
+        interface: svc:lighting.set_rear_tail_state
+      - from: comp:gateway.rear_light_bridge.out.can_tail_cmd
+        to: comp:actuator.tail_light_driver.in.can_tail_cmd
+        interface: sig:body.rear_tail_cmd

@@ -1,0 +1,16 @@
+services:
+  dev:
+    build:
+      context: .
+      target: dev
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+
+  arction:
+    build:
+      context: .
+      target: runtime
+    volumes:
+      - .:/workspace
+    working_dir: /workspace

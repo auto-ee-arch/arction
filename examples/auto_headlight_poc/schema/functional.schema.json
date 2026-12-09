@@ -1,0 +1,323 @@
+{
+  "$defs": {
+    "ASIL": {
+      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "enum": [
+        "QM",
+        "ASIL_A",
+        "ASIL_B",
+        "ASIL_C",
+        "ASIL_D"
+      ],
+      "title": "ASIL",
+      "type": "string"
+    },
+    "FunctionalChain": {
+      "additionalProperties": false,
+      "description": "End-to-end causal chain (Sensor -> Compute -> Actuator) with latency budget.",
+      "properties": {
+        "active_in_standby": {
+          "default": false,
+          "title": "Active In Standby",
+          "type": "boolean"
+        },
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "e2e_latency_budget_ms": {
+          "exclusiveMinimum": 0.0,
+          "title": "E2E Latency Budget Ms",
+          "type": "number"
+        },
+        "id": {
+          "pattern": "^fc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "safety_goal_ref": {
+          "anyOf": [
+            {
+              "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Safety Goal Ref"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/FunctionalChainStep"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "e2e_latency_budget_ms",
+        "steps"
+      ],
+      "title": "FunctionalChain",
+      "type": "object"
+    },
+    "FunctionalChainStep": {
+      "additionalProperties": false,
+      "description": "Directed causal link between two component ports inside a FunctionalChain.",
+      "properties": {
+        "from": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
+          "title": "From",
+          "type": "string"
+        },
+        "interface": {
+          "anyOf": [
+            {
+              "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            }
+          ],
+          "title": "Interface"
+        },
+        "to": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
+          "title": "To",
+          "type": "string"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "interface"
+      ],
+      "title": "FunctionalChainStep",
+      "type": "object"
+    },
+    "LogicalComponent": {
+      "additionalProperties": false,
+      "description": "Hardware-agnostic software/function block (SysML v2 part def).",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "title": "Outputs",
+          "type": "array"
+        },
+        "period_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Period Ms"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "LogicalComponent",
+      "type": "object"
+    },
+    "Port": {
+      "additionalProperties": false,
+      "description": "Typed input or output port on a LogicalComponent.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "interface_ref": {
+          "anyOf": [
+            {
+              "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            }
+          ],
+          "title": "Interface Ref"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "name",
+        "interface_ref"
+      ],
+      "title": "Port",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/functional.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under functional/.",
+  "properties": {
+    "functional_chains": {
+      "items": {
+        "$ref": "#/$defs/FunctionalChain"
+      },
+      "title": "Functional Chains",
+      "type": "array"
+    },
+    "logical_components": {
+      "items": {
+        "$ref": "#/$defs/LogicalComponent"
+      },
+      "title": "Logical Components",
+      "type": "array"
+    }
+  },
+  "title": "Arction functional/ Layer Schema",
+  "type": "object"
+}

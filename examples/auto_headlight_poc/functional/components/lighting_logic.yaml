@@ -1,0 +1,107 @@
+logical_components:
+  - id: comp:sensor.ambient_light
+    name: AmbientLightSensorApp
+    description: Samples ambient illuminance and publishes filtered lux reading.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    period_ms: 10
+    outputs:
+      - name: lux_value
+        interface_ref: sig:body.ambient_light_lux
+        description: Filtered ambient illuminance in lux.
+      - name: lux_valid
+        interface_ref: sig:body.ambient_light_valid
+        description: Validity qualifier for ambient light measurement.
+
+  - id: comp:logic.lighting_ctrl
+    name: AutoLightingController
+    description: Central compute lighting arbitration logic deciding front and rear exterior light states.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+      - REQ-EXT-LIGHT-025
+    period_ms: 10
+    inputs:
+      - name: ambient_lux
+        interface_ref: sig:body.ambient_light_lux
+      - name: ambient_valid
+        interface_ref: sig:body.ambient_light_valid
+    outputs:
+      - name: beam_cmd
+        interface_ref: svc:lighting.set_beam_state
+      - name: rear_tail_cmd
+        interface_ref: svc:lighting.set_rear_tail_state
+
+  - id: comp:logic.welcome_animation
+    name: WelcomeLightAnimation
+    description: Non-safety comfort exterior welcome animation controller (QM isolated partition).
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003
+    period_ms: 50
+    outputs:
+      - name: welcome_cmd
+        interface_ref: sig:body.welcome_mode_cmd
+
+  - id: comp:gateway.front_light_bridge
+    name: FrontZoneLightBridge
+    description: Translates Ethernet SOME/IP headlight commands into Front CAN-FD actuator frames.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    period_ms: 5
+    inputs:
+      - name: beam_cmd
+        interface_ref: svc:lighting.set_beam_state
+      - name: welcome_cmd
+        interface_ref: sig:body.welcome_mode_cmd
+    outputs:
+      - name: can_beam_cmd
+        interface_ref: sig:body.headlight_beam_cmd
+      - name: can_matrix_mask
+        interface_ref: sig:body.matrix_zone_mask
+        variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"
+
+  - id: comp:actuator.headlight_driver
+    name: MatrixHeadlightDriver
+    description: Drives front LED / Matrix LED headlight modules according to commanded beam state.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    period_ms: 5
+    inputs:
+      - name: can_beam_cmd
+        interface_ref: sig:body.headlight_beam_cmd
+      - name: can_matrix_mask
+        interface_ref: sig:body.matrix_zone_mask
+        variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"
+
+  - id: comp:gateway.rear_light_bridge
+    name: RearZoneLightBridge
+    description: Translates Ethernet SOME/IP tail-lamp requests into Rear CAN commands.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    period_ms: 5
+    inputs:
+      - name: rear_tail_cmd
+        interface_ref: svc:lighting.set_rear_tail_state
+    outputs:
+      - name: can_tail_cmd
+        interface_ref: sig:body.rear_tail_cmd
+
+  - id: comp:actuator.tail_light_driver
+    name: RearTailLightDriver
+    description: Drives rear position and brake tail-light cluster over Rear CAN.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    period_ms: 5
+    inputs:
+      - name: can_tail_cmd
+        interface_ref: sig:body.rear_tail_cmd

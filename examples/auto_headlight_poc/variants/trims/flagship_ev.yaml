@@ -1,0 +1,7 @@
+variants:
+  - id: flagship_ev
+    name: Flagship EV
+    description: Flagship electric vehicle trim with adaptive Matrix LED headlights.
+    features:
+      has_matrix_led: true
+      headlight_type: MATRIX_LED

@@ -1,0 +1,25 @@
+requirements:
+  - id: REQ-EXT-LIGHT-012
+    title: Automatic Low/High Beam Activation
+    description: Vehicle shall automatically activate low or adaptive matrix beam within 100 ms when ambient illuminance falls below threshold.
+    asil: ASIL_B
+    source: local
+    status: approved
+  - id: REQ-SAF-LIGHT-001
+    title: Prevent Unintended Loss of Exterior Headlight
+    description: Safety-relevant lighting sensor and command signals shall be E2E protected (AUTOSAR Profile 01) and deployed on ASIL_B-capable hardware.
+    asil: ASIL_B
+    source: local
+    status: approved
+  - id: REQ-EXT-LIGHT-025
+    title: Standby Rear Tail Light Activation
+    description: Vehicle shall support waking and activating rear position/tail lamps in low-power standby within 80 ms.
+    asil: ASIL_B
+    source: local
+    status: approved
+  - id: REQ-COMFORT-LIGHT-003
+    title: Exterior Welcome Lighting Animation
+    description: Non-safety comfort animation logic shall run in a QM partition isolated from ASIL_B lighting control.
+    asil: QM
+    source: local
+    status: approved

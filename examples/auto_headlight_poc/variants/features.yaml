@@ -1,0 +1,13 @@
+features:
+  - id: has_matrix_led
+    type: bool
+    default: true
+    description: Enables adaptive Matrix LED headlight module.
+  - id: headlight_type
+    type: enum
+    values:
+      - HALOGEN
+      - LED
+      - MATRIX_LED
+    default: MATRIX_LED
+    description: Installed exterior headlight hardware tier.

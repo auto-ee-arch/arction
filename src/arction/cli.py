@@ -1,0 +1,415 @@
+"""Arction Typer CLI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from arction.core.diff import diff_architectures, render_diff_markdown
+from arction.core.graph import ArchitectureGraph, build_graph
+from arction.core.loader import Diagnostic, LoadedProject, export_json_schemas, load_project
+from arction.core.slicer import slice_project_variant
+from arction.drc import Severity, create_default_engine
+from arction.exporters.bundle import build_ecu_slice_bundle, build_variant_bundle
+from arction.exporters.dbc import export_dbc
+from arction.exporters.diagram import DiagramView, export_mermaid
+from arction.exporters.icd import export_icd
+from arction.importers.dbc_importer import import_dbc
+
+app = typer.Typer(
+    name="arction",
+    help="Arction — Automotive E/E Architecture as Code (AaC) compiler and validator.",
+    no_args_is_help=True,
+)
+import_app = typer.Typer(
+    name="import",
+    help="Import legacy automotive databases (DBC) into Arction YAML modules.",
+    no_args_is_help=True,
+)
+app.add_typer(import_app, name="import")
+
+console = Console()
+err_console = Console(stderr=True)
+
+
+def _print_diagnostics(diagnostics: list[Diagnostic], title: str = "Validation Errors") -> None:
+    table = Table(title=title, show_lines=False)
+    table.add_column("Code", style="bold red")
+    table.add_column("Location", style="cyan")
+    table.add_column("Message")
+    for diag in diagnostics:
+        table.add_row(diag.code, diag.location.format() if diag.location else "-", diag.message)
+    err_console.print(table)
+
+
+def _resolve_graphs(
+    project_path: Path,
+    *,
+    variant: str | None = None,
+    all_variants: bool = False,
+) -> list[tuple[str | None, ArchitectureGraph]]:
+    """Load, optionally slice across variants, and validate ArchitectureGraph(s)."""
+    loaded: LoadedProject = load_project(project_path)
+    full_graph, base_diags = build_graph(loaded)
+    if base_diags:
+        _print_diagnostics(base_diags)
+        raise typer.Exit(code=1)
+
+    if all_variants and variant is not None:
+        err_console.print(
+            "[bold red]Error:[/bold red] Cannot combine --variant and --all-variants."
+        )
+        raise typer.Exit(code=2)
+
+    if all_variants:
+        variant_ids = sorted(full_graph.variants)
+        if not variant_ids:
+            return [(None, full_graph)]
+        graphs: list[tuple[str | None, ArchitectureGraph]] = []
+        for vid in variant_ids:
+            sliced = slice_project_variant(loaded, vid)
+            g, diags = build_graph(sliced)
+            if diags:
+                _print_diagnostics(diags, title=f"Validation Errors (variant: {vid})")
+                raise typer.Exit(code=1)
+            graphs.append((vid, g))
+        return graphs
+
+    if variant is not None:
+        try:
+            sliced = slice_project_variant(loaded, variant)
+        except ValueError as exc:
+            err_console.print(f"[bold red]Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        g, diags = build_graph(sliced)
+        if diags:
+            _print_diagnostics(diags, title=f"Validation Errors (variant: {variant})")
+            raise typer.Exit(code=1)
+        return [(variant, g)]
+
+    return [(None, full_graph)]
+
+
+def _run_drc_on_graphs(
+    graphs: list[tuple[str | None, ArchitectureGraph]],
+    *,
+    strict: bool,
+    fail_on_warning: bool,
+) -> None:
+    has_error = False
+    has_warning = False
+
+    for vid, graph in graphs:
+        engine = create_default_engine(graph.config)
+        findings = engine.run(graph)
+        label = f" \\[{vid}]" if vid else ""
+        if not findings:
+            console.print(
+                f"[bold green]DRC PASSED{label}[/bold green] "
+                f"({len(engine.rules)} rule(s) checked, 0 findings)."
+            )
+            continue
+
+        table_title = f"DRC Findings ({vid})" if vid else "DRC Findings"
+        table = Table(title=table_title, show_lines=False)
+        table.add_column("Severity")
+        table.add_column("Rule", style="bold")
+        table.add_column("Location", style="cyan")
+        table.add_column("Message")
+
+        for f in findings:
+            style = (
+                "bold red"
+                if f.severity == Severity.ERROR
+                else "yellow"
+                if f.severity == Severity.WARNING
+                else "blue"
+            )
+            if f.severity == Severity.ERROR:
+                has_error = True
+            elif f.severity == Severity.WARNING:
+                has_warning = True
+            table.add_row(
+                f"[{style}]{f.severity.value}[/{style}]",
+                f.rule_id,
+                f.location.format() if f.location else "-",
+                f.message,
+            )
+        err_console.print(table)
+
+    if (strict and has_error) or (fail_on_warning and has_warning):
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def check(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Validate a specific 100% vehicle variant slice."),
+    ] = None,
+    all_variants: Annotated[
+        bool,
+        typer.Option("--all-variants", help="Validate every declared vehicle variant slice."),
+    ] = False,
+) -> None:
+    """Run Stage 1-2 parsing, schema validation, reference resolution, and uniqueness checks."""
+    graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
+    for vid, graph in graphs:
+        tag = f" \\[{vid}]" if vid else ""
+        console.print(
+            f"[bold green]OK{tag}[/bold green] {graph.config.project_name}: "
+            f"{len(graph.requirements)} reqs, {len(graph.components)} components, "
+            f"{len(graph.chains)} chains, {len(graph.signals)} signals, "
+            f"{len(graph.frames)} frames, {len(graph.ecus)} ECUs, {len(graph.buses)} buses."
+        )
+
+
+@app.command()
+def drc(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Run DRC on a specific 100% vehicle variant slice."),
+    ] = None,
+    all_variants: Annotated[
+        bool,
+        typer.Option("--all-variants", help="Run DRC across every declared vehicle variant."),
+    ] = False,
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit non-zero on any DRC ERROR (default true)."),
+    ] = True,
+    fail_on_warning: Annotated[
+        bool,
+        typer.Option("--fail-on-warning", help="Also exit non-zero on DRC WARNING findings."),
+    ] = False,
+) -> None:
+    """Run Stage 1-3 automotive Design Rule Checks (DRC)."""
+    graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
+    _run_drc_on_graphs(graphs, strict=strict, fail_on_warning=fail_on_warning)
+
+
+@app.command("export")
+def export_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    fmt: Annotated[
+        Literal["dbc", "icd"],
+        typer.Option("--format", "-f", help="Export format."),
+    ] = "dbc",
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Target 100% vehicle variant slice."),
+    ] = None,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for compiled artifacts."),
+    ] = Path("dist/export"),
+) -> None:
+    """Compile validated Arction architecture into deterministic exchange formats."""
+    graphs = _resolve_graphs(path, variant=variant)
+    _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
+    vid, graph = graphs[0]
+
+    if fmt == "dbc":
+        written = export_dbc(graph, out)
+        for p in written:
+            console.print(f"[green]Wrote[/green] {p}")
+    elif fmt == "icd":
+        scope = f"Vehicle Variant `{vid}`" if vid else "Full Architecture"
+        written_icd = export_icd(graph, out / "icd.md", scope_label=scope)
+        console.print(f"[green]Wrote[/green] {written_icd}")
+
+
+@app.command()
+def diagram(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    fmt: Annotated[
+        Literal["mermaid"],
+        typer.Option("--format", "-f", help="Diagram output format."),
+    ] = "mermaid",
+    view: Annotated[
+        Literal["topology", "functional", "all"],
+        typer.Option("--view", "-v", help="Architectural viewpoint to render."),
+    ] = "all",
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Target 100% vehicle variant slice."),
+    ] = None,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for generated diagrams."),
+    ] = Path("dist/diagrams"),
+) -> None:
+    """Generate deterministic read-only architectural diagrams."""
+    graphs = _resolve_graphs(path, variant=variant)
+    _, graph = graphs[0]
+    selected: tuple[DiagramView, ...] = (
+        ("topology", "functional") if view == "all" else (view,)
+    )
+    if fmt == "mermaid":
+        written = export_mermaid(graph, out, views=selected)
+        for p in written:
+            console.print(f"[green]Wrote[/green] {p}")
+
+
+@app.command()
+def build(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Build a specific vehicle variant bundle."),
+    ] = None,
+    all_variants: Annotated[
+        bool,
+        typer.Option("--all-variants", help="Build bundles for all declared vehicle variants."),
+    ] = False,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for release bundles."),
+    ] = Path("dist"),
+) -> None:
+    """Compile immutable SHA-256 checksummed release bundles (DBC, ICD, Diagrams)."""
+    graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
+    _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
+
+    for vid, graph in graphs:
+        target = out / vid if vid else out
+        build_variant_bundle(graph, target, variant_id=vid)
+        console.print(f"[bold green]Built bundle[/bold green] {target} (manifest.sha256)")
+
+
+@app.command("slice")
+def slice_cmd(
+    ecu: Annotated[
+        str,
+        typer.Option("--ecu", help="Target ECU symbolic ID (e.g. ecu:zonal_front)."),
+    ],
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Target 100% vehicle variant slice."),
+    ] = None,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for Tier-1 supplier package."),
+    ] = Path("dist/slice"),
+) -> None:
+    """Generate an isolated Tier-1 supplier bundle (DBC, ICD, manifest.sha256) for one ECU."""
+    graphs = _resolve_graphs(path, variant=variant)
+    _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
+    vid, graph = graphs[0]
+    try:
+        build_ecu_slice_bundle(graph, ecu, out, variant_id=vid)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+    console.print(f"[bold green]Sliced Tier-1 bundle[/bold green] {ecu} -> {out}")
+
+
+@app.command()
+def diff(
+    base: Annotated[str, typer.Argument(help="Base Git ref or local architecture directory.")],
+    head: Annotated[str, typer.Argument(help="Head Git ref or local architecture directory.")],
+    repo: Annotated[
+        Path | None,
+        typer.Option("--repo", help="Architecture repo path when diffing Git refs."),
+    ] = None,
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Restrict diff to a single vehicle variant."),
+    ] = None,
+    fmt: Annotated[
+        Literal["markdown", "json"],
+        typer.Option("--format", "-f", help="Report output format."),
+    ] = "markdown",
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", "-o", help="Write report to file instead of stdout."),
+    ] = None,
+) -> None:
+    """Semantically diff two Git commits/refs or architecture directories."""
+    try:
+        report = diff_architectures(base, head, repo_dir=repo, variant=variant)
+    except (RuntimeError, ValueError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    rendered = (
+        report.model_dump_json(indent=2) + "\n"
+        if fmt == "json"
+        else render_diff_markdown(report)
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered, encoding="utf-8")
+        console.print(f"[green]Wrote[/green] {out}")
+    else:
+        typer.echo(rendered, nl=False)
+
+
+@import_app.command("dbc")
+def import_dbc_cmd(
+    dbc_file: Annotated[Path, typer.Argument(help="Path to legacy .dbc file.")],
+    bus: Annotated[str, typer.Option("--bus", help="Target Arction bus ID (e.g. bus:body_can).")],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for scaffolded Arction YAML."),
+    ] = Path("imported_arch"),
+    bitrate_kbps: Annotated[
+        int,
+        typer.Option("--bitrate-kbps", help="Nominal bus bitrate in kbps."),
+    ] = 500,
+) -> None:
+    """Import a legacy DBC file into modular Arction YAML files."""
+    try:
+        report = import_dbc(dbc_file, bus, out, bitrate_kbps=bitrate_kbps)
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Imported[/bold green] {dbc_file.name} -> {out} "
+        f"({report.ecu_count} ECUs, {report.frame_count} frames, {report.signal_count} signals)"
+    )
+    for w in report.warnings:
+        console.print(f"[yellow]WARN:[/yellow] {w}")
+
+
+@app.command()
+def schema(
+    out_dir: Annotated[
+        Path,
+        typer.Option("--out-dir", "-o", help="Directory to write per-layer JSON Schema files."),
+    ] = Path("schema"),
+) -> None:
+    """Export per-layer JSON Schema files for IDE YAML autocomplete and validation."""
+    written = export_json_schemas(out_dir)
+    for p in written:
+        console.print(f"[green]Wrote[/green] {p}")
+
+
+if __name__ == "__main__":
+    app()

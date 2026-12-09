@@ -1,0 +1,7 @@
+variants:
+  - id: base_ev
+    name: Base EV
+    description: Base electric vehicle trim with standard LED headlights (no adaptive Matrix LED).
+    features:
+      has_matrix_led: false
+      headlight_type: LED

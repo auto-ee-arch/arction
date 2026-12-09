@@ -1,0 +1,134 @@
+"""Common types, enums, symbolic ID validators, and base models."""
+
+from __future__ import annotations
+
+import re
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+STRICT_CONFIG = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+
+class StrictModel(BaseModel):
+    """Base model with strict key checking and immutability."""
+
+    model_config = STRICT_CONFIG
+
+
+class ASIL(StrEnum):
+    """ISO 26262 Automotive Safety Integrity Level with explicit total ordering."""
+
+    QM = "QM"
+    ASIL_A = "ASIL_A"
+    ASIL_B = "ASIL_B"
+    ASIL_C = "ASIL_C"
+    ASIL_D = "ASIL_D"
+
+    @property
+    def rank(self) -> int:
+        return _ASIL_RANK[self]
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, ASIL):
+            return NotImplemented
+        return self.rank < other.rank
+
+    def __le__(self, other: object) -> bool:
+        if not isinstance(other, ASIL):
+            return NotImplemented
+        return self.rank <= other.rank
+
+    def __gt__(self, other: object) -> bool:
+        if not isinstance(other, ASIL):
+            return NotImplemented
+        return self.rank > other.rank
+
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, ASIL):
+            return NotImplemented
+        return self.rank >= other.rank
+
+
+_ASIL_RANK: dict[ASIL, int] = {
+    ASIL.QM: 0,
+    ASIL.ASIL_A: 1,
+    ASIL.ASIL_B: 2,
+    ASIL.ASIL_C: 3,
+    ASIL.ASIL_D: 4,
+}
+
+
+class E2EProfile(StrEnum):
+    """AUTOSAR E2E protection profile."""
+
+    NONE = "NONE"
+    PROFILE_01 = "PROFILE_01"
+    PROFILE_04 = "PROFILE_04"
+    PROFILE_05 = "PROFILE_05"
+    PROFILE_11 = "PROFILE_11"
+
+
+class SourceLocation(StrictModel):
+    """Source file path and 1-indexed line/column location."""
+
+    file: str
+    line: int = Field(ge=1)
+    column: int = Field(default=1, ge=1)
+
+    def format(self) -> str:
+        return f"{self.file}:{self.line}"
+
+
+# Typed symbolic ID constraints (globally unique within namespace)
+_NS_BODY = r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*"
+
+ReqId = Annotated[
+    str,
+    StringConstraints(pattern=r"^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$"),
+]
+FunctionalChainId = Annotated[str, StringConstraints(pattern=rf"^fc:{_NS_BODY}$")]
+CompId = Annotated[str, StringConstraints(pattern=rf"^comp:{_NS_BODY}$")]
+PortRef = Annotated[
+    str, StringConstraints(pattern=rf"^comp:{_NS_BODY}\.(in|out)\.[a-z][a-z0-9_]*$")
+]
+SignalId = Annotated[str, StringConstraints(pattern=rf"^sig:{_NS_BODY}$")]
+FrameId = Annotated[str, StringConstraints(pattern=rf"^frm:{_NS_BODY}$")]
+ServiceId = Annotated[str, StringConstraints(pattern=rf"^svc:{_NS_BODY}$")]
+EcuId = Annotated[str, StringConstraints(pattern=rf"^ecu:{_NS_BODY}$")]
+ConnId = Annotated[str, StringConstraints(pattern=rf"^conn:{_NS_BODY}$")]
+BusId = Annotated[str, StringConstraints(pattern=rf"^bus:{_NS_BODY}$")]
+PowerId = Annotated[str, StringConstraints(pattern=rf"^pwr:{_NS_BODY}$")]
+AllocId = Annotated[str, StringConstraints(pattern=rf"^alloc:{_NS_BODY}$")]
+BindingId = Annotated[str, StringConstraints(pattern=rf"^bind:{_NS_BODY}$")]
+RoutingId = Annotated[str, StringConstraints(pattern=rf"^route:{_NS_BODY}$")]
+PinoutId = Annotated[str, StringConstraints(pattern=rf"^pinout:{_NS_BODY}$")]
+Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
+
+InterfaceRef = SignalId | ServiceId
+VariantSpec = str | list[str]
+
+PORT_REF_RE = re.compile(
+    r"^(comp:[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.(in|out)\.([a-z][a-z0-9_]*)$"
+)
+
+
+def parse_port_ref(port_ref: str) -> tuple[str, str, str]:
+    """Split a PortRef into (component_id, direction, port_name)."""
+    match = PORT_REF_RE.match(port_ref)
+    if not match:
+        raise ValueError(f"Invalid PortRef format: {port_ref!r}")
+    return match.group(1), match.group(2), match.group(3)
+
+
+class BaseEntity(StrictModel):
+    """Common metadata header shared by all Arction entities."""
+
+    id: str
+    name: str
+    description: str = ""
+    asil: ASIL = ASIL.QM
+    req_refs: list[ReqId] = Field(default_factory=list)
+    variants: VariantSpec = Field(default_factory=lambda: ["all"])
+    tags: list[str] = Field(default_factory=list)

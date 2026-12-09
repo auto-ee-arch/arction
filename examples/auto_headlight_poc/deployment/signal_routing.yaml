@@ -1,0 +1,33 @@
+signal_routings:
+  - id: route:zf.ambient_lux_to_eth
+    gateway_ecu_ref: ecu:zonal_front
+    source_bus_ref: bus:front_can
+    target_bus_ref: bus:eth_backbone
+    signal_ref: sig:body.ambient_light_lux
+    frame_ref: frm:front_can.sensor_cluster_01
+    latency_ms: 3.0
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+
+  - id: route:zf.ambient_valid_to_eth
+    gateway_ecu_ref: ecu:zonal_front
+    source_bus_ref: bus:front_can
+    target_bus_ref: bus:eth_backbone
+    signal_ref: sig:body.ambient_light_valid
+    frame_ref: frm:front_can.sensor_cluster_01
+    latency_ms: 3.0
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+
+  - id: route:zf.welcome_from_eth
+    gateway_ecu_ref: ecu:zonal_front
+    source_bus_ref: bus:eth_backbone
+    target_bus_ref: bus:front_can
+    signal_ref: sig:body.welcome_mode_cmd
+    target_frame_ref: frm:front_can.welcome_cmd_01
+    latency_ms: 4.0
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003

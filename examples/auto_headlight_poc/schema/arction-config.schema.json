@@ -1,0 +1,95 @@
+{
+  "$defs": {
+    "DRCSettings": {
+      "additionalProperties": false,
+      "description": "Project-wide Design Rule Check thresholds and plugin settings.",
+      "properties": {
+        "default_bus_load_error": {
+          "default": 0.7,
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Default Bus Load Error",
+          "type": "number"
+        },
+        "default_bus_load_warn": {
+          "default": 0.5,
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Default Bus Load Warn",
+          "type": "number"
+        },
+        "default_fuse_derating": {
+          "default": 0.8,
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "title": "Default Fuse Derating",
+          "type": "number"
+        },
+        "plugins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plugins",
+          "type": "array"
+        },
+        "severity_overrides": {
+          "additionalProperties": {
+            "enum": [
+              "ERROR",
+              "WARNING",
+              "INFO"
+            ],
+            "type": "string"
+          },
+          "title": "Severity Overrides",
+          "type": "object"
+        }
+      },
+      "title": "DRCSettings",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/arction-config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Top-level arction.yaml project manifest.",
+  "properties": {
+    "default_variant": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Default Variant"
+    },
+    "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+    },
+    "drc": {
+      "$ref": "#/$defs/DRCSettings"
+    },
+    "project_name": {
+      "minLength": 1,
+      "title": "Project Name",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_name"
+  ],
+  "title": "Arction Project Manifest (arction.yaml)",
+  "type": "object"
+}

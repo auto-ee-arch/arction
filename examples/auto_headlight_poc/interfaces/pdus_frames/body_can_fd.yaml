@@ -1,0 +1,116 @@
+frames:
+  - id: frm:front_can.sensor_cluster_01
+    name: SensorCluster_01
+    description: Front CAN-FD cyclic frame carrying ambient light sensor data with E2E Profile 01.
+    bus_type: CAN_FD
+    can_id: 0x240
+    is_extended: false
+    is_fd: true
+    dlc: 16
+    send_type: cyclic
+    cycle_time_ms: 20
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    e2e_protection:
+      profile: PROFILE_01
+      data_id: 0x101
+      crc_signal_ref: sig:body.sensor_cluster_01_crc
+      counter_signal_ref: sig:body.sensor_cluster_01_cnt
+    signals:
+      # Vector DBC sawtooth MSB start_bit: byte 0 MSB is bit 7
+      - signal_ref: sig:body.sensor_cluster_01_crc
+        start_bit: 7
+        byte_order: motorola
+      - signal_ref: sig:body.sensor_cluster_01_cnt
+        start_bit: 15
+        byte_order: motorola
+      - signal_ref: sig:body.ambient_light_lux
+        start_bit: 11
+        byte_order: motorola
+      - signal_ref: sig:body.ambient_light_valid
+        start_bit: 24
+        byte_order: intel
+
+  - id: frm:front_can.lighting_cmd_01
+    name: LightingCmd_01
+    description: Front CAN-FD cyclic command frame driving front headlight module (matrix zone mask active on MATRIX_LED trims).
+    bus_type: CAN_FD
+    can_id: 0x250
+    is_extended: false
+    is_fd: true
+    dlc: 8
+    send_type: cyclic
+    cycle_time_ms: 20
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    e2e_protection:
+      profile: PROFILE_01
+      data_id: 0x102
+      crc_signal_ref: sig:body.lighting_cmd_01_crc
+      counter_signal_ref: sig:body.lighting_cmd_01_cnt
+    signals:
+      - signal_ref: sig:body.lighting_cmd_01_crc
+        start_bit: 7
+        byte_order: motorola
+      - signal_ref: sig:body.lighting_cmd_01_cnt
+        start_bit: 15
+        byte_order: motorola
+      - signal_ref: sig:body.headlight_beam_cmd
+        start_bit: 11
+        byte_order: motorola
+      - signal_ref: sig:body.matrix_zone_mask
+        start_bit: 23
+        byte_order: motorola
+        variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"
+
+  - id: frm:front_can.welcome_cmd_01
+    name: WelcomeCmd_01
+    description: Event-triggered QM comfort welcome light frame.
+    bus_type: CAN_FD
+    can_id: 0x260
+    is_extended: false
+    is_fd: true
+    dlc: 8
+    send_type: event
+    min_debounce_ms: 50
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003
+    signals:
+      - signal_ref: sig:body.welcome_mode_cmd
+        start_bit: 0
+        byte_order: intel
+
+  - id: frm:rear_can.tail_cmd_01
+    name: TailCmd_01
+    description: Rear classical CAN cyclic frame commanding rear tail-lamp cluster with E2E Profile 01.
+    bus_type: CAN
+    can_id: 0x310
+    is_extended: false
+    is_fd: false
+    dlc: 8
+    send_type: cyclic
+    cycle_time_ms: 20
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+      - REQ-SAF-LIGHT-001
+    e2e_protection:
+      profile: PROFILE_01
+      data_id: 0x201
+      crc_signal_ref: sig:body.tail_cmd_01_crc
+      counter_signal_ref: sig:body.tail_cmd_01_cnt
+    signals:
+      - signal_ref: sig:body.tail_cmd_01_crc
+        start_bit: 7
+        byte_order: motorola
+      - signal_ref: sig:body.tail_cmd_01_cnt
+        start_bit: 15
+        byte_order: motorola
+      - signal_ref: sig:body.rear_tail_cmd
+        start_bit: 11
+        byte_order: motorola

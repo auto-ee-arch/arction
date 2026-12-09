@@ -1,0 +1,166 @@
+signals:
+  - id: sig:body.sensor_cluster_01_crc
+    name: SensorCluster01_CRC
+    description: AUTOSAR E2E Profile 01 CRC checksum for sensor_cluster_01 frame.
+    datatype: uint8
+    bit_length: 8
+    min: 0
+    max: 255
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.sensor_cluster_01_cnt
+    name: SensorCluster01_AliveCnt
+    description: AUTOSAR E2E Profile 01 rolling 4-bit alive counter.
+    datatype: uint8
+    bit_length: 4
+    min: 0
+    max: 14
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.ambient_light_lux
+    name: AmbientLightLux
+    description: Measured ambient illuminance ahead of vehicle.
+    datatype: uint16
+    bit_length: 12
+    scale: 1.0
+    offset: 0.0
+    min: 0
+    max: 4000
+    unit: lx
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.ambient_light_valid
+    name: AmbientLightValid
+    description: Validity qualifier for ambient light reading.
+    datatype: bool
+    bit_length: 1
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.lighting_cmd_01_crc
+    name: LightingCmd01_CRC
+    description: AUTOSAR E2E Profile 01 CRC checksum for lighting_cmd_01 frame.
+    datatype: uint8
+    bit_length: 8
+    min: 0
+    max: 255
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.lighting_cmd_01_cnt
+    name: LightingCmd01_AliveCnt
+    description: AUTOSAR E2E Profile 01 rolling 4-bit alive counter for lighting command.
+    datatype: uint8
+    bit_length: 4
+    min: 0
+    max: 14
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.headlight_beam_cmd
+    name: HeadlightBeamCmd
+    description: Commanded headlight beam state sent to front headlight driver.
+    datatype: enum
+    bit_length: 4
+    min: 0
+    max: 3
+    values:
+      0: "OFF"
+      1: "LOW_BEAM"
+      2: "HIGH_BEAM"
+      3: "MATRIX_ADB"
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.matrix_zone_mask
+    name: MatrixZoneMask
+    description: 16-zone adaptive matrix LED dimming bitmask (flagship MATRIX_LED trim only).
+    datatype: uint16
+    bit_length: 16
+    min: 0
+    max: 65535
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    e2e_profile: PROFILE_01
+    variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"
+
+  - id: sig:body.welcome_mode_cmd
+    name: WelcomeModeCmd
+    description: Comfort welcome light animation pattern selector.
+    datatype: enum
+    bit_length: 4
+    min: 0
+    max: 3
+    values:
+      0: "NONE"
+      1: "FADE_IN"
+      2: "SWEEP"
+      3: "PULSE"
+    asil: QM
+    req_refs:
+      - REQ-COMFORT-LIGHT-003
+    e2e_profile: NONE
+
+  - id: sig:body.tail_cmd_01_crc
+    name: TailCmd01_CRC
+    description: AUTOSAR E2E Profile 01 CRC checksum for rear tail-light command frame.
+    datatype: uint8
+    bit_length: 8
+    min: 0
+    max: 255
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.tail_cmd_01_cnt
+    name: TailCmd01_AliveCnt
+    description: AUTOSAR E2E Profile 01 rolling 4-bit alive counter for rear tail-light command.
+    datatype: uint8
+    bit_length: 4
+    min: 0
+    max: 14
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01
+
+  - id: sig:body.rear_tail_cmd
+    name: RearTailCmd
+    description: Commanded rear tail/position lamp mode on Rear CAN.
+    datatype: enum
+    bit_length: 4
+    min: 0
+    max: 3
+    values:
+      0: "OFF"
+      1: "POSITION"
+      2: "BRAKE"
+      3: "HAZARD"
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+      - REQ-SAF-LIGHT-001
+    e2e_profile: PROFILE_01

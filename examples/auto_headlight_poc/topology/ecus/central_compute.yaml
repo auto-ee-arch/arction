@@ -1,0 +1,19 @@
+ecus:
+  - id: ecu:central_compute
+    name: CentralCompute
+    description: High-performance central vehicle computer hosting lighting arbitration logic.
+    ecu_type: CENTRAL_COMPUTE
+    asil_capability: ASIL_D
+    os_platform: AUTOSAR_AP
+    wake_capable: true
+    ip_address: "10.10.1.10"
+    power_in:
+      source_ref: pwr:pdc_main.efuse_01
+      nominal_voltage_v: 12.0
+      max_current_a: 25.0
+    connectors:
+      - id: conn:cc_eth
+        pins:
+          - pin: "E1"
+            role: ETH_1000BASE_T1
+            description: Automotive Ethernet backbone link to FrontZoneController.

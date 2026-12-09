@@ -1,0 +1,8 @@
+# Arction Monorepo CODEOWNERS governance
+/requirements/             @ee-org/system-engineers
+/functional/               @ee-org/system-architects
+/interfaces/               @ee-org/network-architects @ee-org/soa-leads
+/topology/                 @ee-org/ee-hardware-leads
+/topology/power/           @ee-org/power-distribution-leads
+/deployment/               @ee-org/integration-leads
+/variants/                 @ee-org/vehicle-line-managers

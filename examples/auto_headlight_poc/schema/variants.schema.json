@@ -1,0 +1,126 @@
+{
+  "$defs": {
+    "FeatureFlag": {
+      "additionalProperties": false,
+      "description": "Platform-level boolean or enum feature option for 150% architecture modeling.",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Default"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "bool",
+            "enum"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "values": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Values"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "default"
+      ],
+      "title": "FeatureFlag",
+      "type": "object"
+    },
+    "VehicleVariant": {
+      "additionalProperties": false,
+      "description": "Concrete 100% vehicle SKU/trim resolving feature flags.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "features": {
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "title": "Features",
+          "type": "object"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "VehicleVariant",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/variants.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under variants/.",
+  "properties": {
+    "features": {
+      "items": {
+        "$ref": "#/$defs/FeatureFlag"
+      },
+      "title": "Features",
+      "type": "array"
+    },
+    "variants": {
+      "items": {
+        "$ref": "#/$defs/VehicleVariant"
+      },
+      "title": "Variants",
+      "type": "array"
+    }
+  },
+  "title": "Arction variants/ Layer Schema",
+  "type": "object"
+}

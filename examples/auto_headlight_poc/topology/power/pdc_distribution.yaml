@@ -1,0 +1,36 @@
+power_domains:
+  - id: pwr:pdc_main
+    name: MainPowerDistributionCenter
+    description: Primary 12V eFuse power distribution center.
+    supply_voltage_v: 12.0
+    channels:
+      - id: pwr:pdc_main.efuse_01
+        name: eFuse_01_CentralCompute
+        rated_current_a: 40.0
+        wire_gauge_mm2: 4.0
+        wake_capable: true
+      - id: pwr:pdc_main.efuse_04
+        name: eFuse_04_FrontZone
+        rated_current_a: 45.0
+        wire_gauge_mm2: 4.0
+        wake_capable: true
+      - id: pwr:pdc_main.efuse_05
+        name: eFuse_05_FrontSensors
+        rated_current_a: 5.0
+        wire_gauge_mm2: 0.5
+        wake_capable: false
+      - id: pwr:pdc_main.efuse_06
+        name: eFuse_06_FrontHeadlights
+        rated_current_a: 15.0
+        wire_gauge_mm2: 1.5
+        wake_capable: false
+      - id: pwr:pdc_main.efuse_07
+        name: eFuse_07_RearZone
+        rated_current_a: 30.0
+        wire_gauge_mm2: 2.5
+        wake_capable: true
+      - id: pwr:pdc_main.efuse_08
+        name: eFuse_08_RearTailLights
+        rated_current_a: 10.0
+        wire_gauge_mm2: 1.0
+        wake_capable: true

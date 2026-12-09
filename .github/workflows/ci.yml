@@ -1,0 +1,48 @@
+name: Arction CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for git diff tests)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Arction dev Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: dev
+          load: true
+          tags: arction-dev:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Lint (ruff)
+        run: docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci ruff check src tests
+
+      - name: Type Check (mypy --strict)
+        run: docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci mypy src
+
+      - name: Unit, Property & E2E Tests (pytest)
+        run: docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci pytest -v
+
+      - name: Validate & Build Multi-ECU Example Architecture
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction check examples/auto_headlight_poc --all-variants
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction drc examples/auto_headlight_poc --strict --all-variants
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction build examples/auto_headlight_poc --all-variants --out dist/ci-release
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction slice examples/auto_headlight_poc --ecu ecu:zonal_front --variant flagship_ev --out dist/ci-slice-zf

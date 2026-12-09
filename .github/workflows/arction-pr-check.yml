@@ -1,0 +1,199 @@
+name: Arction Architecture PR & Release Check
+
+# Reusable workflow implementing Arction's 4-stage automotive AaC CI/CD pipeline:
+#   Stage 1: Parse, Schema & Graph Integrity across all vehicle variants
+#   Stage 2: Automotive DRC suite (--strict) + Semantic Diff
+#   Stage 3: Sticky PR Visual Review comment (Mermaid subgraph diff + per-variant bus load)
+#            and Safety / Breaking-Change governance policy gate
+#   Stage 4: Checksummed release artifact build & upload on merge / release tags
+#
+# NOTE: Callers invoking actions/checkout separately MUST use `fetch-depth: 0` so
+# `origin/<base_ref>` is available inside the container for `arction diff`.
+
+on:
+  workflow_call:
+    inputs:
+      arch_path:
+        description: "Relative path to the Arction architecture directory (containing arction.yaml)"
+        type: string
+        default: "."
+      arction_image:
+        description: "Prebuilt Arction runtime Docker image (if empty, builds local Dockerfile)"
+        type: string
+        default: ""
+      safety_team:
+        description: "GitHub org team slug whose approving review satisfies ISO 26262 safety sign-off"
+        type: string
+        default: ""
+      safety_reviewers:
+        description: "Comma-separated GitHub usernames authorized for ISO 26262 safety sign-off"
+        type: string
+        default: ""
+      safety_label:
+        description: "PR label accepted as safety sign-off fallback"
+        type: string
+        default: "safety-approved"
+      breaking_change_label:
+        description: "PR label required to approve breaking interface changes"
+        type: string
+        default: "breaking-change-approved"
+      enforce_breaking_change_gate:
+        description: "Fail PR check if breaking interface changes lack approval label"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  arction-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout vehicle architecture repository (fetch-depth 0 required for arction diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare Arction runtime image
+        id: image
+        run: |
+          if [ -n "${{ inputs.arction_image }}" ]; then
+            echo "name=${{ inputs.arction_image }}" >> "$GITHUB_OUTPUT"
+          else
+            docker build --target runtime -t arction-runtime:ci .
+            echo "name=arction-runtime:ci" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Stage 1: Parse, Schema & Graph Integrity (--all-variants)"
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            check "${{ inputs.arch_path }}" --all-variants
+
+      - name: "Stage 2: Automotive DRC Suite (--strict --all-variants)"
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            drc "${{ inputs.arch_path }}" --strict --all-variants
+
+      - name: "Stage 2b: Semantic Diff & Safety/Breaking-Change Analysis (PR only)"
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=0 || true
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            diff "origin/${{ github.base_ref }}" HEAD \
+            --repo "${{ inputs.arch_path }}" \
+            --format json --out /workspace/arction-diff.json
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            diff "origin/${{ github.base_ref }}" HEAD \
+            --repo "${{ inputs.arch_path }}" \
+            --format markdown --out /workspace/arction-diff.md
+
+      - name: "Stage 3: Post Sticky PR Visual Review & Enforce Policy Gates"
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const diffJson = JSON.parse(fs.readFileSync('arction-diff.json', 'utf8'));
+            const diffMd = fs.readFileSync('arction-diff.md', 'utf8');
+            const marker = '<!-- arction-pr-review -->';
+            const body = `${marker}\n${diffMd}`;
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            // Upsert sticky PR comment
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner, repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number, body,
+              });
+            }
+
+            const labels = new Set((context.payload.pull_request.labels || []).map(l => l.name));
+            const failures = [];
+
+            // Breaking-change gate
+            const enforceBreaking = '${{ inputs.enforce_breaking_change_gate }}' === 'true';
+            const breakingLabel = '${{ inputs.breaking_change_label }}';
+            if (enforceBreaking && diffJson.has_breaking_changes && !labels.has(breakingLabel)) {
+              failures.push(
+                `Breaking interface changes detected without '${breakingLabel}' label.`
+              );
+            }
+
+            // ISO 26262 Safety Engineer approval gate (team/reviewer OR safety label)
+            const safetyLabel = '${{ inputs.safety_label }}';
+            if (diffJson.requires_safety_review) {
+              let safetyApproved = labels.has(safetyLabel);
+              if (!safetyApproved) {
+                const allowedLogins = new Set(
+                  '${{ inputs.safety_reviewers }}'
+                    .split(',')
+                    .map(s => s.trim().toLowerCase())
+                    .filter(Boolean)
+                );
+                const teamSlug = '${{ inputs.safety_team }}'.trim();
+                if (teamSlug) {
+                  try {
+                    const members = await github.paginate(
+                      github.rest.teams.listMembersInOrg,
+                      { org: owner, team_slug: teamSlug }
+                    );
+                    for (const m of members) allowedLogins.add(m.login.toLowerCase());
+                  } catch (err) {
+                    core.warning(`Could not query safety team '${teamSlug}': ${err.message}`);
+                  }
+                }
+                const reviews = await github.paginate(github.rest.pulls.listReviews, {
+                  owner, repo, pull_number: issue_number,
+                });
+                const latestByUser = new Map();
+                for (const rev of reviews) {
+                  if (rev.user && rev.state !== 'COMMENTED') {
+                    latestByUser.set(rev.user.login.toLowerCase(), rev.state);
+                  }
+                }
+                for (const [login, state] of latestByUser.entries()) {
+                  if (state === 'APPROVED' && allowedLogins.has(login)) {
+                    safetyApproved = true;
+                    break;
+                  }
+                }
+              }
+              if (!safetyApproved) {
+                failures.push(
+                  `Safety-relevant (ASIL != QM) entities were modified (${diffJson.safety_impacted_entities.join(', ')}). ` +
+                  `Require approving review from safety reviewer/team or '${safetyLabel}' label.`
+                );
+              }
+            }
+
+            if (failures.length > 0) {
+              core.setFailed(failures.join('\n'));
+            }
+
+      - name: "Stage 4: Compile Checksummed Release Bundles (Merge / Tag)"
+        if: github.event_name != 'pull_request'
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            build "${{ inputs.arch_path }}" --all-variants --out dist/release
+
+      - name: Upload Release Bundles
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arction-release-bundles
+          path: dist/release

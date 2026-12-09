@@ -1,0 +1,598 @@
+{
+  "$defs": {
+    "ASIL": {
+      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "enum": [
+        "QM",
+        "ASIL_A",
+        "ASIL_B",
+        "ASIL_C",
+        "ASIL_D"
+      ],
+      "title": "ASIL",
+      "type": "string"
+    },
+    "CommunicationBinding": {
+      "additionalProperties": false,
+      "description": "Binds either a Frame or a ServiceInterface onto physical topology.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "frame_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "pattern": "^bind:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "service_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "CommunicationBinding",
+      "type": "object"
+    },
+    "FrameBinding": {
+      "additionalProperties": false,
+      "description": "Binds a Frame to a physical bus, sender ECU, and receiver ECUs.",
+      "properties": {
+        "bus_ref": {
+          "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Bus Ref",
+          "type": "string"
+        },
+        "frame_ref": {
+          "pattern": "^frm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Frame Ref",
+          "type": "string"
+        },
+        "rx_ecu_refs": {
+          "items": {
+            "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Rx Ecu Refs",
+          "type": "array"
+        },
+        "tx_ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Tx Ecu Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame_ref",
+        "bus_ref",
+        "tx_ecu_ref"
+      ],
+      "title": "FrameBinding",
+      "type": "object"
+    },
+    "PinoutMapping": {
+      "additionalProperties": false,
+      "description": "Sole SSOT binding an ECU physical connector pin to a bus or logical I/O port.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "connector_id": {
+          "pattern": "^conn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Connector Id",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Ecu Ref",
+          "type": "string"
+        },
+        "expected_role": {
+          "enum": [
+            "CAN_H",
+            "CAN_L",
+            "LIN",
+            "ETH_100BASE_T1",
+            "ETH_1000BASE_T1",
+            "HSD_OUT",
+            "LSD_OUT",
+            "GPIO_IN",
+            "GPIO_OUT",
+            "ADC_IN",
+            "PWM_OUT",
+            "PWR_IN",
+            "GND"
+          ],
+          "title": "Expected Role",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^pinout:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "load_current_a": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Load Current A"
+        },
+        "logical_ref": {
+          "anyOf": [
+            {
+              "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            }
+          ],
+          "title": "Logical Ref"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "pin": {
+          "minLength": 1,
+          "title": "Pin",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "ecu_ref",
+        "connector_id",
+        "pin",
+        "logical_ref",
+        "expected_role"
+      ],
+      "title": "PinoutMapping",
+      "type": "object"
+    },
+    "ServiceBinding": {
+      "additionalProperties": false,
+      "description": "Binds a ServiceInterface to an Ethernet bus, provider/consumers, VLAN, and port.",
+      "properties": {
+        "bus_ref": {
+          "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Bus Ref",
+          "type": "string"
+        },
+        "consumer_ecu_refs": {
+          "items": {
+            "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Consumer Ecu Refs",
+          "type": "array"
+        },
+        "max_rpc_latency_ms": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Rpc Latency Ms",
+          "type": "number"
+        },
+        "multicast_ip": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Multicast Ip"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "protocol": {
+          "default": "UDP",
+          "enum": [
+            "UDP",
+            "TCP"
+          ],
+          "title": "Protocol",
+          "type": "string"
+        },
+        "provider_ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Provider Ecu Ref",
+          "type": "string"
+        },
+        "service_ref": {
+          "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Service Ref",
+          "type": "string"
+        },
+        "vlan_id": {
+          "maximum": 4094,
+          "minimum": 1,
+          "title": "Vlan Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "service_ref",
+        "bus_ref",
+        "provider_ecu_ref",
+        "vlan_id",
+        "port"
+      ],
+      "title": "ServiceBinding",
+      "type": "object"
+    },
+    "SignalRouting": {
+      "additionalProperties": false,
+      "description": "Declarative gateway routing rule across buses.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "frame_ref": {
+          "anyOf": [
+            {
+              "pattern": "^frm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frame Ref"
+        },
+        "gateway_ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Gateway Ecu Ref",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^route:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "latency_ms": {
+          "default": 2.0,
+          "minimum": 0.0,
+          "title": "Latency Ms",
+          "type": "number"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "signal_ref": {
+          "anyOf": [
+            {
+              "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signal Ref"
+        },
+        "source_bus_ref": {
+          "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Source Bus Ref",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "target_bus_ref": {
+          "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Target Bus Ref",
+          "type": "string"
+        },
+        "target_frame_ref": {
+          "anyOf": [
+            {
+              "pattern": "^frm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Frame Ref"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "gateway_ecu_ref",
+        "source_bus_ref",
+        "target_bus_ref"
+      ],
+      "title": "SignalRouting",
+      "type": "object"
+    },
+    "SoftwareAllocation": {
+      "additionalProperties": false,
+      "description": "Allocates a LogicalComponent onto a physical ECU (and optional partition/core).",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "component_ref": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Component Ref",
+          "type": "string"
+        },
+        "core": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Core"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Ecu Ref",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^alloc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "partition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partition"
+        },
+        "partition_asil": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ASIL"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "component_ref",
+        "ecu_ref"
+      ],
+      "title": "SoftwareAllocation",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/deployment.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under deployment/.",
+  "properties": {
+    "communication_bindings": {
+      "items": {
+        "$ref": "#/$defs/CommunicationBinding"
+      },
+      "title": "Communication Bindings",
+      "type": "array"
+    },
+    "pinout_mappings": {
+      "items": {
+        "$ref": "#/$defs/PinoutMapping"
+      },
+      "title": "Pinout Mappings",
+      "type": "array"
+    },
+    "signal_routings": {
+      "items": {
+        "$ref": "#/$defs/SignalRouting"
+      },
+      "title": "Signal Routings",
+      "type": "array"
+    },
+    "software_allocations": {
+      "items": {
+        "$ref": "#/$defs/SoftwareAllocation"
+      },
+      "title": "Software Allocations",
+      "type": "array"
+    }
+  },
+  "title": "Arction deployment/ Layer Schema",
+  "type": "object"
+}

@@ -1,0 +1,41 @@
+ecus:
+  - id: ecu:zonal_rear
+    name: RearZoneController
+    description: Rear zonal gateway bridging Ethernet backbone and Rear CAN bus.
+    ecu_type: ZONAL
+    asil_capability: ASIL_B
+    os_platform: AUTOSAR_CP
+    wake_capable: true
+    ip_address: "10.10.1.30"
+    power_in:
+      source_ref: pwr:pdc_main.efuse_07
+      nominal_voltage_v: 12.0
+      max_current_a: 20.0
+    connectors:
+      - id: conn:zr_a
+        pins:
+          - pin: "B1"
+            role: CAN_H
+          - pin: "B2"
+            role: CAN_L
+          - pin: "B20"
+            role: ETH_1000BASE_T1
+
+  - id: ecu:actuator_tail_light
+    name: RearTailLightModule
+    description: Rear LED tail and brake lamp cluster on Rear CAN.
+    ecu_type: ACTUATOR
+    asil_capability: ASIL_B
+    os_platform: AUTOSAR_CP
+    wake_capable: true
+    power_in:
+      source_ref: pwr:pdc_main.efuse_08
+      nominal_voltage_v: 12.0
+      max_current_a: 6.0
+    connectors:
+      - id: conn:tl_a
+        pins:
+          - pin: "1"
+            role: CAN_H
+          - pin: "2"
+            role: CAN_L

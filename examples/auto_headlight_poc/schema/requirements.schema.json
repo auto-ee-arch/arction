@@ -1,0 +1,98 @@
+{
+  "$defs": {
+    "ASIL": {
+      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "enum": [
+        "QM",
+        "ASIL_A",
+        "ASIL_B",
+        "ASIL_C",
+        "ASIL_D"
+      ],
+      "title": "ASIL",
+      "type": "string"
+    },
+    "RequirementStub": {
+      "additionalProperties": false,
+      "description": "Local requirement stub for ASPICE/ISO 26262 bidirectional traceability.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "default": "local",
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "default": "approved",
+          "enum": [
+            "draft",
+            "approved",
+            "deprecated"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "RequirementStub",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/requirements.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under requirements/.",
+  "properties": {
+    "requirements": {
+      "items": {
+        "$ref": "#/$defs/RequirementStub"
+      },
+      "title": "Requirements",
+      "type": "array"
+    }
+  },
+  "title": "Arction requirements/ Layer Schema",
+  "type": "object"
+}

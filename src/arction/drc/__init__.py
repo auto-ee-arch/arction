@@ -1,0 +1,70 @@
+"""Automotive Design Rule Check (DRC) engine and full Phase 1 rule suite."""
+
+from __future__ import annotations
+
+from arction.drc.base import BaseRule, DRCEngine, Finding, Severity, load_plugin_rules
+from arction.drc.hardware import (
+    FuseAndPowerBudgetRule,
+    PinCapabilityMatchRule,
+    WakeupPathConsistencyRule,
+)
+from arction.drc.network import (
+    BitOverlapAndBoundsRule,
+    BusLoadResult,
+    BusLoadRule,
+    EthernetSomeIpIsolationRule,
+    OrphanOrUnroutedSignalRule,
+    compute_bus_loads,
+    occupied_bits,
+)
+from arction.drc.safety import (
+    AsilCapabilityRule,
+    FreedomFromInterferenceRule,
+    LatencyBudgetRule,
+    SafetySignalProtectionRule,
+)
+from arction.schema.project import ArctionConfig
+
+
+def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
+    """Create a DRCEngine preloaded with all 11 built-in automotive DRC rules + plugins."""
+    rules: list[BaseRule] = [
+        BitOverlapAndBoundsRule(),
+        BusLoadRule(),
+        OrphanOrUnroutedSignalRule(),
+        EthernetSomeIpIsolationRule(),
+        PinCapabilityMatchRule(),
+        WakeupPathConsistencyRule(),
+        FuseAndPowerBudgetRule(),
+        AsilCapabilityRule(),
+        SafetySignalProtectionRule(),
+        FreedomFromInterferenceRule(),
+        LatencyBudgetRule(),
+    ]
+    plugin_specs = config.drc.plugins if config is not None else []
+    rules.extend(load_plugin_rules(plugin_specs))
+    return DRCEngine(rules=rules)
+
+
+__all__ = [
+    "AsilCapabilityRule",
+    "BaseRule",
+    "BitOverlapAndBoundsRule",
+    "BusLoadResult",
+    "BusLoadRule",
+    "DRCEngine",
+    "EthernetSomeIpIsolationRule",
+    "Finding",
+    "FreedomFromInterferenceRule",
+    "FuseAndPowerBudgetRule",
+    "LatencyBudgetRule",
+    "OrphanOrUnroutedSignalRule",
+    "PinCapabilityMatchRule",
+    "SafetySignalProtectionRule",
+    "Severity",
+    "WakeupPathConsistencyRule",
+    "compute_bus_loads",
+    "create_default_engine",
+    "load_plugin_rules",
+    "occupied_bits",
+]

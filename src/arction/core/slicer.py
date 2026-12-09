@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject
 from arction.core.variant_expr import evaluate_variant_spec
@@ -18,6 +20,26 @@ def _is_active(
     features: dict[str, FeatureFlag],
 ) -> bool:
     return evaluate_variant_spec(spec, variant, features)
+
+
+def _collect_surviving_ids(
+    *,
+    entity_groups: Iterable[Iterable[object]],
+    power_domains: Iterable[PowerDomain],
+    extra_ids: Iterable[str] = (),
+) -> set[str]:
+    """Collect IDs of all entities (and nested FuseChannels) retained in a slice."""
+    kept: set[str] = set(extra_ids)
+    for group in entity_groups:
+        for item in group:
+            eid = getattr(item, "id", None)
+            if isinstance(eid, str):
+                kept.add(eid)
+    for pdom in power_domains:
+        kept.add(pdom.id)
+        for ch in pdom.channels:
+            kept.add(ch.id)
+    return kept
 
 
 def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProject:
@@ -59,36 +81,64 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         active_mappings = [m for m in frame.signals if _is_active(m.variants, variant, features)]
         sliced_frames.append(frame.model_copy(update={"signals": active_mappings}))
 
+    sliced_reqs = [r for r in project.requirements if _is_active(r.variants, variant, features)]
+    sliced_signals = [s for s in project.signals if _is_active(s.variants, variant, features)]
+    sliced_services = [s for s in project.services if _is_active(s.variants, variant, features)]
+    sliced_ecus = [e for e in project.ecus if _is_active(e.variants, variant, features)]
+    sliced_networks = [b for b in project.networks if _is_active(b.variants, variant, features)]
+    sliced_pdoms = [p for p in project.power_domains if _is_active(p.variants, variant, features)]
+    sliced_allocs = [
+        a for a in project.software_allocations if _is_active(a.variants, variant, features)
+    ]
+    sliced_bindings = [
+        b for b in project.communication_bindings if _is_active(b.variants, variant, features)
+    ]
+    sliced_routings = [
+        r for r in project.signal_routings if _is_active(r.variants, variant, features)
+    ]
+    sliced_pinouts = [
+        p for p in project.pinout_mappings if _is_active(p.variants, variant, features)
+    ]
+    kept_ids = _collect_surviving_ids(
+        entity_groups=(
+            sliced_reqs,
+            sliced_components,
+            sliced_chains,
+            sliced_signals,
+            sliced_frames,
+            sliced_services,
+            sliced_ecus,
+            sliced_networks,
+            sliced_allocs,
+            sliced_bindings,
+            sliced_routings,
+            sliced_pinouts,
+            project.features,
+            project.variants,
+        ),
+        power_domains=sliced_pdoms,
+    )
+
     return LoadedProject(
         root=project.root,
         config=project.config,
-        requirements=[r for r in project.requirements if _is_active(r.variants, variant, features)],
+        requirements=sliced_reqs,
         logical_components=sliced_components,
         functional_chains=sliced_chains,
-        signals=[s for s in project.signals if _is_active(s.variants, variant, features)],
+        signals=sliced_signals,
         frames=sliced_frames,
-        services=[s for s in project.services if _is_active(s.variants, variant, features)],
-        ecus=[e for e in project.ecus if _is_active(e.variants, variant, features)],
-        networks=[b for b in project.networks if _is_active(b.variants, variant, features)],
-        power_domains=[
-            p for p in project.power_domains if _is_active(p.variants, variant, features)
-        ],
-        software_allocations=[
-            a for a in project.software_allocations if _is_active(a.variants, variant, features)
-        ],
-        communication_bindings=[
-            b for b in project.communication_bindings if _is_active(b.variants, variant, features)
-        ],
-        signal_routings=[
-            r for r in project.signal_routings if _is_active(r.variants, variant, features)
-        ],
-        pinout_mappings=[
-            p for p in project.pinout_mappings if _is_active(p.variants, variant, features)
-        ],
+        services=sliced_services,
+        ecus=sliced_ecus,
+        networks=sliced_networks,
+        power_domains=sliced_pdoms,
+        software_allocations=sliced_allocs,
+        communication_bindings=sliced_bindings,
+        signal_routings=sliced_routings,
+        pinout_mappings=sliced_pinouts,
         features=list(project.features),
         variants=list(project.variants),
-        locations=dict(project.locations),
-        all_locations={k: list(v) for k, v in project.all_locations.items()},
+        locations={k: v for k, v in project.locations.items() if k in kept_ids},
+        all_locations={k: list(v) for k, v in project.all_locations.items() if k in kept_ids},
         errors=list(project.errors),
     )
 
@@ -260,6 +310,23 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
     # Reconstruct clean ArchitectureGraph via LoadedProject
     from pathlib import Path
 
+    kept_ids = _collect_surviving_ids(
+        entity_groups=(
+            kept_reqs,
+            kept_comps,
+            kept_signals,
+            kept_frames,
+            kept_services,
+            sliced_ecus,
+            sliced_buses,
+            kept_allocs,
+            kept_bindings,
+            kept_routings,
+            kept_pinouts,
+        ),
+        power_domains=sliced_pdoms,
+    )
+
     sliced_project = LoadedProject(
         root=Path("."),
         config=graph.config,
@@ -278,7 +345,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         pinout_mappings=kept_pinouts,
         features=graph.sorted_values(graph.features),
         variants=graph.sorted_values(graph.variants),
-        locations=dict(graph.locations),
+        locations={k: v for k, v in graph.locations.items() if k in kept_ids},
     )
     sliced_graph, diags = build_graph(sliced_project)
     if diags:

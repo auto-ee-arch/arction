@@ -1,0 +1,1570 @@
+"""Deterministic normalized JSON exporter (`schema_version: "2.0"`) and portal data builder."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from arction.core.graph import ArchitectureGraph, build_graph
+from arction.core.loader import LoadedProject, load_project
+from arction.core.scale_gen import build_scale_vehicle_loaded_project
+from arction.core.slicer import slice_project_variant
+from arction.drc import Severity, compute_bus_loads, create_default_engine, occupied_bits
+from arction.schema.common import parse_port_ref
+
+SCHEMA_VERSION = "2.0"
+_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+
+
+def _slugify(raw: str) -> str:
+    return _SLUG_RE.sub("_", raw.lower()).strip("_") or "architecture"
+
+
+def _canonical_hash(data: dict[str, Any]) -> str:
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _compute_chain_latency(
+    graph: ArchitectureGraph,
+    frames_by_sig: dict[str, list[str]],
+) -> dict[str, tuple[float, list[dict[str, Any]]]]:
+    """Compute DRC-SAF-004 worst-case latency and itemized breakdown for every chain."""
+    results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+    for chain in graph.sorted_values(graph.chains):
+        total_ms = 0.0
+        seen_comps: set[str] = set()
+        seen_step_frames: set[tuple[str, str, str]] = set()
+        seen_routes: set[str] = set()
+        breakdown: list[dict[str, Any]] = []
+
+        for step in chain.steps:
+            src_comp, _, _ = parse_port_ref(step.from_port)
+            dst_comp, _, _ = parse_port_ref(step.to_port)
+
+            for cid in (src_comp, dst_comp):
+                if cid in seen_comps:
+                    continue
+                seen_comps.add(cid)
+                comp = graph.components.get(cid)
+                if comp is not None and comp.period_ms is not None:
+                    total_ms += comp.period_ms
+                    breakdown.append(
+                        {
+                            "entity_id": cid,
+                            "kind": "component",
+                            "latency_ms": comp.period_ms,
+                            "label": f"{cid}:{comp.period_ms:g}ms",
+                        }
+                    )
+
+            if step.interface.startswith("sig:"):
+                fids = frames_by_sig.get(step.interface, [])
+                uncounted_fids = [
+                    fid
+                    for fid in fids
+                    if (src_comp, dst_comp, fid) not in seen_step_frames and fid in graph.frames
+                ]
+                if uncounted_fids:
+                    chosen_fid = max(
+                        uncounted_fids,
+                        key=lambda fid: graph.frames[fid].effective_period_ms(),
+                    )
+                    max_frame_ms = graph.frames[chosen_fid].effective_period_ms()
+                    for fid in uncounted_fids:
+                        seen_step_frames.add((src_comp, dst_comp, fid))
+                    total_ms += max_frame_ms
+                    breakdown.append(
+                        {
+                            "entity_id": chosen_fid,
+                            "kind": "frame",
+                            "latency_ms": max_frame_ms,
+                            "label": f"frame({chosen_fid}):{max_frame_ms:g}ms",
+                        }
+                    )
+
+                fid_set = set(fids)
+                for route in graph.sorted_values(graph.routings):
+                    if route.id in seen_routes:
+                        continue
+                    matches_sig = route.signal_ref == step.interface
+                    matches_whole_frame = (
+                        route.signal_ref is None
+                        and route.frame_ref is not None
+                        and route.frame_ref in fid_set
+                    )
+                    if matches_sig or matches_whole_frame:
+                        seen_routes.add(route.id)
+                        total_ms += route.latency_ms
+                        breakdown.append(
+                            {
+                                "entity_id": route.id,
+                                "kind": "routing",
+                                "latency_ms": route.latency_ms,
+                                "label": f"{route.id}:{route.latency_ms:g}ms",
+                            }
+                        )
+
+            elif step.interface.startswith("svc:"):
+                rpc_latencies = [
+                    b.service_binding.max_rpc_latency_ms
+                    for b in graph.sorted_values(graph.comm_bindings)
+                    if b.service_binding is not None
+                    and b.service_binding.service_ref == step.interface
+                ]
+                if rpc_latencies:
+                    max_rpc = max(rpc_latencies)
+                    if max_rpc > 0.0:
+                        total_ms += max_rpc
+                        breakdown.append(
+                            {
+                                "entity_id": step.interface,
+                                "kind": "rpc",
+                                "latency_ms": max_rpc,
+                                "label": f"rpc({step.interface}):{max_rpc:g}ms",
+                            }
+                        )
+
+        results[chain.id] = (total_ms, breakdown)
+
+    return results
+
+
+def _build_functional_viewpoint(
+    graph: ArchitectureGraph,
+    chain_latencies: dict[str, tuple[float, list[dict[str, Any]]]],
+) -> dict[str, Any]:
+    nodes: list[dict[str, Any]] = []
+    for comp in graph.sorted_values(graph.components):
+        allocs = sorted(graph.allocations_by_component.get(comp.id, []), key=lambda a: a.id)
+        primary = allocs[0] if allocs else None
+        nodes.append(
+            {
+                "id": comp.id,
+                "name": comp.name,
+                "description": comp.description,
+                "asil": comp.asil.value,
+                "period_ms": comp.period_ms,
+                "allocated_ecu": primary.ecu_ref if primary else None,
+                "partition": primary.partition if primary else None,
+                "partition_asil": (
+                    primary.partition_asil.value if (primary and primary.partition_asil) else None
+                ),
+                "allocations": [
+                    {
+                        "id": a.id,
+                        "ecu_ref": a.ecu_ref,
+                        "partition": a.partition,
+                        "partition_asil": a.partition_asil.value if a.partition_asil else None,
+                        "core": a.core,
+                    }
+                    for a in allocs
+                ],
+                "inputs": [
+                    {
+                        "name": p.name,
+                        "interface_ref": p.interface_ref,
+                        "description": p.description,
+                    }
+                    for p in comp.inputs
+                ],
+                "outputs": [
+                    {
+                        "name": p.name,
+                        "interface_ref": p.interface_ref,
+                        "description": p.description,
+                    }
+                    for p in comp.outputs
+                ],
+                "req_refs": sorted(comp.req_refs),
+                "tags": sorted(comp.tags),
+            }
+        )
+
+    edges: list[dict[str, Any]] = []
+    chains_out: list[dict[str, Any]] = []
+    for chain in graph.sorted_values(graph.chains):
+        total_ms, breakdown = chain_latencies.get(chain.id, (0.0, []))
+        steps_out: list[dict[str, Any]] = []
+        for idx, step in enumerate(chain.steps):
+            src_comp, _, _ = parse_port_ref(step.from_port)
+            dst_comp, _, _ = parse_port_ref(step.to_port)
+            edges.append(
+                {
+                    "id": f"{chain.id}#step[{idx}]",
+                    "chain_id": chain.id,
+                    "source": src_comp,
+                    "target": dst_comp,
+                    "interface": step.interface,
+                    "from_port": step.from_port,
+                    "to_port": step.to_port,
+                }
+            )
+            steps_out.append(
+                {
+                    "from_comp": src_comp,
+                    "to_comp": dst_comp,
+                    "from_port": step.from_port,
+                    "to_port": step.to_port,
+                    "interface": step.interface,
+                }
+            )
+
+        chains_out.append(
+            {
+                "id": chain.id,
+                "name": chain.name,
+                "description": chain.description,
+                "asil": chain.asil.value,
+                "e2e_latency_budget_ms": chain.e2e_latency_budget_ms,
+                "computed_latency_ms": round(total_ms, 6),
+                "latency_margin_ms": round(chain.e2e_latency_budget_ms - total_ms, 6),
+                "latency_status": "ok" if total_ms <= chain.e2e_latency_budget_ms else "error",
+                "breakdown": breakdown,
+                "active_in_standby": chain.active_in_standby,
+                "safety_goal_ref": chain.safety_goal_ref,
+                "req_refs": sorted(chain.req_refs),
+                "steps": steps_out,
+            }
+        )
+
+    return {"nodes": nodes, "edges": edges, "chains": chains_out}
+
+
+def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
+    bus_loads = compute_bus_loads(graph)
+    buses_out: list[dict[str, Any]] = []
+    bus_status_by_id: dict[str, tuple[float, str]] = {}
+
+    for bus in graph.sorted_values(graph.buses):
+        res = bus_loads.get(bus.id)
+        if res is not None:
+            load_pct = round(res.load_percent, 4)
+            warn_pct = round(res.warn_threshold * 100.0, 2)
+            err_pct = round(res.error_threshold * 100.0, 2)
+            if res.load_ratio > res.error_threshold:
+                status = "error"
+            elif res.load_ratio > res.warn_threshold:
+                status = "warn"
+            else:
+                status = "ok"
+            frame_count = res.frame_count
+        else:
+            warn_t = (
+                bus.max_bus_load_warn
+                if bus.max_bus_load_warn is not None
+                else graph.config.drc.default_bus_load_warn
+            )
+            err_t = (
+                bus.max_bus_load_error
+                if bus.max_bus_load_error is not None
+                else graph.config.drc.default_bus_load_error
+            )
+            load_pct = 0.0
+            warn_pct = round(warn_t * 100.0, 2)
+            err_pct = round(err_t * 100.0, 2)
+            status = "ok"
+            frame_count = len(graph.frame_bindings_by_bus.get(bus.id, []))
+
+        bus_status_by_id[bus.id] = (load_pct, status)
+        buses_out.append(
+            {
+                "id": bus.id,
+                "name": bus.name,
+                "description": bus.description,
+                "bus_type": bus.bus_type,
+                "bitrate_kbps": bus.bitrate_kbps,
+                "data_bitrate_kbps": bus.data_bitrate_kbps,
+                "vlan_id": bus.vlan_id,
+                "wake_capable": bus.wake_capable,
+                "load_percent": load_pct,
+                "warn_threshold_pct": warn_pct,
+                "error_threshold_pct": err_pct,
+                "status": status,
+                "frame_count": frame_count,
+                "service_count": len(graph.service_bindings_by_bus.get(bus.id, [])),
+                "nodes": list(bus.nodes),
+            }
+        )
+
+    frames_out: list[dict[str, Any]] = []
+    for frm in graph.sorted_values(graph.frames):
+        crc_ref = frm.e2e_protection.crc_signal_ref if frm.e2e_protection else None
+        cnt_ref = frm.e2e_protection.counter_signal_ref if frm.e2e_protection else None
+
+        packed_signals: list[dict[str, Any]] = []
+        for mapping in sorted(frm.signals, key=lambda m: (m.start_bit, m.signal_ref)):
+            sig = graph.signals.get(mapping.signal_ref)
+            if sig is None:
+                continue
+            bits = occupied_bits(mapping.start_bit, sig.bit_length, mapping.byte_order)
+            packed_signals.append(
+                {
+                    "signal_ref": mapping.signal_ref,
+                    "name": sig.name,
+                    "datatype": sig.datatype,
+                    "bit_length": sig.bit_length,
+                    "start_bit": mapping.start_bit,
+                    "byte_order": mapping.byte_order,
+                    "occupied_bits": bits,
+                    "byte_cells": [{"byte": b // 8, "bit": b % 8} for b in bits],
+                    "is_e2e_crc": crc_ref == sig.id,
+                    "is_e2e_counter": cnt_ref == sig.id,
+                    "asil": sig.asil.value,
+                    "e2e_profile": sig.e2e_profile.value,
+                    "scale": sig.scale,
+                    "offset": sig.offset,
+                    "min": sig.min,
+                    "max": sig.max,
+                    "unit": sig.unit,
+                    "values": {str(k): v for k, v in sorted(sig.values.items())},
+                }
+            )
+
+        bindings_for_frame = [
+            {
+                "id": b.id,
+                "bus_ref": b.frame_binding.bus_ref,
+                "tx_ecu_ref": b.frame_binding.tx_ecu_ref,
+                "rx_ecu_refs": list(b.frame_binding.rx_ecu_refs),
+            }
+            for b in sorted(graph.frame_bindings_by_frame.get(frm.id, []), key=lambda x: x.id)
+            if b.frame_binding is not None
+        ]
+
+        frames_out.append(
+            {
+                "id": frm.id,
+                "name": frm.name,
+                "description": frm.description,
+                "bus_type": frm.bus_type,
+                "can_id": frm.can_id,
+                "can_id_hex": f"0x{frm.can_id:X}",
+                "is_extended": frm.is_extended,
+                "is_fd": frm.is_fd,
+                "dlc": frm.dlc,
+                "send_type": frm.send_type,
+                "cycle_time_ms": frm.cycle_time_ms,
+                "min_debounce_ms": frm.min_debounce_ms,
+                "effective_period_ms": frm.effective_period_ms(),
+                "asil": frm.asil.value,
+                "req_refs": sorted(frm.req_refs),
+                "e2e_protection": (
+                    frm.e2e_protection.model_dump(mode="json") if frm.e2e_protection else None
+                ),
+                "bindings": bindings_for_frame,
+                "bit_layout": {
+                    "dlc": frm.dlc,
+                    "total_bits": frm.dlc * 8,
+                    "signals": packed_signals,
+                },
+            }
+        )
+
+    svc_bindings_by_svc: dict[str, list[dict[str, Any]]] = {}
+    for bind in graph.sorted_values(graph.comm_bindings):
+        sb = bind.service_binding
+        if sb is None:
+            continue
+        svc_bindings_by_svc.setdefault(sb.service_ref, []).append(
+            {
+                "id": bind.id,
+                "bus_ref": sb.bus_ref,
+                "provider_ecu_ref": sb.provider_ecu_ref,
+                "consumer_ecu_refs": list(sb.consumer_ecu_refs),
+                "vlan_id": sb.vlan_id,
+                "protocol": sb.protocol,
+                "port": sb.port,
+                "multicast_ip": sb.multicast_ip,
+                "max_rpc_latency_ms": sb.max_rpc_latency_ms,
+            }
+        )
+
+    services_out: list[dict[str, Any]] = []
+    for svc in graph.sorted_values(graph.services):
+        services_out.append(
+            {
+                "id": svc.id,
+                "name": svc.name,
+                "description": svc.description,
+                "service_id": svc.service_id,
+                "service_id_hex": f"0x{svc.service_id:04X}",
+                "major_version": svc.major_version,
+                "minor_version": svc.minor_version,
+                "asil": svc.asil.value,
+                "req_refs": sorted(svc.req_refs),
+                "datatypes": [d.model_dump(mode="json") for d in svc.datatypes],
+                "methods": [m.model_dump(mode="json") for m in svc.methods],
+                "events": [e.model_dump(mode="json") for e in svc.events],
+                "fields": [f.model_dump(mode="json") for f in svc.fields],
+                "bindings": svc_bindings_by_svc.get(svc.id, []),
+            }
+        )
+
+    routings_out = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "gateway_ecu_ref": r.gateway_ecu_ref,
+            "source_bus_ref": r.source_bus_ref,
+            "target_bus_ref": r.target_bus_ref,
+            "signal_ref": r.signal_ref,
+            "frame_ref": r.frame_ref,
+            "target_frame_ref": r.target_frame_ref,
+            "latency_ms": r.latency_ms,
+            "asil": r.asil.value,
+        }
+        for r in graph.sorted_values(graph.routings)
+    ]
+
+    nodes_out: list[dict[str, Any]] = []
+    for ecu in graph.sorted_values(graph.ecus):
+        nodes_out.append(
+            {
+                "id": ecu.id,
+                "kind": "ecu",
+                "name": ecu.name,
+                "ecu_type": ecu.ecu_type,
+                "asil": ecu.asil_capability.value,
+                "ip_address": ecu.ip_address,
+            }
+        )
+    for bus in graph.sorted_values(graph.buses):
+        load_pct, status = bus_status_by_id[bus.id]
+        nodes_out.append(
+            {
+                "id": bus.id,
+                "kind": "bus",
+                "name": bus.name,
+                "bus_type": bus.bus_type,
+                "asil": bus.asil.value,
+                "vlan_id": bus.vlan_id,
+                "load_percent": load_pct,
+                "status": status,
+            }
+        )
+
+    edges_out: list[dict[str, Any]] = []
+    for bind in graph.sorted_values(graph.comm_bindings):
+        if bind.frame_binding is not None:
+            fb = bind.frame_binding
+            edges_out.append(
+                {
+                    "id": f"{bind.id}:tx:{fb.tx_ecu_ref}->{fb.bus_ref}",
+                    "kind": "frame_tx",
+                    "source": fb.tx_ecu_ref,
+                    "target": fb.bus_ref,
+                    "binding_id": bind.id,
+                    "frame_ref": fb.frame_ref,
+                    "label": fb.frame_ref,
+                }
+            )
+            for rx_ecu in sorted(fb.rx_ecu_refs):
+                edges_out.append(
+                    {
+                        "id": f"{bind.id}:rx:{fb.bus_ref}->{rx_ecu}",
+                        "kind": "frame_rx",
+                        "source": fb.bus_ref,
+                        "target": rx_ecu,
+                        "binding_id": bind.id,
+                        "frame_ref": fb.frame_ref,
+                        "label": fb.frame_ref,
+                    }
+                )
+        elif bind.service_binding is not None:
+            sb = bind.service_binding
+            edges_out.append(
+                {
+                    "id": f"{bind.id}:prov:{sb.provider_ecu_ref}->{sb.bus_ref}",
+                    "kind": "service_provide",
+                    "source": sb.provider_ecu_ref,
+                    "target": sb.bus_ref,
+                    "binding_id": bind.id,
+                    "service_ref": sb.service_ref,
+                    "protocol": sb.protocol,
+                    "port": sb.port,
+                    "label": f"{sb.service_ref} ({sb.protocol}:{sb.port})",
+                }
+            )
+            for cons_ecu in sorted(sb.consumer_ecu_refs):
+                edges_out.append(
+                    {
+                        "id": f"{bind.id}:cons:{sb.bus_ref}->{cons_ecu}",
+                        "kind": "service_consume",
+                        "source": sb.bus_ref,
+                        "target": cons_ecu,
+                        "binding_id": bind.id,
+                        "service_ref": sb.service_ref,
+                        "protocol": sb.protocol,
+                        "port": sb.port,
+                        "label": sb.service_ref,
+                    }
+                )
+
+    for route in graph.sorted_values(graph.routings):
+        edges_out.append(
+            {
+                "id": f"{route.id}:in",
+                "kind": "routing_in",
+                "source": route.source_bus_ref,
+                "target": route.gateway_ecu_ref,
+                "routing_id": route.id,
+                "signal_ref": route.signal_ref,
+                "frame_ref": route.frame_ref,
+                "latency_ms": route.latency_ms,
+                "label": route.signal_ref or route.frame_ref or route.id,
+            }
+        )
+        edges_out.append(
+            {
+                "id": f"{route.id}:out",
+                "kind": "routing_out",
+                "source": route.gateway_ecu_ref,
+                "target": route.target_bus_ref,
+                "routing_id": route.id,
+                "signal_ref": route.signal_ref,
+                "frame_ref": route.frame_ref,
+                "latency_ms": route.latency_ms,
+                "label": route.signal_ref or route.frame_ref or route.id,
+            }
+        )
+
+    return {
+        "buses": buses_out,
+        "frames": frames_out,
+        "services": services_out,
+        "routings": routings_out,
+        "nodes": nodes_out,
+        "edges": edges_out,
+    }
+
+
+def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
+    pinout_by_key = {
+        (p.ecu_ref, p.connector_id, p.pin): p for p in graph.sorted_values(graph.pinouts)
+    }
+
+    ecus_out: list[dict[str, Any]] = []
+    for ecu in graph.sorted_values(graph.ecus):
+        connectors_out: list[dict[str, Any]] = []
+        for conn in ecu.connectors:
+            pins_out: list[dict[str, Any]] = []
+            for pin in conn.pins:
+                pm = pinout_by_key.get((ecu.id, conn.id, pin.pin))
+                load_a = pm.load_current_a if pm is not None else None
+                util_pct = (
+                    round((load_a / pin.max_current_a) * 100.0, 2)
+                    if (load_a is not None and pin.max_current_a and pin.max_current_a > 0.0)
+                    else None
+                )
+                pins_out.append(
+                    {
+                        "pin": pin.pin,
+                        "role": pin.role,
+                        "max_current_a": pin.max_current_a,
+                        "description": pin.description,
+                        "load_current_a": load_a,
+                        "utilization_pct": util_pct,
+                        "pinout_mapping": (
+                            {
+                                "id": pm.id,
+                                "logical_ref": pm.logical_ref,
+                                "expected_role": pm.expected_role,
+                                "load_current_a": pm.load_current_a,
+                            }
+                            if pm is not None
+                            else None
+                        ),
+                    }
+                )
+            connectors_out.append({"id": conn.id, "pins": pins_out})
+
+        ecus_out.append(
+            {
+                "id": ecu.id,
+                "name": ecu.name,
+                "description": ecu.description,
+                "ecu_type": ecu.ecu_type,
+                "asil_capability": ecu.asil_capability.value,
+                "os_platform": ecu.os_platform,
+                "wake_capable": ecu.wake_capable,
+                "ip_address": ecu.ip_address,
+                "power_in": ecu.power_in.model_dump(mode="json") if ecu.power_in else None,
+                "req_refs": sorted(ecu.req_refs),
+                "allocated_components": sorted(
+                    a.component_ref for a in graph.allocations_by_ecu.get(ecu.id, [])
+                ),
+                "connectors": connectors_out,
+            }
+        )
+
+    buses_out = [
+        {
+            "id": bus.id,
+            "name": bus.name,
+            "bus_type": bus.bus_type,
+            "bitrate_kbps": bus.bitrate_kbps,
+            "data_bitrate_kbps": bus.data_bitrate_kbps,
+            "vlan_id": bus.vlan_id,
+            "wake_capable": bus.wake_capable,
+            "nodes": list(bus.nodes),
+        }
+        for bus in graph.sorted_values(graph.buses)
+    ]
+
+    nodes_out: list[dict[str, Any]] = [
+        {
+            "id": ecu.id,
+            "kind": "ecu",
+            "name": ecu.name,
+            "ecu_type": ecu.ecu_type,
+            "asil": ecu.asil_capability.value,
+            "os_platform": ecu.os_platform,
+            "wake_capable": ecu.wake_capable,
+        }
+        for ecu in graph.sorted_values(graph.ecus)
+    ] + [
+        {
+            "id": bus.id,
+            "kind": "bus",
+            "name": bus.name,
+            "bus_type": bus.bus_type,
+            "asil": bus.asil.value,
+            "wake_capable": bus.wake_capable,
+        }
+        for bus in graph.sorted_values(graph.buses)
+    ]
+
+    edges_out: list[dict[str, Any]] = []
+    seen_links: set[tuple[str, str]] = set()
+    for bus in graph.sorted_values(graph.buses):
+        for ecu_id in sorted(set(bus.nodes)):
+            if ecu_id in graph.ecus:
+                seen_links.add((ecu_id, bus.id))
+                edges_out.append(
+                    {
+                        "id": f"phys:{ecu_id}->{bus.id}",
+                        "kind": "bus_connection",
+                        "source": ecu_id,
+                        "target": bus.id,
+                        "label": bus.bus_type,
+                    }
+                )
+    for pm in graph.sorted_values(graph.pinouts):
+        if pm.logical_ref.startswith("bus:") and (pm.ecu_ref, pm.logical_ref) not in seen_links:
+            seen_links.add((pm.ecu_ref, pm.logical_ref))
+            edges_out.append(
+                {
+                    "id": f"pin:{pm.id}",
+                    "kind": "pin_connection",
+                    "source": pm.ecu_ref,
+                    "target": pm.logical_ref,
+                    "label": f"{pm.connector_id}.{pm.pin}",
+                }
+            )
+
+    return {"ecus": ecus_out, "buses": buses_out, "nodes": nodes_out, "edges": edges_out}
+
+
+def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
+    default_derating = graph.config.drc.default_fuse_derating
+    consumers_by_fuse: dict[str, list[dict[str, Any]]] = {}
+    for ecu in graph.sorted_values(graph.ecus):
+        if ecu.power_in is not None:
+            consumers_by_fuse.setdefault(ecu.power_in.source_ref, []).append(
+                {
+                    "ecu_id": ecu.id,
+                    "ecu_name": ecu.name,
+                    "max_current_a": ecu.power_in.max_current_a,
+                }
+            )
+
+    power_domains_out: list[dict[str, Any]] = []
+    nodes_out: list[dict[str, Any]] = []
+    edges_out: list[dict[str, Any]] = []
+
+    for pdom in graph.sorted_values(graph.power_domains):
+        nodes_out.append(
+            {
+                "id": pdom.id,
+                "kind": "power_domain",
+                "name": pdom.name,
+                "supply_voltage_v": pdom.supply_voltage_v,
+                "asil": pdom.asil.value,
+            }
+        )
+        if pdom.host_ecu_ref is not None and pdom.host_ecu_ref in graph.ecus:
+            host = graph.ecus[pdom.host_ecu_ref]
+            nodes_out.append(
+                {
+                    "id": host.id,
+                    "kind": "ecu",
+                    "name": host.name,
+                    "ecu_type": host.ecu_type,
+                    "asil": host.asil_capability.value,
+                }
+            )
+            edges_out.append(
+                {
+                    "id": f"pwr_host:{host.id}->{pdom.id}",
+                    "kind": "hosts_power_domain",
+                    "source": host.id,
+                    "target": pdom.id,
+                    "label": "hosts",
+                }
+            )
+
+        channels_out: list[dict[str, Any]] = []
+        for ch in sorted(pdom.channels, key=lambda c: c.id):
+            derating = ch.derating_factor if ch.derating_factor is not None else default_derating
+            derated_limit = round(ch.rated_current_a * derating, 4)
+            consumers = consumers_by_fuse.get(ch.id, [])
+            total_load = round(sum(float(c["max_current_a"]) for c in consumers), 4)
+            util_pct = round((total_load / derated_limit) * 100.0, 2) if derated_limit > 0 else 0.0
+            if total_load > derated_limit:
+                status = "error"
+            elif util_pct > 85.0:
+                status = "warn"
+            else:
+                status = "ok"
+
+            channels_out.append(
+                {
+                    "id": ch.id,
+                    "name": ch.name,
+                    "rated_current_a": ch.rated_current_a,
+                    "derating_factor": derating,
+                    "derated_limit_a": derated_limit,
+                    "total_load_a": total_load,
+                    "utilization_pct": util_pct,
+                    "status": status,
+                    "wire_gauge_mm2": ch.wire_gauge_mm2,
+                    "wake_capable": ch.wake_capable,
+                    "description": ch.description,
+                    "consumers": consumers,
+                }
+            )
+            nodes_out.append(
+                {
+                    "id": ch.id,
+                    "kind": "fuse_channel",
+                    "name": ch.name,
+                    "rated_current_a": ch.rated_current_a,
+                    "derated_limit_a": derated_limit,
+                    "total_load_a": total_load,
+                    "utilization_pct": util_pct,
+                    "status": status,
+                    "wake_capable": ch.wake_capable,
+                }
+            )
+            edges_out.append(
+                {
+                    "id": f"pwr_ch:{pdom.id}->{ch.id}",
+                    "kind": "has_fuse_channel",
+                    "source": pdom.id,
+                    "target": ch.id,
+                    "label": f"{ch.rated_current_a:g}A",
+                }
+            )
+            for cons in consumers:
+                ecu = graph.ecus[cons["ecu_id"]]
+                nodes_out.append(
+                    {
+                        "id": ecu.id,
+                        "kind": "ecu",
+                        "name": ecu.name,
+                        "ecu_type": ecu.ecu_type,
+                        "asil": ecu.asil_capability.value,
+                    }
+                )
+                edges_out.append(
+                    {
+                        "id": f"pwr_feed:{ch.id}->{ecu.id}",
+                        "kind": "powers_ecu",
+                        "source": ch.id,
+                        "target": ecu.id,
+                        "max_current_a": cons["max_current_a"],
+                        "label": f"{cons['max_current_a']:g}A",
+                    }
+                )
+
+        power_domains_out.append(
+            {
+                "id": pdom.id,
+                "name": pdom.name,
+                "description": pdom.description,
+                "supply_voltage_v": pdom.supply_voltage_v,
+                "host_ecu_ref": pdom.host_ecu_ref,
+                "asil": pdom.asil.value,
+                "channels": channels_out,
+            }
+        )
+
+    # Deduplicate nodes deterministically while preserving sorted order
+    unique_nodes = {n["id"]: n for n in nodes_out}
+    sorted_nodes = [unique_nodes[nid] for nid in sorted(unique_nodes)]
+    edges_out.sort(key=lambda e: e["id"])
+
+    return {"power_domains": power_domains_out, "nodes": sorted_nodes, "edges": edges_out}
+
+
+def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[str]]]:
+    known_ids: set[str] = (
+        set(graph.requirements)
+        | set(graph.chains)
+        | set(graph.components)
+        | set(graph.signals)
+        | set(graph.frames)
+        | set(graph.services)
+        | set(graph.buses)
+        | set(graph.ecus)
+        | set(graph.fuse_channels)
+        | set(graph.power_domains)
+    )
+    fwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
+    bwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
+
+    def link(src: str, dst: str) -> None:
+        if src in known_ids and dst in known_ids and src != dst:
+            fwd[src].add(dst)
+            bwd[dst].add(src)
+
+    # Requirements -> implementing entities
+    for entity_map in (
+        graph.chains,
+        graph.components,
+        graph.signals,
+        graph.frames,
+        graph.services,
+        graph.ecus,
+        graph.buses,
+        graph.power_domains,
+    ):
+        for eid, ent in entity_map.items():
+            for req_id in ent.req_refs:
+                link(req_id, eid)
+
+    for chain in graph.chains.values():
+        if chain.safety_goal_ref:
+            link(chain.safety_goal_ref, chain.id)
+        for step in chain.steps:
+            src_c, _, _ = parse_port_ref(step.from_port)
+            dst_c, _, _ = parse_port_ref(step.to_port)
+            link(chain.id, src_c)
+            link(chain.id, dst_c)
+            link(chain.id, step.interface)
+
+    # Component <-> Signal/Service ports & ECU allocation
+    for comp in graph.components.values():
+        for p in comp.outputs:
+            link(comp.id, p.interface_ref)
+        for p in comp.inputs:
+            link(p.interface_ref, comp.id)
+
+    for alloc in graph.allocations.values():
+        link(alloc.component_ref, alloc.ecu_ref)
+
+    # Signal -> Frame -> Bus -> ECU / Service -> Bus -> ECU
+    for frm in graph.frames.values():
+        for m in frm.signals:
+            link(m.signal_ref, frm.id)
+
+    for bind in graph.comm_bindings.values():
+        if bind.frame_binding is not None:
+            fb = bind.frame_binding
+            link(fb.tx_ecu_ref, fb.frame_ref)
+            link(fb.frame_ref, fb.bus_ref)
+            for rx in fb.rx_ecu_refs:
+                link(fb.bus_ref, rx)
+        elif bind.service_binding is not None:
+            sb = bind.service_binding
+            link(sb.provider_ecu_ref, sb.service_ref)
+            link(sb.service_ref, sb.bus_ref)
+            for cons in sb.consumer_ecu_refs:
+                link(sb.bus_ref, cons)
+
+    for route in graph.routings.values():
+        if route.signal_ref:
+            link(route.signal_ref, route.gateway_ecu_ref)
+        if route.frame_ref:
+            link(route.frame_ref, route.gateway_ecu_ref)
+        link(route.source_bus_ref, route.gateway_ecu_ref)
+        link(route.gateway_ecu_ref, route.target_bus_ref)
+
+    for bus in graph.buses.values():
+        for ecu_id in bus.nodes:
+            link(ecu_id, bus.id)
+
+    # PowerDomain -> FuseChannel -> ECU
+    for pdom in graph.power_domains.values():
+        if pdom.host_ecu_ref:
+            link(pdom.host_ecu_ref, pdom.id)
+        for ch in pdom.channels:
+            link(pdom.id, ch.id)
+
+    for ecu in graph.ecus.values():
+        if ecu.power_in is not None:
+            link(ecu.power_in.source_ref, ecu.id)
+
+    return {
+        "forward": {k: sorted(fwd[k]) for k in sorted(fwd) if fwd[k]},
+        "backward": {k: sorted(bwd[k]) for k in sorted(bwd) if bwd[k]},
+    }
+
+
+def _build_search_index(graph: ArchitectureGraph) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+
+    for req in graph.sorted_values(graph.requirements):
+        items.append(
+            {
+                "id": req.id,
+                "kind": "requirement",
+                "name": req.title,
+                "subtitle": f"{req.status} ({req.source})",
+                "asil": req.asil.value,
+                "viewpoint": "requirements",
+                "req_refs": [req.id],
+                "tags": sorted(req.tags),
+            }
+        )
+    for comp in graph.sorted_values(graph.components):
+        allocs = graph.allocations_by_component.get(comp.id, [])
+        ecu_note = (
+            allocs[0].ecu_ref if allocs else f"{len(comp.inputs)} in / {len(comp.outputs)} out"
+        )
+        items.append(
+            {
+                "id": comp.id,
+                "kind": "component",
+                "name": comp.name,
+                "subtitle": ecu_note,
+                "asil": comp.asil.value,
+                "viewpoint": "functional",
+                "req_refs": sorted(comp.req_refs),
+                "tags": sorted(comp.tags),
+            }
+        )
+    for chain in graph.sorted_values(graph.chains):
+        items.append(
+            {
+                "id": chain.id,
+                "kind": "chain",
+                "name": chain.name,
+                "subtitle": f"budget {chain.e2e_latency_budget_ms:g}ms",
+                "asil": chain.asil.value,
+                "viewpoint": "functional",
+                "req_refs": sorted(chain.req_refs),
+                "tags": sorted(chain.tags),
+            }
+        )
+    for sig in graph.sorted_values(graph.signals):
+        items.append(
+            {
+                "id": sig.id,
+                "kind": "signal",
+                "name": sig.name,
+                "subtitle": f"{sig.datatype} ({sig.bit_length}b)",
+                "asil": sig.asil.value,
+                "viewpoint": "network",
+                "req_refs": sorted(sig.req_refs),
+                "tags": sorted(sig.tags),
+            }
+        )
+    for frm in graph.sorted_values(graph.frames):
+        items.append(
+            {
+                "id": frm.id,
+                "kind": "frame",
+                "name": frm.name,
+                "subtitle": f"{frm.bus_type} 0x{frm.can_id:X} (DLC {frm.dlc})",
+                "asil": frm.asil.value,
+                "viewpoint": "network",
+                "req_refs": sorted(frm.req_refs),
+                "tags": sorted(frm.tags),
+            }
+        )
+    for svc in graph.sorted_values(graph.services):
+        items.append(
+            {
+                "id": svc.id,
+                "kind": "service",
+                "name": svc.name,
+                "subtitle": (
+                    f"SOME/IP 0x{svc.service_id:04X} v{svc.major_version}.{svc.minor_version}"
+                ),
+                "asil": svc.asil.value,
+                "viewpoint": "network",
+                "req_refs": sorted(svc.req_refs),
+                "tags": sorted(svc.tags),
+            }
+        )
+    for bus in graph.sorted_values(graph.buses):
+        items.append(
+            {
+                "id": bus.id,
+                "kind": "bus",
+                "name": bus.name,
+                "subtitle": f"{bus.bus_type} {bus.bitrate_kbps} kbps",
+                "asil": bus.asil.value,
+                "viewpoint": "network",
+                "req_refs": sorted(bus.req_refs),
+                "tags": sorted(bus.tags),
+            }
+        )
+    for ecu in graph.sorted_values(graph.ecus):
+        items.append(
+            {
+                "id": ecu.id,
+                "kind": "ecu",
+                "name": ecu.name,
+                "subtitle": f"{ecu.ecu_type} / {ecu.os_platform}",
+                "asil": ecu.asil_capability.value,
+                "viewpoint": "physical",
+                "req_refs": sorted(ecu.req_refs),
+                "tags": sorted(ecu.tags),
+            }
+        )
+    for pdom in graph.sorted_values(graph.power_domains):
+        items.append(
+            {
+                "id": pdom.id,
+                "kind": "power_domain",
+                "name": pdom.name,
+                "subtitle": f"{pdom.supply_voltage_v:g}V ({len(pdom.channels)} ch)",
+                "asil": pdom.asil.value,
+                "viewpoint": "power",
+                "req_refs": sorted(pdom.req_refs),
+                "tags": sorted(pdom.tags),
+            }
+        )
+        for ch in pdom.channels:
+            items.append(
+                {
+                    "id": ch.id,
+                    "kind": "fuse_channel",
+                    "name": ch.name,
+                    "subtitle": f"{ch.rated_current_a:g}A ({pdom.id})",
+                    "asil": pdom.asil.value,
+                    "viewpoint": "power",
+                    "req_refs": sorted(pdom.req_refs),
+                    "tags": [],
+                }
+            )
+
+    items.sort(key=lambda item: (item["kind"], item["id"]))
+    return items
+
+
+def _build_entities_index(graph: ArchitectureGraph) -> dict[str, dict[str, Any]]:
+    entities: dict[str, dict[str, Any]] = {}
+
+    for req in graph.sorted_values(graph.requirements):
+        dump = req.model_dump(mode="json")
+        entities[req.id] = {
+            "kind": "requirement",
+            "name": req.title,
+            "asil": req.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"status": req.status, "source": req.source},
+        }
+    for comp in graph.sorted_values(graph.components):
+        dump = comp.model_dump(mode="json")
+        entities[comp.id] = {
+            "kind": "component",
+            "name": comp.name,
+            "asil": comp.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "period_ms": comp.period_ms,
+                "inputs": len(comp.inputs),
+                "outputs": len(comp.outputs),
+            },
+        }
+    for chain in graph.sorted_values(graph.chains):
+        dump = chain.model_dump(mode="json")
+        entities[chain.id] = {
+            "kind": "chain",
+            "name": chain.name,
+            "asil": chain.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "e2e_latency_budget_ms": chain.e2e_latency_budget_ms,
+                "active_in_standby": chain.active_in_standby,
+                "steps": len(chain.steps),
+            },
+        }
+    for sig in graph.sorted_values(graph.signals):
+        dump = sig.model_dump(mode="json")
+        entities[sig.id] = {
+            "kind": "signal",
+            "name": sig.name,
+            "asil": sig.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "datatype": sig.datatype,
+                "bit_length": sig.bit_length,
+                "e2e_profile": sig.e2e_profile.value,
+                "unit": sig.unit,
+            },
+        }
+    for frm in graph.sorted_values(graph.frames):
+        dump = frm.model_dump(mode="json")
+        entities[frm.id] = {
+            "kind": "frame",
+            "name": frm.name,
+            "asil": frm.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "bus_type": frm.bus_type,
+                "can_id": f"0x{frm.can_id:X}",
+                "dlc": frm.dlc,
+                "cycle_time_ms": frm.cycle_time_ms,
+                "signal_count": len(frm.signals),
+            },
+        }
+    for svc in graph.sorted_values(graph.services):
+        dump = svc.model_dump(mode="json")
+        entities[svc.id] = {
+            "kind": "service",
+            "name": svc.name,
+            "asil": svc.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "service_id": f"0x{svc.service_id:04X}",
+                "major_version": svc.major_version,
+                "minor_version": svc.minor_version,
+            },
+        }
+    for ecu in graph.sorted_values(graph.ecus):
+        dump = ecu.model_dump(mode="json")
+        entities[ecu.id] = {
+            "kind": "ecu",
+            "name": ecu.name,
+            "asil": ecu.asil_capability.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "ecu_type": ecu.ecu_type,
+                "os_platform": ecu.os_platform,
+                "wake_capable": ecu.wake_capable,
+                "ip_address": ecu.ip_address,
+            },
+        }
+    for bus in graph.sorted_values(graph.buses):
+        dump = bus.model_dump(mode="json")
+        entities[bus.id] = {
+            "kind": "bus",
+            "name": bus.name,
+            "asil": bus.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "bus_type": bus.bus_type,
+                "bitrate_kbps": bus.bitrate_kbps,
+                "vlan_id": bus.vlan_id,
+                "node_count": len(bus.nodes),
+            },
+        }
+    for pdom in graph.sorted_values(graph.power_domains):
+        dump = pdom.model_dump(mode="json")
+        entities[pdom.id] = {
+            "kind": "power_domain",
+            "name": pdom.name,
+            "asil": pdom.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "supply_voltage_v": pdom.supply_voltage_v,
+                "channel_count": len(pdom.channels),
+            },
+        }
+        for ch in pdom.channels:
+            ch_dump = ch.model_dump(mode="json")
+            entities[ch.id] = {
+                "kind": "fuse_channel",
+                "name": ch.name,
+                "asil": pdom.asil.value,
+                "hash": _canonical_hash(ch_dump),
+                "summary": {
+                    "rated_current_a": ch.rated_current_a,
+                    "wake_capable": ch.wake_capable,
+                },
+            }
+    for alloc in graph.sorted_values(graph.allocations):
+        dump = alloc.model_dump(mode="json")
+        entities[alloc.id] = {
+            "kind": "software_allocation",
+            "name": alloc.name,
+            "asil": (alloc.partition_asil or alloc.asil).value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "component_ref": alloc.component_ref,
+                "ecu_ref": alloc.ecu_ref,
+                "partition": alloc.partition,
+            },
+        }
+    for bind in graph.sorted_values(graph.comm_bindings):
+        dump = bind.model_dump(mode="json")
+        entities[bind.id] = {
+            "kind": "communication_binding",
+            "name": bind.name,
+            "asil": bind.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": (
+                {"frame_ref": bind.frame_binding.frame_ref, "bus_ref": bind.frame_binding.bus_ref}
+                if bind.frame_binding
+                else (
+                    {
+                        "service_ref": bind.service_binding.service_ref,
+                        "bus_ref": bind.service_binding.bus_ref,
+                    }
+                    if bind.service_binding
+                    else {}
+                )
+            ),
+        }
+    for route in graph.sorted_values(graph.routings):
+        dump = route.model_dump(mode="json")
+        entities[route.id] = {
+            "kind": "signal_routing",
+            "name": route.name,
+            "asil": route.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "gateway_ecu_ref": route.gateway_ecu_ref,
+                "source_bus_ref": route.source_bus_ref,
+                "target_bus_ref": route.target_bus_ref,
+                "latency_ms": route.latency_ms,
+            },
+        }
+    for pinout in graph.sorted_values(graph.pinouts):
+        dump = pinout.model_dump(mode="json")
+        entities[pinout.id] = {
+            "kind": "pinout_mapping",
+            "name": pinout.name,
+            "asil": pinout.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "ecu_ref": pinout.ecu_ref,
+                "connector_id": pinout.connector_id,
+                "pin": pinout.pin,
+                "logical_ref": pinout.logical_ref,
+            },
+        }
+
+    return {eid: entities[eid] for eid in sorted(entities)}
+
+
+def build_graph_json_payload(
+    graph: ArchitectureGraph,
+    *,
+    variant: str | None = None,
+    release: str = "main",
+    dataset: str = "architecture",
+) -> dict[str, Any]:
+    """Compile a validated ArchitectureGraph into normalized JSON schema v2.0."""
+    frames_by_sig: dict[str, list[str]] = {}
+    for frm in graph.sorted_values(graph.frames):
+        for m in frm.signals:
+            frames_by_sig.setdefault(m.signal_ref, []).append(frm.id)
+
+    chain_latencies = _compute_chain_latency(graph, frames_by_sig)
+    findings = create_default_engine(graph.config).run(graph)
+    entities = _build_entities_index(graph)
+
+    counts = {
+        "requirements": len(graph.requirements),
+        "components": len(graph.components),
+        "chains": len(graph.chains),
+        "signals": len(graph.signals),
+        "frames": len(graph.frames),
+        "services": len(graph.services),
+        "ecus": len(graph.ecus),
+        "buses": len(graph.buses),
+        "power_domains": len(graph.power_domains),
+        "fuse_channels": len(graph.fuse_channels),
+        "allocations": len(graph.allocations),
+        "comm_bindings": len(graph.comm_bindings),
+        "routings": len(graph.routings),
+        "pinouts": len(graph.pinouts),
+    }
+
+    return {
+        "meta": {
+            "schema_version": SCHEMA_VERSION,
+            "project_name": graph.config.project_name,
+            "description": graph.config.description,
+            "dataset": dataset,
+            "release": release,
+            "variant": variant,
+            "counts": counts,
+        },
+        "viewpoints": {
+            "functional": _build_functional_viewpoint(graph, chain_latencies),
+            "network": _build_network_viewpoint(graph),
+            "physical": _build_physical_viewpoint(graph),
+            "power": _build_power_viewpoint(graph),
+        },
+        "traceability": _build_traceability(graph),
+        "search_index": _build_search_index(graph),
+        "drc_summary": {
+            "error_count": sum(1 for f in findings if f.severity == Severity.ERROR),
+            "warning_count": sum(1 for f in findings if f.severity == Severity.WARNING),
+            "findings": [
+                {
+                    "rule_id": f.rule_id,
+                    "severity": f.severity.value,
+                    "entity_id": f.entity_id,
+                    "location": f.location.format() if f.location else None,
+                    "message": f.message,
+                    "hint": f.hint,
+                }
+                for f in findings
+            ],
+        },
+        "locations": {
+            eid: loc.format() for eid, loc in sorted(graph.locations.items()) if eid in entities
+        },
+        "entities": entities,
+    }
+
+
+def export_graph_json(
+    graph: ArchitectureGraph,
+    out_path: Path,
+    *,
+    variant: str | None = None,
+    release: str = "main",
+    dataset: str = "architecture",
+) -> Path:
+    """Write normalized Graph JSON v2.0 payload deterministically to `out_path`."""
+    payload = build_graph_json_payload(graph, variant=variant, release=release, dataset=dataset)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out_path
+
+
+def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, list[str]] | None:
+    if max_tags <= 0:
+        return None
+    resolved = project_path.resolve()
+    top_proc = subprocess.run(
+        ["git", "-C", str(resolved), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if top_proc.returncode != 0:
+        return None
+    git_root = Path(top_proc.stdout.strip())
+    rel_subpath = resolved.relative_to(git_root).as_posix()
+
+    tag_proc = subprocess.run(
+        ["git", "-C", str(git_root), "tag", "-l", "v*", "--sort=-creatordate"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if tag_proc.returncode != 0:
+        return None
+    tags = [line.strip() for line in tag_proc.stdout.splitlines() if line.strip()][:max_tags]
+    if not tags:
+        return None
+    return git_root, rel_subpath, tags
+
+
+def _export_loaded_project_snapshots(
+    loaded: LoadedProject,
+    *,
+    dataset: str,
+    dataset_label: str,
+    release: str,
+    out_dir: Path,
+    is_primary_release: bool,
+) -> list[dict[str, Any]]:
+    snapshots: list[dict[str, Any]] = []
+    declared_variants = sorted(v.id for v in loaded.variants)
+
+    if declared_variants:
+        default_var = loaded.config.default_variant or declared_variants[0]
+        for vid in declared_variants:
+            sliced = slice_project_variant(loaded, vid)
+            graph, diags = build_graph(sliced)
+            if diags:
+                msg = "; ".join(d.format() for d in diags[:5])
+                raise ValueError(
+                    f"Validation failed for dataset='{dataset}', release='{release}', "
+                    f"variant='{vid}': {msg}"
+                )
+            rel_path = f"{dataset}/{release}/{vid}.json"
+            payload = build_graph_json_payload(graph, variant=vid, release=release, dataset=dataset)
+            target = out_dir / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            snapshots.append(
+                {
+                    "id": f"{dataset}:{release}:{vid}",
+                    "dataset": dataset,
+                    "dataset_label": dataset_label,
+                    "release": release,
+                    "variant": vid,
+                    "path": rel_path,
+                    "counts": payload["meta"]["counts"],
+                    "is_default": is_primary_release and (vid == default_var),
+                }
+            )
+    else:
+        graph, diags = build_graph(loaded)
+        if diags:
+            msg = "; ".join(d.format() for d in diags[:5])
+            raise ValueError(
+                f"Validation failed for dataset='{dataset}', release='{release}': {msg}"
+            )
+        rel_path = f"{dataset}/{release}/default.json"
+        payload = build_graph_json_payload(graph, variant=None, release=release, dataset=dataset)
+        target = out_dir / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        snapshots.append(
+            {
+                "id": f"{dataset}:{release}:default",
+                "dataset": dataset,
+                "dataset_label": dataset_label,
+                "release": release,
+                "variant": "default",
+                "path": rel_path,
+                "counts": payload["meta"]["counts"],
+                "is_default": is_primary_release,
+            }
+        )
+    return snapshots
+
+
+def export_portal_data(
+    project_path: Path,
+    out_dir: Path,
+    *,
+    max_tags: int = 5,
+    include_scale: bool = True,
+) -> Path:
+    """Export normalized JSON snapshots + manifest.json for the static Web Explorer portal."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    loaded = load_project(project_path)
+    if loaded.errors:
+        msg = "; ".join(e.format() for e in loaded.errors[:5])
+        raise ValueError(f"Failed to load project '{project_path}': {msg}")
+
+    primary_dataset = _slugify(loaded.config.project_name)
+    primary_label = loaded.config.project_name
+
+    all_snapshots: list[dict[str, Any]] = []
+    datasets_meta: dict[str, dict[str, Any]] = {
+        primary_dataset: {
+            "id": primary_dataset,
+            "label": primary_label,
+            "description": loaded.config.description,
+            "releases": ["main"],
+            "variants": sorted(v.id for v in loaded.variants) or ["default"],
+        }
+    }
+
+    all_snapshots.extend(
+        _export_loaded_project_snapshots(
+            loaded,
+            dataset=primary_dataset,
+            dataset_label=primary_label,
+            release="main",
+            out_dir=out_dir,
+            is_primary_release=True,
+        )
+    )
+
+    tag_info = _discover_git_tags(project_path, max_tags)
+    if tag_info is not None:
+        git_root, rel_subpath, tags = tag_info
+        for tag in tags:
+            cmd = ["git", "-C", str(git_root), "archive", "--format=tar", tag]
+            if rel_subpath and rel_subpath != ".":
+                cmd.append(rel_subpath)
+            proc = subprocess.run(cmd, capture_output=True, check=False)
+            if proc.returncode != 0:
+                continue
+            with tempfile.TemporaryDirectory(prefix="arction-portal-tag-") as tmp:
+                tmp_path = Path(tmp)
+                with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
+                    tar.extractall(path=tmp_path, filter="data")
+                target_dir = (
+                    tmp_path / rel_subpath if (rel_subpath and rel_subpath != ".") else tmp_path
+                )
+                if not (target_dir / "arction.yaml").is_file():
+                    continue
+                tag_loaded = load_project(target_dir)
+                if tag_loaded.errors:
+                    continue
+                try:
+                    tag_snaps = _export_loaded_project_snapshots(
+                        tag_loaded,
+                        dataset=primary_dataset,
+                        dataset_label=primary_label,
+                        release=tag,
+                        out_dir=out_dir,
+                        is_primary_release=False,
+                    )
+                except ValueError:
+                    continue
+                all_snapshots.extend(tag_snaps)
+                if tag not in datasets_meta[primary_dataset]["releases"]:
+                    datasets_meta[primary_dataset]["releases"].append(tag)
+                for snap in tag_snaps:
+                    if snap["variant"] not in datasets_meta[primary_dataset]["variants"]:
+                        datasets_meta[primary_dataset]["variants"].append(snap["variant"])
+
+    if include_scale:
+        scale_loaded = build_scale_vehicle_loaded_project()
+        scale_dataset = "full_vehicle_50ecu"
+        scale_label = "Full Vehicle 50+ ECU (Zonal EV)"
+        datasets_meta[scale_dataset] = {
+            "id": scale_dataset,
+            "label": scale_label,
+            "description": scale_loaded.config.description,
+            "releases": ["main"],
+            "variants": sorted(v.id for v in scale_loaded.variants),
+        }
+        all_snapshots.extend(
+            _export_loaded_project_snapshots(
+                scale_loaded,
+                dataset=scale_dataset,
+                dataset_label=scale_label,
+                release="main",
+                out_dir=out_dir,
+                is_primary_release=False,
+            )
+        )
+
+    default_snap = next((s for s in all_snapshots if s["is_default"]), None)
+    manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_from": {
+            "project_name": loaded.config.project_name,
+            "source_dir": project_path.name,
+        },
+        "default_snapshot_id": default_snap["id"] if default_snap else None,
+        "datasets": [datasets_meta[k] for k in sorted(datasets_meta)],
+        "snapshots": all_snapshots,
+    }
+    manifest_path = out_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return out_dir

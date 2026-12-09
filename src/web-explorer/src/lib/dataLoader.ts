@@ -1,0 +1,60 @@
+import type { GraphPayload, PortalManifest } from '../types/graph';
+
+let manifestCache: Promise<PortalManifest> | null = null;
+const snapshotCache = new Map<string, Promise<GraphPayload>>();
+
+/**
+ * Resolve Vite BASE_URL cleanly with a guaranteed trailing slash.
+ */
+export function resolveDataBaseUrl(): string {
+  const base = import.meta.env.BASE_URL || '/';
+  return base.endsWith('/') ? base : `${base}/`;
+}
+
+/**
+ * Fetch and cache `${BASE_URL}data/manifest.json`.
+ */
+export async function fetchManifest(): Promise<PortalManifest> {
+  if (manifestCache) {
+    return manifestCache;
+  }
+  const url = `${resolveDataBaseUrl()}data/manifest.json`;
+  const promise = fetch(url).then(async (res) => {
+    if (!res.ok) {
+      manifestCache = null;
+      throw new Error(`Failed to load manifest (${res.status} ${res.statusText}) from ${url}`);
+    }
+    return (await res.json()) as PortalManifest;
+  });
+  manifestCache = promise;
+  return promise;
+}
+
+/**
+ * Fetch and cache a normalized graph snapshot JSON payload by relative manifest path.
+ */
+export async function fetchSnapshot(path: string): Promise<GraphPayload> {
+  const normalizedPath = path.replace(/^\/+/, '');
+  const cached = snapshotCache.get(normalizedPath);
+  if (cached) {
+    return cached;
+  }
+  const url = `${resolveDataBaseUrl()}data/${normalizedPath}`;
+  const promise = fetch(url).then(async (res) => {
+    if (!res.ok) {
+      snapshotCache.delete(normalizedPath);
+      throw new Error(`Failed to load snapshot '${normalizedPath}' (${res.status} ${res.statusText})`);
+    }
+    return (await res.json()) as GraphPayload;
+  });
+  snapshotCache.set(normalizedPath, promise);
+  return promise;
+}
+
+/**
+ * Clear in-memory manifest and snapshot caches (intended for tests or forced reloads).
+ */
+export function clearDataCache(): void {
+  manifestCache = null;
+  snapshotCache.clear();
+}

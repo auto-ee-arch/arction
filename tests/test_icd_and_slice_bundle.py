@@ -58,14 +58,35 @@ def test_cli_build_all_variants_produces_verified_bundles(
         entries = _verify_sha256_manifest(vdir)
         assert "dbc/front_can.dbc" in entries
         assert "dbc/rear_can.dbc" in entries
+        assert "arxml/auto_headlight_poc.arxml" in entries
+        assert "c_headers/arction_front_can.h" in entries
+        assert "c_headers/arction_rear_can.h" in entries
+        assert "c_headers/arction_services.h" in entries
+        assert "wireshark/arction_someip.lua" in entries
         assert "icd/icd.md" in entries
         assert "diagrams/topology.mmd" in entries
         assert "diagrams/functional.mmd" in entries
+        assert "graph.json" in entries
 
     base_dbc = (out_dir / "base_ev" / "dbc" / "front_can.dbc").read_text(encoding="utf-8")
     flag_dbc = (out_dir / "flagship_ev" / "dbc" / "front_can.dbc").read_text(encoding="utf-8")
     assert "MatrixZoneMask" not in base_dbc
     assert "MatrixZoneMask" in flag_dbc
+
+    base_arxml = (out_dir / "base_ev" / "arxml" / "auto_headlight_poc.arxml").read_text(
+        encoding="utf-8"
+    )
+    flag_arxml = (out_dir / "flagship_ev" / "arxml" / "auto_headlight_poc.arxml").read_text(
+        encoding="utf-8"
+    )
+    assert "MatrixZoneMask" not in base_arxml
+    assert "MatrixZoneMask" in flag_arxml
+
+    base_json = (out_dir / "base_ev" / "graph.json").read_text(encoding="utf-8")
+    flag_json = (out_dir / "flagship_ev" / "graph.json").read_text(encoding="utf-8")
+    assert '"schema_version": "2.0"' in base_json
+    assert "sig:body.matrix_zone_mask" not in base_json
+    assert "sig:body.matrix_zone_mask" in flag_json
 
 
 def test_cli_slice_tier1_ecu_bundle_strips_unrelated_ip(
@@ -91,9 +112,30 @@ def test_cli_slice_tier1_ecu_bundle_strips_unrelated_ip(
     entries = _verify_sha256_manifest(out_dir)
     assert "dbc/front_can.dbc" in entries
     assert "dbc/rear_can.dbc" not in entries
+    assert "arxml/auto_headlight_poc.arxml" in entries
+    assert "c_headers/arction_front_can.h" in entries
+    assert "c_headers/arction_rear_can.h" not in entries
+    assert "c_headers/arction_services.h" in entries
+    assert "wireshark/arction_someip.lua" in entries
     assert "icd.md" in entries
 
     icd_text = (out_dir / "icd.md").read_text(encoding="utf-8")
     assert "ecu:zonal_front" in icd_text
     assert "sig:body.rear_tail_cmd" not in icd_text
     assert "ecu:zonal_rear" not in icd_text
+
+    arxml_text = (out_dir / "arxml" / "auto_headlight_poc.arxml").read_text(encoding="utf-8")
+    assert "ExteriorLightingService" in arxml_text
+    assert "rear_can" not in arxml_text
+    assert "RearLightingService" not in arxml_text
+    assert "TailCmd_01" not in arxml_text
+    assert "ecu:zonal_rear" not in arxml_text
+
+    svc_h_text = (out_dir / "c_headers" / "arction_services.h").read_text(encoding="utf-8")
+    assert "EXTERIORLIGHTINGSERVICE" in svc_h_text
+    assert "RearLightingService" not in svc_h_text
+    assert "REARLIGHTINGSERVICE" not in svc_h_text
+
+    lua_text = (out_dir / "wireshark" / "arction_someip.lua").read_text(encoding="utf-8")
+    assert "ExteriorLightingService" in lua_text
+    assert "RearLightingService" not in lua_text

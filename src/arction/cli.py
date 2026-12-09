@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+from lxml import etree
 from rich.console import Console
 from rich.table import Table
 
@@ -14,11 +15,19 @@ from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import Diagnostic, LoadedProject, export_json_schemas, load_project
 from arction.core.slicer import slice_project_variant
 from arction.drc import Severity, create_default_engine
+from arction.exporters.arxml import export_arxml
 from arction.exporters.bundle import build_ecu_slice_bundle, build_variant_bundle
+from arction.exporters.c_headers import export_c_headers
 from arction.exporters.dbc import export_dbc
 from arction.exporters.diagram import DiagramView, export_mermaid
+from arction.exporters.graph_json import export_graph_json, export_portal_data
 from arction.exporters.icd import export_icd
+from arction.exporters.wireshark import export_wireshark
+from arction.importers.arxml_importer import import_arxml
 from arction.importers.dbc_importer import import_dbc
+
+AutosarVersion = Literal["r20-11", "r22-11", "r23-11", "r24-11", "r25-11", "r26-11"]
+ExportFormat = Literal["dbc", "icd", "arxml", "c-headers", "wireshark", "graph-json"]
 
 app = typer.Typer(
     name="arction",
@@ -27,7 +36,7 @@ app = typer.Typer(
 )
 import_app = typer.Typer(
     name="import",
-    help="Import legacy automotive databases (DBC) into Arction YAML modules.",
+    help="Import legacy automotive databases (DBC, ARXML) into Arction YAML modules.",
     no_args_is_help=True,
 )
 app.add_typer(import_app, name="import")
@@ -207,31 +216,57 @@ def export_cmd(
         typer.Argument(help="Path to the Arction architecture repository."),
     ] = Path("."),
     fmt: Annotated[
-        Literal["dbc", "icd"],
+        ExportFormat,
         typer.Option("--format", "-f", help="Export format."),
     ] = "dbc",
     variant: Annotated[
         str | None,
         typer.Option("--variant", help="Target 100% vehicle variant slice."),
     ] = None,
+    all_variants: Annotated[
+        bool,
+        typer.Option("--all-variants", help="Export across every declared vehicle variant."),
+    ] = False,
+    autosar_version: Annotated[
+        AutosarVersion,
+        typer.Option("--autosar-version", help="AUTOSAR schema release for ARXML export."),
+    ] = "r26-11",
     out: Annotated[
         Path,
         typer.Option("--out", "-o", help="Output directory for compiled artifacts."),
     ] = Path("dist/export"),
 ) -> None:
     """Compile validated Arction architecture into deterministic exchange formats."""
-    graphs = _resolve_graphs(path, variant=variant)
+    graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
-    vid, graph = graphs[0]
 
-    if fmt == "dbc":
-        written = export_dbc(graph, out)
-        for p in written:
-            console.print(f"[green]Wrote[/green] {p}")
-    elif fmt == "icd":
-        scope = f"Vehicle Variant `{vid}`" if vid else "Full Architecture"
-        written_icd = export_icd(graph, out / "icd.md", scope_label=scope)
-        console.print(f"[green]Wrote[/green] {written_icd}")
+    for vid, graph in graphs:
+        target_dir = (out / vid) if (all_variants and vid is not None) else out
+        if fmt == "dbc":
+            for p in export_dbc(graph, target_dir):
+                console.print(f"[green]Wrote[/green] {p}")
+        elif fmt == "icd":
+            scope = f"Vehicle Variant `{vid}`" if vid else "Full Architecture"
+            written_icd = export_icd(graph, target_dir / "icd.md", scope_label=scope)
+            console.print(f"[green]Wrote[/green] {written_icd}")
+        elif fmt == "arxml":
+            for p in export_arxml(graph, target_dir, autosar_version=autosar_version):
+                console.print(f"[green]Wrote[/green] {p}")
+        elif fmt == "c-headers":
+            for p in export_c_headers(graph, target_dir):
+                console.print(f"[green]Wrote[/green] {p}")
+        elif fmt == "wireshark":
+            written_lua = export_wireshark(graph, target_dir)
+            if written_lua:
+                for p in written_lua:
+                    console.print(f"[green]Wrote[/green] {p}")
+            else:
+                console.print(
+                    "[yellow]No SOME/IP services declared; no Lua dissector written.[/yellow]"
+                )
+        elif fmt == "graph-json":
+            written_json = export_graph_json(graph, target_dir / "graph.json", variant=vid)
+            console.print(f"[green]Wrote[/green] {written_json}")
 
 
 @app.command()
@@ -283,18 +318,22 @@ def build(
         bool,
         typer.Option("--all-variants", help="Build bundles for all declared vehicle variants."),
     ] = False,
+    autosar_version: Annotated[
+        AutosarVersion,
+        typer.Option("--autosar-version", help="AUTOSAR schema release for ARXML export."),
+    ] = "r26-11",
     out: Annotated[
         Path,
         typer.Option("--out", "-o", help="Output directory for release bundles."),
     ] = Path("dist"),
 ) -> None:
-    """Compile immutable SHA-256 checksummed release bundles (DBC, ICD, Diagrams)."""
+    """Compile SHA-256 checksummed bundles (DBC, ARXML, C99, Lua, ICD, Diagrams, JSON)."""
     graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
 
     for vid, graph in graphs:
         target = out / vid if vid else out
-        build_variant_bundle(graph, target, variant_id=vid)
+        build_variant_bundle(graph, target, variant_id=vid, autosar_version=autosar_version)
         console.print(f"[bold green]Built bundle[/bold green] {target} (manifest.sha256)")
 
 
@@ -312,17 +351,23 @@ def slice_cmd(
         str | None,
         typer.Option("--variant", help="Target 100% vehicle variant slice."),
     ] = None,
+    autosar_version: Annotated[
+        AutosarVersion,
+        typer.Option("--autosar-version", help="AUTOSAR schema release for ARXML export."),
+    ] = "r26-11",
     out: Annotated[
         Path,
         typer.Option("--out", "-o", help="Output directory for Tier-1 supplier package."),
     ] = Path("dist/slice"),
 ) -> None:
-    """Generate an isolated Tier-1 supplier bundle (DBC, ICD, manifest.sha256) for one ECU."""
+    """Generate an isolated Tier-1 bundle (DBC, ARXML, C99, Lua, ICD, manifest.sha256)."""
     graphs = _resolve_graphs(path, variant=variant)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
     vid, graph = graphs[0]
     try:
-        build_ecu_slice_bundle(graph, ecu, out, variant_id=vid)
+        build_ecu_slice_bundle(
+            graph, ecu, out, variant_id=vid, autosar_version=autosar_version
+        )
     except ValueError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
@@ -396,6 +441,64 @@ def import_dbc_cmd(
     )
     for w in report.warnings:
         console.print(f"[yellow]WARN:[/yellow] {w}")
+
+
+@import_app.command("arxml")
+def import_arxml_cmd(
+    arxml_file: Annotated[Path, typer.Argument(help="Path to AUTOSAR .arxml file.")],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for scaffolded Arction YAML."),
+    ] = Path("imported_arch"),
+) -> None:
+    """Import an AUTOSAR 3.x/4.x ARXML file into modular Arction YAML files."""
+    try:
+        report = import_arxml(arxml_file, out)
+    except (ValueError, OSError, etree.XMLSyntaxError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Imported[/bold green] {arxml_file.name} -> {out} "
+        f"({report.bus_count} buses, {report.ecu_count} ECUs, {report.frame_count} frames, "
+        f"{report.signal_count} signals, {report.service_count} services, "
+        f"{report.component_count} components)"
+    )
+    for w in report.warnings:
+        console.print(f"[yellow]WARN:[/yellow] {w}")
+
+
+@app.command("portal-data")
+def portal_data_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for Web Explorer JSON portal data."),
+    ] = Path("web-explorer/public/data"),
+    max_tags: Annotated[
+        int,
+        typer.Option("--max-tags", min=0, help="Maximum recent v* Git release tags to export."),
+    ] = 5,
+    include_scale: Annotated[
+        bool,
+        typer.Option(
+            "--include-scale/--no-include-scale",
+            help="Include synthetic 52-ECU / 1,050+ signal benchmark dataset.",
+        ),
+    ] = True,
+) -> None:
+    """Export normalized Graph JSON v2.0 datasets and manifest.json for the Web Explorer."""
+    _resolve_graphs(path, all_variants=True)
+    try:
+        export_portal_data(path, out, max_tags=max_tags, include_scale=include_scale)
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(f"[bold green]Exported portal data[/bold green] {out / 'manifest.json'}")
 
 
 @app.command()

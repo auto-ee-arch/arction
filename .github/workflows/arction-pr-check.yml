@@ -3,8 +3,9 @@ name: Arction Architecture PR & Release Check
 # Reusable workflow implementing Arction's 4-stage automotive AaC CI/CD pipeline:
 #   Stage 1: Parse, Schema & Graph Integrity across all vehicle variants
 #   Stage 2: Automotive DRC suite (--strict) + Semantic Diff
-#   Stage 3: Sticky PR Visual Review comment (Mermaid subgraph diff + per-variant bus load)
-#            and Safety / Breaking-Change governance policy gate
+#   Stage 3: Sticky PR Visual Review comment (Mermaid subgraph diff + per-variant bus load),
+#            Safety / Breaking-Change governance policy gate, and optional static Web Explorer
+#            HTML build verification (never deploys to GitHub Pages)
 #   Stage 4: Checksummed release artifact build & upload on merge / release tags
 #
 # NOTE: Callers invoking actions/checkout separately MUST use `fetch-depth: 0` so
@@ -41,6 +42,18 @@ on:
         description: "Fail PR check if breaking interface changes lack approval label"
         type: boolean
         default: true
+      verify_web_explorer:
+        description: "Verify Web Explorer static HTML build on PRs without deploying"
+        type: boolean
+        default: false
+      web_explorer_path:
+        description: "Relative path to the Web Explorer frontend directory"
+        type: string
+        default: "src/web-explorer"
+      web_base_path:
+        description: "Vite base path for static Web Explorer build verification"
+        type: string
+        default: "/arction/"
 
 permissions:
   contents: read
@@ -183,6 +196,34 @@ jobs:
             if (failures.length > 0) {
               core.setFailed(failures.join('\n'));
             }
+
+      - name: "Stage 3b: Export Web Explorer Graph JSON & Manifest (PR only, No Deploy)"
+        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            portal-data "${{ inputs.arch_path }}" \
+            --out "${{ inputs.web_explorer_path }}/public/data" \
+            --max-tags 0 --no-include-scale
+
+      - name: "Stage 3c: Set up Node.js for Web Explorer Verification (PR only)"
+        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "${{ inputs.web_explorer_path }}/package-lock.json"
+
+      - name: "Stage 3d: Verify Web Explorer Static HTML Build (PR only, No Deploy)"
+        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        working-directory: ${{ inputs.web_explorer_path }}
+        env:
+          VITE_BASE_PATH: ${{ inputs.web_base_path }}
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
 
       - name: "Stage 4: Compile Checksummed Release Bundles (Merge / Tag)"
         if: github.event_name != 'pull_request'

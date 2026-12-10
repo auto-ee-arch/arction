@@ -22,6 +22,7 @@ from arction.drc.safety import (
     FreedomFromInterferenceRule,
     LatencyBudgetRule,
     SafetySignalProtectionRule,
+    compute_chain_latency,
 )
 from arction.schema.project import ArctionConfig
 
@@ -64,6 +65,7 @@ __all__ = [
     "Severity",
     "WakeupPathConsistencyRule",
     "compute_bus_loads",
+    "compute_chain_latency",
     "create_default_engine",
     "load_plugin_rules",
     "occupied_bits",

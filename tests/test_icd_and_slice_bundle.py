@@ -64,8 +64,11 @@ def test_cli_build_all_variants_produces_verified_bundles(
         assert "c_headers/arction_services.h" in entries
         assert "wireshark/arction_someip.lua" in entries
         assert "icd/icd.md" in entries
+        assert "icd/icd.html" in entries
         assert "diagrams/topology.mmd" in entries
         assert "diagrams/functional.mmd" in entries
+        assert "diagrams/topology.d2" in entries
+        assert "diagrams/functional.d2" in entries
         assert "graph.json" in entries
 
     base_dbc = (out_dir / "base_ev" / "dbc" / "front_can.dbc").read_text(encoding="utf-8")

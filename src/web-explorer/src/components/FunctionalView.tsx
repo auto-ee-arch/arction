@@ -10,6 +10,7 @@ import {
 
 interface FunctionalViewProps {
   snapshotId: string;
+  compareSnapshotId?: string | null;
   payload: GraphPayload;
   basePayload: GraphPayload | null;
   diffResult: DiffResult | null;
@@ -24,6 +25,7 @@ interface FunctionalViewProps {
 
 export function FunctionalView({
   snapshotId,
+  compareSnapshotId,
   payload,
   basePayload,
   diffResult,
@@ -89,14 +91,36 @@ export function FunctionalView({
   }, [vp.nodes, basePayload, diffResult]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
-    return vp.edges.map((e) => ({
+    const edges: CanvasEdgeInput[] = vp.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
       label: e.interface,
       kind: e.chain_id,
+      diffStatus: diffResult?.statusById.get(e.interface),
     }));
-  }, [vp.edges]);
+    if (basePayload && diffResult) {
+      const existing = new Set(edges.map((e) => `${e.source}->${e.target}::${e.label}`));
+      for (const be of basePayload.viewpoints.functional.edges) {
+        const key = `${be.source}->${be.target}::${be.interface}`;
+        const isRemoved =
+          diffResult.statusById.get(be.interface) === 'removed' ||
+          diffResult.statusById.get(be.source) === 'removed' ||
+          diffResult.statusById.get(be.target) === 'removed';
+        if (isRemoved && !existing.has(key)) {
+          edges.push({
+            id: `removed::${be.id}`,
+            source: be.source,
+            target: be.target,
+            label: be.interface,
+            kind: be.chain_id,
+            diffStatus: 'removed',
+          });
+        }
+      }
+    }
+    return edges;
+  }, [vp.edges, basePayload, diffResult]);
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -289,7 +313,7 @@ export function FunctionalView({
           highlightedNodeIds={highlightedNodeIds}
           highlightedEdgeIds={highlightedEdgeIds}
           traceActive={traceActive}
-          cacheTag={diffResult ? 'diff' : ''}
+          cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
           onSelectNode={onSelectEntity}
         />
       </div>

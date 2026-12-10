@@ -1,0 +1,4538 @@
+{
+  "drc_summary": {
+    "error_count": 0,
+    "findings": [],
+    "warning_count": 0
+  },
+  "entities": {
+    "REQ-COMFORT-LIGHT-003": {
+      "asil": "QM",
+      "hash": "acbb2eafba34e2eae2edfbf228d2ed27cab2bfe645f7c226ed3f41e05180917f",
+      "kind": "requirement",
+      "name": "Exterior Welcome Lighting Animation",
+      "summary": {
+        "source": "local",
+        "status": "approved"
+      }
+    },
+    "REQ-EXT-LIGHT-012": {
+      "asil": "ASIL_B",
+      "hash": "0b45911fd94cfc7e36a1621c51e6634ce0ac28a43aaa0b3541e7a52d44d11013",
+      "kind": "requirement",
+      "name": "Automatic Low/High Beam Activation",
+      "summary": {
+        "source": "local",
+        "status": "approved"
+      }
+    },
+    "REQ-EXT-LIGHT-025": {
+      "asil": "ASIL_B",
+      "hash": "c28107c6eeb3884c0e1953bd9f994d3756c076e0c55c4754eab405c3327596f4",
+      "kind": "requirement",
+      "name": "Standby Rear Tail Light Activation",
+      "summary": {
+        "source": "local",
+        "status": "approved"
+      }
+    },
+    "REQ-SAF-LIGHT-001": {
+      "asil": "ASIL_B",
+      "hash": "fabb4a735e37838bb21e16747e500da4f812f7fbc118a5d925b3fcc8de4d39ee",
+      "kind": "requirement",
+      "name": "Prevent Unintended Loss of Exterior Headlight",
+      "summary": {
+        "source": "local",
+        "status": "approved"
+      }
+    },
+    "alloc:actuator.headlight_driver": {
+      "asil": "ASIL_B",
+      "hash": "8c4630b4bf6816a63fd2603a8cf488cdaec4088ff3cc24326c3cf3b9f49831fb",
+      "kind": "software_allocation",
+      "name": "headlight_driver",
+      "summary": {
+        "component_ref": "comp:actuator.headlight_driver",
+        "ecu_ref": "ecu:actuator_matrix_headlight",
+        "partition": null
+      }
+    },
+    "alloc:actuator.tail_light_driver": {
+      "asil": "ASIL_B",
+      "hash": "6af89bbe9dc1d627a191087b88f8fbe2f61a7ee7ee35906df4586cecc01cb3ae",
+      "kind": "software_allocation",
+      "name": "tail_light_driver",
+      "summary": {
+        "component_ref": "comp:actuator.tail_light_driver",
+        "ecu_ref": "ecu:actuator_tail_light",
+        "partition": null
+      }
+    },
+    "alloc:gateway.front_light_bridge": {
+      "asil": "ASIL_B",
+      "hash": "566ceb7fbcfca25db60f4a1b0b161f4ee8ff1af4fcb5a62cebeb04a7cc1ada02",
+      "kind": "software_allocation",
+      "name": "front_light_bridge",
+      "summary": {
+        "component_ref": "comp:gateway.front_light_bridge",
+        "ecu_ref": "ecu:zonal_front",
+        "partition": "safety_asil_b"
+      }
+    },
+    "alloc:gateway.rear_light_bridge": {
+      "asil": "ASIL_B",
+      "hash": "512dd5386c5895ce6856a2ba9d6c355b1c802ce01c87b99473402ffdd174dfdb",
+      "kind": "software_allocation",
+      "name": "rear_light_bridge",
+      "summary": {
+        "component_ref": "comp:gateway.rear_light_bridge",
+        "ecu_ref": "ecu:zonal_rear",
+        "partition": "safety_asil_b"
+      }
+    },
+    "alloc:logic.lighting_ctrl": {
+      "asil": "ASIL_B",
+      "hash": "08e14e86f77fc528c9009da16da0f413262712c0a7097a3b076b8f5ad1889f06",
+      "kind": "software_allocation",
+      "name": "lighting_ctrl",
+      "summary": {
+        "component_ref": "comp:logic.lighting_ctrl",
+        "ecu_ref": "ecu:central_compute",
+        "partition": "safety_asil_b"
+      }
+    },
+    "alloc:logic.welcome_animation": {
+      "asil": "QM",
+      "hash": "aee74ab2176fe6ca38592088a450e41a8308446e421bc13fcdca8be7334c88fb",
+      "kind": "software_allocation",
+      "name": "welcome_animation",
+      "summary": {
+        "component_ref": "comp:logic.welcome_animation",
+        "ecu_ref": "ecu:central_compute",
+        "partition": "comfort_qm"
+      }
+    },
+    "alloc:sensor.ambient_light": {
+      "asil": "ASIL_B",
+      "hash": "e2355a47422437d69ea6fd1966cdb61c4ba3be6fb6026aa4b8e8f8f630e5cdf7",
+      "kind": "software_allocation",
+      "name": "ambient_light",
+      "summary": {
+        "component_ref": "comp:sensor.ambient_light",
+        "ecu_ref": "ecu:sensor_ambient_light",
+        "partition": null
+      }
+    },
+    "bind:eth.lighting_service": {
+      "asil": "ASIL_B",
+      "hash": "018ce50685554355459a2c9e9594b5d2caf26c92f77b39a840c9c401eb6e8045",
+      "kind": "communication_binding",
+      "name": "lighting_service",
+      "summary": {
+        "bus_ref": "bus:eth_backbone",
+        "service_ref": "svc:lighting.set_beam_state"
+      }
+    },
+    "bind:eth.rear_lighting_service": {
+      "asil": "ASIL_B",
+      "hash": "db2685f438e4e755750de10f06fd78ad16d4b562faf15b10a31d13aabc321243",
+      "kind": "communication_binding",
+      "name": "rear_lighting_service",
+      "summary": {
+        "bus_ref": "bus:eth_backbone",
+        "service_ref": "svc:lighting.set_rear_tail_state"
+      }
+    },
+    "bind:front_can.lighting_cmd_01": {
+      "asil": "ASIL_B",
+      "hash": "35e8c2ce2b7b5252a785fb33503d2827213e0d1b560752dbf422be293414fe1f",
+      "kind": "communication_binding",
+      "name": "lighting_cmd_01",
+      "summary": {
+        "bus_ref": "bus:front_can",
+        "frame_ref": "frm:front_can.lighting_cmd_01"
+      }
+    },
+    "bind:front_can.sensor_cluster_01": {
+      "asil": "ASIL_B",
+      "hash": "cab88dba7af4f30305acd702180ab608ef287c94ca43d1cf7435e48de40b422d",
+      "kind": "communication_binding",
+      "name": "sensor_cluster_01",
+      "summary": {
+        "bus_ref": "bus:front_can",
+        "frame_ref": "frm:front_can.sensor_cluster_01"
+      }
+    },
+    "bind:front_can.welcome_cmd_01": {
+      "asil": "QM",
+      "hash": "b3030eb5e1d5d635fb98f8bd3a54f07651fdcb7d50a46c00a5832dc3905fcc77",
+      "kind": "communication_binding",
+      "name": "welcome_cmd_01",
+      "summary": {
+        "bus_ref": "bus:front_can",
+        "frame_ref": "frm:front_can.welcome_cmd_01"
+      }
+    },
+    "bind:rear_can.tail_cmd_01": {
+      "asil": "ASIL_B",
+      "hash": "5d2608ab729b5f25f101c7b9d7baecc3395fb21648f310ceddbef358298f74e5",
+      "kind": "communication_binding",
+      "name": "tail_cmd_01",
+      "summary": {
+        "bus_ref": "bus:rear_can",
+        "frame_ref": "frm:rear_can.tail_cmd_01"
+      }
+    },
+    "bus:eth_backbone": {
+      "asil": "QM",
+      "hash": "5548397c5038e55f3426e8baa7270718248712814aa2fca14b9946798c520889",
+      "kind": "bus",
+      "name": "EthBackbone",
+      "summary": {
+        "bitrate_kbps": 1000000,
+        "bus_type": "AUTOMOTIVE_ETHERNET",
+        "node_count": 3,
+        "vlan_id": 10
+      }
+    },
+    "bus:front_can": {
+      "asil": "QM",
+      "hash": "0c1c3ca31022876ae519882371785eb147ea61bd39925e651cd7e348fbf94b83",
+      "kind": "bus",
+      "name": "FrontCANFD",
+      "summary": {
+        "bitrate_kbps": 500,
+        "bus_type": "CAN_FD",
+        "node_count": 3,
+        "vlan_id": null
+      }
+    },
+    "bus:rear_can": {
+      "asil": "QM",
+      "hash": "c1c581c8a059341b0695e0474e7a7ddd497306f8994a170bc0f9196a8825bbbf",
+      "kind": "bus",
+      "name": "RearCAN",
+      "summary": {
+        "bitrate_kbps": 500,
+        "bus_type": "CAN",
+        "node_count": 2,
+        "vlan_id": null
+      }
+    },
+    "comp:actuator.headlight_driver": {
+      "asil": "ASIL_B",
+      "hash": "396cc64824371877fc163466c9652dca232142ef411b5da5986bf4bc5462d212",
+      "kind": "component",
+      "name": "MatrixHeadlightDriver",
+      "summary": {
+        "inputs": 2,
+        "outputs": 0,
+        "period_ms": 5.0
+      }
+    },
+    "comp:actuator.tail_light_driver": {
+      "asil": "ASIL_B",
+      "hash": "95c70c73c1d46ecd98652fa08ea65a0a0d9c626f9575d568e471aba20aaa67a2",
+      "kind": "component",
+      "name": "RearTailLightDriver",
+      "summary": {
+        "inputs": 1,
+        "outputs": 0,
+        "period_ms": 5.0
+      }
+    },
+    "comp:gateway.front_light_bridge": {
+      "asil": "ASIL_B",
+      "hash": "9078b52e3d114d94dfecfce1405fb6b17c0bb84c7d90b4d8545b81ce6e70c7e6",
+      "kind": "component",
+      "name": "FrontZoneLightBridge",
+      "summary": {
+        "inputs": 2,
+        "outputs": 2,
+        "period_ms": 5.0
+      }
+    },
+    "comp:gateway.rear_light_bridge": {
+      "asil": "ASIL_B",
+      "hash": "e1d4f900e31fbf32c919af3154a73be4fbc6572ebf8792da6204bd77a4d14908",
+      "kind": "component",
+      "name": "RearZoneLightBridge",
+      "summary": {
+        "inputs": 1,
+        "outputs": 1,
+        "period_ms": 5.0
+      }
+    },
+    "comp:logic.lighting_ctrl": {
+      "asil": "ASIL_B",
+      "hash": "7e376ac5385df127dacb310435fb63f0983b87a9f2b012530327b78c5e181f18",
+      "kind": "component",
+      "name": "AutoLightingController",
+      "summary": {
+        "inputs": 2,
+        "outputs": 2,
+        "period_ms": 10.0
+      }
+    },
+    "comp:logic.welcome_animation": {
+      "asil": "QM",
+      "hash": "7cc3f3f67aec27c22699ab4d71d0e85715019e22f4adc5d2ac10ad08d7b54049",
+      "kind": "component",
+      "name": "WelcomeLightAnimation",
+      "summary": {
+        "inputs": 0,
+        "outputs": 1,
+        "period_ms": 50.0
+      }
+    },
+    "comp:sensor.ambient_light": {
+      "asil": "ASIL_B",
+      "hash": "b6c9ed1a73264292f06cf10282dd73b9961163eac0d3281854f2629efaac4891",
+      "kind": "component",
+      "name": "AmbientLightSensorApp",
+      "summary": {
+        "inputs": 0,
+        "outputs": 2,
+        "period_ms": 10.0
+      }
+    },
+    "ecu:actuator_matrix_headlight": {
+      "asil": "ASIL_B",
+      "hash": "d17a20f4adc298b66fc084bb8791d5ab06bda78400e117734e4c7f74b95cc9e0",
+      "kind": "ecu",
+      "name": "MatrixHeadlightModule",
+      "summary": {
+        "ecu_type": "ACTUATOR",
+        "ip_address": null,
+        "os_platform": "AUTOSAR_CP",
+        "wake_capable": false
+      }
+    },
+    "ecu:actuator_tail_light": {
+      "asil": "ASIL_B",
+      "hash": "8b1568ec21c0ccdd57655b7221cb5c7986b7d9abf4b9377a9d5f9afb262d277a",
+      "kind": "ecu",
+      "name": "RearTailLightModule",
+      "summary": {
+        "ecu_type": "ACTUATOR",
+        "ip_address": null,
+        "os_platform": "AUTOSAR_CP",
+        "wake_capable": true
+      }
+    },
+    "ecu:central_compute": {
+      "asil": "ASIL_D",
+      "hash": "c45d369a7923ef4a4094cfe79acee0de9772eced6b302b890c0c0e00dd35728e",
+      "kind": "ecu",
+      "name": "CentralCompute",
+      "summary": {
+        "ecu_type": "CENTRAL_COMPUTE",
+        "ip_address": "10.10.1.10",
+        "os_platform": "AUTOSAR_AP",
+        "wake_capable": true
+      }
+    },
+    "ecu:sensor_ambient_light": {
+      "asil": "ASIL_B",
+      "hash": "b2319aad9b5b2258795a4e02ba4a770a0197f729fc20311b8b7f0a9dc42d5910",
+      "kind": "ecu",
+      "name": "AmbientLightSensor",
+      "summary": {
+        "ecu_type": "SMART_SENSOR",
+        "ip_address": null,
+        "os_platform": "BAREMETAL",
+        "wake_capable": false
+      }
+    },
+    "ecu:zonal_front": {
+      "asil": "ASIL_D",
+      "hash": "e3a531704dbe6185ec330ac84fb0745052ee6279772be00b9a53362d9338c685",
+      "kind": "ecu",
+      "name": "FrontZoneController",
+      "summary": {
+        "ecu_type": "ZONAL",
+        "ip_address": "10.10.1.20",
+        "os_platform": "AUTOSAR_CP",
+        "wake_capable": true
+      }
+    },
+    "ecu:zonal_rear": {
+      "asil": "ASIL_B",
+      "hash": "fcf68e4092c142e25f1c90f6ef004e673f4dbcd94ceb67a3df28d4e371aa5664",
+      "kind": "ecu",
+      "name": "RearZoneController",
+      "summary": {
+        "ecu_type": "ZONAL",
+        "ip_address": "10.10.1.30",
+        "os_platform": "AUTOSAR_CP",
+        "wake_capable": true
+      }
+    },
+    "fc:lighting.auto_headlight": {
+      "asil": "ASIL_B",
+      "hash": "f16dd3fe3a13fcea798077cd7d622da1510d89a153ab8d0d8d5220bff8da1101",
+      "kind": "chain",
+      "name": "AutoHeadlightControl",
+      "summary": {
+        "active_in_standby": false,
+        "e2e_latency_budget_ms": 100.0,
+        "steps": 4
+      }
+    },
+    "fc:lighting.rear_tail_light": {
+      "asil": "ASIL_B",
+      "hash": "38c5737ee144775954b9c1677e8fe5adc005698390b5c5bd8b8de832b15a6db1",
+      "kind": "chain",
+      "name": "RearTailLightControl",
+      "summary": {
+        "active_in_standby": true,
+        "e2e_latency_budget_ms": 80.0,
+        "steps": 2
+      }
+    },
+    "frm:front_can.lighting_cmd_01": {
+      "asil": "ASIL_B",
+      "hash": "52cb93ab5e706e3e36daef56c82794147bcd232b4aade5ab245908a6e77f992f",
+      "kind": "frame",
+      "name": "LightingCmd_01",
+      "summary": {
+        "bus_type": "CAN_FD",
+        "can_id": "0x250",
+        "cycle_time_ms": 20.0,
+        "dlc": 8,
+        "signal_count": 4
+      }
+    },
+    "frm:front_can.sensor_cluster_01": {
+      "asil": "ASIL_B",
+      "hash": "77f6be42b6bc944a866bf3bf528935bc94018a8218e678fdf28ef2dd74bd12b6",
+      "kind": "frame",
+      "name": "SensorCluster_01",
+      "summary": {
+        "bus_type": "CAN_FD",
+        "can_id": "0x240",
+        "cycle_time_ms": 20.0,
+        "dlc": 16,
+        "signal_count": 4
+      }
+    },
+    "frm:front_can.welcome_cmd_01": {
+      "asil": "QM",
+      "hash": "7cdb36b81df4f6112ab3cd48ea1a686b4be9b8b37c29fb155ef513a46df6c58c",
+      "kind": "frame",
+      "name": "WelcomeCmd_01",
+      "summary": {
+        "bus_type": "CAN_FD",
+        "can_id": "0x260",
+        "cycle_time_ms": null,
+        "dlc": 8,
+        "signal_count": 1
+      }
+    },
+    "frm:rear_can.tail_cmd_01": {
+      "asil": "ASIL_B",
+      "hash": "be9d853d9d1a88e43d4ff6297c68e159721437d6a9b424e333bf2866e0b4e54f",
+      "kind": "frame",
+      "name": "TailCmd_01",
+      "summary": {
+        "bus_type": "CAN",
+        "can_id": "0x310",
+        "cycle_time_ms": 20.0,
+        "dlc": 8,
+        "signal_count": 3
+      }
+    },
+    "pinout:cc.eth_backbone": {
+      "asil": "QM",
+      "hash": "21d761214164fce300386de979ab05163c026f3e3a391fe3ddb00398ac01e6d2",
+      "kind": "pinout_mapping",
+      "name": "eth_backbone",
+      "summary": {
+        "connector_id": "conn:cc_eth",
+        "ecu_ref": "ecu:central_compute",
+        "logical_ref": "bus:eth_backbone",
+        "pin": "E1"
+      }
+    },
+    "pinout:zf.eth_backbone": {
+      "asil": "QM",
+      "hash": "1a7241955e7b828d7a5d35fad4526f8358448038efb63f3185c5496a3f9b2de6",
+      "kind": "pinout_mapping",
+      "name": "eth_backbone",
+      "summary": {
+        "connector_id": "conn:zf_a",
+        "ecu_ref": "ecu:zonal_front",
+        "logical_ref": "bus:eth_backbone",
+        "pin": "A20"
+      }
+    },
+    "pinout:zf.front_can_h": {
+      "asil": "QM",
+      "hash": "b934b0b463446b060ad22483bc42baf7192513443b03edb8d1d3f87111acdc45",
+      "kind": "pinout_mapping",
+      "name": "front_can_h",
+      "summary": {
+        "connector_id": "conn:zf_a",
+        "ecu_ref": "ecu:zonal_front",
+        "logical_ref": "bus:front_can",
+        "pin": "A1"
+      }
+    },
+    "pinout:zf.front_can_l": {
+      "asil": "QM",
+      "hash": "fa41db2146e406580aff806234e6867de8dad4bfa07cddb065a0833ac3b4ac0b",
+      "kind": "pinout_mapping",
+      "name": "front_can_l",
+      "summary": {
+        "connector_id": "conn:zf_a",
+        "ecu_ref": "ecu:zonal_front",
+        "logical_ref": "bus:front_can",
+        "pin": "A2"
+      }
+    },
+    "pinout:zr.eth_backbone": {
+      "asil": "QM",
+      "hash": "7a8c2bba5ce8bc224301e4fa4c683d26957ea2c50f8d9edef537099d4767b60f",
+      "kind": "pinout_mapping",
+      "name": "eth_backbone",
+      "summary": {
+        "connector_id": "conn:zr_a",
+        "ecu_ref": "ecu:zonal_rear",
+        "logical_ref": "bus:eth_backbone",
+        "pin": "B20"
+      }
+    },
+    "pinout:zr.rear_can_h": {
+      "asil": "QM",
+      "hash": "800837bd305a0b490d98a0262420a6624fa0fa1a97dc131f66628a3c33fe8220",
+      "kind": "pinout_mapping",
+      "name": "rear_can_h",
+      "summary": {
+        "connector_id": "conn:zr_a",
+        "ecu_ref": "ecu:zonal_rear",
+        "logical_ref": "bus:rear_can",
+        "pin": "B1"
+      }
+    },
+    "pinout:zr.rear_can_l": {
+      "asil": "QM",
+      "hash": "50cdcc296cb2a4a16a45f081f436b07b54fa13b86dc6195813583b695451b3ae",
+      "kind": "pinout_mapping",
+      "name": "rear_can_l",
+      "summary": {
+        "connector_id": "conn:zr_a",
+        "ecu_ref": "ecu:zonal_rear",
+        "logical_ref": "bus:rear_can",
+        "pin": "B2"
+      }
+    },
+    "pwr:pdc_main": {
+      "asil": "QM",
+      "hash": "b14317ec14a8f0c392dd5be7c2f35c85d968e1e11289fd3075e4bdde36b3d634",
+      "kind": "power_domain",
+      "name": "MainPowerDistributionCenter",
+      "summary": {
+        "channel_count": 6,
+        "supply_voltage_v": 12.0
+      }
+    },
+    "pwr:pdc_main.efuse_01": {
+      "asil": "QM",
+      "hash": "3fa6b45c7272751b6d1a296524c8056cccdc084dbd4353bd557f2ef5634fb18f",
+      "kind": "fuse_channel",
+      "name": "eFuse_01_CentralCompute",
+      "summary": {
+        "rated_current_a": 40.0,
+        "wake_capable": true
+      }
+    },
+    "pwr:pdc_main.efuse_04": {
+      "asil": "QM",
+      "hash": "10320b3a8f9be166cd29bbd9809fb28b9d53af4eae1666e164691e929940dbf0",
+      "kind": "fuse_channel",
+      "name": "eFuse_04_FrontZone",
+      "summary": {
+        "rated_current_a": 45.0,
+        "wake_capable": true
+      }
+    },
+    "pwr:pdc_main.efuse_05": {
+      "asil": "QM",
+      "hash": "f87eec541573ba755fa7a0c99538e4309c731cfa33be10e23730c62fdb627d84",
+      "kind": "fuse_channel",
+      "name": "eFuse_05_FrontSensors",
+      "summary": {
+        "rated_current_a": 5.0,
+        "wake_capable": false
+      }
+    },
+    "pwr:pdc_main.efuse_06": {
+      "asil": "QM",
+      "hash": "bb2a8b0c291d1eefb38794da2df6afab6b3bcb153f6601db87430feb95b38326",
+      "kind": "fuse_channel",
+      "name": "eFuse_06_FrontHeadlights",
+      "summary": {
+        "rated_current_a": 15.0,
+        "wake_capable": false
+      }
+    },
+    "pwr:pdc_main.efuse_07": {
+      "asil": "QM",
+      "hash": "15933acf86ca81b24004279fabfb7ec256c3842aafdbe155df72841eca219ba2",
+      "kind": "fuse_channel",
+      "name": "eFuse_07_RearZone",
+      "summary": {
+        "rated_current_a": 30.0,
+        "wake_capable": true
+      }
+    },
+    "pwr:pdc_main.efuse_08": {
+      "asil": "QM",
+      "hash": "05ce5a9c880bdf59062d081d5fe21ac91a9c2f060f061ffcb38fbdae975df26d",
+      "kind": "fuse_channel",
+      "name": "eFuse_08_RearTailLights",
+      "summary": {
+        "rated_current_a": 10.0,
+        "wake_capable": true
+      }
+    },
+    "route:zf.ambient_lux_to_eth": {
+      "asil": "ASIL_B",
+      "hash": "6e044447654fbd7156dcb27f326190f1b6f7158c9a7d4a86a76cbca0aa7ddf44",
+      "kind": "signal_routing",
+      "name": "ambient_lux_to_eth",
+      "summary": {
+        "gateway_ecu_ref": "ecu:zonal_front",
+        "latency_ms": 3.0,
+        "source_bus_ref": "bus:front_can",
+        "target_bus_ref": "bus:eth_backbone"
+      }
+    },
+    "route:zf.ambient_valid_to_eth": {
+      "asil": "ASIL_B",
+      "hash": "1ad7dbb78645a051115b21e37ae5af469b98382324a5e0067192c88b40bf7b60",
+      "kind": "signal_routing",
+      "name": "ambient_valid_to_eth",
+      "summary": {
+        "gateway_ecu_ref": "ecu:zonal_front",
+        "latency_ms": 3.0,
+        "source_bus_ref": "bus:front_can",
+        "target_bus_ref": "bus:eth_backbone"
+      }
+    },
+    "route:zf.welcome_from_eth": {
+      "asil": "QM",
+      "hash": "2a777e2d483e1071d68dd5f64e0fcd47f9a381005e090c97f5eb73f596743213",
+      "kind": "signal_routing",
+      "name": "welcome_from_eth",
+      "summary": {
+        "gateway_ecu_ref": "ecu:zonal_front",
+        "latency_ms": 4.0,
+        "source_bus_ref": "bus:eth_backbone",
+        "target_bus_ref": "bus:front_can"
+      }
+    },
+    "sig:body.ambient_light_lux": {
+      "asil": "ASIL_B",
+      "hash": "77bc1a6e15a12eac118e969b5d91d91abde07f286b95ea8c3a16ba3dfe2683f2",
+      "kind": "signal",
+      "name": "AmbientLightLux",
+      "summary": {
+        "bit_length": 12,
+        "datatype": "uint16",
+        "e2e_profile": "PROFILE_01",
+        "unit": "lx"
+      }
+    },
+    "sig:body.ambient_light_valid": {
+      "asil": "ASIL_B",
+      "hash": "27a5ed51dbf7cd0100178324267b67bab2b7bb23241b4c43e6d0b40b4a11a7dc",
+      "kind": "signal",
+      "name": "AmbientLightValid",
+      "summary": {
+        "bit_length": 1,
+        "datatype": "bool",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.headlight_beam_cmd": {
+      "asil": "ASIL_B",
+      "hash": "09945a76d470b8d9a0bae2a76d62e8f80ae288f6e78708e61abdc42508ac4c3e",
+      "kind": "signal",
+      "name": "HeadlightBeamCmd",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "enum",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.lighting_cmd_01_cnt": {
+      "asil": "ASIL_B",
+      "hash": "5703e4cd7106072b0eac27a18b341ad41b2cca69424a2270f282312938be9dcd",
+      "kind": "signal",
+      "name": "LightingCmd01_AliveCnt",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.lighting_cmd_01_crc": {
+      "asil": "ASIL_B",
+      "hash": "d318946bd00873d66ebc04dc88361df93a971da7c5bef7735b09a1a38dccf1ae",
+      "kind": "signal",
+      "name": "LightingCmd01_CRC",
+      "summary": {
+        "bit_length": 8,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.matrix_zone_mask": {
+      "asil": "ASIL_B",
+      "hash": "77f68046bff3a8156c1beca99feea76cf448af5ab95dc83a2cd99d1ae31b1cad",
+      "kind": "signal",
+      "name": "MatrixZoneMask",
+      "summary": {
+        "bit_length": 16,
+        "datatype": "uint16",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.rear_tail_cmd": {
+      "asil": "ASIL_B",
+      "hash": "046cbac4f40481ea4450261c178dc1ba73a0d5dc5f98001ae858f6411af2fcdf",
+      "kind": "signal",
+      "name": "RearTailCmd",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "enum",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.sensor_cluster_01_cnt": {
+      "asil": "ASIL_B",
+      "hash": "290c8c43e40ec74537fedb8b2abc076d2523fa739d8ed0638adebfd84f3b2b4b",
+      "kind": "signal",
+      "name": "SensorCluster01_AliveCnt",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.sensor_cluster_01_crc": {
+      "asil": "ASIL_B",
+      "hash": "6b50d1512378b957b6914525dabd3a3d62cf015628e99ff0fdcfdf81da6d157c",
+      "kind": "signal",
+      "name": "SensorCluster01_CRC",
+      "summary": {
+        "bit_length": 8,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.tail_cmd_01_cnt": {
+      "asil": "ASIL_B",
+      "hash": "f1ed492293e045e962f9ac1f61268f72d47b6381402a0d02625cec0e5aea08d4",
+      "kind": "signal",
+      "name": "TailCmd01_AliveCnt",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.tail_cmd_01_crc": {
+      "asil": "ASIL_B",
+      "hash": "0a7740eb7890ed3cf3679648df7e8f57ce6da30100aa446b95e21367dd457ff2",
+      "kind": "signal",
+      "name": "TailCmd01_CRC",
+      "summary": {
+        "bit_length": 8,
+        "datatype": "uint8",
+        "e2e_profile": "PROFILE_01",
+        "unit": ""
+      }
+    },
+    "sig:body.welcome_mode_cmd": {
+      "asil": "QM",
+      "hash": "4b8b3a1d5b877a74e13300470b3cb043baf2b5850ae8b6d562161ea54ad9e445",
+      "kind": "signal",
+      "name": "WelcomeModeCmd",
+      "summary": {
+        "bit_length": 4,
+        "datatype": "enum",
+        "e2e_profile": "NONE",
+        "unit": ""
+      }
+    },
+    "svc:lighting.set_beam_state": {
+      "asil": "ASIL_B",
+      "hash": "153cdb1a9930098b727d0a1daee00321992f5dfd0ae79be642ea2f577eb64ddc",
+      "kind": "service",
+      "name": "ExteriorLightingService",
+      "summary": {
+        "major_version": 1,
+        "minor_version": 0,
+        "service_id": "0x1201"
+      }
+    },
+    "svc:lighting.set_rear_tail_state": {
+      "asil": "ASIL_B",
+      "hash": "b974f71c1248d08f6ac358fb56c08646e8cb083e9ffced4ef94bf4a74edd358e",
+      "kind": "service",
+      "name": "RearLightingService",
+      "summary": {
+        "major_version": 1,
+        "minor_version": 0,
+        "service_id": "0x1202"
+      }
+    }
+  },
+  "locations": {
+    "REQ-COMFORT-LIGHT-003": "requirements/lighting_reqs.yaml:20",
+    "REQ-EXT-LIGHT-012": "requirements/lighting_reqs.yaml:2",
+    "REQ-EXT-LIGHT-025": "requirements/lighting_reqs.yaml:14",
+    "REQ-SAF-LIGHT-001": "requirements/lighting_reqs.yaml:8",
+    "alloc:actuator.headlight_driver": "deployment/sw_allocation.yaml:38",
+    "alloc:actuator.tail_light_driver": "deployment/sw_allocation.yaml:54",
+    "alloc:gateway.front_light_bridge": "deployment/sw_allocation.yaml:29",
+    "alloc:gateway.rear_light_bridge": "deployment/sw_allocation.yaml:45",
+    "alloc:logic.lighting_ctrl": "deployment/sw_allocation.yaml:9",
+    "alloc:logic.welcome_animation": "deployment/sw_allocation.yaml:19",
+    "alloc:sensor.ambient_light": "deployment/sw_allocation.yaml:2",
+    "bind:eth.lighting_service": "deployment/comm_binding.yaml:46",
+    "bind:eth.rear_lighting_service": "deployment/comm_binding.yaml:61",
+    "bind:front_can.lighting_cmd_01": "deployment/comm_binding.yaml:13",
+    "bind:front_can.sensor_cluster_01": "deployment/comm_binding.yaml:2",
+    "bind:front_can.welcome_cmd_01": "deployment/comm_binding.yaml:24",
+    "bind:rear_can.tail_cmd_01": "deployment/comm_binding.yaml:35",
+    "bus:eth_backbone": "topology/networks/front_can.yaml:24",
+    "bus:front_can": "topology/networks/front_can.yaml:2",
+    "bus:rear_can": "topology/networks/front_can.yaml:14",
+    "comp:actuator.headlight_driver": "functional/components/lighting_logic.yaml:69",
+    "comp:actuator.tail_light_driver": "functional/components/lighting_logic.yaml:98",
+    "comp:gateway.front_light_bridge": "functional/components/lighting_logic.yaml:49",
+    "comp:gateway.rear_light_bridge": "functional/components/lighting_logic.yaml:84",
+    "comp:logic.lighting_ctrl": "functional/components/lighting_logic.yaml:18",
+    "comp:logic.welcome_animation": "functional/components/lighting_logic.yaml:38",
+    "comp:sensor.ambient_light": "functional/components/lighting_logic.yaml:2",
+    "ecu:actuator_matrix_headlight": "topology/ecus/zonal_front.yaml:46",
+    "ecu:actuator_tail_light": "topology/ecus/zonal_rear.yaml:24",
+    "ecu:central_compute": "topology/ecus/central_compute.yaml:2",
+    "ecu:sensor_ambient_light": "topology/ecus/zonal_front.yaml:27",
+    "ecu:zonal_front": "topology/ecus/zonal_front.yaml:2",
+    "ecu:zonal_rear": "topology/ecus/zonal_rear.yaml:2",
+    "fc:lighting.auto_headlight": "functional/chains/auto_headlight.yaml:2",
+    "fc:lighting.rear_tail_light": "functional/chains/auto_headlight.yaml:26",
+    "frm:front_can.lighting_cmd_01": "interfaces/pdus_frames/body_can_fd.yaml:36",
+    "frm:front_can.sensor_cluster_01": "interfaces/pdus_frames/body_can_fd.yaml:2",
+    "frm:front_can.welcome_cmd_01": "interfaces/pdus_frames/body_can_fd.yaml:70",
+    "frm:rear_can.tail_cmd_01": "interfaces/pdus_frames/body_can_fd.yaml:88",
+    "pinout:cc.eth_backbone": "deployment/pinout_mapping.yaml:23",
+    "pinout:zf.eth_backbone": "deployment/pinout_mapping.yaml:16",
+    "pinout:zf.front_can_h": "deployment/pinout_mapping.yaml:2",
+    "pinout:zf.front_can_l": "deployment/pinout_mapping.yaml:9",
+    "pinout:zr.eth_backbone": "deployment/pinout_mapping.yaml:44",
+    "pinout:zr.rear_can_h": "deployment/pinout_mapping.yaml:30",
+    "pinout:zr.rear_can_l": "deployment/pinout_mapping.yaml:37",
+    "pwr:pdc_main": "topology/power/pdc_distribution.yaml:2",
+    "pwr:pdc_main.efuse_01": "topology/power/pdc_distribution.yaml:7",
+    "pwr:pdc_main.efuse_04": "topology/power/pdc_distribution.yaml:12",
+    "pwr:pdc_main.efuse_05": "topology/power/pdc_distribution.yaml:17",
+    "pwr:pdc_main.efuse_06": "topology/power/pdc_distribution.yaml:22",
+    "pwr:pdc_main.efuse_07": "topology/power/pdc_distribution.yaml:27",
+    "pwr:pdc_main.efuse_08": "topology/power/pdc_distribution.yaml:32",
+    "route:zf.ambient_lux_to_eth": "deployment/signal_routing.yaml:2",
+    "route:zf.ambient_valid_to_eth": "deployment/signal_routing.yaml:13",
+    "route:zf.welcome_from_eth": "deployment/signal_routing.yaml:24",
+    "sig:body.ambient_light_lux": "interfaces/signals/body_signals.yaml:26",
+    "sig:body.ambient_light_valid": "interfaces/signals/body_signals.yaml:42",
+    "sig:body.headlight_beam_cmd": "interfaces/signals/body_signals.yaml:76",
+    "sig:body.lighting_cmd_01_cnt": "interfaces/signals/body_signals.yaml:64",
+    "sig:body.lighting_cmd_01_crc": "interfaces/signals/body_signals.yaml:52",
+    "sig:body.matrix_zone_mask": "interfaces/signals/body_signals.yaml:94",
+    "sig:body.rear_tail_cmd": "interfaces/signals/body_signals.yaml:150",
+    "sig:body.sensor_cluster_01_cnt": "interfaces/signals/body_signals.yaml:14",
+    "sig:body.sensor_cluster_01_crc": "interfaces/signals/body_signals.yaml:2",
+    "sig:body.tail_cmd_01_cnt": "interfaces/signals/body_signals.yaml:137",
+    "sig:body.tail_cmd_01_crc": "interfaces/signals/body_signals.yaml:124",
+    "sig:body.welcome_mode_cmd": "interfaces/signals/body_signals.yaml:107",
+    "svc:lighting.set_beam_state": "interfaces/services/lighting_service.yaml:2",
+    "svc:lighting.set_rear_tail_state": "interfaces/services/lighting_service.yaml:29"
+  },
+  "meta": {
+    "counts": {
+      "allocations": 7,
+      "buses": 3,
+      "chains": 2,
+      "comm_bindings": 6,
+      "components": 7,
+      "ecus": 6,
+      "frames": 4,
+      "fuse_channels": 6,
+      "pinouts": 7,
+      "power_domains": 1,
+      "requirements": 4,
+      "routings": 3,
+      "services": 2,
+      "signals": 12
+    },
+    "dataset": "auto_headlight_poc",
+    "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims)",
+    "project_name": "auto-headlight-poc",
+    "release": "main",
+    "schema_version": "2.0",
+    "variant": "flagship_ev"
+  },
+  "search_index": [
+    {
+      "asil": "QM",
+      "id": "bus:eth_backbone",
+      "kind": "bus",
+      "name": "EthBackbone",
+      "req_refs": [],
+      "subtitle": "AUTOMOTIVE_ETHERNET 1000000 kbps",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "bus:front_can",
+      "kind": "bus",
+      "name": "FrontCANFD",
+      "req_refs": [],
+      "subtitle": "CAN_FD 500 kbps",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "bus:rear_can",
+      "kind": "bus",
+      "name": "RearCAN",
+      "req_refs": [],
+      "subtitle": "CAN 500 kbps",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fc:lighting.auto_headlight",
+      "kind": "chain",
+      "name": "AutoHeadlightControl",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "budget 100ms",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fc:lighting.rear_tail_light",
+      "kind": "chain",
+      "name": "RearTailLightControl",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "budget 80ms",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:actuator.headlight_driver",
+      "kind": "component",
+      "name": "MatrixHeadlightDriver",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "ecu:actuator_matrix_headlight",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:actuator.tail_light_driver",
+      "kind": "component",
+      "name": "RearTailLightDriver",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ecu:actuator_tail_light",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:gateway.front_light_bridge",
+      "kind": "component",
+      "name": "FrontZoneLightBridge",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "ecu:zonal_front",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:gateway.rear_light_bridge",
+      "kind": "component",
+      "name": "RearZoneLightBridge",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ecu:zonal_rear",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:logic.lighting_ctrl",
+      "kind": "component",
+      "name": "AutoLightingController",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "ecu:central_compute",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "QM",
+      "id": "comp:logic.welcome_animation",
+      "kind": "component",
+      "name": "WelcomeLightAnimation",
+      "req_refs": [
+        "REQ-COMFORT-LIGHT-003"
+      ],
+      "subtitle": "ecu:central_compute",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "comp:sensor.ambient_light",
+      "kind": "component",
+      "name": "AmbientLightSensorApp",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "ecu:sensor_ambient_light",
+      "tags": [],
+      "viewpoint": "functional"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "ecu:actuator_matrix_headlight",
+      "kind": "ecu",
+      "name": "MatrixHeadlightModule",
+      "req_refs": [],
+      "subtitle": "ACTUATOR / AUTOSAR_CP",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "ecu:actuator_tail_light",
+      "kind": "ecu",
+      "name": "RearTailLightModule",
+      "req_refs": [],
+      "subtitle": "ACTUATOR / AUTOSAR_CP",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_D",
+      "id": "ecu:central_compute",
+      "kind": "ecu",
+      "name": "CentralCompute",
+      "req_refs": [],
+      "subtitle": "CENTRAL_COMPUTE / AUTOSAR_AP",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "ecu:sensor_ambient_light",
+      "kind": "ecu",
+      "name": "AmbientLightSensor",
+      "req_refs": [],
+      "subtitle": "SMART_SENSOR / BAREMETAL",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_D",
+      "id": "ecu:zonal_front",
+      "kind": "ecu",
+      "name": "FrontZoneController",
+      "req_refs": [],
+      "subtitle": "ZONAL / AUTOSAR_CP",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "ecu:zonal_rear",
+      "kind": "ecu",
+      "name": "RearZoneController",
+      "req_refs": [],
+      "subtitle": "ZONAL / AUTOSAR_CP",
+      "tags": [],
+      "viewpoint": "physical"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "frm:front_can.lighting_cmd_01",
+      "kind": "frame",
+      "name": "LightingCmd_01",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "CAN_FD 0x250 (DLC 8)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "frm:front_can.sensor_cluster_01",
+      "kind": "frame",
+      "name": "SensorCluster_01",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "CAN_FD 0x240 (DLC 16)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "frm:front_can.welcome_cmd_01",
+      "kind": "frame",
+      "name": "WelcomeCmd_01",
+      "req_refs": [
+        "REQ-COMFORT-LIGHT-003"
+      ],
+      "subtitle": "CAN_FD 0x260 (DLC 8)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "frm:rear_can.tail_cmd_01",
+      "kind": "frame",
+      "name": "TailCmd_01",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "CAN 0x310 (DLC 8)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_01",
+      "kind": "fuse_channel",
+      "name": "eFuse_01_CentralCompute",
+      "req_refs": [],
+      "subtitle": "40A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_04",
+      "kind": "fuse_channel",
+      "name": "eFuse_04_FrontZone",
+      "req_refs": [],
+      "subtitle": "45A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_05",
+      "kind": "fuse_channel",
+      "name": "eFuse_05_FrontSensors",
+      "req_refs": [],
+      "subtitle": "5A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_06",
+      "kind": "fuse_channel",
+      "name": "eFuse_06_FrontHeadlights",
+      "req_refs": [],
+      "subtitle": "15A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_07",
+      "kind": "fuse_channel",
+      "name": "eFuse_07_RearZone",
+      "req_refs": [],
+      "subtitle": "30A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main.efuse_08",
+      "kind": "fuse_channel",
+      "name": "eFuse_08_RearTailLights",
+      "req_refs": [],
+      "subtitle": "10A (pwr:pdc_main)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_main",
+      "kind": "power_domain",
+      "name": "MainPowerDistributionCenter",
+      "req_refs": [],
+      "subtitle": "12V (6 ch)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
+      "id": "REQ-COMFORT-LIGHT-003",
+      "kind": "requirement",
+      "name": "Exterior Welcome Lighting Animation",
+      "req_refs": [
+        "REQ-COMFORT-LIGHT-003"
+      ],
+      "subtitle": "approved (local)",
+      "tags": [],
+      "viewpoint": "requirements"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "REQ-EXT-LIGHT-012",
+      "kind": "requirement",
+      "name": "Automatic Low/High Beam Activation",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "approved (local)",
+      "tags": [],
+      "viewpoint": "requirements"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "REQ-EXT-LIGHT-025",
+      "kind": "requirement",
+      "name": "Standby Rear Tail Light Activation",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "approved (local)",
+      "tags": [],
+      "viewpoint": "requirements"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "REQ-SAF-LIGHT-001",
+      "kind": "requirement",
+      "name": "Prevent Unintended Loss of Exterior Headlight",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "approved (local)",
+      "tags": [],
+      "viewpoint": "requirements"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "svc:lighting.set_beam_state",
+      "kind": "service",
+      "name": "ExteriorLightingService",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "SOME/IP 0x1201 v1.0",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "svc:lighting.set_rear_tail_state",
+      "kind": "service",
+      "name": "RearLightingService",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "SOME/IP 0x1202 v1.0",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.ambient_light_lux",
+      "kind": "signal",
+      "name": "AmbientLightLux",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint16 (12b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.ambient_light_valid",
+      "kind": "signal",
+      "name": "AmbientLightValid",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "bool (1b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.headlight_beam_cmd",
+      "kind": "signal",
+      "name": "HeadlightBeamCmd",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "enum (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.lighting_cmd_01_cnt",
+      "kind": "signal",
+      "name": "LightingCmd01_AliveCnt",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.lighting_cmd_01_crc",
+      "kind": "signal",
+      "name": "LightingCmd01_CRC",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (8b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.matrix_zone_mask",
+      "kind": "signal",
+      "name": "MatrixZoneMask",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "uint16 (16b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.rear_tail_cmd",
+      "kind": "signal",
+      "name": "RearTailCmd",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "enum (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.sensor_cluster_01_cnt",
+      "kind": "signal",
+      "name": "SensorCluster01_AliveCnt",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.sensor_cluster_01_crc",
+      "kind": "signal",
+      "name": "SensorCluster01_CRC",
+      "req_refs": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (8b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.tail_cmd_01_cnt",
+      "kind": "signal",
+      "name": "TailCmd01_AliveCnt",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sig:body.tail_cmd_01_crc",
+      "kind": "signal",
+      "name": "TailCmd01_CRC",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "uint8 (8b)",
+      "tags": [],
+      "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "sig:body.welcome_mode_cmd",
+      "kind": "signal",
+      "name": "WelcomeModeCmd",
+      "req_refs": [
+        "REQ-COMFORT-LIGHT-003"
+      ],
+      "subtitle": "enum (4b)",
+      "tags": [],
+      "viewpoint": "network"
+    }
+  ],
+  "traceability": {
+    "backward": {
+      "bus:eth_backbone": [
+        "frm:front_can.sensor_cluster_01",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid",
+        "svc:lighting.set_beam_state",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "bus:front_can": [
+        "frm:front_can.lighting_cmd_01",
+        "frm:front_can.sensor_cluster_01",
+        "frm:front_can.welcome_cmd_01",
+        "sig:body.welcome_mode_cmd"
+      ],
+      "bus:rear_can": [
+        "frm:rear_can.tail_cmd_01"
+      ],
+      "comp:actuator.headlight_driver": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "fc:lighting.auto_headlight",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.matrix_zone_mask"
+      ],
+      "comp:actuator.tail_light_driver": [
+        "REQ-EXT-LIGHT-025",
+        "fc:lighting.rear_tail_light",
+        "sig:body.rear_tail_cmd"
+      ],
+      "comp:gateway.front_light_bridge": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "fc:lighting.auto_headlight",
+        "sig:body.welcome_mode_cmd",
+        "svc:lighting.set_beam_state"
+      ],
+      "comp:gateway.rear_light_bridge": [
+        "REQ-EXT-LIGHT-025",
+        "fc:lighting.rear_tail_light",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "comp:logic.lighting_ctrl": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001",
+        "fc:lighting.auto_headlight",
+        "fc:lighting.rear_tail_light",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid"
+      ],
+      "comp:logic.welcome_animation": [
+        "REQ-COMFORT-LIGHT-003"
+      ],
+      "comp:sensor.ambient_light": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "fc:lighting.auto_headlight"
+      ],
+      "ecu:actuator_matrix_headlight": [
+        "comp:actuator.headlight_driver",
+        "frm:front_can.lighting_cmd_01",
+        "frm:front_can.welcome_cmd_01",
+        "pwr:pdc_main.efuse_06"
+      ],
+      "ecu:actuator_tail_light": [
+        "comp:actuator.tail_light_driver",
+        "frm:rear_can.tail_cmd_01",
+        "pwr:pdc_main.efuse_08"
+      ],
+      "ecu:central_compute": [
+        "comp:logic.lighting_ctrl",
+        "comp:logic.welcome_animation",
+        "pwr:pdc_main.efuse_01"
+      ],
+      "ecu:sensor_ambient_light": [
+        "comp:sensor.ambient_light",
+        "pwr:pdc_main.efuse_05"
+      ],
+      "ecu:zonal_front": [
+        "comp:gateway.front_light_bridge",
+        "frm:front_can.sensor_cluster_01",
+        "pwr:pdc_main.efuse_04",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid",
+        "sig:body.welcome_mode_cmd",
+        "svc:lighting.set_beam_state"
+      ],
+      "ecu:zonal_rear": [
+        "comp:gateway.rear_light_bridge",
+        "pwr:pdc_main.efuse_07",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "fc:lighting.auto_headlight": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "fc:lighting.rear_tail_light": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "frm:front_can.lighting_cmd_01": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "ecu:zonal_front",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.lighting_cmd_01_cnt",
+        "sig:body.lighting_cmd_01_crc",
+        "sig:body.matrix_zone_mask"
+      ],
+      "frm:front_can.sensor_cluster_01": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "ecu:sensor_ambient_light",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid",
+        "sig:body.sensor_cluster_01_cnt",
+        "sig:body.sensor_cluster_01_crc"
+      ],
+      "frm:front_can.welcome_cmd_01": [
+        "REQ-COMFORT-LIGHT-003",
+        "ecu:zonal_front",
+        "sig:body.welcome_mode_cmd"
+      ],
+      "frm:rear_can.tail_cmd_01": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001",
+        "ecu:zonal_rear",
+        "sig:body.rear_tail_cmd",
+        "sig:body.tail_cmd_01_cnt",
+        "sig:body.tail_cmd_01_crc"
+      ],
+      "pwr:pdc_main.efuse_01": [
+        "pwr:pdc_main"
+      ],
+      "pwr:pdc_main.efuse_04": [
+        "pwr:pdc_main"
+      ],
+      "pwr:pdc_main.efuse_05": [
+        "pwr:pdc_main"
+      ],
+      "pwr:pdc_main.efuse_06": [
+        "pwr:pdc_main"
+      ],
+      "pwr:pdc_main.efuse_07": [
+        "pwr:pdc_main"
+      ],
+      "pwr:pdc_main.efuse_08": [
+        "pwr:pdc_main"
+      ],
+      "sig:body.ambient_light_lux": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "comp:sensor.ambient_light",
+        "fc:lighting.auto_headlight"
+      ],
+      "sig:body.ambient_light_valid": [
+        "REQ-SAF-LIGHT-001",
+        "comp:sensor.ambient_light"
+      ],
+      "sig:body.headlight_beam_cmd": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001",
+        "comp:gateway.front_light_bridge",
+        "fc:lighting.auto_headlight"
+      ],
+      "sig:body.lighting_cmd_01_cnt": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.lighting_cmd_01_crc": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.matrix_zone_mask": [
+        "REQ-EXT-LIGHT-012",
+        "comp:gateway.front_light_bridge",
+        "fc:lighting.auto_headlight"
+      ],
+      "sig:body.rear_tail_cmd": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001",
+        "comp:gateway.rear_light_bridge",
+        "fc:lighting.rear_tail_light"
+      ],
+      "sig:body.sensor_cluster_01_cnt": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.sensor_cluster_01_crc": [
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.tail_cmd_01_cnt": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.tail_cmd_01_crc": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "sig:body.welcome_mode_cmd": [
+        "REQ-COMFORT-LIGHT-003",
+        "comp:logic.welcome_animation"
+      ],
+      "svc:lighting.set_beam_state": [
+        "REQ-EXT-LIGHT-012",
+        "comp:logic.lighting_ctrl",
+        "ecu:central_compute",
+        "fc:lighting.auto_headlight"
+      ],
+      "svc:lighting.set_rear_tail_state": [
+        "REQ-EXT-LIGHT-025",
+        "comp:logic.lighting_ctrl",
+        "ecu:central_compute",
+        "fc:lighting.rear_tail_light"
+      ]
+    },
+    "forward": {
+      "REQ-COMFORT-LIGHT-003": [
+        "comp:logic.welcome_animation",
+        "frm:front_can.welcome_cmd_01",
+        "sig:body.welcome_mode_cmd"
+      ],
+      "REQ-EXT-LIGHT-012": [
+        "comp:actuator.headlight_driver",
+        "comp:gateway.front_light_bridge",
+        "comp:logic.lighting_ctrl",
+        "comp:sensor.ambient_light",
+        "fc:lighting.auto_headlight",
+        "frm:front_can.lighting_cmd_01",
+        "frm:front_can.sensor_cluster_01",
+        "sig:body.ambient_light_lux",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.matrix_zone_mask",
+        "svc:lighting.set_beam_state"
+      ],
+      "REQ-EXT-LIGHT-025": [
+        "comp:actuator.tail_light_driver",
+        "comp:gateway.rear_light_bridge",
+        "comp:logic.lighting_ctrl",
+        "fc:lighting.rear_tail_light",
+        "frm:rear_can.tail_cmd_01",
+        "sig:body.rear_tail_cmd",
+        "sig:body.tail_cmd_01_cnt",
+        "sig:body.tail_cmd_01_crc",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "REQ-SAF-LIGHT-001": [
+        "comp:actuator.headlight_driver",
+        "comp:gateway.front_light_bridge",
+        "comp:logic.lighting_ctrl",
+        "comp:sensor.ambient_light",
+        "fc:lighting.auto_headlight",
+        "fc:lighting.rear_tail_light",
+        "frm:front_can.lighting_cmd_01",
+        "frm:front_can.sensor_cluster_01",
+        "frm:rear_can.tail_cmd_01",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.lighting_cmd_01_cnt",
+        "sig:body.lighting_cmd_01_crc",
+        "sig:body.rear_tail_cmd",
+        "sig:body.sensor_cluster_01_cnt",
+        "sig:body.sensor_cluster_01_crc",
+        "sig:body.tail_cmd_01_cnt",
+        "sig:body.tail_cmd_01_crc"
+      ],
+      "comp:actuator.headlight_driver": [
+        "ecu:actuator_matrix_headlight"
+      ],
+      "comp:actuator.tail_light_driver": [
+        "ecu:actuator_tail_light"
+      ],
+      "comp:gateway.front_light_bridge": [
+        "ecu:zonal_front",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.matrix_zone_mask"
+      ],
+      "comp:gateway.rear_light_bridge": [
+        "ecu:zonal_rear",
+        "sig:body.rear_tail_cmd"
+      ],
+      "comp:logic.lighting_ctrl": [
+        "ecu:central_compute",
+        "svc:lighting.set_beam_state",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "comp:logic.welcome_animation": [
+        "ecu:central_compute",
+        "sig:body.welcome_mode_cmd"
+      ],
+      "comp:sensor.ambient_light": [
+        "ecu:sensor_ambient_light",
+        "sig:body.ambient_light_lux",
+        "sig:body.ambient_light_valid"
+      ],
+      "ecu:central_compute": [
+        "svc:lighting.set_beam_state",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "ecu:sensor_ambient_light": [
+        "frm:front_can.sensor_cluster_01"
+      ],
+      "ecu:zonal_front": [
+        "frm:front_can.lighting_cmd_01",
+        "frm:front_can.welcome_cmd_01"
+      ],
+      "ecu:zonal_rear": [
+        "frm:rear_can.tail_cmd_01"
+      ],
+      "fc:lighting.auto_headlight": [
+        "comp:actuator.headlight_driver",
+        "comp:gateway.front_light_bridge",
+        "comp:logic.lighting_ctrl",
+        "comp:sensor.ambient_light",
+        "sig:body.ambient_light_lux",
+        "sig:body.headlight_beam_cmd",
+        "sig:body.matrix_zone_mask",
+        "svc:lighting.set_beam_state"
+      ],
+      "fc:lighting.rear_tail_light": [
+        "comp:actuator.tail_light_driver",
+        "comp:gateway.rear_light_bridge",
+        "comp:logic.lighting_ctrl",
+        "sig:body.rear_tail_cmd",
+        "svc:lighting.set_rear_tail_state"
+      ],
+      "frm:front_can.lighting_cmd_01": [
+        "bus:front_can",
+        "ecu:actuator_matrix_headlight"
+      ],
+      "frm:front_can.sensor_cluster_01": [
+        "bus:eth_backbone",
+        "bus:front_can",
+        "ecu:zonal_front"
+      ],
+      "frm:front_can.welcome_cmd_01": [
+        "bus:front_can",
+        "ecu:actuator_matrix_headlight"
+      ],
+      "frm:rear_can.tail_cmd_01": [
+        "bus:rear_can",
+        "ecu:actuator_tail_light"
+      ],
+      "pwr:pdc_main": [
+        "pwr:pdc_main.efuse_01",
+        "pwr:pdc_main.efuse_04",
+        "pwr:pdc_main.efuse_05",
+        "pwr:pdc_main.efuse_06",
+        "pwr:pdc_main.efuse_07",
+        "pwr:pdc_main.efuse_08"
+      ],
+      "pwr:pdc_main.efuse_01": [
+        "ecu:central_compute"
+      ],
+      "pwr:pdc_main.efuse_04": [
+        "ecu:zonal_front"
+      ],
+      "pwr:pdc_main.efuse_05": [
+        "ecu:sensor_ambient_light"
+      ],
+      "pwr:pdc_main.efuse_06": [
+        "ecu:actuator_matrix_headlight"
+      ],
+      "pwr:pdc_main.efuse_07": [
+        "ecu:zonal_rear"
+      ],
+      "pwr:pdc_main.efuse_08": [
+        "ecu:actuator_tail_light"
+      ],
+      "sig:body.ambient_light_lux": [
+        "bus:eth_backbone",
+        "comp:logic.lighting_ctrl",
+        "ecu:zonal_front",
+        "frm:front_can.sensor_cluster_01"
+      ],
+      "sig:body.ambient_light_valid": [
+        "bus:eth_backbone",
+        "comp:logic.lighting_ctrl",
+        "ecu:zonal_front",
+        "frm:front_can.sensor_cluster_01"
+      ],
+      "sig:body.headlight_beam_cmd": [
+        "comp:actuator.headlight_driver",
+        "frm:front_can.lighting_cmd_01"
+      ],
+      "sig:body.lighting_cmd_01_cnt": [
+        "frm:front_can.lighting_cmd_01"
+      ],
+      "sig:body.lighting_cmd_01_crc": [
+        "frm:front_can.lighting_cmd_01"
+      ],
+      "sig:body.matrix_zone_mask": [
+        "comp:actuator.headlight_driver",
+        "frm:front_can.lighting_cmd_01"
+      ],
+      "sig:body.rear_tail_cmd": [
+        "comp:actuator.tail_light_driver",
+        "frm:rear_can.tail_cmd_01"
+      ],
+      "sig:body.sensor_cluster_01_cnt": [
+        "frm:front_can.sensor_cluster_01"
+      ],
+      "sig:body.sensor_cluster_01_crc": [
+        "frm:front_can.sensor_cluster_01"
+      ],
+      "sig:body.tail_cmd_01_cnt": [
+        "frm:rear_can.tail_cmd_01"
+      ],
+      "sig:body.tail_cmd_01_crc": [
+        "frm:rear_can.tail_cmd_01"
+      ],
+      "sig:body.welcome_mode_cmd": [
+        "bus:front_can",
+        "comp:gateway.front_light_bridge",
+        "ecu:zonal_front",
+        "frm:front_can.welcome_cmd_01"
+      ],
+      "svc:lighting.set_beam_state": [
+        "bus:eth_backbone",
+        "comp:gateway.front_light_bridge",
+        "ecu:zonal_front"
+      ],
+      "svc:lighting.set_rear_tail_state": [
+        "bus:eth_backbone",
+        "comp:gateway.rear_light_bridge",
+        "ecu:zonal_rear"
+      ]
+    }
+  },
+  "viewpoints": {
+    "functional": {
+      "chains": [
+        {
+          "active_in_standby": false,
+          "asil": "ASIL_B",
+          "breakdown": [
+            {
+              "entity_id": "comp:sensor.ambient_light",
+              "kind": "component",
+              "label": "comp:sensor.ambient_light:10ms",
+              "latency_ms": 10.0
+            },
+            {
+              "entity_id": "frm:front_can.sensor_cluster_01",
+              "kind": "frame",
+              "label": "frame(frm:front_can.sensor_cluster_01):20ms",
+              "latency_ms": 20.0
+            },
+            {
+              "entity_id": "route:zf.ambient_lux_to_eth",
+              "kind": "routing",
+              "label": "route:zf.ambient_lux_to_eth:3ms",
+              "latency_ms": 3.0
+            },
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "kind": "component",
+              "label": "comp:logic.lighting_ctrl:10ms",
+              "latency_ms": 10.0
+            },
+            {
+              "entity_id": "svc:lighting.set_beam_state",
+              "kind": "rpc",
+              "label": "rpc(svc:lighting.set_beam_state):5ms",
+              "latency_ms": 5.0
+            },
+            {
+              "entity_id": "comp:gateway.front_light_bridge",
+              "kind": "component",
+              "label": "comp:gateway.front_light_bridge:5ms",
+              "latency_ms": 5.0
+            },
+            {
+              "entity_id": "frm:front_can.lighting_cmd_01",
+              "kind": "frame",
+              "label": "frame(frm:front_can.lighting_cmd_01):20ms",
+              "latency_ms": 20.0
+            },
+            {
+              "entity_id": "comp:actuator.headlight_driver",
+              "kind": "component",
+              "label": "comp:actuator.headlight_driver:5ms",
+              "latency_ms": 5.0
+            }
+          ],
+          "computed_latency_ms": 78.0,
+          "description": "End-to-end automatic headlight control from ambient light sensor through front zonal gateway and central compute to front headlight actuator.",
+          "e2e_latency_budget_ms": 100.0,
+          "id": "fc:lighting.auto_headlight",
+          "latency_margin_ms": 22.0,
+          "latency_status": "ok",
+          "name": "AutoHeadlightControl",
+          "req_refs": [
+            "REQ-EXT-LIGHT-012"
+          ],
+          "safety_goal_ref": "REQ-SAF-LIGHT-001",
+          "steps": [
+            {
+              "from_comp": "comp:sensor.ambient_light",
+              "from_port": "comp:sensor.ambient_light.out.lux_value",
+              "interface": "sig:body.ambient_light_lux",
+              "to_comp": "comp:logic.lighting_ctrl",
+              "to_port": "comp:logic.lighting_ctrl.in.ambient_lux"
+            },
+            {
+              "from_comp": "comp:logic.lighting_ctrl",
+              "from_port": "comp:logic.lighting_ctrl.out.beam_cmd",
+              "interface": "svc:lighting.set_beam_state",
+              "to_comp": "comp:gateway.front_light_bridge",
+              "to_port": "comp:gateway.front_light_bridge.in.beam_cmd"
+            },
+            {
+              "from_comp": "comp:gateway.front_light_bridge",
+              "from_port": "comp:gateway.front_light_bridge.out.can_beam_cmd",
+              "interface": "sig:body.headlight_beam_cmd",
+              "to_comp": "comp:actuator.headlight_driver",
+              "to_port": "comp:actuator.headlight_driver.in.can_beam_cmd"
+            },
+            {
+              "from_comp": "comp:gateway.front_light_bridge",
+              "from_port": "comp:gateway.front_light_bridge.out.can_matrix_mask",
+              "interface": "sig:body.matrix_zone_mask",
+              "to_comp": "comp:actuator.headlight_driver",
+              "to_port": "comp:actuator.headlight_driver.in.can_matrix_mask"
+            }
+          ]
+        },
+        {
+          "active_in_standby": true,
+          "asil": "ASIL_B",
+          "breakdown": [
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "kind": "component",
+              "label": "comp:logic.lighting_ctrl:10ms",
+              "latency_ms": 10.0
+            },
+            {
+              "entity_id": "svc:lighting.set_rear_tail_state",
+              "kind": "rpc",
+              "label": "rpc(svc:lighting.set_rear_tail_state):4ms",
+              "latency_ms": 4.0
+            },
+            {
+              "entity_id": "comp:gateway.rear_light_bridge",
+              "kind": "component",
+              "label": "comp:gateway.rear_light_bridge:5ms",
+              "latency_ms": 5.0
+            },
+            {
+              "entity_id": "frm:rear_can.tail_cmd_01",
+              "kind": "frame",
+              "label": "frame(frm:rear_can.tail_cmd_01):20ms",
+              "latency_ms": 20.0
+            },
+            {
+              "entity_id": "comp:actuator.tail_light_driver",
+              "kind": "component",
+              "label": "comp:actuator.tail_light_driver:5ms",
+              "latency_ms": 5.0
+            }
+          ],
+          "computed_latency_ms": 44.0,
+          "description": "Wake-capable standby rear tail-light activation from central compute through rear zonal gateway to rear tail-lamp module.",
+          "e2e_latency_budget_ms": 80.0,
+          "id": "fc:lighting.rear_tail_light",
+          "latency_margin_ms": 36.0,
+          "latency_status": "ok",
+          "name": "RearTailLightControl",
+          "req_refs": [
+            "REQ-EXT-LIGHT-025"
+          ],
+          "safety_goal_ref": "REQ-SAF-LIGHT-001",
+          "steps": [
+            {
+              "from_comp": "comp:logic.lighting_ctrl",
+              "from_port": "comp:logic.lighting_ctrl.out.rear_tail_cmd",
+              "interface": "svc:lighting.set_rear_tail_state",
+              "to_comp": "comp:gateway.rear_light_bridge",
+              "to_port": "comp:gateway.rear_light_bridge.in.rear_tail_cmd"
+            },
+            {
+              "from_comp": "comp:gateway.rear_light_bridge",
+              "from_port": "comp:gateway.rear_light_bridge.out.can_tail_cmd",
+              "interface": "sig:body.rear_tail_cmd",
+              "to_comp": "comp:actuator.tail_light_driver",
+              "to_port": "comp:actuator.tail_light_driver.in.can_tail_cmd"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "chain_id": "fc:lighting.auto_headlight",
+          "from_port": "comp:sensor.ambient_light.out.lux_value",
+          "id": "fc:lighting.auto_headlight#step[0]",
+          "interface": "sig:body.ambient_light_lux",
+          "source": "comp:sensor.ambient_light",
+          "target": "comp:logic.lighting_ctrl",
+          "to_port": "comp:logic.lighting_ctrl.in.ambient_lux"
+        },
+        {
+          "chain_id": "fc:lighting.auto_headlight",
+          "from_port": "comp:logic.lighting_ctrl.out.beam_cmd",
+          "id": "fc:lighting.auto_headlight#step[1]",
+          "interface": "svc:lighting.set_beam_state",
+          "source": "comp:logic.lighting_ctrl",
+          "target": "comp:gateway.front_light_bridge",
+          "to_port": "comp:gateway.front_light_bridge.in.beam_cmd"
+        },
+        {
+          "chain_id": "fc:lighting.auto_headlight",
+          "from_port": "comp:gateway.front_light_bridge.out.can_beam_cmd",
+          "id": "fc:lighting.auto_headlight#step[2]",
+          "interface": "sig:body.headlight_beam_cmd",
+          "source": "comp:gateway.front_light_bridge",
+          "target": "comp:actuator.headlight_driver",
+          "to_port": "comp:actuator.headlight_driver.in.can_beam_cmd"
+        },
+        {
+          "chain_id": "fc:lighting.auto_headlight",
+          "from_port": "comp:gateway.front_light_bridge.out.can_matrix_mask",
+          "id": "fc:lighting.auto_headlight#step[3]",
+          "interface": "sig:body.matrix_zone_mask",
+          "source": "comp:gateway.front_light_bridge",
+          "target": "comp:actuator.headlight_driver",
+          "to_port": "comp:actuator.headlight_driver.in.can_matrix_mask"
+        },
+        {
+          "chain_id": "fc:lighting.rear_tail_light",
+          "from_port": "comp:logic.lighting_ctrl.out.rear_tail_cmd",
+          "id": "fc:lighting.rear_tail_light#step[0]",
+          "interface": "svc:lighting.set_rear_tail_state",
+          "source": "comp:logic.lighting_ctrl",
+          "target": "comp:gateway.rear_light_bridge",
+          "to_port": "comp:gateway.rear_light_bridge.in.rear_tail_cmd"
+        },
+        {
+          "chain_id": "fc:lighting.rear_tail_light",
+          "from_port": "comp:gateway.rear_light_bridge.out.can_tail_cmd",
+          "id": "fc:lighting.rear_tail_light#step[1]",
+          "interface": "sig:body.rear_tail_cmd",
+          "source": "comp:gateway.rear_light_bridge",
+          "target": "comp:actuator.tail_light_driver",
+          "to_port": "comp:actuator.tail_light_driver.in.can_tail_cmd"
+        }
+      ],
+      "nodes": [
+        {
+          "allocated_ecu": "ecu:actuator_matrix_headlight",
+          "allocations": [
+            {
+              "core": null,
+              "ecu_ref": "ecu:actuator_matrix_headlight",
+              "id": "alloc:actuator.headlight_driver",
+              "partition": null,
+              "partition_asil": null
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Drives front LED / Matrix LED headlight modules according to commanded beam state.",
+          "id": "comp:actuator.headlight_driver",
+          "inputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.headlight_beam_cmd",
+              "name": "can_beam_cmd"
+            },
+            {
+              "description": "",
+              "interface_ref": "sig:body.matrix_zone_mask",
+              "name": "can_matrix_mask"
+            }
+          ],
+          "name": "MatrixHeadlightDriver",
+          "outputs": [],
+          "partition": null,
+          "partition_asil": null,
+          "period_ms": 5.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:actuator_tail_light",
+          "allocations": [
+            {
+              "core": null,
+              "ecu_ref": "ecu:actuator_tail_light",
+              "id": "alloc:actuator.tail_light_driver",
+              "partition": null,
+              "partition_asil": null
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Drives rear position and brake tail-light cluster over Rear CAN.",
+          "id": "comp:actuator.tail_light_driver",
+          "inputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.rear_tail_cmd",
+              "name": "can_tail_cmd"
+            }
+          ],
+          "name": "RearTailLightDriver",
+          "outputs": [],
+          "partition": null,
+          "partition_asil": null,
+          "period_ms": 5.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-025"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:zonal_front",
+          "allocations": [
+            {
+              "core": null,
+              "ecu_ref": "ecu:zonal_front",
+              "id": "alloc:gateway.front_light_bridge",
+              "partition": "safety_asil_b",
+              "partition_asil": "ASIL_B"
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Translates Ethernet SOME/IP headlight commands into Front CAN-FD actuator frames.",
+          "id": "comp:gateway.front_light_bridge",
+          "inputs": [
+            {
+              "description": "",
+              "interface_ref": "svc:lighting.set_beam_state",
+              "name": "beam_cmd"
+            },
+            {
+              "description": "",
+              "interface_ref": "sig:body.welcome_mode_cmd",
+              "name": "welcome_cmd"
+            }
+          ],
+          "name": "FrontZoneLightBridge",
+          "outputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.headlight_beam_cmd",
+              "name": "can_beam_cmd"
+            },
+            {
+              "description": "",
+              "interface_ref": "sig:body.matrix_zone_mask",
+              "name": "can_matrix_mask"
+            }
+          ],
+          "partition": "safety_asil_b",
+          "partition_asil": "ASIL_B",
+          "period_ms": 5.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:zonal_rear",
+          "allocations": [
+            {
+              "core": null,
+              "ecu_ref": "ecu:zonal_rear",
+              "id": "alloc:gateway.rear_light_bridge",
+              "partition": "safety_asil_b",
+              "partition_asil": "ASIL_B"
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Translates Ethernet SOME/IP tail-lamp requests into Rear CAN commands.",
+          "id": "comp:gateway.rear_light_bridge",
+          "inputs": [
+            {
+              "description": "",
+              "interface_ref": "svc:lighting.set_rear_tail_state",
+              "name": "rear_tail_cmd"
+            }
+          ],
+          "name": "RearZoneLightBridge",
+          "outputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.rear_tail_cmd",
+              "name": "can_tail_cmd"
+            }
+          ],
+          "partition": "safety_asil_b",
+          "partition_asil": "ASIL_B",
+          "period_ms": 5.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-025"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:central_compute",
+          "allocations": [
+            {
+              "core": "core_0",
+              "ecu_ref": "ecu:central_compute",
+              "id": "alloc:logic.lighting_ctrl",
+              "partition": "safety_asil_b",
+              "partition_asil": "ASIL_B"
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Central compute lighting arbitration logic deciding front and rear exterior light states.",
+          "id": "comp:logic.lighting_ctrl",
+          "inputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.ambient_light_lux",
+              "name": "ambient_lux"
+            },
+            {
+              "description": "",
+              "interface_ref": "sig:body.ambient_light_valid",
+              "name": "ambient_valid"
+            }
+          ],
+          "name": "AutoLightingController",
+          "outputs": [
+            {
+              "description": "",
+              "interface_ref": "svc:lighting.set_beam_state",
+              "name": "beam_cmd"
+            },
+            {
+              "description": "",
+              "interface_ref": "svc:lighting.set_rear_tail_state",
+              "name": "rear_tail_cmd"
+            }
+          ],
+          "partition": "safety_asil_b",
+          "partition_asil": "ASIL_B",
+          "period_ms": 10.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-EXT-LIGHT-025",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:central_compute",
+          "allocations": [
+            {
+              "core": "core_1",
+              "ecu_ref": "ecu:central_compute",
+              "id": "alloc:logic.welcome_animation",
+              "partition": "comfort_qm",
+              "partition_asil": "QM"
+            }
+          ],
+          "asil": "QM",
+          "description": "Non-safety comfort exterior welcome animation controller (QM isolated partition).",
+          "id": "comp:logic.welcome_animation",
+          "inputs": [],
+          "name": "WelcomeLightAnimation",
+          "outputs": [
+            {
+              "description": "",
+              "interface_ref": "sig:body.welcome_mode_cmd",
+              "name": "welcome_cmd"
+            }
+          ],
+          "partition": "comfort_qm",
+          "partition_asil": "QM",
+          "period_ms": 50.0,
+          "req_refs": [
+            "REQ-COMFORT-LIGHT-003"
+          ],
+          "tags": []
+        },
+        {
+          "allocated_ecu": "ecu:sensor_ambient_light",
+          "allocations": [
+            {
+              "core": null,
+              "ecu_ref": "ecu:sensor_ambient_light",
+              "id": "alloc:sensor.ambient_light",
+              "partition": null,
+              "partition_asil": null
+            }
+          ],
+          "asil": "ASIL_B",
+          "description": "Samples ambient illuminance and publishes filtered lux reading.",
+          "id": "comp:sensor.ambient_light",
+          "inputs": [],
+          "name": "AmbientLightSensorApp",
+          "outputs": [
+            {
+              "description": "Filtered ambient illuminance in lux.",
+              "interface_ref": "sig:body.ambient_light_lux",
+              "name": "lux_value"
+            },
+            {
+              "description": "Validity qualifier for ambient light measurement.",
+              "interface_ref": "sig:body.ambient_light_valid",
+              "name": "lux_valid"
+            }
+          ],
+          "partition": null,
+          "partition_asil": null,
+          "period_ms": 10.0,
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "tags": []
+        }
+      ]
+    },
+    "network": {
+      "buses": [
+        {
+          "bitrate_kbps": 1000000,
+          "bus_type": "AUTOMOTIVE_ETHERNET",
+          "data_bitrate_kbps": null,
+          "description": "1000BASE-T1 Automotive Ethernet backbone between Central Compute and Zonal Controllers.",
+          "error_threshold_pct": 70.0,
+          "frame_count": 0,
+          "id": "bus:eth_backbone",
+          "load_percent": 0.0,
+          "name": "EthBackbone",
+          "nodes": [
+            "ecu:central_compute",
+            "ecu:zonal_front",
+            "ecu:zonal_rear"
+          ],
+          "service_count": 2,
+          "status": "ok",
+          "vlan_id": 10,
+          "wake_capable": true,
+          "warn_threshold_pct": 50.0
+        },
+        {
+          "bitrate_kbps": 500,
+          "bus_type": "CAN_FD",
+          "data_bitrate_kbps": 2000,
+          "description": "Front zonal CAN-FD network connecting ambient light sensor and front headlights.",
+          "error_threshold_pct": 70.0,
+          "frame_count": 3,
+          "id": "bus:front_can",
+          "load_percent": 1.7544,
+          "name": "FrontCANFD",
+          "nodes": [
+            "ecu:actuator_matrix_headlight",
+            "ecu:sensor_ambient_light",
+            "ecu:zonal_front"
+          ],
+          "service_count": 0,
+          "status": "ok",
+          "vlan_id": null,
+          "wake_capable": true,
+          "warn_threshold_pct": 50.0
+        },
+        {
+          "bitrate_kbps": 500,
+          "bus_type": "CAN",
+          "data_bitrate_kbps": null,
+          "description": "Rear zonal classical CAN network connecting RearZoneController and rear tail lamps.",
+          "error_threshold_pct": 70.0,
+          "frame_count": 1,
+          "id": "bus:rear_can",
+          "load_percent": 1.332,
+          "name": "RearCAN",
+          "nodes": [
+            "ecu:actuator_tail_light",
+            "ecu:zonal_rear"
+          ],
+          "service_count": 0,
+          "status": "ok",
+          "vlan_id": null,
+          "wake_capable": true,
+          "warn_threshold_pct": 50.0
+        }
+      ],
+      "edges": [
+        {
+          "binding_id": "bind:eth.lighting_service",
+          "id": "bind:eth.lighting_service:prov:ecu:central_compute->bus:eth_backbone",
+          "kind": "service_provide",
+          "label": "svc:lighting.set_beam_state (UDP:30501)",
+          "port": 30501,
+          "protocol": "UDP",
+          "service_ref": "svc:lighting.set_beam_state",
+          "source": "ecu:central_compute",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "binding_id": "bind:eth.lighting_service",
+          "id": "bind:eth.lighting_service:cons:bus:eth_backbone->ecu:zonal_front",
+          "kind": "service_consume",
+          "label": "svc:lighting.set_beam_state",
+          "port": 30501,
+          "protocol": "UDP",
+          "service_ref": "svc:lighting.set_beam_state",
+          "source": "bus:eth_backbone",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "binding_id": "bind:eth.rear_lighting_service",
+          "id": "bind:eth.rear_lighting_service:prov:ecu:central_compute->bus:eth_backbone",
+          "kind": "service_provide",
+          "label": "svc:lighting.set_rear_tail_state (UDP:30502)",
+          "port": 30502,
+          "protocol": "UDP",
+          "service_ref": "svc:lighting.set_rear_tail_state",
+          "source": "ecu:central_compute",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "binding_id": "bind:eth.rear_lighting_service",
+          "id": "bind:eth.rear_lighting_service:cons:bus:eth_backbone->ecu:zonal_rear",
+          "kind": "service_consume",
+          "label": "svc:lighting.set_rear_tail_state",
+          "port": 30502,
+          "protocol": "UDP",
+          "service_ref": "svc:lighting.set_rear_tail_state",
+          "source": "bus:eth_backbone",
+          "target": "ecu:zonal_rear"
+        },
+        {
+          "binding_id": "bind:front_can.lighting_cmd_01",
+          "frame_ref": "frm:front_can.lighting_cmd_01",
+          "id": "bind:front_can.lighting_cmd_01:tx:ecu:zonal_front->bus:front_can",
+          "kind": "frame_tx",
+          "label": "frm:front_can.lighting_cmd_01",
+          "source": "ecu:zonal_front",
+          "target": "bus:front_can"
+        },
+        {
+          "binding_id": "bind:front_can.lighting_cmd_01",
+          "frame_ref": "frm:front_can.lighting_cmd_01",
+          "id": "bind:front_can.lighting_cmd_01:rx:bus:front_can->ecu:actuator_matrix_headlight",
+          "kind": "frame_rx",
+          "label": "frm:front_can.lighting_cmd_01",
+          "source": "bus:front_can",
+          "target": "ecu:actuator_matrix_headlight"
+        },
+        {
+          "binding_id": "bind:front_can.sensor_cluster_01",
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "bind:front_can.sensor_cluster_01:tx:ecu:sensor_ambient_light->bus:front_can",
+          "kind": "frame_tx",
+          "label": "frm:front_can.sensor_cluster_01",
+          "source": "ecu:sensor_ambient_light",
+          "target": "bus:front_can"
+        },
+        {
+          "binding_id": "bind:front_can.sensor_cluster_01",
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "bind:front_can.sensor_cluster_01:rx:bus:front_can->ecu:zonal_front",
+          "kind": "frame_rx",
+          "label": "frm:front_can.sensor_cluster_01",
+          "source": "bus:front_can",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "binding_id": "bind:front_can.welcome_cmd_01",
+          "frame_ref": "frm:front_can.welcome_cmd_01",
+          "id": "bind:front_can.welcome_cmd_01:tx:ecu:zonal_front->bus:front_can",
+          "kind": "frame_tx",
+          "label": "frm:front_can.welcome_cmd_01",
+          "source": "ecu:zonal_front",
+          "target": "bus:front_can"
+        },
+        {
+          "binding_id": "bind:front_can.welcome_cmd_01",
+          "frame_ref": "frm:front_can.welcome_cmd_01",
+          "id": "bind:front_can.welcome_cmd_01:rx:bus:front_can->ecu:actuator_matrix_headlight",
+          "kind": "frame_rx",
+          "label": "frm:front_can.welcome_cmd_01",
+          "source": "bus:front_can",
+          "target": "ecu:actuator_matrix_headlight"
+        },
+        {
+          "binding_id": "bind:rear_can.tail_cmd_01",
+          "frame_ref": "frm:rear_can.tail_cmd_01",
+          "id": "bind:rear_can.tail_cmd_01:tx:ecu:zonal_rear->bus:rear_can",
+          "kind": "frame_tx",
+          "label": "frm:rear_can.tail_cmd_01",
+          "source": "ecu:zonal_rear",
+          "target": "bus:rear_can"
+        },
+        {
+          "binding_id": "bind:rear_can.tail_cmd_01",
+          "frame_ref": "frm:rear_can.tail_cmd_01",
+          "id": "bind:rear_can.tail_cmd_01:rx:bus:rear_can->ecu:actuator_tail_light",
+          "kind": "frame_rx",
+          "label": "frm:rear_can.tail_cmd_01",
+          "source": "bus:rear_can",
+          "target": "ecu:actuator_tail_light"
+        },
+        {
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "route:zf.ambient_lux_to_eth:in",
+          "kind": "routing_in",
+          "label": "sig:body.ambient_light_lux",
+          "latency_ms": 3.0,
+          "routing_id": "route:zf.ambient_lux_to_eth",
+          "signal_ref": "sig:body.ambient_light_lux",
+          "source": "bus:front_can",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "route:zf.ambient_lux_to_eth:out",
+          "kind": "routing_out",
+          "label": "sig:body.ambient_light_lux",
+          "latency_ms": 3.0,
+          "routing_id": "route:zf.ambient_lux_to_eth",
+          "signal_ref": "sig:body.ambient_light_lux",
+          "source": "ecu:zonal_front",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "route:zf.ambient_valid_to_eth:in",
+          "kind": "routing_in",
+          "label": "sig:body.ambient_light_valid",
+          "latency_ms": 3.0,
+          "routing_id": "route:zf.ambient_valid_to_eth",
+          "signal_ref": "sig:body.ambient_light_valid",
+          "source": "bus:front_can",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "id": "route:zf.ambient_valid_to_eth:out",
+          "kind": "routing_out",
+          "label": "sig:body.ambient_light_valid",
+          "latency_ms": 3.0,
+          "routing_id": "route:zf.ambient_valid_to_eth",
+          "signal_ref": "sig:body.ambient_light_valid",
+          "source": "ecu:zonal_front",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "frame_ref": null,
+          "id": "route:zf.welcome_from_eth:in",
+          "kind": "routing_in",
+          "label": "sig:body.welcome_mode_cmd",
+          "latency_ms": 4.0,
+          "routing_id": "route:zf.welcome_from_eth",
+          "signal_ref": "sig:body.welcome_mode_cmd",
+          "source": "bus:eth_backbone",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "frame_ref": null,
+          "id": "route:zf.welcome_from_eth:out",
+          "kind": "routing_out",
+          "label": "sig:body.welcome_mode_cmd",
+          "latency_ms": 4.0,
+          "routing_id": "route:zf.welcome_from_eth",
+          "signal_ref": "sig:body.welcome_mode_cmd",
+          "source": "ecu:zonal_front",
+          "target": "bus:front_can"
+        }
+      ],
+      "frames": [
+        {
+          "asil": "ASIL_B",
+          "bindings": [
+            {
+              "bus_ref": "bus:front_can",
+              "id": "bind:front_can.lighting_cmd_01",
+              "rx_ecu_refs": [
+                "ecu:actuator_matrix_headlight"
+              ],
+              "tx_ecu_ref": "ecu:zonal_front"
+            }
+          ],
+          "bit_layout": {
+            "dlc": 8,
+            "signals": [
+              {
+                "asil": "ASIL_B",
+                "bit_length": 8,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 0
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": true,
+                "max": 255.0,
+                "min": 0.0,
+                "name": "LightingCmd01_CRC",
+                "occupied_bits": [
+                  7,
+                  6,
+                  5,
+                  4,
+                  3,
+                  2,
+                  1,
+                  0
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.lighting_cmd_01_crc",
+                "start_bit": 7,
+                "unit": "",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 3,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 1
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "enum",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": 3.0,
+                "min": 0.0,
+                "name": "HeadlightBeamCmd",
+                "occupied_bits": [
+                  11,
+                  10,
+                  9,
+                  8
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.headlight_beam_cmd",
+                "start_bit": 11,
+                "unit": "",
+                "values": {
+                  "0": "OFF",
+                  "1": "LOW_BEAM",
+                  "2": "HIGH_BEAM",
+                  "3": "MATRIX_ADB"
+                }
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 1
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": true,
+                "is_e2e_crc": false,
+                "max": 14.0,
+                "min": 0.0,
+                "name": "LightingCmd01_AliveCnt",
+                "occupied_bits": [
+                  15,
+                  14,
+                  13,
+                  12
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.lighting_cmd_01_cnt",
+                "start_bit": 15,
+                "unit": "",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 16,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 7,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 3
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 3
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint16",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": 65535.0,
+                "min": 0.0,
+                "name": "MatrixZoneMask",
+                "occupied_bits": [
+                  23,
+                  22,
+                  21,
+                  20,
+                  19,
+                  18,
+                  17,
+                  16,
+                  31,
+                  30,
+                  29,
+                  28,
+                  27,
+                  26,
+                  25,
+                  24
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.matrix_zone_mask",
+                "start_bit": 23,
+                "unit": "",
+                "values": {}
+              }
+            ],
+            "total_bits": 64
+          },
+          "bus_type": "CAN_FD",
+          "can_id": 592,
+          "can_id_hex": "0x250",
+          "cycle_time_ms": 20.0,
+          "description": "Front CAN-FD cyclic command frame driving front headlight module (matrix zone mask active on MATRIX_LED trims).",
+          "dlc": 8,
+          "e2e_protection": {
+            "counter_signal_ref": "sig:body.lighting_cmd_01_cnt",
+            "crc_signal_ref": "sig:body.lighting_cmd_01_crc",
+            "data_id": 258,
+            "profile": "PROFILE_01"
+          },
+          "effective_period_ms": 20.0,
+          "id": "frm:front_can.lighting_cmd_01",
+          "is_extended": false,
+          "is_fd": true,
+          "min_debounce_ms": null,
+          "name": "LightingCmd_01",
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "send_type": "cyclic"
+        },
+        {
+          "asil": "ASIL_B",
+          "bindings": [
+            {
+              "bus_ref": "bus:front_can",
+              "id": "bind:front_can.sensor_cluster_01",
+              "rx_ecu_refs": [
+                "ecu:zonal_front"
+              ],
+              "tx_ecu_ref": "ecu:sensor_ambient_light"
+            }
+          ],
+          "bit_layout": {
+            "dlc": 16,
+            "signals": [
+              {
+                "asil": "ASIL_B",
+                "bit_length": 8,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 0
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": true,
+                "max": 255.0,
+                "min": 0.0,
+                "name": "SensorCluster01_CRC",
+                "occupied_bits": [
+                  7,
+                  6,
+                  5,
+                  4,
+                  3,
+                  2,
+                  1,
+                  0
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.sensor_cluster_01_crc",
+                "start_bit": 7,
+                "unit": "",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 12,
+                "byte_cells": [
+                  {
+                    "bit": 3,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 7,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 2
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 2
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint16",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": 4000.0,
+                "min": 0.0,
+                "name": "AmbientLightLux",
+                "occupied_bits": [
+                  11,
+                  10,
+                  9,
+                  8,
+                  23,
+                  22,
+                  21,
+                  20,
+                  19,
+                  18,
+                  17,
+                  16
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.ambient_light_lux",
+                "start_bit": 11,
+                "unit": "lx",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 1
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": true,
+                "is_e2e_crc": false,
+                "max": 14.0,
+                "min": 0.0,
+                "name": "SensorCluster01_AliveCnt",
+                "occupied_bits": [
+                  15,
+                  14,
+                  13,
+                  12
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.sensor_cluster_01_cnt",
+                "start_bit": 15,
+                "unit": "",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 1,
+                "byte_cells": [
+                  {
+                    "bit": 0,
+                    "byte": 3
+                  }
+                ],
+                "byte_order": "intel",
+                "datatype": "bool",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": null,
+                "min": null,
+                "name": "AmbientLightValid",
+                "occupied_bits": [
+                  24
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.ambient_light_valid",
+                "start_bit": 24,
+                "unit": "",
+                "values": {}
+              }
+            ],
+            "total_bits": 128
+          },
+          "bus_type": "CAN_FD",
+          "can_id": 576,
+          "can_id_hex": "0x240",
+          "cycle_time_ms": 20.0,
+          "description": "Front CAN-FD cyclic frame carrying ambient light sensor data with E2E Profile 01.",
+          "dlc": 16,
+          "e2e_protection": {
+            "counter_signal_ref": "sig:body.sensor_cluster_01_cnt",
+            "crc_signal_ref": "sig:body.sensor_cluster_01_crc",
+            "data_id": 257,
+            "profile": "PROFILE_01"
+          },
+          "effective_period_ms": 20.0,
+          "id": "frm:front_can.sensor_cluster_01",
+          "is_extended": false,
+          "is_fd": true,
+          "min_debounce_ms": null,
+          "name": "SensorCluster_01",
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "send_type": "cyclic"
+        },
+        {
+          "asil": "QM",
+          "bindings": [
+            {
+              "bus_ref": "bus:front_can",
+              "id": "bind:front_can.welcome_cmd_01",
+              "rx_ecu_refs": [
+                "ecu:actuator_matrix_headlight"
+              ],
+              "tx_ecu_ref": "ecu:zonal_front"
+            }
+          ],
+          "bit_layout": {
+            "dlc": 8,
+            "signals": [
+              {
+                "asil": "QM",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 0,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 0
+                  }
+                ],
+                "byte_order": "intel",
+                "datatype": "enum",
+                "e2e_profile": "NONE",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": 3.0,
+                "min": 0.0,
+                "name": "WelcomeModeCmd",
+                "occupied_bits": [
+                  0,
+                  1,
+                  2,
+                  3
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.welcome_mode_cmd",
+                "start_bit": 0,
+                "unit": "",
+                "values": {
+                  "0": "NONE",
+                  "1": "FADE_IN",
+                  "2": "SWEEP",
+                  "3": "PULSE"
+                }
+              }
+            ],
+            "total_bits": 64
+          },
+          "bus_type": "CAN_FD",
+          "can_id": 608,
+          "can_id_hex": "0x260",
+          "cycle_time_ms": null,
+          "description": "Event-triggered QM comfort welcome light frame.",
+          "dlc": 8,
+          "e2e_protection": null,
+          "effective_period_ms": 50.0,
+          "id": "frm:front_can.welcome_cmd_01",
+          "is_extended": false,
+          "is_fd": true,
+          "min_debounce_ms": 50.0,
+          "name": "WelcomeCmd_01",
+          "req_refs": [
+            "REQ-COMFORT-LIGHT-003"
+          ],
+          "send_type": "event"
+        },
+        {
+          "asil": "ASIL_B",
+          "bindings": [
+            {
+              "bus_ref": "bus:rear_can",
+              "id": "bind:rear_can.tail_cmd_01",
+              "rx_ecu_refs": [
+                "ecu:actuator_tail_light"
+              ],
+              "tx_ecu_ref": "ecu:zonal_rear"
+            }
+          ],
+          "bit_layout": {
+            "dlc": 8,
+            "signals": [
+              {
+                "asil": "ASIL_B",
+                "bit_length": 8,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 3,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 0
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 0
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": true,
+                "max": 255.0,
+                "min": 0.0,
+                "name": "TailCmd01_CRC",
+                "occupied_bits": [
+                  7,
+                  6,
+                  5,
+                  4,
+                  3,
+                  2,
+                  1,
+                  0
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.tail_cmd_01_crc",
+                "start_bit": 7,
+                "unit": "",
+                "values": {}
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 3,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 2,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 1,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 0,
+                    "byte": 1
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "enum",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": false,
+                "is_e2e_crc": false,
+                "max": 3.0,
+                "min": 0.0,
+                "name": "RearTailCmd",
+                "occupied_bits": [
+                  11,
+                  10,
+                  9,
+                  8
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.rear_tail_cmd",
+                "start_bit": 11,
+                "unit": "",
+                "values": {
+                  "0": "OFF",
+                  "1": "POSITION",
+                  "2": "BRAKE",
+                  "3": "HAZARD"
+                }
+              },
+              {
+                "asil": "ASIL_B",
+                "bit_length": 4,
+                "byte_cells": [
+                  {
+                    "bit": 7,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 6,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 5,
+                    "byte": 1
+                  },
+                  {
+                    "bit": 4,
+                    "byte": 1
+                  }
+                ],
+                "byte_order": "motorola",
+                "datatype": "uint8",
+                "e2e_profile": "PROFILE_01",
+                "is_e2e_counter": true,
+                "is_e2e_crc": false,
+                "max": 14.0,
+                "min": 0.0,
+                "name": "TailCmd01_AliveCnt",
+                "occupied_bits": [
+                  15,
+                  14,
+                  13,
+                  12
+                ],
+                "offset": 0.0,
+                "scale": 1.0,
+                "signal_ref": "sig:body.tail_cmd_01_cnt",
+                "start_bit": 15,
+                "unit": "",
+                "values": {}
+              }
+            ],
+            "total_bits": 64
+          },
+          "bus_type": "CAN",
+          "can_id": 784,
+          "can_id_hex": "0x310",
+          "cycle_time_ms": 20.0,
+          "description": "Rear classical CAN cyclic frame commanding rear tail-lamp cluster with E2E Profile 01.",
+          "dlc": 8,
+          "e2e_protection": {
+            "counter_signal_ref": "sig:body.tail_cmd_01_cnt",
+            "crc_signal_ref": "sig:body.tail_cmd_01_crc",
+            "data_id": 513,
+            "profile": "PROFILE_01"
+          },
+          "effective_period_ms": 20.0,
+          "id": "frm:rear_can.tail_cmd_01",
+          "is_extended": false,
+          "is_fd": false,
+          "min_debounce_ms": null,
+          "name": "TailCmd_01",
+          "req_refs": [
+            "REQ-EXT-LIGHT-025",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "send_type": "cyclic"
+        }
+      ],
+      "nodes": [
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_matrix_headlight",
+          "ip_address": null,
+          "kind": "ecu",
+          "name": "MatrixHeadlightModule"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_tail_light",
+          "ip_address": null,
+          "kind": "ecu",
+          "name": "RearTailLightModule"
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "CENTRAL_COMPUTE",
+          "id": "ecu:central_compute",
+          "ip_address": "10.10.1.10",
+          "kind": "ecu",
+          "name": "CentralCompute"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "SMART_SENSOR",
+          "id": "ecu:sensor_ambient_light",
+          "ip_address": null,
+          "kind": "ecu",
+          "name": "AmbientLightSensor"
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_front",
+          "ip_address": "10.10.1.20",
+          "kind": "ecu",
+          "name": "FrontZoneController"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_rear",
+          "ip_address": "10.10.1.30",
+          "kind": "ecu",
+          "name": "RearZoneController"
+        },
+        {
+          "asil": "QM",
+          "bus_type": "AUTOMOTIVE_ETHERNET",
+          "id": "bus:eth_backbone",
+          "kind": "bus",
+          "load_percent": 0.0,
+          "name": "EthBackbone",
+          "status": "ok",
+          "vlan_id": 10
+        },
+        {
+          "asil": "QM",
+          "bus_type": "CAN_FD",
+          "id": "bus:front_can",
+          "kind": "bus",
+          "load_percent": 1.7544,
+          "name": "FrontCANFD",
+          "status": "ok",
+          "vlan_id": null
+        },
+        {
+          "asil": "QM",
+          "bus_type": "CAN",
+          "id": "bus:rear_can",
+          "kind": "bus",
+          "load_percent": 1.332,
+          "name": "RearCAN",
+          "status": "ok",
+          "vlan_id": null
+        }
+      ],
+      "routings": [
+        {
+          "asil": "ASIL_B",
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "gateway_ecu_ref": "ecu:zonal_front",
+          "id": "route:zf.ambient_lux_to_eth",
+          "latency_ms": 3.0,
+          "name": "ambient_lux_to_eth",
+          "signal_ref": "sig:body.ambient_light_lux",
+          "source_bus_ref": "bus:front_can",
+          "target_bus_ref": "bus:eth_backbone",
+          "target_frame_ref": null
+        },
+        {
+          "asil": "ASIL_B",
+          "frame_ref": "frm:front_can.sensor_cluster_01",
+          "gateway_ecu_ref": "ecu:zonal_front",
+          "id": "route:zf.ambient_valid_to_eth",
+          "latency_ms": 3.0,
+          "name": "ambient_valid_to_eth",
+          "signal_ref": "sig:body.ambient_light_valid",
+          "source_bus_ref": "bus:front_can",
+          "target_bus_ref": "bus:eth_backbone",
+          "target_frame_ref": null
+        },
+        {
+          "asil": "QM",
+          "frame_ref": null,
+          "gateway_ecu_ref": "ecu:zonal_front",
+          "id": "route:zf.welcome_from_eth",
+          "latency_ms": 4.0,
+          "name": "welcome_from_eth",
+          "signal_ref": "sig:body.welcome_mode_cmd",
+          "source_bus_ref": "bus:eth_backbone",
+          "target_bus_ref": "bus:front_can",
+          "target_frame_ref": "frm:front_can.welcome_cmd_01"
+        }
+      ],
+      "services": [
+        {
+          "asil": "ASIL_B",
+          "bindings": [
+            {
+              "bus_ref": "bus:eth_backbone",
+              "consumer_ecu_refs": [
+                "ecu:zonal_front"
+              ],
+              "id": "bind:eth.lighting_service",
+              "max_rpc_latency_ms": 5.0,
+              "multicast_ip": null,
+              "port": 30501,
+              "protocol": "UDP",
+              "provider_ecu_ref": "ecu:central_compute",
+              "vlan_id": 10
+            }
+          ],
+          "datatypes": [
+            {
+              "element_type": null,
+              "fields": [],
+              "kind": "enum",
+              "name": "BeamMode",
+              "values": {
+                "0": "OFF",
+                "1": "LOW_BEAM",
+                "2": "HIGH_BEAM",
+                "3": "MATRIX_ADB"
+              }
+            }
+          ],
+          "description": "SOME/IP service interface commanding front exterior headlight beam state.",
+          "events": [],
+          "fields": [],
+          "id": "svc:lighting.set_beam_state",
+          "major_version": 1,
+          "methods": [
+            {
+              "fire_and_forget": false,
+              "inputs": [
+                {
+                  "description": "",
+                  "name": "mode",
+                  "type": "BeamMode"
+                }
+              ],
+              "method_id": 1,
+              "name": "set_beam_state",
+              "outputs": [
+                {
+                  "description": "",
+                  "name": "accepted",
+                  "type": "bool"
+                }
+              ]
+            }
+          ],
+          "minor_version": 0,
+          "name": "ExteriorLightingService",
+          "req_refs": [
+            "REQ-EXT-LIGHT-012"
+          ],
+          "service_id": 4609,
+          "service_id_hex": "0x1201"
+        },
+        {
+          "asil": "ASIL_B",
+          "bindings": [
+            {
+              "bus_ref": "bus:eth_backbone",
+              "consumer_ecu_refs": [
+                "ecu:zonal_rear"
+              ],
+              "id": "bind:eth.rear_lighting_service",
+              "max_rpc_latency_ms": 4.0,
+              "multicast_ip": null,
+              "port": 30502,
+              "protocol": "UDP",
+              "provider_ecu_ref": "ecu:central_compute",
+              "vlan_id": 10
+            }
+          ],
+          "datatypes": [
+            {
+              "element_type": null,
+              "fields": [],
+              "kind": "enum",
+              "name": "TailMode",
+              "values": {
+                "0": "OFF",
+                "1": "POSITION",
+                "2": "BRAKE",
+                "3": "HAZARD"
+              }
+            }
+          ],
+          "description": "SOME/IP service interface commanding rear tail-light mode over Ethernet backbone.",
+          "events": [],
+          "fields": [],
+          "id": "svc:lighting.set_rear_tail_state",
+          "major_version": 1,
+          "methods": [
+            {
+              "fire_and_forget": false,
+              "inputs": [
+                {
+                  "description": "",
+                  "name": "mode",
+                  "type": "TailMode"
+                }
+              ],
+              "method_id": 1,
+              "name": "set_rear_tail_state",
+              "outputs": [
+                {
+                  "description": "",
+                  "name": "accepted",
+                  "type": "bool"
+                }
+              ]
+            }
+          ],
+          "minor_version": 0,
+          "name": "RearLightingService",
+          "req_refs": [
+            "REQ-EXT-LIGHT-025"
+          ],
+          "service_id": 4610,
+          "service_id_hex": "0x1202"
+        }
+      ]
+    },
+    "physical": {
+      "buses": [
+        {
+          "bitrate_kbps": 1000000,
+          "bus_type": "AUTOMOTIVE_ETHERNET",
+          "data_bitrate_kbps": null,
+          "id": "bus:eth_backbone",
+          "name": "EthBackbone",
+          "nodes": [
+            "ecu:central_compute",
+            "ecu:zonal_front",
+            "ecu:zonal_rear"
+          ],
+          "vlan_id": 10,
+          "wake_capable": true
+        },
+        {
+          "bitrate_kbps": 500,
+          "bus_type": "CAN_FD",
+          "data_bitrate_kbps": 2000,
+          "id": "bus:front_can",
+          "name": "FrontCANFD",
+          "nodes": [
+            "ecu:actuator_matrix_headlight",
+            "ecu:sensor_ambient_light",
+            "ecu:zonal_front"
+          ],
+          "vlan_id": null,
+          "wake_capable": true
+        },
+        {
+          "bitrate_kbps": 500,
+          "bus_type": "CAN",
+          "data_bitrate_kbps": null,
+          "id": "bus:rear_can",
+          "name": "RearCAN",
+          "nodes": [
+            "ecu:actuator_tail_light",
+            "ecu:zonal_rear"
+          ],
+          "vlan_id": null,
+          "wake_capable": true
+        }
+      ],
+      "ecus": [
+        {
+          "allocated_components": [
+            "comp:actuator.headlight_driver"
+          ],
+          "asil_capability": "ASIL_B",
+          "connectors": [
+            {
+              "id": "conn:hl_a",
+              "pins": [
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "1",
+                  "pinout_mapping": null,
+                  "role": "CAN_H",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "2",
+                  "pinout_mapping": null,
+                  "role": "CAN_L",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "Front matrix LED headlight actuator module.",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_matrix_headlight",
+          "ip_address": null,
+          "name": "MatrixHeadlightModule",
+          "os_platform": "AUTOSAR_CP",
+          "power_in": {
+            "max_current_a": 8.0,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_06"
+          },
+          "req_refs": [],
+          "wake_capable": false
+        },
+        {
+          "allocated_components": [
+            "comp:actuator.tail_light_driver"
+          ],
+          "asil_capability": "ASIL_B",
+          "connectors": [
+            {
+              "id": "conn:tl_a",
+              "pins": [
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "1",
+                  "pinout_mapping": null,
+                  "role": "CAN_H",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "2",
+                  "pinout_mapping": null,
+                  "role": "CAN_L",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "Rear LED tail and brake lamp cluster on Rear CAN.",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_tail_light",
+          "ip_address": null,
+          "name": "RearTailLightModule",
+          "os_platform": "AUTOSAR_CP",
+          "power_in": {
+            "max_current_a": 6.0,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_08"
+          },
+          "req_refs": [],
+          "wake_capable": true
+        },
+        {
+          "allocated_components": [
+            "comp:logic.lighting_ctrl",
+            "comp:logic.welcome_animation"
+          ],
+          "asil_capability": "ASIL_D",
+          "connectors": [
+            {
+              "id": "conn:cc_eth",
+              "pins": [
+                {
+                  "description": "Automotive Ethernet backbone link to FrontZoneController.",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "E1",
+                  "pinout_mapping": {
+                    "expected_role": "ETH_1000BASE_T1",
+                    "id": "pinout:cc.eth_backbone",
+                    "load_current_a": null,
+                    "logical_ref": "bus:eth_backbone"
+                  },
+                  "role": "ETH_1000BASE_T1",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "High-performance central vehicle computer hosting lighting arbitration logic.",
+          "ecu_type": "CENTRAL_COMPUTE",
+          "id": "ecu:central_compute",
+          "ip_address": "10.10.1.10",
+          "name": "CentralCompute",
+          "os_platform": "AUTOSAR_AP",
+          "power_in": {
+            "max_current_a": 25.0,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_01"
+          },
+          "req_refs": [],
+          "wake_capable": true
+        },
+        {
+          "allocated_components": [
+            "comp:sensor.ambient_light"
+          ],
+          "asil_capability": "ASIL_B",
+          "connectors": [
+            {
+              "id": "conn:als_a",
+              "pins": [
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "1",
+                  "pinout_mapping": null,
+                  "role": "CAN_H",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "2",
+                  "pinout_mapping": null,
+                  "role": "CAN_L",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "Smart windshield-mounted ambient light sensor on Front CAN-FD.",
+          "ecu_type": "SMART_SENSOR",
+          "id": "ecu:sensor_ambient_light",
+          "ip_address": null,
+          "name": "AmbientLightSensor",
+          "os_platform": "BAREMETAL",
+          "power_in": {
+            "max_current_a": 0.5,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_05"
+          },
+          "req_refs": [],
+          "wake_capable": false
+        },
+        {
+          "allocated_components": [
+            "comp:gateway.front_light_bridge"
+          ],
+          "asil_capability": "ASIL_D",
+          "connectors": [
+            {
+              "id": "conn:zf_a",
+              "pins": [
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "A1",
+                  "pinout_mapping": {
+                    "expected_role": "CAN_H",
+                    "id": "pinout:zf.front_can_h",
+                    "load_current_a": null,
+                    "logical_ref": "bus:front_can"
+                  },
+                  "role": "CAN_H",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "A2",
+                  "pinout_mapping": {
+                    "expected_role": "CAN_L",
+                    "id": "pinout:zf.front_can_l",
+                    "load_current_a": null,
+                    "logical_ref": "bus:front_can"
+                  },
+                  "role": "CAN_L",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": 10.0,
+                  "pin": "A10",
+                  "pinout_mapping": null,
+                  "role": "HSD_OUT",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "A20",
+                  "pinout_mapping": {
+                    "expected_role": "ETH_1000BASE_T1",
+                    "id": "pinout:zf.eth_backbone",
+                    "load_current_a": null,
+                    "logical_ref": "bus:eth_backbone"
+                  },
+                  "role": "ETH_1000BASE_T1",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "Front zonal gateway bridging Front CAN-FD bus and Automotive Ethernet backbone.",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_front",
+          "ip_address": "10.10.1.20",
+          "name": "FrontZoneController",
+          "os_platform": "AUTOSAR_CP",
+          "power_in": {
+            "max_current_a": 30.0,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_04"
+          },
+          "req_refs": [],
+          "wake_capable": true
+        },
+        {
+          "allocated_components": [
+            "comp:gateway.rear_light_bridge"
+          ],
+          "asil_capability": "ASIL_B",
+          "connectors": [
+            {
+              "id": "conn:zr_a",
+              "pins": [
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "B1",
+                  "pinout_mapping": {
+                    "expected_role": "CAN_H",
+                    "id": "pinout:zr.rear_can_h",
+                    "load_current_a": null,
+                    "logical_ref": "bus:rear_can"
+                  },
+                  "role": "CAN_H",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "B2",
+                  "pinout_mapping": {
+                    "expected_role": "CAN_L",
+                    "id": "pinout:zr.rear_can_l",
+                    "load_current_a": null,
+                    "logical_ref": "bus:rear_can"
+                  },
+                  "role": "CAN_L",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "B20",
+                  "pinout_mapping": {
+                    "expected_role": "ETH_1000BASE_T1",
+                    "id": "pinout:zr.eth_backbone",
+                    "load_current_a": null,
+                    "logical_ref": "bus:eth_backbone"
+                  },
+                  "role": "ETH_1000BASE_T1",
+                  "utilization_pct": null
+                }
+              ]
+            }
+          ],
+          "description": "Rear zonal gateway bridging Ethernet backbone and Rear CAN bus.",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_rear",
+          "ip_address": "10.10.1.30",
+          "name": "RearZoneController",
+          "os_platform": "AUTOSAR_CP",
+          "power_in": {
+            "max_current_a": 20.0,
+            "nominal_voltage_v": 12.0,
+            "source_ref": "pwr:pdc_main.efuse_07"
+          },
+          "req_refs": [],
+          "wake_capable": true
+        }
+      ],
+      "edges": [
+        {
+          "id": "phys:ecu:central_compute->bus:eth_backbone",
+          "kind": "bus_connection",
+          "label": "AUTOMOTIVE_ETHERNET",
+          "source": "ecu:central_compute",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "id": "phys:ecu:zonal_front->bus:eth_backbone",
+          "kind": "bus_connection",
+          "label": "AUTOMOTIVE_ETHERNET",
+          "source": "ecu:zonal_front",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "id": "phys:ecu:zonal_rear->bus:eth_backbone",
+          "kind": "bus_connection",
+          "label": "AUTOMOTIVE_ETHERNET",
+          "source": "ecu:zonal_rear",
+          "target": "bus:eth_backbone"
+        },
+        {
+          "id": "phys:ecu:actuator_matrix_headlight->bus:front_can",
+          "kind": "bus_connection",
+          "label": "CAN_FD",
+          "source": "ecu:actuator_matrix_headlight",
+          "target": "bus:front_can"
+        },
+        {
+          "id": "phys:ecu:sensor_ambient_light->bus:front_can",
+          "kind": "bus_connection",
+          "label": "CAN_FD",
+          "source": "ecu:sensor_ambient_light",
+          "target": "bus:front_can"
+        },
+        {
+          "id": "phys:ecu:zonal_front->bus:front_can",
+          "kind": "bus_connection",
+          "label": "CAN_FD",
+          "source": "ecu:zonal_front",
+          "target": "bus:front_can"
+        },
+        {
+          "id": "phys:ecu:actuator_tail_light->bus:rear_can",
+          "kind": "bus_connection",
+          "label": "CAN",
+          "source": "ecu:actuator_tail_light",
+          "target": "bus:rear_can"
+        },
+        {
+          "id": "phys:ecu:zonal_rear->bus:rear_can",
+          "kind": "bus_connection",
+          "label": "CAN",
+          "source": "ecu:zonal_rear",
+          "target": "bus:rear_can"
+        }
+      ],
+      "nodes": [
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_matrix_headlight",
+          "kind": "ecu",
+          "name": "MatrixHeadlightModule",
+          "os_platform": "AUTOSAR_CP",
+          "wake_capable": false
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_tail_light",
+          "kind": "ecu",
+          "name": "RearTailLightModule",
+          "os_platform": "AUTOSAR_CP",
+          "wake_capable": true
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "CENTRAL_COMPUTE",
+          "id": "ecu:central_compute",
+          "kind": "ecu",
+          "name": "CentralCompute",
+          "os_platform": "AUTOSAR_AP",
+          "wake_capable": true
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "SMART_SENSOR",
+          "id": "ecu:sensor_ambient_light",
+          "kind": "ecu",
+          "name": "AmbientLightSensor",
+          "os_platform": "BAREMETAL",
+          "wake_capable": false
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_front",
+          "kind": "ecu",
+          "name": "FrontZoneController",
+          "os_platform": "AUTOSAR_CP",
+          "wake_capable": true
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_rear",
+          "kind": "ecu",
+          "name": "RearZoneController",
+          "os_platform": "AUTOSAR_CP",
+          "wake_capable": true
+        },
+        {
+          "asil": "QM",
+          "bus_type": "AUTOMOTIVE_ETHERNET",
+          "id": "bus:eth_backbone",
+          "kind": "bus",
+          "name": "EthBackbone",
+          "wake_capable": true
+        },
+        {
+          "asil": "QM",
+          "bus_type": "CAN_FD",
+          "id": "bus:front_can",
+          "kind": "bus",
+          "name": "FrontCANFD",
+          "wake_capable": true
+        },
+        {
+          "asil": "QM",
+          "bus_type": "CAN",
+          "id": "bus:rear_can",
+          "kind": "bus",
+          "name": "RearCAN",
+          "wake_capable": true
+        }
+      ]
+    },
+    "power": {
+      "edges": [
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_01",
+          "kind": "has_fuse_channel",
+          "label": "40A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_01"
+        },
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_04",
+          "kind": "has_fuse_channel",
+          "label": "45A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_04"
+        },
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_05",
+          "kind": "has_fuse_channel",
+          "label": "5A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_05"
+        },
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_06",
+          "kind": "has_fuse_channel",
+          "label": "15A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_06"
+        },
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_07",
+          "kind": "has_fuse_channel",
+          "label": "30A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_07"
+        },
+        {
+          "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_08",
+          "kind": "has_fuse_channel",
+          "label": "10A",
+          "source": "pwr:pdc_main",
+          "target": "pwr:pdc_main.efuse_08"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_01->ecu:central_compute",
+          "kind": "powers_ecu",
+          "label": "25A",
+          "max_current_a": 25.0,
+          "source": "pwr:pdc_main.efuse_01",
+          "target": "ecu:central_compute"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_04->ecu:zonal_front",
+          "kind": "powers_ecu",
+          "label": "30A",
+          "max_current_a": 30.0,
+          "source": "pwr:pdc_main.efuse_04",
+          "target": "ecu:zonal_front"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_05->ecu:sensor_ambient_light",
+          "kind": "powers_ecu",
+          "label": "0.5A",
+          "max_current_a": 0.5,
+          "source": "pwr:pdc_main.efuse_05",
+          "target": "ecu:sensor_ambient_light"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_06->ecu:actuator_matrix_headlight",
+          "kind": "powers_ecu",
+          "label": "8A",
+          "max_current_a": 8.0,
+          "source": "pwr:pdc_main.efuse_06",
+          "target": "ecu:actuator_matrix_headlight"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_07->ecu:zonal_rear",
+          "kind": "powers_ecu",
+          "label": "20A",
+          "max_current_a": 20.0,
+          "source": "pwr:pdc_main.efuse_07",
+          "target": "ecu:zonal_rear"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_main.efuse_08->ecu:actuator_tail_light",
+          "kind": "powers_ecu",
+          "label": "6A",
+          "max_current_a": 6.0,
+          "source": "pwr:pdc_main.efuse_08",
+          "target": "ecu:actuator_tail_light"
+        }
+      ],
+      "nodes": [
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_matrix_headlight",
+          "kind": "ecu",
+          "name": "MatrixHeadlightModule"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ACTUATOR",
+          "id": "ecu:actuator_tail_light",
+          "kind": "ecu",
+          "name": "RearTailLightModule"
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "CENTRAL_COMPUTE",
+          "id": "ecu:central_compute",
+          "kind": "ecu",
+          "name": "CentralCompute"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "SMART_SENSOR",
+          "id": "ecu:sensor_ambient_light",
+          "kind": "ecu",
+          "name": "AmbientLightSensor"
+        },
+        {
+          "asil": "ASIL_D",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_front",
+          "kind": "ecu",
+          "name": "FrontZoneController"
+        },
+        {
+          "asil": "ASIL_B",
+          "ecu_type": "ZONAL",
+          "id": "ecu:zonal_rear",
+          "kind": "ecu",
+          "name": "RearZoneController"
+        },
+        {
+          "asil": "QM",
+          "id": "pwr:pdc_main",
+          "kind": "power_domain",
+          "name": "MainPowerDistributionCenter",
+          "supply_voltage_v": 12.0
+        },
+        {
+          "derated_limit_a": 32.0,
+          "id": "pwr:pdc_main.efuse_01",
+          "kind": "fuse_channel",
+          "name": "eFuse_01_CentralCompute",
+          "rated_current_a": 40.0,
+          "status": "ok",
+          "total_load_a": 25.0,
+          "utilization_pct": 78.12,
+          "wake_capable": true
+        },
+        {
+          "derated_limit_a": 36.0,
+          "id": "pwr:pdc_main.efuse_04",
+          "kind": "fuse_channel",
+          "name": "eFuse_04_FrontZone",
+          "rated_current_a": 45.0,
+          "status": "ok",
+          "total_load_a": 30.0,
+          "utilization_pct": 83.33,
+          "wake_capable": true
+        },
+        {
+          "derated_limit_a": 4.0,
+          "id": "pwr:pdc_main.efuse_05",
+          "kind": "fuse_channel",
+          "name": "eFuse_05_FrontSensors",
+          "rated_current_a": 5.0,
+          "status": "ok",
+          "total_load_a": 0.5,
+          "utilization_pct": 12.5,
+          "wake_capable": false
+        },
+        {
+          "derated_limit_a": 12.0,
+          "id": "pwr:pdc_main.efuse_06",
+          "kind": "fuse_channel",
+          "name": "eFuse_06_FrontHeadlights",
+          "rated_current_a": 15.0,
+          "status": "ok",
+          "total_load_a": 8.0,
+          "utilization_pct": 66.67,
+          "wake_capable": false
+        },
+        {
+          "derated_limit_a": 24.0,
+          "id": "pwr:pdc_main.efuse_07",
+          "kind": "fuse_channel",
+          "name": "eFuse_07_RearZone",
+          "rated_current_a": 30.0,
+          "status": "ok",
+          "total_load_a": 20.0,
+          "utilization_pct": 83.33,
+          "wake_capable": true
+        },
+        {
+          "derated_limit_a": 8.0,
+          "id": "pwr:pdc_main.efuse_08",
+          "kind": "fuse_channel",
+          "name": "eFuse_08_RearTailLights",
+          "rated_current_a": 10.0,
+          "status": "ok",
+          "total_load_a": 6.0,
+          "utilization_pct": 75.0,
+          "wake_capable": true
+        }
+      ],
+      "power_domains": [
+        {
+          "asil": "QM",
+          "channels": [
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:central_compute",
+                  "ecu_name": "CentralCompute",
+                  "max_current_a": 25.0
+                }
+              ],
+              "derated_limit_a": 32.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_01",
+              "name": "eFuse_01_CentralCompute",
+              "rated_current_a": 40.0,
+              "status": "ok",
+              "total_load_a": 25.0,
+              "utilization_pct": 78.12,
+              "wake_capable": true,
+              "wire_gauge_mm2": 4.0
+            },
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:zonal_front",
+                  "ecu_name": "FrontZoneController",
+                  "max_current_a": 30.0
+                }
+              ],
+              "derated_limit_a": 36.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_04",
+              "name": "eFuse_04_FrontZone",
+              "rated_current_a": 45.0,
+              "status": "ok",
+              "total_load_a": 30.0,
+              "utilization_pct": 83.33,
+              "wake_capable": true,
+              "wire_gauge_mm2": 4.0
+            },
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:sensor_ambient_light",
+                  "ecu_name": "AmbientLightSensor",
+                  "max_current_a": 0.5
+                }
+              ],
+              "derated_limit_a": 4.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_05",
+              "name": "eFuse_05_FrontSensors",
+              "rated_current_a": 5.0,
+              "status": "ok",
+              "total_load_a": 0.5,
+              "utilization_pct": 12.5,
+              "wake_capable": false,
+              "wire_gauge_mm2": 0.5
+            },
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:actuator_matrix_headlight",
+                  "ecu_name": "MatrixHeadlightModule",
+                  "max_current_a": 8.0
+                }
+              ],
+              "derated_limit_a": 12.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_06",
+              "name": "eFuse_06_FrontHeadlights",
+              "rated_current_a": 15.0,
+              "status": "ok",
+              "total_load_a": 8.0,
+              "utilization_pct": 66.67,
+              "wake_capable": false,
+              "wire_gauge_mm2": 1.5
+            },
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:zonal_rear",
+                  "ecu_name": "RearZoneController",
+                  "max_current_a": 20.0
+                }
+              ],
+              "derated_limit_a": 24.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_07",
+              "name": "eFuse_07_RearZone",
+              "rated_current_a": 30.0,
+              "status": "ok",
+              "total_load_a": 20.0,
+              "utilization_pct": 83.33,
+              "wake_capable": true,
+              "wire_gauge_mm2": 2.5
+            },
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:actuator_tail_light",
+                  "ecu_name": "RearTailLightModule",
+                  "max_current_a": 6.0
+                }
+              ],
+              "derated_limit_a": 8.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_main.efuse_08",
+              "name": "eFuse_08_RearTailLights",
+              "rated_current_a": 10.0,
+              "status": "ok",
+              "total_load_a": 6.0,
+              "utilization_pct": 75.0,
+              "wake_capable": true,
+              "wire_gauge_mm2": 1.0
+            }
+          ],
+          "description": "Primary 12V eFuse power distribution center.",
+          "host_ecu_ref": null,
+          "id": "pwr:pdc_main",
+          "name": "MainPowerDistributionCenter",
+          "supply_voltage_v": 12.0
+        }
+      ]
+    }
+  }
+}

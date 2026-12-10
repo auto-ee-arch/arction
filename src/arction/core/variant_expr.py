@@ -185,10 +185,25 @@ ExprNode = BoolLit | StrLit | IdentExpr | NotExpr | BinOpExpr | CompareExpr | In
 # ---------------------------------------------------------------------------
 
 
+_MAX_DEPTH = 64
+RESERVED_VARIANT_KEYWORDS: frozenset[str] = frozenset({"all", "true", "false", "in"})
+
+
 class _Parser:
     def __init__(self, tokens: list[Token]) -> None:
         self._tokens = tokens
         self._pos = 0
+        self._depth = 0
+
+    def _enter(self) -> None:
+        self._depth += 1
+        if self._depth > _MAX_DEPTH:
+            raise VariantExprError(
+                f"Variant expression exceeds maximum nesting depth ({_MAX_DEPTH})"
+            )
+
+    def _exit(self) -> None:
+        self._depth -= 1
 
     def _peek(self) -> Token:
         return self._tokens[self._pos]
@@ -234,7 +249,11 @@ class _Parser:
     def _parse_not(self) -> ExprNode:
         if self._peek().kind == "NOT":
             self._advance()
-            return NotExpr(self._parse_not())
+            self._enter()
+            try:
+                return NotExpr(self._parse_not())
+            finally:
+                self._exit()
         return self._parse_comparison()
 
     def _parse_comparison(self) -> ExprNode:
@@ -242,7 +261,7 @@ class _Parser:
         tok = self._peek()
         if tok.kind in {"EQ", "NEQ"}:
             op_tok = self._advance()
-            right = self._parse_primary()
+            right = self._parse_not()
             op: Literal["==", "!="] = "==" if op_tok.kind == "EQ" else "!="
             return CompareExpr(op, left, right)
         if tok.kind == "IN":
@@ -284,11 +303,17 @@ class _Parser:
         tok = self._peek()
         if tok.kind == "LPAREN":
             self._advance()
-            inner = self._parse_or()
+            self._enter()
+            try:
+                inner = self._parse_or()
+            finally:
+                self._exit()
             self._expect("RPAREN")
             return inner
         if tok.kind == "IDENT":
             self._advance()
+            if tok.value == "all":
+                return BoolLit(True)
             return IdentExpr(tok.value)
         if tok.kind == "STRING":
             self._advance()
@@ -363,12 +388,16 @@ def _validate_ast(
     if isinstance(node, CompareExpr):
         left_type = _validate_ast(node.left, features, variants, errors, expect_bool=False)
         right_type = _validate_ast(node.right, features, variants, errors, expect_bool=False)
+        before_count = len(errors)
         _check_compare_pair(node.left, node.right, features, errors)
         _check_compare_pair(node.right, node.left, features, errors)
-        if left_type == "bool" and right_type == "string":
-            errors.append("Cannot compare a boolean expression to a string literal")
-        elif left_type == "string" and right_type == "bool":
-            errors.append("Cannot compare a string literal to a boolean expression")
+        if len(errors) == before_count and (
+            (left_type == "bool" and right_type in {"string", "enum"})
+            or (right_type == "bool" and left_type in {"string", "enum"})
+        ):
+            errors.append(
+                f"Cannot compare a {left_type} expression to a {right_type} expression"
+            )
         return "bool"
 
     if isinstance(node, InExpr):

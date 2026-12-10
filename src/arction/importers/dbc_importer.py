@@ -10,9 +10,32 @@ from typing import Any
 import cantools
 from ruamel.yaml import YAML
 
+from arction.schema.interfaces import VALID_CAN_FD_DLCS
+
 _NON_SNAKE_RE = re.compile(r"[^a-z0-9_]+")
 _CAMEL_RE_1 = re.compile(r"(.)([A-Z][a-z]+)")
 _CAMEL_RE_2 = re.compile(r"([a-z0-9])([A-Z])")
+_BUS_ID_RE = re.compile(r"^bus:[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
+_SORTED_FD_DLCS: tuple[int, ...] = tuple(sorted(VALID_CAN_FD_DLCS))
+
+
+def _alloc_unique_id(base: str, seen: set[str]) -> str:
+    if base not in seen:
+        seen.add(base)
+        return base
+    idx = 2
+    while f"{base}_{idx}" in seen:
+        idx += 1
+    unique = f"{base}_{idx}"
+    seen.add(unique)
+    return unique
+
+
+def _snap_can_fd_dlc(length: int) -> int:
+    for dlc in _SORTED_FD_DLCS:
+        if dlc >= length:
+            return dlc
+    return 64
 
 
 def _to_snake_ident(raw: str) -> str:
@@ -26,19 +49,22 @@ def _to_snake_ident(raw: str) -> str:
     return cleaned
 
 
-def _infer_signal_datatype(sig: Any) -> str:
+def _infer_signal_datatype(sig: Any, bit_length: int) -> str:
     if getattr(sig, "is_float", False):
-        return "float64" if sig.length == 64 else "float32"
+        if bit_length == 64:
+            return "float64"
+        if bit_length == 32:
+            return "float32"
     if getattr(sig, "choices", None):
         return "enum"
-    if sig.length == 1 and not sig.is_signed:
+    if bit_length == 1 and not sig.is_signed:
         return "bool"
     prefix = "int" if sig.is_signed else "uint"
-    if sig.length <= 8:
+    if bit_length <= 8:
         return f"{prefix}8"
-    if sig.length <= 16:
+    if bit_length <= 16:
         return f"{prefix}16"
-    if sig.length <= 32:
+    if bit_length <= 32:
         return f"{prefix}32"
     return f"{prefix}64"
 
@@ -72,8 +98,11 @@ def import_dbc(
     bitrate_kbps: int = 500,
 ) -> DbcImportReport:
     """Parse a legacy `.dbc` file via cantools and scaffold Arction YAML files."""
-    if not bus_id.startswith("bus:"):
-        raise ValueError(f"bus_id must start with 'bus:', got {bus_id!r}")
+    if not _BUS_ID_RE.match(bus_id):
+        raise ValueError(
+            f"bus_id must match 'bus:<namespace>' (lowercase alphanumeric/underscore/dot), "
+            f"got {bus_id!r}"
+        )
 
     bus_ns = _to_snake_ident(bus_id.removeprefix("bus:"))
     raw_db = cantools.database.load_file(dbc_path)
@@ -104,10 +133,11 @@ def import_dbc(
         )
 
     node_name_to_id: dict[str, str] = {}
+    seen_ecu_ids: set[str] = set()
     ecus_yaml: list[dict[str, Any]] = []
     for raw_name in sorted(raw_node_names):
         ecu_slug = _to_snake_ident(raw_name)
-        ecu_id = f"ecu:{ecu_slug}"
+        ecu_id = _alloc_unique_id(f"ecu:{ecu_slug}", seen_ecu_ids)
         if ecu_slug != raw_name.lower():
             report.warnings.append(
                 f"Normalized non-conforming ECU name '{raw_name}' -> '{ecu_id}'"
@@ -131,33 +161,73 @@ def import_dbc(
     frames_yaml: list[dict[str, Any]] = []
     bindings_yaml: list[dict[str, Any]] = []
     seen_signal_ids: set[str] = set()
+    seen_frame_ids: set[str] = set()
+    seen_binding_ids: set[str] = set()
+    seen_can_ids: set[int] = set()
 
-    for msg in sorted(db.messages, key=lambda m: (m.frame_id, m.name)):
+    for msg in sorted(db.messages, key=lambda m: (m.frame_id, m.is_extended_frame, m.name)):
+        if int(msg.frame_id) in seen_can_ids:
+            report.warnings.append(
+                f"Skipped duplicate CAN ID 0x{msg.frame_id:X} on message '{msg.name}' "
+                "(already defined on this bus)."
+            )
+            continue
+        seen_can_ids.add(int(msg.frame_id))
+
         frm_slug = _to_snake_ident(msg.name)
-        frm_id = f"frm:{bus_ns}.{frm_slug}"
+        frm_id = _alloc_unique_id(f"frm:{bus_ns}.{frm_slug}", seen_frame_ids)
+        if frm_slug != msg.name.lower():
+            report.warnings.append(
+                f"Normalized non-conforming frame name '{msg.name}' -> '{frm_id}'"
+            )
         is_fd_msg = bool(getattr(msg, "is_fd", False))
         frm_bus_type = "CAN_FD" if is_fd_bus else "CAN"
 
         frame_signals: list[dict[str, Any]] = []
         rx_ecus: set[str] = set()
 
+        has_mux = any(
+            getattr(s, "is_multiplexer", False) or getattr(s, "multiplexer_ids", None)
+            for s in msg.signals
+        )
+        if has_mux:
+            report.warnings.append(
+                f"Frame '{frm_id}' contains multiplexed DBC signals; imported flat—review "
+                "DRC-NET-001 bit layout or split into variant/multiplexed frames."
+            )
+
         for sig in sorted(msg.signals, key=lambda s: (s.start, s.name)):
             sig_slug = _to_snake_ident(sig.name)
-            candidate_sig_id = f"sig:{bus_ns}.{sig_slug}"
-            if candidate_sig_id in seen_signal_ids:
-                candidate_sig_id = f"sig:{bus_ns}.{frm_slug}_{sig_slug}"
-            seen_signal_ids.add(candidate_sig_id)
+            base_sig_id = f"sig:{bus_ns}.{sig_slug}"
+            if base_sig_id in seen_signal_ids:
+                base_sig_id = f"sig:{bus_ns}.{frm_slug}_{sig_slug}"
+            candidate_sig_id = _alloc_unique_id(base_sig_id, seen_signal_ids)
+            if sig_slug != sig.name.lower():
+                report.warnings.append(
+                    f"Normalized non-conforming signal name '{sig.name}' -> '{candidate_sig_id}'"
+                )
 
-            dtype = _infer_signal_datatype(sig)
+            bit_length = max(1, min(64, int(sig.length)))
+            if int(sig.length) != bit_length:
+                report.warnings.append(
+                    f"Clamped signal '{candidate_sig_id}' bit_length {sig.length} -> {bit_length}"
+                )
+            scale = float(sig.scale)
+            if scale == 0.0:
+                scale = 1.0
+                report.warnings.append(
+                    f"Signal '{candidate_sig_id}' had scale=0 in DBC; defaulted to 1.0"
+                )
+            dtype = _infer_signal_datatype(sig, bit_length)
             sig_entry: dict[str, Any] = {
                 "id": candidate_sig_id,
                 "name": sig.name,
                 "description": (sig.comment or f"Imported from {dbc_path.name}"),
                 "datatype": dtype,
-                "bit_length": int(sig.length),
-                "scale": float(sig.scale),
+                "bit_length": bit_length,
+                "scale": scale,
                 "offset": float(sig.offset),
-                "unit": sig.unit or "",
+                "unit": (sig.unit or "").strip()[:32],
                 "asil": "QM",
                 "req_refs": [],
                 "e2e_profile": "NONE",
@@ -165,10 +235,9 @@ def import_dbc(
             if sig.minimum is not None and sig.maximum is not None and sig.minimum <= sig.maximum:
                 sig_entry["min"] = float(sig.minimum)
                 sig_entry["max"] = float(sig.maximum)
+            # In cantools>=39.4, sig.initial is already scaled physical value (not raw)
             if isinstance(sig.initial, (int, float)):
-                sig_entry["initial_value"] = float(sig.initial) * float(sig.scale) + float(
-                    sig.offset
-                )
+                sig_entry["initial_value"] = float(sig.initial)
             if sig.choices is not None:
                 sig_entry["values"] = {
                     int(k): str(v)
@@ -188,6 +257,13 @@ def import_dbc(
                 if rx in node_name_to_id:
                     rx_ecus.add(node_name_to_id[rx])
 
+        raw_dlc = max(0, int(msg.length))
+        dlc = _snap_can_fd_dlc(raw_dlc) if is_fd_bus else min(8, raw_dlc)
+        if dlc != raw_dlc:
+            report.warnings.append(
+                f"Adjusted frame '{frm_id}' DLC {raw_dlc} -> {dlc} for {frm_bus_type}"
+            )
+
         frm_entry: dict[str, Any] = {
             "id": frm_id,
             "name": msg.name,
@@ -196,7 +272,7 @@ def import_dbc(
             "can_id": int(msg.frame_id),
             "is_extended": bool(msg.is_extended_frame),
             "is_fd": bool(is_fd_msg or is_fd_bus),
-            "dlc": int(msg.length),
+            "dlc": dlc,
             "asil": "QM",
             "req_refs": [],
             "signals": frame_signals,
@@ -217,9 +293,10 @@ def import_dbc(
             (node_name_to_id[s] for s in msg.senders if s in node_name_to_id),
             ecus_yaml[0]["id"],
         )
+        bind_id = _alloc_unique_id(f"bind:{bus_ns}.{frm_slug}", seen_binding_ids)
         bindings_yaml.append(
             {
-                "id": f"bind:{bus_ns}.{frm_slug}",
+                "id": bind_id,
                 "frame_binding": {
                     "frame_ref": frm_id,
                     "bus_ref": bus_id,

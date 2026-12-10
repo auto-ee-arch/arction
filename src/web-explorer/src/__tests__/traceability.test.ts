@@ -7,7 +7,7 @@ import type { GraphPayload } from '../types/graph';
 function loadFlagship(): GraphPayload {
   const fullPath = path.resolve(
     __dirname,
-    '../../public/data/auto_headlight_poc/main/flagship_ev.json',
+    './fixtures/auto_headlight_poc/main/flagship_ev.json',
   );
   return JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as GraphPayload;
 }

@@ -1,7 +1,7 @@
 {
   "$defs": {
     "ASIL": {
-      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "description": "ISO 26262 Automotive Safety Integrity Level with explicit total ordering.",
       "enum": [
         "QM",
         "ASIL_A",
@@ -87,6 +87,7 @@
           "title": "Ip Address"
         },
         "name": {
+          "minLength": 1,
           "title": "Name",
           "type": "string"
         },
@@ -161,6 +162,10 @@
       "additionalProperties": false,
       "description": "Protected eFuse or relay channel within a PowerDomain.",
       "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
         "derating_factor": {
           "anyOf": [
             {
@@ -194,6 +199,35 @@
           "exclusiveMinimum": 0.0,
           "title": "Rated Current A",
           "type": "number"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
         },
         "wake_capable": {
           "default": false,
@@ -297,6 +331,7 @@
           "title": "Max Bus Load Warn"
         },
         "name": {
+          "minLength": 1,
           "title": "Name",
           "type": "string"
         },
@@ -315,6 +350,19 @@
           },
           "title": "Req Refs",
           "type": "array"
+        },
+        "security_zone": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Security Zone"
         },
         "tags": {
           "items": {
@@ -459,6 +507,7 @@
           "type": "string"
         },
         "name": {
+          "minLength": 1,
           "title": "Name",
           "type": "string"
         },

@@ -9,7 +9,7 @@ from typing import TypeVar
 import networkx as nx
 
 from arction.core.loader import Diagnostic, LoadedProject
-from arction.core.variant_expr import validate_variant_spec
+from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_variant_spec
 from arction.schema.common import SourceLocation, VariantSpec, parse_port_ref
 from arction.schema.deployment import (
     CommunicationBinding,
@@ -18,7 +18,13 @@ from arction.schema.deployment import (
     SoftwareAllocation,
 )
 from arction.schema.functional import FunctionalChain, LogicalComponent
-from arction.schema.interfaces import Frame, ServiceInterface, Signal
+from arction.schema.interfaces import (
+    DiagnosticDid,
+    DiagnosticDtc,
+    Frame,
+    ServiceInterface,
+    Signal,
+)
 from arction.schema.project import ArctionConfig
 from arction.schema.requirements import RequirementStub
 from arction.schema.topology import ECU, Connector, FuseChannel, NetworkBus, Pin, PowerDomain
@@ -46,6 +52,8 @@ class ArchitectureGraph:
     signals: dict[str, Signal] = field(default_factory=dict)
     frames: dict[str, Frame] = field(default_factory=dict)
     services: dict[str, ServiceInterface] = field(default_factory=dict)
+    dids: dict[str, DiagnosticDid] = field(default_factory=dict)
+    dtcs: dict[str, DiagnosticDtc] = field(default_factory=dict)
     ecus: dict[str, ECU] = field(default_factory=dict)
     buses: dict[str, NetworkBus] = field(default_factory=dict)
     power_domains: dict[str, PowerDomain] = field(default_factory=dict)
@@ -118,8 +126,21 @@ def _check_port_ref(
     errors: list[Diagnostic],
     *,
     expected_interface: str | None = None,
+    expected_direction: str | None = None,
 ) -> tuple[str, str, str] | None:
     comp_id, direction, port_name = parse_port_ref(port_ref)
+    if expected_direction is not None and direction != expected_direction:
+        errors.append(
+            Diagnostic(
+                code="GRAPH-PORT-DIR",
+                message=(
+                    f"Entity '{owner_id}' expects a '{expected_direction}' port "
+                    f"but got '{port_ref}' (direction '{direction}')"
+                ),
+                location=loc,
+                entity_id=owner_id,
+            )
+        )
     comp = components.get(comp_id)
     if comp is None:
         errors.append(
@@ -163,21 +184,37 @@ def _check_port_ref(
     return comp_id, direction, port_name
 
 
-def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnostic]]:
-    """Build an ArchitectureGraph and run all Stage 2 structural & integrity checks."""
+def build_graph(
+    project: LoadedProject,
+    *,
+    enforce_slot_uniqueness: bool = True,
+) -> tuple[ArchitectureGraph, list[Diagnostic]]:
+    """Build an ArchitectureGraph and run all Stage 2 structural & integrity checks.
+
+    When `enforce_slot_uniqueness=False` (used during 150% pre-slice validation),
+    variant-exclusive physical/protocol slot reuse (CAN ID, Service ID, pin,
+    frame signal) is deferred to the 100% per-variant slices.
+    """
     errors: list[Diagnostic] = list(project.errors)
     graph = ArchitectureGraph(config=project.config, locations=dict(project.locations))
 
     seen_global_ids: dict[str, str] = {}
+    seen_counts: dict[str, int] = {}
 
     def register_entity(
         entity_id: str,
         kind: str,
         asil: str | None = None,
     ) -> bool:
+        occ_idx = seen_counts.get(entity_id, 0)
+        seen_counts[entity_id] = occ_idx + 1
         if entity_id in seen_global_ids:
             locs = project.all_locations.get(entity_id, [])
-            dup_loc = locs[-1] if len(locs) > 1 else project.locations.get(entity_id)
+            dup_loc = (
+                locs[occ_idx]
+                if occ_idx < len(locs)
+                else (locs[-1] if locs else project.locations.get(entity_id))
+            )
             first_loc = locs[0] if locs else None
             first_hint = f" (first defined at {first_loc.format()})" if first_loc else ""
             errors.append(
@@ -198,26 +235,66 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
         if register_entity(req.id, "requirement", req.asil.value):
             graph.requirements[req.id] = req
 
+    feat_counts: dict[str, int] = {}
     for feat in project.features:
-        if feat.id in graph.features:
+        occ = feat_counts.get(feat.id, 0)
+        feat_counts[feat.id] = occ + 1
+        locs = project.all_locations.get(feat.id, [])
+        feat_loc = locs[occ] if occ < len(locs) else project.locations.get(feat.id)
+        if feat.id in RESERVED_VARIANT_KEYWORDS:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-VAR-INVALID",
+                    message=f"Feature flag ID '{feat.id}' is a reserved variant keyword",
+                    location=feat_loc,
+                    entity_id=feat.id,
+                )
+            )
+        elif feat.id in graph.features:
             errors.append(
                 Diagnostic(
                     code="GRAPH-DUP-ID",
                     message=f"Duplicate feature flag ID '{feat.id}'",
-                    location=project.locations.get(feat.id),
+                    location=feat_loc,
                     entity_id=feat.id,
                 )
             )
         else:
             graph.features[feat.id] = feat
 
+    var_counts: dict[str, int] = {}
     for var in project.variants:
-        if var.id in graph.variants:
+        occ = var_counts.get(var.id, 0)
+        var_counts[var.id] = occ + 1
+        locs = project.all_locations.get(var.id, [])
+        var_loc = locs[occ] if occ < len(locs) else project.locations.get(var.id)
+        if var.id in RESERVED_VARIANT_KEYWORDS:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-VAR-INVALID",
+                    message=f"Vehicle variant ID '{var.id}' is a reserved variant keyword",
+                    location=var_loc,
+                    entity_id=var.id,
+                )
+            )
+        elif var.id in graph.features:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-DUP-ID",
+                    message=(
+                        f"Vehicle variant ID '{var.id}' collides with declared feature flag "
+                        f"'{var.id}'"
+                    ),
+                    location=var_loc,
+                    entity_id=var.id,
+                )
+            )
+        elif var.id in graph.variants:
             errors.append(
                 Diagnostic(
                     code="GRAPH-DUP-ID",
                     message=f"Duplicate vehicle variant ID '{var.id}'",
-                    location=project.locations.get(var.id),
+                    location=var_loc,
                     entity_id=var.id,
                 )
             )
@@ -244,6 +321,14 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
         if register_entity(svc.id, "service", svc.asil.value):
             graph.services[svc.id] = svc
 
+    for did in project.dids:
+        if register_entity(did.id, "diagnostic_did", did.asil.value):
+            graph.dids[did.id] = did
+
+    for dtc in project.dtcs:
+        if register_entity(dtc.id, "diagnostic_dtc", dtc.asil.value):
+            graph.dtcs[dtc.id] = dtc
+
     for ecu in project.ecus:
         if register_entity(ecu.id, "ecu", ecu.asil_capability.value):
             graph.ecus[ecu.id] = ecu
@@ -256,7 +341,8 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
         if register_entity(pdom.id, "power_domain", pdom.asil.value):
             graph.power_domains[pdom.id] = pdom
         for ch in pdom.channels:
-            if register_entity(ch.id, "fuse_channel", pdom.asil.value):
+            ch_asil = max(pdom.asil, ch.asil)
+            if register_entity(ch.id, "fuse_channel", ch_asil.value):
                 graph.fuse_channels[ch.id] = ch
                 graph.nx_graph.add_edge(pdom.id, ch.id, kind="HAS_FUSE_CHANNEL")
 
@@ -295,7 +381,10 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                     f"arction.yaml default_variant '{project.config.default_variant}' "
                     f"is not a declared VehicleVariant"
                 ),
-                location=SourceLocation(file="arction.yaml", line=1, column=1),
+                location=project.locations.get(
+                    "__config__.default_variant",
+                    SourceLocation(file="arction.yaml", line=1, column=1),
+                ),
             )
         )
 
@@ -454,6 +543,7 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                 graph.components,
                 errors,
                 expected_interface=step.interface,
+                expected_direction="out",
             )
             dst = _check_port_ref(
                 step.to_port,
@@ -462,6 +552,7 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                 graph.components,
                 errors,
                 expected_interface=step.interface,
+                expected_direction="in",
             )
             if src is not None and dst is not None:
                 graph.nx_graph.add_edge(
@@ -500,16 +591,18 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                     )
                 )
             elif mapping.signal_ref in packed_sigs:
-                errors.append(
-                    Diagnostic(
-                        code="GRAPH-DUP-ID",
-                        message=(
-                            f"Frame '{frm.id}' packs signal '{mapping.signal_ref}' more than once"
-                        ),
-                        location=loc,
-                        entity_id=frm.id,
+                if enforce_slot_uniqueness:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-DUP-ID",
+                            message=(
+                                f"Frame '{frm.id}' packs signal '{mapping.signal_ref}' "
+                                "more than once"
+                            ),
+                            location=loc,
+                            entity_id=frm.id,
+                        )
                     )
-                )
             else:
                 packed_sigs.add(mapping.signal_ref)
                 graph.nx_graph.add_edge(
@@ -557,19 +650,82 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
         check_variants(svc.variants, svc.id, loc)
         svc_key = (svc.service_id, svc.major_version)
         if svc_key in seen_services:
+            if enforce_slot_uniqueness:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-UNIQ",
+                        message=(
+                            f"Service '{svc.id}' collides on "
+                            f"(service_id=0x{svc.service_id:04X}, "
+                            f"major_version={svc.major_version}) with '{seen_services[svc_key]}'"
+                        ),
+                        location=loc,
+                        entity_id=svc.id,
+                    )
+                )
+        else:
+            seen_services[svc_key] = svc.id
+
+    seen_dids: dict[int, str] = {}
+    for did in graph.sorted_values(graph.dids):
+        loc = graph.location_of(did.id)
+        check_req_refs(did.id, did.req_refs)
+        check_variants(did.variants, did.id, loc)
+        if enforce_slot_uniqueness and did.did in seen_dids:
             errors.append(
                 Diagnostic(
                     code="GRAPH-UNIQ",
                     message=(
-                        f"Service '{svc.id}' collides on (service_id=0x{svc.service_id:04X}, "
-                        f"major_version={svc.major_version}) with '{seen_services[svc_key]}'"
+                        f"DiagnosticDid '{did.id}' collides on DID 0x{did.did:04X} "
+                        f"with '{seen_dids[did.did]}'"
                     ),
                     location=loc,
-                    entity_id=svc.id,
+                    entity_id=did.id,
                 )
             )
         else:
-            seen_services[svc_key] = svc.id
+            seen_dids[did.did] = did.id
+        for sig_ref in did.signal_refs:
+            if sig_ref not in graph.signals:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-REF",
+                        message=f"DiagnosticDid '{did.id}' references unknown signal '{sig_ref}'",
+                        location=loc,
+                        entity_id=did.id,
+                    )
+                )
+
+    seen_dtcs: dict[str, str] = {}
+    for dtc in graph.sorted_values(graph.dtcs):
+        loc = graph.location_of(dtc.id)
+        check_req_refs(dtc.id, dtc.req_refs)
+        check_variants(dtc.variants, dtc.id, loc)
+        code_norm = dtc.dtc_code.upper()
+        if enforce_slot_uniqueness and code_norm in seen_dtcs:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-UNIQ",
+                    message=(
+                        f"DiagnosticDtc '{dtc.id}' collides on dtc_code '{dtc.dtc_code}' "
+                        f"with '{seen_dtcs[code_norm]}'"
+                    ),
+                    location=loc,
+                    entity_id=dtc.id,
+                )
+            )
+        else:
+            seen_dtcs[code_norm] = dtc.id
+        for sig_ref in dtc.signal_refs:
+            if sig_ref not in graph.signals:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-REF",
+                        message=f"DiagnosticDtc '{dtc.id}' references unknown signal '{sig_ref}'",
+                        location=loc,
+                        entity_id=dtc.id,
+                    )
+                )
 
     # 5. Validate Topology layer
     for ecu in graph.sorted_values(graph.ecus):
@@ -625,6 +781,7 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
         loc = graph.location_of(bus.id)
         check_req_refs(bus.id, bus.req_refs)
         check_variants(bus.variants, bus.id, loc)
+        seen_nodes: set[str] = set()
         for node_ecu in bus.nodes:
             if node_ecu not in graph.ecus:
                 errors.append(
@@ -635,13 +792,27 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                         entity_id=bus.id,
                     )
                 )
+            elif node_ecu in seen_nodes:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-DUP-ID",
+                        message=f"Bus '{bus.id}' lists duplicate ECU node '{node_ecu}'",
+                        location=loc,
+                        entity_id=bus.id,
+                    )
+                )
             else:
+                seen_nodes.add(node_ecu)
                 graph.nx_graph.add_edge(node_ecu, bus.id, kind="CONNECTED_TO_BUS")
 
     for pdom in graph.sorted_values(graph.power_domains):
         loc = graph.location_of(pdom.id)
         check_req_refs(pdom.id, pdom.req_refs)
         check_variants(pdom.variants, pdom.id, loc)
+        for ch in pdom.channels:
+            ch_loc = graph.location_of(ch.id) or loc
+            check_req_refs(ch.id, ch.req_refs)
+            check_variants(ch.variants, ch.id, ch_loc)
         if pdom.host_ecu_ref is not None:
             if pdom.host_ecu_ref not in graph.ecus:
                 errors.append(
@@ -740,6 +911,7 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                         entity_id=bind.id,
                     )
                 )
+            seen_rx: set[str] = set()
             for rx_ecu in fb.rx_ecu_refs:
                 if rx_ecu not in graph.ecus:
                     errors.append(
@@ -753,6 +925,20 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                             entity_id=bind.id,
                         )
                     )
+                elif rx_ecu in seen_rx:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-DUP-ID",
+                            message=(
+                                f"CommunicationBinding '{bind.id}' lists duplicate rx ECU "
+                                f"'{rx_ecu}'"
+                            ),
+                            location=loc,
+                            entity_id=bind.id,
+                        )
+                    )
+                else:
+                    seen_rx.add(rx_ecu)
             if frm_obj is not None and bus_obj is not None:
                 if frm_obj.bus_type != bus_obj.bus_type:
                     errors.append(
@@ -768,17 +954,19 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                     )
                 can_key = (bus_obj.id, frm_obj.can_id)
                 if can_key in seen_can_ids:
-                    errors.append(
-                        Diagnostic(
-                            code="GRAPH-UNIQ",
-                            message=(
-                                f"Duplicate can_id 0x{frm_obj.can_id:X} on bus '{bus_obj.id}': "
-                                f"frame '{frm_obj.id}' collides with '{seen_can_ids[can_key]}'"
-                            ),
-                            location=loc,
-                            entity_id=bind.id,
+                    if enforce_slot_uniqueness:
+                        errors.append(
+                            Diagnostic(
+                                code="GRAPH-UNIQ",
+                                message=(
+                                    f"Duplicate can_id 0x{frm_obj.can_id:X} on bus "
+                                    f"'{bus_obj.id}': frame '{frm_obj.id}' collides with "
+                                    f"'{seen_can_ids[can_key]}'"
+                                ),
+                                location=loc,
+                                entity_id=bind.id,
+                            )
                         )
-                    )
                 else:
                     seen_can_ids[can_key] = frm_obj.id
 
@@ -831,6 +1019,7 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                         entity_id=bind.id,
                     )
                 )
+            seen_consumers: set[str] = set()
             for consumer_ecu in sb.consumer_ecu_refs:
                 if consumer_ecu not in graph.ecus:
                     errors.append(
@@ -844,6 +1033,20 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                             entity_id=bind.id,
                         )
                     )
+                elif consumer_ecu in seen_consumers:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-DUP-ID",
+                            message=(
+                                f"CommunicationBinding '{bind.id}' lists duplicate consumer ECU "
+                                f"'{consumer_ecu}'"
+                            ),
+                            location=loc,
+                            entity_id=bind.id,
+                        )
+                    )
+                else:
+                    seen_consumers.add(consumer_ecu)
             if svc_obj is not None and bus_obj is not None:
                 graph.service_bindings_by_bus.setdefault(bus_obj.id, []).append(bind)
                 graph.nx_graph.add_edge(svc_obj.id, bus_obj.id, kind="BOUND_TO_BUS")
@@ -934,6 +1137,60 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
             and route.target_bus_ref in graph.buses
             and route.gateway_ecu_ref in graph.ecus
         ):
+            src_bus = graph.buses[route.source_bus_ref]
+            tgt_bus = graph.buses[route.target_bus_ref]
+            if route.gateway_ecu_ref not in src_bus.nodes:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-ROUTING",
+                        message=(
+                            f"SignalRouting '{route.id}' gateway ECU '{route.gateway_ecu_ref}' "
+                            f"is not connected to source bus '{route.source_bus_ref}'"
+                        ),
+                        location=loc,
+                        entity_id=route.id,
+                    )
+                )
+            if route.gateway_ecu_ref not in tgt_bus.nodes:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-ROUTING",
+                        message=(
+                            f"SignalRouting '{route.id}' gateway ECU '{route.gateway_ecu_ref}' "
+                            f"is not connected to target bus '{route.target_bus_ref}'"
+                        ),
+                        location=loc,
+                        entity_id=route.id,
+                    )
+                )
+            if route.signal_ref is not None and route.frame_ref in graph.frames:
+                src_frm = graph.frames[route.frame_ref]
+                if not any(m.signal_ref == route.signal_ref for m in src_frm.signals):
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-ROUTING",
+                            message=(
+                                f"SignalRouting '{route.id}' signal '{route.signal_ref}' "
+                                f"is not packed in source frame '{route.frame_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=route.id,
+                        )
+                    )
+            if route.signal_ref is not None and route.target_frame_ref in graph.frames:
+                tgt_frm = graph.frames[route.target_frame_ref]
+                if not any(m.signal_ref == route.signal_ref for m in tgt_frm.signals):
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-ROUTING",
+                            message=(
+                                f"SignalRouting '{route.id}' signal '{route.signal_ref}' "
+                                f"is not packed in target frame '{route.target_frame_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=route.id,
+                        )
+                    )
             graph.nx_graph.add_edge(
                 route.source_bus_ref,
                 route.target_bus_ref,
@@ -988,17 +1245,19 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
 
         pin_key = (pinout.ecu_ref, pinout.connector_id, pinout.pin)
         if pin_key in seen_pins_global:
-            errors.append(
-                Diagnostic(
-                    code="GRAPH-UNIQ",
-                    message=(
-                        f"Duplicate pin binding on ({pinout.ecu_ref}, {pinout.connector_id}, "
-                        f"{pinout.pin}): '{pinout.id}' collides with '{seen_pins_global[pin_key]}'"
-                    ),
-                    location=loc,
-                    entity_id=pinout.id,
+            if enforce_slot_uniqueness:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-UNIQ",
+                        message=(
+                            f"Duplicate pin binding on ({pinout.ecu_ref}, {pinout.connector_id}, "
+                            f"{pinout.pin}): '{pinout.id}' collides with "
+                            f"'{seen_pins_global[pin_key]}'"
+                        ),
+                        location=loc,
+                        entity_id=pinout.id,
+                    )
                 )
-            )
         else:
             seen_pins_global[pin_key] = pinout.id
 
@@ -1024,7 +1283,18 @@ def build_graph(project: LoadedProject) -> tuple[ArchitectureGraph, list[Diagnos
                     pin=pinout.pin,
                 )
         else:
-            _check_port_ref(pinout.logical_ref, pinout.id, loc, graph.components, errors)
+            parsed_port = _check_port_ref(
+                pinout.logical_ref, pinout.id, loc, graph.components, errors
+            )
+            if parsed_port is not None and pinout.ecu_ref in graph.ecus:
+                graph.nx_graph.add_edge(
+                    pinout.ecu_ref,
+                    parsed_port[0],
+                    kind="PIN_BOUND_TO",
+                    connector_id=pinout.connector_id,
+                    pin=pinout.pin,
+                    port=parsed_port[2],
+                )
 
         if pinout.ecu_ref in graph.ecus:
             graph.pinouts_by_ecu.setdefault(pinout.ecu_ref, []).append(pinout)

@@ -8,6 +8,7 @@ import {
   Sun,
   XCircle,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { DatasetMeta, DrcSummary, SnapshotMeta } from '../types/graph';
 
 interface HeaderBarProps {
@@ -43,9 +44,18 @@ export function HeaderBar({
   onOpenSearch,
   onToggleTheme,
 }: HeaderBarProps) {
+  const [drcOpen, setDrcOpen] = useState(false);
   const currentDatasetMeta = datasets.find((d) => d.id === activeDataset);
   const releases = currentDatasetMeta?.releases ?? [activeRelease];
-  const variants = currentDatasetMeta?.variants ?? [activeVariant];
+  const releaseVariants = Array.from(
+    new Set(
+      snapshots
+        .filter((s) => s.dataset === activeDataset && s.release === activeRelease)
+        .map((s) => s.variant),
+    ),
+  );
+  const variants =
+    releaseVariants.length > 0 ? releaseVariants : (currentDatasetMeta?.variants ?? [activeVariant]);
   const currentSnapshotId = `${activeDataset}:${activeRelease}:${activeVariant}`;
 
   const comparableSnapshots = snapshots.filter((s) => s.id !== currentSnapshotId);
@@ -142,31 +152,88 @@ export function HeaderBar({
           </select>
         </label>
 
-        {/* DRC Status badge */}
-        <div
-          title={
-            errorCount === 0 && warningCount === 0
-              ? 'All automotive DRC checks passed'
-              : `${errorCount} DRC errors, ${warningCount} warnings`
-          }
-          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${
-            errorCount > 0
-              ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
-              : warningCount > 0
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-          }`}
-        >
-          {errorCount > 0 ? (
-            <XCircle className="h-3.5 w-3.5" />
-          ) : warningCount > 0 ? (
-            <AlertTriangle className="h-3.5 w-3.5" />
-          ) : (
-            <CheckCircle2 className="h-3.5 w-3.5" />
+        {/* DRC Status badge with findings popover */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setDrcOpen((prev) => !prev)}
+            aria-expanded={drcOpen}
+            title={
+              errorCount === 0 && warningCount === 0
+                ? 'All automotive DRC checks passed'
+                : `${errorCount} DRC errors, ${warningCount} warnings (click to inspect)`
+            }
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition ${
+              errorCount > 0
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                : warningCount > 0
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {errorCount > 0 ? (
+              <XCircle className="h-3.5 w-3.5" />
+            ) : warningCount > 0 ? (
+              <AlertTriangle className="h-3.5 w-3.5" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {errorCount} Errors / {warningCount} Warnings
+            </span>
+          </button>
+
+          {drcOpen && (
+            <div className="absolute right-0 top-full z-40 mt-1.5 w-96 max-w-[90vw] rounded-lg border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1.5 dark:border-slate-800">
+                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Automotive DRC Findings ({drcSummary?.findings.length ?? 0})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDrcOpen(false)}
+                  className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  Close
+                </button>
+              </div>
+              {!drcSummary || drcSummary.findings.length === 0 ? (
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                  All automotive DRC rules passed with 0 findings.
+                </p>
+              ) : (
+                <ul className="max-h-72 space-y-2 overflow-y-auto text-xs">
+                  {drcSummary.findings.map((f, idx) => (
+                    <li
+                      key={`${f.rule_id}-${f.entity_id ?? idx}-${idx}`}
+                      className="rounded border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                        <span
+                          className={
+                            f.severity.toUpperCase() === 'ERROR'
+                              ? 'font-bold text-rose-600 dark:text-rose-400'
+                              : 'font-bold text-amber-600 dark:text-amber-400'
+                          }
+                        >
+                          [{f.severity.toUpperCase()}] {f.rule_id}
+                        </span>
+                        {f.location && (
+                          <span className="truncate text-slate-500">{f.location}</span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300">
+                        {f.message}
+                      </p>
+                      {f.hint && (
+                        <p className="mt-0.5 text-[10px] text-slate-500">Hint: {f.hint}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
-          <span>
-            {errorCount} Errors / {warningCount} Warnings
-          </span>
         </div>
 
         {/* Search trigger */}

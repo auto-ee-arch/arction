@@ -52,8 +52,9 @@ export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: Vi
   return (
     <nav
       aria-label="Architecture Viewpoints"
-      className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50 px-4 dark:border-slate-800 dark:bg-slate-900/60"
+      className="overflow-x-auto border-b border-slate-200 bg-slate-50 px-4 dark:border-slate-800 dark:bg-slate-900/60"
     >
+      <div role="tablist" aria-label="Architecture Viewpoints" className="flex items-center gap-1">
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = activeViewpoint === tab.id;
@@ -86,6 +87,7 @@ export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: Vi
           </button>
         );
       })}
+      </div>
     </nav>
   );
 }

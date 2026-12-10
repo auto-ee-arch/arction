@@ -110,6 +110,11 @@ export function DiffSummaryPanel({
                   +{id}
                 </button>
               ))}
+              {diffResult.addedIds.length > 60 && (
+                <span className="self-center font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                  +{diffResult.addedIds.length - 60} more
+                </span>
+              )}
             </div>
           </div>
 
@@ -130,6 +135,11 @@ export function DiffSummaryPanel({
                   ~{id}
                 </button>
               ))}
+              {diffResult.modifiedIds.length > 60 && (
+                <span className="self-center font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                  +{diffResult.modifiedIds.length - 60} more
+                </span>
+              )}
             </div>
           </div>
 
@@ -150,6 +160,11 @@ export function DiffSummaryPanel({
                   -{id}
                 </button>
               ))}
+              {diffResult.removedIds.length > 60 && (
+                <span className="self-center font-mono text-[10px] text-rose-600 dark:text-rose-400">
+                  +{diffResult.removedIds.length - 60} more
+                </span>
+              )}
             </div>
           </div>
         </div>

@@ -216,13 +216,19 @@ def _emit_dissect_step(
             return
         if dt.kind in {"struct", "array"} and dt.name in dt_dissectors:
             fn_name = dt_dissectors[dt.name]
-            lines.append(f"{indent}if offset < payload_end then")
+            lines.append(f"{indent}if offset <= payload_end then")
+            lines.append(f"{indent}    local start_off = offset")
+            lines.append(f"{indent}    local avail_len = payload_end - offset")
             lines.append(
                 f'{indent}    local sub = {tree_var}:add(f["{field_key}"], '
-                f"tvb(offset, payload_end - offset))"
+                f"tvb(offset, avail_len))"
             )
             lines.append(
                 f"{indent}    offset, ok = {fn_name}(tvb, offset, payload_end, sub)"
+            )
+            lines.append(
+                f"{indent}    if sub and sub.set_len and offset >= start_off then "
+                f"sub:set_len(offset - start_off) end"
             )
             lines.append(f"{indent}    if not ok then return payload_end, false end")
             lines.append(f"{indent}else")
@@ -245,7 +251,7 @@ def _emit_param_list_dissector(
     dt_by_name: dict[str, ServiceDatatype],
     dt_dissectors: dict[str, str],
 ) -> None:
-    lines.append(f"local function {fn_name}(tvb, offset, payload_end, tree)")
+    lines.append(f"{fn_name} = function(tvb, offset, payload_end, tree)")
     lines.append("    local ok = true")
     for param, key in zip(params, param_keys, strict=True):
         _emit_dissect_step(lines, "    ", param.type, key, dt_by_name, dt_dissectors)
@@ -266,16 +272,18 @@ def _render_service_lua(
     enum_tables: dict[str, str] = {}
     dt_dissectors: dict[str, str] = {}
 
-    # 1. Enum value lookup tables
-    used_dt_slugs: set[str] = set()
+    # Shared member slug set prevents Wireshark filter abbreviation collisions across members
+    used_member_slugs: set[str] = set()
+
+    # 1. Enum value lookup tables (stored in shared table E to avoid Lua 200-local limit)
     dt_slugs: dict[str, str] = {}
     for dt in _topo_sort_datatypes(svc.datatypes):
-        dt_slug = _unique_name(_lua_ident(dt.name), used_dt_slugs)
+        dt_slug = _unique_name(_lua_ident(dt.name), used_member_slugs)
         dt_slugs[dt.name] = dt_slug
         if dt.kind == "enum":
-            tbl_name = f"enum_{svc_slug}_{dt_slug}"
-            enum_tables[dt.name] = tbl_name
-            decl_lines.append(f"local {tbl_name} = {{")
+            tbl_expr = f'E["{svc_slug}_{dt_slug}"]'
+            enum_tables[dt.name] = tbl_expr
+            decl_lines.append(f"{tbl_expr} = {{")
             for val, label in sorted(dt.values.items(), key=lambda kv: (kv[0], kv[1])):
                 decl_lines.append(f'    [{val}] = "{_lua_escape(label)}",')
             decl_lines.append("}")
@@ -323,10 +331,10 @@ def _render_service_lua(
             )
             array_elem_keys[dt.name] = (len_key, elem_key)
 
-    # 3. Emit datatype dissector functions in topological order
+    # 3. Emit datatype dissector functions in topological order (stored in table D)
     for dt in _topo_sort_datatypes(svc.datatypes):
         dt_slug = dt_slugs[dt.name]
-        fn_name = f"dissect_{svc_slug}_dt_{dt_slug}"
+        fn_name = f'D["{svc_slug}_dt_{dt_slug}"]'
         if dt.kind == "struct":
             dt_dissectors[dt.name] = fn_name
             _emit_param_list_dissector(
@@ -341,7 +349,7 @@ def _render_service_lua(
             dt_dissectors[dt.name] = fn_name
             len_key, elem_key = array_elem_keys[dt.name]
             elem_type = dt.element_type or "uint8"
-            decl_lines.append(f"local function {fn_name}(tvb, offset, payload_end, tree)")
+            decl_lines.append(f"{fn_name} = function(tvb, offset, payload_end, tree)")
             decl_lines.append("    if offset + 4 > payload_end then")
             decl_lines.append("        return payload_end, false")
             decl_lines.append("    end")
@@ -349,15 +357,17 @@ def _render_service_lua(
             decl_lines.append(f'    tree:add(f["{len_key}"], tvb(offset, 4))')
             decl_lines.append("    offset = offset + 4")
             decl_lines.append("    local arr_end = offset + arr_len")
+            decl_lines.append("    local truncated = false")
             decl_lines.append("    if arr_end > payload_end then")
             decl_lines.append("        arr_end = payload_end")
+            decl_lines.append("        truncated = true")
             decl_lines.append("    end")
             decl_lines.append("    local ok = true")
-            decl_lines.append("    while offset < arr_end do")
-            decl_lines.append("        local prev_off = offset")
-            # Inside array loop, bounds check against arr_end by passing arr_end as payload_end
-            decl_lines.append("        local saved_end = payload_end")
-            decl_lines.append("        payload_end = arr_end")
+            decl_lines.append("    local outer_end = payload_end")
+            decl_lines.append("    local elem_fn = function(tvb_, off_, end_, tr_)")
+            decl_lines.append("        local offset = off_")
+            decl_lines.append("        local payload_end = end_")
+            decl_lines.append("        local ok = true")
             _emit_dissect_step(
                 decl_lines,
                 "        ",
@@ -365,21 +375,25 @@ def _render_service_lua(
                 elem_key,
                 dt_by_name,
                 dt_dissectors,
+                tree_var="tr_",
             )
-            decl_lines.append("        payload_end = saved_end")
+            decl_lines.append("        return offset, ok")
+            decl_lines.append("    end")
+            decl_lines.append("    while offset < arr_end do")
+            decl_lines.append("        local prev_off = offset")
+            decl_lines.append("        offset, ok = elem_fn(tvb, offset, arr_end, tree)")
             decl_lines.append("        if not ok or offset <= prev_off then")
-            decl_lines.append("            return offset, false")
+            decl_lines.append("            return outer_end, false")
             decl_lines.append("        end")
             decl_lines.append("    end")
-            decl_lines.append("    return offset, true")
+            decl_lines.append("    return offset, (not truncated)")
             decl_lines.append("end")
             decl_lines.append("")
 
     # 4. Register ProtoFields & dissector functions for Methods (sorted by method_id, name)
     method_dissectors: list[tuple[int, str, str | None, str | None]] = []
-    used_method_slugs: set[str] = set()
     for method in sorted(svc.methods, key=lambda m: (m.method_id, m.name)):
-        m_slug = _unique_name(_lua_ident(method.name), used_method_slugs)
+        m_slug = _unique_name(_lua_ident(method.name), used_member_slugs)
         in_fn: str | None = None
         out_fn: str | None = None
         if method.inputs:
@@ -397,7 +411,7 @@ def _render_service_lua(
                     enum_tables,
                 )
                 in_keys.append(key)
-            in_fn = f"dissect_{svc_slug}_m_{m_slug}_in"
+            in_fn = f'D["{svc_slug}_m_{m_slug}_in"]'
             _emit_param_list_dissector(
                 decl_lines, in_fn, method.inputs, in_keys, dt_by_name, dt_dissectors
             )
@@ -416,7 +430,7 @@ def _render_service_lua(
                     enum_tables,
                 )
                 out_keys.append(key)
-            out_fn = f"dissect_{svc_slug}_m_{m_slug}_out"
+            out_fn = f'D["{svc_slug}_m_{m_slug}_out"]'
             _emit_param_list_dissector(
                 decl_lines, out_fn, method.outputs, out_keys, dt_by_name, dt_dissectors
             )
@@ -424,9 +438,8 @@ def _render_service_lua(
 
     # 5. Register ProtoFields & dissector functions for Events (sorted by event_id, name)
     event_dissectors: list[tuple[int, str, str | None]] = []
-    used_event_slugs: set[str] = set()
     for event in sorted(svc.events, key=lambda e: (e.event_id, e.name)):
-        e_slug = _unique_name(_lua_ident(event.name), used_event_slugs)
+        e_slug = _unique_name(_lua_ident(event.name), used_member_slugs)
         ev_fn: str | None = None
         if event.payload:
             ev_keys: list[str] = []
@@ -443,17 +456,17 @@ def _render_service_lua(
                     enum_tables,
                 )
                 ev_keys.append(key)
-            ev_fn = f"dissect_{svc_slug}_e_{e_slug}"
+            ev_fn = f'D["{svc_slug}_e_{e_slug}"]'
             _emit_param_list_dissector(
                 decl_lines, ev_fn, event.payload, ev_keys, dt_by_name, dt_dissectors
             )
         event_dissectors.append((event.event_id, event.name, ev_fn))
 
-    # 6. Register ProtoFields for ServiceFields (sorted by name)
+    # 6. Register ProtoFields & dissector helpers for ServiceFields (sorted by name)
     used_fld_slugs: set[str] = set()
     for svc_fld in sorted(svc.fields, key=lambda f: f.name):
         f_slug = _unique_name(_lua_ident(svc_fld.name), used_fld_slugs)
-        _emit_leaf_field_registration(
+        _kind, fld_key = _emit_leaf_field_registration(
             decl_lines,
             f"svc.{svc_slug}.fld",
             f"arction_someip.{svc_slug}.field",
@@ -461,6 +474,15 @@ def _render_service_lua(
             svc_fld.type,
             dt_by_name,
             enum_tables,
+        )
+        fld_fn = f'D["{svc_slug}_fld_{f_slug}"]'
+        _emit_param_list_dissector(
+            decl_lines,
+            fld_fn,
+            [ServiceFieldParam(name=svc_fld.name, type=svc_fld.type)],
+            [fld_key],
+            dt_by_name,
+            dt_dissectors,
         )
 
     decl_lines.append("")
@@ -470,7 +492,7 @@ def _render_service_lua(
         f'        pinfo.cols.info = "{_lua_escape(svc.name)}"',
         (
             "        local svc_tree = subtree:add("
-            f'p_someip, tvb(0, pkt_len), "Service: {_lua_escape(svc.name)}")'
+            f'p_someip, tvb(msg_offset, msg_total), "Service: {_lua_escape(svc.name)}")'
         ),
     ]
     branches: list[tuple[str, list[str]]] = []
@@ -548,6 +570,8 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
         "}",
         "",
         "local f = {}",
+        "local E = {}",
+        "local D = {}",
         "local all_fields = {}",
         "local function reg_field(key, pf)",
         "    f[key] = pf",
@@ -654,55 +678,63 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
             "",
             '    pinfo.cols.protocol = "SOME/IP"',
             "",
-            "    local service_id = tvb(0, 2):uint()",
-            "    local method_id = tvb(2, 2):uint()",
-            "    local msg_len = tvb(4, 4):uint()",
-            "    local iface_ver = tvb(13, 1):uint()",
-            "    local msg_type = tvb(14, 1):uint()",
+            "    local msg_offset = 0",
+            "    while msg_offset + 16 <= pkt_len do",
+            "        local service_id = tvb(msg_offset + 0, 2):uint()",
+            "        local method_id = tvb(msg_offset + 2, 2):uint()",
+            "        local msg_len = tvb(msg_offset + 4, 4):uint()",
+            "        local iface_ver = tvb(msg_offset + 13, 1):uint()",
+            "        local msg_type = tvb(msg_offset + 14, 1):uint()",
             "",
-            '    local subtree = tree:add(p_someip, tvb(0, pkt_len), "Arction SOME/IP")',
-            '    subtree:add(f["service_id"], tvb(0, 2))',
-            '    subtree:add(f["method_id"], tvb(2, 2))',
-            '    subtree:add(f["length"], tvb(4, 4))',
-            '    subtree:add(f["client_id"], tvb(8, 2))',
-            '    subtree:add(f["session_id"], tvb(10, 2))',
-            '    subtree:add(f["protocol_version"], tvb(12, 1))',
-            '    subtree:add(f["interface_version"], tvb(13, 1))',
-            '    subtree:add(f["message_type"], tvb(14, 1))',
-            '    subtree:add(f["return_code"], tvb(15, 1))',
+            "        local payload_end = pkt_len",
+            "        if (msg_offset + 8 + msg_len) < payload_end then",
+            "            payload_end = msg_offset + 8 + msg_len",
+            "        end",
+            "        if payload_end < msg_offset + 16 then",
+            "            payload_end = msg_offset + 16",
+            "        end",
+            "        local msg_total = payload_end - msg_offset",
             "",
-            "    local payload_end = pkt_len",
-            "    if (8 + msg_len) < payload_end then",
-            "        payload_end = 8 + msg_len",
-            "    end",
-            "    if payload_end < 16 then",
-            "        payload_end = 16",
-            "    end",
+            "        local subtree = tree:add(",
+            '            p_someip, tvb(msg_offset, msg_total), "Arction SOME/IP"',
+            "        )",
+            '        subtree:add(f["service_id"], tvb(msg_offset + 0, 2))',
+            '        subtree:add(f["method_id"], tvb(msg_offset + 2, 2))',
+            '        subtree:add(f["length"], tvb(msg_offset + 4, 4))',
+            '        subtree:add(f["client_id"], tvb(msg_offset + 8, 2))',
+            '        subtree:add(f["session_id"], tvb(msg_offset + 10, 2))',
+            '        subtree:add(f["protocol_version"], tvb(msg_offset + 12, 1))',
+            '        subtree:add(f["interface_version"], tvb(msg_offset + 13, 1))',
+            '        subtree:add(f["message_type"], tvb(msg_offset + 14, 1))',
+            '        subtree:add(f["return_code"], tvb(msg_offset + 15, 1))',
             "",
-            "    local offset = 16",
+            "        local offset = msg_offset + 16",
         ]
     )
 
     if service_dispatches:
         for idx, (svc, disp_lines) in enumerate(service_dispatches):
             kw = "if" if idx == 0 else "elseif"
-            if svc_id_counts[svc.service_id] > 1:
-                cond = (
-                    f"service_id == 0x{svc.service_id:04X} "
-                    f"and iface_ver == {svc.major_version}"
-                )
-            else:
-                cond = f"service_id == 0x{svc.service_id:04X}"
-            lines.append(f"    {kw} {cond} then")
-            lines.extend(disp_lines)
-        lines.append("    else")
-        lines.append("        local _ = iface_ver")
-        lines.append("    end")
+            cond = (
+                f"service_id == 0x{svc.service_id:04X} "
+                f"and iface_ver == {svc.major_version}"
+            )
+            lines.append(f"        {kw} {cond} then")
+            for dl in disp_lines:
+                lines.append(f"    {dl}")
+        lines.append("        else")
+        lines.append("            local _ = iface_ver")
+        lines.append("        end")
     else:
-        lines.append("    local _ = method_id + iface_ver + msg_type + payload_end + offset")
+        lines.append("        local _ = method_id + iface_ver + msg_type + payload_end + offset")
 
     lines.extend(
         [
+            "        if msg_total < 16 then",
+            "            break",
+            "        end",
+            "        msg_offset = msg_offset + msg_total",
+            "    end",
             "",
             "    return pkt_len",
             "end",
@@ -724,13 +756,15 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
         seen_ports.add(key)
         endpoints.setdefault(proto, []).append(sb.port)
 
-    for proto in sorted(endpoints):
-        ports = sorted(endpoints[proto])
-        tbl_var = f"tbl_{proto}"
-        lines.append(f'local {tbl_var} = DissectorTable.get("{proto}.port")')
-        lines.append(f"if {tbl_var} then")
-        for port in ports:
-            lines.append(f"    {tbl_var}:add({port}, p_someip)")
+    if endpoints:
+        lines.append("do")
+        for proto in sorted(endpoints):
+            ports = sorted(endpoints[proto])
+            lines.append(f'    local tbl = DissectorTable.get("{proto}.port")')
+            lines.append("    if tbl then")
+            for port in ports:
+                lines.append(f"        tbl:add({port}, p_someip)")
+            lines.append("    end")
         lines.append("end")
         lines.append("")
 

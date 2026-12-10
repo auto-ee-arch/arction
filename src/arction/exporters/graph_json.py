@@ -7,6 +7,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -14,9 +15,14 @@ from typing import Any
 
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
-from arction.core.scale_gen import build_scale_vehicle_loaded_project
 from arction.core.slicer import slice_project_variant
-from arction.drc import Severity, compute_bus_loads, create_default_engine, occupied_bits
+from arction.drc import (
+    Severity,
+    compute_bus_loads,
+    compute_chain_latency,
+    create_default_engine,
+    occupied_bits,
+)
 from arction.schema.common import parse_port_ref
 
 SCHEMA_VERSION = "2.0"
@@ -40,103 +46,18 @@ def _compute_chain_latency(
 ) -> dict[str, tuple[float, list[dict[str, Any]]]]:
     """Compute DRC-SAF-004 worst-case latency and itemized breakdown for every chain."""
     results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-
     for chain in graph.sorted_values(graph.chains):
-        total_ms = 0.0
-        seen_comps: set[str] = set()
-        seen_step_frames: set[tuple[str, str, str]] = set()
-        seen_routes: set[str] = set()
-        breakdown: list[dict[str, Any]] = []
-
-        for step in chain.steps:
-            src_comp, _, _ = parse_port_ref(step.from_port)
-            dst_comp, _, _ = parse_port_ref(step.to_port)
-
-            for cid in (src_comp, dst_comp):
-                if cid in seen_comps:
-                    continue
-                seen_comps.add(cid)
-                comp = graph.components.get(cid)
-                if comp is not None and comp.period_ms is not None:
-                    total_ms += comp.period_ms
-                    breakdown.append(
-                        {
-                            "entity_id": cid,
-                            "kind": "component",
-                            "latency_ms": comp.period_ms,
-                            "label": f"{cid}:{comp.period_ms:g}ms",
-                        }
-                    )
-
-            if step.interface.startswith("sig:"):
-                fids = frames_by_sig.get(step.interface, [])
-                uncounted_fids = [
-                    fid
-                    for fid in fids
-                    if (src_comp, dst_comp, fid) not in seen_step_frames and fid in graph.frames
-                ]
-                if uncounted_fids:
-                    chosen_fid = max(
-                        uncounted_fids,
-                        key=lambda fid: graph.frames[fid].effective_period_ms(),
-                    )
-                    max_frame_ms = graph.frames[chosen_fid].effective_period_ms()
-                    for fid in uncounted_fids:
-                        seen_step_frames.add((src_comp, dst_comp, fid))
-                    total_ms += max_frame_ms
-                    breakdown.append(
-                        {
-                            "entity_id": chosen_fid,
-                            "kind": "frame",
-                            "latency_ms": max_frame_ms,
-                            "label": f"frame({chosen_fid}):{max_frame_ms:g}ms",
-                        }
-                    )
-
-                fid_set = set(fids)
-                for route in graph.sorted_values(graph.routings):
-                    if route.id in seen_routes:
-                        continue
-                    matches_sig = route.signal_ref == step.interface
-                    matches_whole_frame = (
-                        route.signal_ref is None
-                        and route.frame_ref is not None
-                        and route.frame_ref in fid_set
-                    )
-                    if matches_sig or matches_whole_frame:
-                        seen_routes.add(route.id)
-                        total_ms += route.latency_ms
-                        breakdown.append(
-                            {
-                                "entity_id": route.id,
-                                "kind": "routing",
-                                "latency_ms": route.latency_ms,
-                                "label": f"{route.id}:{route.latency_ms:g}ms",
-                            }
-                        )
-
-            elif step.interface.startswith("svc:"):
-                rpc_latencies = [
-                    b.service_binding.max_rpc_latency_ms
-                    for b in graph.sorted_values(graph.comm_bindings)
-                    if b.service_binding is not None
-                    and b.service_binding.service_ref == step.interface
-                ]
-                if rpc_latencies:
-                    max_rpc = max(rpc_latencies)
-                    if max_rpc > 0.0:
-                        total_ms += max_rpc
-                        breakdown.append(
-                            {
-                                "entity_id": step.interface,
-                                "kind": "rpc",
-                                "latency_ms": max_rpc,
-                                "label": f"rpc({step.interface}):{max_rpc:g}ms",
-                            }
-                        )
-
+        total_ms, items = compute_chain_latency(graph, chain, frames_by_sig=frames_by_sig)
+        breakdown = [
+            {
+                "entity_id": it["entity_id"],
+                "kind": it["kind"],
+                "latency_ms": it["latency_ms"],
+                "label": f"{it['label']}:{float(it['latency_ms']):g}ms",
+            }
+            for it in items
+        ]
         results[chain.id] = (total_ms, breakdown)
-
     return results
 
 
@@ -293,7 +214,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "status": status,
                 "frame_count": frame_count,
                 "service_count": len(graph.service_bindings_by_bus.get(bus.id, [])),
-                "nodes": list(bus.nodes),
+                "nodes": sorted(set(bus.nodes)),
             }
         )
 
@@ -336,7 +257,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "id": b.id,
                 "bus_ref": b.frame_binding.bus_ref,
                 "tx_ecu_ref": b.frame_binding.tx_ecu_ref,
-                "rx_ecu_refs": list(b.frame_binding.rx_ecu_refs),
+                "rx_ecu_refs": sorted(set(b.frame_binding.rx_ecu_refs)),
             }
             for b in sorted(graph.frame_bindings_by_frame.get(frm.id, []), key=lambda x: x.id)
             if b.frame_binding is not None
@@ -381,7 +302,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "id": bind.id,
                 "bus_ref": sb.bus_ref,
                 "provider_ecu_ref": sb.provider_ecu_ref,
-                "consumer_ecu_refs": list(sb.consumer_ecu_refs),
+                "consumer_ecu_refs": sorted(set(sb.consumer_ecu_refs)),
                 "vlan_id": sb.vlan_id,
                 "protocol": sb.protocol,
                 "port": sb.port,
@@ -617,7 +538,7 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "data_bitrate_kbps": bus.data_bitrate_kbps,
             "vlan_id": bus.vlan_id,
             "wake_capable": bus.wake_capable,
-            "nodes": list(bus.nodes),
+            "nodes": sorted(set(bus.nodes)),
         }
         for bus in graph.sorted_values(graph.buses)
     ]
@@ -885,25 +806,25 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
             link(fb.tx_ecu_ref, fb.frame_ref)
             link(fb.frame_ref, fb.bus_ref)
             for rx in fb.rx_ecu_refs:
-                link(fb.bus_ref, rx)
+                # Direct frame -> rx_ecu causal link avoids bus-level transitive explosion
+                link(fb.frame_ref, rx)
         elif bind.service_binding is not None:
             sb = bind.service_binding
             link(sb.provider_ecu_ref, sb.service_ref)
             link(sb.service_ref, sb.bus_ref)
             for cons in sb.consumer_ecu_refs:
-                link(sb.bus_ref, cons)
+                # Direct service -> consumer_ecu causal link avoids bus-level transitive explosion
+                link(sb.service_ref, cons)
 
     for route in graph.routings.values():
         if route.signal_ref:
             link(route.signal_ref, route.gateway_ecu_ref)
+            link(route.signal_ref, route.target_bus_ref)
         if route.frame_ref:
             link(route.frame_ref, route.gateway_ecu_ref)
-        link(route.source_bus_ref, route.gateway_ecu_ref)
-        link(route.gateway_ecu_ref, route.target_bus_ref)
-
-    for bus in graph.buses.values():
-        for ecu_id in bus.nodes:
-            link(ecu_id, bus.id)
+            link(route.frame_ref, route.target_bus_ref)
+        if route.target_frame_ref:
+            link(route.gateway_ecu_ref, route.target_frame_ref)
 
     # PowerDomain -> FuseChannel -> ECU
     for pdom in graph.power_domains.values():
@@ -1364,11 +1285,20 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
     )
     if top_proc.returncode != 0:
         return None
-    git_root = Path(top_proc.stdout.strip())
+    git_root = Path(top_proc.stdout.strip()).resolve()
     rel_subpath = resolved.relative_to(git_root).as_posix()
 
     tag_proc = subprocess.run(
-        ["git", "-C", str(git_root), "tag", "-l", "v*", "--sort=-creatordate"],
+        [
+            "git",
+            "-C",
+            str(git_root),
+            "tag",
+            "-l",
+            "v*",
+            "--sort=-creatordate",
+            "--sort=-refname",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -1503,7 +1433,10 @@ def export_portal_data(
             with tempfile.TemporaryDirectory(prefix="arction-portal-tag-") as tmp:
                 tmp_path = Path(tmp)
                 with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
-                    tar.extractall(path=tmp_path, filter="data")
+                    if sys.version_info >= (3, 11, 4):
+                        tar.extractall(path=tmp_path, filter="data")
+                    else:
+                        tar.extractall(path=tmp_path)
                 target_dir = (
                     tmp_path / rel_subpath if (rel_subpath and rel_subpath != ".") else tmp_path
                 )
@@ -1529,8 +1462,11 @@ def export_portal_data(
                 for snap in tag_snaps:
                     if snap["variant"] not in datasets_meta[primary_dataset]["variants"]:
                         datasets_meta[primary_dataset]["variants"].append(snap["variant"])
+                datasets_meta[primary_dataset]["variants"].sort()
 
     if include_scale:
+        from arction.benchmarks.scale_gen import build_scale_vehicle_loaded_project
+
         scale_loaded = build_scale_vehicle_loaded_project()
         scale_dataset = "full_vehicle_50ecu"
         scale_label = "Full Vehicle 50+ ECU (Zonal EV)"
@@ -1557,7 +1493,7 @@ def export_portal_data(
         "schema_version": SCHEMA_VERSION,
         "generated_from": {
             "project_name": loaded.config.project_name,
-            "source_dir": project_path.name,
+            "source_dir": project_path.resolve().name,
         },
         "default_snapshot_id": default_snap["id"] if default_snap else None,
         "datasets": [datasets_meta[k] for k in sorted(datasets_meta)],

@@ -1,0 +1,183 @@
+"""Deterministic YAML -> LIN Description File (LDF 2.1) compiler."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from arction.core.graph import ArchitectureGraph
+from arction.schema.interfaces import Frame, Signal
+from arction.schema.topology import NetworkBus
+
+_IDENT_RE = re.compile(r"[^A-Za-z0-9_]")
+
+
+def _ldf_ident(raw: str) -> str:
+    cleaned = _IDENT_RE.sub("_", raw).strip("_")
+    if not cleaned:
+        return "UNKNOWN"
+    if cleaned[0].isdigit():
+        return f"_{cleaned}"
+    return cleaned
+
+
+def _alloc_unique(base: str, used: set[str]) -> str:
+    if base not in used:
+        used.add(base)
+        return base
+    idx = 2
+    while f"{base}_{idx}" in used:
+        idx += 1
+    unique = f"{base}_{idx}"
+    used.add(unique)
+    return unique
+
+
+def _raw_init_int(sig: Signal) -> int:
+    raw = round((sig.initial_value - sig.offset) / sig.scale)
+    if sig.is_signed:
+        lo = -(1 << (sig.bit_length - 1))
+        hi = (1 << (sig.bit_length - 1)) - 1
+    else:
+        lo = 0
+        hi = (1 << sig.bit_length) - 1
+    return max(lo, min(hi, int(raw)))
+
+
+def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
+    """Render a deterministic LIN 2.1 Description File (LDF) for a LIN bus."""
+    bindings = graph.frame_bindings_by_bus.get(bus.id, [])
+
+    ecu_names: dict[str, str] = {}
+    used_nodes: set[str] = set()
+
+    def _node_name(ecu_id: str) -> str:
+        if ecu_id in ecu_names:
+            return ecu_names[ecu_id]
+        ecu = graph.ecus.get(ecu_id)
+        base = _ldf_ident(ecu.name if ecu is not None else ecu_id)
+        name = _alloc_unique(base, used_nodes)
+        ecu_names[ecu_id] = name
+        return name
+
+    for ecu_id in sorted(set(bus.nodes)):
+        _node_name(ecu_id)
+
+    frame_entries: list[tuple[Frame, str, list[str]]] = []
+    for bind in bindings:
+        fb = bind.frame_binding
+        if fb is None:
+            continue
+        frm = graph.frames.get(fb.frame_ref)
+        if frm is None:
+            continue
+        tx_name = _node_name(fb.tx_ecu_ref)
+        rx_names = [_node_name(rx) for rx in sorted(set(fb.rx_ecu_refs))]
+        frame_entries.append((frm, tx_name, rx_names))
+    frame_entries.sort(key=lambda item: (item[0].can_id, item[0].id))
+
+    # Elect a master node (prefer ZONAL/DOMAIN/CENTRAL_COMPUTE, else first sorted node)
+    master_ecu_id: str | None = None
+    for ecu_id in sorted(ecu_names):
+        ecu = graph.ecus.get(ecu_id)
+        if ecu is not None and ecu.ecu_type in {"ZONAL", "DOMAIN", "CENTRAL_COMPUTE"}:
+            master_ecu_id = ecu_id
+            break
+    if master_ecu_id is None and ecu_names:
+        master_ecu_id = sorted(ecu_names)[0]
+
+    master_name = ecu_names[master_ecu_id] if master_ecu_id is not None else "LIN_Master"
+    slave_names = sorted(name for eid, name in ecu_names.items() if eid != master_ecu_id)
+
+    speed_kbps = bus.bitrate_kbps
+    lines: list[str] = [
+        "LIN_description_file;",
+        'LIN_protocol_version = "2.1";',
+        'LIN_language_version = "2.1";',
+        f"LIN_speed = {speed_kbps:.3f} kbps;",
+        "",
+        "Nodes {",
+        f"  Master: {master_name}, 5 ms, 0.1 ms;",
+        f"  Slaves: {', '.join(slave_names)};" if slave_names else "  Slaves: ;",
+        "}",
+        "",
+        "Signals {",
+    ]
+
+    used_sig_names: set[str] = set()
+    sig_name_by_id: dict[str, str] = {}
+    sig_encodings: list[tuple[str, Signal]] = []
+
+    for frm, tx_name, rx_names in frame_entries:
+        for mapping in sorted(frm.signals, key=lambda m: (m.start_bit, m.signal_ref)):
+            sig = graph.signals.get(mapping.signal_ref)
+            if sig is None:
+                continue
+            if sig.id not in sig_name_by_id:
+                sname = _alloc_unique(_ldf_ident(sig.name), used_sig_names)
+                sig_name_by_id[sig.id] = sname
+                init_val = _raw_init_int(sig)
+                sub_str = ", ".join(rx_names) if rx_names else master_name
+                lines.append(f"  {sname}: {sig.bit_length}, {init_val}, {tx_name}, {sub_str};")
+                sig_encodings.append((sname, sig))
+
+    lines.extend(["}", "", "Frames {"])
+    used_frm_names: set[str] = set()
+    sched_entries: list[tuple[str, float]] = []
+
+    for frm, tx_name, _rx_names in frame_entries:
+        fname = _alloc_unique(_ldf_ident(frm.name), used_frm_names)
+        lines.append(f"  {fname}: {frm.can_id}, {tx_name}, {frm.dlc} {{")
+        for mapping in sorted(frm.signals, key=lambda m: (m.start_bit, m.signal_ref)):
+            if mapping.signal_ref in sig_name_by_id:
+                lines.append(f"    {sig_name_by_id[mapping.signal_ref]}, {mapping.start_bit};")
+        lines.append("  }")
+        sched_entries.append((fname, frm.effective_period_ms()))
+
+    lines.extend(["}", "", "Schedule_tables {"])
+    if sched_entries:
+        lines.append("  NormalSchedule {")
+        for fname, period_ms in sched_entries:
+            delay_ms = max(5.0, min(period_ms, 100.0))
+            lines.append(f"    {fname} delay {delay_ms:g} ms;")
+        lines.append("  }")
+    lines.append("}")
+
+    if sig_encodings:
+        lines.extend(["", "Signal_encoding_types {"])
+        for sname, sig in sig_encodings:
+            lines.append(f"  Enc_{sname} {{")
+            if sig.values:
+                for val, label in sorted(sig.values.items()):
+                    esc = label.replace('"', "'")
+                    lines.append(f'    logical_value, {val}, "{esc}";')
+            else:
+                lo = int(sig.min) if sig.min is not None else 0
+                hi = int(sig.max) if sig.max is not None else (1 << sig.bit_length) - 1
+                unit = sig.unit.replace('"', "'")
+                lines.append(
+                    f'    physical_value, {lo}, {hi}, {sig.scale:g}, {sig.offset:g}, "{unit}";'
+                )
+            lines.append("  }")
+        lines.extend(["}", "", "Signal_representation {"])
+        for sname, _sig in sig_encodings:
+            lines.append(f"  Enc_{sname}: {sname};")
+        lines.append("}")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def export_ldf(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
+    """Export one deterministic .ldf file per LIN bus into out_dir."""
+    lin_buses = [b for b in graph.sorted_values(graph.buses) if b.bus_type == "LIN"]
+    if not lin_buses:
+        return []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    used_stems: set[str] = set()
+    for bus in lin_buses:
+        stem = _alloc_unique(_ldf_ident(bus.id.removeprefix("bus:")), used_stems)
+        target = out_dir / f"{stem}.ldf"
+        target.write_text(render_bus_ldf(graph, bus), encoding="utf-8")
+        written.append(target)
+    return written

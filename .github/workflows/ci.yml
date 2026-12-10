@@ -85,7 +85,7 @@ jobs:
       - name: Install, Typecheck, Test & Build Web Explorer (No Deploy)
         working-directory: src/web-explorer
         env:
-          VITE_BASE_PATH: /arction/
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
         run: |
           npm ci
           npm run typecheck

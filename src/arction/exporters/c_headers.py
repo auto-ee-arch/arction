@@ -17,6 +17,44 @@ from arction.schema.interfaces import (
 from arction.schema.topology import NetworkBus
 
 _IDENT_RE = re.compile(r"[^A-Za-z0-9_]+")
+_C99_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "auto",
+        "break",
+        "case",
+        "char",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extern",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "inline",
+        "int",
+        "long",
+        "register",
+        "restrict",
+        "return",
+        "short",
+        "signed",
+        "sizeof",
+        "static",
+        "struct",
+        "switch",
+        "typedef",
+        "union",
+        "unsigned",
+        "void",
+        "volatile",
+        "while",
+    }
+)
 
 _PRIMITIVE_SERVICE_TYPES: dict[str, str] = {
     "bool": "bool",
@@ -40,6 +78,8 @@ def _c_ident(raw: str) -> str:
         return "unknown"
     if cleaned[0].isdigit():
         return f"_{cleaned}"
+    if cleaned in _C99_KEYWORDS:
+        return f"{cleaned}_val"
     return cleaned
 
 
@@ -201,12 +241,13 @@ def _render_common_bit_helpers() -> list[str]:
 def _render_phys_helpers(
     prefix: str,
     sig: Signal,
+    field_name: str,
     raw_t: str,
 ) -> list[str]:
     """Render static inline physical encode/decode helpers for a Signal."""
     lines: list[str] = []
-    fn_enc = f"{prefix}_{_c_ident(sig.name).lower()}_encode"
-    fn_dec = f"{prefix}_{_c_ident(sig.name).lower()}_decode"
+    fn_enc = f"{prefix}_{field_name}_encode"
+    fn_dec = f"{prefix}_{field_name}_decode"
     scale_lit = _fmt_double(sig.scale)
     offset_lit = _fmt_double(sig.offset)
 
@@ -214,6 +255,7 @@ def _render_phys_helpers(
     lines.append(f"static inline {raw_t} {fn_enc}(double phys)")
     lines.append("{")
     if sig.datatype == "bool":
+        lines.append("    if (phys != phys) { return false; }")
         lines.append(f"    double scaled = (phys - ({offset_lit})) / ({scale_lit});")
         lines.append("    return (scaled != 0.0) ? true : false;")
     elif sig.datatype in {"float32", "float64"}:
@@ -222,6 +264,8 @@ def _render_phys_helpers(
     elif sig.is_signed or (sig.datatype == "enum" and any(v < 0 for v in sig.values)):
         raw_min = -(1 << (sig.bit_length - 1))
         raw_max = (1 << (sig.bit_length - 1)) - 1
+        upper_excl = 1 << (sig.bit_length - 1)
+        lines.append(f"    if (phys != phys) {{ return ({raw_t})0; }}")
         lines.append(f"    double scaled = (phys - ({offset_lit})) / ({scale_lit});")
         lines.append("    double rounded = (scaled >= 0.0) ? (scaled + 0.5) : (scaled - 0.5);")
         if sig.bit_length == 64:
@@ -232,15 +276,16 @@ def _render_phys_helpers(
             lines.append("        return INT64_MIN;")
             lines.append("    }")
         else:
-            lines.append(f"    if (rounded > {_fmt_double(float(raw_max))}) {{")
-            lines.append(f"        return ({raw_t})({raw_max});")
+            lines.append(f"    if (rounded >= {_fmt_double(float(upper_excl))}) {{")
+            lines.append(f"        return ({raw_t})({raw_max}LL);")
             lines.append("    }")
-            lines.append(f"    if (rounded < {_fmt_double(float(raw_min))}) {{")
+            lines.append(f"    if (rounded <= {_fmt_double(float(raw_min))}) {{")
             lines.append(f"        return ({raw_t})({raw_min}LL);")
             lines.append("    }")
         lines.append(f"    return ({raw_t})((int64_t)rounded);")
     else:
         raw_max_u = (1 << sig.bit_length) - 1
+        lines.append(f"    if (phys != phys) {{ return ({raw_t})0U; }}")
         lines.append(f"    double scaled = (phys - ({offset_lit})) / ({scale_lit});")
         lines.append("    double rounded;")
         lines.append("    if (scaled <= 0.0) {")
@@ -294,24 +339,35 @@ def _render_frame_section(
     graph: ArchitectureGraph,
     bus_slug: str,
     frame: Frame,
+    frm_c: str,
 ) -> list[str]:
     """Render defines, enums, struct, pack/unpack, and physical helpers for one Frame."""
     lines: list[str] = []
-    frm_c = _c_ident(frame.name)
+    bus_upper = bus_slug.upper()
     frm_upper = frm_c.upper()
     frm_lower = frm_c.lower()
     prefix = f"arction_{bus_slug}_{frm_lower}"
+    macro_prefix = f"ARCTION_{bus_upper}_FRM_{frm_upper}"
 
     id_suffix = "UL" if frame.is_extended else "U"
     cycle_val = _fmt_cycle_ms(frame.cycle_time_ms) if frame.cycle_time_ms is not None else "0U"
 
     lines.append(f"/* Frame: {frame.id} ({_sanitized_comment(frame.name)}) */")
+    lines.append(f"#define {macro_prefix}_ID 0x{frame.can_id:X}{id_suffix}")
+    lines.append(f"#define {macro_prefix}_DLC {frame.dlc}U")
+    lines.append(f"#define {macro_prefix}_IS_EXTENDED {1 if frame.is_extended else 0}")
+    lines.append(f"#define {macro_prefix}_IS_FD {1 if frame.is_fd else 0}")
+    lines.append(f"#define {macro_prefix}_CYCLE_MS {cycle_val}")
+    if frame.e2e_protection is not None:
+        e2e = frame.e2e_protection
+        lines.append(f'#define {macro_prefix}_E2E_PROFILE "{e2e.profile.value}"')
+        lines.append(f"#define {macro_prefix}_E2E_DATA_ID 0x{e2e.data_id:X}U")
     lines.append(f"#ifndef ARCTION_FRM_{frm_upper}_ID")
-    lines.append(f"#define ARCTION_FRM_{frm_upper}_ID 0x{frame.can_id:X}{id_suffix}")
-    lines.append(f"#define ARCTION_FRM_{frm_upper}_DLC {frame.dlc}U")
-    lines.append(f"#define ARCTION_FRM_{frm_upper}_IS_EXTENDED {1 if frame.is_extended else 0}")
-    lines.append(f"#define ARCTION_FRM_{frm_upper}_IS_FD {1 if frame.is_fd else 0}")
-    lines.append(f"#define ARCTION_FRM_{frm_upper}_CYCLE_MS {cycle_val}")
+    lines.append(f"#define ARCTION_FRM_{frm_upper}_ID {macro_prefix}_ID")
+    lines.append(f"#define ARCTION_FRM_{frm_upper}_DLC {macro_prefix}_DLC")
+    lines.append(f"#define ARCTION_FRM_{frm_upper}_IS_EXTENDED {macro_prefix}_IS_EXTENDED")
+    lines.append(f"#define ARCTION_FRM_{frm_upper}_IS_FD {macro_prefix}_IS_FD")
+    lines.append(f"#define ARCTION_FRM_{frm_upper}_CYCLE_MS {macro_prefix}_CYCLE_MS")
     lines.append("#endif")
     lines.append("")
 
@@ -328,7 +384,7 @@ def _render_frame_section(
         sig_entries.append((sig, mapping.start_bit, mapping.byte_order, field_name, raw_t))
 
         if sig.values and all(-2147483648 <= k <= 2147483647 for k in sig.values):
-            enum_upper = f"ARCTION_{bus_slug.upper()}_{frm_upper}_{_c_ident(sig.name).upper()}"
+            enum_upper = f"ARCTION_{bus_upper}_{frm_upper}_{field_name.upper()}"
             enum_type = f"{prefix}_{field_name}_e"
             lines.extend(_render_enum_typedef(enum_upper, enum_type, sig.values))
 
@@ -344,7 +400,7 @@ def _render_frame_section(
     lines.append(f"}} {struct_t};")
     lines.append("")
 
-    # Pack function
+    # Pack function (uses bus-namespaced DLC macro to prevent cross-bus collisions)
     lines.append(
         f"static inline int {prefix}_pack("
         f"uint8_t *dst, size_t dst_len, const {struct_t} *src)"
@@ -353,11 +409,11 @@ def _render_frame_section(
     if frame.dlc > 0:
         lines.append(
             f"    if (dst == NULL || src == NULL || "
-            f"dst_len < (size_t)ARCTION_FRM_{frm_upper}_DLC) {{"
+            f"dst_len < (size_t){macro_prefix}_DLC) {{"
         )
         lines.append("        return -1;")
         lines.append("    }")
-        lines.append(f"    memset(dst, 0, (size_t)ARCTION_FRM_{frm_upper}_DLC);")
+        lines.append(f"    memset(dst, 0, (size_t){macro_prefix}_DLC);")
     else:
         lines.append("    if (dst == NULL || src == NULL) {")
         lines.append("        return -1;")
@@ -396,7 +452,7 @@ def _render_frame_section(
                     lines.append(f"        raw &= 0x{mask:X}ULL;")
             lines.append(f"        {pack_fn}(dst, {start_bit}U, {sig.bit_length}U, raw);")
             lines.append("    }")
-    lines.append(f"    return (int)ARCTION_FRM_{frm_upper}_DLC;")
+    lines.append(f"    return (int){macro_prefix}_DLC;")
     lines.append("}")
     lines.append("")
 
@@ -409,7 +465,7 @@ def _render_frame_section(
     if frame.dlc > 0:
         lines.append(
             f"    if (dst == NULL || src == NULL || "
-            f"src_len < (size_t)ARCTION_FRM_{frm_upper}_DLC) {{"
+            f"src_len < (size_t){macro_prefix}_DLC) {{"
         )
     else:
         lines.append("    if (dst == NULL || src == NULL) {")
@@ -452,15 +508,20 @@ def _render_frame_section(
     lines.append("")
 
     # Physical value encode/decode helpers
-    for sig, _start_bit, _byte_order, _field_name, raw_t in sig_entries:
-        lines.extend(_render_phys_helpers(prefix, sig, raw_t))
+    for sig, _start_bit, _byte_order, field_name, raw_t in sig_entries:
+        lines.extend(_render_phys_helpers(prefix, sig, field_name, raw_t))
 
     return lines
 
 
-def render_bus_c_header(graph: ArchitectureGraph, bus: NetworkBus) -> str:
+def render_bus_c_header(
+    graph: ArchitectureGraph,
+    bus: NetworkBus,
+    *,
+    bus_slug: str | None = None,
+) -> str:
     """Render a deterministic zero-allocation ISO C99 header for a CAN/CAN-FD bus."""
-    slug = _bus_slug(bus)
+    slug = bus_slug if bus_slug is not None else _bus_slug(bus)
     guard = f"ARCTION_{slug.upper()}_H"
 
     frames_by_id: dict[str, Frame] = {}
@@ -477,8 +538,9 @@ def render_bus_c_header(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         key=lambda f: (f.can_id, f.is_extended, f.id),
     )
 
+    safe_bus_name = _sanitized_comment(bus.name)
     lines: list[str] = [
-        f"/* Auto-generated by Arction C99 header exporter for bus {bus.id} ({bus.name}). */",
+        f"/* Auto-generated by Arction C99 header exporter for bus {bus.id} ({safe_bus_name}). */",
         f"#ifndef {guard}",
         f"#define {guard}",
         "",
@@ -501,8 +563,10 @@ def render_bus_c_header(graph: ArchitectureGraph, bus: NetworkBus) -> str:
 
     lines.extend(_render_common_bit_helpers())
 
+    used_frame_names: set[str] = set()
     for frame in sorted_frames:
-        lines.extend(_render_frame_section(graph, slug, frame))
+        frm_c = _unique_name(_c_ident(frame.name), used_frame_names)
+        lines.extend(_render_frame_section(graph, slug, frame, frm_c))
 
     lines.extend(
         [
@@ -790,11 +854,13 @@ def export_c_headers(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
+    used_bus_slugs: set[str] = set()
     for bus in graph.sorted_values(graph.buses):
         if bus.bus_type not in {"CAN", "CAN_FD"}:
             continue
-        target = out_dir / f"arction_{_bus_slug(bus)}.h"
-        target.write_text(render_bus_c_header(graph, bus), encoding="utf-8")
+        slug = _unique_name(_bus_slug(bus), used_bus_slugs)
+        target = out_dir / f"arction_{slug}.h"
+        target.write_text(render_bus_c_header(graph, bus, bus_slug=slug), encoding="utf-8")
         written.append(target)
 
     if graph.services:

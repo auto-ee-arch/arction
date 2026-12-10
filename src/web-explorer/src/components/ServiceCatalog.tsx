@@ -1,23 +1,42 @@
 import { useMemo, useState } from 'react';
-import { getAsilBadgeClasses } from '../lib/badgeStyles';
-import type { ServiceCatalogItem } from '../types/graph';
+import {
+  getAsilBadgeClasses,
+  getDiffBadgeClasses,
+  getDiffNodeBorderClasses,
+} from '../lib/badgeStyles';
+import type { DiffResult, ServiceCatalogItem } from '../types/graph';
 
 interface ServiceCatalogProps {
   services: ServiceCatalogItem[];
+  baseServices?: ServiceCatalogItem[];
+  diffResult?: DiffResult | null;
   selectedBusId: string | null;
   onSelectEntity: (entityId: string) => void;
 }
 
 export function ServiceCatalog({
   services,
+  baseServices,
+  diffResult,
   selectedBusId,
   onSelectEntity,
 }: ServiceCatalogProps) {
   const [query, setQuery] = useState('');
 
+  const mergedServices = useMemo(() => {
+    if (!baseServices || !diffResult) {
+      return services;
+    }
+    const existing = new Set(services.map((s) => s.id));
+    const removed = baseServices.filter(
+      (s) => !existing.has(s.id) && diffResult.statusById.get(s.id) === 'removed',
+    );
+    return [...services, ...removed];
+  }, [services, baseServices, diffResult]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return services.filter((svc) => {
+    return mergedServices.filter((svc) => {
       if (selectedBusId && !svc.bindings.some((b) => b.bus_ref === selectedBusId)) {
         return false;
       }
@@ -32,7 +51,7 @@ export function ServiceCatalog({
         svc.events.some((e) => e.name.toLowerCase().includes(q))
       );
     });
-  }, [services, selectedBusId, query]);
+  }, [mergedServices, selectedBusId, query]);
 
   return (
     <div className="space-y-3">
@@ -55,20 +74,34 @@ export function ServiceCatalog({
         </div>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
-          {filtered.map((svc) => (
+          {filtered.map((svc) => {
+            const diffStatus = diffResult?.statusById.get(svc.id);
+            const diffBorder = getDiffNodeBorderClasses(diffStatus);
+            return (
             <div
               key={svc.id}
-              className="rounded-lg border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+              className={`rounded-lg border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${diffBorder}`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => onSelectEntity(svc.id)}
-                    className="truncate text-sm font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
-                  >
-                    {svc.name}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectEntity(svc.id)}
+                      className="truncate text-sm font-semibold text-cyan-600 hover:underline dark:text-cyan-400"
+                    >
+                      {svc.name}
+                    </button>
+                    {diffStatus && diffStatus !== 'unchanged' && (
+                      <span
+                        className={`rounded border px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${getDiffBadgeClasses(
+                          diffStatus,
+                        )}`}
+                      >
+                        {diffStatus}
+                      </span>
+                    )}
+                  </div>
                   <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
                     {svc.id} &middot; {svc.service_id_hex} &middot; v{svc.major_version}.
                     {svc.minor_version}
@@ -209,6 +242,16 @@ export function ServiceCatalog({
                                 .join(', ')}
                             </div>
                           )}
+                          {dt.kind === 'struct' && dt.fields.length > 0 && (
+                            <div className="text-[10px] text-slate-500">
+                              {dt.fields.map((f) => `${f.name}: ${f.type}`).join(', ')}
+                            </div>
+                          )}
+                          {dt.kind === 'array' && dt.element_type && (
+                            <div className="text-[10px] text-slate-500">
+                              element: {dt.element_type}[]
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -216,7 +259,8 @@ export function ServiceCatalog({
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

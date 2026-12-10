@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from arction.schema.common import (
     ASIL,
@@ -13,7 +13,9 @@ from arction.schema.common import (
     ConnId,
     EcuId,
     PowerId,
+    ReqId,
     StrictModel,
+    VariantSpec,
 )
 
 PinRole = Literal[
@@ -69,6 +71,15 @@ class ECU(BaseEntity):
     power_in: PowerInput | None = None
     connectors: list[Connector] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _validate_ecu_asil(self) -> ECU:
+        if self.asil > self.asil_capability:
+            raise ValueError(
+                f"ECU '{self.id}' asil ({self.asil.value}) cannot exceed "
+                f"asil_capability ({self.asil_capability.value})"
+            )
+        return self
+
 
 class NetworkBus(BaseEntity):
     """Physical communication bus or Automotive Ethernet segment."""
@@ -78,10 +89,38 @@ class NetworkBus(BaseEntity):
     bitrate_kbps: int = Field(gt=0)
     data_bitrate_kbps: int | None = Field(default=None, gt=0)
     vlan_id: int | None = Field(default=None, ge=1, le=4094)
+    security_zone: str | None = Field(default=None, min_length=1)
     wake_capable: bool = False
     max_bus_load_warn: float | None = Field(default=None, gt=0.0, le=1.0)
     max_bus_load_error: float | None = Field(default=None, gt=0.0, le=1.0)
     nodes: list[EcuId] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_bus_constraints(self) -> NetworkBus:
+        if (
+            self.max_bus_load_warn is not None
+            and self.max_bus_load_error is not None
+            and self.max_bus_load_warn > self.max_bus_load_error
+        ):
+            raise ValueError(
+                f"NetworkBus '{self.id}' max_bus_load_warn ({self.max_bus_load_warn}) "
+                f"must be <= max_bus_load_error ({self.max_bus_load_error})"
+            )
+        if self.vlan_id is not None and self.bus_type != "AUTOMOTIVE_ETHERNET":
+            raise ValueError(
+                f"NetworkBus '{self.id}' vlan_id is only valid for AUTOMOTIVE_ETHERNET buses"
+            )
+        if self.data_bitrate_kbps is not None:
+            if self.bus_type != "CAN_FD":
+                raise ValueError(
+                    f"NetworkBus '{self.id}' data_bitrate_kbps is only valid for CAN_FD buses"
+                )
+            if self.data_bitrate_kbps < self.bitrate_kbps:
+                raise ValueError(
+                    f"NetworkBus '{self.id}' data_bitrate_kbps ({self.data_bitrate_kbps}) "
+                    f"must be >= bitrate_kbps ({self.bitrate_kbps})"
+                )
+        return self
 
 
 class FuseChannel(StrictModel):
@@ -94,6 +133,10 @@ class FuseChannel(StrictModel):
     wire_gauge_mm2: float | None = Field(default=None, gt=0.0)
     wake_capable: bool = False
     description: str = ""
+    asil: ASIL = ASIL.QM
+    req_refs: list[ReqId] = Field(default_factory=list)
+    variants: VariantSpec = Field(default_factory=lambda: ["all"])
+    tags: list[str] = Field(default_factory=list)
 
 
 class PowerDomain(BaseEntity):

@@ -15,6 +15,11 @@ _BUS_TYPE_ALLOWED_PIN_ROLES: dict[str, frozenset[str]] = {
     "AUTOMOTIVE_ETHERNET": frozenset({"ETH_100BASE_T1", "ETH_1000BASE_T1"}),
 }
 
+_PORT_DIRECTION_ALLOWED_PIN_ROLES: dict[str, frozenset[str]] = {
+    "in": frozenset({"GPIO_IN", "ADC_IN"}),
+    "out": frozenset({"HSD_OUT", "LSD_OUT", "GPIO_OUT", "PWM_OUT"}),
+}
+
 
 class PinCapabilityMatchRule(BaseRule):
     """DRC-HW-001: Verify ECU pin electrical capability and current limits match bindings."""
@@ -67,6 +72,19 @@ class PinCapabilityMatchRule(BaseRule):
                                 ),
                             )
                         )
+                    if pin.role == "ETH_100BASE_T1" and bus.bitrate_kbps > 100_000:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=pinout.id,
+                                location=loc,
+                                message=(
+                                    f"PinoutMapping '{pinout.id}' binds {bus.bitrate_kbps} kbps "
+                                    f"Ethernet bus '{bus.id}' to 100 Mbps pin role 'ETH_100BASE_T1'"
+                                ),
+                            )
+                        )
                     if pinout.ecu_ref not in bus.nodes:
                         findings.append(
                             Finding(
@@ -81,6 +99,38 @@ class PinCapabilityMatchRule(BaseRule):
                                 ),
                             )
                         )
+            else:
+                comp_id, direction, _ = parse_port_ref(pinout.logical_ref)
+                comp_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(comp_id, [])}
+                if comp_ecus and pinout.ecu_ref not in comp_ecus:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=pinout.id,
+                            location=loc,
+                            message=(
+                                f"PinoutMapping '{pinout.id}' binds port '{pinout.logical_ref}' "
+                                f"on ECU '{pinout.ecu_ref}', but '{comp_id}' is allocated to "
+                                f"{sorted(comp_ecus)}"
+                            ),
+                        )
+                    )
+                allowed_io = _PORT_DIRECTION_ALLOWED_PIN_ROLES.get(direction, frozenset())
+                if pin.role not in allowed_io:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=pinout.id,
+                            location=loc,
+                            message=(
+                                f"PinoutMapping '{pinout.id}' binds '{direction}' port "
+                                f"'{pinout.logical_ref}' to incompatible pin role '{pin.role}' "
+                                f"(allowed: {sorted(allowed_io)})"
+                            ),
+                        )
+                    )
 
             if pinout.load_current_a is not None and pinout.load_current_a > 0.0:
                 if pin.max_current_a is None:
@@ -137,12 +187,40 @@ class FuseAndPowerBudgetRule(BaseRule):
                 )
 
         default_derating = graph.config.drc.default_fuse_derating
+        ch_to_domain = {
+            ch.id: pdom
+            for pdom in graph.sorted_values(graph.power_domains)
+            for ch in pdom.channels
+        }
+
+        for ecu in graph.sorted_values(graph.ecus):
+            if ecu.power_in is None:
+                continue
+            parent_dom = ch_to_domain.get(ecu.power_in.source_ref)
+            if (
+                parent_dom is not None
+                and abs(ecu.power_in.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
+            ):
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=ecu.id,
+                        location=graph.location_of(ecu.id),
+                        message=(
+                            f"ECU '{ecu.id}' nominal_voltage_v={ecu.power_in.nominal_voltage_v:g}V "
+                            f"does not match PowerDomain '{parent_dom.id}' "
+                            f"supply_voltage_v={parent_dom.supply_voltage_v:g}V"
+                        ),
+                    )
+                )
+
         for ch in graph.sorted_values(graph.fuse_channels):
             consumers = loads.get(ch.id, [])
             total_a = sum(curr for _, curr in consumers)
             derating = ch.derating_factor if ch.derating_factor is not None else default_derating
             max_allowed = ch.rated_current_a * derating
-            if total_a > max_allowed:
+            if total_a > max_allowed + 1e-9:
                 consumer_desc = ", ".join(f"{eid} ({c:g}A)" for eid, c in consumers)
                 findings.append(
                     Finding(
@@ -156,6 +234,32 @@ class FuseAndPowerBudgetRule(BaseRule):
                             f"{derating:g}); consumers: {consumer_desc}"
                         ),
                         hint="Increase fuse rating/wire gauge or split loads across channels.",
+                    )
+                )
+
+        for pdom in graph.sorted_values(graph.power_domains):
+            if pdom.host_ecu_ref is None:
+                continue
+            host_ecu = graph.ecus.get(pdom.host_ecu_ref)
+            if host_ecu is None or host_ecu.power_in is None:
+                continue
+            dom_total = sum(
+                curr
+                for ch in pdom.channels
+                for _, curr in loads.get(ch.id, [])
+            )
+            if dom_total > host_ecu.power_in.max_current_a + 1e-9:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=pdom.id,
+                        location=graph.location_of(pdom.id),
+                        message=(
+                            f"PowerDomain '{pdom.id}' aggregate downstream load {dom_total:g}A "
+                            f"exceeds host ECU '{host_ecu.id}' power_in.max_current_a "
+                            f"({host_ecu.power_in.max_current_a:g}A)"
+                        ),
                     )
                 )
 
@@ -180,45 +284,88 @@ class WakeupPathConsistencyRule(BaseRule):
             for m in frm.signals:
                 frames_by_sig.setdefault(m.signal_ref, set()).add(frm.id)
 
+        ch_to_domain = {
+            ch.id: pdom
+            for pdom in graph.sorted_values(graph.power_domains)
+            for ch in pdom.channels
+        }
+
         for chain in graph.sorted_values(graph.chains):
             if not chain.active_in_standby:
                 continue
 
             chain_loc = graph.location_of(chain.id)
-            comp_ids: set[str] = set()
-            iface_ids: set[str] = set()
+            ecu_ids: set[str] = set()
+            bus_ids: set[str] = set()
+
             for step in chain.steps:
                 src_comp, _, _ = parse_port_ref(step.from_port)
                 dst_comp, _, _ = parse_port_ref(step.to_port)
-                comp_ids.add(src_comp)
-                comp_ids.add(dst_comp)
-                iface_ids.add(step.interface)
+                src_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(src_comp, [])}
+                dst_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(dst_comp, [])}
+                ecu_ids.update(src_ecus)
+                ecu_ids.update(dst_ecus)
 
-            ecu_ids: set[str] = set()
-            for cid in sorted(comp_ids):
-                for alloc in graph.allocations_by_component.get(cid, []):
-                    ecu_ids.add(alloc.ecu_ref)
+                # Intra-ECU step does not require external bus wakeup
+                if src_ecus and dst_ecus and (src_ecus & dst_ecus):
+                    continue
 
-            bus_ids: set[str] = set()
-            for iface in sorted(iface_ids):
+                iface = step.interface
                 if iface.startswith("sig:"):
-                    for fid in frames_by_sig.get(iface, set()):
+                    step_fids = frames_by_sig.get(iface, set())
+                    for fid in step_fids:
                         for bind in graph.frame_bindings_by_frame.get(fid, []):
-                            if bind.frame_binding is not None:
-                                bus_ids.add(bind.frame_binding.bus_ref)
+                            fb = bind.frame_binding
+                            if fb is None:
+                                continue
+                            if (
+                                not src_ecus
+                                or not dst_ecus
+                                or fb.tx_ecu_ref in src_ecus
+                                or bool(dst_ecus & set(fb.rx_ecu_refs))
+                            ):
+                                bus_ids.add(fb.bus_ref)
                     for route in graph.sorted_values(graph.routings):
                         if route.signal_ref == iface or (
-                            route.frame_ref is not None
-                            and route.frame_ref in frames_by_sig.get(iface, set())
+                            route.frame_ref is not None and route.frame_ref in step_fids
                         ):
-                            bus_ids.add(route.source_bus_ref)
-                            bus_ids.add(route.target_bus_ref)
-                            ecu_ids.add(route.gateway_ecu_ref)
+                            src_b = graph.buses.get(route.source_bus_ref)
+                            tgt_b = graph.buses.get(route.target_bus_ref)
+                            touches_chain = (
+                                not src_ecus
+                                or not dst_ecus
+                                or (src_b is not None and bool(src_ecus & set(src_b.nodes)))
+                                or (tgt_b is not None and bool(dst_ecus & set(tgt_b.nodes)))
+                                or route.gateway_ecu_ref in (src_ecus | dst_ecus)
+                            )
+                            if touches_chain:
+                                bus_ids.add(route.source_bus_ref)
+                                bus_ids.add(route.target_bus_ref)
+                                ecu_ids.add(route.gateway_ecu_ref)
                 elif iface.startswith("svc:"):
                     for bind in graph.sorted_values(graph.comm_bindings):
                         sb = bind.service_binding
-                        if sb is not None and sb.service_ref == iface:
+                        if sb is None or sb.service_ref != iface:
+                            continue
+                        participants = {sb.provider_ecu_ref, *sb.consumer_ecu_refs}
+                        if not src_ecus or not dst_ecus or (participants & (src_ecus | dst_ecus)):
                             bus_ids.add(sb.bus_ref)
+
+            # Traverse upstream PowerDomain.host_ecu_ref chain for power-tree wakeup
+            frontier = list(ecu_ids)
+            while frontier:
+                cur_id = frontier.pop()
+                cur_ecu = graph.ecus.get(cur_id)
+                if cur_ecu is None or cur_ecu.power_in is None:
+                    continue
+                parent_dom = ch_to_domain.get(cur_ecu.power_in.source_ref)
+                if (
+                    parent_dom is not None
+                    and parent_dom.host_ecu_ref is not None
+                    and parent_dom.host_ecu_ref not in ecu_ids
+                ):
+                    ecu_ids.add(parent_dom.host_ecu_ref)
+                    frontier.append(parent_dom.host_ecu_ref)
 
             for ecu_id in sorted(ecu_ids):
                 ecu = graph.ecus.get(ecu_id)

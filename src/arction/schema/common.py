@@ -8,7 +8,9 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-STRICT_CONFIG = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+STRICT_CONFIG = ConfigDict(
+    extra="forbid", frozen=True, populate_by_name=True, allow_inf_nan=False
+)
 
 
 class StrictModel(BaseModel):
@@ -96,6 +98,7 @@ PortRef = Annotated[
 SignalId = Annotated[str, StringConstraints(pattern=rf"^sig:{_NS_BODY}$")]
 FrameId = Annotated[str, StringConstraints(pattern=rf"^frm:{_NS_BODY}$")]
 ServiceId = Annotated[str, StringConstraints(pattern=rf"^svc:{_NS_BODY}$")]
+DiagId = Annotated[str, StringConstraints(pattern=rf"^diag:{_NS_BODY}$")]
 EcuId = Annotated[str, StringConstraints(pattern=rf"^ecu:{_NS_BODY}$")]
 ConnId = Annotated[str, StringConstraints(pattern=rf"^conn:{_NS_BODY}$")]
 BusId = Annotated[str, StringConstraints(pattern=rf"^bus:{_NS_BODY}$")]
@@ -126,7 +129,7 @@ class BaseEntity(StrictModel):
     """Common metadata header shared by all Arction entities."""
 
     id: str
-    name: str
+    name: str = Field(min_length=1)
     description: str = ""
     asil: ASIL = ASIL.QM
     req_refs: list[ReqId] = Field(default_factory=list)

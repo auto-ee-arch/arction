@@ -1,7 +1,7 @@
 {
   "$defs": {
     "ASIL": {
-      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "description": "ISO 26262 Automotive Safety Integrity Level with explicit total ordering.",
       "enum": [
         "QM",
         "ASIL_A",
@@ -11,6 +11,191 @@
       ],
       "title": "ASIL",
       "type": "string"
+    },
+    "DiagnosticDid": {
+      "additionalProperties": false,
+      "description": "UDS Data Identifier (DID) definition under interfaces/diagnostics/.",
+      "properties": {
+        "access": {
+          "default": "read_only",
+          "enum": [
+            "read_only",
+            "write_only",
+            "read_write"
+          ],
+          "title": "Access",
+          "type": "string"
+        },
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "data_length_bytes": {
+          "maximum": 4095,
+          "minimum": 1,
+          "title": "Data Length Bytes",
+          "type": "integer"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "did": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Did",
+          "type": "integer"
+        },
+        "id": {
+          "pattern": "^diag:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "security_level": {
+          "default": 0,
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Security Level",
+          "type": "integer"
+        },
+        "signal_refs": {
+          "items": {
+            "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Signal Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "did",
+        "data_length_bytes"
+      ],
+      "title": "DiagnosticDid",
+      "type": "object"
+    },
+    "DiagnosticDtc": {
+      "additionalProperties": false,
+      "description": "UDS Diagnostic Trouble Code (DTC) definition under interfaces/diagnostics/.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "dtc_code": {
+          "maxLength": 10,
+          "minLength": 5,
+          "title": "Dtc Code",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^diag:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "severity": {
+          "default": "warning",
+          "enum": [
+            "info",
+            "warning",
+            "maintenance",
+            "critical"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "signal_refs": {
+          "items": {
+            "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Signal Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "dtc_code"
+      ],
+      "title": "DiagnosticDtc",
+      "type": "object"
     },
     "E2EProfile": {
       "description": "AUTOSAR E2E protection profile.",
@@ -464,6 +649,7 @@
           "type": "integer"
         },
         "name": {
+          "minLength": 1,
           "title": "Name",
           "type": "string"
         },
@@ -711,6 +897,20 @@
   "additionalProperties": false,
   "description": "Allowed top-level structure for YAML files under interfaces/.",
   "properties": {
+    "dids": {
+      "items": {
+        "$ref": "#/$defs/DiagnosticDid"
+      },
+      "title": "Dids",
+      "type": "array"
+    },
+    "dtcs": {
+      "items": {
+        "$ref": "#/$defs/DiagnosticDtc"
+      },
+      "title": "Dtcs",
+      "type": "array"
+    },
     "frames": {
       "items": {
         "$ref": "#/$defs/Frame"

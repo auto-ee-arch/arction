@@ -29,14 +29,15 @@ docker compose run --rm dev arction build examples/auto_headlight_poc --all-vari
 # Generate an isolated Tier-1 supplier bundle (DBC, ARXML, C99, Lua, icd.md, manifest.sha256) for a single ECU
 docker compose run --rm dev arction slice examples/auto_headlight_poc --ecu ecu:zonal_front --variant flagship_ev --out dist/slices/zonal_front
 
-# Export individual Phase 2 formats (--format dbc|icd|arxml|c-headers|wireshark|graph-json)
-docker compose run --rm dev arction export examples/auto_headlight_poc --format arxml --autosar-version r26-11 --all-variants --out dist/arxml
+# Export individual Phase 2 formats (--format dbc|ldf|icd|icd-html|arxml|c-headers|wireshark|graph-json)
+docker compose run --rm dev arction export examples/auto_headlight_poc --format arxml --autosar-version r22-11 --all-variants --out dist/arxml
 docker compose run --rm dev arction export examples/auto_headlight_poc --format c-headers --variant flagship_ev --out dist/c_headers
 docker compose run --rm dev arction export examples/auto_headlight_poc --format wireshark --variant flagship_ev --out dist/wireshark
 docker compose run --rm dev arction export examples/auto_headlight_poc --format graph-json --all-variants --out dist/graph-json
+docker compose run --rm dev arction diagram examples/auto_headlight_poc --format d2 --variant flagship_ev --out dist/diagrams
 
 # Generate Web Explorer portal dataset (main + recent v* tags + 52-ECU scale benchmark)
-docker compose run --rm dev arction portal-data examples/auto_headlight_poc --out web-explorer/public/data --include-scale
+docker compose run --rm dev arction portal-data examples/auto_headlight_poc --out src/web-explorer/public/data --include-scale
 
 # Semantically diff two Git refs or directories (per-variant bus loads, breaking changes, safety impact)
 docker compose run --rm dev arction diff HEAD~1 HEAD --repo examples/auto_headlight_poc --format markdown
@@ -58,15 +59,16 @@ docker compose run --rm arction check examples/auto_headlight_poc --all-variants
 
 ## Phase 2 Exporters, Importers & Release Bundles
 
-- **Exporters (`arction export --format ...`):** Supports `dbc`, `icd`, `arxml` (AUTOSAR `r20-11` through `r26-11`, default `--autosar-version r26-11`), `c-headers` (C99 signal pack/unpack headers with E2E CRC helpers), `wireshark` (SOME/IP Lua dissectors), and `graph-json` (schema v2.0 normalized graph + frame bit layouts).
+- **Exporters (`arction export --format ...`):** Supports `dbc`, `ldf`, `icd`, `icd-html`, `arxml` (AUTOSAR `r20-11` through `r26-11`, default `--autosar-version r22-11`), `c-headers` (C99 signal pack/unpack headers with E2E metadata), `wireshark` (SOME/IP Lua dissectors), and `graph-json` (schema v2.0 normalized graph + frame bit layouts). `arction diagram` supports both `--format mermaid` and `--format d2`.
 - **Importers (`arction import`):** Scaffolds modular Arction YAML layers from legacy `.dbc` (`arction import dbc`) and AUTOSAR 3.x/4.x `.arxml` (`arction import arxml`) system extracts.
 - **Full Vehicle Release Bundle (`arction build`):** Compiles a deterministic, SHA-256 checksummed directory per variant containing:
   - `dbc/` — CAN / CAN-FD DBC databases per bus
-  - `arxml/` — AUTOSAR System Extract & Communication Matrix ARXML (`r26-11` by default)
-  - `c_headers/` — Deterministic C99 pack/unpack headers and test vectors
+  - `ldf/` — LIN 2.1 Description Files per LIN bus (when LIN buses are present)
+  - `arxml/` — AUTOSAR System Extract & Communication Matrix ARXML (`r22-11` by default)
+  - `c_headers/` — Deterministic C99 pack/unpack headers and service definitions
   - `wireshark/` — SOME/IP Wireshark Lua dissector scripts (when services are present)
-  - `icd/` — Markdown Interface Control Document (`icd/icd.md`)
-  - `diagrams/` — Read-only Mermaid topology and functional chain diagrams
+  - `icd/` — Markdown & standalone HTML Interface Control Documents (`icd/icd.md`, `icd/icd.html`)
+  - `diagrams/` — Read-only Mermaid (`.mmd`) and D2 (`.d2`) topology and functional chain diagrams
   - `graph.json` — Normalized Graph JSON v2.0 snapshot
   - `manifest.sha256` — Sorted POSIX-path SHA-256 checksums for all bundle files
 - **Tier-1 Supplier ECU Slice (`arction slice --ecu <ecu_id>`):** Isolates only the buses, frames, signals, services, pinouts, power feeds, and requirements relevant to one target ECU, outputting `dbc/`, `arxml/`, `c_headers/`, `wireshark/` (if applicable), `icd.md`, and `manifest.sha256`.
@@ -135,15 +137,17 @@ arction/
 │   ├── ci.yml                    # Tooling repo CI (ruff, mypy, pytest, example & web-explorer checks)
 │   ├── deploy-pages.yml          # GitHub Pages deployment (main, v* tags, workflow_dispatch only)
 │   └── arction-pr-check.yml      # Reusable 4-stage PR review, optional web build check & release workflow
-├── src
-│   └──/arction/
-│       ├── cli.py                    # Typer CLI (check, drc, export, diagram, build, slice, diff, import, portal-data, schema)
-│       ├── schema/                   # Strict Pydantic v2 models for all 6 YAML layers
-│       ├── core/                     # Loader, variant_expr AST, ArchitectureGraph, slicer, semantic diff, scale_gen
-│       ├── drc/                      # Pluggable DRC engine (11 rules: NET, HW, PWR, SAF)
-│       ├── exporters/                # DBC, ARXML, C99 headers, Wireshark Lua, ICD, Mermaid, Graph JSON, bundles
-│       └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
-│   └──/web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)
+├── src/
+│   ├── arction/
+│   │   ├── cli.py                    # Typer CLI (check, drc, export, diagram, build, slice, diff, import, portal-data, schema)
+│   │   ├── schema/                   # Strict Pydantic v2 models for all 6 YAML layers (+ UDS diagnostics)
+│   │   ├── core/                     # Loader, variant_expr AST, ArchitectureGraph, slicer, semantic diff
+│   │   ├── benchmarks/               # Lazy-loaded 52-ECU / 1,050+ signal scale generator
+│   │   ├── drc/                      # Pluggable DRC engine (11 rules: NET, HW, PWR, SAF)
+│   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON, bundles
+│   │   └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
+│   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)
+├── scripts/                          # Scale benchmark & utility scripts
 ├── examples/
 │   └── auto_headlight_poc/       # Multi-ECU, 2-CAN, 1-Ethernet, 2-trim sample monorepo
 └── tests/                        # Unit, Hypothesis property, Git diff, and CLI E2E tests

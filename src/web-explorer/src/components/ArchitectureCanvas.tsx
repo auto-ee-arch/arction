@@ -40,6 +40,7 @@ export interface CanvasEdgeInput {
   target: string;
   label?: string;
   kind?: string;
+  diffStatus?: DiffStatus;
 }
 
 export interface EntityNodeData extends Record<string, unknown> {
@@ -195,7 +196,11 @@ function InnerCanvas({
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
   const [isLayouting, setIsLayouting] = useState(false);
 
-  const layoutSignature = `${snapshotId}::${viewpoint}::${cacheTag}::${nodes.length}::${edges.length}`;
+  const layoutSignature = useMemo(() => {
+    const nIds = nodes.map((n) => n.id).sort().join(',');
+    const eIds = edges.map((e) => e.id).sort().join(',');
+    return `${snapshotId}::${viewpoint}::${cacheTag}::${nIds}::${eIds}`;
+  }, [snapshotId, viewpoint, cacheTag, nodes, edges]);
 
   useEffect(() => {
     let cancelled = false;
@@ -221,7 +226,7 @@ function InnerCanvas({
     return () => {
       cancelled = true;
     };
-  }, [layoutSignature, snapshotId, viewpoint, cacheTag, fitView]);
+  }, [layoutSignature, snapshotId, viewpoint, cacheTag, nodes, edges, fitView]);
 
   const flowNodes: EntityFlowNode[] = useMemo(() => {
     return nodes.map((node, index) => {
@@ -254,25 +259,35 @@ function InnerCanvas({
     return edges.map((edge) => {
       const isHighlighted = highlightedEdgeIds.has(edge.id);
       const isDimmed = traceActive && !isHighlighted;
+      const diffColor =
+        edge.diffStatus === 'added'
+          ? '#10b981'
+          : edge.diffStatus === 'removed'
+            ? '#f43f5e'
+            : edge.diffStatus === 'modified'
+              ? '#f59e0b'
+              : null;
+      const strokeColor = isHighlighted ? '#22d3ee' : (diffColor ?? '#64748b');
       return {
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        label: showLabels || isHighlighted ? edge.label : undefined,
-        animated: isHighlighted,
+        label: showLabels || isHighlighted || Boolean(diffColor) ? edge.label : undefined,
+        animated: isHighlighted || edge.diffStatus === 'added',
         markerEnd: {
           type: MarkerType.ArrowClosed,
           width: 14,
           height: 14,
-          color: isHighlighted ? '#22d3ee' : '#64748b',
+          color: strokeColor,
         },
         style: {
-          stroke: isHighlighted ? '#22d3ee' : '#64748b',
-          strokeWidth: isHighlighted ? 2.4 : 1.3,
-          opacity: isDimmed ? 0.14 : isHighlighted ? 1 : 0.72,
+          stroke: strokeColor,
+          strokeWidth: isHighlighted || diffColor ? 2.4 : 1.3,
+          strokeDasharray: edge.diffStatus === 'removed' ? '6 4' : undefined,
+          opacity: isDimmed ? 0.14 : isHighlighted || diffColor ? 1 : 0.72,
         },
         labelStyle: {
-          fill: isHighlighted ? '#22d3ee' : '#94a3b8',
+          fill: isHighlighted ? '#22d3ee' : (diffColor ?? '#94a3b8'),
           fontSize: 10,
           fontFamily: 'JetBrains Mono, monospace',
         },

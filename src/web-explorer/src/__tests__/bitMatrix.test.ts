@@ -9,7 +9,7 @@ import type { FrameLayout, GraphPayload } from '../types/graph';
 function loadFlagship(): GraphPayload {
   const fullPath = path.resolve(
     __dirname,
-    '../../public/data/auto_headlight_poc/main/flagship_ev.json',
+    './fixtures/auto_headlight_poc/main/flagship_ev.json',
   );
   return JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as GraphPayload;
 }
@@ -34,7 +34,7 @@ function buildCanFd64Fixture(): FrameLayout {
     is_extended: false,
     is_fd: true,
     dlc: 64,
-    send_type: 'CYCLIC',
+    send_type: 'cyclic',
     cycle_time_ms: 10,
     min_debounce_ms: null,
     effective_period_ms: 10,

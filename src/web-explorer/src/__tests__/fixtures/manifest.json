@@ -1,0 +1,74 @@
+{
+  "datasets": [
+    {
+      "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims)",
+      "id": "auto_headlight_poc",
+      "label": "auto-headlight-poc",
+      "releases": [
+        "main"
+      ],
+      "variants": [
+        "base_ev",
+        "flagship_ev"
+      ]
+    }
+  ],
+  "default_snapshot_id": "auto_headlight_poc:main:flagship_ev",
+  "generated_from": {
+    "project_name": "auto-headlight-poc",
+    "source_dir": "auto_headlight_poc"
+  },
+  "schema_version": "2.0",
+  "snapshots": [
+    {
+      "counts": {
+        "allocations": 7,
+        "buses": 3,
+        "chains": 2,
+        "comm_bindings": 6,
+        "components": 7,
+        "ecus": 6,
+        "frames": 4,
+        "fuse_channels": 6,
+        "pinouts": 7,
+        "power_domains": 1,
+        "requirements": 4,
+        "routings": 3,
+        "services": 2,
+        "signals": 11
+      },
+      "dataset": "auto_headlight_poc",
+      "dataset_label": "auto-headlight-poc",
+      "id": "auto_headlight_poc:main:base_ev",
+      "is_default": false,
+      "path": "auto_headlight_poc/main/base_ev.json",
+      "release": "main",
+      "variant": "base_ev"
+    },
+    {
+      "counts": {
+        "allocations": 7,
+        "buses": 3,
+        "chains": 2,
+        "comm_bindings": 6,
+        "components": 7,
+        "ecus": 6,
+        "frames": 4,
+        "fuse_channels": 6,
+        "pinouts": 7,
+        "power_domains": 1,
+        "requirements": 4,
+        "routings": 3,
+        "services": 2,
+        "signals": 12
+      },
+      "dataset": "auto_headlight_poc",
+      "dataset_label": "auto-headlight-poc",
+      "id": "auto_headlight_poc:main:flagship_ev",
+      "is_default": true,
+      "path": "auto_headlight_poc/main/flagship_ev.json",
+      "release": "main",
+      "variant": "flagship_ev"
+    }
+  ]
+}

@@ -29,7 +29,25 @@ def _fmt_num(value: float) -> str:
 
 
 def _escape_comment(text: str) -> str:
-    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").strip()
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .strip()
+    )
+
+
+def _alloc_unique(base: str, used: set[str]) -> str:
+    if base not in used:
+        used.add(base)
+        return base
+    idx = 2
+    while f"{base}_{idx}" in used:
+        idx += 1
+    unique = f"{base}_{idx}"
+    used.add(unique)
+    return unique
 
 
 def _dbc_can_id(frame: Frame) -> int:
@@ -67,12 +85,22 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
     """Render a deterministic Vector DBC string for a single CAN/CAN-FD bus."""
     bindings = graph.frame_bindings_by_bus.get(bus.id, [])
 
-    # Collect ECU node names connected to the bus or referenced by its frame bindings
+    # Collect unique ECU node names connected to the bus or referenced by its frame bindings
     ecu_id_to_name: dict[str, str] = {}
-    for ecu_id in bus.nodes:
+    used_bu_names: set[str] = set()
+
+    def _get_bu_name(ecu_id: str) -> str:
+        if ecu_id in ecu_id_to_name:
+            return ecu_id_to_name[ecu_id]
         ecu = graph.ecus.get(ecu_id)
-        if ecu is not None:
-            ecu_id_to_name[ecu_id] = _dbc_ident(ecu.name)
+        if ecu is None:
+            return "Vector__XXX"
+        name = _alloc_unique(_dbc_ident(ecu.name), used_bu_names)
+        ecu_id_to_name[ecu_id] = name
+        return name
+
+    for ecu_id in sorted(set(bus.nodes)):
+        _get_bu_name(ecu_id)
 
     frame_entries: list[tuple[Frame, str, list[str]]] = []
     for bind in bindings:
@@ -82,18 +110,12 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         frame = graph.frames.get(fb.frame_ref)
         if frame is None:
             continue
-        tx_ecu = graph.ecus.get(fb.tx_ecu_ref)
-        tx_name = _dbc_ident(tx_ecu.name) if tx_ecu is not None else "Vector__XXX"
-        if tx_ecu is not None:
-            ecu_id_to_name[fb.tx_ecu_ref] = tx_name
+        tx_name = _get_bu_name(fb.tx_ecu_ref)
 
         rx_names: list[str] = []
-        for rx_id in fb.rx_ecu_refs:
-            rx_ecu = graph.ecus.get(rx_id)
-            if rx_ecu is not None:
-                rx_name = _dbc_ident(rx_ecu.name)
-                ecu_id_to_name[rx_id] = rx_name
-                rx_names.append(rx_name)
+        for rx_id in sorted(set(fb.rx_ecu_refs)):
+            if rx_id in graph.ecus:
+                rx_names.append(_get_bu_name(rx_id))
         frame_entries.append((frame, tx_name, sorted(set(rx_names))))
 
     # Deterministic sorting: frames by (can_id, is_extended, id)
@@ -150,19 +172,22 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
     bus_type_str = "CAN FD" if bus.bus_type == "CAN_FD" else "CAN"
     attr_values.append(f'BA_ "BusType" "{bus_type_str}";')
 
+    used_msg_names: set[str] = set()
+    max_cycle_ms = 65535
     for frame, tx_name, rx_names in frame_entries:
         dbc_id = _dbc_can_id(frame)
-        msg_name = _dbc_ident(frame.name)
+        msg_name = _alloc_unique(_dbc_ident(frame.name), used_msg_names)
         lines.append(f"BO_ {dbc_id} {msg_name}: {frame.dlc} {tx_name}")
 
         rx_field = ",".join(rx_names) if rx_names else "Vector__XXX"
         sorted_mappings = sorted(frame.signals, key=lambda m: (m.start_bit, m.signal_ref))
+        used_sig_names: set[str] = set()
 
         for mapping in sorted_mappings:
             sig = graph.signals.get(mapping.signal_ref)
             if sig is None:
                 continue
-            sig_name = _dbc_ident(sig.name)
+            sig_name = _alloc_unique(_dbc_ident(sig.name), used_sig_names)
             byte_order_code = 1 if mapping.byte_order == "intel" else 0
             sign_char = "-" if sig.is_signed else "+"
             lo, hi = _signal_bounds(sig)
@@ -220,10 +245,12 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
             comments.append(f'CM_ BO_ {dbc_id} "{_escape_comment(" | ".join(frm_meta_parts))}";')
 
         attr_values.append(f'BA_ "VFrameFormat" BO_ {dbc_id} {_vframe_format_index(frame)};')
+        send_type_idx = {"cyclic": 0, "event": 1, "cyclic_if_active": 2}[frame.send_type]
+        attr_values.append(f'BA_ "GenMsgSendType" BO_ {dbc_id} {send_type_idx};')
         if frame.cycle_time_ms is not None:
-            attr_values.append(
-                f'BA_ "GenMsgCycleTime" BO_ {dbc_id} {round(frame.cycle_time_ms)};'
-            )
+            cycle_int = round(frame.cycle_time_ms)
+            max_cycle_ms = max(max_cycle_ms, cycle_int)
+            attr_values.append(f'BA_ "GenMsgCycleTime" BO_ {dbc_id} {cycle_int};')
 
     if comments:
         lines.extend(comments)
@@ -239,10 +266,12 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
                 '"reserved","reserved","reserved","reserved",'
                 '"reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";'
             ),
-            'BA_DEF_ BO_  "GenMsgCycleTime" INT 0 65535;',
+            'BA_DEF_ BO_  "GenMsgSendType" ENUM "Cyclic","Event","CyclicIfActive";',
+            f'BA_DEF_ BO_  "GenMsgCycleTime" INT 0 {max_cycle_ms};',
             'BA_DEF_ SG_  "GenSigStartValue" FLOAT -1e38 1e38;',
             'BA_DEF_DEF_  "BusType" "CAN";',
             'BA_DEF_DEF_  "VFrameFormat" "StandardCAN";',
+            'BA_DEF_DEF_  "GenMsgSendType" "Cyclic";',
             'BA_DEF_DEF_  "GenMsgCycleTime" 0;',
             'BA_DEF_DEF_  "GenSigStartValue" 0;',
         ]
@@ -264,11 +293,12 @@ def export_dbc(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
     """Export one deterministic .dbc file per CAN / CAN-FD bus into out_dir."""
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    used_stems: set[str] = set()
     for bus in graph.sorted_values(graph.buses):
         if bus.bus_type not in {"CAN", "CAN_FD"}:
             continue
-        filename = f"{_dbc_ident(bus.id.removeprefix('bus:'))}.dbc"
-        target = out_dir / filename
+        stem = _alloc_unique(_dbc_ident(bus.id.removeprefix("bus:")), used_stems)
+        target = out_dir / f"{stem}.dbc"
         target.write_text(render_bus_dbc(graph, bus), encoding="utf-8")
         written.append(target)
     return written

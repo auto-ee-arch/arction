@@ -148,11 +148,17 @@ export function extractViewpointTraceHighlight(
       }
     }
     for (const edge of vp.edges) {
+      const hasSemanticRef = Boolean(edge.frame_ref || edge.service_ref || edge.signal_ref);
       const matchesRef =
         (edge.frame_ref && traceIds.has(edge.frame_ref)) ||
         (edge.service_ref && traceIds.has(edge.service_ref)) ||
         (edge.signal_ref && traceIds.has(edge.signal_ref));
-      if (matchesRef || (highlightedNodeIds.has(edge.source) && highlightedNodeIds.has(edge.target))) {
+      if (
+        matchesRef ||
+        (!hasSemanticRef &&
+          highlightedNodeIds.has(edge.source) &&
+          highlightedNodeIds.has(edge.target))
+      ) {
         highlightedEdgeIds.add(edge.id);
         highlightedNodeIds.add(edge.source);
         highlightedNodeIds.add(edge.target);

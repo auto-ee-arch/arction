@@ -26,6 +26,7 @@ AUTOSAR_VERSION_SCHEMAS: dict[str, str] = {
     "r24-11": "AUTOSAR_00053.xsd",
     "r23-11": "AUTOSAR_00052.xsd",
     "r22-11": "AUTOSAR_00051.xsd",
+    "r21-11": "AUTOSAR_00050.xsd",
     "r20-11": "AUTOSAR_00049.xsd",
 }
 
@@ -292,7 +293,7 @@ def _build_service_datatype(
     return f"/Services/{idt_sn}"
 
 
-def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -> str:
+def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -> str:
     """Render a deterministic AUTOSAR 4.x System Extract ARXML document."""
     if autosar_version not in AUTOSAR_VERSION_SCHEMAS:
         supported = ", ".join(sorted(AUTOSAR_VERSION_SCHEMAS))
@@ -463,7 +464,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
         pdu_paths[frame.id] = pdu_path
         pdu_short_names[frame.id] = pdu_sn
 
-        frm_tag = "LIN-FRAME" if frame.bus_type == "LIN" else "CAN-FRAME"
+        frm_tag = "LIN-UNCONDITIONAL-FRAME" if frame.bus_type == "LIN" else "CAN-FRAME"
         frame_tag_by_id[frame.id] = frm_tag
 
         frm_el = _sub(frames_elems, frm_tag)
@@ -485,7 +486,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
         _sub(frm_el, "FRAME-LENGTH", str(frame.dlc))
         p2f_list = _sub(frm_el, "PDU-TO-FRAME-MAPPINGS")
         p2f = _sub(p2f_list, "PDU-TO-FRAME-MAPPING")
-        _sub(p2f, "SHORT-NAME", f"Map_{pdu_sn}")
+        _sub(p2f, "SHORT-NAME", _short_name(f"Map_{pdu_sn}", default="MapPdu"))
         _sub(p2f, "PACKING-BYTE-ORDER", "MOST-SIGNIFICANT-BYTE-LAST")
         _add_ref(p2f, "PDU-REF", "I-SIGNAL-I-PDU", pdu_path)
         _sub(p2f, "START-POSITION", "0")
@@ -547,6 +548,10 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
             isig_sn = isignal_short_names[mapping.signal_ref]
             m_el = _sub(sig_maps, "I-SIGNAL-TO-I-PDU-MAPPING")
             _sub(m_el, "SHORT-NAME", map_alloc.alloc(f"Map_{isig_sn}", default="SigMap"))
+            mv = _variant_str(mapping.variants)
+            if mv:
+                m_ad = _ensure_admin_data(m_el)
+                _add_sdg(m_ad, "Arction:SignalMapping", [("variants", mv)])
             _add_ref(m_el, "I-SIGNAL-REF", "I-SIGNAL", isig_path_opt)
             pbo = (
                 "MOST-SIGNIFICANT-BYTE-FIRST"
@@ -555,10 +560,6 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
             )
             _sub(m_el, "PACKING-BYTE-ORDER", pbo)
             _sub(m_el, "START-POSITION", str(mapping.start_bit))
-            mv = _variant_str(mapping.variants)
-            if mv:
-                m_ad = _ensure_admin_data(m_el)
-                _add_sdg(m_ad, "Arction:SignalMapping", [("variants", mv)])
 
         _sub(pdu_el, "UNUSED-BIT-PATTERN", "255")
 
@@ -695,10 +696,10 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                     conn_el = _sub(conns_el, conn_tag)
                     _sub(conn_el, "SHORT-NAME", conn_sn)
                     if ecu.ip_address:
-                        ne_refs = _sub(conn_el, "NETWORK-ENDPOINT-REFS")
+                        ne_refs = _sub(conn_el, "UNICAST-NETWORK-ENDPOINT-REFS")
                         _add_ref(
                             ne_refs,
-                            "NETWORK-ENDPOINT-REF",
+                            "UNICAST-NETWORK-ENDPOINT-REF",
                             "NETWORK-ENDPOINT",
                             f"/Clusters/{bsn}/{bus_channel_names[bus_id]}/EP_{ecu_sn}",
                         )
@@ -966,9 +967,9 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
         svc_path = f"/Services/{svc_sn}"
         svc_paths[svc.id] = svc_path
 
-        # Implementation datatypes declared by this service
+        # Implementation datatypes declared by this service (deterministically sorted)
         dt_paths: dict[str, str] = {}
-        for dt in svc.datatypes:
+        for dt in sorted(svc.datatypes, key=lambda d: d.name):
             dt_paths[dt.name] = _build_service_datatype(
                 svc_alloc, services_elems, svc, svc_sn, dt
             )
@@ -987,7 +988,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
 
         if svc.events:
             events_el = _sub(si, "EVENTS")
-            for ev in svc.events:
+            for ev in sorted(svc.events, key=lambda e: (e.event_id, e.name)):
                 vdp = _sub(events_el, "VARIABLE-DATA-PROTOTYPE")
                 _sub(vdp, "SHORT-NAME", ev.name)
                 ev_ad = _ensure_admin_data(vdp)
@@ -1008,20 +1009,20 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
 
         if svc.fields:
             fields_el = _sub(si, "FIELDS")
-            for fld in svc.fields:
+            for fld in sorted(svc.fields, key=lambda f: f.name):
                 f_el = _sub(fields_el, "FIELD")
                 _sub(f_el, "SHORT-NAME", fld.name)
+                fld_ad = _ensure_admin_data(f_el)
+                _add_sdg(fld_ad, "Arction:FieldType", [("type", fld.type)])
                 if fld.type in dt_paths:
                     _add_ref(f_el, "TYPE-TREF", "IMPLEMENTATION-DATA-TYPE", dt_paths[fld.type])
                 _sub(f_el, "HAS-GETTER", str(fld.has_getter).lower())
                 _sub(f_el, "HAS-NOTIFIER", str(fld.has_notifier).lower())
                 _sub(f_el, "HAS-SETTER", str(fld.has_setter).lower())
-                fld_ad = _ensure_admin_data(f_el)
-                _add_sdg(fld_ad, "Arction:FieldType", [("type", fld.type)])
 
         if svc.methods:
             methods_el = _sub(si, "METHODS")
-            for meth in svc.methods:
+            for meth in sorted(svc.methods, key=lambda m: (m.method_id, m.name)):
                 op = _sub(methods_el, "CLIENT-SERVER-OPERATION")
                 _sub(op, "SHORT-NAME", meth.name)
                 op_ad = _ensure_admin_data(op)
@@ -1040,6 +1041,8 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                             adp = _sub(args_el, "ARGUMENT-DATA-PROTOTYPE")
                             _sub(adp, "SHORT-NAME", arg.name)
                             _add_desc(adp, arg.description)
+                            arg_ad = _ensure_admin_data(adp)
+                            _add_sdg(arg_ad, "Arction:ArgType", [("type", arg.type)])
                             if arg.type in dt_paths:
                                 _add_ref(
                                     adp,
@@ -1047,25 +1050,43 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                                     "IMPLEMENTATION-DATA-TYPE",
                                     dt_paths[arg.type],
                                 )
-                            arg_ad = _ensure_admin_data(adp)
-                            _add_sdg(arg_ad, "Arction:ArgType", [("type", arg.type)])
                             _sub(adp, "DIRECTION", arg_dir)
 
-        # SOME/IP Service Interface Deployment
+        # SOME/IP Service Interface Deployment (AUTOSAR XSD sequence order)
         dep_sn = svc_alloc.alloc(f"{svc_sn}_SomeIpDeployment", default="SomeIpDeploy")
         dep = _sub(services_elems, "SOMEIP-SERVICE-INTERFACE-DEPLOYMENT")
         _sub(dep, "SHORT-NAME", dep_sn)
-        _add_ref(dep, "SERVICE-INTERFACE-REF", "SERVICE-INTERFACE", svc_path)
+        eg_map: dict[int, list[str]] = {}
         if svc.events:
             ev_deps = _sub(dep, "EVENT-DEPLOYMENTS")
-            eg_map: dict[int, list[str]] = {}
-            for ev in svc.events:
+            ev_dep_alloc = _NameAllocator()
+            for ev in sorted(svc.events, key=lambda e: (e.event_id, e.name)):
+                ev_dep_sn = ev_dep_alloc.alloc(f"Ev_{ev.name}", default="EvDep")
                 ed = _sub(ev_deps, "SOMEIP-EVENT-DEPLOYMENT")
-                _sub(ed, "SHORT-NAME", f"Ev_{ev.name}")
+                _sub(ed, "SHORT-NAME", ev_dep_sn)
                 _sub(ed, "EVENT-ID", str(ev.event_id))
                 ev_path = f"{svc_path}/{ev.name}"
                 _add_ref(ed, "EVENT-REF", "VARIABLE-DATA-PROTOTYPE", ev_path)
-                eg_map.setdefault(ev.eventgroup_id, []).append(f"/Services/{dep_sn}/Ev_{ev.name}")
+                eg_map.setdefault(ev.eventgroup_id, []).append(f"/Services/{dep_sn}/{ev_dep_sn}")
+
+        if svc.methods:
+            m_deps = _sub(dep, "METHOD-DEPLOYMENTS")
+            m_dep_alloc = _NameAllocator()
+            proto_for_svc = "UDP"
+            for bind in graph.sorted_values(graph.comm_bindings):
+                if bind.service_binding and bind.service_binding.service_ref == svc.id:
+                    proto_for_svc = bind.service_binding.protocol
+                    break
+            for meth in sorted(svc.methods, key=lambda m: (m.method_id, m.name)):
+                md_sn = m_dep_alloc.alloc(f"Meth_{meth.name}", default="MethDep")
+                md = _sub(m_deps, "SOMEIP-METHOD-DEPLOYMENT")
+                _sub(md, "SHORT-NAME", md_sn)
+                _sub(md, "METHOD-ID", str(meth.method_id))
+                _add_ref(md, "METHOD-REF", "CLIENT-SERVER-OPERATION", f"{svc_path}/{meth.name}")
+                _sub(md, "TRANSPORT-PROTOCOL", proto_for_svc)
+
+        _add_ref(dep, "SERVICE-INTERFACE-REF", "SERVICE-INTERFACE", svc_path)
+        if eg_map:
             egs = _sub(dep, "EVENT-GROUPS")
             for eg_id, ev_dep_paths in sorted(eg_map.items()):
                 eg = _sub(egs, "SOMEIP-EVENT-GROUP")
@@ -1074,20 +1095,6 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                 erefs = _sub(eg, "EVENT-REFS")
                 for ep in ev_dep_paths:
                     _add_ref(erefs, "EVENT-REF", "SOMEIP-EVENT-DEPLOYMENT", ep)
-
-        if svc.methods:
-            m_deps = _sub(dep, "METHOD-DEPLOYMENTS")
-            proto_for_svc = "UDP"
-            for bind in graph.sorted_values(graph.comm_bindings):
-                if bind.service_binding and bind.service_binding.service_ref == svc.id:
-                    proto_for_svc = bind.service_binding.protocol
-                    break
-            for meth in svc.methods:
-                md = _sub(m_deps, "SOMEIP-METHOD-DEPLOYMENT")
-                _sub(md, "SHORT-NAME", f"Meth_{meth.name}")
-                _sub(md, "METHOD-ID", str(meth.method_id))
-                _add_ref(md, "METHOD-REF", "CLIENT-SERVER-OPERATION", f"{svc_path}/{meth.name}")
-                _sub(md, "TRANSPORT-PROTOCOL", proto_for_svc)
 
         _sub(dep, "SERVICE-INTERFACE-ID", str(svc.service_id))
         ver = _sub(dep, "SERVICE-INTERFACE-VERSION")
@@ -1124,7 +1131,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
         if comp.outputs or comp.inputs:
             ports_el = _sub(swc, "PORTS")
             port_alloc = _NameAllocator()
-            for port in comp.outputs:
+            for port in sorted(comp.outputs, key=lambda p: p.name):
                 pp = _sub(ports_el, "P-PORT-PROTOTYPE")
                 _sub(pp, "SHORT-NAME", port_alloc.alloc(port.name, default="out_port"))
                 _add_desc(pp, port.description)
@@ -1134,7 +1141,14 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                 if pv:
                     p_items.append(("variants", pv))
                 _add_sdg(p_ad, "Arction:Port", p_items)
-            for port in comp.inputs:
+                if port.interface_ref in svc_paths:
+                    _add_ref(
+                        pp,
+                        "PROVIDED-INTERFACE-TREF",
+                        "SERVICE-INTERFACE",
+                        svc_paths[port.interface_ref],
+                    )
+            for port in sorted(comp.inputs, key=lambda p: p.name):
                 rp = _sub(ports_el, "R-PORT-PROTOTYPE")
                 _sub(rp, "SHORT-NAME", port_alloc.alloc(port.name, default="in_port"))
                 _add_desc(rp, port.description)
@@ -1144,6 +1158,13 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                 if pv:
                     p_items.append(("variants", pv))
                 _add_sdg(p_ad, "Arction:Port", p_items)
+                if port.interface_ref in svc_paths:
+                    _add_ref(
+                        rp,
+                        "REQUIRED-INTERFACE-TREF",
+                        "SERVICE-INTERFACE",
+                        svc_paths[port.interface_ref],
+                    )
 
     # ------------------------------------------------------------------
     # 8. System (SYSTEM + COMPOSITION-SW-COMPONENT-TYPE + SWC-TO-ECU-MAPPING)
@@ -1155,6 +1176,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
     system_el = _sub(sys_elems, "SYSTEM")
     _sub(system_el, "SHORT-NAME", sys_sn)
     _add_desc(system_el, graph.config.description)
+    _sub(system_el, "CATEGORY", "SYSTEM_EXTRACT")
     sys_ad = _ensure_admin_data(system_el)
     proj_meta: list[tuple[str, str]] = [
         ("project_name", graph.config.project_name),
@@ -1164,7 +1186,6 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
     if graph.config.default_variant is not None:
         proj_meta.append(("default_variant", graph.config.default_variant))
     _add_sdg(sys_ad, "Arction:Project", proj_meta)
-    _sub(system_el, "CATEGORY", "SYSTEM_EXTRACT")
 
     fibex = _sub(system_el, "FIBEX-ELEMENTS")
     fibex_entries: list[tuple[str, str]] = []
@@ -1198,17 +1219,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
             _add_ref(proto, "TYPE-TREF", "APPLICATION-SW-COMPONENT-TYPE", comp_paths[comp.id])
             proto_paths[comp.id] = f"/System/{comp_type_sn}/{proto_sn}"
 
-    root_sw_comps = _sub(system_el, "ROOT-SOFTWARE-COMPOSITIONS")
-    root_comp_proto = _sub(root_sw_comps, "ROOT-SW-COMPOSITION-PROTOTYPE")
-    _sub(root_comp_proto, "SHORT-NAME", "RootComposition")
-    _add_ref(
-        root_comp_proto,
-        "SOFTWARE-COMPOSITION-TREF",
-        "COMPOSITION-SW-COMPONENT-TYPE",
-        f"/System/{comp_type_sn}",
-    )
-
-    # Software mappings
+    # AUTOSAR XSD order: MAPPINGS precedes ROOT-SOFTWARE-COMPOSITIONS in SYSTEM
     if graph.allocations:
         mappings_el = _sub(system_el, "MAPPINGS")
         sys_mapping = _sub(mappings_el, "SYSTEM-MAPPING")
@@ -1220,6 +1231,18 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                 continue
             m_el = _sub(sw_mappings, "SWC-TO-ECU-MAPPING")
             _sub(m_el, "SHORT-NAME", alloc_nalloc.alloc(alloc.name, default="SwcToEcu"))
+            m_ad = _ensure_admin_data(m_el)
+            alloc_meta: list[tuple[str, str]] = [
+                ("arction_id", alloc.id),
+                ("asil", alloc.asil.value),
+            ]
+            if alloc.partition is not None:
+                alloc_meta.append(("partition", alloc.partition))
+            if alloc.partition_asil is not None:
+                alloc_meta.append(("partition_asil", alloc.partition_asil.value))
+            if alloc.core is not None:
+                alloc_meta.append(("core", alloc.core))
+            _add_sdg(m_ad, "Arction:Allocation", alloc_meta)
             cirefs = _sub(m_el, "COMPONENT-IREFS")
             ciref = _sub(cirefs, "COMPONENT-IREF")
             _add_ref(
@@ -1235,18 +1258,16 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r26-11") -
                 proto_paths[alloc.component_ref],
             )
             _add_ref(m_el, "ECU-INSTANCE-REF", "ECU-INSTANCE", ecu_paths[alloc.ecu_ref])
-            m_ad = _ensure_admin_data(m_el)
-            alloc_meta: list[tuple[str, str]] = [
-                ("arction_id", alloc.id),
-                ("asil", alloc.asil.value),
-            ]
-            if alloc.partition is not None:
-                alloc_meta.append(("partition", alloc.partition))
-            if alloc.partition_asil is not None:
-                alloc_meta.append(("partition_asil", alloc.partition_asil.value))
-            if alloc.core is not None:
-                alloc_meta.append(("core", alloc.core))
-            _add_sdg(m_ad, "Arction:Allocation", alloc_meta)
+
+    root_sw_comps = _sub(system_el, "ROOT-SOFTWARE-COMPOSITIONS")
+    root_comp_proto = _sub(root_sw_comps, "ROOT-SW-COMPOSITION-PROTOTYPE")
+    _sub(root_comp_proto, "SHORT-NAME", "RootComposition")
+    _add_ref(
+        root_comp_proto,
+        "SOFTWARE-COMPOSITION-TREF",
+        "COMPOSITION-SW-COMPONENT-TYPE",
+        f"/System/{comp_type_sn}",
+    )
 
     xml_bytes = etree.tostring(
         root,
@@ -1261,7 +1282,7 @@ def export_arxml(
     graph: ArchitectureGraph,
     out_dir: Path,
     *,
-    autosar_version: str = "r26-11",
+    autosar_version: str = "r22-11",
 ) -> list[Path]:
     """Export a deterministic AUTOSAR 4.x System Extract `.arxml` file into out_dir."""
     out_dir.mkdir(parents=True, exist_ok=True)

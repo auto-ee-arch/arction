@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -28,6 +29,8 @@ from arction.schema.project import ArctionConfig
 from arction.schema.topology import ECU, NetworkBus
 
 runner = CliRunner()
+_LUAC_BIN = shutil.which("luac5.4") or shutil.which("luac") or "luac5.4"
+_LUA_BIN = shutil.which("lua5.4") or shutil.which("lua") or "lua5.4"
 
 
 def _load_poc_graph(example_poc_dir: Path, variant: str = "flagship_ev") -> ArchitectureGraph:
@@ -222,9 +225,9 @@ def test_wireshark_lua_deterministic_ports_ids_and_luac_syntax(
     assert '[3] = "MATRIX_ADB"' in lua_a
     assert '[3] = "HAZARD"' in lua_a
 
-    # Syntax check with luac5.4 -p
+    # Syntax check with luac -p
     syntax = subprocess.run(
-        ["luac5.4", "-p", str(lua_file)],
+        [_LUAC_BIN, "-p", str(lua_file)],
         capture_output=True,
         text=True,
         check=False,
@@ -450,7 +453,7 @@ def test_wireshark_lua_runtime_mock_dissection_packets(tmp_path: Path) -> None:
     lua_path = lua_paths[0]
 
     syntax = subprocess.run(
-        ["luac5.4", "-p", str(lua_path)], capture_output=True, text=True, check=False
+        [_LUAC_BIN, "-p", str(lua_path)], capture_output=True, text=True, check=False
     )
     assert syntax.returncode == 0, syntax.stderr
 
@@ -526,7 +529,7 @@ def test_wireshark_lua_runtime_mock_dissection_packets(tmp_path: Path) -> None:
     )
 
     proc = subprocess.run(
-        ["lua5.4", str(harness_path), str(lua_path), str(packets_path)],
+        [_LUA_BIN, str(harness_path), str(lua_path), str(packets_path)],
         capture_output=True,
         text=True,
         check=False,

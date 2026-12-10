@@ -5,7 +5,7 @@ import { computeSemanticDiff } from '../lib/diffEngine';
 import type { GraphPayload } from '../types/graph';
 
 function loadSnapshot(relPath: string): GraphPayload {
-  const fullPath = path.resolve(__dirname, '../../public/data', relPath);
+  const fullPath = path.resolve(__dirname, './fixtures', relPath);
   return JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as GraphPayload;
 }
 
@@ -55,15 +55,15 @@ describe('diffEngine (auto_headlight_poc base_ev vs flagship_ev)', () => {
     ]);
 
     // matrix_zone_mask packs inside the existing 8-byte DLC=8 LightingCmd_01 frame,
-    // so front_can bus load stays unchanged at 1.6152% (deltaPct === 0).
+    // so front_can bus load stays unchanged at 1.7544% (deltaPct === 0).
     const frontCanDelta = diff.busLoadDeltas.find((b) => b.busId === 'bus:front_can');
     expect(frontCanDelta).toBeDefined();
     expect(frontCanDelta).toEqual({
       busId: 'bus:front_can',
       busName: 'FrontCANFD',
       busType: 'CAN_FD',
-      basePct: 1.6152,
-      headPct: 1.6152,
+      basePct: 1.7544,
+      headPct: 1.7544,
       deltaPct: 0,
     });
 

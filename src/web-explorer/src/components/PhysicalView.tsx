@@ -9,6 +9,7 @@ import { PinoutInspector } from './PinoutInspector';
 
 interface PhysicalViewProps {
   snapshotId: string;
+  compareSnapshotId?: string | null;
   payload: GraphPayload;
   basePayload: GraphPayload | null;
   diffResult: DiffResult | null;
@@ -21,6 +22,7 @@ interface PhysicalViewProps {
 
 export function PhysicalView({
   snapshotId,
+  compareSnapshotId,
   payload,
   basePayload,
   diffResult,
@@ -69,14 +71,39 @@ export function PhysicalView({
   }, [vp.nodes, basePayload, diffResult]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
-    return vp.edges.map((e) => ({
+    const edges: CanvasEdgeInput[] = vp.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
       label: e.label,
       kind: e.kind,
+      diffStatus:
+        diffResult?.statusById.get(e.source) === 'added' ||
+        diffResult?.statusById.get(e.target) === 'added'
+          ? 'added'
+          : undefined,
     }));
-  }, [vp.edges]);
+    if (basePayload && diffResult) {
+      const existing = new Set(edges.map((e) => e.id));
+      for (const be of basePayload.viewpoints.physical.edges) {
+        if (
+          !existing.has(be.id) &&
+          (diffResult.statusById.get(be.source) === 'removed' ||
+            diffResult.statusById.get(be.target) === 'removed')
+        ) {
+          edges.push({
+            id: `removed::${be.id}`,
+            source: be.source,
+            target: be.target,
+            label: be.label,
+            kind: be.kind,
+            diffStatus: 'removed',
+          });
+        }
+      }
+    }
+    return edges;
+  }, [vp.edges, basePayload, diffResult]);
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -90,7 +117,7 @@ export function PhysicalView({
           highlightedNodeIds={highlightedNodeIds}
           highlightedEdgeIds={highlightedEdgeIds}
           traceActive={traceActive}
-          cacheTag={diffResult ? 'diff' : ''}
+          cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
           onSelectNode={onSelectEntity}
         />
       </div>

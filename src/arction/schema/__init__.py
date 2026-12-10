@@ -18,6 +18,8 @@ from arction.schema.functional import (
     Port,
 )
 from arction.schema.interfaces import (
+    DiagnosticDid,
+    DiagnosticDtc,
     E2EProtection,
     Frame,
     FrameSignalMapping,
@@ -48,6 +50,8 @@ __all__ = [
     "Connector",
     "DRCSettings",
     "DeploymentFile",
+    "DiagnosticDid",
+    "DiagnosticDtc",
     "E2EProfile",
     "E2EProtection",
     "FeatureFlag",

@@ -11,10 +11,10 @@ from typing import Any
 
 from typer.testing import CliRunner
 
+from arction.benchmarks.scale_gen import build_scale_vehicle_loaded_project
 from arction.cli import app
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import load_project
-from arction.core.scale_gen import build_scale_vehicle_loaded_project
 from arction.core.slicer import slice_project_variant
 from arction.drc import Severity, compute_bus_loads, create_default_engine, occupied_bits
 from arction.exporters.graph_json import build_graph_json_payload, export_portal_data

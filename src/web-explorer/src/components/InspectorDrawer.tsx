@@ -1,5 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, Copy, FileCode, Route, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
 import type { DiffResult, GraphPayload, SearchIndexEntry } from '../types/graph';
 
@@ -45,31 +45,59 @@ export function InspectorDrawer({
   onClose,
 }: InspectorDrawerProps) {
   const [copiedLoc, setCopiedLoc] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!entityId) {
     return null;
   }
 
+  const inHead = Boolean(payload.entities[entityId]);
   const entity = payload.entities[entityId] ?? basePayload?.entities[entityId];
   const searchEntry: SearchIndexEntry | undefined =
     payload.search_index.find((e) => e.id === entityId) ??
     basePayload?.search_index.find((e) => e.id === entityId);
   const location = payload.locations[entityId] ?? basePayload?.locations[entityId];
-  const reqRefs = findReqRefs(payload, entityId);
+  const headReqRefs = findReqRefs(payload, entityId);
+  const reqRefs =
+    headReqRefs.length > 0 || inHead
+      ? headReqRefs
+      : (basePayload ? findReqRefs(basePayload, entityId) : []);
   const diffStatus = diffResult?.statusById.get(entityId);
   const fieldDiffs = diffResult?.fieldDiffs[entityId] ?? [];
 
-  const upstream = payload.traceability.backward[entityId] ?? [];
-  const downstream = payload.traceability.forward[entityId] ?? [];
+  const upstream =
+    inHead || !basePayload
+      ? (payload.traceability.backward[entityId] ?? [])
+      : (basePayload.traceability.backward[entityId] ?? []);
+  const downstream =
+    inHead || !basePayload
+      ? (payload.traceability.forward[entityId] ?? [])
+      : (basePayload.traceability.forward[entityId] ?? []);
 
   const handleCopyLocation = () => {
     if (!location || !navigator.clipboard) {
       return;
     }
-    navigator.clipboard.writeText(location).then(() => {
-      setCopiedLoc(true);
-      setTimeout(() => setCopiedLoc(false), 1200);
-    });
+    navigator.clipboard
+      .writeText(location)
+      .then(() => {
+        setCopiedLoc(true);
+        if (copyTimerRef.current) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => setCopiedLoc(false), 1200);
+      })
+      .catch(() => {
+        // Ignore clipboard permission errors in non-secure contexts
+      });
   };
 
   return (

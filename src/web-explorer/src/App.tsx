@@ -47,6 +47,28 @@ function getDefaultSnapshot(manifest: PortalManifest): SnapshotMeta | undefined 
   );
 }
 
+function safeDecode(raw: string | undefined): string {
+  if (!raw) {
+    return '';
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function buildSnapshotRoute(
+  dataset: string,
+  release: string,
+  variant: string,
+  viewpoint: ViewpointId,
+  qs = '',
+): string {
+  const path = `/${encodeURIComponent(dataset)}/${encodeURIComponent(release)}/${encodeURIComponent(variant)}/${viewpoint}`;
+  return qs ? `${path}?${qs}` : path;
+}
+
 function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const params = useParams<{
     dataset: string;
@@ -59,9 +81,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
 
   const fallbackSnap = getDefaultSnapshot(manifest);
 
-  const activeDataset = params.dataset ?? fallbackSnap?.dataset ?? '';
-  const activeRelease = params.release ?? fallbackSnap?.release ?? '';
-  const activeVariant = params.variant ?? fallbackSnap?.variant ?? '';
+  const activeDataset = safeDecode(params.dataset) || fallbackSnap?.dataset || '';
+  const activeRelease = safeDecode(params.release) || fallbackSnap?.release || '';
+  const activeVariant = safeDecode(params.variant) || fallbackSnap?.variant || '';
   const activeViewpoint = normalizeViewpoint(params.viewpoint);
 
   const currentSnapshot = useMemo(() => {
@@ -87,9 +109,18 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     [manifest.snapshots, compareSnapshotId],
   );
 
-  const [payload, setPayload] = useState<GraphPayload | null>(null);
+  const [loadedPayload, setLoadedPayload] = useState<{
+    snapshotId: string;
+    data: GraphPayload;
+  } | null>(null);
   const [basePayload, setBasePayload] = useState<GraphPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+
+  const payload =
+    loadedPayload && currentSnapshot && loadedPayload.snapshotId === currentSnapshot.id
+      ? loadedPayload.data
+      : null;
 
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [tracedRootId, setTracedRootId] = useState<string | null>(null);
@@ -121,7 +152,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     fetchSnapshot(currentSnapshot.path)
       .then((data) => {
         if (!cancelled) {
-          setPayload(data);
+          setLoadedPayload({ snapshotId: currentSnapshot.id, data });
         }
       })
       .catch((err: unknown) => {
@@ -137,18 +168,21 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   useEffect(() => {
     if (!compareSnapshot) {
       setBasePayload(null);
+      setCompareError(null);
       return;
     }
     let cancelled = false;
+    setCompareError(null);
     fetchSnapshot(compareSnapshot.path)
       .then((data) => {
         if (!cancelled) {
           setBasePayload(data);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
           setBasePayload(null);
+          setCompareError(err instanceof Error ? err.message : String(err));
         }
       });
     return () => {
@@ -188,10 +222,15 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const traceActive = Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId);
 
   const navigateToSnapshot = useCallback(
-    (dataset: string, release: string, variant: string, viewpoint: ViewpointId) => {
-      const qs = searchParams.toString();
-      const target = `/${dataset}/${release}/${variant}/${viewpoint}${qs ? `?${qs}` : ''}`;
-      navigate(target);
+    (
+      dataset: string,
+      release: string,
+      variant: string,
+      viewpoint: ViewpointId,
+      preserveQuery = true,
+    ) => {
+      const qs = preserveQuery ? searchParams.toString() : '';
+      navigate(buildSnapshotRoute(dataset, release, variant, viewpoint, qs));
     },
     [navigate, searchParams],
   );
@@ -207,30 +246,30 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     setSelectedEntityId(null);
     setTracedRootId(null);
     setActiveChainId(null);
-    navigateToSnapshot(nextDataset, nextRelease, nextVariant, activeViewpoint);
+    // Drop ?compare= when switching datasets to avoid unintended cross-dataset diffs
+    navigateToSnapshot(nextDataset, nextRelease, nextVariant, activeViewpoint, false);
   };
 
   const handleReleaseChange = (nextRelease: string) => {
-    const snap = manifest.snapshots.find(
-      (s) => s.dataset === activeDataset && s.release === nextRelease && s.variant === activeVariant,
-    ) ??
-      manifest.snapshots.find((s) => s.dataset === activeDataset && s.release === nextRelease);
+    const resolvedDs = currentSnapshot?.dataset ?? activeDataset;
+    const resolvedVar = currentSnapshot?.variant ?? activeVariant;
+    const snap =
+      manifest.snapshots.find(
+        (s) => s.dataset === resolvedDs && s.release === nextRelease && s.variant === resolvedVar,
+      ) ?? manifest.snapshots.find((s) => s.dataset === resolvedDs && s.release === nextRelease);
     setSelectedEntityId(null);
     setTracedRootId(null);
     setActiveChainId(null);
-    navigateToSnapshot(
-      activeDataset,
-      nextRelease,
-      snap?.variant ?? activeVariant,
-      activeViewpoint,
-    );
+    navigateToSnapshot(resolvedDs, nextRelease, snap?.variant ?? resolvedVar, activeViewpoint);
   };
 
   const handleVariantChange = (nextVariant: string) => {
+    const resolvedDs = currentSnapshot?.dataset ?? activeDataset;
+    const resolvedRel = currentSnapshot?.release ?? activeRelease;
     setSelectedEntityId(null);
     setTracedRootId(null);
     setActiveChainId(null);
-    navigateToSnapshot(activeDataset, activeRelease, nextVariant, activeViewpoint);
+    navigateToSnapshot(resolvedDs, resolvedRel, nextVariant, activeViewpoint);
   };
 
   const handleCompareChange = (nextCompareId: string | null) => {
@@ -335,6 +374,22 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         counts={payload?.meta.counts}
       />
 
+      {compareError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between border-b border-rose-500/30 bg-rose-500/10 px-4 py-1.5 text-xs text-rose-600 dark:text-rose-300"
+        >
+          <span>Compare baseline failed to load: {compareError}</span>
+          <button
+            type="button"
+            onClick={() => handleCompareChange(null)}
+            className="font-medium underline"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
       {diffResult && payload && basePayload && compareSnapshot && (
         <DiffSummaryPanel
           diffResult={diffResult}
@@ -362,6 +417,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               {activeViewpoint === 'functional' && (
                 <FunctionalView
                   snapshotId={currentSnapshot.id}
+                  compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
                   basePayload={basePayload}
                   diffResult={diffResult}
@@ -377,6 +433,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               {activeViewpoint === 'network' && (
                 <NetworkView
                   snapshotId={currentSnapshot.id}
+                  compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
                   basePayload={basePayload}
                   diffResult={diffResult}
@@ -390,6 +447,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               {activeViewpoint === 'physical' && (
                 <PhysicalView
                   snapshotId={currentSnapshot.id}
+                  compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
                   basePayload={basePayload}
                   diffResult={diffResult}
@@ -403,6 +461,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               {activeViewpoint === 'power' && (
                 <PowerView
                   snapshotId={currentSnapshot.id}
+                  compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
                   basePayload={basePayload}
                   diffResult={diffResult}
@@ -476,7 +535,7 @@ export function App() {
 
   if (error) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 p-6 text-sm text-rose-400">
+      <div className="flex h-screen items-center justify-center bg-[var(--arction-bg)] p-6 text-sm text-rose-500">
         {error}
       </div>
     );
@@ -484,16 +543,27 @@ export function App() {
 
   if (!manifest) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 p-6 text-xs text-slate-400">
+      <div className="flex h-screen items-center justify-center bg-[var(--arction-bg)] p-6 text-xs text-slate-500">
         Loading Arction Architecture Portal...
       </div>
     );
   }
 
   const defaultSnap = getDefaultSnapshot(manifest);
-  const defaultRoute = defaultSnap
-    ? `/${defaultSnap.dataset}/${defaultSnap.release}/${defaultSnap.variant}/functional`
-    : '/';
+  if (!defaultSnap) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[var(--arction-bg)] p-8 text-sm text-rose-500">
+        No architecture snapshots available in manifest.json.
+      </div>
+    );
+  }
+
+  const defaultRoute = buildSnapshotRoute(
+    defaultSnap.dataset,
+    defaultSnap.release,
+    defaultSnap.variant,
+    'functional',
+  );
 
   return (
     <Routes>

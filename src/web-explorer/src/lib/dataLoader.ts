@@ -19,13 +19,17 @@ export async function fetchManifest(): Promise<PortalManifest> {
     return manifestCache;
   }
   const url = `${resolveDataBaseUrl()}data/manifest.json`;
-  const promise = fetch(url).then(async (res) => {
-    if (!res.ok) {
+  const promise = fetch(url)
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`Failed to load manifest (${res.status} ${res.statusText}) from ${url}`);
+      }
+      return (await res.json()) as PortalManifest;
+    })
+    .catch((err) => {
       manifestCache = null;
-      throw new Error(`Failed to load manifest (${res.status} ${res.statusText}) from ${url}`);
-    }
-    return (await res.json()) as PortalManifest;
-  });
+      throw err;
+    });
   manifestCache = promise;
   return promise;
 }
@@ -40,13 +44,19 @@ export async function fetchSnapshot(path: string): Promise<GraphPayload> {
     return cached;
   }
   const url = `${resolveDataBaseUrl()}data/${normalizedPath}`;
-  const promise = fetch(url).then(async (res) => {
-    if (!res.ok) {
+  const promise = fetch(url)
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(
+          `Failed to load snapshot '${normalizedPath}' (${res.status} ${res.statusText})`,
+        );
+      }
+      return (await res.json()) as GraphPayload;
+    })
+    .catch((err) => {
       snapshotCache.delete(normalizedPath);
-      throw new Error(`Failed to load snapshot '${normalizedPath}' (${res.status} ${res.statusText})`);
-    }
-    return (await res.json()) as GraphPayload;
-  });
+      throw err;
+    });
   snapshotCache.set(normalizedPath, promise);
   return promise;
 }

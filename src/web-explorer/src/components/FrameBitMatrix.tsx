@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { getAsilBadgeClasses } from '../lib/badgeStyles';
-import type { BitSignalInfo, FrameLayout } from '../types/graph';
+import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
+import type { BitSignalInfo, DiffResult, FrameLayout } from '../types/graph';
 
 export interface BitGridCell {
   byte: number;
@@ -9,6 +9,7 @@ export interface BitGridCell {
   bitIndex: number;
   signal: BitSignalInfo | null;
   colorIndex: number | null;
+  overlap?: boolean;
 }
 
 export interface BitGridRow {
@@ -74,6 +75,7 @@ export function buildFrameBitGrid(frame: FrameLayout): FrameBitGrid {
         bitIndex,
         signal: entry?.signal ?? null,
         colorIndex: entry?.colorIndex ?? null,
+        overlap: overlapSet.has(bitIndex),
       });
     }
     rows.push({ byteIndex, cells });
@@ -89,12 +91,18 @@ export function buildFrameBitGrid(frame: FrameLayout): FrameBitGrid {
 
 interface FrameBitMatrixProps {
   frames: FrameLayout[];
+  baseFrames?: FrameLayout[];
+  diffResult?: DiffResult | null;
+  selectedEntityId?: string | null;
   selectedBusId: string | null;
   onSelectEntity: (entityId: string) => void;
 }
 
 export function FrameBitMatrix({
   frames,
+  baseFrames,
+  diffResult,
+  selectedEntityId,
   selectedBusId,
   onSelectEntity,
 }: FrameBitMatrixProps) {
@@ -102,9 +110,20 @@ export function FrameBitMatrix({
   const [selectedFrameId, setSelectedFrameId] = useState<string>('');
   const [hoveredSignalRef, setHoveredSignalRef] = useState<string | null>(null);
 
+  const mergedFrames = useMemo(() => {
+    if (!baseFrames || !diffResult) {
+      return frames;
+    }
+    const existing = new Set(frames.map((f) => f.id));
+    const removed = baseFrames.filter(
+      (f) => !existing.has(f.id) && diffResult.statusById.get(f.id) === 'removed',
+    );
+    return [...frames, ...removed];
+  }, [frames, baseFrames, diffResult]);
+
   const filteredFrames = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return frames.filter((f) => {
+    return mergedFrames.filter((f) => {
       if (selectedBusId && !f.bindings.some((b) => b.bus_ref === selectedBusId)) {
         return false;
       }
@@ -120,7 +139,24 @@ export function FrameBitMatrix({
         )
       );
     });
-  }, [frames, selectedBusId, query]);
+  }, [mergedFrames, selectedBusId, query]);
+
+  useEffect(() => {
+    if (!selectedEntityId) {
+      return;
+    }
+    const directFrame = filteredFrames.find((f) => f.id === selectedEntityId);
+    if (directFrame) {
+      setSelectedFrameId(directFrame.id);
+      return;
+    }
+    const containingFrame = filteredFrames.find((f) =>
+      f.bit_layout.signals.some((s) => s.signal_ref === selectedEntityId),
+    );
+    if (containingFrame) {
+      setSelectedFrameId(containingFrame.id);
+    }
+  }, [selectedEntityId, filteredFrames]);
 
   useEffect(() => {
     if (filteredFrames.length === 0) {
@@ -161,6 +197,20 @@ export function FrameBitMatrix({
           ) : (
             filteredFrames.map((frm) => {
               const isActive = activeFrame?.id === frm.id;
+              const frmDiff = diffResult?.statusById.get(frm.id);
+              const hasChangedSig = Boolean(
+                diffResult &&
+                  frm.bit_layout.signals.some((s) => {
+                    const st = diffResult.statusById.get(s.signal_ref);
+                    return st && st !== 'unchanged';
+                  }),
+              );
+              const effectiveBadge =
+                frmDiff && frmDiff !== 'unchanged'
+                  ? frmDiff
+                  : hasChangedSig
+                    ? ('modified' as const)
+                    : null;
               return (
                 <button
                   key={frm.id}
@@ -176,9 +226,20 @@ export function FrameBitMatrix({
                     <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                       {frm.name}
                     </span>
-                    <span className="shrink-0 rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                      {frm.can_id_hex}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {effectiveBadge && (
+                        <span
+                          className={`rounded border px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${getDiffBadgeClasses(
+                            effectiveBadge,
+                          )}`}
+                        >
+                          {effectiveBadge}
+                        </span>
+                      )}
+                      <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {frm.can_id_hex}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-500 dark:text-slate-400">
                     <span>
@@ -258,25 +319,43 @@ export function FrameBitMatrix({
                     {row.cells.map((cell) => {
                       const sig = cell.signal;
                       const isHovered = sig && hoveredSignalRef === sig.signal_ref;
-                      const paletteClass =
-                        cell.colorIndex !== null
+                      const sigDiff = sig ? diffResult?.statusById.get(sig.signal_ref) : undefined;
+                      const diffRing =
+                        sigDiff === 'added'
+                          ? 'ring-2 ring-emerald-500'
+                          : sigDiff === 'removed'
+                            ? 'ring-2 ring-rose-500'
+                            : sigDiff === 'modified'
+                              ? 'ring-2 ring-amber-500'
+                              : '';
+                      const paletteClass = cell.overlap
+                        ? 'bg-rose-500/35 border-rose-500 text-rose-900 dark:text-rose-100 font-bold'
+                        : cell.colorIndex !== null
                           ? SIGNAL_PALETTE[cell.colorIndex]
                           : 'bg-slate-50/50 border-slate-200 text-slate-400 dark:bg-slate-950/40 dark:border-slate-800 dark:text-slate-600';
 
                       return (
                         <td
                           key={cell.bitIndex}
+                          role={sig ? 'button' : undefined}
+                          tabIndex={sig ? 0 : undefined}
                           onMouseEnter={() => sig && setHoveredSignalRef(sig.signal_ref)}
                           onMouseLeave={() => setHoveredSignalRef(null)}
                           onClick={() => sig && onSelectEntity(sig.signal_ref)}
+                          onKeyDown={(e) => {
+                            if (sig && (e.key === 'Enter' || e.key === ' ')) {
+                              e.preventDefault();
+                              onSelectEntity(sig.signal_ref);
+                            }
+                          }}
                           title={
                             sig
-                              ? `${sig.name} (bit ${cell.bitIndex}, ${sig.byte_order}, ${sig.bit_length}b)`
+                              ? `${sig.name} (bit ${cell.bitIndex}, ${sig.byte_order}, ${sig.bit_length}b${sigDiff && sigDiff !== 'unchanged' ? `, ${sigDiff}` : ''})`
                               : `Empty bit ${cell.bitIndex}`
                           }
                           className={`border px-1 py-1 text-center transition ${paletteClass} ${
                             sig ? 'cursor-pointer' : ''
-                          } ${isHovered ? 'ring-2 ring-cyan-400 brightness-110' : ''}`}
+                          } ${diffRing} ${isHovered ? 'ring-2 ring-cyan-400 brightness-110' : ''}`}
                         >
                           {sig ? (
                             <div className="flex flex-col items-center leading-tight">
@@ -321,21 +400,47 @@ export function FrameBitMatrix({
                 {activeFrame.bit_layout.signals.map((sig) => {
                   const isHovered = hoveredSignalRef === sig.signal_ref;
                   const enumKeys = Object.entries(sig.values ?? {});
+                  const sigDiff = diffResult?.statusById.get(sig.signal_ref);
+                  const rowDiffBg =
+                    sigDiff === 'added'
+                      ? 'bg-emerald-500/10'
+                      : sigDiff === 'removed'
+                        ? 'bg-rose-500/10'
+                        : sigDiff === 'modified'
+                          ? 'bg-amber-500/10'
+                          : '';
                   return (
                     <tr
                       key={sig.signal_ref}
+                      role="button"
+                      tabIndex={0}
                       onMouseEnter={() => setHoveredSignalRef(sig.signal_ref)}
                       onMouseLeave={() => setHoveredSignalRef(null)}
                       onClick={() => onSelectEntity(sig.signal_ref)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectEntity(sig.signal_ref);
+                        }
+                      }}
                       className={`cursor-pointer transition ${
                         isHovered
                           ? 'bg-cyan-500/10'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          : `${rowDiffBg} hover:bg-slate-50 dark:hover:bg-slate-800/50`
                       }`}
                     >
                       <td className="px-2 py-1.5">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          {sig.name}
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                          <span>{sig.name}</span>
+                          {sigDiff && sigDiff !== 'unchanged' && (
+                            <span
+                              className={`rounded border px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${getDiffBadgeClasses(
+                                sigDiff,
+                              )}`}
+                            >
+                              {sigDiff}
+                            </span>
+                          )}
                         </div>
                         <div className="font-mono text-[10px] text-slate-500">
                           {sig.signal_ref}
@@ -379,6 +484,11 @@ export function FrameBitMatrix({
                               {k}:{v}
                             </span>
                           ))}
+                          {enumKeys.length > 4 && (
+                            <span className="self-center font-mono text-[10px] text-slate-500">
+                              +{enumKeys.length - 4} more
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>

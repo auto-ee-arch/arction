@@ -101,8 +101,10 @@ def _parse_num(text: str | None) -> float | None:
     try:
         if low.startswith("0x"):
             return float(int(low, 16))
-        if len(s) > 1 and s[0] == "0" and s[1].isdigit():
-            return float(int(s, 8))
+        if low.startswith("0b"):
+            return float(int(low, 2))
+        if low.startswith("0o"):
+            return float(int(low, 8))
         return float(s)
     except ValueError:
         return None
@@ -733,7 +735,6 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                     dn = _child_text(u_el, "DISPLAY-NAME")
                     if dn and dn != "NoUnit":
                         unit_text = dn
-            cat = _child_text(cm_el, "CATEGORY") or ""
             c2p = _child(cm_el, "COMPU-INTERNAL-TO-PHYS")
             scales = _child(c2p, "COMPU-SCALES") if c2p is not None else None
             if scales is not None:
@@ -768,8 +769,6 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                             cm_max = ul * scale + offset
                         if cm_min is not None and cm_max is not None and cm_min > cm_max:
                             cm_min, cm_max = cm_max, cm_min
-                        if cat == "TEXTTABLE":
-                            break
 
         if scale == 0.0:
             scale = 1.0
@@ -821,6 +820,10 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             sig_entry["max"] = float(sig_max)
         if choices:
             sig_entry["values"] = {k: choices[k] for k in sorted(choices)}
+        if sig_sdg.get("invalid_value"):
+            inv_v = _parse_num(sig_sdg.get("invalid_value"))
+            if inv_v is not None:
+                sig_entry["invalid_value"] = float(inv_v)
         signals_by_id[sig_id] = sig_entry
         return sig_id
 
@@ -831,6 +834,14 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         if can_id_num is None:
             continue
         can_id = int(can_id_num)
+        addr_mode = (_child_text(ft, "CAN-ADDRESSING-MODE") or "STANDARD").upper()
+        is_ext_check = addr_mode == "EXTENDED" or can_id > 0x7FF
+        max_can_id = 0x1FFFFFFF if is_ext_check else 0x7FF
+        if can_id < 0 or can_id > max_can_id:
+            report.warnings.append(
+                f"Skipped out-of-range CAN ID 0x{can_id:X} on bus '{bus_id}'"
+            )
+            continue
         if (bus_id, can_id) in seen_bus_can_ids:
             report.warnings.append(
                 f"Skipped duplicate CAN ID 0x{can_id:X} on bus '{bus_id}'"
@@ -1188,8 +1199,9 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                     )
                     defaulted_asil_sigs += 1
                     sig_name_to_id.setdefault(s.name, sig_id)
+                    sig_len = max(1, min(64, int(s.length)))
                     dtype = _infer_datatype(
-                        int(s.length),
+                        sig_len,
                         is_signed=bool(s.is_signed),
                         is_float=bool(getattr(s, "is_float", False)),
                         has_choices=bool(s.choices),
@@ -1199,10 +1211,10 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                         "name": s.name,
                         "description": s.comment or f"Imported from {arxml_path.name}",
                         "datatype": dtype,
-                        "bit_length": int(s.length),
+                        "bit_length": sig_len,
                         "scale": float(s.scale) if s.scale != 0 else 1.0,
                         "offset": float(s.offset),
-                        "unit": s.unit or "",
+                        "unit": (s.unit or "").strip()[:32],
                         "asil": "QM",
                         "req_refs": [],
                         "e2e_profile": "NONE",
@@ -1210,6 +1222,8 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                     if s.minimum is not None and s.maximum is not None and s.minimum <= s.maximum:
                         sig_entry_ct["min"] = float(s.minimum)
                         sig_entry_ct["max"] = float(s.maximum)
+                    if isinstance(s.initial, (int, float)):
+                        sig_entry_ct["initial_value"] = float(s.initial)
                     if s.choices:
                         sig_entry_ct["values"] = {
                             int(k): str(v)
@@ -1377,14 +1391,71 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         used_svc_keys.add((someip_id, major_ver))
         major_ver = max(0, min(255, major_ver))
 
+        # Also harvest standard AUTOSAR SOMEIP-METHOD-DEPLOYMENT / EVENT-DEPLOYMENT IDs
+        dep_method_ids: dict[str, int] = {}
+        dep_event_ids: dict[str, int] = {}
+        dep_event_groups: dict[str, int] = {}
+        for dep in _find_all(root, "SOMEIP-SERVICE-INTERFACE-DEPLOYMENT"):
+            dep_si_el = _resolve_child_ref(dep, "SERVICE-INTERFACE-REF", path_to_elem)
+            if dep_si_el is not si:
+                continue
+            md_el = _child(dep, "METHOD-DEPLOYMENTS")
+            if md_el is not None:
+                for mdep in _children(md_el, "SOMEIP-METHOD-DEPLOYMENT"):
+                    op_el = _resolve_child_ref(mdep, "METHOD-REF", path_to_elem)
+                    mid_n = _parse_num(_child_text(mdep, "METHOD-ID"))
+                    if op_el is not None and mid_n is not None:
+                        op_sn = _child_text(op_el, "SHORT-NAME") or ""
+                        if op_sn:
+                            dep_method_ids[op_sn] = int(mid_n)
+            ev_dep_path_to_ev_name: dict[str, str] = {}
+            ed_el = _child(dep, "EVENT-DEPLOYMENTS")
+            if ed_el is not None:
+                for ed in _children(ed_el, "SOMEIP-EVENT-DEPLOYMENT"):
+                    ev_el = _resolve_child_ref(ed, "EVENT-REF", path_to_elem)
+                    eid_n = _parse_num(_child_text(ed, "EVENT-ID"))
+                    if ev_el is not None:
+                        ev_sn = _child_text(ev_el, "SHORT-NAME") or ""
+                        if ev_sn:
+                            if eid_n is not None:
+                                dep_event_ids[ev_sn] = int(eid_n)
+                            ed_path = elem_to_path.get(ed, "")
+                            if ed_path:
+                                ev_dep_path_to_ev_name[ed_path] = ev_sn
+            eg_el = _child(dep, "EVENT-GROUPS")
+            if eg_el is not None:
+                for eg in _children(eg_el, "SOMEIP-EVENT-GROUP"):
+                    eg_id_n = _parse_num(_child_text(eg, "EVENT-GROUP-ID"))
+                    erefs = _child(eg, "EVENT-REFS")
+                    if eg_id_n is not None and erefs is not None:
+                        for er in _children(erefs, "EVENT-REF"):
+                            er_el = _resolve_ref_elem(er, path_to_elem)
+                            er_path = elem_to_path.get(er_el, "") if er_el is not None else ""
+                            ev_sn_match = ev_dep_path_to_ev_name.get(er_path)
+                            if ev_sn_match:
+                                dep_event_groups[ev_sn_match] = int(eg_id_n)
+
         methods_out: list[dict[str, Any]] = []
+        used_mnames: set[str] = set()
+        used_mids: set[int] = set()
         methods_el = _child(si, "METHODS")
         if methods_el is not None:
             for idx, op in enumerate(_children(methods_el, "CLIENT-SERVER-OPERATION"), start=1):
-                mname = _to_snake_ident(_child_text(op, "SHORT-NAME") or f"method_{idx}")
+                raw_mname = _child_text(op, "SHORT-NAME") or f"method_{idx}"
+                mname = _to_snake_ident(raw_mname)
+                m_suffix = 2
+                while mname in used_mnames:
+                    mname = f"{_to_snake_ident(raw_mname)}_{m_suffix}"
+                    m_suffix += 1
+                used_mnames.add(mname)
                 op_sdg = _read_sdgs(op).get("Arction:ServiceMethod", {})
-                mid_val = int(_parse_num(op_sdg.get("method_id")) or idx)
-                mid_val = max(0, min(0x7FFF, mid_val))
+                mid_raw = _parse_num(op_sdg.get("method_id"))
+                if mid_raw is None and raw_mname in dep_method_ids:
+                    mid_raw = float(dep_method_ids[raw_mname])
+                mid_val = max(0, min(0x7FFF, int(mid_raw) if mid_raw is not None else idx))
+                while mid_val in used_mids and mid_val < 0x7FFF:
+                    mid_val += 1
+                used_mids.add(mid_val)
                 fnf = op_sdg.get("fire_and_forget", "false").lower() == "true"
                 inputs: list[dict[str, Any]] = []
                 outputs: list[dict[str, Any]] = []
@@ -1393,7 +1464,14 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                     for adp in _children(args_el, "ARGUMENT-DATA-PROTOTYPE"):
                         aname = _to_snake_ident(_child_text(adp, "SHORT-NAME") or "arg")
                         adp_sdg = _read_sdgs(adp).get("Arction:ArgType", {})
-                        atype = adp_sdg.get("type", "uint32")
+                        atype = adp_sdg.get("type")
+                        if not atype:
+                            tref_el = _resolve_child_ref(adp, "TYPE-TREF", path_to_elem)
+                            atype = (
+                                (_child_text(tref_el, "SHORT-NAME") or "uint32")
+                                if tref_el is not None
+                                else "uint32"
+                            )
                         adir = _child_text(adp, "DIRECTION") or "IN"
                         arg_obj = {
                             "name": aname,
@@ -1415,15 +1493,33 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                 )
 
         events_out: list[dict[str, Any]] = []
+        used_enames: set[str] = set()
+        used_eids: set[int] = set()
         events_el = _child(si, "EVENTS")
         if events_el is not None:
             for idx, vdp in enumerate(_children(events_el, "VARIABLE-DATA-PROTOTYPE")):
-                ename = _to_snake_ident(_child_text(vdp, "SHORT-NAME") or f"event_{idx}")
+                raw_ename = _child_text(vdp, "SHORT-NAME") or f"event_{idx}"
+                ename = _to_snake_ident(raw_ename)
+                e_suffix = 2
+                while ename in used_enames:
+                    ename = f"{_to_snake_ident(raw_ename)}_{e_suffix}"
+                    e_suffix += 1
+                used_enames.add(ename)
                 vdp_sdgs = _read_sdgs(vdp)
                 ev_sdg = vdp_sdgs.get("Arction:ServiceEvent", {})
-                eid_val = int(_parse_num(ev_sdg.get("event_id")) or (0x8000 + idx))
-                eid_val = max(0x8000, min(0xFFFF, eid_val))
-                eg_val = max(1, min(0xFFFF, int(_parse_num(ev_sdg.get("eventgroup_id")) or 1)))
+                eid_raw = _parse_num(ev_sdg.get("event_id"))
+                if eid_raw is None and raw_ename in dep_event_ids:
+                    eid_raw = float(dep_event_ids[raw_ename])
+                eid_val = max(
+                    0x8000, min(0xFFFF, int(eid_raw) if eid_raw is not None else (0x8000 + idx))
+                )
+                while eid_val in used_eids and eid_val < 0xFFFF:
+                    eid_val += 1
+                used_eids.add(eid_val)
+                eg_raw = _parse_num(ev_sdg.get("eventgroup_id"))
+                if eg_raw is None and raw_ename in dep_event_groups:
+                    eg_raw = float(dep_event_groups[raw_ename])
+                eg_val = max(1, min(0xFFFF, int(eg_raw) if eg_raw is not None else 1))
                 payload_sdg = vdp_sdgs.get("Arction:EventPayload", {})
                 payload = [{"name": _to_snake_ident(k), "type": v} for k, v in payload_sdg.items()]
                 events_out.append(
@@ -1436,15 +1532,30 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                 )
 
         fields_out: list[dict[str, Any]] = []
+        used_fnames: set[str] = set()
         fields_el = _child(si, "FIELDS")
         if fields_el is not None:
             for fld in _children(fields_el, "FIELD"):
-                fname = _to_snake_ident(_child_text(fld, "SHORT-NAME") or "field")
+                raw_fname = _child_text(fld, "SHORT-NAME") or "field"
+                fname = _to_snake_ident(raw_fname)
+                f_suffix = 2
+                while fname in used_fnames:
+                    fname = f"{_to_snake_ident(raw_fname)}_{f_suffix}"
+                    f_suffix += 1
+                used_fnames.add(fname)
                 f_sdg = _read_sdgs(fld).get("Arction:FieldType", {})
+                ftype = f_sdg.get("type")
+                if not ftype:
+                    ftref_el = _resolve_child_ref(fld, "TYPE-TREF", path_to_elem)
+                    ftype = (
+                        (_child_text(ftref_el, "SHORT-NAME") or "uint32")
+                        if ftref_el is not None
+                        else "uint32"
+                    )
                 fields_out.append(
                     {
                         "name": fname,
-                        "type": f_sdg.get("type", "uint32"),
+                        "type": ftype,
                         "has_getter": (_child_text(fld, "HAS-GETTER") or "true").lower() == "true",
                         "has_setter": (_child_text(fld, "HAS-SETTER") or "false").lower() == "true",
                         "has_notifier": (_child_text(fld, "HAS-NOTIFIER") or "false").lower()
@@ -1471,7 +1582,21 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             "fields": fields_out,
         }
 
-    # Resolve Ethernet ServiceBindings
+    # Resolve Ethernet ServiceBindings (with monotonic unique dummy IP allocator)
+    next_dummy_ip_idx = 1
+    svc_path_to_id = {}
+    for si in _find_all(root, "SERVICE-INTERFACE"):
+        si_p = elem_to_path.get(si, "")
+        si_sdg = _read_sdgs(si).get("Arction:Service", {})
+        if si_p and si_sdg.get("arction_id") in services_by_id:
+            svc_path_to_id[si_p] = si_sdg["arction_id"]
+        elif si_p:
+            si_sn = _child_text(si, "SHORT-NAME") or ""
+            for sid_k, s_obj in services_by_id.items():
+                if s_obj.get("name") == si_sn:
+                    svc_path_to_id[si_p] = sid_k
+                    break
+
     for bus_id, sb_sdg in eth_service_bindings:
         sref = sb_sdg.get("service_ref", "")
         prov = sb_sdg.get("provider_ecu_ref", "")
@@ -1492,12 +1617,16 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         bus_nodes[bus_id].add(prov)
         bus_nodes[bus_id].update(consumers)
 
-        # Ensure provider & consumers have ip_address for DRC-NET-004
-        for idx, eid in enumerate([prov, *consumers], start=1):
+        # Ensure provider & consumers have unique ip_address for DRC-NET-004
+        for eid in [prov, *consumers]:
             if "ip_address" not in ecus_by_id[eid]:
-                ecus_by_id[eid]["ip_address"] = f"10.254.0.{idx}"
+                oct3 = (next_dummy_ip_idx // 254) % 256
+                oct4 = (next_dummy_ip_idx % 254) + 1
+                next_dummy_ip_idx += 1
+                ip_val = f"10.254.{oct3}.{oct4}"
+                ecus_by_id[eid]["ip_address"] = ip_val
                 report.warnings.append(
-                    f"ECU '{eid}' lacked IP address for ServiceBinding; assigned 10.254.0.{idx}."
+                    f"ECU '{eid}' lacked IP address for ServiceBinding; assigned {ip_val}."
                 )
 
         sb_dict: dict[str, Any] = {
@@ -1551,20 +1680,32 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         comp_outputs: list[dict[str, Any]] = []
         ports_el = _child(swc, "PORTS")
         if ports_el is not None:
-            for p_tag, target_list in (
-                ("R-PORT-PROTOTYPE", comp_inputs),
-                ("P-PORT-PROTOTYPE", comp_outputs),
+            for p_tag, tref_tag, target_list in (
+                ("R-PORT-PROTOTYPE", "REQUIRED-INTERFACE-TREF", comp_inputs),
+                ("P-PORT-PROTOTYPE", "PROVIDED-INTERFACE-TREF", comp_outputs),
             ):
+                used_pnames: set[str] = set()
                 for p in _children(ports_el, p_tag):
-                    pname = _to_snake_ident(_child_text(p, "SHORT-NAME") or "port")
+                    base_pname = _to_snake_ident(_child_text(p, "SHORT-NAME") or "port")
+                    pname = base_pname
+                    p_idx = 2
+                    while pname in used_pnames:
+                        pname = f"{base_pname}_{p_idx}"
+                        p_idx += 1
                     p_sdg = _read_sdgs(p).get("Arction:Port", {})
                     iref = p_sdg.get("interface_ref", "")
+                    if not iref:
+                        tref_el = _resolve_child_ref(p, tref_tag, path_to_elem)
+                        if tref_el is not None:
+                            tpath = elem_to_path.get(tref_el, "")
+                            iref = svc_path_to_id.get(tpath, "")
                     if iref not in signals_by_id and iref not in services_by_id:
                         if iref:
                             report.warnings.append(
                                 f"Skipped unresolved port '{comp_id}.{pname}' -> '{iref}'."
                             )
                         continue
+                    used_pnames.add(pname)
                     target_list.append(
                         {
                             "name": pname,
@@ -1599,12 +1740,21 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                 proto_path_to_comp_id[ppath] = comp_path_to_id[tpath]
 
     allocations_list: list[dict[str, Any]] = []
-    ecu_asil_set: dict[str, set[str]] = {}
     for mapping in _find_all(root, "SWC-TO-ECU-MAPPING"):
         cirefs = _child(mapping, "COMPONENT-IREFS")
         ciref = _child(cirefs, "COMPONENT-IREF") if cirefs is not None else None
-        target_ref = _child_text(ciref, "TARGET-COMPONENT-REF") if ciref is not None else None
-        ecu_ref_path = _child_text(mapping, "ECU-INSTANCE-REF")
+        target_el = (
+            _resolve_child_ref(ciref, "TARGET-COMPONENT-REF", path_to_elem)
+            if ciref is not None
+            else None
+        )
+        ecu_el_ref = _resolve_child_ref(mapping, "ECU-INSTANCE-REF", path_to_elem)
+        target_ref = elem_to_path.get(target_el, "") if target_el is not None else (
+            _child_text(ciref, "TARGET-COMPONENT-REF") if ciref is not None else ""
+        )
+        ecu_ref_path = elem_to_path.get(ecu_el_ref, "") if ecu_el_ref is not None else (
+            _child_text(mapping, "ECU-INSTANCE-REF") or ""
+        )
         if not target_ref or not ecu_ref_path:
             continue
         comp_id_opt = proto_path_to_comp_id.get(target_ref)
@@ -1632,12 +1782,11 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         }
         if m_sdg.get("partition"):
             alloc_entry["partition"] = m_sdg["partition"]
-        if m_sdg.get("partition_asil") in _VALID_ASILS:
-            alloc_entry["partition_asil"] = m_sdg["partition_asil"]
+            if m_sdg.get("partition_asil") in _VALID_ASILS:
+                alloc_entry["partition_asil"] = m_sdg["partition_asil"]
         if m_sdg.get("core"):
             alloc_entry["core"] = m_sdg["core"]
         allocations_list.append(alloc_entry)
-        ecu_asil_set.setdefault(ecu_id_opt, set()).add(components_by_id[comp_id_opt]["asil"])
 
     # DRC-SAF-001 / DRC-SAF-003 hygiene check for allocations
     asil_order = {"QM": 0, "ASIL_A": 1, "ASIL_B": 2, "ASIL_C": 3, "ASIL_D": 4}
@@ -1688,8 +1837,15 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             )
         )
 
+    used_bus_stems: set[str] = set()
     for bus_id in sorted(buses_by_id):
-        bus_slug = _to_snake_ident(bus_id.removeprefix("bus:"))
+        base_stem = _to_snake_ident(bus_id.removeprefix("bus:"))
+        bus_slug = base_stem
+        b_idx = 2
+        while bus_slug in used_bus_stems:
+            bus_slug = f"{base_stem}_{b_idx}"
+            b_idx += 1
+        used_bus_stems.add(bus_slug)
         report.written_files.append(
             _dump_yaml(
                 out_dir / "topology" / "networks" / f"{bus_slug}.yaml",

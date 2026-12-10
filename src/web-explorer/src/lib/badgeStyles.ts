@@ -3,9 +3,9 @@ import type { AsilLevel, DiffStatus } from '../types/graph';
 export function getAsilBadgeClasses(asil: AsilLevel | string): string {
   switch (asil) {
     case 'ASIL_D':
-      return 'bg-rose-500/20 text-rose-300 border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300';
+      return 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/40';
     case 'ASIL_C':
-      return 'bg-orange-500/20 text-orange-300 border-orange-500/40';
+      return 'bg-orange-500/20 text-orange-700 dark:text-orange-300 border-orange-500/40';
     case 'ASIL_B':
       return 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40';
     case 'ASIL_A':
@@ -85,6 +85,14 @@ export function formatKindShort(kind: string): string {
       return 'SVC';
     case 'requirement':
       return 'REQ';
+    case 'software_allocation':
+      return 'ALLOC';
+    case 'communication_binding':
+      return 'BIND';
+    case 'signal_routing':
+      return 'ROUTE';
+    case 'pinout_mapping':
+      return 'PIN';
     default:
       return kind.toUpperCase().slice(0, 6);
   }

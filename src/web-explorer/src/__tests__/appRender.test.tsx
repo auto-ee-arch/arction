@@ -4,10 +4,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { HashRouter } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { clearDataCache } from '../lib/dataLoader';
+import { clearDataCache, fetchManifest } from '../lib/dataLoader';
 import { clearLayoutCache } from '../lib/elkLayout';
 
-const DATA_ROOT = path.resolve(__dirname, '../../public/data');
+const DATA_ROOT = path.resolve(__dirname, './fixtures');
 
 function readJsonText(relPath: string): string {
   return fs.readFileSync(path.join(DATA_ROOT, relPath), 'utf-8');
@@ -203,5 +203,50 @@ describe('App full SPA rendering & interaction (auto_headlight_poc)', () => {
       expect(within(updatedInspector).getByText('sig:body.matrix_zone_mask')).toBeInTheDocument();
       expect(within(updatedInspector).getByText('added')).toBeInTheDocument();
     });
+  });
+
+  it('renders an empty-state message without infinite redirect when manifest has zero snapshots', async () => {
+    const emptyManifest = JSON.stringify({
+      schema_version: '2.0',
+      generated_at: '2026-01-01T00:00:00Z',
+      default_snapshot_id: null,
+      datasets: [],
+      snapshots: [],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(emptyManifest, { status: 200 })),
+    );
+
+    render(
+      <HashRouter>
+        <App />
+      </HashRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/No architecture snapshots available/i)).toBeInTheDocument();
+    });
+  });
+
+  it('evicts failed fetch from dataLoader cache so a subsequent retry succeeds', async () => {
+    const manifestText = readJsonText('manifest.json');
+    let attempt = 0;
+    const fetchMock = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(manifestText, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchManifest()).rejects.toThrow(/503/);
+    const recovered = await fetchManifest();
+    expect(recovered.snapshots.length).toBeGreaterThan(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

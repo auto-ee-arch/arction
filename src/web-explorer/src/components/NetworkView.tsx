@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
@@ -11,6 +11,7 @@ import { ServiceCatalog } from './ServiceCatalog';
 
 interface NetworkViewProps {
   snapshotId: string;
+  compareSnapshotId?: string | null;
   payload: GraphPayload;
   basePayload: GraphPayload | null;
   diffResult: DiffResult | null;
@@ -22,16 +23,18 @@ interface NetworkViewProps {
 }
 
 function formatBitrate(kbps: number, dataKbps: number | null): string {
-  const base = kbps >= 1000 ? `${kbps / 1000} Mbps` : `${kbps} kbps`;
+  const fmt = (k: number) =>
+    k >= 1_000_000 ? `${k / 1_000_000} Gbps` : k >= 1000 ? `${k / 1000} Mbps` : `${k} kbps`;
+  const base = fmt(kbps);
   if (dataKbps) {
-    const data = dataKbps >= 1000 ? `${dataKbps / 1000} Mbps` : `${dataKbps} kbps`;
-    return `${base} / FD ${data}`;
+    return `${base} / FD ${fmt(dataKbps)}`;
   }
   return base;
 }
 
 export function NetworkView({
   snapshotId,
+  compareSnapshotId,
   payload,
   basePayload,
   diffResult,
@@ -43,6 +46,23 @@ export function NetworkView({
 }: NetworkViewProps) {
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'frames' | 'services' | 'topology'>('frames');
+
+  // Reset bus filter when switching snapshots/datasets
+  useEffect(() => {
+    setSelectedBusId(null);
+  }, [snapshotId]);
+
+  // Switch sub-tab automatically when jumping to a service, frame, or signal
+  useEffect(() => {
+    if (!selectedEntityId) {
+      return;
+    }
+    if (selectedEntityId.startsWith('svc:')) {
+      setActiveSubTab('services');
+    } else if (selectedEntityId.startsWith('frm:') || selectedEntityId.startsWith('sig:')) {
+      setActiveSubTab('frames');
+    }
+  }, [selectedEntityId]);
 
   const vp = payload.viewpoints.network;
 
@@ -58,7 +78,7 @@ export function NetworkView({
         status: n.status,
         metaLine:
           n.kind === 'bus'
-            ? `Load ${n.load_percent ?? 0}%${n.vlan_id !== null && n.vlan_id !== undefined ? ` · VLAN ${n.vlan_id}` : ''}`
+            ? `${n.bus_type === 'AUTOMOTIVE_ETHERNET' ? 'SOA' : `Load ${n.load_percent ?? 0}%`}${n.vlan_id !== null && n.vlan_id !== undefined ? ` · VLAN ${n.vlan_id}` : ''}`
             : n.ip_address ?? undefined,
         diffStatus: diffResult?.statusById.get(n.id),
       });
@@ -82,14 +102,40 @@ export function NetworkView({
   }, [vp.nodes, basePayload, diffResult]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
-    return vp.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: e.label,
-      kind: e.kind,
-    }));
-  }, [vp.edges]);
+    const edges: CanvasEdgeInput[] = vp.edges.map((e) => {
+      const refId = e.frame_ref ?? e.service_ref ?? e.signal_ref;
+      const diffStatus = refId ? diffResult?.statusById.get(refId) : undefined;
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        label: e.label,
+        kind: e.kind,
+        diffStatus,
+      };
+    });
+    if (basePayload && diffResult) {
+      const existingIds = new Set(edges.map((e) => e.id));
+      for (const be of basePayload.viewpoints.network.edges) {
+        const refId = be.frame_ref ?? be.service_ref ?? be.signal_ref;
+        const isRemoved =
+          (refId && diffResult.statusById.get(refId) === 'removed') ||
+          diffResult.statusById.get(be.source) === 'removed' ||
+          diffResult.statusById.get(be.target) === 'removed';
+        if (isRemoved && !existingIds.has(be.id)) {
+          edges.push({
+            id: `removed::${be.id}`,
+            source: be.source,
+            target: be.target,
+            label: be.label,
+            kind: be.kind,
+            diffStatus: 'removed',
+          });
+        }
+      }
+    }
+    return edges;
+  }, [vp.edges, basePayload, diffResult]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto p-4 space-y-4">
@@ -118,8 +164,11 @@ export function NetworkView({
                 key={bus.id}
                 type="button"
                 onClick={() => {
-                  setSelectedBusId(isSelected ? null : bus.id);
-                  onSelectEntity(bus.id);
+                  const nextBus = isSelected ? null : bus.id;
+                  setSelectedBusId(nextBus);
+                  if (nextBus) {
+                    onSelectEntity(bus.id);
+                  }
                 }}
                 className={`rounded-lg border p-3 text-left transition ${
                   isSelected
@@ -131,25 +180,37 @@ export function NetworkView({
                   <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {bus.name}
                   </span>
-                  <span className={`font-mono text-xs font-bold ${getHealthTextColor(bus.status)}`}>
-                    {bus.load_percent.toFixed(2)}%
-                  </span>
+                  {bus.bus_type === 'AUTOMOTIVE_ETHERNET' ? (
+                    <span className="font-mono text-[11px] font-semibold text-cyan-600 dark:text-cyan-400">
+                      N/A (SOA)
+                    </span>
+                  ) : (
+                    <span className={`font-mono text-xs font-bold ${getHealthTextColor(bus.status)}`}>
+                      {bus.load_percent.toFixed(2)}%
+                    </span>
+                  )}
                 </div>
                 <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   {bus.bus_type} &middot; {formatBitrate(bus.bitrate_kbps, bus.data_bitrate_kbps)}
                 </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                  <div
-                    className={`h-full rounded-full ${getHealthBarColor(bus.status)}`}
-                    style={{ width: `${barWidth}%` }}
-                  />
-                </div>
+                {bus.bus_type !== 'AUTOMOTIVE_ETHERNET' && (
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div
+                      className={`h-full rounded-full ${getHealthBarColor(bus.status)}`}
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                )}
                 <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   <span>
                     {bus.frame_count} frm &middot; {bus.service_count} svc
                   </span>
                   <span>
-                    warn {bus.warn_threshold_pct}% / err {bus.error_threshold_pct}%
+                    {bus.bus_type === 'AUTOMOTIVE_ETHERNET'
+                      ? bus.vlan_id !== null
+                        ? `VLAN ${bus.vlan_id}`
+                        : 'Ethernet'
+                      : `warn ${bus.warn_threshold_pct}% / err ${bus.error_threshold_pct}%`}
                   </span>
                 </div>
               </button>
@@ -183,6 +244,9 @@ export function NetworkView({
       {activeSubTab === 'frames' && (
         <FrameBitMatrix
           frames={vp.frames}
+          baseFrames={basePayload?.viewpoints.network.frames}
+          diffResult={diffResult}
+          selectedEntityId={selectedEntityId}
           selectedBusId={selectedBusId}
           onSelectEntity={onSelectEntity}
         />
@@ -191,6 +255,8 @@ export function NetworkView({
       {activeSubTab === 'services' && (
         <ServiceCatalog
           services={vp.services}
+          baseServices={basePayload?.viewpoints.network.services}
+          diffResult={diffResult}
           selectedBusId={selectedBusId}
           onSelectEntity={onSelectEntity}
         />
@@ -207,7 +273,7 @@ export function NetworkView({
             highlightedNodeIds={highlightedNodeIds}
             highlightedEdgeIds={highlightedEdgeIds}
             traceActive={traceActive}
-            cacheTag={diffResult ? 'diff' : ''}
+            cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
             onSelectNode={onSelectEntity}
           />
         </div>

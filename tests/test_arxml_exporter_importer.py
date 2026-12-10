@@ -64,11 +64,15 @@ def test_arxml_render_deterministic_and_version_selection(example_poc_dir: Path)
     xml_a = render_arxml(graph)
     xml_b = render_arxml(graph)
     assert xml_a == xml_b
-    assert "AUTOSAR_00055.xsd" in xml_a
+    assert "AUTOSAR_00051.xsd" in xml_a
+    assert "AUTOSAR_00055.xsd" not in xml_a
 
-    xml_r22 = render_arxml(graph, autosar_version="r22-11")
-    assert "AUTOSAR_00051.xsd" in xml_r22
-    assert "AUTOSAR_00055.xsd" not in xml_r22
+    xml_r26 = render_arxml(graph, autosar_version="r26-11")
+    assert "AUTOSAR_00055.xsd" in xml_r26
+    assert "AUTOSAR_00051.xsd" not in xml_r26
+
+    xml_r21 = render_arxml(graph, autosar_version="r21-11")
+    assert "AUTOSAR_00050.xsd" in xml_r21
 
     with pytest.raises(ValueError, match="Unsupported autosar_version"):
         render_arxml(graph, autosar_version="r99-99")

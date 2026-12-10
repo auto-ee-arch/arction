@@ -78,11 +78,11 @@ export function SearchModal({ open, entries, onClose, onSelectEntry }: SearchMod
       aria-label="Global Architecture Search"
       className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/70 px-4 pt-16 backdrop-blur-sm"
       onClick={onClose}
+      onKeyDown={handleKeyDown}
     >
       <div
         className="w-full max-w-2xl overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
       >
         <div className="flex items-center gap-2 border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
           <Search className="h-4 w-4 text-cyan-500" />
@@ -126,7 +126,9 @@ export function SearchModal({ open, entries, onClose, onSelectEntry }: SearchMod
         <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
           {results.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No entities match &ldquo;{query}&rdquo;.
+              {query.trim()
+                ? <>No entities match &ldquo;{query}&rdquo;.</>
+                : 'No entities available for this filter.'}
             </div>
           ) : (
             results.map((item, idx) => {

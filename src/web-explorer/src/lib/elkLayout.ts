@@ -104,7 +104,24 @@ export async function computeElkLayout(
     return { positions: {}, usedFallback: false };
   }
 
-  const cacheKey = `${snapshotId}::${viewpoint}::${cacheTag}::${nodes.length}:${edges.length}`;
+  const sortedNodes = [...nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const nodeIds = new Set(sortedNodes.map((n) => n.id));
+  const sortedEdges = edges
+    .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target) && e.source !== e.target)
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  let idHash = 2166136261;
+  for (const n of sortedNodes) {
+    for (let i = 0; i < n.id.length; i++) {
+      idHash = Math.imul(idHash ^ n.id.charCodeAt(i), 16777619);
+    }
+  }
+  for (const e of sortedEdges) {
+    for (let i = 0; i < e.id.length; i++) {
+      idHash = Math.imul(idHash ^ e.id.charCodeAt(i), 16777619);
+    }
+  }
+  const cacheKey = `${snapshotId}::${viewpoint}::${cacheTag}::${sortedNodes.length}:${sortedEdges.length}:${idHash >>> 0}`;
   const cached = layoutCache.get(cacheKey);
   if (cached) {
     return cached;
@@ -114,12 +131,6 @@ export async function computeElkLayout(
   if (inflight) {
     return inflight;
   }
-
-  const sortedNodes = [...nodes].sort((a, b) => a.id.localeCompare(b.id));
-  const nodeIds = new Set(sortedNodes.map((n) => n.id));
-  const sortedEdges = edges
-    .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target) && e.source !== e.target)
-    .sort((a, b) => a.id.localeCompare(b.id));
 
   const graphSpec = {
     id: `root-${viewpoint}`,

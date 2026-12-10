@@ -7,6 +7,7 @@ from typing import ClassVar
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import parse_port_ref
+from arction.schema.harness import EcuPinEndpoint, FuseEndpoint, max_ampacity_a
 
 _BUS_TYPE_ALLOWED_PIN_ROLES: dict[str, frozenset[str]] = {
     "CAN": frozenset({"CAN_H", "CAN_L"}),
@@ -426,5 +427,142 @@ class WakeupPathConsistencyRule(BaseRule):
                             ),
                         )
                     )
+
+        return findings
+
+
+class HarnessConsistencyRule(BaseRule):
+    """DRC-HW-003: Verify explicit harness wire pin compatibility, ampacity, and twisted pairs."""
+
+    rule_id: ClassVar[str] = "DRC-HW-003"
+    description: ClassVar[str] = (
+        "Check explicit harness wires for pin-role compatibility (ERROR), ISO 6722 ampacity vs "
+        "fuse rated_current_a (ERROR), >2 wires on non-splice pins (WARNING), and symmetric "
+        "twisted_with pairs (WARNING)."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        if not graph.harnesses:
+            return []
+
+        findings: list[Finding] = []
+        bus_allowed_roles: dict[str, set[str]] = {
+            "CAN": {"CAN_H", "CAN_L"},
+            "CAN_FD": {"CAN_H", "CAN_L"},
+            "LIN": {"LIN"},
+            "AUTOMOTIVE_ETHERNET": {"ETH_100BASE_T1", "ETH_1000BASE_T1"},
+        }
+        pin_wire_counts: dict[tuple[str, str, str], list[str]] = {}
+
+        for hrn in graph.sorted_values(graph.harnesses):
+            h_loc = graph.location_of(hrn.id)
+            for w in sorted(hrn.wires, key=lambda x: x.id):
+                w_loc = graph.location_of(w.id) or h_loc
+
+                # 1. Pin-role compatibility + pin fan-out count
+                for ep in (w.from_end, w.to_end):
+                    if not isinstance(ep, EcuPinEndpoint):
+                        continue
+                    pin_wire_counts.setdefault((ep.ecu_ref, ep.connector_id, ep.pin), []).append(
+                        w.id
+                    )
+                    pin_obj = graph.get_pin(ep.ecu_ref, ep.connector_id, ep.pin)
+                    if pin_obj is None:
+                        continue
+                    if w.bus_ref is not None and w.bus_ref in graph.buses:
+                        bus = graph.buses[w.bus_ref]
+                        allowed = bus_allowed_roles.get(bus.bus_type, set())
+                        if allowed and pin_obj.role not in allowed:
+                            findings.append(
+                                Finding(
+                                    rule_id=self.rule_id,
+                                    severity=Severity.ERROR,
+                                    entity_id=w.id,
+                                    location=w_loc,
+                                    message=(
+                                        f"Wire '{w.id}' for {bus.bus_type} bus '{bus.id}' "
+                                        f"terminates on pin '{ep.ecu_ref}.{ep.connector_id}."
+                                        f"{ep.pin}' with incompatible role '{pin_obj.role}'"
+                                    ),
+                                )
+                            )
+                    if (
+                        w.fuse_ref is not None
+                        or isinstance(w.from_end, FuseEndpoint)
+                        or isinstance(w.to_end, FuseEndpoint)
+                    ) and pin_obj.role not in {"PWR_IN", "HSD_OUT", "LSD_OUT"}:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Power wire '{w.id}' terminates on pin "
+                                    f"'{ep.ecu_ref}.{ep.connector_id}.{ep.pin}' with "
+                                    f"incompatible role '{pin_obj.role}'"
+                                ),
+                            )
+                        )
+
+                # 2. ISO 6722 ampacity vs fuse rated_current_a
+                fuse_id = w.fuse_ref
+                if fuse_id is None:
+                    if isinstance(w.from_end, FuseEndpoint):
+                        fuse_id = w.from_end.fuse_ref
+                    elif isinstance(w.to_end, FuseEndpoint):
+                        fuse_id = w.to_end.fuse_ref
+                if fuse_id is not None and fuse_id in graph.fuse_channels:
+                    ch = graph.fuse_channels[fuse_id]
+                    amp_limit = max_ampacity_a(w.cross_section_mm2)
+                    if ch.rated_current_a > amp_limit + 1e-6:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Wire '{w.id}' cross_section_mm2={w.cross_section_mm2:g}mm² "
+                                    f"(ISO 6722 limit {amp_limit:g}A) is undersized for "
+                                    f"FuseChannel '{ch.id}' rated {ch.rated_current_a:g}A"
+                                ),
+                                hint="Increase wire cross_section_mm2 or reduce fuse rating.",
+                            )
+                        )
+
+                # 3. Twisted pair symmetry warning
+                if w.twisted_with is not None:
+                    partner = graph.wires.get(w.twisted_with)
+                    if partner is not None and partner.twisted_with != w.id:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.WARNING,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Wire '{w.id}' sets twisted_with='{w.twisted_with}', "
+                                    "but partner wire does not reciprocate"
+                                ),
+                            )
+                        )
+
+        # 4. >2 explicit wires terminated on a single non-splice ECU pin
+        for (ecu_id, conn_id, pin_name), wids in sorted(pin_wire_counts.items()):
+            if len(wids) > 2:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.WARNING,
+                        entity_id=ecu_id,
+                        location=graph.location_of(ecu_id),
+                        message=(
+                            f"Pin '{ecu_id}.{conn_id}.{pin_name}' has {len(wids)} wires "
+                            f"({', '.join(sorted(wids))}); use a Splice for >2 conductors"
+                        ),
+                    )
+                )
 
         return findings

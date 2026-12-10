@@ -10,6 +10,7 @@ from arction.drc.behavior import (
 )
 from arction.drc.hardware import (
     FuseAndPowerBudgetRule,
+    HarnessConsistencyRule,
     PinCapabilityMatchRule,
     WakeupPathConsistencyRule,
 )
@@ -26,6 +27,7 @@ from arction.drc.safety import (
     AsilCapabilityRule,
     FreedomFromInterferenceRule,
     LatencyBudgetRule,
+    RedundancyIndependenceRule,
     SafetySignalProtectionRule,
     compute_chain_latency,
 )
@@ -42,10 +44,12 @@ def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
         PinCapabilityMatchRule(),
         WakeupPathConsistencyRule(),
         FuseAndPowerBudgetRule(),
+        HarnessConsistencyRule(),
         AsilCapabilityRule(),
         SafetySignalProtectionRule(),
         FreedomFromInterferenceRule(),
         LatencyBudgetRule(),
+        RedundancyIndependenceRule(),
         StateMachineWellFormednessRule(),
         SequenceConsistencyRule(),
         TimingConstraintRule(),
@@ -66,9 +70,11 @@ __all__ = [
     "Finding",
     "FreedomFromInterferenceRule",
     "FuseAndPowerBudgetRule",
+    "HarnessConsistencyRule",
     "LatencyBudgetRule",
     "OrphanOrUnroutedSignalRule",
     "PinCapabilityMatchRule",
+    "RedundancyIndependenceRule",
     "SafetySignalProtectionRule",
     "SequenceConsistencyRule",
     "Severity",

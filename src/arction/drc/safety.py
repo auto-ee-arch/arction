@@ -9,9 +9,10 @@ from arction.analysis.latency import (
     analyze_latency,
     chain_latency_as_legacy_items,
 )
+from arction.analysis.safety import analyze_safety
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
-from arction.schema.common import ASIL, E2EProfile
+from arction.schema.common import ASIL, E2EProfile, parse_port_ref
 from arction.schema.functional import FunctionalChain
 
 
@@ -408,6 +409,185 @@ class LatencyBudgetRule(BaseRule):
                         ),
                         hint=(
                             "Declare explicit wcet_ms on LogicalComponents for tighter WCRT bounds."
+                        ),
+                    )
+                )
+
+        return findings
+
+
+class RedundancyIndependenceRule(BaseRule):
+    """DRC-SAF-005: Verify redundant power feeds, allocations, and chain steps are independent."""
+
+    rule_id: ClassVar[str] = "DRC-SAF-005"
+    description: ClassVar[str] = (
+        "For dual ECU power inputs, allocation redundancy_groups, and FunctionalChain step "
+        "redundancy_groups, ERROR if all redundant branches share a common-cause dependency "
+        "(same PowerDomain, FuseChannel, ECU, NetworkBus, or Gateway). Also warns on unmatched "
+        "safety/fmea_ratings.yaml entries (SAF-FMEA-001)."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        findings: list[Finding] = []
+
+        def _power_feed_deps(fuse_id: str) -> set[str]:
+            deps: set[str] = {fuse_id}
+            pdom = graph.power_domain_of_fuse(fuse_id)
+            if pdom is not None:
+                deps.add(pdom.id)
+                if pdom.host_ecu_ref is not None:
+                    deps.add(pdom.host_ecu_ref)
+            return deps
+
+        # 1. Dual ECU power inputs must not share a common PowerDomain / host ECU / FuseChannel
+        for ecu in graph.sorted_values(graph.ecus):
+            if ecu.power_in is None or ecu.power_in_redundant is None:
+                continue
+            d1 = _power_feed_deps(ecu.power_in.source_ref)
+            d2 = _power_feed_deps(ecu.power_in_redundant.source_ref)
+            shared = sorted(d1 & d2)
+            if shared:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=ecu.id,
+                        location=graph.location_of(ecu.id),
+                        message=(
+                            f"ECU '{ecu.id}' primary power_in ('{ecu.power_in.source_ref}') and "
+                            f"power_in_redundant ('{ecu.power_in_redundant.source_ref}') share "
+                            f"common-cause dependency: {', '.join(shared)}"
+                        ),
+                        hint=(
+                            "Feed power_in_redundant from a separate independent PowerDomain "
+                            "(e.g., pwr:pdc_backup)."
+                        ),
+                    )
+                )
+
+        # 2. SoftwareAllocation redundancy_groups per component
+        for comp in graph.sorted_values(graph.components):
+            allocs = graph.allocations_by_component.get(comp.id, [])
+            by_grp: dict[str, list[str]] = {}
+            for a in allocs:
+                if a.redundancy_group:
+                    by_grp.setdefault(a.redundancy_group, []).append(a.ecu_ref)
+            for grp_name, ecu_refs in sorted(by_grp.items()):
+                if len(ecu_refs) < 2:
+                    continue
+                branch_sets: list[set[str]] = []
+                for eid in ecu_refs:
+                    deps: set[str] = {eid}
+                    ecu_obj = graph.ecus.get(eid)
+                    if ecu_obj is not None and ecu_obj.power_in is not None:
+                        if ecu_obj.power_in_redundant is None:
+                            deps |= _power_feed_deps(ecu_obj.power_in.source_ref)
+                        else:
+                            # Only elements common to BOTH feeds are single points of failure
+                            deps |= (
+                                _power_feed_deps(ecu_obj.power_in.source_ref)
+                                & _power_feed_deps(ecu_obj.power_in_redundant.source_ref)
+                            )
+                    branch_sets.append(deps)
+                common = sorted(set.intersection(*branch_sets))
+                if common:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=comp.id,
+                            location=graph.location_of(comp.id),
+                            message=(
+                                f"Component '{comp.id}' allocation redundancy_group '{grp_name}' "
+                                f"shares common-cause dependency across all branches: "
+                                f"{', '.join(common)}"
+                            ),
+                            hint="Allocate redundant instances to distinct ECUs and power domains.",
+                        )
+                    )
+
+        # 3. FunctionalChainStep redundancy_groups
+        frames_by_sig: dict[str, list[str]] = {}
+        for frm in graph.sorted_values(graph.frames):
+            for m in frm.signals:
+                frames_by_sig.setdefault(m.signal_ref, []).append(frm.id)
+
+        for chain in graph.sorted_values(graph.chains):
+            step_groups: dict[str, list[int]] = {}
+            for idx, st in enumerate(chain.steps):
+                if st.redundancy_group:
+                    step_groups.setdefault(st.redundancy_group, []).append(idx)
+            for grp_name, indices in sorted(step_groups.items()):
+                if len(indices) < 2:
+                    continue
+                transport_sets: list[set[str]] = []
+                for idx in indices:
+                    step = chain.steps[idx]
+                    src_c, _, _ = parse_port_ref(step.from_port)
+                    dst_c, _, _ = parse_port_ref(step.to_port)
+                    src_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(src_c, [])}
+                    dst_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(dst_c, [])}
+                    deps_s: set[str] = set()
+                    if step.interface.startswith("sig:"):
+                        for fid in frames_by_sig.get(step.interface, []):
+                            for b in graph.frame_bindings_by_frame.get(fid, []):
+                                fb = b.frame_binding
+                                if fb is not None and (
+                                    not src_ecus
+                                    or fb.tx_ecu_ref in src_ecus
+                                    or bool(dst_ecus & set(fb.rx_ecu_refs))
+                                ):
+                                    deps_s.add(fb.bus_ref)
+                                    deps_s.add(fid)
+                        for r in graph.routings.values():
+                            if r.signal_ref == step.interface:
+                                deps_s.add(r.gateway_ecu_ref)
+                                deps_s.add(r.source_bus_ref)
+                                deps_s.add(r.target_bus_ref)
+                    elif step.interface.startswith("svc:"):
+                        for b in graph.comm_bindings.values():
+                            sb = b.service_binding
+                            if sb is not None and sb.service_ref == step.interface:
+                                deps_s.add(sb.bus_ref)
+                    transport_sets.append(deps_s)
+                if transport_sets and all(transport_sets):
+                    common = sorted(set.intersection(*transport_sets))
+                    if common:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=chain.id,
+                                location=graph.location_of(chain.id),
+                                message=(
+                                    f"FunctionalChain '{chain.id}' step redundancy_group "
+                                    f"'{grp_name}' shares common transport dependency: "
+                                    f"{', '.join(common)}"
+                                ),
+                                hint=(
+                                    "Route redundant chain paths over distinct "
+                                    "buses/frames/gateways."
+                                ),
+                            )
+                        )
+
+        # 4. Warn on unmatched safety/fmea_ratings.yaml entries (SAF-FMEA-001)
+        if graph.fmea_ratings:
+            report = analyze_safety(graph, include_unaffected=True)
+            for fm_id in report.unmatched_rating_ids:
+                findings.append(
+                    Finding(
+                        rule_id="SAF-FMEA-001",
+                        severity=Severity.WARNING,
+                        entity_id=fm_id,
+                        location=graph.location_of(fm_id),
+                        message=(
+                            f"FMEA rating overlay references unknown failure_mode_id '{fm_id}'"
+                        ),
+                        hint=(
+                            "Verify entity ID and failure mode suffix in "
+                            "safety/fmea_ratings.yaml."
                         ),
                     )
                 )

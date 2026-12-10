@@ -114,3 +114,35 @@ class Harness(BaseEntity):
     splices: list[Splice] = Field(default_factory=list)
     inline_connectors: list[InlineConnector] = Field(default_factory=list)
     wires: list[Wire] = Field(default_factory=list)
+
+
+# Conservative ISO 6722 automotive copper wire continuous ampacity lookup (mm^2 -> max rated A)
+ISO_6722_AMPACITY: tuple[tuple[float, float], ...] = (
+    (0.22, 5.0),
+    (0.35, 7.0),
+    (0.50, 10.0),
+    (0.75, 14.0),
+    (1.00, 17.5),
+    (1.50, 23.0),
+    (2.50, 33.0),
+    (4.00, 45.0),
+    (6.00, 60.0),
+    (10.00, 85.0),
+    (16.00, 115.0),
+    (25.00, 155.0),
+    (35.00, 195.0),
+    (50.00, 245.0),
+)
+
+
+def max_ampacity_a(cross_section_mm2: float) -> float:
+    """Return conservative ISO 6722 continuous ampacity (A) for `cross_section_mm2`."""
+    if cross_section_mm2 <= ISO_6722_AMPACITY[0][0]:
+        return ISO_6722_AMPACITY[0][1] * (cross_section_mm2 / ISO_6722_AMPACITY[0][0])
+    for idx in range(len(ISO_6722_AMPACITY) - 1):
+        cs0, a0 = ISO_6722_AMPACITY[idx]
+        cs1, a1 = ISO_6722_AMPACITY[idx + 1]
+        if cs0 <= cross_section_mm2 <= cs1:
+            ratio = (cross_section_mm2 - cs0) / (cs1 - cs0)
+            return a0 + ratio * (a1 - a0)
+    return ISO_6722_AMPACITY[-1][1] * (cross_section_mm2 / ISO_6722_AMPACITY[-1][0])

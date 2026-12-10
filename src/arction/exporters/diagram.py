@@ -9,7 +9,7 @@ from typing import Literal
 from arction.core.graph import ArchitectureGraph
 from arction.schema.common import parse_port_ref
 
-DiagramView = Literal["topology", "functional"]
+DiagramView = Literal["topology", "functional", "behavior"]
 
 _NODE_ID_RE = re.compile(r"[^A-Za-z0-9_]")
 
@@ -414,6 +414,113 @@ def render_functional_d2(graph: ArchitectureGraph) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_state_machine_mermaid(graph: ArchitectureGraph, sm_id: str) -> str:
+    """Render a single StateMachine as Mermaid `stateDiagram-v2`."""
+    sm = graph.state_machines[sm_id]
+    lines: list[str] = [
+        "stateDiagram-v2",
+        f"    %% {sm.id} ({sm.name}, kind={sm.kind})",
+        f"    [*] --> {sm.initial_state}",
+    ]
+    for st in sm.states:
+        desc = f"{st.name} [{st.power_class}]"
+        lines.append(f'    state "{_mmd_label(desc)}" as {st.name}')
+        if st.active_chains:
+            chains_txt = ", ".join(st.active_chains)
+            lines.append(f"    note right of {st.name} : active: {_mmd_label(chains_txt)}")
+    for tr in sm.transitions:
+        parts: list[str] = []
+        if tr.trigger:
+            parts.append(tr.trigger)
+        if tr.guard:
+            parts.append(f"[{tr.guard}]")
+        if tr.max_duration_ms is not None:
+            parts.append(f"<= {tr.max_duration_ms:g}ms")
+        label = " ".join(parts)
+        if label:
+            lines.append(f"    {tr.from_state} --> {tr.to_state} : {_mmd_label(label)}")
+        else:
+            lines.append(f"    {tr.from_state} --> {tr.to_state}")
+    return "\n".join(lines) + "\n"
+
+
+def render_sequence_mermaid(graph: ArchitectureGraph, seq_id: str) -> str:
+    """Render a single Sequence as Mermaid `sequenceDiagram`."""
+    seq = graph.sequences[seq_id]
+    lines: list[str] = [
+        "sequenceDiagram",
+        f"    %% {seq.id} ({seq.name})",
+    ]
+    ids = _IdAllocator()
+    participants: list[str] = []
+    for msg in seq.messages:
+        src_comp, _, _ = parse_port_ref(msg.from_port)
+        dst_comp, _, _ = parse_port_ref(msg.to_port)
+        for cid in (src_comp, dst_comp):
+            if cid not in participants:
+                participants.append(cid)
+    for cid in participants:
+        comp = graph.components.get(cid)
+        label = comp.name if comp is not None else cid
+        lines.append(f"    participant {ids.get(cid)} as {_mmd_label(label)}")
+    for msg in seq.messages:
+        src_comp, _, src_port = parse_port_ref(msg.from_port)
+        dst_comp, _, dst_port = parse_port_ref(msg.to_port)
+        arrow = "-->>" if msg.kind == "reply" else "->>" if msg.kind == "sync_call" else "-)"
+        text = msg.label or f"{msg.interface} ({src_port} -> {dst_port})"
+        lines.append(f"    {ids.get(src_comp)}{arrow}{ids.get(dst_comp)}: {_mmd_label(text)}")
+    return "\n".join(lines) + "\n"
+
+
+def render_behavior_mermaid(graph: ArchitectureGraph) -> str:
+    """Render a combined behavior Mermaid view (first state machine or sequence summary)."""
+    sms = graph.sorted_values(graph.state_machines)
+    if sms:
+        return render_state_machine_mermaid(graph, sms[0].id)
+    seqs = graph.sorted_values(graph.sequences)
+    if seqs:
+        return render_sequence_mermaid(graph, seqs[0].id)
+    return "stateDiagram-v2\n    empty : No behavioral models declared\n"
+
+
+def render_behavior_d2(graph: ArchitectureGraph) -> str:
+    """Render behavioral StateMachines and Sequences in D2 syntax."""
+    lines: list[str] = ["direction: right", ""]
+    ids = _IdAllocator()
+    if not graph.state_machines and not graph.sequences:
+        lines.append('empty: "No behavioral models declared"')
+        return "\n".join(lines) + "\n"
+
+    for sm in graph.sorted_values(graph.state_machines):
+        sm_id = ids.get(sm.id)
+        lines.append(f'{sm_id}: "{_d2_label(f"{sm.name} ({sm.kind})")}" {{')
+        for st in sm.states:
+            lines.append(f'  {st.name}: "{_d2_label(f"{st.name} [{st.power_class}]")}"')
+        for tr in sm.transitions:
+            parts = [p for p in (tr.trigger or "", f"[{tr.guard}]" if tr.guard else "") if p]
+            lbl = " ".join(parts)
+            if lbl:
+                lines.append(f'  {tr.from_state} -> {tr.to_state}: "{_d2_label(lbl)}"')
+            else:
+                lines.append(f"  {tr.from_state} -> {tr.to_state}")
+        lines.append("}")
+        lines.append("")
+
+    for seq in graph.sorted_values(graph.sequences):
+        seq_id = ids.get(seq.id)
+        lines.append(f'{seq_id}: "{_d2_label(seq.name)}" {{')
+        lines.append("  shape: sequence_diagram")
+        for msg in seq.messages:
+            src_c, _, _ = parse_port_ref(msg.from_port)
+            dst_c, _, _ = parse_port_ref(msg.to_port)
+            lbl = msg.label or msg.interface
+            lines.append(f'  {ids.get(src_c)} -> {ids.get(dst_c)}: "{_d2_label(lbl)}"')
+        lines.append("}")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def export_mermaid(
     graph: ArchitectureGraph,
     out_dir: Path,
@@ -423,6 +530,22 @@ def export_mermaid(
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for view in views:
+        if view == "behavior":
+            for sm in graph.sorted_values(graph.state_machines):
+                slug = _mmd_id(sm.id.removeprefix("sm:"))
+                target = out_dir / f"behavior_sm_{slug}.mmd"
+                target.write_text(render_state_machine_mermaid(graph, sm.id), encoding="utf-8")
+                written.append(target)
+            for seq in graph.sorted_values(graph.sequences):
+                slug = _mmd_id(seq.id.removeprefix("seq:"))
+                target = out_dir / f"behavior_seq_{slug}.mmd"
+                target.write_text(render_sequence_mermaid(graph, seq.id), encoding="utf-8")
+                written.append(target)
+            if not graph.state_machines and not graph.sequences:
+                target = out_dir / "behavior.mmd"
+                target.write_text(render_behavior_mermaid(graph), encoding="utf-8")
+                written.append(target)
+            continue
         content = (
             render_topology_mermaid(graph)
             if view == "topology"
@@ -443,11 +566,12 @@ def export_d2(
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for view in views:
-        content = (
-            render_topology_d2(graph)
-            if view == "topology"
-            else render_functional_d2(graph)
-        )
+        if view == "behavior":
+            content = render_behavior_d2(graph)
+        elif view == "topology":
+            content = render_topology_d2(graph)
+        else:
+            content = render_functional_d2(graph)
         target = out_dir / f"{view}.d2"
         target.write_text(content, encoding="utf-8")
         written.append(target)

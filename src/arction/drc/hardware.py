@@ -181,10 +181,9 @@ class FuseAndPowerBudgetRule(BaseRule):
         loads: dict[str, list[tuple[str, float]]] = {}
 
         for ecu in graph.sorted_values(graph.ecus):
-            if ecu.power_in is not None:
-                loads.setdefault(ecu.power_in.source_ref, []).append(
-                    (ecu.id, ecu.power_in.max_current_a)
-                )
+            for pwr in (ecu.power_in, ecu.power_in_redundant):
+                if pwr is not None:
+                    loads.setdefault(pwr.source_ref, []).append((ecu.id, pwr.max_current_a))
 
         default_derating = graph.config.drc.default_fuse_derating
         ch_to_domain = {
@@ -194,26 +193,27 @@ class FuseAndPowerBudgetRule(BaseRule):
         }
 
         for ecu in graph.sorted_values(graph.ecus):
-            if ecu.power_in is None:
-                continue
-            parent_dom = ch_to_domain.get(ecu.power_in.source_ref)
-            if (
-                parent_dom is not None
-                and abs(ecu.power_in.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
-            ):
-                findings.append(
-                    Finding(
-                        rule_id=self.rule_id,
-                        severity=Severity.ERROR,
-                        entity_id=ecu.id,
-                        location=graph.location_of(ecu.id),
-                        message=(
-                            f"ECU '{ecu.id}' nominal_voltage_v={ecu.power_in.nominal_voltage_v:g}V "
-                            f"does not match PowerDomain '{parent_dom.id}' "
-                            f"supply_voltage_v={parent_dom.supply_voltage_v:g}V"
-                        ),
+            for pwr in (ecu.power_in, ecu.power_in_redundant):
+                if pwr is None:
+                    continue
+                parent_dom = ch_to_domain.get(pwr.source_ref)
+                if (
+                    parent_dom is not None
+                    and abs(pwr.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
+                ):
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=ecu.id,
+                            location=graph.location_of(ecu.id),
+                            message=(
+                                f"ECU '{ecu.id}' nominal_voltage_v={pwr.nominal_voltage_v:g}V "
+                                f"does not match PowerDomain '{parent_dom.id}' "
+                                f"supply_voltage_v={parent_dom.supply_voltage_v:g}V"
+                            ),
+                        )
                     )
-                )
 
         for ch in graph.sorted_values(graph.fuse_channels):
             consumers = loads.get(ch.id, [])
@@ -290,9 +290,12 @@ class WakeupPathConsistencyRule(BaseRule):
             for ch in pdom.channels
         }
 
+        standby_triggers = graph.standby_active_chains()
         for chain in graph.sorted_values(graph.chains):
-            if not chain.active_in_standby:
+            reasons = standby_triggers.get(chain.id)
+            if not reasons:
                 continue
+            trigger_note = f" (active via {', '.join(reasons)})"
 
             chain_loc = graph.location_of(chain.id)
             ecu_ids: set[str] = set()
@@ -356,16 +359,19 @@ class WakeupPathConsistencyRule(BaseRule):
             while frontier:
                 cur_id = frontier.pop()
                 cur_ecu = graph.ecus.get(cur_id)
-                if cur_ecu is None or cur_ecu.power_in is None:
+                if cur_ecu is None:
                     continue
-                parent_dom = ch_to_domain.get(cur_ecu.power_in.source_ref)
-                if (
-                    parent_dom is not None
-                    and parent_dom.host_ecu_ref is not None
-                    and parent_dom.host_ecu_ref not in ecu_ids
-                ):
-                    ecu_ids.add(parent_dom.host_ecu_ref)
-                    frontier.append(parent_dom.host_ecu_ref)
+                for pwr in (cur_ecu.power_in, cur_ecu.power_in_redundant):
+                    if pwr is None:
+                        continue
+                    parent_dom = ch_to_domain.get(pwr.source_ref)
+                    if (
+                        parent_dom is not None
+                        and parent_dom.host_ecu_ref is not None
+                        and parent_dom.host_ecu_ref not in ecu_ids
+                    ):
+                        ecu_ids.add(parent_dom.host_ecu_ref)
+                        frontier.append(parent_dom.host_ecu_ref)
 
             for ecu_id in sorted(ecu_ids):
                 ecu = graph.ecus.get(ecu_id)
@@ -379,26 +385,31 @@ class WakeupPathConsistencyRule(BaseRule):
                             entity_id=chain.id,
                             location=chain_loc,
                             message=(
-                                f"Standby-active chain '{chain.id}' depends on ECU '{ecu.id}', "
-                                f"which has wake_capable=false"
+                                f"Standby-active chain '{chain.id}'{trigger_note} depends on "
+                                f"ECU '{ecu.id}', which has wake_capable=false"
                             ),
                         )
                     )
-                if ecu.power_in is not None:
-                    ch = graph.fuse_channels.get(ecu.power_in.source_ref)
-                    if ch is not None and not ch.wake_capable:
-                        findings.append(
-                            Finding(
-                                rule_id=self.rule_id,
-                                severity=Severity.ERROR,
-                                entity_id=chain.id,
-                                location=chain_loc,
-                                message=(
-                                    f"Standby-active chain '{chain.id}' ECU '{ecu.id}' is powered "
-                                    f"by FuseChannel '{ch.id}', which has wake_capable=false"
-                                ),
-                            )
+                pwr_feeds = [
+                    graph.fuse_channels[p.source_ref]
+                    for p in (ecu.power_in, ecu.power_in_redundant)
+                    if p is not None and p.source_ref in graph.fuse_channels
+                ]
+                if pwr_feeds and not any(ch.wake_capable for ch in pwr_feeds):
+                    ch_ids = ", ".join(ch.id for ch in pwr_feeds)
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=chain.id,
+                            location=chain_loc,
+                            message=(
+                                f"Standby-active chain '{chain.id}'{trigger_note} ECU '{ecu.id}' "
+                                f"is powered by FuseChannel '{ch_ids}', "
+                                "which has wake_capable=false"
+                            ),
                         )
+                    )
 
             for bus_id in sorted(bus_ids):
                 bus = graph.buses.get(bus_id)
@@ -410,8 +421,8 @@ class WakeupPathConsistencyRule(BaseRule):
                             entity_id=chain.id,
                             location=chain_loc,
                             message=(
-                                f"Standby-active chain '{chain.id}' communicates over bus "
-                                f"'{bus.id}', which has wake_capable=false"
+                                f"Standby-active chain '{chain.id}'{trigger_note} communicates "
+                                f"over bus '{bus.id}', which has wake_capable=false"
                             ),
                         )
                     )

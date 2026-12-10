@@ -3544,6 +3544,7 @@ def build_scale_vehicle_loaded_project() -> LoadedProject:
             req_refs=[c.req_ref],
             variants=c.variants,
             period_ms=c.period_ms,
+            wcet_ms=round(c.period_ms * 0.25, 2),
             inputs=comp_inputs[c.id],
             outputs=comp_outputs[c.id],
         )
@@ -3664,7 +3665,7 @@ def build_scale_vehicle_loaded_project() -> LoadedProject:
             asil=ASIL.ASIL_C,
             req_refs=["REQ-SCALE-SAF-002"],
             safety_goal_ref="REQ-SCALE-SAF-002",
-            e2e_latency_budget_ms=160.0,
+            e2e_latency_budget_ms=180.0,
             active_in_standby=False,
             steps=[
                 _svc_step(
@@ -3715,7 +3716,7 @@ def build_scale_vehicle_loaded_project() -> LoadedProject:
             asil=ASIL.ASIL_D,
             req_refs=["REQ-SCALE-SAF-004"],
             safety_goal_ref="REQ-SCALE-SAF-004",
-            e2e_latency_budget_ms=160.0,
+            e2e_latency_budget_ms=180.0,
             active_in_standby=False,
             steps=[
                 _sig_step("comp:sens.accel_pedal", "comp:ctrl.pt_torque_mgr"),
@@ -3732,7 +3733,7 @@ def build_scale_vehicle_loaded_project() -> LoadedProject:
             asil=ASIL.ASIL_C,
             req_refs=["REQ-SCALE-SAF-005"],
             safety_goal_ref="REQ-SCALE-SAF-005",
-            e2e_latency_budget_ms=260.0,
+            e2e_latency_budget_ms=300.0,
             active_in_standby=False,
             steps=[
                 _sig_step("comp:sens.bms_monitor", "comp:ctrl.pt_torque_mgr"),
@@ -3765,7 +3766,7 @@ def build_scale_vehicle_loaded_project() -> LoadedProject:
             description="Cabin IR temp -> Thermal Supervisor -> HVAC Blower",
             asil=ASIL.QM,
             req_refs=["REQ-SCALE-CMF-001"],
-            e2e_latency_budget_ms=500.0,
+            e2e_latency_budget_ms=600.0,
             active_in_standby=False,
             steps=[
                 _sig_step("comp:sens.cabin_temp", "comp:ctrl.thermal_supervisor"),

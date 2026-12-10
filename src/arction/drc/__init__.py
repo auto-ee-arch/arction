@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from arction.drc.base import BaseRule, DRCEngine, Finding, Severity, load_plugin_rules
+from arction.drc.behavior import (
+    SequenceConsistencyRule,
+    StateMachineWellFormednessRule,
+    TimingConstraintRule,
+)
 from arction.drc.hardware import (
     FuseAndPowerBudgetRule,
     PinCapabilityMatchRule,
@@ -41,6 +46,9 @@ def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
         SafetySignalProtectionRule(),
         FreedomFromInterferenceRule(),
         LatencyBudgetRule(),
+        StateMachineWellFormednessRule(),
+        SequenceConsistencyRule(),
+        TimingConstraintRule(),
     ]
     plugin_specs = config.drc.plugins if config is not None else []
     rules.extend(load_plugin_rules(plugin_specs))
@@ -62,7 +70,10 @@ __all__ = [
     "OrphanOrUnroutedSignalRule",
     "PinCapabilityMatchRule",
     "SafetySignalProtectionRule",
+    "SequenceConsistencyRule",
     "Severity",
+    "StateMachineWellFormednessRule",
+    "TimingConstraintRule",
     "WakeupPathConsistencyRule",
     "compute_bus_loads",
     "compute_chain_latency",

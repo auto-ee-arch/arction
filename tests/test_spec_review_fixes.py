@@ -599,6 +599,7 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             name="Tx",
             asil=ASIL.ASIL_B,
             period_ms=2.0,
+            wcet_ms=0.5,
             outputs=[Port(name="out", interface_ref="sig:s.val")],
         ),
         LogicalComponent(
@@ -606,6 +607,7 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             name="Rx",
             asil=ASIL.ASIL_B,
             period_ms=3.0,
+            wcet_ms=0.5,
             inputs=[Port(name="in", interface_ref="sig:s.val")],
         ),
     ]
@@ -712,9 +714,12 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
     assert OrphanOrUnroutedSignalRule().check(graph) == []
     # E2E helper signals (CRC/CNT) with ASIL_B + e2e_profile=NONE are exempted on protected frames
     assert SafetySignalProtectionRule().check(graph) == []
-    # Multi-hop latency sums period (2+3) + both hops (10+20) + routing (1.5) = 36.5 ms
-    total_ms, _ = compute_chain_latency(graph, chain)
-    assert total_ms == pytest.approx(36.5)
+    # Legacy summation: period (2+3) + both hops (10+20) + routing (1.5) = 36.5 ms
+    sum_ms, _ = compute_chain_latency(graph, chain, latency_model="summation")
+    assert sum_ms == pytest.approx(36.5)
+    # Default WCRT includes component WCETs + CAN RTA (> 36.5ms, <= 50ms budget)
+    wcrt_ms, _ = compute_chain_latency(graph, chain)
+    assert 37.5 < wcrt_ms < 50.0
     assert LatencyBudgetRule().check(graph) == []
 
 

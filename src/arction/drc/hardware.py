@@ -103,7 +103,25 @@ class PinCapabilityMatchRule(BaseRule):
             else:
                 comp_id, direction, _ = parse_port_ref(pinout.logical_ref)
                 comp_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(comp_id, [])}
-                if comp_ecus and pinout.ecu_ref not in comp_ecus:
+                if not comp_ecus:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=pinout.id,
+                            location=loc,
+                            message=(
+                                f"PinoutMapping '{pinout.id}' binds port '{pinout.logical_ref}' "
+                                f"on ECU '{pinout.ecu_ref}', but component '{comp_id}' has no "
+                                f"SoftwareAllocation"
+                            ),
+                            hint=(
+                                f"Allocate '{comp_id}' to '{pinout.ecu_ref}' "
+                                "in sw_allocation.yaml."
+                            ),
+                        )
+                    )
+                elif pinout.ecu_ref not in comp_ecus:
                     findings.append(
                         Finding(
                             rule_id=self.rule_id,
@@ -238,28 +256,54 @@ class FuseAndPowerBudgetRule(BaseRule):
                     )
                 )
 
+        # Aggregate all PowerDomains hosted by the same host ECU plus direct HSD/LSD pin loads
+        host_domain_totals: dict[str, tuple[float, list[str]]] = {}
         for pdom in graph.sorted_values(graph.power_domains):
             if pdom.host_ecu_ref is None:
-                continue
-            host_ecu = graph.ecus.get(pdom.host_ecu_ref)
-            if host_ecu is None or host_ecu.power_in is None:
                 continue
             dom_total = sum(
                 curr
                 for ch in pdom.channels
                 for _, curr in loads.get(ch.id, [])
             )
-            if dom_total > host_ecu.power_in.max_current_a + 1e-9:
+            prev_total, prev_doms = host_domain_totals.get(pdom.host_ecu_ref, (0.0, []))
+            host_domain_totals[pdom.host_ecu_ref] = (prev_total + dom_total, [*prev_doms, pdom.id])
+
+        # Also add direct HSD_OUT / LSD_OUT actuator loads from PinoutMappings per ECU
+        direct_pin_loads: dict[str, float] = {}
+        for pinout in graph.sorted_values(graph.pinouts):
+            if pinout.load_current_a is None or pinout.load_current_a <= 0.0:
+                continue
+            pin_obj = graph.get_pin(pinout.ecu_ref, pinout.connector_id, pinout.pin)
+            if pin_obj is not None and pin_obj.role in {"HSD_OUT", "LSD_OUT"}:
+                direct_pin_loads[pinout.ecu_ref] = (
+                    direct_pin_loads.get(pinout.ecu_ref, 0.0) + pinout.load_current_a
+                )
+
+        for host_ecu_id in sorted(set(host_domain_totals) | set(direct_pin_loads)):
+            host_ecu = graph.ecus.get(host_ecu_id)
+            if host_ecu is None or host_ecu.power_in is None:
+                continue
+            dom_total, dom_ids = host_domain_totals.get(host_ecu_id, (0.0, []))
+            pin_total = direct_pin_loads.get(host_ecu_id, 0.0)
+            combined_total = dom_total + pin_total
+            if combined_total > host_ecu.power_in.max_current_a + 1e-9:
+                entity_ref = dom_ids[0] if len(dom_ids) == 1 and pin_total == 0.0 else host_ecu.id
+                detail_parts: list[str] = []
+                if dom_ids:
+                    detail_parts.append(f"PowerDomain(s) {', '.join(dom_ids)} ({dom_total:g}A)")
+                if pin_total > 0.0:
+                    detail_parts.append(f"direct HSD/LSD pin loads ({pin_total:g}A)")
                 findings.append(
                     Finding(
                         rule_id=self.rule_id,
                         severity=Severity.ERROR,
-                        entity_id=pdom.id,
-                        location=graph.location_of(pdom.id),
+                        entity_id=entity_ref,
+                        location=graph.location_of(entity_ref),
                         message=(
-                            f"PowerDomain '{pdom.id}' aggregate downstream load {dom_total:g}A "
-                            f"exceeds host ECU '{host_ecu.id}' power_in.max_current_a "
-                            f"({host_ecu.power_in.max_current_a:g}A)"
+                            f"Host ECU '{host_ecu.id}' aggregate downstream load "
+                            f"{combined_total:g}A [{' + '.join(detail_parts)}] exceeds "
+                            f"power_in.max_current_a ({host_ecu.power_in.max_current_a:g}A)"
                         ),
                     )
                 )
@@ -329,23 +373,44 @@ class WakeupPathConsistencyRule(BaseRule):
                                 or bool(dst_ecus & set(fb.rx_ecu_refs))
                             ):
                                 bus_ids.add(fb.bus_ref)
-                    for route in graph.sorted_values(graph.routings):
-                        if route.signal_ref == iface or (
-                            route.frame_ref is not None and route.frame_ref in step_fids
-                        ):
+                    matching_routes = [
+                        route
+                        for route in graph.sorted_values(graph.routings)
+                        if route.signal_ref == iface
+                        or (route.frame_ref is not None and route.frame_ref in step_fids)
+                        or (
+                            route.target_frame_ref is not None
+                            and route.target_frame_ref in step_fids
+                        )
+                    ]
+                    # Fixed-point expansion across multi-hop gateway routings
+                    step_buses = set(bus_ids)
+                    step_ecus = set(src_ecus) | set(dst_ecus)
+                    route_changed = True
+                    while route_changed:
+                        route_changed = False
+                        for route in matching_routes:
                             src_b = graph.buses.get(route.source_bus_ref)
                             tgt_b = graph.buses.get(route.target_bus_ref)
                             touches_chain = (
                                 not src_ecus
                                 or not dst_ecus
-                                or (src_b is not None and bool(src_ecus & set(src_b.nodes)))
-                                or (tgt_b is not None and bool(dst_ecus & set(tgt_b.nodes)))
-                                or route.gateway_ecu_ref in (src_ecus | dst_ecus)
+                                or route.source_bus_ref in step_buses
+                                or route.target_bus_ref in step_buses
+                                or (src_b is not None and bool(step_ecus & set(src_b.nodes)))
+                                or (tgt_b is not None and bool(step_ecus & set(tgt_b.nodes)))
+                                or route.gateway_ecu_ref in step_ecus
                             )
                             if touches_chain:
-                                bus_ids.add(route.source_bus_ref)
-                                bus_ids.add(route.target_bus_ref)
-                                ecu_ids.add(route.gateway_ecu_ref)
+                                for b_ref in (route.source_bus_ref, route.target_bus_ref):
+                                    if b_ref not in step_buses:
+                                        step_buses.add(b_ref)
+                                        bus_ids.add(b_ref)
+                                        route_changed = True
+                                if route.gateway_ecu_ref not in step_ecus:
+                                    step_ecus.add(route.gateway_ecu_ref)
+                                    ecu_ids.add(route.gateway_ecu_ref)
+                                    route_changed = True
                 elif iface.startswith("svc:"):
                     for bind in graph.sorted_values(graph.comm_bindings):
                         sb = bind.service_binding

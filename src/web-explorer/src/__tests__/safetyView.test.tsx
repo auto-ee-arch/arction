@@ -41,4 +41,18 @@ describe('SafetyView (Phase 3)', () => {
     fireEvent.click(highlightBtn);
     expect(onHighlight).toHaveBeenCalledWith('pwr:pdc_main.efuse_04');
   });
+
+  it('auto-selects matching failure_mode_id when selectedEntityId is passed', () => {
+    const onHighlight = vi.fn();
+    const targetFm = flagshipPayload.viewpoints.safety!.fmea[1]!;
+    render(
+      <SafetyView
+        snapshotId="auto_headlight_poc:main:flagship_ev"
+        payload={flagshipPayload}
+        selectedEntityId={targetFm.failure_mode_id}
+        onHighlightImpact={onHighlight}
+      />,
+    );
+    expect(screen.getByText(targetFm.failure_mode_id)).toBeInTheDocument();
+  });
 });

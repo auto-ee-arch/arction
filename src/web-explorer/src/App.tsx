@@ -68,6 +68,41 @@ function safeDecode(raw: string | undefined): string {
   }
 }
 
+function inferViewpointFromEntityId(entityId: string): ViewpointId | null {
+  if (entityId.startsWith('fm:')) return 'safety';
+  if (entityId.startsWith('sm:') || entityId.startsWith('seq:') || entityId.startsWith('tc:')) {
+    return 'behavior';
+  }
+  if (
+    entityId.startsWith('bind:') ||
+    entityId.startsWith('route:') ||
+    entityId.startsWith('frm:') ||
+    entityId.startsWith('sig:') ||
+    entityId.startsWith('svc:') ||
+    entityId.startsWith('bus:')
+  ) {
+    return 'network';
+  }
+  if (
+    entityId.startsWith('alloc:') ||
+    entityId.startsWith('comp:') ||
+    entityId.startsWith('fc:')
+  ) {
+    return 'functional';
+  }
+  if (
+    entityId.startsWith('pin:') ||
+    entityId.startsWith('pinout:') ||
+    entityId.startsWith('hrn:') ||
+    entityId.startsWith('wire:') ||
+    entityId.startsWith('ecu:')
+  ) {
+    return 'physical';
+  }
+  if (entityId.startsWith('pwr:')) return 'power';
+  return null;
+}
+
 function buildSnapshotRoute(
   dataset: string,
   release: string,
@@ -212,8 +247,11 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     if (!payload || !tracedRootId) {
       return new Set<string>();
     }
-    return traceEntityBidirectional(payload.traceability, tracedRootId).visitedIds;
-  }, [payload, tracedRootId]);
+    const inHead = Boolean(payload.entities[tracedRootId]);
+    const traceIndex =
+      inHead || !basePayload ? payload.traceability : basePayload.traceability;
+    return traceEntityBidirectional(traceIndex, tracedRootId).visitedIds;
+  }, [payload, basePayload, tracedRootId]);
 
   const { highlightedNodeIds, highlightedEdgeIds } = useMemo(() => {
     if (!payload) {
@@ -230,7 +268,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     );
   }, [payload, activeViewpoint, traceIds, activeChainId]);
 
-  const traceActive = Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId);
+  const traceActive =
+    (Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId)) &&
+    (highlightedNodeIds.size > 0 || highlightedEdgeIds.size > 0);
 
   const navigateToSnapshot = useCallback(
     (
@@ -321,7 +361,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
       const targetVp: ViewpointId =
         searchMatch && searchMatch.viewpoint !== 'requirements'
           ? searchMatch.viewpoint
-          : activeViewpoint;
+          : searchMatch
+            ? activeViewpoint
+            : (inferViewpointFromEntityId(entityId) ?? activeViewpoint);
 
       if (targetVp !== activeViewpoint) {
         navigateToSnapshot(
@@ -333,7 +375,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
       }
       setSelectedEntityId(entityId);
       setTracedRootId(entityId);
-      setActiveChainId(searchMatch?.kind === 'chain' ? entityId : null);
+      setActiveChainId(
+        searchMatch?.kind === 'chain' || entityId.startsWith('fc:') ? entityId : null,
+      );
     },
     [payload, basePayload, currentSnapshot, activeViewpoint, navigateToSnapshot],
   );
@@ -363,6 +407,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         activeVariant={currentSnapshot.variant}
         compareSnapshotId={compareSnapshot?.id ?? null}
         drcSummary={payload?.drc_summary ?? null}
+        schemaVersion={payload?.meta.schema_version ?? manifest.schema_version}
         theme={theme}
         onDatasetChange={handleDatasetChange}
         onReleaseChange={handleReleaseChange}
@@ -488,6 +533,8 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                 <BehaviorView
                   snapshotId={currentSnapshot.id}
                   payload={payload}
+                  selectedEntityId={selectedEntityId}
+                  diffResult={diffResult}
                   onJumpToEntity={handleJumpToEntity}
                 />
               )}
@@ -495,6 +542,8 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                 <SafetyView
                   snapshotId={currentSnapshot.id}
                   payload={payload}
+                  selectedEntityId={selectedEntityId}
+                  diffResult={diffResult}
                   onHighlightImpact={handleJumpToEntity}
                 />
               )}

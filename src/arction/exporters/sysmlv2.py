@@ -676,9 +676,30 @@ def render_sysmlv2_textual(
             for st in sm.states:
                 lines.append(f"      state {st.name};")
             for tr in sm.transitions:
-                guard_part = f" if /* {_sysml_str(tr.guard)} */ true" if tr.guard else ""
+                trig_part = (
+                    f" accept {_sysml_ident(tr.trigger)}" if tr.trigger else ""
+                )
+                guard_part = f" if /* {_sysml_str(tr.guard)} */" if tr.guard else ""
+                dur_comment = (
+                    f" /* max_duration_ms={tr.max_duration_ms:g} */"
+                    if tr.max_duration_ms is not None
+                    else ""
+                )
                 lines.append(
-                    f"      transition first {tr.from_state}{guard_part} then {tr.to_state};"
+                    f"      transition first {tr.from_state}{trig_part}{guard_part} "
+                    f"then {tr.to_state};{dur_comment}"
+                )
+            lines.append("    }")
+        for seq in graph.sorted_values(graph.sequences):
+            lines.append(f"    occurrence def {_sysml_ident(seq.name)} {{")
+            for msg in seq.messages:
+                sc, _, sp = parse_port_ref(msg.from_port)
+                dc, _, dp = parse_port_ref(msg.to_port)
+                s_use = _sysml_ident(sc.removeprefix("comp:"))
+                d_use = _sysml_ident(dc.removeprefix("comp:"))
+                lines.append(
+                    f"      message of {_sysml_ident(msg.interface)} "
+                    f"from Functional::{s_use}.{sp} to Functional::{d_use}.{dp};"
                 )
             lines.append("    }")
         for tc in graph.sorted_values(graph.timing_constraints):
@@ -696,6 +717,21 @@ def render_sysmlv2_textual(
         lines.append(f'      attribute asil_capability : String = "{ecu.asil_capability.value}";')
         lines.append(f'      attribute os_platform : String = "{ecu.os_platform}";')
         lines.append("    }")
+    for bus in graph.sorted_values(graph.buses):
+        bname = _sysml_ident(bus.name)
+        lines.append(f"    connection def {bname} {{")
+        lines.append(f'      attribute bus_type : String = "{bus.bus_type}";')
+        lines.append(f"      attribute bitrate_kbps : Real = {bus.bitrate_kbps:g};")
+        lines.append("    }")
+    for pdom in graph.sorted_values(graph.power_domains):
+        pname = _sysml_ident(pdom.name)
+        lines.append(f"    part def {pname} {{")
+        lines.append(f"      attribute supply_voltage_v : Real = {pdom.supply_voltage_v:g};")
+        for ch in pdom.channels:
+            lines.append(
+                f"      attribute {_sysml_ident(ch.name)}_rated_a : Real = {ch.rated_current_a:g};"
+            )
+        lines.append("    }")
     lines.append("    part vehicle {")
     for ecu in graph.sorted_values(graph.ecus):
         euse = _sysml_ident(ecu.id.removeprefix("ecu:"))
@@ -708,7 +744,7 @@ def render_sysmlv2_textual(
     for alloc in graph.sorted_values(graph.allocations):
         cuse = _sysml_ident(alloc.component_ref.removeprefix("comp:"))
         euse = _sysml_ident(alloc.ecu_ref.removeprefix("ecu:"))
-        lines.append(f"    allocate Functional::{cuse} to Topology::vehicle::{euse};")
+        lines.append(f"    allocate Functional::{cuse} to Topology::vehicle.{euse};")
     lines.append("  }")
     lines.append("}")
     return "\n".join(lines) + "\n"

@@ -190,8 +190,15 @@ export function NetworkView({
                     </span>
                   )}
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {bus.bus_type} &middot; {formatBitrate(bus.bitrate_kbps, bus.data_bitrate_kbps)}
+                <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="truncate">
+                    {bus.bus_type} &middot; {formatBitrate(bus.bitrate_kbps, bus.data_bitrate_kbps)}
+                  </span>
+                  {bus.security_zone && (
+                    <span className="shrink-0 rounded bg-slate-100 px-1 py-0.5 text-[9px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {bus.security_zone}
+                    </span>
+                  )}
                 </div>
                 {bus.bus_type !== 'AUTOMOTIVE_ETHERNET' && (
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">

@@ -186,7 +186,7 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
         "to_end": "to",
     }
 
-    for part in loc_path:
+    for idx, part in enumerate(loc_path):
         if isinstance(current, CommentedMap) and isinstance(part, str):
             lookup = part if part in current else alias_fallbacks.get(part)
             if lookup is not None and lookup in current:
@@ -197,6 +197,16 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
                     )
                 current = current[lookup]
                 continue
+            # Skip Pydantic v2 discriminated-union branch tags (e.g. 'ecu_pin', 'fuse_channel')
+            # when a subsequent path segment exists inside the current mapping.
+            if idx + 1 < len(loc_path):
+                next_part = loc_path[idx + 1]
+                if isinstance(next_part, str):
+                    next_lookup = (
+                        next_part if next_part in current else alias_fallbacks.get(next_part)
+                    )
+                    if next_lookup is not None and next_lookup in current:
+                        continue
             return last_loc
         if isinstance(current, CommentedSeq) and isinstance(part, int):
             if 0 <= part < len(current):

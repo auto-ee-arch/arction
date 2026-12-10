@@ -205,14 +205,35 @@ def pull_alm_requirements(
 
     written_path: Path | None = None
     if write:
-        target = out_file or (project_root / "requirements" / "alm_synced.yaml")
-        target.parent.mkdir(parents=True, exist_ok=True)
         yaml = YAML()
         yaml.default_flow_style = False
         yaml.indent(mapping=2, sequence=4, offset=2)
-        with target.open("w", encoding="utf-8") as fh:
-            yaml.dump({"requirements": stubs}, fh)
-        written_path = target
+        if out_file is not None:
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            with out_file.open("w", encoding="utf-8") as fh:
+                yaml.dump({"requirements": stubs}, fh)
+            written_path = out_file
+        else:
+            # Group stubs by their existing source file so in-place updates never
+            # create duplicate requirement IDs alongside existing requirements/*.yaml files.
+            by_file: dict[Path, list[dict[str, object]]] = {}
+            default_target = project_root / "requirements" / "alm_synced.yaml"
+            for stub in stubs:
+                rid_str = str(stub["id"])
+                loc = graph.location_of(rid_str)
+                if loc is not None and loc.file:
+                    target_f = (project_root / loc.file).resolve()
+                else:
+                    target_f = default_target
+                by_file.setdefault(target_f, []).append(stub)
+            if not by_file:
+                by_file[default_target] = []
+            for target_f in sorted(by_file):
+                target_f.parent.mkdir(parents=True, exist_ok=True)
+                with target_f.open("w", encoding="utf-8") as fh:
+                    yaml.dump({"requirements": by_file[target_f]}, fh)
+                if written_path is None:
+                    written_path = target_f
 
     return remote, diffs, written_path
 

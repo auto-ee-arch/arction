@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from pathlib import Path
 from typing import cast
@@ -944,8 +945,16 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
                 ne = _sub(nes_el, "NETWORK-ENDPOINT")
                 _sub(ne, "SHORT-NAME", f"EP_{ecu_short_names[eid]}")
                 neas = _sub(ne, "NETWORK-ENDPOINT-ADDRESSES")
-                ipv4 = _sub(neas, "IPV-4-CONFIGURATION")
-                _sub(ipv4, "IPV-4-ADDRESS", ecu_obj.ip_address)
+                try:
+                    parsed_ip = ipaddress.ip_address(ecu_obj.ip_address)
+                except ValueError:
+                    parsed_ip = None
+                if parsed_ip is not None and parsed_ip.version == 6:
+                    ipv6 = _sub(neas, "IPV-6-CONFIGURATION")
+                    _sub(ipv6, "IPV-6-ADDRESS", str(parsed_ip))
+                else:
+                    ipv4 = _sub(neas, "IPV-4-CONFIGURATION")
+                    _sub(ipv4, "IPV-4-ADDRESS", ecu_obj.ip_address)
 
             if bus.vlan_id is not None:
                 vlan_el = _sub(pch, "VLAN")
@@ -1209,15 +1218,39 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
     proto_paths: dict[str, str] = {}
     comp_type_el = _sub(sys_elems, "COMPOSITION-SW-COMPONENT-TYPE")
     _sub(comp_type_el, "SHORT-NAME", comp_type_sn)
+    alloc_proto_paths: dict[str, str] = {}
     if graph.components:
         protos_el = _sub(comp_type_el, "COMPONENTS")
         proto_alloc = _NameAllocator()
         for comp in graph.sorted_values(graph.components):
-            proto_sn = proto_alloc.alloc(f"Proto_{comp_short_names[comp.id]}", default="Proto")
-            proto = _sub(protos_el, "SW-COMPONENT-PROTOTYPE")
-            _sub(proto, "SHORT-NAME", proto_sn)
-            _add_ref(proto, "TYPE-TREF", "APPLICATION-SW-COMPONENT-TYPE", comp_paths[comp.id])
-            proto_paths[comp.id] = f"/System/{comp_type_sn}/{proto_sn}"
+            comp_allocs = sorted(
+                graph.allocations_by_component.get(comp.id, []), key=lambda a: a.id
+            )
+            if len(comp_allocs) <= 1:
+                proto_sn = proto_alloc.alloc(f"Proto_{comp_short_names[comp.id]}", default="Proto")
+                proto = _sub(protos_el, "SW-COMPONENT-PROTOTYPE")
+                _sub(proto, "SHORT-NAME", proto_sn)
+                _add_ref(proto, "TYPE-TREF", "APPLICATION-SW-COMPONENT-TYPE", comp_paths[comp.id])
+                p_path = f"/System/{comp_type_sn}/{proto_sn}"
+                proto_paths[comp.id] = p_path
+                for a in comp_allocs:
+                    alloc_proto_paths[a.id] = p_path
+            else:
+                # Create distinct SW-COMPONENT-PROTOTYPE per redundant ECU allocation
+                for idx_a, a in enumerate(comp_allocs):
+                    ecu_sfx = ecu_short_names.get(a.ecu_ref, f"Inst{idx_a + 1}")
+                    proto_sn = proto_alloc.alloc(
+                        f"Proto_{comp_short_names[comp.id]}_{ecu_sfx}", default="Proto"
+                    )
+                    proto = _sub(protos_el, "SW-COMPONENT-PROTOTYPE")
+                    _sub(proto, "SHORT-NAME", proto_sn)
+                    _add_ref(
+                        proto, "TYPE-TREF", "APPLICATION-SW-COMPONENT-TYPE", comp_paths[comp.id]
+                    )
+                    p_path = f"/System/{comp_type_sn}/{proto_sn}"
+                    if idx_a == 0:
+                        proto_paths[comp.id] = p_path
+                    alloc_proto_paths[a.id] = p_path
 
     # AUTOSAR XSD order: MAPPINGS precedes ROOT-SOFTWARE-COMPOSITIONS in SYSTEM
     if graph.allocations:
@@ -1227,7 +1260,10 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
         sw_mappings = _sub(sys_mapping, "SW-MAPPINGS")
         alloc_nalloc = _NameAllocator()
         for alloc in graph.sorted_values(graph.allocations):
-            if alloc.component_ref not in proto_paths or alloc.ecu_ref not in ecu_paths:
+            target_proto_path = alloc_proto_paths.get(alloc.id) or proto_paths.get(
+                alloc.component_ref
+            )
+            if target_proto_path is None or alloc.ecu_ref not in ecu_paths:
                 continue
             m_el = _sub(sw_mappings, "SWC-TO-ECU-MAPPING")
             _sub(m_el, "SHORT-NAME", alloc_nalloc.alloc(alloc.name, default="SwcToEcu"))
@@ -1255,7 +1291,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
                 ciref,
                 "TARGET-COMPONENT-REF",
                 "SW-COMPONENT-PROTOTYPE",
-                proto_paths[alloc.component_ref],
+                target_proto_path,
             )
             _add_ref(m_el, "ECU-INSTANCE-REF", "ECU-INSTANCE", ecu_paths[alloc.ecu_ref])
 

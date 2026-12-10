@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -358,10 +359,16 @@ def render_icd_markdown(
             )
         )
 
-    ecus_by_fuse: dict[str, list[ECU]] = {}
+    ecus_by_fuse: dict[str, list[tuple[ECU, float, bool]]] = {}
     for ecu in graph.sorted_values(graph.ecus):
         if ecu.power_in is not None:
-            ecus_by_fuse.setdefault(ecu.power_in.source_ref, []).append(ecu)
+            ecus_by_fuse.setdefault(ecu.power_in.source_ref, []).append(
+                (ecu, ecu.power_in.max_current_a, False)
+            )
+        if ecu.power_in_redundant is not None:
+            ecus_by_fuse.setdefault(ecu.power_in_redundant.source_ref, []).append(
+                (ecu, ecu.power_in_redundant.max_current_a, True)
+            )
 
     power_rows: list[_PowerRow] = []
     default_derating = graph.config.drc.default_fuse_derating
@@ -369,10 +376,11 @@ def render_icd_markdown(
         derating = ch.derating_factor if ch.derating_factor is not None else default_derating
         limit = ch.rated_current_a * derating
         consumers = ecus_by_fuse.get(ch.id, [])
-        alloc_a = sum(e.power_in.max_current_a for e in consumers if e.power_in is not None)
+        alloc_a = sum(curr for _, curr, _ in consumers)
         util = (alloc_a / limit * 100.0) if limit > 0 else 0.0
         consumer_str = ", ".join(
-            f"`{e.id}` ({e.power_in.max_current_a:g}A)" for e in consumers if e.power_in is not None
+            f"`{e.id}` ({curr:g}A{' redundant' if is_red else ''})"
+            for e, curr, is_red in consumers
         )
         power_rows.append(
             _PowerRow(
@@ -448,43 +456,51 @@ def render_icd_html(
             body_lines.append("</tbody></table>")
             in_table = False
 
+    def _render_inline_md(text: str) -> str:
+        escaped = html.escape(text.replace("\\|", "|"))
+        escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+        escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+        escaped = re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r"<em>\1</em>", escaped)
+        return escaped
+
     for raw_line in md.splitlines():
         line = raw_line.strip()
         if not line:
             _close_table()
             continue
         if line.startswith("|") and line.endswith("|"):
-            cells = [c.strip() for c in line.strip("|").split("|")]
+            inner = line[1:-1]
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", inner)]
             if all(set(c) <= {":", "-", " "} for c in cells):
                 continue
             if not in_table:
                 body_lines.append("<table><thead><tr>")
                 for c in cells:
-                    body_lines.append(f"<th>{html.escape(c)}</th>")
+                    body_lines.append(f"<th>{_render_inline_md(c)}</th>")
                 body_lines.append("</tr></thead><tbody>")
                 in_table = True
                 is_header_row = False
             else:
                 body_lines.append("<tr>")
                 for c in cells:
-                    body_lines.append(f"<td>{html.escape(c)}</td>")
+                    body_lines.append(f"<td>{_render_inline_md(c)}</td>")
                 body_lines.append("</tr>")
             continue
         _close_table()
         if line.startswith("#### "):
-            body_lines.append(f"<h4>{html.escape(line[5:])}</h4>")
+            body_lines.append(f"<h4>{_render_inline_md(line[5:])}</h4>")
         elif line.startswith("### "):
-            body_lines.append(f"<h3>{html.escape(line[4:])}</h3>")
+            body_lines.append(f"<h3>{_render_inline_md(line[4:])}</h3>")
         elif line.startswith("## "):
-            body_lines.append(f"<h2>{html.escape(line[3:])}</h2>")
+            body_lines.append(f"<h2>{_render_inline_md(line[3:])}</h2>")
         elif line.startswith("# "):
-            body_lines.append(f"<h1>{html.escape(line[2:])}</h1>")
+            body_lines.append(f"<h1>{_render_inline_md(line[2:])}</h1>")
         elif line.startswith("> "):
-            body_lines.append(f"<blockquote>{html.escape(line[2:])}</blockquote>")
+            body_lines.append(f"<blockquote>{_render_inline_md(line[2:])}</blockquote>")
         elif line.startswith("- "):
-            body_lines.append(f"<p>&bull; {html.escape(line[2:])}</p>")
+            body_lines.append(f"<p>&bull; {_render_inline_md(line[2:])}</p>")
         else:
-            body_lines.append(f"<p>{html.escape(line)}</p>")
+            body_lines.append(f"<p>{_render_inline_md(line)}</p>")
     _close_table()
     _ = is_header_row
 

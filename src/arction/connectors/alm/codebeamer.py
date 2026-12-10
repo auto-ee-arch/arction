@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -133,8 +134,9 @@ class CodebeamerProvider:
                 if not item_id:
                     skipped.append(link.req_id)
                     continue
+                safe_item = quote(str(item_id), safe="")
                 comments_resp = request_with_retry(
-                    client, "GET", f"/api/v3/items/{item_id}/comments"
+                    client, "GET", f"/api/v3/items/{safe_item}/comments"
                 )
                 existing = comments_resp.json()
                 already = isinstance(existing, list) and any(
@@ -144,13 +146,15 @@ class CodebeamerProvider:
                     request_with_retry(
                         client,
                         "POST",
-                        f"/api/v3/items/{item_id}/comments",
+                        f"/api/v3/items/{safe_item}/comments",
                         json={
                             "comment": format_trace_comment(baseline, link),
                             "commentFormat": "PlainText",
                         },
                     )
-                updated.append(link.req_id)
+                    updated.append(link.req_id)
+                else:
+                    skipped.append(link.req_id)
 
         return PushReport(
             provider=self.provider_name,

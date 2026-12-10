@@ -35,6 +35,7 @@ from arction.schema.interfaces import (
     DiagnosticDid,
     DiagnosticDtc,
     Frame,
+    ServiceDatatype,
     ServiceInterface,
     Signal,
 )
@@ -231,7 +232,7 @@ def _check_port_ref(
             Diagnostic(
                 code="GRAPH-PORT-TYPE",
                 message=(
-                    f"Chain '{owner_id}' step interface '{expected_interface}' does not match "
+                    f"Entity '{owner_id}' interface '{expected_interface}' does not match "
                     f"port '{port_ref}' interface_ref '{matched.interface_ref}'"
                 ),
                 location=loc,
@@ -321,10 +322,14 @@ def build_graph(
 
     var_counts: dict[str, int] = {}
     for var in project.variants:
-        occ = var_counts.get(var.id, 0)
-        var_counts[var.id] = occ + 1
+        occ = var_counts.get(var.id, 0) + feat_counts.get(var.id, 0)
+        var_counts[var.id] = var_counts.get(var.id, 0) + 1
         locs = project.all_locations.get(var.id, [])
-        var_loc = locs[occ] if occ < len(locs) else project.locations.get(var.id)
+        var_loc = (
+            locs[occ]
+            if occ < len(locs)
+            else (locs[-1] if locs else project.locations.get(var.id))
+        )
         if var.id in RESERVED_VARIANT_KEYWORDS:
             errors.append(
                 Diagnostic(
@@ -407,8 +412,9 @@ def build_graph(
             graph.buses[bus.id] = bus
 
     for pdom in project.power_domains:
-        if register_entity(pdom.id, "power_domain", pdom.asil.value):
-            graph.power_domains[pdom.id] = pdom
+        if not register_entity(pdom.id, "power_domain", pdom.asil.value):
+            continue
+        graph.power_domains[pdom.id] = pdom
         for ch in pdom.channels:
             ch_asil = max(pdom.asil, ch.asil)
             if register_entity(ch.id, "fuse_channel", ch_asil.value):
@@ -417,8 +423,9 @@ def build_graph(
                 graph.nx_graph.add_edge(pdom.id, ch.id, kind="HAS_FUSE_CHANNEL")
 
     for hrn in project.harnesses:
-        if register_entity(hrn.id, "harness", hrn.asil.value):
-            graph.harnesses[hrn.id] = hrn
+        if not register_entity(hrn.id, "harness", hrn.asil.value):
+            continue
+        graph.harnesses[hrn.id] = hrn
         for sp in hrn.splices:
             if register_entity(sp.id, "splice", hrn.asil.value):
                 graph.splices[sp.id] = sp
@@ -433,7 +440,16 @@ def build_graph(
                 graph.wire_to_harness[w.id] = hrn.id
                 graph.nx_graph.add_edge(hrn.id, w.id, kind="HAS_WIRE")
 
+    fmea_counts: dict[str, int] = {}
     for rating in project.fmea_ratings:
+        occ = fmea_counts.get(rating.failure_mode_id, 0)
+        fmea_counts[rating.failure_mode_id] = occ + 1
+        locs = project.all_locations.get(rating.failure_mode_id, [])
+        dup_loc = (
+            locs[occ]
+            if occ < len(locs)
+            else (locs[-1] if locs else graph.location_of(rating.failure_mode_id))
+        )
         if rating.failure_mode_id in graph.fmea_ratings:
             errors.append(
                 Diagnostic(
@@ -442,7 +458,7 @@ def build_graph(
                         f"Duplicate FMEA rating entry for failure_mode_id "
                         f"'{rating.failure_mode_id}'"
                     ),
-                    location=graph.location_of(rating.failure_mode_id),
+                    location=dup_loc,
                     entity_id=rating.failure_mode_id,
                 )
             )
@@ -667,6 +683,10 @@ def build_graph(
                     from_port=step.from_port,
                     to_port=step.to_port,
                 )
+                graph.nx_graph.add_edge(chain.id, src[0], kind="CHAIN_USES_COMPONENT")
+                graph.nx_graph.add_edge(chain.id, dst[0], kind="CHAIN_USES_COMPONENT")
+                if step.interface in graph.signals or step.interface in graph.services:
+                    graph.nx_graph.add_edge(chain.id, step.interface, kind="CHAIN_USES_INTERFACE")
 
     # 4. Validate Interfaces layer
     for sig in graph.sorted_values(graph.signals):
@@ -746,6 +766,21 @@ def build_graph(
                         )
                     )
 
+    primitive_svc_types = {
+        "bool",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float32",
+        "float64",
+        "string",
+        "bytes",
+    }
     seen_services: dict[tuple[int, int], str] = {}
     for svc in graph.sorted_values(graph.services):
         loc = graph.location_of(svc.id)
@@ -768,6 +803,86 @@ def build_graph(
                 )
         else:
             seen_services[svc_key] = svc.id
+
+        # Validate internal ServiceInterface datatype references and detect cyclic definitions
+        dt_map = {dt.name: dt for dt in svc.datatypes}
+        known_types = primitive_svc_types | set(dt_map)
+
+        def _check_svc_type(
+            type_name: str,
+            context: str,
+            s_id: str,
+            s_loc: SourceLocation | None,
+            valid_types: set[str] = known_types,
+        ) -> None:
+            if type_name not in valid_types:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-SVC-TYPE",
+                        message=(
+                            f"Service '{s_id}' {context} references unknown datatype '{type_name}'"
+                        ),
+                        location=s_loc,
+                        entity_id=s_id,
+                    )
+                )
+
+        for dt in svc.datatypes:
+            if dt.kind == "struct":
+                for fld in dt.fields:
+                    _check_svc_type(fld.type, f"datatype '{dt.name}.{fld.name}'", svc.id, loc)
+            elif dt.kind == "array" and dt.element_type is not None:
+                _check_svc_type(dt.element_type, f"array datatype '{dt.name}'", svc.id, loc)
+
+        # Cycle detection across struct/array datatype graph
+        visiting: set[str] = set()
+        visited_dt: set[str] = set()
+
+        def _dfs_dt(
+            name: str,
+            s_id: str,
+            s_loc: SourceLocation | None,
+            _dt_map: dict[str, ServiceDatatype] = dt_map,
+            _visiting: set[str] = visiting,
+            _visited_dt: set[str] = visited_dt,
+        ) -> None:
+            if name in _visited_dt or name not in _dt_map:
+                return
+            if name in _visiting:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-SVC-TYPE",
+                        message=(
+                            f"Service '{s_id}' has cyclic datatype definition involving '{name}'"
+                        ),
+                        location=s_loc,
+                        entity_id=s_id,
+                    )
+                )
+                return
+            _visiting.add(name)
+            dt_obj = _dt_map[name]
+            if dt_obj.kind == "struct":
+                for fld in dt_obj.fields:
+                    _dfs_dt(fld.type, s_id, s_loc)
+            elif dt_obj.kind == "array" and dt_obj.element_type is not None:
+                _dfs_dt(dt_obj.element_type, s_id, s_loc)
+            _visiting.remove(name)
+            _visited_dt.add(name)
+
+        for dt_name in sorted(dt_map):
+            _dfs_dt(dt_name, svc.id, loc)
+
+        for meth in svc.methods:
+            for p in meth.inputs:
+                _check_svc_type(p.type, f"method '{meth.name}' input '{p.name}'", svc.id, loc)
+            for p in meth.outputs:
+                _check_svc_type(p.type, f"method '{meth.name}' output '{p.name}'", svc.id, loc)
+        for ev in svc.events:
+            for p in ev.payload:
+                _check_svc_type(p.type, f"event '{ev.name}' payload '{p.name}'", svc.id, loc)
+        for fld_item in svc.fields:
+            _check_svc_type(fld_item.type, f"field '{fld_item.name}'", svc.id, loc)
 
     seen_dids: dict[int, str] = {}
     for did in graph.sorted_values(graph.dids):
@@ -831,6 +946,7 @@ def build_graph(
                 )
 
     # 5. Validate Topology layer
+    seen_pins_global: dict[tuple[str, str, str], str] = {}
     for ecu in graph.sorted_values(graph.ecus):
         loc = graph.location_of(ecu.id)
         check_req_refs(ecu.id, ecu.req_refs)
@@ -882,6 +998,25 @@ def build_graph(
                             entity_id=ecu_obj.id,
                         )
                     )
+                else:
+                    pin_key = (ecu_obj.id, pwr.connector_id, pwr.pin)
+                    owner_label = f"{ecu_obj.id}.{field_name}"
+                    if pin_key in seen_pins_global:
+                        if enforce_slot_uniqueness:
+                            errors.append(
+                                Diagnostic(
+                                    code="GRAPH-UNIQ",
+                                    message=(
+                                        f"Duplicate pin binding on ({ecu_obj.id}, "
+                                        f"{pwr.connector_id}, {pwr.pin}): '{owner_label}' "
+                                        f"collides with '{seen_pins_global[pin_key]}'"
+                                    ),
+                                    location=ecu_loc,
+                                    entity_id=ecu_obj.id,
+                                )
+                            )
+                    else:
+                        seen_pins_global[pin_key] = owner_label
 
         if ecu.power_in is not None:
             _validate_power_input(ecu.power_in, "power_in", ecu, loc)
@@ -1187,6 +1322,19 @@ def build_graph(
                 else:
                     seen_consumers.add(consumer_ecu)
             if svc_obj is not None and bus_obj is not None:
+                if bus_obj.bus_type != "AUTOMOTIVE_ETHERNET":
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-BUS-TYPE",
+                            message=(
+                                f"CommunicationBinding '{bind.id}' binds service '{svc_obj.id}' "
+                                f"to {bus_obj.bus_type} bus '{bus_obj.id}' "
+                                "(expected AUTOMOTIVE_ETHERNET)"
+                            ),
+                            location=loc,
+                            entity_id=bind.id,
+                        )
+                    )
                 graph.service_bindings_by_bus.setdefault(bus_obj.id, []).append(bind)
                 graph.nx_graph.add_edge(svc_obj.id, bus_obj.id, kind="BOUND_TO_BUS")
                 if sb.provider_ecu_ref in graph.ecus:
@@ -1338,7 +1486,6 @@ def build_graph(
                 routing_id=route.id,
             )
 
-    seen_pins_global: dict[tuple[str, str, str], str] = {}
     for pinout in graph.sorted_values(graph.pinouts):
         loc = graph.location_of(pinout.id)
         check_req_refs(pinout.id, pinout.req_refs)
@@ -1599,7 +1746,9 @@ def build_graph(
             else:
                 graph.nx_graph.add_edge(seq.id, seq.chain_ref, kind="DESCRIBES")
         if seq.in_state is not None:
-            _check_state_ref(seq.in_state, seq.id, loc, "in_state")
+            parsed_in = _check_state_ref(seq.in_state, seq.id, loc, "in_state")
+            if parsed_in is not None:
+                graph.nx_graph.add_edge(seq.id, parsed_in[0], kind="IN_STATE_MACHINE")
         for msg in seq.messages:
             check_variants(msg.variants, seq.id, loc)
             if msg.interface not in graph.signals and msg.interface not in graph.services:
@@ -1764,6 +1913,15 @@ def build_graph(
             check_variants(w.variants, w.id, w_loc)
             _validate_wire_endpoint(w.from_end, w.id, "from", w_loc)
             _validate_wire_endpoint(w.to_end, w.id, "to", w_loc)
+            for ep in (w.from_end, w.to_end):
+                if isinstance(ep, EcuPinEndpoint) and ep.ecu_ref in graph.ecus:
+                    graph.nx_graph.add_edge(w.id, ep.ecu_ref, kind="WIRE_CONNECTS")
+                elif isinstance(ep, FuseEndpoint) and ep.fuse_ref in graph.fuse_channels:
+                    graph.nx_graph.add_edge(w.id, ep.fuse_ref, kind="WIRE_CONNECTS")
+                elif isinstance(ep, SpliceEndpoint) and ep.splice_ref in graph.splices:
+                    graph.nx_graph.add_edge(w.id, ep.splice_ref, kind="WIRE_CONNECTS")
+                elif isinstance(ep, InlineEndpoint) and ep.inline_ref in graph.inline_connectors:
+                    graph.nx_graph.add_edge(w.id, ep.inline_ref, kind="WIRE_CONNECTS")
             if w.bus_ref is not None and w.bus_ref not in graph.buses:
                 errors.append(
                     Diagnostic(

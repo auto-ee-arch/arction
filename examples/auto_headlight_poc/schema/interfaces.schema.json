@@ -127,6 +127,7 @@
         "dtc_code": {
           "maxLength": 10,
           "minLength": 5,
+          "pattern": "^([PBCU][0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{2})?|0x[0-9A-Fa-f]{6})$",
           "title": "Dtc Code",
           "type": "string"
         },
@@ -469,8 +470,35 @@
           "title": "Kind",
           "type": "string"
         },
+        "length": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
+        },
+        "max_length": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Length"
+        },
         "name": {
           "minLength": 1,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "title": "Name",
           "type": "string"
         },
@@ -858,6 +886,8 @@
         },
         "unit": {
           "default": "",
+          "maxLength": 32,
+          "pattern": "^(?:[A-Za-z0-9%\u00b0\u00b5\u03a9/_.\\-^*()\u00b2\u00b3]+(?: +[A-Za-z0-9%\u00b0\u00b5\u03a9/_.\\-^*()\u00b2\u00b3]+)*)?$",
           "title": "Unit",
           "type": "string"
         },

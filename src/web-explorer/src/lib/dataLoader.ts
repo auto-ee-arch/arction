@@ -26,6 +26,10 @@ export function normalizeGraphPayload(raw: GraphPayload): GraphPayload {
     ...raw,
     viewpoints: {
       ...raw.viewpoints,
+      physical: {
+        ...raw.viewpoints.physical,
+        harnesses: raw.viewpoints.physical.harnesses ?? [],
+      },
       behavior: raw.viewpoints.behavior ?? EMPTY_BEHAVIOR,
       safety: raw.viewpoints.safety ?? EMPTY_SAFETY,
     },

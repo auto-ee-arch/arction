@@ -87,6 +87,15 @@ def _find_all(root: etree._Element, tag_name: str) -> list[etree._Element]:
     return [el for el in root.iter() if _local_name(el) == tag_name]
 
 
+def _sanitize_unit(raw: str | None) -> str:
+    """Sanitize a legacy ARXML unit string so it conforms to Signal._UNIT_RE (<= 32 chars)."""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"[^A-Za-z0-9%°µΩ/_.\-^*()²³ ]+", "", raw.strip())
+    cleaned = re.sub(r" +", " ", cleaned).strip()
+    return cleaned[:32].strip()
+
+
 def _parse_num(text: str | None) -> float | None:
     if text is None:
         return None
@@ -809,7 +818,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             "bit_length": bit_length,
             "scale": float(scale),
             "offset": float(offset),
-            "unit": unit_text,
+            "unit": _sanitize_unit(unit_text),
             "initial_value": float(init_phys),
             "asil": sig_asil,
             "req_refs": [],
@@ -820,10 +829,17 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             sig_entry["max"] = float(sig_max)
         if choices:
             sig_entry["values"] = {k: choices[k] for k in sorted(choices)}
+        inv_v: float | None = None
         if sig_sdg.get("invalid_value"):
             inv_v = _parse_num(sig_sdg.get("invalid_value"))
-            if inv_v is not None:
-                sig_entry["invalid_value"] = float(inv_v)
+        if inv_v is None:
+            for inv_el in _find_all(isig_el, "INVALID-VALUE"):
+                raw_inv = _parse_num(_child_text(inv_el, "NUMERICAL-VALUE-SPECIFICATION", "VALUE"))
+                if raw_inv is not None:
+                    inv_v = raw_inv * scale + offset
+                    break
+        if inv_v is not None:
+            sig_entry["invalid_value"] = float(inv_v)
         signals_by_id[sig_id] = sig_entry
         return sig_id
 
@@ -834,12 +850,13 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         if can_id_num is None:
             continue
         can_id = int(can_id_num)
+        bus_type = bus_entry["bus_type"]
         addr_mode = (_child_text(ft, "CAN-ADDRESSING-MODE") or "STANDARD").upper()
-        is_ext_check = addr_mode == "EXTENDED" or can_id > 0x7FF
-        max_can_id = 0x1FFFFFFF if is_ext_check else 0x7FF
+        is_ext_check = bus_type != "LIN" and (addr_mode == "EXTENDED" or can_id > 0x7FF)
+        max_can_id = 0x3F if bus_type == "LIN" else (0x1FFFFFFF if is_ext_check else 0x7FF)
         if can_id < 0 or can_id > max_can_id:
             report.warnings.append(
-                f"Skipped out-of-range CAN ID 0x{can_id:X} on bus '{bus_id}'"
+                f"Skipped out-of-range {bus_type} ID 0x{can_id:X} on bus '{bus_id}'"
             )
             continue
         if (bus_id, can_id) in seen_bus_can_ids:
@@ -862,9 +879,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             namespace=bus_ns,
         )
 
-        addr_mode = _child_text(ft, "CAN-ADDRESSING-MODE") or "STANDARD"
-        is_extended = addr_mode == "EXTENDED"
-        bus_type = bus_entry["bus_type"]
+        is_extended = is_ext_check
         is_fd = bus_type == "CAN_FD"
 
         raw_dlc = int(_parse_num(_child_text(frm_el, "FRAME-LENGTH")) or 8)
@@ -1383,13 +1398,13 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             _parse_num(_child_text(dep_el, "SERVICE-INTERFACE-VERSION", "MINOR-VERSION")) or 0
         ) if dep_el is not None else 0
 
+        major_ver = max(0, min(255, major_ver))
         if not (1 <= someip_id <= 0xFFFE) or (someip_id, major_ver) in used_svc_keys:
             while (next_auto_svc_id, major_ver) in used_svc_keys:
                 next_auto_svc_id += 1
             someip_id = next_auto_svc_id
             next_auto_svc_id += 1
         used_svc_keys.add((someip_id, major_ver))
-        major_ver = max(0, min(255, major_ver))
 
         # Also harvest standard AUTOSAR SOMEIP-METHOD-DEPLOYMENT / EVENT-DEPLOYMENT IDs
         dep_method_ids: dict[str, int] = {}
@@ -1567,6 +1582,49 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         if svc_asil not in _VALID_ASILS:
             svc_asil = "QM"
 
+        # Ensure any brownfield non-primitive type names referenced by methods/events/fields
+        # are scaffolded into `datatypes_out` so imported YAML passes GRAPH-SVC-TYPE.
+        _svc_primitives = {
+            "bool",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "float32",
+            "float64",
+            "string",
+            "bytes",
+        }
+        datatypes_out = list(datatypes_by_svc_id.get(svc_id, []))
+        known_dt_names = {str(d.get("name", "")) for d in datatypes_out} | _svc_primitives
+        referenced_types: list[str] = []
+        for m in methods_out:
+            for p in (*m["inputs"], *m["outputs"]):
+                referenced_types.append(str(p["type"]))
+        for ev in events_out:
+            for p in ev["payload"]:
+                referenced_types.append(str(p["type"]))
+        for fld_o in fields_out:
+            referenced_types.append(str(fld_o["type"]))
+        for rtype in referenced_types:
+            if rtype not in known_dt_names and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", rtype):
+                datatypes_out.append(
+                    {
+                        "name": rtype,
+                        "kind": "struct",
+                        "fields": [{"name": "raw_value", "type": "uint32"}],
+                    }
+                )
+                known_dt_names.add(rtype)
+                report.warnings.append(
+                    f"Scaffolded placeholder struct datatype '{rtype}' on service '{svc_id}' "
+                    "(review brownfield ARXML type definition)."
+                )
+
         services_by_id[svc_id] = {
             "id": svc_id,
             "name": si_name,
@@ -1576,7 +1634,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             "service_id": someip_id,
             "major_version": major_ver,
             "minor_version": minor_ver,
-            "datatypes": datatypes_by_svc_id.get(svc_id, []),
+            "datatypes": datatypes_out,
             "methods": methods_out,
             "events": events_out,
             "fields": fields_out,

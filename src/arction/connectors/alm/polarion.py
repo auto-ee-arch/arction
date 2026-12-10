@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -64,13 +65,14 @@ class PolarionProvider:
             return {}
         query = self._build_query(req_ids)
         found: dict[str, AlmRequirement] = {}
+        safe_proj = quote(self.project, safe="")
         with self._client() as client:
             page_num = 1
             while True:
                 resp = request_with_retry(
                     client,
                     "GET",
-                    f"/polarion/rest/v1/projects/{self.project}/workitems",
+                    f"/polarion/rest/v1/projects/{safe_proj}/workitems",
                     params={"query": query, "page[size]": 100, "page[number]": page_num},
                 )
                 body: dict[str, Any] = resp.json()
@@ -120,15 +122,31 @@ class PolarionProvider:
                 if not wi_id:
                     skipped.append(link.req_id)
                     continue
+                safe_proj = quote(self.project, safe="")
+                safe_wi = quote(str(wi_id), safe="")
                 comments_url = (
-                    f"/polarion/rest/v1/projects/{self.project}/workitems/{wi_id}/comments"
+                    f"/polarion/rest/v1/projects/{safe_proj}/workitems/{safe_wi}/comments"
                 )
-                comments_resp = request_with_retry(client, "GET", comments_url)
-                existing = comments_resp.json().get("data", [])
-                already = any(
-                    marker in str((c.get("attributes") or {}).get("text", ""))
-                    for c in existing
-                )
+                already = False
+                c_page = 1
+                while True:
+                    comments_resp = request_with_retry(
+                        client,
+                        "GET",
+                        comments_url,
+                        params={"page[size]": 100, "page[number]": c_page} if c_page > 1 else None,
+                    )
+                    c_body: dict[str, Any] = comments_resp.json()
+                    existing = c_body.get("data", [])
+                    if any(
+                        marker in str((c.get("attributes") or {}).get("text", ""))
+                        for c in existing
+                    ):
+                        already = True
+                        break
+                    if not existing or not (c_body.get("links") or {}).get("next"):
+                        break
+                    c_page += 1
                 if not already:
                     request_with_retry(
                         client,
@@ -148,7 +166,9 @@ class PolarionProvider:
                             ]
                         },
                     )
-                updated.append(link.req_id)
+                    updated.append(link.req_id)
+                else:
+                    skipped.append(link.req_id)
 
         return PushReport(
             provider=self.provider_name,

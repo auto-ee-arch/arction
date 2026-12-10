@@ -5,12 +5,15 @@ import {
   Controls,
   MarkerType,
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
   type Edge,
   type Node,
 } from '@xyflow/react';
-import { getAsilBadgeClasses } from '../lib/badgeStyles';
+import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
 import { computeElkLayout } from '../lib/elkLayout';
 import type {
+  DiffResult,
   FaultTreeInfo,
   FmeaRowInfo,
   GraphPayload,
@@ -20,16 +23,38 @@ import type {
 interface SafetyViewProps {
   snapshotId: string;
   payload: GraphPayload;
+  selectedEntityId?: string | null;
+  diffResult?: DiffResult | null;
   onHighlightImpact: (entityId: string) => void;
 }
 
 const PAGE_SIZE = 50;
 
-export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyViewProps) {
+function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (!layoutKey) {
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      fitView({ padding: 0.14 });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [fitView, layoutKey]);
+  return null;
+}
+
+export function SafetyView({
+  snapshotId,
+  payload,
+  selectedEntityId,
+  diffResult,
+  onHighlightImpact,
+}: SafetyViewProps) {
   const safety: SafetyViewpoint | undefined = payload.viewpoints.safety;
-  const fmeaRows = safety?.fmea ?? [];
-  const faultTrees = safety?.fault_trees ?? [];
-  const spfs = safety?.single_point_faults ?? [];
+  const fmeaRows = useMemo(() => safety?.fmea ?? [], [safety?.fmea]);
+  const faultTrees = useMemo(() => safety?.fault_trees ?? [], [safety?.fault_trees]);
+  const spfs = useMemo(() => safety?.single_point_faults ?? [], [safety?.single_point_faults]);
 
   const [query, setQuery] = useState('');
   const [asilFilter, setAsilFilter] = useState<string>('ALL');
@@ -40,12 +65,33 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
   const [selectedFtChain, setSelectedFtChain] = useState<string>(faultTrees[0]?.chain_id ?? '');
   const [ftNodes, setFtNodes] = useState<Node[]>([]);
   const [ftEdges, setFtEdges] = useState<Edge[]>([]);
+  const [ftLayoutKey, setFtLayoutKey] = useState<string>('');
 
   useEffect(() => {
     setPage(1);
     setSelectedFmId(null);
     setSelectedFtChain(faultTrees[0]?.chain_id ?? '');
   }, [snapshotId, faultTrees]);
+
+  // Respond to external entity jumps (fm:* rows or fc:* fault tree chains)
+  useEffect(() => {
+    if (!selectedEntityId) {
+      return;
+    }
+    const matchedFmIdx = fmeaRows.findIndex((r) => r.failure_mode_id === selectedEntityId);
+    if (matchedFmIdx >= 0) {
+      setQuery('');
+      setAsilFilter('ALL');
+      setImpactFilter('ALL');
+      setTypeFilter('ALL');
+      setSelectedFmId(selectedEntityId);
+      setPage(Math.floor(matchedFmIdx / PAGE_SIZE) + 1);
+      return;
+    }
+    if (faultTrees.some((ft) => ft.chain_id === selectedEntityId)) {
+      setSelectedFtChain(selectedEntityId);
+    }
+  }, [selectedEntityId, fmeaRows, faultTrees]);
 
   const elementTypes = useMemo(
     () => Array.from(new Set(fmeaRows.map((r) => r.element_type))).sort(),
@@ -98,6 +144,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
     if (!activeFt) {
       setFtNodes([]);
       setFtEdges([]);
+      setFtLayoutKey('');
       return;
     }
     let cancelled = false;
@@ -141,8 +188,8 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
             width: 190,
             borderRadius: n.kind === 'BASIC' ? 6 : 10,
             border: `1.5px solid ${border}`,
-            background: 'rgba(15, 23, 42, 0.85)',
-            color: '#e2e8f0',
+            background: 'var(--arction-surface)',
+            color: 'var(--arction-text)',
             padding: '6px 8px',
           },
         };
@@ -156,6 +203,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
       }));
       setFtNodes(nodes);
       setFtEdges(edges);
+      setFtLayoutKey(`${snapshotId}::${activeFt.chain_id}::${nodes.length}`);
     });
     return () => {
       cancelled = true;
@@ -167,18 +215,22 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
       {/* KPI summary */}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] text-slate-500">Affected Failure Modes (FMEA)</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            Affected Failure Modes (FMEA)
+          </div>
           <div className="mt-1 font-mono text-xl font-bold">{fmeaRows.length}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] text-slate-500">Single-Point Faults (ASIL ≥ B)</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            Single-Point Faults (ASIL ≥ B)
+          </div>
           <div className="mt-1 flex items-center gap-2 font-mono text-xl font-bold text-rose-500">
             <AlertOctagon className="h-5 w-5" />
             <span>{spfs.length}</span>
           </div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] text-slate-500">Safety Fault Trees</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">Safety Fault Trees</div>
           <div className="mt-1 font-mono text-xl font-bold">{faultTrees.length}</div>
         </div>
       </div>
@@ -255,7 +307,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 text-[11px] text-slate-500 dark:border-slate-800">
+            <thead className="border-b border-slate-200 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
               <tr>
                 <th className="py-1.5 pr-3">Element</th>
                 <th className="py-1.5 pr-3">Type</th>
@@ -269,6 +321,9 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {pageRows.map((row) => {
                 const isSel = selectedRow?.failure_mode_id === row.failure_mode_id;
+                const rowDiff =
+                  diffResult?.statusById.get(row.failure_mode_id) ??
+                  diffResult?.statusById.get(row.element_id);
                 return (
                   <tr
                     key={row.failure_mode_id}
@@ -279,8 +334,23 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
                         : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
                     }`}
                   >
-                    <td className="py-1.5 pr-3 font-mono">{row.element_id}</td>
-                    <td className="py-1.5 pr-3 text-slate-500">{row.element_type}</td>
+                    <td className="py-1.5 pr-3 font-mono">
+                      <div className="flex items-center gap-1.5">
+                        <span>{row.element_id}</span>
+                        {rowDiff && rowDiff !== 'unchanged' && (
+                          <span
+                            className={`rounded border px-1 py-0.5 text-[9px] font-semibold uppercase ${getDiffBadgeClasses(
+                              rowDiff,
+                            )}`}
+                          >
+                            {rowDiff}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-1.5 pr-3 text-slate-500 dark:text-slate-400">
+                      {row.element_type}
+                    </td>
                     <td className="py-1.5 pr-3 font-mono">{row.failure_mode}</td>
                     <td className="py-1.5 pr-3">
                       <div className="flex flex-wrap gap-1">
@@ -289,7 +359,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
                             key={ci.chain_id}
                             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                               ci.impact === 'LOST'
-                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
                                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                             }`}
                           >
@@ -299,7 +369,11 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
                       </div>
                     </td>
                     <td className="py-1.5 pr-3">
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${getAsilBadgeClasses(row.max_asil_affected)}`}>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${getAsilBadgeClasses(
+                          row.max_asil_affected,
+                        )}`}
+                      >
                         {row.max_asil_affected}
                       </span>
                     </td>
@@ -313,7 +387,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
                           e.stopPropagation();
                           onHighlightImpact(row.element_id);
                         }}
-                        className="inline-flex items-center gap-1 rounded border border-cyan-500/40 px-2 py-0.5 text-[10px] font-medium text-cyan-600 hover:bg-cyan-500/10 dark:text-cyan-400"
+                        className="inline-flex items-center gap-1 rounded border border-cyan-500/40 px-2 py-0.5 text-[10px] font-medium text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-400"
                       >
                         <Crosshair className="h-3 w-3" />
                         <span>Highlight</span>
@@ -335,7 +409,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
 
         {/* Pagination controls */}
         <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-2 text-xs dark:border-slate-800">
-          <span className="text-slate-500">
+          <span className="text-slate-500 dark:text-slate-400">
             Page {safePage} of {totalPages} ({filteredRows.length} rows)
           </span>
           <div className="flex items-center gap-2">
@@ -362,10 +436,12 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
           <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono font-semibold">{selectedRow.failure_mode_id}</span>
-              <span className="text-[11px] text-slate-500">Status: {selectedRow.status}</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Status: {selectedRow.status}
+              </span>
             </div>
             <p className="mt-1 text-slate-600 dark:text-slate-300">{selectedRow.local_effect}</p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
               Detection: {selectedRow.detection || '-'}
               {selectedRow.recommended_action
                 ? ` · Action: ${selectedRow.recommended_action}`
@@ -400,23 +476,27 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
         ) : (
           <div className="grid gap-3 lg:grid-cols-3">
             <div className="h-80 rounded-lg border border-slate-200 bg-slate-50 lg:col-span-2 dark:border-slate-800 dark:bg-slate-950">
-              <ReactFlow
-                nodes={ftNodes}
-                edges={ftEdges}
-                fitView
-                nodesDraggable={false}
-                nodesConnectable={false}
-              >
-                <Background gap={16} size={1} />
-                <Controls showInteractive={false} />
-              </ReactFlow>
+              <ReactFlowProvider>
+                <ReactFlow
+                  nodes={ftNodes}
+                  edges={ftEdges}
+                  fitView
+                  nodesDraggable={false}
+                  nodesConnectable={false}
+                  proOptions={{ hideAttribution: true }}
+                >
+                  <FitViewOnLayout layoutKey={ftLayoutKey} />
+                  <Background gap={16} size={1} />
+                  <Controls showInteractive={false} />
+                </ReactFlow>
+              </ReactFlowProvider>
             </div>
             <div className="max-h-80 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
               <div className="font-semibold">
                 Minimal Cut Sets ({activeFt.minimal_cut_sets.length}
                 {activeFt.truncated ? ` of ${activeFt.total_cut_sets}` : ''})
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-500">
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                 Order-1 cut sets are Single-Point Faults (red).
               </p>
               <ul className="mt-2 space-y-1">
@@ -425,7 +505,7 @@ export function SafetyView({ snapshotId, payload, onHighlightImpact }: SafetyVie
                     key={`${cs.join('+')}-${i}`}
                     className={`rounded px-2 py-1 font-mono text-[10px] ${
                       cs.length === 1
-                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                         : 'bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >

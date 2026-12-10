@@ -2,30 +2,44 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
 from lxml import etree
-from rich.console import Console
 from rich.markup import escape as rich_escape
-from rich.table import Table
 
+from arction.cli_commands import (
+    console,
+    err_console,
+)
+from arction.cli_commands import (
+    print_diagnostics as _print_diagnostics,
+)
+from arction.cli_commands import (
+    resolve_graphs as _resolve_graphs,
+)
+from arction.cli_commands import (
+    run_drc_on_graphs as _run_drc_on_graphs,
+)
 from arction.cli_commands.alm import alm_app
 from arction.cli_commands.analyze import analyze_app
 from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
 from arction.core.diff import diff_architectures, render_diff_markdown
-from arction.core.graph import ArchitectureGraph, build_graph
-from arction.core.loader import Diagnostic, LoadedProject, export_json_schemas, load_project
-from arction.core.slicer import slice_project_variant
-from arction.drc import Severity, create_default_engine
+from arction.core.loader import export_json_schemas
 from arction.exporters.arxml import export_arxml
 from arction.exporters.bundle import build_ecu_slice_bundle, build_variant_bundle
 from arction.exporters.c_headers import export_c_headers
 from arction.exporters.dbc import export_dbc
-from arction.exporters.diagram import DiagramView, export_d2, export_mermaid
+from arction.exporters.diagram import (
+    DiagramView,
+    export_d2,
+    export_mermaid,
+    render_diff_subgraph_d2,
+)
 from arction.exporters.graph_json import export_graph_json, export_portal_data
 from arction.exporters.harness import export_harness
 from arction.exporters.icd import export_icd, export_icd_html
@@ -68,139 +82,8 @@ app.add_typer(sysml_app, name="sysml")
 app.add_typer(alm_app, name="alm")
 app.command("trace")(trace_cmd)
 
-console = Console()
-err_console = Console(stderr=True)
-
-
-def _print_diagnostics(diagnostics: list[Diagnostic], title: str = "Validation Errors") -> None:
-    table = Table(title=title, show_lines=False)
-    table.add_column("Code", style="bold red")
-    table.add_column("Location", style="cyan")
-    table.add_column("Message")
-    for diag in diagnostics:
-        table.add_row(
-            rich_escape(diag.code),
-            rich_escape(diag.location.format() if diag.location else "-"),
-            rich_escape(diag.message),
-        )
-    err_console.print(table)
-
-
-def _resolve_graphs(
-    project_path: Path,
-    *,
-    variant: str | None = None,
-    all_variants: bool = False,
-    use_default_variant: bool = False,
-) -> list[tuple[str | None, ArchitectureGraph]]:
-    """Load, optionally slice across variants, and validate ArchitectureGraph(s)."""
-    if all_variants and variant is not None:
-        err_console.print(
-            "[bold red]Error:[/bold red] Cannot combine --variant and --all-variants."
-        )
-        raise typer.Exit(code=2)
-
-    loaded: LoadedProject = load_project(project_path)
-    effective_variant = variant
-    if (
-        not all_variants
-        and effective_variant is None
-        and use_default_variant
-        and loaded.config.default_variant is not None
-    ):
-        effective_variant = loaded.config.default_variant
-
-    will_slice = all_variants or effective_variant is not None
-    full_graph, base_diags = build_graph(loaded, enforce_slot_uniqueness=not will_slice)
-    if base_diags:
-        _print_diagnostics(base_diags)
-        raise typer.Exit(code=1)
-
-    if all_variants:
-        variant_ids = sorted(full_graph.variants)
-        if not variant_ids:
-            return [(None, full_graph)]
-        graphs: list[tuple[str | None, ArchitectureGraph]] = []
-        for vid in variant_ids:
-            sliced = slice_project_variant(loaded, vid)
-            g, diags = build_graph(sliced)
-            if diags:
-                _print_diagnostics(diags, title=f"Validation Errors (variant: {vid})")
-                raise typer.Exit(code=1)
-            graphs.append((vid, g))
-        return graphs
-
-    if effective_variant is not None:
-        try:
-            sliced = slice_project_variant(loaded, effective_variant)
-        except ValueError as exc:
-            err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
-            raise typer.Exit(code=1) from exc
-        g, diags = build_graph(sliced)
-        if diags:
-            _print_diagnostics(diags, title=f"Validation Errors (variant: {effective_variant})")
-            raise typer.Exit(code=1)
-        return [(effective_variant, g)]
-
-    return [(None, full_graph)]
-
-
-def _run_drc_on_graphs(
-    graphs: list[tuple[str | None, ArchitectureGraph]],
-    *,
-    strict: bool,
-    fail_on_warning: bool,
-) -> None:
-    has_error = False
-    has_warning = False
-
-    for vid, graph in graphs:
-        try:
-            engine = create_default_engine(graph.config)
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            err_console.print(
-                f"[bold red]Error:[/bold red] Failed to load DRC plugins: {rich_escape(str(exc))}"
-            )
-            raise typer.Exit(code=1) from exc
-        findings = engine.run(graph)
-        label = f" \\[{rich_escape(vid)}]" if vid else ""
-        if not findings:
-            console.print(
-                f"[bold green]DRC PASSED{label}[/bold green] "
-                f"({len(engine.rules)} rule(s) checked, 0 findings)."
-            )
-            continue
-
-        table_title = f"DRC Findings ({vid})" if vid else "DRC Findings"
-        table = Table(title=table_title, show_lines=False)
-        table.add_column("Severity")
-        table.add_column("Rule", style="bold")
-        table.add_column("Location", style="cyan")
-        table.add_column("Message")
-
-        for f in findings:
-            style = (
-                "bold red"
-                if f.severity == Severity.ERROR
-                else "yellow"
-                if f.severity == Severity.WARNING
-                else "blue"
-            )
-            if f.severity == Severity.ERROR:
-                has_error = True
-            elif f.severity == Severity.WARNING:
-                has_warning = True
-            msg_text = f.message if not f.hint else f"{f.message}\nHint: {f.hint}"
-            table.add_row(
-                f"[{style}]{f.severity.value}[/{style}]",
-                rich_escape(f.rule_id),
-                rich_escape(f.location.format() if f.location else "-"),
-                rich_escape(msg_text),
-            )
-        err_console.print(table)
-
-    if (strict and has_error) or (fail_on_warning and has_warning):
-        raise typer.Exit(code=1)
+# Re-export shared helpers for backwards compatibility with callers/tests
+_ = _print_diagnostics
 
 
 @app.command()
@@ -221,9 +104,9 @@ def check(
     """Run Stage 1-2 parsing, schema validation, reference resolution, and uniqueness checks."""
     graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
     for vid, graph in graphs:
-        tag = f" \\[{vid}]" if vid else ""
+        tag = f" \\[{rich_escape(vid)}]" if vid else ""
         console.print(
-            f"[bold green]OK{tag}[/bold green] {graph.config.project_name}: "
+            f"[bold green]OK{tag}[/bold green] {rich_escape(graph.config.project_name)}: "
             f"{len(graph.requirements)} reqs, {len(graph.components)} components, "
             f"{len(graph.chains)} chains, {len(graph.signals)} signals, "
             f"{len(graph.frames)} frames, {len(graph.ecus)} ECUs, {len(graph.buses)} buses."
@@ -348,6 +231,26 @@ def export_cmd(
                     console.print(f"[green]Wrote[/green] {p}")
                 for w in hrn_warns:
                     console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
+        if fmt == "graph-json" and all_variants and graphs:
+            proj_name = graphs[0][1].config.project_name
+            variant_entries = [
+                {
+                    "id": vid or "default",
+                    "path": f"{vid}/graph.json" if vid is not None else "graph.json",
+                }
+                for vid, _g in graphs
+            ]
+            manifest = {
+                "schema_version": "2.1",
+                "project_name": proj_name,
+                "variants": variant_entries,
+            }
+            manifest_path = out / "manifest.json"
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(
+                json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            console.print(f"[green]Wrote[/green] {manifest_path}")
     except OSError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
@@ -379,8 +282,58 @@ def diagram(
         Path,
         typer.Option("--out", "-o", help="Output directory for generated diagrams."),
     ] = Path("dist/diagrams"),
+    diff_base: Annotated[
+        str | None,
+        typer.Option("--diff-base", help="Base Git ref or directory for subgraph diff diagram."),
+    ] = None,
+    diff_head: Annotated[
+        str | None,
+        typer.Option("--diff-head", help="Head Git ref or directory for subgraph diff diagram."),
+    ] = None,
 ) -> None:
     """Generate deterministic read-only architectural diagrams (Mermaid or D2)."""
+    if diff_base is not None or diff_head is not None:
+        if not diff_base or not diff_head:
+            err_console.print(
+                "[bold red]Error:[/bold red] Both --diff-base and --diff-head must be provided."
+            )
+            raise typer.Exit(code=2)
+        try:
+            report = diff_architectures(
+                diff_base, diff_head, repo_dir=path, variant=variant, include_drc=False
+            )
+            out.mkdir(parents=True, exist_ok=True)
+            if fmt == "mermaid":
+                target = out / "diff_subgraph.mmd"
+                target.write_text(report.diff_subgraph_mermaid, encoding="utf-8")
+            else:
+                # Re-materialize head/base graphs for D2 diff subgraph rendering
+                from arction.core.diff import _materialize_ref_or_path
+                from arction.core.graph import build_graph as _bg
+                from arction.core.loader import load_project as _lp
+
+                with (
+                    _materialize_ref_or_path(diff_base, repo_dir=path) as b_dir,
+                    _materialize_ref_or_path(diff_head, repo_dir=path) as h_dir,
+                ):
+                    b_g, _ = _bg(_lp(b_dir), enforce_slot_uniqueness=False)
+                    h_g, _ = _bg(_lp(h_dir), enforce_slot_uniqueness=False)
+                d2_text = render_diff_subgraph_d2(
+                    h_g,
+                    added_ids=set(report.added_entities),
+                    modified_ids=set(report.modified_entities),
+                    removed_ids=set(report.removed_entities),
+                    base_graph=b_g,
+                    hops=2,
+                )
+                target = out / "diff_subgraph.d2"
+                target.write_text(d2_text, encoding="utf-8")
+            console.print(f"[green]Wrote[/green] {target}")
+        except (ValueError, RuntimeError, OSError) as exc:
+            err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
+            raise typer.Exit(code=1) from exc
+        return
+
     graphs = _resolve_graphs(
         path, variant=variant, all_variants=all_variants, use_default_variant=True
     )
@@ -554,15 +507,16 @@ def import_dbc_cmd(
     try:
         report = import_dbc(dbc_file, bus, out, bitrate_kbps=bitrate_kbps)
     except (ValueError, OSError) as exc:
-        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
     console.print(
-        f"[bold green]Imported[/bold green] {dbc_file.name} -> {out} "
+        f"[bold green]Imported[/bold green] {rich_escape(dbc_file.name)} -> "
+        f"{rich_escape(str(out))} "
         f"({report.ecu_count} ECUs, {report.frame_count} frames, {report.signal_count} signals)"
     )
     for w in report.warnings:
-        console.print(f"[yellow]WARN:[/yellow] {w}")
+        console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
 
 
 @import_app.command("arxml")
@@ -577,17 +531,18 @@ def import_arxml_cmd(
     try:
         report = import_arxml(arxml_file, out)
     except (ValueError, OSError, etree.XMLSyntaxError) as exc:
-        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
     console.print(
-        f"[bold green]Imported[/bold green] {arxml_file.name} -> {out} "
+        f"[bold green]Imported[/bold green] {rich_escape(arxml_file.name)} -> "
+        f"{rich_escape(str(out))} "
         f"({report.bus_count} buses, {report.ecu_count} ECUs, {report.frame_count} frames, "
         f"{report.signal_count} signals, {report.service_count} services, "
         f"{report.component_count} components)"
     )
     for w in report.warnings:
-        console.print(f"[yellow]WARN:[/yellow] {w}")
+        console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
 
 
 @app.command("portal-data")
@@ -612,7 +567,7 @@ def portal_data_cmd(
         ),
     ] = False,
 ) -> None:
-    """Export normalized Graph JSON v2.0 datasets and manifest.json for the Web Explorer."""
+    """Export normalized Graph JSON v2.1 datasets and manifest.json for the Web Explorer."""
     graphs = _resolve_graphs(path, all_variants=True)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
     try:

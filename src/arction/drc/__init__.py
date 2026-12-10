@@ -35,7 +35,7 @@ from arction.schema.project import ArctionConfig
 
 
 def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
-    """Create a DRCEngine preloaded with all 11 built-in automotive DRC rules + plugins."""
+    """Create a DRCEngine preloaded with all 16 built-in automotive DRC rules + plugins."""
     rules: list[BaseRule] = [
         BitOverlapAndBoundsRule(),
         BusLoadRule(),

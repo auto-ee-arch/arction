@@ -215,6 +215,50 @@ class SafetySignalProtectionRule(BaseRule):
                         )
                     )
 
+                # Verify AUTOSAR E2E Profile minimum CRC and Counter bit widths
+                min_widths = {
+                    E2EProfile.PROFILE_01: (8, 4),
+                    E2EProfile.PROFILE_04: (32, 16),
+                    E2EProfile.PROFILE_05: (16, 8),
+                    E2EProfile.PROFILE_11: (8, 4),
+                }.get(frame.e2e_protection.profile)
+                if min_widths is not None and not reported_unpacked_e2e:
+                    min_crc_bits, min_cnt_bits = min_widths
+                    crc_sig = graph.signals.get(frame.e2e_protection.crc_signal_ref)
+                    cnt_sig = graph.signals.get(frame.e2e_protection.counter_signal_ref)
+                    if crc_sig is not None and crc_sig.bit_length < min_crc_bits:
+                        reported_unpacked_e2e = True
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=frame.id,
+                                location=frame_loc,
+                                message=(
+                                    f"Frame '{frame.id}' E2E CRC signal '{crc_sig.id}' has "
+                                    f"bit_length={crc_sig.bit_length}, below minimum "
+                                    f"{min_crc_bits} bits required for "
+                                    f"{frame.e2e_protection.profile.value}"
+                                ),
+                            )
+                        )
+                    if cnt_sig is not None and cnt_sig.bit_length < min_cnt_bits:
+                        reported_unpacked_e2e = True
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=frame.id,
+                                location=frame_loc,
+                                message=(
+                                    f"Frame '{frame.id}' E2E Counter signal '{cnt_sig.id}' has "
+                                    f"bit_length={cnt_sig.bit_length}, below minimum "
+                                    f"{min_cnt_bits} bits required for "
+                                    f"{frame.e2e_protection.profile.value}"
+                                ),
+                            )
+                        )
+
         # Also check safety signals routed across buses without any CAN/LIN Frame
         for route in graph.sorted_values(graph.routings):
             if route.signal_ref is None or route.signal_ref in checked_signals:
@@ -530,7 +574,8 @@ class RedundancyIndependenceRule(BaseRule):
                     dst_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(dst_c, [])}
                     deps_s: set[str] = set()
                     if step.interface.startswith("sig:"):
-                        for fid in frames_by_sig.get(step.interface, []):
+                        step_fids = set(frames_by_sig.get(step.interface, []))
+                        for fid in sorted(step_fids):
                             for b in graph.frame_bindings_by_frame.get(fid, []):
                                 fb = b.frame_binding
                                 if fb is not None and (
@@ -541,7 +586,11 @@ class RedundancyIndependenceRule(BaseRule):
                                     deps_s.add(fb.bus_ref)
                                     deps_s.add(fid)
                         for r in graph.routings.values():
-                            if r.signal_ref == step.interface:
+                            if r.signal_ref == step.interface or (
+                                r.signal_ref is None
+                                and r.frame_ref is not None
+                                and r.frame_ref in step_fids
+                            ):
                                 deps_s.add(r.gateway_ecu_ref)
                                 deps_s.add(r.source_bus_ref)
                                 deps_s.add(r.target_bus_ref)

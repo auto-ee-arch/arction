@@ -161,6 +161,7 @@ export interface BusMetric {
   bitrate_kbps: number;
   data_bitrate_kbps: number | null;
   vlan_id: number | null;
+  security_zone?: string | null;
   wake_capable: boolean;
   load_percent: number;
   warn_threshold_pct: number;
@@ -170,6 +171,8 @@ export interface BusMetric {
   service_count: number;
   nodes: string[];
 }
+
+export type NetworkBusInfo = BusMetric;
 
 export interface ByteCell {
   byte: number;
@@ -381,6 +384,8 @@ export interface PowerInInfo {
   source_ref: string;
   nominal_voltage_v: number;
   max_current_a: number;
+  connector_id?: string | null;
+  pin?: string | null;
 }
 
 export interface PhysicalEcu {
@@ -393,9 +398,29 @@ export interface PhysicalEcu {
   wake_capable: boolean;
   ip_address: string | null;
   power_in: PowerInInfo | null;
+  power_in_redundant?: PowerInInfo | null;
   req_refs: string[];
   allocated_components: string[];
   connectors: PhysicalConnector[];
+}
+
+export interface HarnessWireInfo {
+  id: string;
+  name: string;
+  from_label: string;
+  to_label: string;
+  gauge_mm2: number;
+  color: string;
+  signal_or_bus: string | null;
+  twisted_with: string | null;
+}
+
+export interface HarnessInfo {
+  id: string;
+  name: string;
+  asil: AsilLevel;
+  wire_count: number;
+  wires: HarnessWireInfo[];
 }
 
 export interface PhysicalBus {
@@ -431,6 +456,7 @@ export interface PhysicalTopologyEdge {
 export interface PhysicalViewpoint {
   ecus: PhysicalEcu[];
   buses: PhysicalBus[];
+  harnesses?: HarnessInfo[];
   nodes: PhysicalTopologyNode[];
   edges: PhysicalTopologyEdge[];
 }
@@ -439,6 +465,7 @@ export interface FuseConsumerInfo {
   ecu_id: string;
   ecu_name: string;
   max_current_a: number;
+  feed_kind?: 'primary' | 'redundant';
 }
 
 export interface FuseChannelInfo {
@@ -569,6 +596,9 @@ export interface ChainLatencyInfo {
   jitter_ms: number | null;
   slack_ms: number | null;
   within_budget: boolean;
+  assumed_wcet_components?: string[];
+  unschedulable_frames?: string[];
+  critical_path?: string[];
 }
 
 export interface CanBusRtaInfo {
@@ -706,7 +736,7 @@ export interface SearchIndexEntry {
 
 export interface DrcFinding {
   rule_id: string;
-  severity: 'error' | 'warning' | 'info' | string;
+  severity: 'error' | 'warning' | 'info' | 'ERROR' | 'WARNING' | 'INFO' | string;
   entity_id: string | null;
   location: string | null;
   message: string;

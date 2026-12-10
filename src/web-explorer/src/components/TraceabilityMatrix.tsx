@@ -1,5 +1,5 @@
 import { CheckSquare, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getAsilBadgeClasses } from '../lib/badgeStyles';
 import type { GraphPayload } from '../types/graph';
 
@@ -23,6 +23,17 @@ export function TraceabilityMatrix({
   const [asilFilter, setAsilFilter] = useState('ALL');
   const [gapsOnly, setGapsOnly] = useState(false);
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -50,7 +61,13 @@ export function TraceabilityMatrix({
   return (
     <div
       role="dialog"
+      aria-modal="true"
       aria-label="ASPICE Traceability Matrix"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
     >
       <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from arction.schema.common import (
     ASIL,
@@ -83,6 +84,16 @@ class ECU(BaseEntity):
     power_in: PowerInput | None = None
     power_in_redundant: PowerInput | None = None
     connectors: list[Connector] = Field(default_factory=list)
+
+    @field_validator("ip_address")
+    @classmethod
+    def _validate_ip_address(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                ipaddress.ip_address(v)
+            except ValueError as exc:
+                raise ValueError(f"Invalid ip_address {v!r}: {exc}") from exc
+        return v
 
     @model_validator(mode="after")
     def _validate_ecu_asil(self) -> ECU:

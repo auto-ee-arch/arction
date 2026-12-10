@@ -11,7 +11,7 @@ from arction.core.loader import LoadedProject
 from arction.core.variant_expr import evaluate_variant_spec
 from arction.schema.behavior import Sequence as BehaviorSequence
 from arction.schema.behavior import StateMachine
-from arction.schema.common import BaseEntity, VariantSpec, parse_port_ref
+from arction.schema.common import BaseEntity, VariantSpec, parse_port_ref, parse_state_ref
 from arction.schema.deployment import CommunicationBinding
 from arction.schema.functional import FunctionalChain, LogicalComponent
 from arction.schema.harness import (
@@ -23,7 +23,8 @@ from arction.schema.harness import (
     SpliceEndpoint,
     Wire,
 )
-from arction.schema.interfaces import Frame
+from arction.schema.interfaces import DiagnosticDid, DiagnosticDtc, Frame
+from arction.schema.project import AlmSettings, SysmlSettings
 from arction.schema.topology import ECU, NetworkBus, PowerDomain
 from arction.schema.variants import FeatureFlag, VehicleVariant
 
@@ -86,21 +87,44 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
     variant = variant_map[variant_id]
     features = {f.id: f for f in project.features}
 
+    sliced_reqs = [r for r in project.requirements if _is_active(r.variants, variant, features)]
+    sliced_signals = [s for s in project.signals if _is_active(s.variants, variant, features)]
+    sliced_services = [s for s in project.services if _is_active(s.variants, variant, features)]
+    active_signal_ids = {s.id for s in sliced_signals}
+    active_service_ids = {s.id for s in sliced_services}
+    active_iface_ids = active_signal_ids | active_service_ids
+
     sliced_components: list[LogicalComponent] = []
     for comp in project.logical_components:
         if not _is_active(comp.variants, variant, features):
             continue
-        active_inputs = [p for p in comp.inputs if _is_active(p.variants, variant, features)]
-        active_outputs = [p for p in comp.outputs if _is_active(p.variants, variant, features)]
+        active_inputs = [
+            p
+            for p in comp.inputs
+            if _is_active(p.variants, variant, features) and p.interface_ref in active_iface_ids
+        ]
+        active_outputs = [
+            p
+            for p in comp.outputs
+            if _is_active(p.variants, variant, features) and p.interface_ref in active_iface_ids
+        ]
         sliced_components.append(
             comp.model_copy(update={"inputs": active_inputs, "outputs": active_outputs})
         )
+    active_comp_ids = {c.id for c in sliced_components}
 
     sliced_chains: list[FunctionalChain] = []
     for chain in project.functional_chains:
         if not _is_active(chain.variants, variant, features):
             continue
-        active_steps = [s for s in chain.steps if _is_active(s.variants, variant, features)]
+        active_steps = [
+            s
+            for s in chain.steps
+            if _is_active(s.variants, variant, features)
+            and s.interface in active_iface_ids
+            and parse_port_ref(s.from_port)[0] in active_comp_ids
+            and parse_port_ref(s.to_port)[0] in active_comp_ids
+        ]
         if active_steps:
             sliced_chains.append(chain.model_copy(update={"steps": active_steps}))
     active_chain_ids = {c.id for c in sliced_chains}
@@ -121,33 +145,74 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         sliced_state_machines.append(
             sm.model_copy(update={"states": active_states, "transitions": active_transitions})
         )
+    active_sm_ids = {sm.id for sm in sliced_state_machines}
 
     sliced_sequences: list[BehaviorSequence] = []
     for seq in project.sequences:
         if not _is_active(seq.variants, variant, features):
             continue
-        active_msgs = [m for m in seq.messages if _is_active(m.variants, variant, features)]
+        if seq.chain_ref is not None and seq.chain_ref not in active_chain_ids:
+            continue
+        if seq.in_state is not None:
+            sm_prefix = parse_state_ref(seq.in_state)[0]
+            if sm_prefix not in active_sm_ids:
+                continue
+        active_msgs = [
+            m
+            for m in seq.messages
+            if _is_active(m.variants, variant, features)
+            and m.interface in active_iface_ids
+            and parse_port_ref(m.from_port)[0] in active_comp_ids
+            and parse_port_ref(m.to_port)[0] in active_comp_ids
+        ]
         if active_msgs:
             sliced_sequences.append(seq.model_copy(update={"messages": active_msgs}))
 
     sliced_timing_constraints = [
-        tc for tc in project.timing_constraints if _is_active(tc.variants, variant, features)
+        tc
+        for tc in project.timing_constraints
+        if _is_active(tc.variants, variant, features)
+        and (tc.chain_ref is None or tc.chain_ref in active_chain_ids)
+        and (
+            tc.transition_from is None
+            or parse_state_ref(tc.transition_from)[0] in active_sm_ids
+        )
+        and (
+            tc.transition_to is None
+            or parse_state_ref(tc.transition_to)[0] in active_sm_ids
+        )
     ]
 
     sliced_frames: list[Frame] = []
     for frame in project.frames:
         if not _is_active(frame.variants, variant, features):
             continue
-        active_mappings = [m for m in frame.signals if _is_active(m.variants, variant, features)]
+        active_mappings = [
+            m
+            for m in frame.signals
+            if _is_active(m.variants, variant, features) and m.signal_ref in active_signal_ids
+        ]
         sliced_frames.append(frame.model_copy(update={"signals": active_mappings}))
+    active_frame_ids = {f.id for f in sliced_frames}
 
-    sliced_reqs = [r for r in project.requirements if _is_active(r.variants, variant, features)]
-    sliced_signals = [s for s in project.signals if _is_active(s.variants, variant, features)]
-    sliced_services = [s for s in project.services if _is_active(s.variants, variant, features)]
-    sliced_dids = [d for d in project.dids if _is_active(d.variants, variant, features)]
-    sliced_dtcs = [d for d in project.dtcs if _is_active(d.variants, variant, features)]
-    sliced_ecus = [e for e in project.ecus if _is_active(e.variants, variant, features)]
-    active_ecu_ids = {e.id for e in sliced_ecus}
+    sliced_dids: list[DiagnosticDid] = []
+    for did in project.dids:
+        if not _is_active(did.variants, variant, features):
+            continue
+        pruned_sigs = [s for s in did.signal_refs if s in active_signal_ids]
+        if did.signal_refs and not pruned_sigs:
+            continue
+        sliced_dids.append(did.model_copy(update={"signal_refs": pruned_sigs}))
+
+    sliced_dtcs: list[DiagnosticDtc] = []
+    for dtc in project.dtcs:
+        if not _is_active(dtc.variants, variant, features):
+            continue
+        pruned_sigs = [s for s in dtc.signal_refs if s in active_signal_ids]
+        sliced_dtcs.append(dtc.model_copy(update={"signal_refs": pruned_sigs}))
+
+    pre_ecus = [e for e in project.ecus if _is_active(e.variants, variant, features)]
+    active_ecu_ids = {e.id for e in pre_ecus}
 
     sliced_networks: list[NetworkBus] = []
     for b in project.networks:
@@ -155,16 +220,38 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             continue
         pruned_nodes = [n for n in b.nodes if n in active_ecu_ids]
         sliced_networks.append(b.model_copy(update={"nodes": pruned_nodes}))
+    active_bus_ids = {b.id for b in sliced_networks}
 
     sliced_pdoms: list[PowerDomain] = []
+    active_fuse_ids: set[str] = set()
     for p in project.power_domains:
         if not _is_active(p.variants, variant, features):
             continue
         active_channels = [ch for ch in p.channels if _is_active(ch.variants, variant, features)]
+        active_fuse_ids.update(ch.id for ch in active_channels)
         host_ref = p.host_ecu_ref if p.host_ecu_ref in active_ecu_ids else None
         sliced_pdoms.append(
             p.model_copy(update={"host_ecu_ref": host_ref, "channels": active_channels})
         )
+
+    sliced_ecus: list[ECU] = []
+    for ecu in pre_ecus:
+        updates: dict[str, object] = {}
+        if ecu.power_in is not None and ecu.power_in.source_ref not in active_fuse_ids:
+            updates["power_in"] = None
+        if (
+            ecu.power_in_redundant is not None
+            and ecu.power_in_redundant.source_ref not in active_fuse_ids
+        ):
+            updates["power_in_redundant"] = None
+        sliced_ecus.append(ecu.model_copy(update=updates) if updates else ecu)
+
+    def _endpoint_active(ep: Endpoint) -> bool:
+        if isinstance(ep, EcuPinEndpoint):
+            return ep.ecu_ref in active_ecu_ids
+        if isinstance(ep, FuseEndpoint):
+            return ep.fuse_ref in active_fuse_ids
+        return True
 
     sliced_harnesses: list[Harness] = []
     active_wire_ids: set[str] = set()
@@ -172,7 +259,15 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
     for hrn in project.harnesses:
         if not _is_active(hrn.variants, variant, features):
             continue
-        active_wires = [w for w in hrn.wires if _is_active(w.variants, variant, features)]
+        active_wires = [
+            w
+            for w in hrn.wires
+            if _is_active(w.variants, variant, features)
+            and _endpoint_active(w.from_end)
+            and _endpoint_active(w.to_end)
+            and (w.bus_ref is None or w.bus_ref in active_bus_ids)
+            and (w.fuse_ref is None or w.fuse_ref in active_fuse_ids)
+        ]
         active_wire_ids.update(w.id for w in active_wires)
         pre_harnesses.append((hrn, active_wires))
     for hrn, active_wires in pre_harnesses:
@@ -189,7 +284,11 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         sliced_harnesses.append(hrn.model_copy(update={"wires": cleaned_wires}))
 
     sliced_allocs = [
-        a for a in project.software_allocations if _is_active(a.variants, variant, features)
+        a
+        for a in project.software_allocations
+        if _is_active(a.variants, variant, features)
+        and a.component_ref in active_comp_ids
+        and a.ecu_ref in active_ecu_ids
     ]
 
     sliced_bindings: list[CommunicationBinding] = []
@@ -198,7 +297,11 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             continue
         if bind.frame_binding is not None:
             fb = bind.frame_binding
-            if fb.tx_ecu_ref not in active_ecu_ids:
+            if (
+                fb.frame_ref not in active_frame_ids
+                or fb.bus_ref not in active_bus_ids
+                or fb.tx_ecu_ref not in active_ecu_ids
+            ):
                 continue
             pruned_rx = [r for r in fb.rx_ecu_refs if r in active_ecu_ids]
             sliced_bindings.append(
@@ -208,7 +311,11 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             )
         elif bind.service_binding is not None:
             sb = bind.service_binding
-            if sb.provider_ecu_ref not in active_ecu_ids:
+            if (
+                sb.service_ref not in active_service_ids
+                or sb.bus_ref not in active_bus_ids
+                or sb.provider_ecu_ref not in active_ecu_ids
+            ):
                 continue
             pruned_cons = [c for c in sb.consumer_ecu_refs if c in active_ecu_ids]
             sliced_bindings.append(
@@ -224,10 +331,26 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             sliced_bindings.append(bind)
 
     sliced_routings = [
-        r for r in project.signal_routings if _is_active(r.variants, variant, features)
+        r
+        for r in project.signal_routings
+        if _is_active(r.variants, variant, features)
+        and r.gateway_ecu_ref in active_ecu_ids
+        and r.source_bus_ref in active_bus_ids
+        and r.target_bus_ref in active_bus_ids
+        and (r.frame_ref is None or r.frame_ref in active_frame_ids)
+        and (r.signal_ref is None or r.signal_ref in active_signal_ids)
+        and (r.target_frame_ref is None or r.target_frame_ref in active_frame_ids)
     ]
     sliced_pinouts = [
-        p for p in project.pinout_mappings if _is_active(p.variants, variant, features)
+        p
+        for p in project.pinout_mappings
+        if _is_active(p.variants, variant, features)
+        and p.ecu_ref in active_ecu_ids
+        and (not p.logical_ref.startswith("bus:") or p.logical_ref in active_bus_ids)
+        and (
+            not p.logical_ref.startswith("comp:")
+            or parse_port_ref(p.logical_ref)[0] in active_comp_ids
+        )
     ]
     kept_ids = _collect_surviving_ids(
         entity_groups=(
@@ -547,24 +670,32 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             )
 
     # 5c. Retain explicit harness wires whose endpoints remain valid in this ECU slice
-    def _ep_valid_in_slice(ep: Endpoint) -> bool:
+    def _ep_valid_in_harness(
+        ep: Endpoint, local_splices: set[str], local_inlines: set[str]
+    ) -> bool:
         if isinstance(ep, EcuPinEndpoint):
             return ep.ecu_ref == ecu_id
         if isinstance(ep, FuseEndpoint):
             return ep.fuse_ref in needed_fuse_ids
-        return isinstance(ep, (SpliceEndpoint, InlineEndpoint))
+        if isinstance(ep, SpliceEndpoint):
+            return ep.splice_ref in local_splices
+        if isinstance(ep, InlineEndpoint):
+            return ep.inline_ref in local_inlines
+        return False
 
     def _ep_touches_ecu(ep: Endpoint) -> bool:
         return isinstance(ep, EcuPinEndpoint) and ep.ecu_ref == ecu_id
 
     kept_harnesses: list[Harness] = []
     for hrn in graph.sorted_values(graph.harnesses):
+        local_splices = {s.id for s in hrn.splices}
+        local_inlines = {i.id for i in hrn.inline_connectors}
         candidate_wires = [
             w
             for w in hrn.wires
             if (_ep_touches_ecu(w.from_end) or _ep_touches_ecu(w.to_end))
-            and _ep_valid_in_slice(w.from_end)
-            and _ep_valid_in_slice(w.to_end)
+            and _ep_valid_in_harness(w.from_end, local_splices, local_inlines)
+            and _ep_valid_in_harness(w.to_end, local_splices, local_inlines)
             and (w.bus_ref is None or w.bus_ref in kept_bus_ids)
             and (w.fuse_ref is None or w.fuse_ref in needed_fuse_ids)
         ]
@@ -615,6 +746,23 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         if sid in graph.services
     ]
 
+    # Retain UDS diagnostics (DIDs / DTCs) tied to signals kept in this ECU slice
+    kept_dids: list[DiagnosticDid] = []
+    for did in graph.sorted_values(graph.dids):
+        pruned_sigs = [s for s in did.signal_refs if s in kept_signal_ids]
+        if pruned_sigs:
+            kept_dids.append(
+                _strip_variant_expr(did.model_copy(update={"signal_refs": pruned_sigs}))
+            )
+
+    kept_dtcs: list[DiagnosticDtc] = []
+    for dtc in graph.sorted_values(graph.dtcs):
+        pruned_sigs = [s for s in dtc.signal_refs if s in kept_signal_ids]
+        if pruned_sigs:
+            kept_dtcs.append(
+                _strip_variant_expr(dtc.model_copy(update={"signal_refs": pruned_sigs}))
+            )
+
     # 6. Retain only requirements referenced by surviving entities
     needed_req_ids: set[str] = set()
     for entity in (
@@ -623,6 +771,8 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         *kept_signals,
         *kept_frames,
         *kept_services,
+        *kept_dids,
+        *kept_dtcs,
         *sliced_ecus,
         *sliced_buses,
         *sliced_pdoms,
@@ -651,6 +801,8 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             kept_signals,
             kept_frames,
             kept_services,
+            kept_dids,
+            kept_dtcs,
             sliced_ecus,
             sliced_buses,
             kept_allocs,
@@ -662,7 +814,16 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         harnesses=kept_harnesses,
     )
 
-    sliced_config = graph.config.model_copy(update={"default_variant": None})
+    # Scrub OEM-internal ALM/SysML/plugin settings from Tier-1 supplier slice config
+    clean_drc_cfg = graph.config.drc.model_copy(update={"plugins": []})
+    sliced_config = graph.config.model_copy(
+        update={
+            "default_variant": None,
+            "alm": AlmSettings(),
+            "sysml": SysmlSettings(),
+            "drc": clean_drc_cfg,
+        }
+    )
     sliced_project = LoadedProject(
         root=Path("."),
         config=sliced_config,
@@ -673,6 +834,8 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         signals=kept_signals,
         frames=kept_frames,
         services=kept_services,
+        dids=kept_dids,
+        dtcs=kept_dtcs,
         ecus=sliced_ecus,
         networks=sliced_buses,
         power_domains=sliced_pdoms,
@@ -685,7 +848,18 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         variants=[],
         locations={k: v for k, v in graph.locations.items() if k in kept_ids},
     )
-    sliced_graph, diags = build_graph(sliced_project)
+    is_unsliced_150 = bool(graph.variants) and any(
+        e.variants not in (["all"], "all")
+        for e in (
+            *graph.frames.values(),
+            *graph.services.values(),
+            *graph.pinouts.values(),
+            *graph.comm_bindings.values(),
+        )
+    )
+    sliced_graph, diags = build_graph(
+        sliced_project, enforce_slot_uniqueness=not is_unsliced_150
+    )
     if diags:
         summary = "; ".join(d.format() for d in diags)
         raise RuntimeError(f"Internal error while slicing ECU '{ecu_id}': {summary}")

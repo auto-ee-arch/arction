@@ -65,6 +65,7 @@ class LatencyDelta(BaseModel):
     base_wcrt_ms: float | None = None
     head_wcrt_ms: float | None = None
     delta_ms: float | None = None
+    removed: bool = False
 
 
 class DiffReport(BaseModel):
@@ -112,8 +113,10 @@ def _safe_tar_extract(tar: tarfile.TarFile, dest: Path) -> None:
     else:
         resolved_dest = dest.resolve()
         for member in tar.getmembers():
+            if member.issym() or member.islnk():
+                raise RuntimeError(f"Unsafe tar link entry '{member.name}'")
             member_path = (dest / member.name).resolve()
-            if not str(member_path).startswith(str(resolved_dest)):
+            if not member_path.is_relative_to(resolved_dest):
                 raise RuntimeError(f"Unsafe tar path '{member.name}'")
         tar.extractall(path=dest)
 
@@ -126,7 +129,7 @@ def _materialize_ref_or_path(
 ) -> Iterator[Path]:
     """Yield a directory path for either an existing local dir or a Git ref via `git archive`."""
     candidate = Path(ref_or_path)
-    if repo_dir is None and candidate.is_dir():
+    if candidate.is_dir():
         yield candidate.resolve()
         return
 
@@ -224,7 +227,14 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
         eff_asil = max(ecu.asil, ecu.asil_capability)
         snaps[ecu.id] = (ecu.model_dump(mode="json"), eff_asil)
     for bus in graph.buses.values():
-        snaps[bus.id] = (bus.model_dump(mode="json"), bus.asil)
+        eff = bus.asil
+        for bind in graph.frame_bindings_by_bus.get(bus.id, []):
+            if bind.frame_binding is not None and bind.frame_binding.frame_ref in snaps:
+                eff = max(eff, snaps[bind.frame_binding.frame_ref][1])
+        for bind in graph.service_bindings_by_bus.get(bus.id, []):
+            if bind.service_binding is not None and bind.service_binding.service_ref in snaps:
+                eff = max(eff, snaps[bind.service_binding.service_ref][1])
+        snaps[bus.id] = (bus.model_dump(mode="json"), eff)
     for pdom in graph.power_domains.values():
         eff = pdom.asil
         ch_ids = {ch.id for ch in pdom.channels}
@@ -238,9 +248,19 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
                 eff = max(eff, ecu.asil, ecu.asil_capability)
         snaps[pdom.id] = (pdom.model_dump(mode="json"), eff)
     for hrn in graph.harnesses.values():
-        snaps[hrn.id] = (hrn.model_dump(mode="json"), hrn.asil)
-    for rating in graph.fmea_ratings.values():
-        snaps[rating.failure_mode_id] = (rating.model_dump(mode="json"), ASIL.QM)
+        eff = hrn.asil
+        for w in hrn.wires:
+            if w.bus_ref is not None and w.bus_ref in snaps:
+                eff = max(eff, snaps[w.bus_ref][1])
+            if w.fuse_ref is not None:
+                pdom_id = graph.fuse_to_domain.get(w.fuse_ref)
+                if pdom_id is not None and pdom_id in snaps:
+                    eff = max(eff, snaps[pdom_id][1])
+            for ep in (w.from_end, w.to_end):
+                ecu_ref = getattr(ep, "ecu_ref", None)
+                if ecu_ref is not None and ecu_ref in snaps:
+                    eff = max(eff, snaps[ecu_ref][1])
+        snaps[hrn.id] = (hrn.model_dump(mode="json"), eff)
     for alloc in graph.allocations.values():
         eff_asil = alloc.asil
         if alloc.partition_asil is not None:
@@ -262,9 +282,39 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
             eff = max(eff, snaps[route.signal_ref][1])
         if route.frame_ref is not None and route.frame_ref in snaps:
             eff = max(eff, snaps[route.frame_ref][1])
+        if route.target_frame_ref is not None and route.target_frame_ref in snaps:
+            eff = max(eff, snaps[route.target_frame_ref][1])
         snaps[route.id] = (route.model_dump(mode="json"), eff)
     for pinout in graph.pinouts.values():
-        snaps[pinout.id] = (pinout.model_dump(mode="json"), pinout.asil)
+        eff = pinout.asil
+        if pinout.logical_ref.startswith("bus:") and pinout.logical_ref in snaps:
+            eff = max(eff, snaps[pinout.logical_ref][1])
+        elif pinout.logical_ref.startswith("comp:"):
+            comp_id = pinout.logical_ref.split(".in.", 1)[0].split(".out.", 1)[0]
+            if comp_id in snaps:
+                eff = max(eff, snaps[comp_id][1])
+        snaps[pinout.id] = (pinout.model_dump(mode="json"), eff)
+    # Propagate effective ASIL to FmeaRating overlays (never blindly QM) so modifying
+    # safety FMEA ratings or closing action items requires Safety Engineer review.
+    for rating in graph.fmea_ratings.values():
+        eff = ASIL.QM
+        fm_id = rating.failure_mode_id
+        if fm_id.startswith("fm:"):
+            body = fm_id[3:]
+            # failure_mode_id format: fm:<entity_id>.<mode_suffix>
+            candidate_eid = body.rsplit(".", 1)[0] if "." in body else body
+            if candidate_eid in snaps:
+                eff = max(eff, snaps[candidate_eid][1])
+            elif candidate_eid in graph.fuse_to_domain:
+                pdom_id = graph.fuse_to_domain[candidate_eid]
+                if pdom_id in snaps:
+                    eff = max(eff, snaps[pdom_id][1])
+            else:
+                # Fallback: any unmatched/safety-file overlay conservatively requires safety review
+                eff = ASIL.ASIL_A
+        else:
+            eff = ASIL.ASIL_A
+        snaps[rating.failure_mode_id] = (rating.model_dump(mode="json"), eff)
     return snaps
 
 
@@ -371,6 +421,15 @@ def _detect_breaking_changes(
                     entity_id=frm_id,
                     variant=variant,
                     reason=f"Frame '{frm_id}' DLC shrunk: {base_frm.dlc} -> {head_frm.dlc}",
+                )
+            )
+        elif head_frm.dlc > base_frm.dlc:
+            changes.append(
+                BreakingChange(
+                    kind="FRAME_DLC_GROWN",
+                    entity_id=frm_id,
+                    variant=variant,
+                    reason=f"Frame '{frm_id}' DLC grew: {base_frm.dlc} -> {head_frm.dlc}",
                 )
             )
         head_map = {m.signal_ref: m for m in head_frm.signals}
@@ -492,15 +551,28 @@ def _detect_breaking_changes(
                 )
             )
 
-    # 4. Communication Bindings (transport endpoint / bus / sender changes)
+    # 4. Communication Bindings (transport endpoint / bus / sender changes & deletions)
     for bind_id, base_bind in sorted(base_graph.comm_bindings.items()):
         head_bind = head_graph.comm_bindings.get(bind_id)
         if head_bind is None:
+            changes.append(
+                BreakingChange(
+                    kind="BINDING_DELETED",
+                    entity_id=bind_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"CommunicationBinding '{bind_id}' was deleted",
+                )
+            )
             continue
         if base_bind.frame_binding is not None and head_bind.frame_binding is not None:
             bfb = base_bind.frame_binding
             hfb = head_bind.frame_binding
-            if bfb.bus_ref != hfb.bus_ref or bfb.tx_ecu_ref != hfb.tx_ecu_ref:
+            if (
+                bfb.frame_ref != hfb.frame_ref
+                or bfb.bus_ref != hfb.bus_ref
+                or bfb.tx_ecu_ref != hfb.tx_ecu_ref
+            ):
                 changes.append(
                     BreakingChange(
                         kind="FRAME_BINDING_CHANGED",
@@ -508,15 +580,56 @@ def _detect_breaking_changes(
                         variant=variant,
                         variants=[variant] if variant else [],
                         reason=(
-                            f"FrameBinding '{bind_id}' bus/sender changed: "
-                            f"({bfb.bus_ref}, {bfb.tx_ecu_ref}) -> "
-                            f"({hfb.bus_ref}, {hfb.tx_ecu_ref})"
+                            f"FrameBinding '{bind_id}' frame/bus/sender changed: "
+                            f"({bfb.frame_ref}, {bfb.bus_ref}, {bfb.tx_ecu_ref}) -> "
+                            f"({hfb.frame_ref}, {hfb.bus_ref}, {hfb.tx_ecu_ref})"
+                        ),
+                    )
+                )
+            removed_rx = sorted(set(bfb.rx_ecu_refs) - set(hfb.rx_ecu_refs))
+            if removed_rx:
+                changes.append(
+                    BreakingChange(
+                        kind="FRAME_BINDING_RX_REMOVED",
+                        entity_id=bind_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=(
+                            f"FrameBinding '{bind_id}' removed receiver ECU(s): "
+                            f"{', '.join(removed_rx)}"
                         ),
                     )
                 )
         elif base_bind.service_binding is not None and head_bind.service_binding is not None:
             bsb = base_bind.service_binding
             hsb = head_bind.service_binding
+            if bsb.service_ref != hsb.service_ref:
+                changes.append(
+                    BreakingChange(
+                        kind="SERVICE_BINDING_CHANGED",
+                        entity_id=bind_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=(
+                            f"ServiceBinding '{bind_id}' service_ref changed: "
+                            f"{bsb.service_ref} -> {hsb.service_ref}"
+                        ),
+                    )
+                )
+            removed_cons = sorted(set(bsb.consumer_ecu_refs) - set(hsb.consumer_ecu_refs))
+            if removed_cons:
+                changes.append(
+                    BreakingChange(
+                        kind="SERVICE_BINDING_CONSUMER_REMOVED",
+                        entity_id=bind_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=(
+                            f"ServiceBinding '{bind_id}' removed consumer ECU(s): "
+                            f"{', '.join(removed_cons)}"
+                        ),
+                    )
+                )
             if (
                 bsb.bus_ref != hsb.bus_ref
                 or bsb.provider_ecu_ref != hsb.provider_ecu_ref
@@ -596,6 +709,65 @@ def _detect_breaking_changes(
                 )
             )
 
+    # 5. UDS Diagnostics (DIDs & DTCs)
+    for did_id, base_did in sorted(base_graph.dids.items()):
+        head_did = head_graph.dids.get(did_id)
+        if head_did is None:
+            changes.append(
+                BreakingChange(
+                    kind="DID_DELETED",
+                    entity_id=did_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"DiagnosticDid '{did_id}' (0x{base_did.did:04X}) was deleted",
+                )
+            )
+        elif (
+            base_did.did != head_did.did
+            or base_did.data_length_bytes != head_did.data_length_bytes
+            or base_did.access != head_did.access
+            or base_did.security_level != head_did.security_level
+        ):
+            changes.append(
+                BreakingChange(
+                    kind="DID_CONTRACT_CHANGED",
+                    entity_id=did_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=(
+                        f"DiagnosticDid '{did_id}' contract changed: "
+                        f"0x{base_did.did:04X}/{base_did.data_length_bytes}B/{base_did.access} -> "
+                        f"0x{head_did.did:04X}/{head_did.data_length_bytes}B/{head_did.access}"
+                    ),
+                )
+            )
+
+    for dtc_id, base_dtc in sorted(base_graph.dtcs.items()):
+        head_dtc = head_graph.dtcs.get(dtc_id)
+        if head_dtc is None:
+            changes.append(
+                BreakingChange(
+                    kind="DTC_DELETED",
+                    entity_id=dtc_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"DiagnosticDtc '{dtc_id}' ({base_dtc.dtc_code}) was deleted",
+                )
+            )
+        elif base_dtc.dtc_code.upper() != head_dtc.dtc_code.upper():
+            changes.append(
+                BreakingChange(
+                    kind="DTC_CODE_CHANGED",
+                    entity_id=dtc_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=(
+                        f"DiagnosticDtc '{dtc_id}' code changed: "
+                        f"{base_dtc.dtc_code} -> {head_dtc.dtc_code}"
+                    ),
+                )
+            )
+
     return changes
 
 
@@ -635,7 +807,9 @@ def _collect_impacted(
     # Also mark chains whose steps reference any visited component/interface
     for chain in graph.chains.values():
         for step in chain.steps:
-            if step.interface in visited:
+            src_comp = step.from_port.split(".out.", 1)[0].split(".in.", 1)[0]
+            dst_comp = step.to_port.split(".in.", 1)[0].split(".out.", 1)[0]
+            if step.interface in visited or src_comp in visited or dst_comp in visited:
                 chains.add(chain.id)
                 break
     return ecus, buses, chains
@@ -808,6 +982,7 @@ def diff_projects(
                         base_wcrt_ms=b_w,
                         head_wcrt_ms=h_w,
                         delta_ms=delta_w,
+                        removed=(h_c is None),
                     )
                 )
 
@@ -978,7 +1153,12 @@ def render_diff_markdown(report: DiffReport) -> str:
         lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
         for ld in report.latency_deltas:
             b_s = f"{ld.base_wcrt_ms:.3f}" if ld.base_wcrt_ms is not None else "-"
-            h_s = f"{ld.head_wcrt_ms:.3f}" if ld.head_wcrt_ms is not None else "UNBOUNDED"
+            if ld.removed:
+                h_s = "REMOVED"
+            elif ld.head_wcrt_ms is not None:
+                h_s = f"{ld.head_wcrt_ms:.3f}"
+            else:
+                h_s = "UNBOUNDED"
             d_s = f"{ld.delta_ms:+.3f}ms" if ld.delta_ms is not None else "-"
             lines.append(
                 f"| `{ld.variant}` | `{ld.chain_id}` | {ld.budget_ms:g} | {b_s} | {h_s} | {d_s} |"

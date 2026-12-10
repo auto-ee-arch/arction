@@ -79,7 +79,7 @@ docker compose run --rm arction check examples/auto_headlight_poc --all-variants
 
 ## Interactive Web Architecture Explorer (`src/web-explorer/`)
 
-The `src/web-explorer/` frontend is a zero-backend React + TypeScript + Vite + React Flow + `elkjs` single-page application for exploring multi-viewpoint graphs (Functional, Network & Signal Matrix, Physical & Power, and Variant/Release Diff).
+The `src/web-explorer/` frontend is a zero-backend React + TypeScript + Vite + React Flow + `elkjs` (Web Worker) single-page application for exploring multi-viewpoint graphs: **Functional**, **Network & Signal Matrix**, **Physical & Power** (including harnesses and redundant power feeds), **Behavior & Timing** (state machines, sequence diagrams, CAN RTA & timing constraints), **Safety (FMEA/FTA)**, **ASPICE Traceability Matrix**, and **Variant/Release Diff**.
 
 ### Local Docker Preview & Verification
 
@@ -87,7 +87,7 @@ The `src/web-explorer/` frontend is a zero-backend React + TypeScript + Vite + R
 # 1. Generate static portal data (manifest.json, main + release tags + 52-ECU benchmark)
 docker compose run --rm dev arction portal-data examples/auto_headlight_poc --out src/web-explorer/public/data --include-scale
 
-# 2. Install frontend dependencies and start the Vite dev server on http://localhost:5173
+# 2. Install frontend dependencies and start the Vite dev server on http://localhost:5173/arction/
 docker compose run --rm web npm ci
 docker compose run --rm -p 5173:5173 web npm run dev -- --host
 
@@ -111,7 +111,7 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-001` | Network | Signal bit overlap & DLC bounds (Intel and Vector sawtooth Motorola) |
 | `DRC-NET-002` | Network | CAN / CAN-FD / LIN bus load (1.2x stuffing; WARN > 50%, ERROR > 70%) |
 | `DRC-NET-003` | Network | Orphan signals and unrouted cross-ECU signals |
-| `DRC-NET-004` | Network | Ethernet / SOME/IP VLAN, ECU IP, multicast, and UDP/TCP port isolation |
+| `DRC-NET-004` | Network | Ethernet / SOME/IP VLAN, ECU IP, multicast, UDP/TCP port, and ISO/SAE 21434 `security_zone` cross-zone isolation |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
 | `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
 | `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |
@@ -139,27 +139,31 @@ Custom OEM DRC rules can be registered via `arction.yaml` (`drc.plugins: ["my_pk
 
 ```text
 arction/
-├── Dockerfile                    # Multi-stage python:3.12-slim (dev & runtime)
-├── docker-compose.yml            # Bind-mounted dev environment & CLI runner
+├── Dockerfile                    # Multi-stage python:3.12-slim (dev, runtime) & node:22-slim (web)
+├── docker-compose.yml            # Bind-mounted dev, CLI runtime, and web-explorer services
 ├── pyproject.toml                # PEP 621 package metadata, ruff, mypy, pytest config
 ├── .github/workflows/
 │   ├── ci.yml                    # Tooling repo CI (ruff, mypy, pytest, example & web-explorer checks)
 │   ├── deploy-pages.yml          # GitHub Pages deployment (main, v* tags, workflow_dispatch only)
+│   ├── release-traceability.yml  # Tag release bundles, Tier-1 slices & ALM baseline trace push
 │   └── arction-pr-check.yml      # Reusable 4-stage PR review, optional web build check & release workflow
 ├── src/
 │   ├── arction/
-│   │   ├── cli.py                    # Typer CLI (check, drc, export, diagram, build, slice, diff, import, portal-data, schema)
-│   │   ├── schema/                   # Strict Pydantic v2 models for all 6 YAML layers (+ UDS diagnostics)
+│   │   ├── cli.py                    # Typer CLI (check, drc, export, diagram, build, slice, diff, import, portal-data, schema, analyze, safety, sysml, alm, trace)
+│   │   ├── cli_commands/             # Phase 3 CLI subcommands (analyze, safety, sysml, alm, trace) & shared CLI helpers
+│   │   ├── schema/                   # Strict Pydantic v2 models for all YAML layers (+ behavior, harness, safety, UDS diagnostics)
 │   │   ├── core/                     # Loader, variant_expr AST, ArchitectureGraph, slicer, semantic diff
+│   │   ├── analysis/                 # Davis (2007) ISO 11898-1 WCRT latency, FMEA/FTA MOCUS safety, ASPICE traceability
+│   │   ├── connectors/               # SysML v2 REST push client & ALM providers (Jira, Codebeamer, Polarion, file)
 │   │   ├── benchmarks/               # Lazy-loaded 52-ECU / 1,050+ signal scale generator
-│   │   ├── drc/                      # Pluggable DRC engine (11 rules: NET, HW, PWR, SAF)
-│   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON, bundles
+│   │   ├── drc/                      # Pluggable DRC engine (16 rules: NET, HW, PWR, SAF, BEH, TIM)
+│   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON v2.1, SysML v2, ECAD harness (CSV/KBL), bundles
 │   │   └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
 │   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)
 ├── scripts/                          # Scale benchmark & utility scripts
 ├── examples/
-│   └── auto_headlight_poc/       # Multi-ECU, 2-CAN, 1-Ethernet, 2-trim sample monorepo
-└── tests/                        # Unit, Hypothesis property, Git diff, and CLI E2E tests
+│   └── auto_headlight_poc/       # Multi-ECU, 2-CAN, 1-Ethernet, 2-trim, Phase 3 MBSE sample monorepo
+└── tests/                        # Unit, Hypothesis property, Git diff, Phase 3, and CLI E2E tests
 ```
 
 ## Development & Verification

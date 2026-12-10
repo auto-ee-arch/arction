@@ -13,7 +13,7 @@ from arction.analysis.traceability import (
     render_trace_csv,
     render_trace_markdown,
 )
-from arction.cli_commands import console, resolve_graphs
+from arction.cli_commands import console, err_console, resolve_graphs
 
 
 def trace_cmd(
@@ -40,6 +40,16 @@ def trace_cmd(
         Path | None,
         typer.Option("--out", "-o", help="Write report to file instead of stdout."),
     ] = None,
+    strict: Annotated[
+        bool,
+        typer.Option(
+            "--strict",
+            help=(
+                "Exit non-zero if any requirement is unlinked or any functional/interface "
+                "entity lacks req_refs."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Build ASPICE SYS.3 / ISO 26262 end-to-end traceability matrix."""
     graphs = resolve_graphs(path, variant=variant, use_default_variant=True)
@@ -59,3 +69,28 @@ def trace_cmd(
         console.print(f"[green]Wrote[/green] {out}")
     else:
         typer.echo(rendered, nl=False)
+
+    if strict:
+        unlinked_reqs = list(matrix.coverage.unlinked_requirements)
+        untraced_entities = sorted(
+            e.id
+            for e in (
+                *graph.components.values(),
+                *graph.chains.values(),
+                *graph.signals.values(),
+                *graph.services.values(),
+            )
+            if not e.req_refs
+        )
+        if unlinked_reqs or untraced_entities:
+            if unlinked_reqs:
+                err_console.print(
+                    f"[bold red]ASPICE Traceability Error:[/bold red] Unlinked requirements: "
+                    f"{', '.join(unlinked_reqs)}"
+                )
+            if untraced_entities:
+                err_console.print(
+                    f"[bold red]ASPICE Traceability Error:[/bold red] Functional/interface "
+                    f"entities missing req_refs: {', '.join(untraced_entities)}"
+                )
+            raise typer.Exit(code=1)

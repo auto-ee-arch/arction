@@ -239,25 +239,15 @@ class _Parser:
         return node
 
     def _parse_and(self) -> ExprNode:
-        node = self._parse_not()
+        node = self._parse_comparison()
         while self._peek().kind == "AND":
             self._advance()
-            rhs = self._parse_not()
+            rhs = self._parse_comparison()
             node = BinOpExpr("&&", node, rhs)
         return node
 
-    def _parse_not(self) -> ExprNode:
-        if self._peek().kind == "NOT":
-            self._advance()
-            self._enter()
-            try:
-                return NotExpr(self._parse_not())
-            finally:
-                self._exit()
-        return self._parse_comparison()
-
     def _parse_comparison(self) -> ExprNode:
-        left = self._parse_primary()
+        left = self._parse_not()
         tok = self._peek()
         if tok.kind in {"EQ", "NEQ"}:
             op_tok = self._advance()
@@ -285,6 +275,16 @@ class _Parser:
                 raise VariantExprError(f"Empty list in 'in [...]' expression at position {tok.pos}")
             return InExpr(left, tuple(items))
         return left
+
+    def _parse_not(self) -> ExprNode:
+        if self._peek().kind == "NOT":
+            self._advance()
+            self._enter()
+            try:
+                return NotExpr(self._parse_not())
+            finally:
+                self._exit()
+        return self._parse_primary()
 
     def _parse_literal(self) -> StrLit | BoolLit:
         tok = self._peek()
@@ -349,7 +349,7 @@ def _validate_ast(
     errors: list[str],
     *,
     expect_bool: bool = True,
-) -> Literal["bool", "enum", "string"]:
+) -> Literal["bool", "enum", "string", "unknown"]:
     if isinstance(node, BoolLit):
         return "bool"
 
@@ -368,7 +368,7 @@ def _validate_ast(
             errors.append(
                 f"Undeclared feature flag or variant identifier '{node.name}' in variant expression"
             )
-            return "bool"
+            return "unknown"
         if expect_bool and flag.type != "bool":
             errors.append(
                 f"Enum feature flag '{flag.id}' cannot be used as a bare boolean; "
@@ -386,9 +386,11 @@ def _validate_ast(
         return "bool"
 
     if isinstance(node, CompareExpr):
+        before_count = len(errors)
         left_type = _validate_ast(node.left, features, variants, errors, expect_bool=False)
         right_type = _validate_ast(node.right, features, variants, errors, expect_bool=False)
-        before_count = len(errors)
+        if "unknown" in {left_type, right_type}:
+            return "bool"
         _check_compare_pair(node.left, node.right, features, errors)
         _check_compare_pair(node.right, node.left, features, errors)
         if len(errors) == before_count and (

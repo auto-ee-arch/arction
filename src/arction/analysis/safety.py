@@ -213,10 +213,22 @@ class _DagBuilder:
         changed = True
         while changed:
             changed = False
+            # Expand smaller cut sets first so order-1 single-point faults are never
+            # dropped before higher-order sets if truncation triggers.
+            working.sort(key=lambda s: (len(s), sorted(s)))
             next_working: list[frozenset[str]] = []
             seen: set[frozenset[str]] = set()
             for cs in working:
-                gate_id = next(
+                # Prefer expanding OR/TOP gates before AND gates so low-order paths resolve early
+                or_gate = next(
+                    (
+                        nid
+                        for nid in sorted(cs)
+                        if self.nodes[nid].kind in {"OR", "TOP"}
+                    ),
+                    None,
+                )
+                gate_id = or_gate or next(
                     (nid for nid in sorted(cs) if self.nodes[nid].kind != "BASIC"),
                     None,
                 )
@@ -234,26 +246,64 @@ class _DagBuilder:
                     continue
                 if gate.kind == "AND":
                     expanded = rest | frozenset(kids)
-                    if len(expanded) <= max_order and expanded not in seen:
+                    # Prune only by already-resolved distinct basic failure modes so
+                    # common-cause basic events shared across AND branches are not dropped.
+                    basic_fms = {
+                        fm_id
+                        for nid in expanded
+                        if self.nodes[nid].kind == "BASIC"
+                        and (fm_id := self.nodes[nid].failure_mode_id) is not None
+                    }
+                    if len(basic_fms) <= max_order and expanded not in seen:
                         seen.add(expanded)
                         next_working.append(expanded)
                 else:  # OR / TOP
                     for k in kids:
                         expanded = rest | {k}
-                        if len(expanded) <= max_order and expanded not in seen:
+                        basic_fms = {
+                            fm_id
+                            for nid in expanded
+                            if self.nodes[nid].kind == "BASIC"
+                            and (fm_id := self.nodes[nid].failure_mode_id) is not None
+                        }
+                        if len(basic_fms) <= max_order and expanded not in seen:
                             seen.add(expanded)
                             next_working.append(expanded)
 
                 if len(next_working) >= max_intermediate:
                     truncated = True
+                    # Preserve any remaining order-1 sets still waiting in working
+                    for rem in working:
+                        if len(rem) == 1 and rem not in seen:
+                            seen.add(rem)
+                            next_working.append(rem)
                     break
 
             working = next_working
             if truncated:
-                # Resolve remaining non-basic gates only by keeping already-basic cut sets
-                working = [
+                # Keep already-basic cut sets and finish resolving order-1 gates so SPFs survive
+                basic_only = [
                     cs for cs in working if all(self.nodes[nid].kind == "BASIC" for nid in cs)
                 ]
+                pending_singletons = [
+                    cs
+                    for cs in working
+                    if len(cs) == 1 and any(self.nodes[nid].kind != "BASIC" for nid in cs)
+                ]
+                visited_single: set[str] = set()
+                while pending_singletons:
+                    cur = pending_singletons.pop()
+                    nid = next(iter(cur))
+                    if nid in visited_single:
+                        continue
+                    visited_single.add(nid)
+                    node = self.nodes[nid]
+                    if node.kind == "BASIC":
+                        basic_only.append(cur)
+                    elif node.kind in {"OR", "TOP"}:
+                        for k in self.children.get(nid, []):
+                            pending_singletons.append(frozenset([k]))
+                working = basic_only
                 break
 
         # Convert basic node IDs to failure_mode_ids and minimize by subsumption
@@ -866,7 +916,24 @@ def query_entity_impact(
         filtered_chains = [
             ci for ci in row.affected_chains if ASIL(ci.asil) >= min_asil
         ]
-        matched.append(row.model_copy(update={"affected_chains": filtered_chains}))
+        max_asil = max((ASIL(ci.asil) for ci in filtered_chains), default=ASIL.QM)
+        goals = sorted(
+            {
+                sg
+                for ci in filtered_chains
+                if (ch := graph.chains.get(ci.chain_id)) is not None
+                and (sg := ch.safety_goal_ref) is not None
+            }
+        )
+        matched.append(
+            row.model_copy(
+                update={
+                    "affected_chains": filtered_chains,
+                    "max_asil_affected": max_asil.value,
+                    "safety_goals": goals,
+                }
+            )
+        )
     if not matched:
         raise ValueError(f"No analyzable safety element found for '{entity_id}'")
     return matched

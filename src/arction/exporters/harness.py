@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from pathlib import Path
 from typing import Literal
@@ -96,6 +97,7 @@ def derive_wires(graph: ArchitectureGraph) -> HarnessExportResult:
     explicit_wires: list[ResolvedWire] = []
     direct_overrides: set[tuple[frozenset[str], str | None]] = set()
     routed_net_graphs: dict[str, nx.Graph] = {}
+    explicit_fuse_ecu_pairs: set[tuple[str, str]] = set()
 
     # 1. Collect explicit wires and build narrow override indexes
     for hrn in graph.sorted_values(graph.harnesses):
@@ -107,6 +109,10 @@ def derive_wires(graph: ArchitectureGraph) -> HarnessExportResult:
             if net_key is not None:
                 g_net = routed_net_graphs.setdefault(net_key, nx.Graph())
                 g_net.add_edge(k_from, k_to)
+            if isinstance(w.from_end, FuseEndpoint) and isinstance(w.to_end, EcuPinEndpoint):
+                explicit_fuse_ecu_pairs.add((w.from_end.fuse_ref, w.to_end.ecu_ref))
+            elif isinstance(w.to_end, FuseEndpoint) and isinstance(w.from_end, EcuPinEndpoint):
+                explicit_fuse_ecu_pairs.add((w.to_end.fuse_ref, w.from_end.ecu_ref))
 
             f_dev, f_conn, f_pin = _ep_tuple(graph, w.from_end)
             t_dev, t_conn, t_pin = _ep_tuple(graph, w.to_end)
@@ -141,6 +147,28 @@ def derive_wires(graph: ArchitectureGraph) -> HarnessExportResult:
             and ep_b in g_net
             and bool(nx.has_path(g_net, ep_a, ep_b))
         )
+
+    def _is_power_overridden(
+        fuse_id: str,
+        ecu_id: str,
+        k_from: str,
+        k_to: str,
+        *,
+        has_explicit_pin: bool,
+    ) -> bool:
+        if _is_overridden(k_from, k_to, fuse_id):
+            return True
+        if has_explicit_pin:
+            return False
+        if (fuse_id, ecu_id) in explicit_fuse_ecu_pairs:
+            return True
+        g_net = routed_net_graphs.get(fuse_id)
+        if g_net is not None and k_from in g_net:
+            ecu_prefix = f"ecu:{ecu_id}:"
+            for node in nx.node_connected_component(g_net, k_from):
+                if isinstance(node, str) and node.startswith(ecu_prefix):
+                    return True
+        return False
 
     derived_wires: list[ResolvedWire] = []
 
@@ -251,11 +279,14 @@ def derive_wires(graph: ArchitectureGraph) -> HarnessExportResult:
             if ch is None:
                 continue
             f_term = ch.output_terminal or ch.id
+            has_explicit_pin = pwr.connector_id is not None and pwr.pin is not None
             to_conn = pwr.connector_id or "PWR_IN"
             to_pin = pwr.pin or "1"
             k_from = f"fuse:{ch.id}"
             k_to = f"ecu:{ecu.id}:{to_conn}:{to_pin}"
-            if _is_overridden(k_from, k_to, ch.id):
+            if _is_power_overridden(
+                ch.id, ecu.id, k_from, k_to, has_explicit_pin=has_explicit_pin
+            ):
                 continue
             ecu_slug = _ID_RE.sub("_", ecu.id.removeprefix("ecu:"))
             ch_slug = _ID_RE.sub("_", ch.id.removeprefix("pwr:"))
@@ -376,11 +407,15 @@ def render_harness_kbl(
         conn_cavities.setdefault((w.from_device, w.from_connector), set()).add(w.from_pin)
         conn_cavities.setdefault((w.to_device, w.to_connector), set()).add(w.to_pin)
 
-    # 1. Connector_housing parts + General_wire parts
+    # 1. Connector_housing master definitions with Slots -> Slot -> Cavities -> Cavity
     housing_ids: dict[tuple[str, str], str] = {}
+    slot_def_ids: dict[tuple[str, str], str] = {}
+    cav_def_ids: dict[tuple[str, str, str], str] = {}
     for idx, (dev, conn) in enumerate(sorted(conn_cavities), start=1):
         hid = f"ch_{idx}"
+        sid = f"slot_{idx}"
         housing_ids[(dev, conn)] = hid
+        slot_def_ids[(dev, conn)] = sid
         ch_el = etree.SubElement(root, "Connector_housing", id=hid)
         etree.SubElement(ch_el, "Part_number").text = f"{dev}:{conn}"
         etree.SubElement(ch_el, "Company_name").text = graph.config.project_name
@@ -389,7 +424,19 @@ def render_harness_kbl(
         etree.SubElement(ch_el, "Housing_type").text = (
             "SPLICE" if conn == "SPLICE" else "CONNECTOR"
         )
+        pins = sorted(conn_cavities[(dev, conn)])
+        slots_el = etree.SubElement(ch_el, "Slots")
+        slot_el = etree.SubElement(slots_el, "Slot", id=sid)
+        etree.SubElement(slot_el, "Id").text = "S1"
+        etree.SubElement(slot_el, "Number_of_cavities").text = str(len(pins))
+        cavs_el = etree.SubElement(slot_el, "Cavities")
+        for c_idx, pin in enumerate(pins, start=1):
+            cdid = f"cav_def_{idx}_{c_idx}"
+            cav_def_ids[(dev, conn, pin)] = cdid
+            cav_def_el = etree.SubElement(cavs_el, "Cavity", id=cdid)
+            etree.SubElement(cav_def_el, "Cavity_number").text = pin
 
+    # 2. General_wire master definitions with structured dimensions and colour
     wire_part_ids: dict[tuple[float, str], str] = {}
     wire_specs = sorted({(w.cross_section_mm2, w.color or "BK") for w in result.wires})
     for idx, (cs, col) in enumerate(wire_specs, start=1):
@@ -399,30 +446,70 @@ def render_harness_kbl(
         etree.SubElement(gw_el, "Part_number").text = f"FLRY-{cs:g}-{col}"
         etree.SubElement(gw_el, "Company_name").text = graph.config.project_name
         etree.SubElement(gw_el, "Version").text = "1"
-        etree.SubElement(gw_el, "Cross_section_area").text = f"{cs:g}"
         etree.SubElement(gw_el, "Wire_type").text = "SINGLE_CORE"
+        csa_el = etree.SubElement(gw_el, "Cross_section_area")
+        etree.SubElement(csa_el, "Value_component").text = f"{cs:g}"
+        etree.SubElement(csa_el, "Unit_component").text = "unit_mm2"
+        od_mm = round(2.0 * math.sqrt(cs / math.pi) + 0.6, 2)
+        od_el = etree.SubElement(gw_el, "Outside_diameter")
+        etree.SubElement(od_el, "Value_component").text = f"{od_mm:g}"
+        etree.SubElement(od_el, "Unit_component").text = "unit_mm"
+        col_el = etree.SubElement(gw_el, "Wire_colour")
+        etree.SubElement(col_el, "Colour_type").text = "basic"
+        etree.SubElement(col_el, "Colour_value").text = col
 
-    # 2. Harness assembly element
+    # 3. Harness assembly element (grouped: Connector_occurrence -> Wire_occurrence -> Connection)
     hrn_el = etree.SubElement(root, "Harness", id="hrn_vehicle")
     etree.SubElement(hrn_el, "Part_number").text = f"{graph.config.project_name}_harness"
     etree.SubElement(hrn_el, "Company_name").text = graph.config.project_name
     etree.SubElement(hrn_el, "Version").text = "1"
 
-    # Connector_occurrences & Cavity_occurrences
+    # 3a. ALL Connector_occurrence elements
     cav_occ_ids: dict[tuple[str, str, str], str] = {}
     for idx, (dev, conn) in enumerate(sorted(conn_cavities), start=1):
         coid = f"co_{idx}"
         co_el = etree.SubElement(hrn_el, "Connector_occurrence", id=coid)
         etree.SubElement(co_el, "Id").text = f"{dev}.{conn}"
         etree.SubElement(co_el, "Part").text = housing_ids[(dev, conn)]
-        slot_el = etree.SubElement(co_el, "Contact_points", id=f"cp_{idx}")
+        slots_occ_el = etree.SubElement(co_el, "Slots")
+        slot_occ_el = etree.SubElement(slots_occ_el, "Slot_occurrence", id=f"so_{idx}")
+        etree.SubElement(slot_occ_el, "Part").text = slot_def_ids[(dev, conn)]
+        cavs_occ_el = etree.SubElement(slot_occ_el, "Cavities")
+        cp_el = etree.SubElement(co_el, "Contact_points", id=f"cp_{idx}")
         for c_idx, pin in enumerate(sorted(conn_cavities[(dev, conn)]), start=1):
             cavid = f"cav_{idx}_{c_idx}"
             cav_occ_ids[(dev, conn, pin)] = cavid
-            cav_el = etree.SubElement(slot_el, "Cavity_occurrence", id=cavid)
+            cav_el = etree.SubElement(cavs_occ_el, "Cavity_occurrence", id=cavid)
             etree.SubElement(cav_el, "Cavity_number").text = pin
+            etree.SubElement(cav_el, "Part").text = cav_def_ids[(dev, conn, pin)]
+            etree.SubElement(cp_el, "Contact_point").text = cavid
 
-    # Connection + Wire_occurrence elements
+    # 3b. ALL Wire_occurrence elements (never interleaved with Connection)
+    wire_occ_by_id: dict[str, str] = {
+        w.wire_id: f"wo_{w_idx}" for w_idx, w in enumerate(result.wires, start=1)
+    }
+    for w_idx, w in enumerate(result.wires, start=1):
+        woid = f"wo_{w_idx}"
+        wo_el = etree.SubElement(hrn_el, "Wire_occurrence", id=woid)
+        etree.SubElement(wo_el, "Wire_number").text = w.wire_id
+        etree.SubElement(wo_el, "Part").text = wire_part_ids[
+            (w.cross_section_mm2, w.color or "BK")
+        ]
+        wcol_el = etree.SubElement(wo_el, "Wire_colour")
+        etree.SubElement(wcol_el, "Colour_type").text = "basic"
+        etree.SubElement(wcol_el, "Colour_value").text = w.color or "BK"
+        if w.length_mm is not None:
+            li_el = etree.SubElement(wo_el, "Length_information")
+            etree.SubElement(li_el, "Length_type").text = "DMU"
+            lv_el = etree.SubElement(li_el, "Length_value")
+            etree.SubElement(lv_el, "Value_component").text = f"{w.length_mm:g}"
+            etree.SubElement(lv_el, "Unit_component").text = "unit_mm"
+        if w.twisted_with:
+            tw_ref = wire_occ_by_id.get(w.twisted_with)
+            if tw_ref is not None:
+                etree.SubElement(wo_el, "Twisted_with").text = tw_ref
+
+    # 3c. ALL Connection elements
     for w_idx, w in enumerate(result.wires, start=1):
         woid = f"wo_{w_idx}"
         conn_el = etree.SubElement(hrn_el, "Connection", id=f"conn_{w_idx}")
@@ -444,13 +531,14 @@ def render_harness_kbl(
             (w.to_device, w.to_connector, w.to_pin)
         ]
 
-        wo_el = etree.SubElement(hrn_el, "Wire_occurrence", id=woid)
-        etree.SubElement(wo_el, "Wire_number").text = w.wire_id
-        etree.SubElement(wo_el, "Part").text = wire_part_ids[
-            (w.cross_section_mm2, w.color or "BK")
-        ]
-        if w.length_mm is not None:
-            etree.SubElement(wo_el, "Length_information").text = f"{w.length_mm:g}"
+    # 4. SI Unit definitions referenced by Unit_component elements
+    unit_mm = etree.SubElement(root, "Unit", id="unit_mm")
+    etree.SubElement(unit_mm, "Si_unit_name").text = "metre"
+    etree.SubElement(unit_mm, "Si_prefix").text = "milli"
+
+    unit_mm2 = etree.SubElement(root, "Unit", id="unit_mm2")
+    etree.SubElement(unit_mm2, "Si_unit_name").text = "square_metre"
+    etree.SubElement(unit_mm2, "Si_prefix").text = "milli"
 
     xml_bytes = etree.tostring(
         root,

@@ -6,7 +6,7 @@ name: Arction Architecture PR & Release Check
 #   Stage 3: Sticky PR Visual Review comment (Mermaid subgraph diff + per-variant bus load),
 #            Safety / Breaking-Change governance policy gate, and optional static Web Explorer
 #            HTML build verification (never deploys to GitHub Pages)
-#   Stage 4: Checksummed release artifact build & upload on merge / release tags
+#   Stage 4: Checksummed release artifact & per-variant Tier-1 slice build on push / release tags
 #
 # NOTE: Callers invoking actions/checkout separately MUST use `fetch-depth: 0` so
 # `origin/<base_ref>` is available inside the container for `arction diff`.
@@ -31,7 +31,7 @@ on:
         type: string
         default: ""
       safety_label:
-        description: "PR label accepted as safety sign-off fallback"
+        description: "PR label accepted as safety sign-off (verified against allowed safety approvers when configured)"
         type: string
         default: "safety-approved"
       breaking_change_label:
@@ -67,6 +67,9 @@ on:
         required: false
       ALM_USER:
         required: false
+      safety_team_token:
+        description: "Optional GitHub token with read:org scope to query safety_team membership"
+        required: false
 
 permissions:
   contents: read
@@ -83,60 +86,74 @@ jobs:
 
       - name: Prepare Arction runtime image
         id: image
+        env:
+          ARCTION_IMAGE: ${{ inputs.arction_image }}
         run: |
-          if [ -n "${{ inputs.arction_image }}" ]; then
-            echo "name=${{ inputs.arction_image }}" >> "$GITHUB_OUTPUT"
+          if [ -n "$ARCTION_IMAGE" ]; then
+            printf 'name=%s\n' "$ARCTION_IMAGE" >> "$GITHUB_OUTPUT"
           else
             docker build --target runtime -t arction-runtime:ci .
-            echo "name=arction-runtime:ci" >> "$GITHUB_OUTPUT"
+            printf 'name=arction-runtime:ci\n' >> "$GITHUB_OUTPUT"
           fi
 
       - name: "Stage 1: Parse, Schema & Graph Integrity (--all-variants)"
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            check "${{ inputs.arch_path }}" --all-variants
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            check "$ARCH_PATH" --all-variants
 
-      - name: "Stage 2: Automotive DRC Suite (--all-variants, non-PR strict gate)"
-        if: github.event_name != 'pull_request'
+      - name: "Stage 2: Automotive DRC Suite (--all-variants, push strict gate)"
+        if: github.event_name == 'push'
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            drc "${{ inputs.arch_path }}" --strict --all-variants
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            drc "$ARCH_PATH" --strict --all-variants
 
-      - name: "Stage 2: Semantic Diff, DRC Findings & Governance Analysis (PR only)"
-        if: github.event_name == 'pull_request'
+      - name: "Stage 2: Semantic Diff, DRC Findings & Governance Analysis (PR / PR Review)"
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
+          BASE_REF: ${{ github.base_ref || github.event.pull_request.base.ref }}
         run: |
-          git fetch origin "${{ github.base_ref }}" --depth=0 || true
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            diff "origin/${{ github.base_ref }}" HEAD \
-            --repo "${{ inputs.arch_path }}" \
+          git fetch origin "$BASE_REF" --depth=0 || true
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            diff "origin/${BASE_REF}" HEAD \
+            --repo "$ARCH_PATH" \
             --include-drc \
             --format json --out /workspace/arction-diff.json
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            diff "origin/${{ github.base_ref }}" HEAD \
-            --repo "${{ inputs.arch_path }}" \
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            diff "origin/${BASE_REF}" HEAD \
+            --repo "$ARCH_PATH" \
             --include-drc \
             --format markdown --out /workspace/arction-diff.md
 
       - name: "Stage 2b: ALM Requirement Verification (PR optional)"
-        if: github.event_name == 'pull_request' && inputs.alm_verify
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && inputs.alm_verify
         continue-on-error: ${{ !inputs.alm_verify_blocking }}
         env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
           ARCTION_ALM_TOKEN: ${{ secrets.ALM_TOKEN }}
           ARCTION_ALM_USER: ${{ secrets.ALM_USER }}
         run: |
           docker run --rm \
             -e ARCTION_ALM_TOKEN \
             -e ARCTION_ALM_USER \
-            -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            alm verify "${{ inputs.arch_path }}" --strict
+            -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            alm verify "$ARCH_PATH" --strict
 
       - name: "Stage 3: Post Sticky PR Visual Review & Enforce Policy Gates"
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
         uses: actions/github-script@v7
         env:
           ENFORCE_BREAKING: ${{ inputs.enforce_breaking_change_gate }}
@@ -144,16 +161,24 @@ jobs:
           SAFETY_LABEL: ${{ inputs.safety_label }}
           SAFETY_REVIEWERS: ${{ inputs.safety_reviewers }}
           SAFETY_TEAM: ${{ inputs.safety_team }}
+          SAFETY_TEAM_TOKEN: ${{ secrets.safety_team_token }}
         with:
           script: |
             const fs = require('fs');
             const diffJson = JSON.parse(fs.readFileSync('arction-diff.json', 'utf8'));
-            const diffMd = fs.readFileSync('arction-diff.md', 'utf8');
+            const rawDiffMd = fs.readFileSync('arction-diff.md', 'utf8');
             const marker = '<!-- arction-pr-review -->';
+            const maxBodyLen = 65000;
+            const truncationNotice = '\n\n> _Diff report truncated to fit GitHub PR comment limit (65,000 chars). See workflow artifacts/logs for full details._\n';
+            const maxMdLen = maxBodyLen - marker.length - 1 - truncationNotice.length;
+            const diffMd = rawDiffMd.length > maxMdLen
+              ? `${rawDiffMd.slice(0, maxMdLen)}${truncationNotice}`
+              : rawDiffMd;
             const body = `${marker}\n${diffMd}`;
 
             const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
+            const pr = context.payload.pull_request;
+            const issue_number = pr.number;
 
             // Upsert sticky PR comment (runs even if DRC or policy gates fail)
             const comments = await github.paginate(github.rest.issues.listComments, {
@@ -170,12 +195,14 @@ jobs:
               });
             }
 
-            const labels = new Set((context.payload.pull_request.labels || []).map(l => l.name));
+            const labels = new Set((pr.labels || []).map(l => l.name));
             const failures = [];
 
             // Automotive DRC strict gate
             if (diffJson.has_drc_errors) {
-              const errCount = (diffJson.drc_findings || []).filter(f => f.severity === 'ERROR').length;
+              const errCount = (diffJson.drc_findings || []).filter(
+                f => String(f.severity || '').toUpperCase() === 'ERROR'
+              ).length;
               failures.push(
                 `Automotive DRC failed with ${errCount} ERROR finding(s). See PR review comment for details.`
               );
@@ -190,19 +217,51 @@ jobs:
               );
             }
 
-            // ISO 26262 Safety Engineer approval gate (team/reviewer OR safety label)
+            // ISO 26262 Safety Engineer approval gate
             const safetyLabel = process.env.SAFETY_LABEL || 'safety-approved';
             if (diffJson.requires_safety_review) {
-              let safetyApproved = labels.has(safetyLabel);
-              if (!safetyApproved) {
-                const allowedLogins = new Set(
-                  (process.env.SAFETY_REVIEWERS || '')
-                    .split(',')
-                    .map(s => s.trim().toLowerCase())
-                    .filter(Boolean)
-                );
-                const teamSlug = (process.env.SAFETY_TEAM || '').trim();
-                if (teamSlug) {
+              const allowedLogins = new Set(
+                (process.env.SAFETY_REVIEWERS || '')
+                  .split(',')
+                  .map(s => s.trim().toLowerCase())
+                  .filter(Boolean)
+              );
+              const teamSlug = (process.env.SAFETY_TEAM || '').trim();
+              const teamToken = (process.env.SAFETY_TEAM_TOKEN || '').trim();
+              const hasConfiguredApprovers = allowedLogins.size > 0 || Boolean(teamSlug);
+
+              if (teamSlug) {
+                if (teamToken) {
+                  try {
+                    const apiBase = process.env.GITHUB_API_URL || 'https://api.github.com';
+                    let page = 1;
+                    while (true) {
+                      const resp = await fetch(
+                        `${apiBase}/orgs/${encodeURIComponent(owner)}/teams/${encodeURIComponent(teamSlug)}/members?per_page=100&page=${page}`,
+                        {
+                          headers: {
+                            Authorization: `Bearer ${teamToken}`,
+                            Accept: 'application/vnd.github+json',
+                            'User-Agent': 'arction-pr-check',
+                          },
+                        }
+                      );
+                      if (!resp.ok) {
+                        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+                      }
+                      const members = await resp.json();
+                      for (const m of members) {
+                        if (m && m.login) allowedLogins.add(String(m.login).toLowerCase());
+                      }
+                      if (!Array.isArray(members) || members.length < 100) break;
+                      page += 1;
+                    }
+                  } catch (err) {
+                    core.warning(
+                      `Failed to query safety team '${teamSlug}' with secrets.safety_team_token: ${err.message}`
+                    );
+                  }
+                } else {
                   try {
                     const members = await github.paginate(
                       github.rest.teams.listMembersInOrg,
@@ -210,9 +269,21 @@ jobs:
                     );
                     for (const m of members) allowedLogins.add(m.login.toLowerCase());
                   } catch (err) {
-                    core.warning(`Could not query safety team '${teamSlug}': ${err.message}`);
+                    const msg =
+                      `Could not query safety team '${teamSlug}' (${err.message}). ` +
+                      `The default GITHUB_TOKEN lacks org-read scope; pass 'secrets.safety_team_token' with read:org permission.`;
+                    core.warning(msg);
+                    if (allowedLogins.size === 0) {
+                      failures.push(msg);
+                    }
                   }
                 }
+              }
+
+              let safetyApproved = false;
+
+              if (hasConfiguredApprovers) {
+                // 1. Check PR reviews for an APPROVED state from an authorized reviewer
                 const reviews = await github.paginate(github.rest.pulls.listReviews, {
                   owner, repo, pull_number: issue_number,
                 });
@@ -228,14 +299,41 @@ jobs:
                     break;
                   }
                 }
+
+                // 2. If safety label is present, verify that an authorized safety reviewer applied it
+                if (!safetyApproved && labels.has(safetyLabel) && allowedLogins.size > 0) {
+                  const events = await github.paginate(github.rest.issues.listEvents, {
+                    owner, repo, issue_number,
+                  });
+                  let lastLabeler = null;
+                  for (const ev of events) {
+                    if (ev.event === 'labeled' && ev.label && ev.label.name === safetyLabel && ev.actor) {
+                      lastLabeler = ev.actor.login.toLowerCase();
+                    }
+                  }
+                  if (lastLabeler && allowedLogins.has(lastLabeler)) {
+                    safetyApproved = true;
+                  } else if (lastLabeler) {
+                    core.warning(
+                      `Label '${safetyLabel}' was applied by '${lastLabeler}', who is not in the configured safety_reviewers/safety_team list.`
+                    );
+                  }
+                }
+              } else {
+                // Fallback when no explicit safety_reviewers or safety_team are configured
+                safetyApproved = labels.has(safetyLabel);
               }
+
               if (!safetyApproved) {
                 const impacted = Array.isArray(diffJson.safety_impacted_entities)
                   ? diffJson.safety_impacted_entities.join(', ')
                   : '';
                 failures.push(
                   `Safety-relevant (ASIL != QM) entities were modified (${impacted}). ` +
-                  `Require approving review from safety reviewer/team or '${safetyLabel}' label.`
+                  `Require approving review from an authorized safety reviewer/team` +
+                  (hasConfiguredApprovers
+                    ? ` (or '${safetyLabel}' label applied by an authorized reviewer).`
+                    : ` or '${safetyLabel}' label.`)
                 );
               }
             }
@@ -245,16 +343,20 @@ jobs:
             }
 
       - name: "Stage 3b: Export Web Explorer Graph JSON & Manifest (PR only, No Deploy)"
-        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && inputs.verify_web_explorer
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
+          WEB_EXPLORER_PATH: ${{ inputs.web_explorer_path }}
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            portal-data "${{ inputs.arch_path }}" \
-            --out "${{ inputs.web_explorer_path }}/public/data" \
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            portal-data "$ARCH_PATH" \
+            --out "${WEB_EXPLORER_PATH}/public/data" \
             --max-tags 0 --no-include-scale
 
       - name: "Stage 3c: Set up Node.js for Web Explorer Verification (PR only)"
-        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && inputs.verify_web_explorer
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -262,7 +364,7 @@ jobs:
           cache-dependency-path: "${{ inputs.web_explorer_path }}/package-lock.json"
 
       - name: "Stage 3d: Verify Web Explorer Static HTML Build (PR only, No Deploy)"
-        if: github.event_name == 'pull_request' && inputs.verify_web_explorer
+        if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && inputs.verify_web_explorer
         working-directory: ${{ inputs.web_explorer_path }}
         env:
           VITE_BASE_PATH: ${{ inputs.web_base_path != '' && inputs.web_base_path || format('/{0}/', github.event.repository.name) }}
@@ -272,22 +374,50 @@ jobs:
           npm test
           npm run build
 
-      - name: "Stage 4: Compile Checksummed Release & Tier-1 Supplier Bundles (Merge / Tag)"
-        if: github.event_name != 'pull_request'
+      - name: "Stage 4: Compile Checksummed Release & Tier-1 Supplier Bundles (Push / Tag only)"
+        if: github.event_name == 'push'
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-            "${{ steps.image.outputs.name }}" \
-            build "${{ inputs.arch_path }}" --all-variants --out dist/release
-          # Generate isolated Tier-1 supplier bundles per ECU
-          for ecu_id in $(python3 -c "import json, glob; p=sorted(glob.glob('dist/release/*/graph.json'))[0]; d=json.load(open(p)); print(' '.join(sorted(e['id'] for e in d['viewpoints']['physical']['ecus'])))" 2>/dev/null || true); do
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+            "$IMAGE_NAME" \
+            build "$ARCH_PATH" --all-variants --out dist/release
+
+          # Generate isolated Tier-1 supplier bundles per ECU across all variants (or single-variant root)
+          while IFS=$'\t' read -r variant ecu_id; do
+            [ -n "$ecu_id" ] || continue
             slug="${ecu_id#ecu:}"
-            docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
-              "${{ steps.image.outputs.name }}" \
-              slice "${{ inputs.arch_path }}" --ecu "${ecu_id}" --out "dist/release/slices/${slug}"
-          done
+            if [ -n "$variant" ]; then
+              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+                "$IMAGE_NAME" \
+                slice "$ARCH_PATH" --ecu "$ecu_id" --variant "$variant" --out "dist/release/slices/${variant}/${slug}"
+            else
+              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+                "$IMAGE_NAME" \
+                slice "$ARCH_PATH" --ecu "$ecu_id" --out "dist/release/slices/${slug}"
+            fi
+          done < <(python3 - <<'PY'
+          import glob, json, os
+
+          variant_graphs = sorted(glob.glob('dist/release/*/graph.json'))
+          if variant_graphs:
+              for path in variant_graphs:
+                  variant = os.path.basename(os.path.dirname(path))
+                  with open(path, encoding='utf-8') as f:
+                      data = json.load(f)
+                  for ecu in sorted(data['viewpoints']['physical']['ecus'], key=lambda e: e['id']):
+                      print(f"{variant}\t{ecu['id']}")
+          elif os.path.isfile('dist/release/graph.json'):
+              with open('dist/release/graph.json', encoding='utf-8') as f:
+                  data = json.load(f)
+              for ecu in sorted(data['viewpoints']['physical']['ecus'], key=lambda e: e['id']):
+                  print(f"\t{ecu['id']}")
+          PY
+          )
 
       - name: Upload Release Bundles
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: arction-release-bundles

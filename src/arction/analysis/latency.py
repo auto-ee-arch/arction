@@ -157,11 +157,28 @@ def _can_priority_key(frame: Frame) -> tuple[int, int, int, str]:
 
 
 def _effective_frame_period(frame: Frame) -> float | None:
-    if frame.cycle_time_ms is not None and frame.cycle_time_ms > 0.0:
-        return frame.cycle_time_ms
-    if frame.min_debounce_ms is not None and frame.min_debounce_ms > 0.0:
-        return frame.min_debounce_ms
-    return None
+    """Return worst-case minimum inter-arrival period (ms) for CAN RTA interference.
+
+    For event-triggered frames (or frames declaring both cycle_time_ms and min_debounce_ms),
+    prefer the tighter bound so worst-case burst interference is never underestimated.
+    """
+    cyc = (
+        frame.cycle_time_ms
+        if (frame.cycle_time_ms is not None and frame.cycle_time_ms > 0.0)
+        else None
+    )
+    deb = (
+        frame.min_debounce_ms
+        if (frame.min_debounce_ms is not None and frame.min_debounce_ms > 0.0)
+        else None
+    )
+    if frame.send_type == "event":
+        if deb is not None and cyc is not None:
+            return min(deb, cyc)
+        return deb if deb is not None else cyc
+    if cyc is not None and deb is not None:
+        return min(cyc, deb)
+    return cyc if cyc is not None else deb
 
 
 def analyze_bus_rta(
@@ -303,24 +320,80 @@ def analyze_bus_rta(
             )
             continue
 
-        # Davis 2007 fixed-point iteration for queuing delay w_m
-        w = b_m
-        max_w_bound = max(t_m * 10.0, 10_000.0)
-        converged = False
-        for _ in range(500):
-            interference = 0.0
-            for hp in hp_frames:
-                hp_t = float(periods[hp.id] or 1.0)
-                hp_c = tx_times[hp.id][1]
-                interference += math.ceil((w + tau_arb) / hp_t) * hp_c
-            w_next = b_m + interference
-            if abs(w_next - w) <= 1e-12:
+        # Davis et al. (2007) exact busy-period CAN/CAN-FD response-time analysis:
+        # 1. Compute length t_m of the longest level-m busy period over hep(m) = hp(m) U {m}.
+        hep_frames = [*hp_frames, frm]
+        max_busy_bound = max(t_m * 100.0, 100_000.0)
+        t_busy = b_m + c_worst
+        busy_converged = False
+        for _ in range(1000):
+            t_next = b_m + sum(
+                math.ceil(t_busy / float((f.id and periods[f.id]) or 1.0)) * tx_times[f.id][1]
+                for f in hep_frames
+            )
+            if abs(t_next - t_busy) <= 1e-12:
+                t_busy = t_next
+                busy_converged = True
+                break
+            t_busy = t_next
+            if t_busy > max_busy_bound:
+                break
+
+        max_q_instances = 10_000
+        q_count = max(1, math.ceil(t_busy / t_m)) if busy_converged else 0
+        if not busy_converged or q_count > max_q_instances:
+            all_sched = False
+            reason = (
+                "Level-m busy period did not converge"
+                if not busy_converged
+                else f"Busy period spans {q_count} instances (> {max_q_instances} limit)"
+            )
+            results.append(
+                CanFrameRtaResult(
+                    frame_id=frm.id,
+                    bus_id=bus.id,
+                    can_id=frm.can_id,
+                    is_extended=frm.is_extended,
+                    is_fd=frm.is_fd,
+                    dlc=frm.dlc,
+                    period_ms=t_m,
+                    c_best_ms=round(c_best, 6),
+                    c_worst_ms=round(c_worst, 6),
+                    blocking_ms=round(b_m, 6),
+                    wcrt_ms=None,
+                    schedulable=False,
+                    reason=reason,
+                )
+            )
+            continue
+
+        # 2. Evaluate worst-case queuing delay w_m(q) for every instance q in [0, Q_m - 1]
+        max_w_bound = max(t_busy * 2.0, t_m * 10.0, 10_000.0)
+        converged = True
+        r_m_max = 0.0
+        for q in range(q_count):
+            w = b_m + q * c_worst
+            q_converged = False
+            for _ in range(500):
+                interference = 0.0
+                for hp in hp_frames:
+                    hp_t = float(periods[hp.id] or 1.0)
+                    hp_c = tx_times[hp.id][1]
+                    interference += math.ceil((w + tau_arb) / hp_t) * hp_c
+                w_next = b_m + q * c_worst + interference
+                if abs(w_next - w) <= 1e-12:
+                    w = w_next
+                    q_converged = True
+                    break
                 w = w_next
-                converged = True
+                if w > max_w_bound:
+                    break
+            if not q_converged:
+                converged = False
                 break
-            w = w_next
-            if w > max_w_bound:
-                break
+            r_q = w - q * t_m + c_worst
+            if r_q > r_m_max:
+                r_m_max = r_q
 
         if not converged:
             all_sched = False
@@ -342,7 +415,7 @@ def analyze_bus_rta(
                 )
             )
         else:
-            r_m = w + c_worst
+            r_m = r_m_max
             sched = r_m <= t_m
             if not sched:
                 all_sched = False

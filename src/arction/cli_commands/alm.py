@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 import typer
@@ -37,7 +37,7 @@ def alm_verify_cmd(
         typer.Option("--strict/--no-strict", help="Exit non-zero if any ALM ERROR finding occurs."),
     ] = True,
     fmt: Annotated[
-        str,
+        Literal["table", "json"],
         typer.Option("--format", "-f", help="Output format: table or json."),
     ] = "table",
 ) -> None:

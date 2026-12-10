@@ -543,8 +543,10 @@ def test_dbc_importer_initial_value_not_double_scaled_and_arxml_parse_num(tmp_pa
 
 
 def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -> None:
-    sig_crc = Signal(id="sig:s.crc", name="SCrc", datatype="uint8", bit_length=8, asil=ASIL.ASIL_B)
-    sig_cnt = Signal(id="sig:s.cnt", name="SCnt", datatype="uint8", bit_length=4, asil=ASIL.ASIL_B)
+    sig_crc = Signal(
+        id="sig:s.crc", name="SCrc", datatype="uint16", bit_length=16, asil=ASIL.ASIL_B
+    )
+    sig_cnt = Signal(id="sig:s.cnt", name="SCnt", datatype="uint8", bit_length=8, asil=ASIL.ASIL_B)
     sig_val = Signal(
         id="sig:s.val",
         name="SVal",
@@ -568,9 +570,9 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             counter_signal_ref="sig:s.cnt",
         ),
         signals=[
-            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0),
-            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=8),
-            FrameSignalMapping(signal_ref="sig:s.val", start_bit=16),
+            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=16, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.val", start_bit=24, byte_order="intel"),
         ],
     )
     frm2 = Frame(
@@ -588,9 +590,9 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             counter_signal_ref="sig:s.cnt",
         ),
         signals=[
-            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0),
-            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=8),
-            FrameSignalMapping(signal_ref="sig:s.val", start_bit=16),
+            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=16, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.val", start_bit=24, byte_order="intel"),
         ],
     )
     comps = [

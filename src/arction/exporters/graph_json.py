@@ -27,6 +27,13 @@ from arction.drc import (
     occupied_bits,
 )
 from arction.schema.common import parse_port_ref
+from arction.schema.harness import (
+    EcuPinEndpoint,
+    Endpoint,
+    FuseEndpoint,
+    InlineEndpoint,
+    SpliceEndpoint,
+)
 
 SCHEMA_VERSION = "2.1"
 _SLUG_RE = re.compile(r"[^a-z0-9_]+")
@@ -210,6 +217,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "bitrate_kbps": bus.bitrate_kbps,
                 "data_bitrate_kbps": bus.data_bitrate_kbps,
                 "vlan_id": bus.vlan_id,
+                "security_zone": bus.security_zone,
                 "wake_capable": bus.wake_capable,
                 "load_percent": load_pct,
                 "warn_threshold_pct": warn_pct,
@@ -393,7 +401,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "label": fb.frame_ref,
                 }
             )
-            for rx_ecu in sorted(fb.rx_ecu_refs):
+            for rx_ecu in sorted(set(fb.rx_ecu_refs)):
                 edges_out.append(
                     {
                         "id": f"{bind.id}:rx:{fb.bus_ref}->{rx_ecu}",
@@ -420,7 +428,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "label": f"{sb.service_ref} ({sb.protocol}:{sb.port})",
                 }
             )
-            for cons_ecu in sorted(sb.consumer_ecu_refs):
+            for cons_ecu in sorted(set(sb.consumer_ecu_refs)):
                 edges_out.append(
                     {
                         "id": f"{bind.id}:cons:{sb.bus_ref}->{cons_ecu}",
@@ -471,6 +479,18 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
         "nodes": nodes_out,
         "edges": edges_out,
     }
+
+
+def _endpoint_label(end: Endpoint) -> str:
+    if isinstance(end, EcuPinEndpoint):
+        return f"{end.ecu_ref}.{end.connector_id}:{end.pin}"
+    if isinstance(end, SpliceEndpoint):
+        return end.splice_ref
+    if isinstance(end, InlineEndpoint):
+        return f"{end.inline_ref}:{end.cavity}"
+    if isinstance(end, FuseEndpoint):
+        return end.fuse_ref
+    return str(end)
 
 
 def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
@@ -524,6 +544,11 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "wake_capable": ecu.wake_capable,
                 "ip_address": ecu.ip_address,
                 "power_in": ecu.power_in.model_dump(mode="json") if ecu.power_in else None,
+                "power_in_redundant": (
+                    ecu.power_in_redundant.model_dump(mode="json")
+                    if ecu.power_in_redundant
+                    else None
+                ),
                 "req_refs": sorted(ecu.req_refs),
                 "allocated_components": sorted(
                     a.component_ref for a in graph.allocations_by_ecu.get(ecu.id, [])
@@ -597,7 +622,57 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 }
             )
 
-    return {"ecus": ecus_out, "buses": buses_out, "nodes": nodes_out, "edges": edges_out}
+    harnesses_out: list[dict[str, Any]] = []
+    for hrn in graph.sorted_values(graph.harnesses):
+        wires_out: list[dict[str, Any]] = []
+        for wire in sorted(hrn.wires, key=lambda w: w.id):
+            signal_or_bus = wire.bus_ref or wire.fuse_ref or (wire.signal_name or None)
+            wires_out.append(
+                {
+                    "id": wire.id,
+                    "name": wire.signal_name or wire.id,
+                    "from_label": _endpoint_label(wire.from_end),
+                    "to_label": _endpoint_label(wire.to_end),
+                    "gauge_mm2": wire.cross_section_mm2,
+                    "color": wire.color or "",
+                    "signal_or_bus": signal_or_bus,
+                    "twisted_with": wire.twisted_with,
+                }
+            )
+            if (
+                isinstance(wire.from_end, EcuPinEndpoint)
+                and isinstance(wire.to_end, EcuPinEndpoint)
+                and wire.from_end.ecu_ref in graph.ecus
+                and wire.to_end.ecu_ref in graph.ecus
+            ):
+                edges_out.append(
+                    {
+                        "id": f"wire:{wire.id}",
+                        "kind": "wire",
+                        "source": wire.from_end.ecu_ref,
+                        "target": wire.to_end.ecu_ref,
+                        "wire_id": wire.id,
+                        "harness_id": hrn.id,
+                        "label": wire.signal_name or wire.bus_ref or wire.fuse_ref or wire.id,
+                    }
+                )
+        harnesses_out.append(
+            {
+                "id": hrn.id,
+                "name": hrn.name,
+                "asil": hrn.asil.value,
+                "wire_count": len(wires_out),
+                "wires": wires_out,
+            }
+        )
+
+    return {
+        "ecus": ecus_out,
+        "buses": buses_out,
+        "harnesses": harnesses_out,
+        "nodes": nodes_out,
+        "edges": edges_out,
+    }
 
 
 def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
@@ -715,10 +790,11 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 )
                 edges_out.append(
                     {
-                        "id": f"pwr_feed:{ch.id}->{ecu.id}",
+                        "id": f"pwr_feed:{ch.id}->{ecu.id}:{cons['feed_kind']}",
                         "kind": "powers_ecu",
                         "source": ch.id,
                         "target": ecu.id,
+                        "feed_kind": cons["feed_kind"],
                         "max_current_a": cons["max_current_a"],
                         "label": f"{cons['max_current_a']:g}A",
                     }
@@ -929,6 +1005,16 @@ def _build_traceability(
         | set(graph.ecus)
         | set(graph.fuse_channels)
         | set(graph.power_domains)
+        | set(graph.harnesses)
+        | set(graph.wires)
+        | set(graph.state_machines)
+        | set(graph.sequences)
+        | set(graph.timing_constraints)
+        | set(graph.comm_bindings)
+        | set(graph.routings)
+        | set(graph.allocations)
+        | set(graph.pinouts)
+        | {row.failure_mode_id for row in safety_rep.fmea}
     )
     fwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
     bwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
@@ -948,10 +1034,23 @@ def _build_traceability(
         graph.ecus,
         graph.buses,
         graph.power_domains,
+        graph.harnesses,
+        graph.state_machines,
+        graph.sequences,
+        graph.timing_constraints,
+        graph.comm_bindings,
+        graph.routings,
+        graph.allocations,
+        graph.pinouts,
     ):
         for eid, ent in entity_map.items():
             for req_id in ent.req_refs:
                 link(req_id, eid)
+
+    for row in safety_rep.fmea:
+        link(row.element_id, row.failure_mode_id)
+        for req_id in row.req_refs:
+            link(req_id, row.failure_mode_id)
 
     for chain in graph.chains.values():
         if chain.safety_goal_ref:
@@ -972,6 +1071,8 @@ def _build_traceability(
 
     for alloc in graph.allocations.values():
         link(alloc.component_ref, alloc.ecu_ref)
+        link(alloc.component_ref, alloc.id)
+        link(alloc.id, alloc.ecu_ref)
 
     # Signal -> Frame -> Bus -> ECU / Service -> Bus -> ECU
     for frm in graph.frames.values():
@@ -983,26 +1084,80 @@ def _build_traceability(
             fb = bind.frame_binding
             link(fb.tx_ecu_ref, fb.frame_ref)
             link(fb.frame_ref, fb.bus_ref)
+            link(fb.tx_ecu_ref, bind.id)
+            link(fb.frame_ref, bind.id)
+            link(bind.id, fb.bus_ref)
             for rx in fb.rx_ecu_refs:
                 # Direct frame -> rx_ecu causal link avoids bus-level transitive explosion
                 link(fb.frame_ref, rx)
+                link(bind.id, rx)
         elif bind.service_binding is not None:
             sb = bind.service_binding
             link(sb.provider_ecu_ref, sb.service_ref)
             link(sb.service_ref, sb.bus_ref)
+            link(sb.provider_ecu_ref, bind.id)
+            link(sb.service_ref, bind.id)
+            link(bind.id, sb.bus_ref)
             for cons in sb.consumer_ecu_refs:
                 # Direct service -> consumer_ecu causal link avoids bus-level transitive explosion
                 link(sb.service_ref, cons)
+                link(bind.id, cons)
 
     for route in graph.routings.values():
+        link(route.source_bus_ref, route.id)
+        link(route.id, route.gateway_ecu_ref)
+        link(route.id, route.target_bus_ref)
         if route.signal_ref:
             link(route.signal_ref, route.gateway_ecu_ref)
             link(route.signal_ref, route.target_bus_ref)
+            link(route.signal_ref, route.id)
         if route.frame_ref:
             link(route.frame_ref, route.gateway_ecu_ref)
             link(route.frame_ref, route.target_bus_ref)
+            link(route.frame_ref, route.id)
         if route.target_frame_ref:
             link(route.gateway_ecu_ref, route.target_frame_ref)
+            link(route.id, route.target_frame_ref)
+
+    for pinout in graph.pinouts.values():
+        link(pinout.ecu_ref, pinout.id)
+        link(pinout.id, pinout.logical_ref)
+
+    # Harness -> Wire -> ECU/Fuse/Bus
+    for hrn in graph.harnesses.values():
+        for wire in hrn.wires:
+            link(hrn.id, wire.id)
+            for end in (wire.from_end, wire.to_end):
+                if isinstance(end, EcuPinEndpoint):
+                    link(wire.id, end.ecu_ref)
+                elif isinstance(end, FuseEndpoint):
+                    link(end.fuse_ref, wire.id)
+            if wire.bus_ref:
+                link(wire.bus_ref, wire.id)
+            if wire.fuse_ref:
+                link(wire.fuse_ref, wire.id)
+
+    # Behavior entities: StateMachine, Sequence, TimingConstraint
+    for sm in graph.state_machines.values():
+        if sm.owner_ref:
+            link(sm.owner_ref, sm.id)
+        for st in sm.states:
+            for ch_id in st.active_chains:
+                link(sm.id, ch_id)
+
+    for seq in graph.sequences.values():
+        if seq.chain_ref:
+            link(seq.chain_ref, seq.id)
+        for seq_msg in seq.messages:
+            sc, _, _ = parse_port_ref(seq_msg.from_port)
+            dc, _, _ = parse_port_ref(seq_msg.to_port)
+            link(seq.id, sc)
+            link(seq.id, dc)
+            link(seq.id, seq_msg.interface)
+
+    for tc in graph.timing_constraints.values():
+        if tc.chain_ref:
+            link(tc.chain_ref, tc.id)
 
     # PowerDomain -> FuseChannel -> ECU
     for pdom in graph.power_domains.values():
@@ -1067,7 +1222,7 @@ def _build_search_index(
             }
         )
     for comp in graph.sorted_values(graph.components):
-        allocs = graph.allocations_by_component.get(comp.id, [])
+        allocs = sorted(graph.allocations_by_component.get(comp.id, []), key=lambda a: a.id)
         ecu_note = (
             allocs[0].ecu_ref if allocs else f"{len(comp.inputs)} in / {len(comp.outputs)} out"
         )
@@ -1247,7 +1402,10 @@ def _build_search_index(
     return items
 
 
-def _build_entities_index(graph: ArchitectureGraph) -> dict[str, dict[str, Any]]:
+def _build_entities_index(
+    graph: ArchitectureGraph,
+    safety_rep: SafetyAnalysisReport | None = None,
+) -> dict[str, dict[str, Any]]:
     entities: dict[str, dict[str, Any]] = {}
 
     for req in graph.sorted_values(graph.requirements):
@@ -1471,6 +1629,55 @@ def _build_entities_index(graph: ArchitectureGraph) -> dict[str, dict[str, Any]]
             "hash": _canonical_hash(dump),
             "summary": {"kind": tc.kind, "max_ms": tc.max_ms, "chain_ref": tc.chain_ref},
         }
+    for hrn in graph.sorted_values(graph.harnesses):
+        dump = hrn.model_dump(mode="json")
+        entities[hrn.id] = {
+            "kind": "harness",
+            "name": hrn.name,
+            "asil": hrn.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"wires": len(hrn.wires)},
+        }
+        for wire in sorted(hrn.wires, key=lambda w: w.id):
+            w_dump = wire.model_dump(mode="json")
+            entities[wire.id] = {
+                "kind": "wire",
+                "name": wire.signal_name or wire.id,
+                "asil": hrn.asil.value,
+                "hash": _canonical_hash(w_dump),
+                "summary": {
+                    "harness_id": hrn.id,
+                    "gauge_mm2": wire.cross_section_mm2,
+                    "bus_ref": wire.bus_ref,
+                    "fuse_ref": wire.fuse_ref,
+                },
+            }
+    if safety_rep is not None:
+        for row in safety_rep.fmea:
+            fm_attrs = {
+                "element_id": row.element_id,
+                "severity": row.severity,
+                "occurrence": row.occurrence,
+                "detection": row.detection_rating,
+                "rpn": row.rpn,
+                "status": row.status,
+                "effect": row.local_effect,
+            }
+            entities[row.failure_mode_id] = {
+                "kind": "failure_mode",
+                "name": f"{row.element_name}: {row.failure_mode}",
+                "asil": row.max_asil_affected,
+                "hash": _canonical_hash(
+                    {
+                        "failure_mode_id": row.failure_mode_id,
+                        "failure_mode": row.failure_mode,
+                        "max_asil_affected": row.max_asil_affected,
+                        **fm_attrs,
+                    }
+                ),
+                "summary": fm_attrs,
+                "attributes": fm_attrs,
+            }
 
     return {eid: entities[eid] for eid in sorted(entities)}
 
@@ -1490,7 +1697,6 @@ def build_graph_json_payload(
 
     chain_latencies = _compute_chain_latency(graph, frames_by_sig)
     findings = create_default_engine(graph.config).run(graph)
-    entities = _build_entities_index(graph)
 
     # Scale-guarded safety analysis: omit UNAFFECTED rows, cap cut sets at order<=3 / top 50,
     # and export DAG fault trees only for safety-relevant chains (asil != QM or safety_goal_ref).
@@ -1502,6 +1708,7 @@ def build_graph_json_payload(
         max_cut_sets_per_chain=50,
         fta_safety_only=True,
     )
+    entities = _build_entities_index(graph, safety_rep)
 
     counts = {
         "requirements": len(graph.requirements),
@@ -1577,7 +1784,7 @@ def export_graph_json(
     release: str = "main",
     dataset: str = "architecture",
 ) -> Path:
-    """Write normalized Graph JSON v2.0 payload deterministically to `out_path`."""
+    """Write normalized Graph JSON v2.1 payload deterministically to `out_path`."""
     payload = build_graph_json_payload(graph, variant=variant, release=release, dataset=dataset)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1607,8 +1814,8 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
             "tag",
             "-l",
             "v*",
+            "--sort=-version:refname",
             "--sort=-creatordate",
-            "--sort=-refname",
         ],
         capture_output=True,
         text=True,
@@ -1650,7 +1857,7 @@ def _export_loaded_project_snapshots(
             target = out_dir / rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
             )
             snapshots.append(
                 {
@@ -1675,7 +1882,9 @@ def _export_loaded_project_snapshots(
         payload = build_graph_json_payload(graph, variant=None, release=release, dataset=dataset)
         target = out_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        target.write_text(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
+        )
         snapshots.append(
             {
                 "id": f"{dataset}:{release}:default",

@@ -27,7 +27,7 @@ CMD ["bash"]
 FROM base AS runtime
 
 COPY pyproject.toml README.md LICENSE ./
-COPY src ./src
+COPY src/arction ./src/arction
 
 RUN pip install --no-cache-dir .
 

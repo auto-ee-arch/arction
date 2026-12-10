@@ -109,6 +109,13 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
             src_node = ids.get(ecu.power_in.source_ref)
             dst_node = ids.get(ecu.id)
             lines.append(f'    {src_node} -. "{ecu.power_in.max_current_a:g}A max" .-> {dst_node}')
+        if ecu.power_in_redundant is not None:
+            src_node = ids.get(ecu.power_in_redundant.source_ref)
+            dst_node = ids.get(ecu.id)
+            lines.append(
+                f'    {src_node} -. "{ecu.power_in_redundant.max_current_a:g}A redundant" .-> '
+                f"{dst_node}"
+            )
 
     for bus in buses:
         bus_node = ids.get(bus.id)
@@ -359,6 +366,11 @@ def render_topology_d2(graph: ArchitectureGraph) -> str:
                 f'power.{ids.get(ecu.power_in.source_ref)} -> ecus.{ids.get(ecu.id)}: '
                 f'"{ecu.power_in.max_current_a:g}A max"'
             )
+        if ecu.power_in_redundant is not None:
+            lines.append(
+                f'power.{ids.get(ecu.power_in_redundant.source_ref)} -> ecus.{ids.get(ecu.id)}: '
+                f'"{ecu.power_in_redundant.max_current_a:g}A redundant" {{ style.stroke-dash: 3 }}'
+            )
 
     for bus in buses:
         b_id = ids.get(bus.id)
@@ -375,7 +387,17 @@ def render_functional_d2(graph: ArchitectureGraph) -> str:
 
     chains = graph.sorted_values(graph.chains)
     if not chains:
-        lines.append('empty: "No functional chains"')
+        comps = graph.sorted_values(graph.components)
+        if not comps:
+            lines.append('empty: "No functional chains"')
+            return "\n".join(lines) + "\n"
+        lines.append('components: "Logical Components" {')
+        for comp in comps:
+            allocs = graph.allocations_by_component.get(comp.id, [])
+            ecu_str = ", ".join(sorted({a.ecu_ref for a in allocs})) if allocs else "unallocated"
+            lbl = f"{comp.name} | {comp.asil.value} | {ecu_str}"
+            lines.append(f'  {ids.get(comp.id)}: "{_d2_label(lbl)}"')
+        lines.append("}")
         return "\n".join(lines) + "\n"
 
     for chain in chains:
@@ -394,14 +416,14 @@ def render_functional_d2(graph: ArchitectureGraph) -> str:
             step_edges.append((src_comp, dst_comp, f"{step.interface} ({src_port} -> {dst_port})"))
 
         for comp_id in sorted(comp_ids):
-            comp = graph.components.get(comp_id)
+            comp_obj = graph.components.get(comp_id)
             n_id = ids.get(comp_id)
-            if comp is not None:
+            if comp_obj is not None:
                 allocs = graph.allocations_by_component.get(comp_id, [])
                 ecu_str = (
                     ", ".join(sorted({a.ecu_ref for a in allocs})) if allocs else "unallocated"
                 )
-                lbl = f"{comp.name} | {comp.asil.value} | {ecu_str}"
+                lbl = f"{comp_obj.name} | {comp_obj.asil.value} | {ecu_str}"
             else:
                 lbl = comp_id
             lines.append(f'  {n_id}: "{_d2_label(lbl)}"')
@@ -494,10 +516,18 @@ def render_behavior_d2(graph: ArchitectureGraph) -> str:
     for sm in graph.sorted_values(graph.state_machines):
         sm_id = ids.get(sm.id)
         lines.append(f'{sm_id}: "{_d2_label(f"{sm.name} ({sm.kind})")}" {{')
+        lines.append('  _init: "" { shape: circle; width: 12; height: 12 }')
+        lines.append(f"  _init -> {sm.initial_state}")
         for st in sm.states:
             lines.append(f'  {st.name}: "{_d2_label(f"{st.name} [{st.power_class}]")}"')
         for tr in sm.transitions:
-            parts = [p for p in (tr.trigger or "", f"[{tr.guard}]" if tr.guard else "") if p]
+            parts: list[str] = []
+            if tr.trigger:
+                parts.append(tr.trigger)
+            if tr.guard:
+                parts.append(f"[{tr.guard}]")
+            if tr.max_duration_ms is not None:
+                parts.append(f"<= {tr.max_duration_ms:g}ms")
             lbl = " ".join(parts)
             if lbl:
                 lines.append(f'  {tr.from_state} -> {tr.to_state}: "{_d2_label(lbl)}"')
@@ -517,6 +547,77 @@ def render_behavior_d2(graph: ArchitectureGraph) -> str:
             lines.append(f'  {ids.get(src_c)} -> {ids.get(dst_c)}: "{_d2_label(lbl)}"')
         lines.append("}")
         lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_diff_subgraph_d2(
+    head_graph: ArchitectureGraph,
+    *,
+    added_ids: set[str],
+    modified_ids: set[str],
+    removed_ids: set[str],
+    base_graph: ArchitectureGraph | None = None,
+    hops: int = 2,
+) -> str:
+    """Render a focused D2 diff subgraph within `hops` of changed entities."""
+    changed_all = added_ids | modified_ids | removed_ids
+    if not changed_all:
+        return 'no_changes: "No architectural changes detected"\n'
+
+    ids = _IdAllocator()
+    lines: list[str] = ["direction: right", ""]
+    head_u = head_graph.nx_graph.to_undirected()
+    base_u = base_graph.nx_graph.to_undirected() if base_graph is not None else None
+
+    included: set[str] = set()
+    frontier = set(changed_all)
+    for _ in range(hops + 1):
+        included.update(frontier)
+        next_frontier: set[str] = set()
+        for nid in frontier:
+            if nid in head_u:
+                for nbr in head_u.neighbors(nid):
+                    if nbr not in included:
+                        next_frontier.add(nbr)
+            if base_u is not None and nid in base_u:
+                for nbr in base_u.neighbors(nid):
+                    if nbr not in included:
+                        next_frontier.add(nbr)
+        frontier = next_frontier
+
+    style_by_status = {
+        "added": 'style.fill: "#d1fae5"; style.stroke: "#059669"',
+        "modified": 'style.fill: "#fef3c7"; style.stroke: "#d97706"',
+        "removed": 'style.fill: "#fee2e2"; style.stroke: "#dc2626"; style.stroke-dash: 3',
+        "context": 'style.fill: "#f1f5f9"; style.stroke: "#64748b"',
+    }
+
+    for eid in sorted(included):
+        status = (
+            "added"
+            if eid in added_ids
+            else "modified"
+            if eid in modified_ids
+            else "removed"
+            if eid in removed_ids
+            else "context"
+        )
+        prefix = {"added": "+", "modified": "~", "removed": "-", "context": ""}[status]
+        lbl = f"{prefix}{eid}"
+        lines.append(f'{ids.get(eid)}: "{_d2_label(lbl)}" {{ {style_by_status[status]} }}')
+
+    seen_edges: set[tuple[str, str, str]] = set()
+    for g_src in (head_graph, base_graph):
+        if g_src is None:
+            continue
+        for u, v, data in g_src.nx_graph.edges(data=True):
+            if u in included and v in included:
+                ekind = str(data.get("kind", ""))
+                key = (u, v, ekind)
+                if key not in seen_edges:
+                    seen_edges.add(key)
+                    lines.append(f'{ids.get(u)} -> {ids.get(v)}: "{_d2_label(ekind)}"')
 
     return "\n".join(lines).rstrip() + "\n"
 

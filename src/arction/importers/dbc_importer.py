@@ -19,6 +19,15 @@ _BUS_ID_RE = re.compile(r"^bus:[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 _SORTED_FD_DLCS: tuple[int, ...] = tuple(sorted(VALID_CAN_FD_DLCS))
 
 
+def _sanitize_unit(raw: str | None) -> str:
+    """Sanitize a legacy unit string so it conforms to Signal._UNIT_RE (<= 32 chars)."""
+    if not raw:
+        return ""
+    cleaned = re.sub(r"[^A-Za-z0-9%°µΩ/_.\-^*()²³ ]+", "", raw.strip())
+    cleaned = re.sub(r" +", " ", cleaned).strip()
+    return cleaned[:32].strip()
+
+
 def _alloc_unique_id(base: str, seen: set[str]) -> str:
     if base not in seen:
         seen.add(base)
@@ -166,13 +175,24 @@ def import_dbc(
     seen_can_ids: set[int] = set()
 
     for msg in sorted(db.messages, key=lambda m: (m.frame_id, m.is_extended_frame, m.name)):
-        if int(msg.frame_id) in seen_can_ids:
+        frame_id_int = int(msg.frame_id)
+        if (
+            msg.name == "VECTOR__INDEPENDENT_SIG_MSG"
+            or frame_id_int < 0
+            or frame_id_int > 0x1FFFFFFF
+        ):
             report.warnings.append(
-                f"Skipped duplicate CAN ID 0x{msg.frame_id:X} on message '{msg.name}' "
+                f"Skipped non-transmittable/out-of-range DBC message '{msg.name}' "
+                f"(can_id=0x{frame_id_int:X})."
+            )
+            continue
+        if frame_id_int in seen_can_ids:
+            report.warnings.append(
+                f"Skipped duplicate CAN ID 0x{frame_id_int:X} on message '{msg.name}' "
                 "(already defined on this bus)."
             )
             continue
-        seen_can_ids.add(int(msg.frame_id))
+        seen_can_ids.add(frame_id_int)
 
         frm_slug = _to_snake_ident(msg.name)
         frm_id = _alloc_unique_id(f"frm:{bus_ns}.{frm_slug}", seen_frame_ids)
@@ -227,7 +247,7 @@ def import_dbc(
                 "bit_length": bit_length,
                 "scale": scale,
                 "offset": float(sig.offset),
-                "unit": (sig.unit or "").strip()[:32],
+                "unit": _sanitize_unit(sig.unit),
                 "asil": "QM",
                 "req_refs": [],
                 "e2e_profile": "NONE",
@@ -239,10 +259,25 @@ def import_dbc(
             if isinstance(sig.initial, (int, float)):
                 sig_entry["initial_value"] = float(sig.initial)
             if sig.choices is not None:
-                sig_entry["values"] = {
-                    int(k): str(v)
-                    for k, v in sorted(sig.choices.items(), key=lambda kv: int(kv[0]))
-                }
+                is_signed_dtype = dtype in {"int8", "int16", "int32", "int64"}
+                if is_signed_dtype:
+                    k_lo = -(1 << (bit_length - 1))
+                    k_hi = (1 << (bit_length - 1)) - 1
+                else:
+                    k_lo = 0
+                    k_hi = (1 << bit_length) - 1
+                valid_choices: dict[int, str] = {}
+                for k_raw, v_raw in sorted(sig.choices.items(), key=lambda kv: int(kv[0])):
+                    k_int = int(k_raw)
+                    if k_lo <= k_int <= k_hi:
+                        valid_choices[k_int] = str(v_raw)
+                    else:
+                        report.warnings.append(
+                            f"Dropped out-of-range enum value {k_int} on '{candidate_sig_id}' "
+                            f"(allowed [{k_lo}, {k_hi}])"
+                        )
+                if valid_choices:
+                    sig_entry["values"] = valid_choices
             signals_yaml.append(sig_entry)
 
             byte_order = "intel" if sig.byte_order == "little_endian" else "motorola"

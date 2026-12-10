@@ -23,6 +23,7 @@ describe('diffEngine (auto_headlight_poc base_ev vs flagship_ev)', () => {
       'comp:gateway.front_light_bridge',
       'fc:lighting.auto_headlight',
       'frm:front_can.lighting_cmd_01',
+      'seq:lighting.auto_headlight_flow',
     ]);
 
     expect(diff.statusById.get('sig:body.matrix_zone_mask')).toBe('added');
@@ -88,6 +89,7 @@ describe('diffEngine (auto_headlight_poc base_ev vs flagship_ev)', () => {
       'comp:gateway.front_light_bridge',
       'fc:lighting.auto_headlight',
       'frm:front_can.lighting_cmd_01',
+      'seq:lighting.auto_headlight_flow',
     ]);
     expect(reverseDiff.statusById.get('sig:body.matrix_zone_mask')).toBe('removed');
     expect(reverseDiff.fieldDiffs['frm:front_can.lighting_cmd_01']).toEqual([

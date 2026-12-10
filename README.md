@@ -6,8 +6,8 @@
 
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
 2. **Text as SSOT, Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
-3. **MBSE Ontology from Day 1:** Strict separation across six layered directories (`requirements/`, `functional/`, `interfaces/`, `topology/`, `deployment/`, `variants/`), enforced by the loader and per-layer JSON Schemas.
-4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 11 automotive DRC rules run before any export or merge.
+3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, and optional `safety/`), enforced by the loader and per-layer JSON Schemas.
+4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 16 automotive DRC rules run before any export or merge.
 
 ## Quick Start (Docker)
 
@@ -20,8 +20,17 @@ docker compose build dev
 # Stage 1-2: Validate schema, references, uniqueness, and variant expressions across all trims
 docker compose run --rm dev arction check examples/auto_headlight_poc --all-variants
 
-# Stage 3: Run all 11 automotive DRC rules (Network, Hardware/Power, ISO 26262 Safety)
+# Stage 3: Run all 16 automotive DRC rules (Network, Hardware/Harness, Power, Safety, Behavior/Timing)
 docker compose run --rm dev arction drc examples/auto_headlight_poc --strict --all-variants
+
+# Phase 3 MBSE & Digital Thread commands
+docker compose run --rm dev arction analyze latency examples/auto_headlight_poc --variant flagship_ev
+docker compose run --rm dev arction safety fmea examples/auto_headlight_poc --out dist/safety
+docker compose run --rm dev arction safety impact examples/auto_headlight_poc pwr:pdc_main.efuse_04 --min-asil ASIL_B
+docker compose run --rm dev arction export examples/auto_headlight_poc --format sysmlv2 --out dist/sysmlv2
+docker compose run --rm dev arction export examples/auto_headlight_poc --format harness --out dist/harness
+docker compose run --rm dev arction alm verify examples/auto_headlight_poc --strict
+docker compose run --rm dev arction trace examples/auto_headlight_poc --bundle dist/release/flagship_ev
 
 # Stage 4: Build immutable SHA-256 checksummed release bundles (DBC, ARXML, C99, Lua, ICD, Mermaid, graph.json)
 docker compose run --rm dev arction build examples/auto_headlight_poc --all-variants --out dist/release
@@ -57,21 +66,16 @@ docker compose build arction
 docker compose run --rm arction check examples/auto_headlight_poc --all-variants
 ```
 
-## Phase 2 Exporters, Importers & Release Bundles
+## Phase 2–3 Exporters, MBSE Analysis, ALM & Release Bundles
 
-- **Exporters (`arction export --format ...`):** Supports `dbc`, `ldf`, `icd`, `icd-html`, `arxml` (AUTOSAR `r20-11` through `r26-11`, default `--autosar-version r22-11`), `c-headers` (C99 signal pack/unpack headers with E2E metadata), `wireshark` (SOME/IP Lua dissectors), and `graph-json` (schema v2.0 normalized graph + frame bit layouts). `arction diagram` supports both `--format mermaid` and `--format d2`.
+- **Exporters (`arction export --format ...`):** Supports `dbc`, `ldf`, `icd`, `icd-html`, `arxml` (AUTOSAR `r20-11` through `r26-11`, default `--autosar-version r22-11`), `c-headers`, `wireshark`, `graph-json` (schema **v2.1**), `sysmlv2` (API JSON with deterministic UUIDv5 IDs + valid OMG SysML v2 textual `.sysml`), and `harness` (neutral CSV wire list + VDA KBL 2.4 XML subset). `arction diagram` supports `--view topology|functional|behavior|all` in Mermaid and D2.
+- **Behavioral Modeling & WCRT Latency (`arction analyze latency`):** State machines (`SYSTEM_POWER`, `SYSTEM_MODE`, `COMPONENT`), sequence interactions, timing constraints, and exact ISO 11898-1:2015 classical CAN & CAN-FD priority-queuing RTA + Davare E2E chain WCRT analysis.
+- **Automated ISO 26262 Safety Analysis (`arction safety fmea|fta|impact`):** Auto-scaffolds FMEA tables (`fmea.md`/`.csv`/`.json`) merged with optional `safety/fmea_ratings.yaml`, builds compact deduplicated DAG Fault Trees with bounded MOCUS minimal cut sets & single-point-fault detection, and distinguishes `LOST` vs `DEGRADED` redundancy impact.
+- **ALM Bidirectional Traceability (`arction alm verify|pull|push`, `arction trace`):** Pluggable providers for **Jira Cloud** (`/rest/api/3/search/jql`) & **Jira DC** (`/rest/api/2/search`), **Codebeamer REST v3**, **Polarion REST v1**, and an offline **`file`** provider. Release tags (`v*`) trigger `.github/workflows/release-traceability.yml` to publish GitHub Releases and synchronize baseline tags, commit SHAs, and SHA-256 artifact trace links back to ALM.
+- **SysML v2 REST Push (`arction sysml push`):** Commits deterministic elements into an OMG Systems Modeling API server.
 - **Importers (`arction import`):** Scaffolds modular Arction YAML layers from legacy `.dbc` (`arction import dbc`) and AUTOSAR 3.x/4.x `.arxml` (`arction import arxml`) system extracts.
-- **Full Vehicle Release Bundle (`arction build`):** Compiles a deterministic, SHA-256 checksummed directory per variant containing:
-  - `dbc/` — CAN / CAN-FD DBC databases per bus
-  - `ldf/` — LIN 2.1 Description Files per LIN bus (when LIN buses are present)
-  - `arxml/` — AUTOSAR System Extract & Communication Matrix ARXML (`r22-11` by default)
-  - `c_headers/` — Deterministic C99 pack/unpack headers and service definitions
-  - `wireshark/` — SOME/IP Wireshark Lua dissector scripts (when services are present)
-  - `icd/` — Markdown & standalone HTML Interface Control Documents (`icd/icd.md`, `icd/icd.html`)
-  - `diagrams/` — Read-only Mermaid (`.mmd`) and D2 (`.d2`) topology and functional chain diagrams
-  - `graph.json` — Normalized Graph JSON v2.0 snapshot
-  - `manifest.sha256` — Sorted POSIX-path SHA-256 checksums for all bundle files
-- **Tier-1 Supplier ECU Slice (`arction slice --ecu <ecu_id>`):** Isolates only the buses, frames, signals, services, pinouts, power feeds, and requirements relevant to one target ECU, outputting `dbc/`, `arxml/`, `c_headers/`, `wireshark/` (if applicable), `icd.md`, and `manifest.sha256`.
+- **Full Vehicle Release Bundle (`arction build`):** Compiles a deterministic, byte-identical, SHA-256 checksummed directory per variant containing `dbc/`, `ldf/`, `arxml/`, `c_headers/`, `wireshark/`, `icd/`, `diagrams/`, `timing/`, `safety/`, `sysmlv2/`, `harness/`, `traceability/`, `graph.json` (v2.1), and `manifest.sha256`.
+- **Tier-1 Supplier ECU Slice (`arction slice --ecu <ecu_id>`):** Isolates only the buses, frames, signals, services, pinouts, power feeds, harness wires, and requirements relevant to one target ECU.
 
 ## Interactive Web Architecture Explorer (`src/web-explorer/`)
 
@@ -109,12 +113,17 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-003` | Network | Orphan signals and unrouted cross-ECU signals |
 | `DRC-NET-004` | Network | Ethernet / SOME/IP VLAN, ECU IP, multicast, and UDP/TCP port isolation |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
-| `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency |
-| `DRC-PWR-001` | Power | Downstream ECU current vs. derated `FuseChannel` rating (default 0.8x) |
+| `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
+| `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |
+| `DRC-PWR-001` | Power | Downstream ECU current vs. derated `FuseChannel` rating (default 0.8x; primary & redundant) |
 | `DRC-SAF-001` | Safety | ISO 26262 ASIL capability (`component.asil <= partition_asil <= ecu.asil_capability`) |
 | `DRC-SAF-002` | Safety | E2E protection profile + packed CRC & Alive Counter signals on safety frames |
 | `DRC-SAF-003` | Safety | Mixed-ASIL Freedom from Interference (FFI) distinct partition isolation |
-| `DRC-SAF-004` | Safety | End-to-end FunctionalChain latency budget (components + CAN/SOME/IP + gateway hops) |
+| `DRC-SAF-004` | Safety | End-to-end FunctionalChain WCRT latency budget (ISO 11898-1 CAN/CAN-FD RTA + WCET + gateway/RPC) |
+| `DRC-SAF-005` | Safety | Redundancy independence (dual power feeds, redundant allocations & chain paths; common-cause SPF) |
+| `DRC-BEH-001` | Behavior | State machine reachability, dead-end states, determinism, and `SYSTEM_POWER` uniqueness |
+| `DRC-BEH-002` | Behavior | Behavioral sequence consistency with referenced FunctionalChain steps |
+| `DRC-TIM-001` | Timing | Explicit E2E/reaction WCRT, jitter, and mode-transition timing constraints |
 
 Custom OEM DRC rules can be registered via `arction.yaml` (`drc.plugins: ["my_pkg.rules:CustomRule"]`) or the `arction.drc_rules` Python entry point group.
 

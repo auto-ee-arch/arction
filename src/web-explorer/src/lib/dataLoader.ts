@@ -1,4 +1,42 @@
-import type { GraphPayload, PortalManifest } from '../types/graph';
+import type { BehaviorViewpoint, GraphPayload, PortalManifest, SafetyViewpoint } from '../types/graph';
+
+const EMPTY_BEHAVIOR: BehaviorViewpoint = {
+  state_machines: [],
+  sequences: [],
+  timing_constraints: [],
+  timing: {
+    latency_model: 'wcrt',
+    can_stuffing: 'iso_11898_1',
+    chains: [],
+    can_rta: [],
+  },
+};
+
+const EMPTY_SAFETY: SafetyViewpoint = {
+  fmea: [],
+  fault_trees: [],
+  single_point_faults: [],
+};
+
+/**
+ * Normalize v2.0 / v2.1 graph snapshots so v2.0 datasets load seamlessly without crashing.
+ */
+export function normalizeGraphPayload(raw: GraphPayload): GraphPayload {
+  return {
+    ...raw,
+    viewpoints: {
+      ...raw.viewpoints,
+      behavior: raw.viewpoints.behavior ?? EMPTY_BEHAVIOR,
+      safety: raw.viewpoints.safety ?? EMPTY_SAFETY,
+    },
+    traceability: {
+      ...raw.traceability,
+      requirements_matrix: raw.traceability.requirements_matrix ?? [],
+      artifacts: raw.traceability.artifacts ?? {},
+      artifact_hashes: raw.traceability.artifact_hashes ?? {},
+    },
+  };
+}
 
 let manifestCache: Promise<PortalManifest> | null = null;
 const snapshotCache = new Map<string, Promise<GraphPayload>>();
@@ -51,7 +89,7 @@ export async function fetchSnapshot(path: string): Promise<GraphPayload> {
           `Failed to load snapshot '${normalizedPath}' (${res.status} ${res.statusText})`,
         );
       }
-      return (await res.json()) as GraphPayload;
+      return normalizeGraphPayload((await res.json()) as GraphPayload);
     })
     .catch((err) => {
       snapshotCache.delete(normalizedPath);

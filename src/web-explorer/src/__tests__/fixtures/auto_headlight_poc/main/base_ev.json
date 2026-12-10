@@ -47,7 +47,7 @@
     },
     "alloc:actuator.headlight_driver": {
       "asil": "ASIL_B",
-      "hash": "8c4630b4bf6816a63fd2603a8cf488cdaec4088ff3cc24326c3cf3b9f49831fb",
+      "hash": "9cb4ee609be8065364c5015c21f293c1f8248c1cb18f54ed0940730a56cf3ff4",
       "kind": "software_allocation",
       "name": "headlight_driver",
       "summary": {
@@ -58,7 +58,7 @@
     },
     "alloc:actuator.tail_light_driver": {
       "asil": "ASIL_B",
-      "hash": "6af89bbe9dc1d627a191087b88f8fbe2f61a7ee7ee35906df4586cecc01cb3ae",
+      "hash": "802cf7ec832f294b8d45ff165fe8cfabe6d82ce495140d0bb1d69a0f0955569e",
       "kind": "software_allocation",
       "name": "tail_light_driver",
       "summary": {
@@ -69,7 +69,7 @@
     },
     "alloc:gateway.front_light_bridge": {
       "asil": "ASIL_B",
-      "hash": "566ceb7fbcfca25db60f4a1b0b161f4ee8ff1af4fcb5a62cebeb04a7cc1ada02",
+      "hash": "a9f6dd01595f74327ee352f425fda0153de3530469f34ef3a4e7ca5b969eef7a",
       "kind": "software_allocation",
       "name": "front_light_bridge",
       "summary": {
@@ -80,7 +80,7 @@
     },
     "alloc:gateway.rear_light_bridge": {
       "asil": "ASIL_B",
-      "hash": "512dd5386c5895ce6856a2ba9d6c355b1c802ce01c87b99473402ffdd174dfdb",
+      "hash": "c60509db13b0d483dc66cdf69c732f5b73326cbddad5c475d90b48314fd6cf59",
       "kind": "software_allocation",
       "name": "rear_light_bridge",
       "summary": {
@@ -91,7 +91,7 @@
     },
     "alloc:logic.lighting_ctrl": {
       "asil": "ASIL_B",
-      "hash": "08e14e86f77fc528c9009da16da0f413262712c0a7097a3b076b8f5ad1889f06",
+      "hash": "66f58bc370f5cbdf5009da9d5ab774717f001389c494074db4ff57d54173a644",
       "kind": "software_allocation",
       "name": "lighting_ctrl",
       "summary": {
@@ -102,7 +102,7 @@
     },
     "alloc:logic.welcome_animation": {
       "asil": "QM",
-      "hash": "aee74ab2176fe6ca38592088a450e41a8308446e421bc13fcdca8be7334c88fb",
+      "hash": "89fe8ea526604f7c5d66a932141d43c280b9b3ef69a0ee7a622030525f37b770",
       "kind": "software_allocation",
       "name": "welcome_animation",
       "summary": {
@@ -113,7 +113,7 @@
     },
     "alloc:sensor.ambient_light": {
       "asil": "ASIL_B",
-      "hash": "e2355a47422437d69ea6fd1966cdb61c4ba3be6fb6026aa4b8e8f8f630e5cdf7",
+      "hash": "a430f561a9a29f1993ad65501312a7ca48132f7f643cfcee5074a805212d8de3",
       "kind": "software_allocation",
       "name": "ambient_light",
       "summary": {
@@ -220,7 +220,7 @@
     },
     "comp:actuator.headlight_driver": {
       "asil": "ASIL_B",
-      "hash": "09698a8f1de54dfa1dfcb6e2afc1eabb0659850ca1d52efe1695e48b9e5d2762",
+      "hash": "dc77182d6522dec39adde1a0f93e3d73d7750679624d1a2a32d0d6918fd4dda0",
       "kind": "component",
       "name": "MatrixHeadlightDriver",
       "summary": {
@@ -231,7 +231,7 @@
     },
     "comp:actuator.tail_light_driver": {
       "asil": "ASIL_B",
-      "hash": "95c70c73c1d46ecd98652fa08ea65a0a0d9c626f9575d568e471aba20aaa67a2",
+      "hash": "a562f77fda40027fb1111c7ddcb9fc4dd03368ef791c40520a327960a3aee23f",
       "kind": "component",
       "name": "RearTailLightDriver",
       "summary": {
@@ -242,7 +242,7 @@
     },
     "comp:gateway.front_light_bridge": {
       "asil": "ASIL_B",
-      "hash": "a38dd1d6389f123fdf25fbbbff73fba6d6d755bd22812ab6f34b0a7db08c44d3",
+      "hash": "85408b2b8f0376b27e0e096e358ebf512313f8d27cff4ca4f0e83f67d4d3cf66",
       "kind": "component",
       "name": "FrontZoneLightBridge",
       "summary": {
@@ -253,7 +253,7 @@
     },
     "comp:gateway.rear_light_bridge": {
       "asil": "ASIL_B",
-      "hash": "e1d4f900e31fbf32c919af3154a73be4fbc6572ebf8792da6204bd77a4d14908",
+      "hash": "083c2e3cc15f03ea8e5b17684b56084cea1c6244c594efa14f668ea499a4a0bc",
       "kind": "component",
       "name": "RearZoneLightBridge",
       "summary": {
@@ -264,7 +264,7 @@
     },
     "comp:logic.lighting_ctrl": {
       "asil": "ASIL_B",
-      "hash": "7e376ac5385df127dacb310435fb63f0983b87a9f2b012530327b78c5e181f18",
+      "hash": "fd708aece1e36cdd4ed0fdca3ee59afafc775ed18da9f000e06b906536efa22d",
       "kind": "component",
       "name": "AutoLightingController",
       "summary": {
@@ -275,7 +275,7 @@
     },
     "comp:logic.welcome_animation": {
       "asil": "QM",
-      "hash": "7cc3f3f67aec27c22699ab4d71d0e85715019e22f4adc5d2ac10ad08d7b54049",
+      "hash": "45f0680d9954ba33ac49a4825a3eec04a2284283499170e3212aacde827568d0",
       "kind": "component",
       "name": "WelcomeLightAnimation",
       "summary": {
@@ -286,7 +286,7 @@
     },
     "comp:sensor.ambient_light": {
       "asil": "ASIL_B",
-      "hash": "b6c9ed1a73264292f06cf10282dd73b9961163eac0d3281854f2629efaac4891",
+      "hash": "0ad5eccd38bbd68c0dfa3709196c0d68b4c06c5d47a28eddffdb8b9b724d4ea7",
       "kind": "component",
       "name": "AmbientLightSensorApp",
       "summary": {
@@ -297,7 +297,7 @@
     },
     "ecu:actuator_matrix_headlight": {
       "asil": "ASIL_B",
-      "hash": "d17a20f4adc298b66fc084bb8791d5ab06bda78400e117734e4c7f74b95cc9e0",
+      "hash": "7a63017282c6575d5270823500375b851b760e21fc35a358eb953bc03e162844",
       "kind": "ecu",
       "name": "MatrixHeadlightModule",
       "summary": {
@@ -309,7 +309,7 @@
     },
     "ecu:actuator_tail_light": {
       "asil": "ASIL_B",
-      "hash": "8b1568ec21c0ccdd57655b7221cb5c7986b7d9abf4b9377a9d5f9afb262d277a",
+      "hash": "7eb56bb29848dfa376223fc26a81e54ce4d00f7b3a00457640de32db0df4b7b9",
       "kind": "ecu",
       "name": "RearTailLightModule",
       "summary": {
@@ -321,7 +321,7 @@
     },
     "ecu:central_compute": {
       "asil": "ASIL_D",
-      "hash": "c45d369a7923ef4a4094cfe79acee0de9772eced6b302b890c0c0e00dd35728e",
+      "hash": "bc3af8376567fafcfae2209e94c1c8203cc4f39f4d5e57251c2dfe7f3d90ac94",
       "kind": "ecu",
       "name": "CentralCompute",
       "summary": {
@@ -333,7 +333,7 @@
     },
     "ecu:sensor_ambient_light": {
       "asil": "ASIL_B",
-      "hash": "b2319aad9b5b2258795a4e02ba4a770a0197f729fc20311b8b7f0a9dc42d5910",
+      "hash": "bb1417504206c80fc1899c723356d63042c8d2bf427dd71478b3846d4d873674",
       "kind": "ecu",
       "name": "AmbientLightSensor",
       "summary": {
@@ -345,7 +345,7 @@
     },
     "ecu:zonal_front": {
       "asil": "ASIL_D",
-      "hash": "e3a531704dbe6185ec330ac84fb0745052ee6279772be00b9a53362d9338c685",
+      "hash": "b7eabaeaece9cc8dd18cf651788600589872e63616260bd18707b2af890229a7",
       "kind": "ecu",
       "name": "FrontZoneController",
       "summary": {
@@ -357,7 +357,7 @@
     },
     "ecu:zonal_rear": {
       "asil": "ASIL_B",
-      "hash": "fcf68e4092c142e25f1c90f6ef004e673f4dbcd94ceb67a3df28d4e371aa5664",
+      "hash": "ad00020f59065e9bbd549a8b117f1a3f374d6e908f1ae2023644dd0481e848e1",
       "kind": "ecu",
       "name": "RearZoneController",
       "summary": {
@@ -369,7 +369,7 @@
     },
     "fc:lighting.auto_headlight": {
       "asil": "ASIL_B",
-      "hash": "644e2f318c7cbf5f37453f6fc31b3d8e48c037197ab3ce2aa4103c8a8088e14e",
+      "hash": "f8a3fd36b1af325dc09f0fa755c5d05d09bb3955173581756e9aecacc3cd404c",
       "kind": "chain",
       "name": "AutoHeadlightControl",
       "summary": {
@@ -380,7 +380,7 @@
     },
     "fc:lighting.rear_tail_light": {
       "asil": "ASIL_B",
-      "hash": "38c5737ee144775954b9c1677e8fe5adc005698390b5c5bd8b8de832b15a6db1",
+      "hash": "c4c15c620c962ebd1da17772916516039453f3fc406149aab2322ad4643859e2",
       "kind": "chain",
       "name": "RearTailLightControl",
       "summary": {
@@ -525,9 +525,29 @@
         "pin": "B2"
       }
     },
+    "pwr:pdc_backup": {
+      "asil": "QM",
+      "hash": "443c42bb78b6781dd45001a2e2aa56603afa5a9c1a07589553fc546a7a2454e2",
+      "kind": "power_domain",
+      "name": "BackupPowerDistributionCenter",
+      "summary": {
+        "channel_count": 1,
+        "supply_voltage_v": 12.0
+      }
+    },
+    "pwr:pdc_backup.efuse_01": {
+      "asil": "QM",
+      "hash": "3c03b44265daea1b35adb23706562733f0ab364b21f81ec94d7df8cfa59aefc3",
+      "kind": "fuse_channel",
+      "name": "eFuse_Backup_CentralCompute",
+      "summary": {
+        "rated_current_a": 40.0,
+        "wake_capable": true
+      }
+    },
     "pwr:pdc_main": {
       "asil": "QM",
-      "hash": "b14317ec14a8f0c392dd5be7c2f35c85d968e1e11289fd3075e4bdde36b3d634",
+      "hash": "b70d59c3a495107972e4bce145c7f8b6d75e787f48ad4f2c35c0eecebdd0fee3",
       "kind": "power_domain",
       "name": "MainPowerDistributionCenter",
       "summary": {
@@ -537,7 +557,7 @@
     },
     "pwr:pdc_main.efuse_01": {
       "asil": "QM",
-      "hash": "3fa6b45c7272751b6d1a296524c8056cccdc084dbd4353bd557f2ef5634fb18f",
+      "hash": "f4d115827d728e0e297b456fe24d4a404a89c5ddc668cb85a061b7b08976a0b0",
       "kind": "fuse_channel",
       "name": "eFuse_01_CentralCompute",
       "summary": {
@@ -547,7 +567,7 @@
     },
     "pwr:pdc_main.efuse_04": {
       "asil": "QM",
-      "hash": "10320b3a8f9be166cd29bbd9809fb28b9d53af4eae1666e164691e929940dbf0",
+      "hash": "f669b2e2c704830885b7d29ef7b44856b3c5acb10353e99884d361d434815d07",
       "kind": "fuse_channel",
       "name": "eFuse_04_FrontZone",
       "summary": {
@@ -557,7 +577,7 @@
     },
     "pwr:pdc_main.efuse_05": {
       "asil": "QM",
-      "hash": "f87eec541573ba755fa7a0c99538e4309c731cfa33be10e23730c62fdb627d84",
+      "hash": "c4f244e08a84cc193effa0ad02428ad59eb8ee10af45ed3cf32d39a039a5b4cf",
       "kind": "fuse_channel",
       "name": "eFuse_05_FrontSensors",
       "summary": {
@@ -567,7 +587,7 @@
     },
     "pwr:pdc_main.efuse_06": {
       "asil": "QM",
-      "hash": "bb2a8b0c291d1eefb38794da2df6afab6b3bcb153f6601db87430feb95b38326",
+      "hash": "e0feba4d6e41dd182d2cc6a37e9c1be50aa4cea872769b0219d7a337e466771b",
       "kind": "fuse_channel",
       "name": "eFuse_06_FrontHeadlights",
       "summary": {
@@ -577,7 +597,7 @@
     },
     "pwr:pdc_main.efuse_07": {
       "asil": "QM",
-      "hash": "15933acf86ca81b24004279fabfb7ec256c3842aafdbe155df72841eca219ba2",
+      "hash": "a2fd504cd46dc35e1285aa67466496dd4bca38bf185892285c0547383ae8d837",
       "kind": "fuse_channel",
       "name": "eFuse_07_RearZone",
       "summary": {
@@ -587,7 +607,7 @@
     },
     "pwr:pdc_main.efuse_08": {
       "asil": "QM",
-      "hash": "05ce5a9c880bdf59062d081d5fe21ac91a9c2f060f061ffcb38fbdae975df26d",
+      "hash": "9e4bff865431c2366b39f42e83ea91987620b6bb13796bde447669c7dbcc8c65",
       "kind": "fuse_channel",
       "name": "eFuse_08_RearTailLights",
       "summary": {
@@ -629,6 +649,16 @@
         "latency_ms": 4.0,
         "source_bus_ref": "bus:eth_backbone",
         "target_bus_ref": "bus:front_can"
+      }
+    },
+    "seq:lighting.auto_headlight_flow": {
+      "asil": "ASIL_B",
+      "hash": "74568b8ad9aaddf8c1510e105fbca2f8a0b53f014b6704f246037d974213a695",
+      "kind": "sequence",
+      "name": "AutoHeadlightControlSequence",
+      "summary": {
+        "chain_ref": "fc:lighting.auto_headlight",
+        "messages": 3
       }
     },
     "sig:body.ambient_light_lux": {
@@ -763,6 +793,17 @@
         "unit": ""
       }
     },
+    "sm:vehicle.power_mode": {
+      "asil": "ASIL_B",
+      "hash": "d71eca1ab35d21ebf274ab054073a675a87e4a84a2f74dd228d848607fdeb489",
+      "kind": "state_machine",
+      "name": "VehiclePowerMode",
+      "summary": {
+        "initial_state": "sleep",
+        "kind": "SYSTEM_POWER",
+        "states": 4
+      }
+    },
     "svc:lighting.set_beam_state": {
       "asil": "ASIL_B",
       "hash": "153cdb1a9930098b727d0a1daee00321992f5dfd0ae79be642ea2f577eb64ddc",
@@ -783,6 +824,28 @@
         "major_version": 1,
         "minor_version": 0,
         "service_id": "0x1202"
+      }
+    },
+    "tc:lighting.headlight_reaction": {
+      "asil": "ASIL_B",
+      "hash": "7f1466612fa26acaa1a9cdfd2fc7ce6c1ebbfc80e694c0b0b3147104e5062411",
+      "kind": "timing_constraint",
+      "name": "AutoHeadlightReactionTime",
+      "summary": {
+        "chain_ref": "fc:lighting.auto_headlight",
+        "kind": "REACTION",
+        "max_ms": 100.0
+      }
+    },
+    "tc:power.wake_to_standby": {
+      "asil": "ASIL_B",
+      "hash": "6ffec33085ef4ea013cd5f9b196cf55df1ca9d7dd37d2d54135dafb755a35982",
+      "kind": "timing_constraint",
+      "name": "SleepToStandbyWakeConstraint",
+      "summary": {
+        "chain_ref": null,
+        "kind": "MODE_TRANSITION",
+        "max_ms": 200.0
       }
     }
   },
@@ -807,12 +870,12 @@
     "bus:eth_backbone": "topology/networks/front_can.yaml:24",
     "bus:front_can": "topology/networks/front_can.yaml:2",
     "bus:rear_can": "topology/networks/front_can.yaml:14",
-    "comp:actuator.headlight_driver": "functional/components/lighting_logic.yaml:69",
-    "comp:actuator.tail_light_driver": "functional/components/lighting_logic.yaml:98",
-    "comp:gateway.front_light_bridge": "functional/components/lighting_logic.yaml:49",
-    "comp:gateway.rear_light_bridge": "functional/components/lighting_logic.yaml:84",
-    "comp:logic.lighting_ctrl": "functional/components/lighting_logic.yaml:18",
-    "comp:logic.welcome_animation": "functional/components/lighting_logic.yaml:38",
+    "comp:actuator.headlight_driver": "functional/components/lighting_logic.yaml:73",
+    "comp:actuator.tail_light_driver": "functional/components/lighting_logic.yaml:104",
+    "comp:gateway.front_light_bridge": "functional/components/lighting_logic.yaml:52",
+    "comp:gateway.rear_light_bridge": "functional/components/lighting_logic.yaml:89",
+    "comp:logic.lighting_ctrl": "functional/components/lighting_logic.yaml:19",
+    "comp:logic.welcome_animation": "functional/components/lighting_logic.yaml:40",
     "comp:sensor.ambient_light": "functional/components/lighting_logic.yaml:2",
     "ecu:actuator_matrix_headlight": "topology/ecus/zonal_front.yaml:46",
     "ecu:actuator_tail_light": "topology/ecus/zonal_rear.yaml:24",
@@ -833,16 +896,19 @@
     "pinout:zr.eth_backbone": "deployment/pinout_mapping.yaml:44",
     "pinout:zr.rear_can_h": "deployment/pinout_mapping.yaml:30",
     "pinout:zr.rear_can_l": "deployment/pinout_mapping.yaml:37",
+    "pwr:pdc_backup": "topology/power/pdc_distribution.yaml:44",
+    "pwr:pdc_backup.efuse_01": "topology/power/pdc_distribution.yaml:49",
     "pwr:pdc_main": "topology/power/pdc_distribution.yaml:2",
     "pwr:pdc_main.efuse_01": "topology/power/pdc_distribution.yaml:7",
-    "pwr:pdc_main.efuse_04": "topology/power/pdc_distribution.yaml:12",
-    "pwr:pdc_main.efuse_05": "topology/power/pdc_distribution.yaml:17",
-    "pwr:pdc_main.efuse_06": "topology/power/pdc_distribution.yaml:22",
-    "pwr:pdc_main.efuse_07": "topology/power/pdc_distribution.yaml:27",
-    "pwr:pdc_main.efuse_08": "topology/power/pdc_distribution.yaml:32",
+    "pwr:pdc_main.efuse_04": "topology/power/pdc_distribution.yaml:13",
+    "pwr:pdc_main.efuse_05": "topology/power/pdc_distribution.yaml:19",
+    "pwr:pdc_main.efuse_06": "topology/power/pdc_distribution.yaml:25",
+    "pwr:pdc_main.efuse_07": "topology/power/pdc_distribution.yaml:31",
+    "pwr:pdc_main.efuse_08": "topology/power/pdc_distribution.yaml:37",
     "route:zf.ambient_lux_to_eth": "deployment/signal_routing.yaml:2",
     "route:zf.ambient_valid_to_eth": "deployment/signal_routing.yaml:13",
     "route:zf.welcome_from_eth": "deployment/signal_routing.yaml:24",
+    "seq:lighting.auto_headlight_flow": "functional/behavior/headlight_sequence.yaml:2",
     "sig:body.ambient_light_lux": "interfaces/signals/body_signals.yaml:26",
     "sig:body.ambient_light_valid": "interfaces/signals/body_signals.yaml:42",
     "sig:body.headlight_beam_cmd": "interfaces/signals/body_signals.yaml:76",
@@ -854,8 +920,11 @@
     "sig:body.tail_cmd_01_cnt": "interfaces/signals/body_signals.yaml:137",
     "sig:body.tail_cmd_01_crc": "interfaces/signals/body_signals.yaml:124",
     "sig:body.welcome_mode_cmd": "interfaces/signals/body_signals.yaml:107",
+    "sm:vehicle.power_mode": "functional/behavior/power_modes.yaml:2",
     "svc:lighting.set_beam_state": "interfaces/services/lighting_service.yaml:2",
-    "svc:lighting.set_rear_tail_state": "interfaces/services/lighting_service.yaml:29"
+    "svc:lighting.set_rear_tail_state": "interfaces/services/lighting_service.yaml:29",
+    "tc:lighting.headlight_reaction": "functional/behavior/timing.yaml:2",
+    "tc:power.wake_to_standby": "functional/behavior/timing.yaml:13"
   },
   "meta": {
     "counts": {
@@ -865,20 +934,27 @@
       "comm_bindings": 6,
       "components": 7,
       "ecus": 6,
+      "fmea_rows": 46,
       "frames": 4,
-      "fuse_channels": 6,
+      "fuse_channels": 7,
+      "harnesses": 1,
       "pinouts": 7,
-      "power_domains": 1,
+      "power_domains": 2,
       "requirements": 4,
       "routings": 3,
+      "sequences": 1,
       "services": 2,
-      "signals": 11
+      "signals": 11,
+      "single_point_faults": 31,
+      "state_machines": 1,
+      "timing_constraints": 2,
+      "wires": 2
     },
     "dataset": "auto_headlight_poc",
-    "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims)",
+    "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims, Phase 3 MBSE)",
     "project_name": "auto-headlight-poc",
     "release": "main",
-    "schema_version": "2.0",
+    "schema_version": "2.1",
     "variant": "base_ev"
   },
   "search_index": [
@@ -1087,6 +1163,583 @@
     },
     {
       "asil": "ASIL_B",
+      "id": "fm:bind.eth.lighting_service::corruption",
+      "kind": "failure_mode",
+      "name": "ExteriorLightingService: corruption",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bind.eth.lighting_service::delay",
+      "kind": "failure_mode",
+      "name": "ExteriorLightingService: delay",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bind.eth.lighting_service::loss",
+      "kind": "failure_mode",
+      "name": "ExteriorLightingService: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bind.eth.rear_lighting_service::corruption",
+      "kind": "failure_mode",
+      "name": "RearLightingService: corruption",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bind.eth.rear_lighting_service::delay",
+      "kind": "failure_mode",
+      "name": "RearLightingService: delay",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bind.eth.rear_lighting_service::loss",
+      "kind": "failure_mode",
+      "name": "RearLightingService: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ServiceBinding \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bus.eth_backbone::bus_off",
+      "kind": "failure_mode",
+      "name": "EthBackbone: bus_off",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "NetworkBus \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bus.front_can::bus_off",
+      "kind": "failure_mode",
+      "name": "FrontCANFD: bus_off",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "NetworkBus \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:bus.rear_can::bus_off",
+      "kind": "failure_mode",
+      "name": "RearCAN: bus_off",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "NetworkBus \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.actuator.headlight_driver::commission",
+      "kind": "failure_mode",
+      "name": "MatrixHeadlightDriver: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.actuator.headlight_driver::omission",
+      "kind": "failure_mode",
+      "name": "MatrixHeadlightDriver: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.actuator.tail_light_driver::commission",
+      "kind": "failure_mode",
+      "name": "RearTailLightDriver: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.actuator.tail_light_driver::omission",
+      "kind": "failure_mode",
+      "name": "RearTailLightDriver: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.gateway.front_light_bridge::commission",
+      "kind": "failure_mode",
+      "name": "FrontZoneLightBridge: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.gateway.front_light_bridge::omission",
+      "kind": "failure_mode",
+      "name": "FrontZoneLightBridge: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.gateway.rear_light_bridge::commission",
+      "kind": "failure_mode",
+      "name": "RearZoneLightBridge: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.gateway.rear_light_bridge::omission",
+      "kind": "failure_mode",
+      "name": "RearZoneLightBridge: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.logic.lighting_ctrl::commission",
+      "kind": "failure_mode",
+      "name": "AutoLightingController: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.logic.lighting_ctrl::omission",
+      "kind": "failure_mode",
+      "name": "AutoLightingController: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.sensor.ambient_light::commission",
+      "kind": "failure_mode",
+      "name": "AmbientLightSensorApp: commission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:comp.sensor.ambient_light::omission",
+      "kind": "failure_mode",
+      "name": "AmbientLightSensorApp: omission",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "LogicalComponent \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.actuator_matrix_headlight::loss_of_function",
+      "kind": "failure_mode",
+      "name": "MatrixHeadlightModule: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ECU \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.actuator_tail_light::loss_of_function",
+      "kind": "failure_mode",
+      "name": "RearTailLightModule: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ECU \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.central_compute::loss_of_function",
+      "kind": "failure_mode",
+      "name": "CentralCompute: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ECU \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.sensor_ambient_light::loss_of_function",
+      "kind": "failure_mode",
+      "name": "AmbientLightSensor: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ECU \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.zonal_front::loss_of_function",
+      "kind": "failure_mode",
+      "name": "FrontZoneController: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "ECU \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:ecu.zonal_rear::loss_of_function",
+      "kind": "failure_mode",
+      "name": "RearZoneController: loss_of_function",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "ECU \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.lighting_cmd_01::corruption",
+      "kind": "failure_mode",
+      "name": "LightingCmd_01: corruption",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.lighting_cmd_01::delay",
+      "kind": "failure_mode",
+      "name": "LightingCmd_01: delay",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.lighting_cmd_01::loss",
+      "kind": "failure_mode",
+      "name": "LightingCmd_01: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.sensor_cluster_01::corruption",
+      "kind": "failure_mode",
+      "name": "SensorCluster_01: corruption",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.sensor_cluster_01::delay",
+      "kind": "failure_mode",
+      "name": "SensorCluster_01: delay",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.front_can.sensor_cluster_01::loss",
+      "kind": "failure_mode",
+      "name": "SensorCluster_01: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.rear_can.tail_cmd_01::corruption",
+      "kind": "failure_mode",
+      "name": "TailCmd_01: corruption",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.rear_can.tail_cmd_01::delay",
+      "kind": "failure_mode",
+      "name": "TailCmd_01: delay",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:frm.rear_can.tail_cmd_01::loss",
+      "kind": "failure_mode",
+      "name": "TailCmd_01: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "Frame \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_backup.efuse_01::open",
+      "kind": "failure_mode",
+      "name": "eFuse_Backup_CentralCompute: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "FuseChannel \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_backup::loss",
+      "kind": "failure_mode",
+      "name": "BackupPowerDistributionCenter: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "PowerDomain \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_01::open",
+      "kind": "failure_mode",
+      "name": "eFuse_01_CentralCompute: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "FuseChannel \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_04::open",
+      "kind": "failure_mode",
+      "name": "eFuse_04_FrontZone: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "FuseChannel \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_05::open",
+      "kind": "failure_mode",
+      "name": "eFuse_05_FrontSensors: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "FuseChannel \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_06::open",
+      "kind": "failure_mode",
+      "name": "eFuse_06_FrontHeadlights: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "FuseChannel \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_07::open",
+      "kind": "failure_mode",
+      "name": "eFuse_07_RearZone: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "FuseChannel \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main.efuse_08::open",
+      "kind": "failure_mode",
+      "name": "eFuse_08_RearTailLights: open",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "FuseChannel \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:pwr.pdc_main::loss",
+      "kind": "failure_mode",
+      "name": "MainPowerDistributionCenter: loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "PowerDomain \u00b7 2 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "fm:route.zf.ambient_lux_to_eth::gateway_loss",
+      "kind": "failure_mode",
+      "name": "ambient_lux_to_eth: gateway_loss",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "SignalRouting \u00b7 1 chain(s)",
+      "tags": [],
+      "viewpoint": "safety"
+    },
+    {
+      "asil": "ASIL_B",
       "id": "frm:front_can.lighting_cmd_01",
       "kind": "frame",
       "name": "LightingCmd_01",
@@ -1135,6 +1788,16 @@
       "subtitle": "CAN 0x310 (DLC 8)",
       "tags": [],
       "viewpoint": "network"
+    },
+    {
+      "asil": "QM",
+      "id": "pwr:pdc_backup.efuse_01",
+      "kind": "fuse_channel",
+      "name": "eFuse_Backup_CentralCompute",
+      "req_refs": [],
+      "subtitle": "40A (pwr:pdc_backup)",
+      "tags": [],
+      "viewpoint": "power"
     },
     {
       "asil": "QM",
@@ -1198,6 +1861,16 @@
     },
     {
       "asil": "QM",
+      "id": "pwr:pdc_backup",
+      "kind": "power_domain",
+      "name": "BackupPowerDistributionCenter",
+      "req_refs": [],
+      "subtitle": "12V (1 ch)",
+      "tags": [],
+      "viewpoint": "power"
+    },
+    {
+      "asil": "QM",
       "id": "pwr:pdc_main",
       "kind": "power_domain",
       "name": "MainPowerDistributionCenter",
@@ -1253,6 +1926,19 @@
       "subtitle": "approved (local)",
       "tags": [],
       "viewpoint": "requirements"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "seq:lighting.auto_headlight_flow",
+      "kind": "sequence",
+      "name": "AutoHeadlightControlSequence",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "3 messages",
+      "tags": [],
+      "viewpoint": "behavior"
     },
     {
       "asil": "ASIL_B",
@@ -1414,9 +2100,472 @@
       "subtitle": "enum (4b)",
       "tags": [],
       "viewpoint": "network"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "sm:vehicle.power_mode",
+      "kind": "state_machine",
+      "name": "VehiclePowerMode",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025",
+        "REQ-SAF-LIGHT-001"
+      ],
+      "subtitle": "SYSTEM_POWER (4 states)",
+      "tags": [],
+      "viewpoint": "behavior"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "tc:lighting.headlight_reaction",
+      "kind": "timing_constraint",
+      "name": "AutoHeadlightReactionTime",
+      "req_refs": [
+        "REQ-EXT-LIGHT-012"
+      ],
+      "subtitle": "REACTION <= 100ms",
+      "tags": [],
+      "viewpoint": "behavior"
+    },
+    {
+      "asil": "ASIL_B",
+      "id": "tc:power.wake_to_standby",
+      "kind": "timing_constraint",
+      "name": "SleepToStandbyWakeConstraint",
+      "req_refs": [
+        "REQ-EXT-LIGHT-025"
+      ],
+      "subtitle": "MODE_TRANSITION <= 200ms",
+      "tags": [],
+      "viewpoint": "behavior"
     }
   ],
   "traceability": {
+    "artifact_hashes": {},
+    "artifacts": {
+      "alloc:actuator.headlight_driver": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:actuator.tail_light_driver": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:gateway.front_light_bridge": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:gateway.rear_light_bridge": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:logic.lighting_ctrl": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:logic.welcome_animation": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "alloc:sensor.ambient_light": [
+        "arxml/system_extract.arxml",
+        "sysmlv2/model.json"
+      ],
+      "bind:eth.lighting_service": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "sysmlv2/model.json",
+        "wireshark/someip_dissector.lua"
+      ],
+      "bind:eth.rear_lighting_service": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "sysmlv2/model.json",
+        "wireshark/someip_dissector.lua"
+      ],
+      "bind:front_can.lighting_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "bind:front_can.sensor_cluster_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "bind:front_can.welcome_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "bind:rear_can.tail_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "bus:eth_backbone": [
+        "arxml/system_extract.arxml",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json",
+        "wireshark/someip_dissector.lua"
+      ],
+      "bus:front_can": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "bus:rear_can": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:actuator.headlight_driver": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:actuator.tail_light_driver": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:gateway.front_light_bridge": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:gateway.rear_light_bridge": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:logic.lighting_ctrl": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:logic.welcome_animation": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "comp:sensor.ambient_light": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:actuator_matrix_headlight": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:actuator_tail_light": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:central_compute": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:sensor_ambient_light": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:zonal_front": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "ecu:zonal_rear": [
+        "arxml/system_extract.arxml",
+        "harness/harness.kbl",
+        "harness/wire_list.csv",
+        "icd/icd.md",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "fc:lighting.auto_headlight": [
+        "icd/icd.md",
+        "safety/fmea.json",
+        "safety/fta/lighting_auto_headlight.json",
+        "sysmlv2/model.json",
+        "timing/latency.json"
+      ],
+      "fc:lighting.rear_tail_light": [
+        "icd/icd.md",
+        "safety/fmea.json",
+        "safety/fta/lighting_rear_tail_light.json",
+        "sysmlv2/model.json",
+        "timing/latency.json"
+      ],
+      "frm:front_can.lighting_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "frm:front_can.sensor_cluster_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "frm:front_can.welcome_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "frm:rear_can.tail_cmd_01": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "hrn:eth_backbone": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:cc.eth_backbone": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zf.eth_backbone": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zf.front_can_h": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zf.front_can_l": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zr.eth_backbone": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zr.rear_can_h": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pinout:zr.rear_can_l": [
+        "harness/harness.kbl",
+        "harness/wire_list.csv"
+      ],
+      "pwr:pdc_backup": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_backup.efuse_01": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_01": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_04": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_05": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_06": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_07": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "pwr:pdc_main.efuse_08": [
+        "harness/wire_list.csv",
+        "safety/fmea.json",
+        "sysmlv2/model.json"
+      ],
+      "route:zf.ambient_lux_to_eth": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json"
+      ],
+      "route:zf.ambient_valid_to_eth": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json"
+      ],
+      "route:zf.welcome_from_eth": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "safety/fmea.json"
+      ],
+      "seq:lighting.auto_headlight_flow": [
+        "diagrams/behavior_seq_lighting_auto_headlight_flow.mmd",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.ambient_light_lux": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.ambient_light_valid": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.headlight_beam_cmd": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.lighting_cmd_01_cnt": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.lighting_cmd_01_crc": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.rear_tail_cmd": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.sensor_cluster_01_cnt": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.sensor_cluster_01_crc": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.tail_cmd_01_cnt": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.tail_cmd_01_crc": [
+        "arxml/system_extract.arxml",
+        "c_headers/rear_can.h",
+        "dbc/rear_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sig:body.welcome_mode_cmd": [
+        "arxml/system_extract.arxml",
+        "c_headers/front_can.h",
+        "dbc/front_can.dbc",
+        "icd/icd.md",
+        "sysmlv2/model.json"
+      ],
+      "sm:vehicle.power_mode": [
+        "diagrams/behavior_sm_vehicle_power_mode.mmd",
+        "sysmlv2/model.json"
+      ],
+      "svc:lighting.set_beam_state": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "sysmlv2/model.json",
+        "wireshark/someip_dissector.lua"
+      ],
+      "svc:lighting.set_rear_tail_state": [
+        "arxml/system_extract.arxml",
+        "icd/icd.md",
+        "sysmlv2/model.json",
+        "wireshark/someip_dissector.lua"
+      ],
+      "tc:lighting.headlight_reaction": [
+        "sysmlv2/model.json",
+        "timing/latency.json"
+      ],
+      "tc:power.wake_to_standby": [
+        "sysmlv2/model.json",
+        "timing/latency.json"
+      ]
+    },
     "backward": {
       "bus:eth_backbone": [
         "frm:front_can.sensor_cluster_01",
@@ -1488,6 +2637,7 @@
       "ecu:central_compute": [
         "comp:logic.lighting_ctrl",
         "comp:logic.welcome_animation",
+        "pwr:pdc_backup.efuse_01",
         "pwr:pdc_main.efuse_01"
       ],
       "ecu:sensor_ambient_light": [
@@ -1545,6 +2695,9 @@
         "sig:body.rear_tail_cmd",
         "sig:body.tail_cmd_01_cnt",
         "sig:body.tail_cmd_01_crc"
+      ],
+      "pwr:pdc_backup.efuse_01": [
+        "pwr:pdc_backup"
       ],
       "pwr:pdc_main.efuse_01": [
         "pwr:pdc_main"
@@ -1622,6 +2775,13 @@
         "ecu:central_compute",
         "fc:lighting.rear_tail_light"
       ]
+    },
+    "coverage": {
+      "linked_requirements": 4,
+      "total_elements": 72,
+      "total_requirements": 4,
+      "traced_elements": 47,
+      "unlinked_requirements": []
     },
     "forward": {
       "REQ-COMFORT-LIGHT-003": [
@@ -1748,6 +2908,12 @@
         "bus:rear_can",
         "ecu:actuator_tail_light"
       ],
+      "pwr:pdc_backup": [
+        "pwr:pdc_backup.efuse_01"
+      ],
+      "pwr:pdc_backup.efuse_01": [
+        "ecu:central_compute"
+      ],
       "pwr:pdc_main": [
         "pwr:pdc_main.efuse_01",
         "pwr:pdc_main.efuse_04",
@@ -1828,9 +2994,659 @@
         "comp:gateway.rear_light_bridge",
         "ecu:zonal_rear"
       ]
-    }
+    },
+    "requirements_matrix": [
+      {
+        "artifacts": [
+          "arxml/system_extract.arxml",
+          "c_headers/front_can.h",
+          "dbc/front_can.dbc",
+          "icd/icd.md",
+          "safety/fmea.json",
+          "sysmlv2/model.json"
+        ],
+        "asil": "QM",
+        "elements": [
+          "alloc:logic.welcome_animation",
+          "bind:front_can.welcome_cmd_01",
+          "comp:logic.welcome_animation",
+          "frm:front_can.welcome_cmd_01",
+          "route:zf.welcome_from_eth",
+          "sig:body.welcome_mode_cmd"
+        ],
+        "fmea_rows": [],
+        "req_id": "REQ-COMFORT-LIGHT-003",
+        "source": "local",
+        "status": "approved",
+        "title": "Exterior Welcome Lighting Animation"
+      },
+      {
+        "artifacts": [
+          "arxml/system_extract.arxml",
+          "c_headers/front_can.h",
+          "dbc/front_can.dbc",
+          "diagrams/behavior_seq_lighting_auto_headlight_flow.mmd",
+          "harness/harness.kbl",
+          "harness/wire_list.csv",
+          "icd/icd.md",
+          "safety/fmea.json",
+          "safety/fta/lighting_auto_headlight.json",
+          "sysmlv2/model.json",
+          "timing/latency.json",
+          "wireshark/someip_dissector.lua"
+        ],
+        "asil": "ASIL_B",
+        "elements": [
+          "bind:eth.lighting_service",
+          "bind:front_can.lighting_cmd_01",
+          "bind:front_can.sensor_cluster_01",
+          "comp:actuator.headlight_driver",
+          "comp:gateway.front_light_bridge",
+          "comp:logic.lighting_ctrl",
+          "comp:sensor.ambient_light",
+          "fc:lighting.auto_headlight",
+          "frm:front_can.lighting_cmd_01",
+          "frm:front_can.sensor_cluster_01",
+          "hrn:eth_backbone",
+          "route:zf.ambient_lux_to_eth",
+          "seq:lighting.auto_headlight_flow",
+          "sig:body.ambient_light_lux",
+          "sig:body.headlight_beam_cmd",
+          "svc:lighting.set_beam_state",
+          "tc:lighting.headlight_reaction"
+        ],
+        "fmea_rows": [
+          "fm:bind.eth.lighting_service::corruption",
+          "fm:bind.eth.lighting_service::delay",
+          "fm:bind.eth.lighting_service::loss",
+          "fm:bus.eth_backbone::bus_off",
+          "fm:bus.front_can::bus_off",
+          "fm:comp.actuator.headlight_driver::commission",
+          "fm:comp.actuator.headlight_driver::omission",
+          "fm:comp.gateway.front_light_bridge::commission",
+          "fm:comp.gateway.front_light_bridge::omission",
+          "fm:comp.logic.lighting_ctrl::commission",
+          "fm:comp.logic.lighting_ctrl::omission",
+          "fm:comp.sensor.ambient_light::commission",
+          "fm:comp.sensor.ambient_light::omission",
+          "fm:ecu.actuator_matrix_headlight::loss_of_function",
+          "fm:ecu.central_compute::loss_of_function",
+          "fm:ecu.sensor_ambient_light::loss_of_function",
+          "fm:ecu.zonal_front::loss_of_function",
+          "fm:frm.front_can.lighting_cmd_01::corruption",
+          "fm:frm.front_can.lighting_cmd_01::delay",
+          "fm:frm.front_can.lighting_cmd_01::loss",
+          "fm:frm.front_can.sensor_cluster_01::corruption",
+          "fm:frm.front_can.sensor_cluster_01::delay",
+          "fm:frm.front_can.sensor_cluster_01::loss",
+          "fm:pwr.pdc_backup.efuse_01::open",
+          "fm:pwr.pdc_backup::loss",
+          "fm:pwr.pdc_main.efuse_01::open",
+          "fm:pwr.pdc_main.efuse_04::open",
+          "fm:pwr.pdc_main.efuse_05::open",
+          "fm:pwr.pdc_main.efuse_06::open",
+          "fm:pwr.pdc_main::loss",
+          "fm:route.zf.ambient_lux_to_eth::gateway_loss"
+        ],
+        "req_id": "REQ-EXT-LIGHT-012",
+        "source": "local",
+        "status": "approved",
+        "title": "Automatic Low/High Beam Activation"
+      },
+      {
+        "artifacts": [
+          "arxml/system_extract.arxml",
+          "c_headers/rear_can.h",
+          "dbc/rear_can.dbc",
+          "diagrams/behavior_sm_vehicle_power_mode.mmd",
+          "harness/harness.kbl",
+          "harness/wire_list.csv",
+          "icd/icd.md",
+          "safety/fmea.json",
+          "safety/fta/lighting_rear_tail_light.json",
+          "sysmlv2/model.json",
+          "timing/latency.json",
+          "wireshark/someip_dissector.lua"
+        ],
+        "asil": "ASIL_B",
+        "elements": [
+          "alloc:actuator.tail_light_driver",
+          "alloc:gateway.rear_light_bridge",
+          "bind:eth.rear_lighting_service",
+          "bind:rear_can.tail_cmd_01",
+          "comp:actuator.tail_light_driver",
+          "comp:gateway.rear_light_bridge",
+          "comp:logic.lighting_ctrl",
+          "fc:lighting.rear_tail_light",
+          "frm:rear_can.tail_cmd_01",
+          "hrn:eth_backbone",
+          "sig:body.rear_tail_cmd",
+          "sig:body.tail_cmd_01_cnt",
+          "sig:body.tail_cmd_01_crc",
+          "sm:vehicle.power_mode",
+          "svc:lighting.set_rear_tail_state",
+          "tc:power.wake_to_standby"
+        ],
+        "fmea_rows": [
+          "fm:bind.eth.rear_lighting_service::corruption",
+          "fm:bind.eth.rear_lighting_service::delay",
+          "fm:bind.eth.rear_lighting_service::loss",
+          "fm:bus.eth_backbone::bus_off",
+          "fm:bus.rear_can::bus_off",
+          "fm:comp.actuator.tail_light_driver::commission",
+          "fm:comp.actuator.tail_light_driver::omission",
+          "fm:comp.gateway.rear_light_bridge::commission",
+          "fm:comp.gateway.rear_light_bridge::omission",
+          "fm:comp.logic.lighting_ctrl::commission",
+          "fm:comp.logic.lighting_ctrl::omission",
+          "fm:ecu.actuator_tail_light::loss_of_function",
+          "fm:ecu.central_compute::loss_of_function",
+          "fm:ecu.zonal_rear::loss_of_function",
+          "fm:frm.rear_can.tail_cmd_01::corruption",
+          "fm:frm.rear_can.tail_cmd_01::delay",
+          "fm:frm.rear_can.tail_cmd_01::loss",
+          "fm:pwr.pdc_backup.efuse_01::open",
+          "fm:pwr.pdc_backup::loss",
+          "fm:pwr.pdc_main.efuse_01::open",
+          "fm:pwr.pdc_main.efuse_07::open",
+          "fm:pwr.pdc_main.efuse_08::open",
+          "fm:pwr.pdc_main::loss"
+        ],
+        "req_id": "REQ-EXT-LIGHT-025",
+        "source": "local",
+        "status": "approved",
+        "title": "Standby Rear Tail Light Activation"
+      },
+      {
+        "artifacts": [
+          "arxml/system_extract.arxml",
+          "c_headers/front_can.h",
+          "c_headers/rear_can.h",
+          "dbc/front_can.dbc",
+          "dbc/rear_can.dbc",
+          "diagrams/behavior_seq_lighting_auto_headlight_flow.mmd",
+          "diagrams/behavior_sm_vehicle_power_mode.mmd",
+          "icd/icd.md",
+          "safety/fmea.json",
+          "safety/fta/lighting_auto_headlight.json",
+          "safety/fta/lighting_rear_tail_light.json",
+          "sysmlv2/model.json",
+          "timing/latency.json"
+        ],
+        "asil": "ASIL_B",
+        "elements": [
+          "alloc:actuator.headlight_driver",
+          "alloc:gateway.front_light_bridge",
+          "alloc:logic.lighting_ctrl",
+          "alloc:sensor.ambient_light",
+          "comp:actuator.headlight_driver",
+          "comp:gateway.front_light_bridge",
+          "comp:logic.lighting_ctrl",
+          "comp:sensor.ambient_light",
+          "fc:lighting.auto_headlight",
+          "fc:lighting.rear_tail_light",
+          "frm:front_can.lighting_cmd_01",
+          "frm:front_can.sensor_cluster_01",
+          "frm:rear_can.tail_cmd_01",
+          "route:zf.ambient_valid_to_eth",
+          "seq:lighting.auto_headlight_flow",
+          "sig:body.ambient_light_lux",
+          "sig:body.ambient_light_valid",
+          "sig:body.headlight_beam_cmd",
+          "sig:body.lighting_cmd_01_cnt",
+          "sig:body.lighting_cmd_01_crc",
+          "sig:body.rear_tail_cmd",
+          "sig:body.sensor_cluster_01_cnt",
+          "sig:body.sensor_cluster_01_crc",
+          "sig:body.tail_cmd_01_cnt",
+          "sig:body.tail_cmd_01_crc",
+          "sm:vehicle.power_mode"
+        ],
+        "fmea_rows": [
+          "fm:bind.eth.lighting_service::corruption",
+          "fm:bind.eth.lighting_service::delay",
+          "fm:bind.eth.lighting_service::loss",
+          "fm:bind.eth.rear_lighting_service::corruption",
+          "fm:bind.eth.rear_lighting_service::delay",
+          "fm:bind.eth.rear_lighting_service::loss",
+          "fm:bus.eth_backbone::bus_off",
+          "fm:bus.front_can::bus_off",
+          "fm:bus.rear_can::bus_off",
+          "fm:comp.actuator.headlight_driver::commission",
+          "fm:comp.actuator.headlight_driver::omission",
+          "fm:comp.actuator.tail_light_driver::commission",
+          "fm:comp.actuator.tail_light_driver::omission",
+          "fm:comp.gateway.front_light_bridge::commission",
+          "fm:comp.gateway.front_light_bridge::omission",
+          "fm:comp.gateway.rear_light_bridge::commission",
+          "fm:comp.gateway.rear_light_bridge::omission",
+          "fm:comp.logic.lighting_ctrl::commission",
+          "fm:comp.logic.lighting_ctrl::omission",
+          "fm:comp.sensor.ambient_light::commission",
+          "fm:comp.sensor.ambient_light::omission",
+          "fm:ecu.actuator_matrix_headlight::loss_of_function",
+          "fm:ecu.actuator_tail_light::loss_of_function",
+          "fm:ecu.central_compute::loss_of_function",
+          "fm:ecu.sensor_ambient_light::loss_of_function",
+          "fm:ecu.zonal_front::loss_of_function",
+          "fm:ecu.zonal_rear::loss_of_function",
+          "fm:frm.front_can.lighting_cmd_01::corruption",
+          "fm:frm.front_can.lighting_cmd_01::delay",
+          "fm:frm.front_can.lighting_cmd_01::loss",
+          "fm:frm.front_can.sensor_cluster_01::corruption",
+          "fm:frm.front_can.sensor_cluster_01::delay",
+          "fm:frm.front_can.sensor_cluster_01::loss",
+          "fm:frm.rear_can.tail_cmd_01::corruption",
+          "fm:frm.rear_can.tail_cmd_01::delay",
+          "fm:frm.rear_can.tail_cmd_01::loss",
+          "fm:pwr.pdc_backup.efuse_01::open",
+          "fm:pwr.pdc_backup::loss",
+          "fm:pwr.pdc_main.efuse_01::open",
+          "fm:pwr.pdc_main.efuse_04::open",
+          "fm:pwr.pdc_main.efuse_05::open",
+          "fm:pwr.pdc_main.efuse_06::open",
+          "fm:pwr.pdc_main.efuse_07::open",
+          "fm:pwr.pdc_main.efuse_08::open",
+          "fm:pwr.pdc_main::loss",
+          "fm:route.zf.ambient_lux_to_eth::gateway_loss"
+        ],
+        "req_id": "REQ-SAF-LIGHT-001",
+        "source": "local",
+        "status": "approved",
+        "title": "Prevent Unintended Loss of Exterior Headlight"
+      }
+    ]
   },
   "viewpoints": {
+    "behavior": {
+      "sequences": [
+        {
+          "asil": "ASIL_B",
+          "chain_ref": "fc:lighting.auto_headlight",
+          "id": "seq:lighting.auto_headlight_flow",
+          "in_state": "sm:vehicle.power_mode::drive",
+          "messages": [
+            {
+              "from_comp": "comp:sensor.ambient_light",
+              "from_port": "lux_value",
+              "index": 0,
+              "interface": "sig:body.ambient_light_lux",
+              "kind": "async",
+              "label": "AmbientLux (CAN-FD 20ms)",
+              "to_comp": "comp:logic.lighting_ctrl",
+              "to_port": "ambient_lux"
+            },
+            {
+              "from_comp": "comp:logic.lighting_ctrl",
+              "from_port": "beam_cmd",
+              "index": 1,
+              "interface": "svc:lighting.set_beam_state",
+              "kind": "sync_call",
+              "label": "set_beam_state (SOME/IP)",
+              "to_comp": "comp:gateway.front_light_bridge",
+              "to_port": "beam_cmd"
+            },
+            {
+              "from_comp": "comp:gateway.front_light_bridge",
+              "from_port": "can_beam_cmd",
+              "index": 2,
+              "interface": "sig:body.headlight_beam_cmd",
+              "kind": "async",
+              "label": "HeadlightBeamCmd (CAN-FD 20ms)",
+              "to_comp": "comp:actuator.headlight_driver",
+              "to_port": "can_beam_cmd"
+            }
+          ],
+          "name": "AutoHeadlightControlSequence",
+          "participants": [
+            {
+              "id": "comp:sensor.ambient_light",
+              "name": "AmbientLightSensorApp"
+            },
+            {
+              "id": "comp:logic.lighting_ctrl",
+              "name": "AutoLightingController"
+            },
+            {
+              "id": "comp:gateway.front_light_bridge",
+              "name": "FrontZoneLightBridge"
+            },
+            {
+              "id": "comp:actuator.headlight_driver",
+              "name": "MatrixHeadlightDriver"
+            }
+          ],
+          "req_refs": [
+            "REQ-EXT-LIGHT-012",
+            "REQ-SAF-LIGHT-001"
+          ]
+        }
+      ],
+      "state_machines": [
+        {
+          "asil": "ASIL_B",
+          "id": "sm:vehicle.power_mode",
+          "initial_state": "sleep",
+          "kind": "SYSTEM_POWER",
+          "name": "VehiclePowerMode",
+          "owner_ref": null,
+          "req_refs": [
+            "REQ-EXT-LIGHT-025",
+            "REQ-SAF-LIGHT-001"
+          ],
+          "states": [
+            {
+              "active_chains": [],
+              "description": "Quiescent low-power parking state; wake-capable peripherals listen for wake events.",
+              "name": "sleep",
+              "power_class": "SLEEP"
+            },
+            {
+              "active_chains": [
+                "fc:lighting.rear_tail_light"
+              ],
+              "description": "Partial wake state supporting standby rear tail-light activation.",
+              "name": "standby",
+              "power_class": "STANDBY"
+            },
+            {
+              "active_chains": [
+                "fc:lighting.auto_headlight",
+                "fc:lighting.rear_tail_light"
+              ],
+              "description": "Full active driving state with automatic front and rear exterior lighting.",
+              "name": "drive",
+              "power_class": "ACTIVE"
+            },
+            {
+              "active_chains": [],
+              "description": "Over-the-air software update state while vehicle is stationary.",
+              "name": "ota",
+              "power_class": "ACTIVE"
+            }
+          ],
+          "transitions": [
+            {
+              "from": "sleep",
+              "guard": "wake_request == true",
+              "max_duration_ms": 150.0,
+              "to": "standby",
+              "trigger": "svc:lighting.set_rear_tail_state"
+            },
+            {
+              "from": "standby",
+              "guard": "ignition == ON",
+              "max_duration_ms": 100.0,
+              "to": "drive",
+              "trigger": null
+            },
+            {
+              "from": "drive",
+              "guard": "ignition == OFF",
+              "max_duration_ms": null,
+              "to": "standby",
+              "trigger": null
+            },
+            {
+              "from": "standby",
+              "guard": "ota_session_requested",
+              "max_duration_ms": null,
+              "to": "ota",
+              "trigger": null
+            },
+            {
+              "from": "ota",
+              "guard": "ota_complete",
+              "max_duration_ms": null,
+              "to": "standby",
+              "trigger": null
+            },
+            {
+              "from": "standby",
+              "guard": "idle_timer_s >= 30",
+              "max_duration_ms": null,
+              "to": "sleep",
+              "trigger": null
+            }
+          ]
+        }
+      ],
+      "timing": {
+        "can_rta": [
+          {
+            "all_schedulable": true,
+            "bitrate_kbps": 500,
+            "bus_id": "bus:front_can",
+            "bus_name": "FrontCANFD",
+            "bus_type": "CAN_FD",
+            "data_bitrate_kbps": 2000,
+            "frame_count": 3,
+            "utilization_pct": 1.67,
+            "worst_frame_wcrt_ms": 0.4075
+          },
+          {
+            "all_schedulable": true,
+            "bitrate_kbps": 500,
+            "bus_id": "bus:rear_can",
+            "bus_name": "RearCAN",
+            "bus_type": "CAN",
+            "data_bitrate_kbps": null,
+            "frame_count": 1,
+            "utilization_pct": 1.35,
+            "worst_frame_wcrt_ms": 0.27
+          }
+        ],
+        "can_stuffing": "iso_11898_1",
+        "chains": [
+          {
+            "asil": "ASIL_B",
+            "assumed_wcet_components": [],
+            "best_case_ms": 7.248,
+            "budget_ms": 100.0,
+            "chain_id": "fc:lighting.auto_headlight",
+            "chain_name": "AutoHeadlightControl",
+            "critical_path": [
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 2.0,
+                "entity_id": "comp:sensor.ambient_light",
+                "kind": "component",
+                "label": "comp:sensor.ambient_light",
+                "latency_ms": 12.0,
+                "period_ms": 10.0,
+                "response_ms": 2.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.14,
+                "entity_id": "frm:front_can.sensor_cluster_01",
+                "kind": "frame",
+                "label": "frame(frm:front_can.sensor_cluster_01)",
+                "latency_ms": 20.285,
+                "period_ms": 20.0,
+                "response_ms": 0.285,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.0,
+                "entity_id": "route:zf.ambient_lux_to_eth",
+                "kind": "routing",
+                "label": "route:zf.ambient_lux_to_eth",
+                "latency_ms": 3.0,
+                "period_ms": 0.0,
+                "response_ms": 3.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 3.0,
+                "entity_id": "comp:logic.lighting_ctrl",
+                "kind": "component",
+                "label": "comp:logic.lighting_ctrl",
+                "latency_ms": 13.0,
+                "period_ms": 10.0,
+                "response_ms": 3.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.0,
+                "entity_id": "svc:lighting.set_beam_state",
+                "kind": "rpc",
+                "label": "rpc(svc:lighting.set_beam_state)",
+                "latency_ms": 5.0,
+                "period_ms": 0.0,
+                "response_ms": 5.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 1.0,
+                "entity_id": "comp:gateway.front_light_bridge",
+                "kind": "component",
+                "label": "comp:gateway.front_light_bridge",
+                "latency_ms": 6.0,
+                "period_ms": 5.0,
+                "response_ms": 1.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.108,
+                "entity_id": "frm:front_can.lighting_cmd_01",
+                "kind": "frame",
+                "label": "frame(frm:front_can.lighting_cmd_01)",
+                "latency_ms": 20.4075,
+                "period_ms": 20.0,
+                "response_ms": 0.4075,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 1.0,
+                "entity_id": "comp:actuator.headlight_driver",
+                "kind": "component",
+                "label": "comp:actuator.headlight_driver",
+                "latency_ms": 6.0,
+                "period_ms": 5.0,
+                "response_ms": 1.0,
+                "unschedulable": false
+              }
+            ],
+            "jitter_ms": 78.444,
+            "model": "wcrt",
+            "slack_ms": 14.308,
+            "unschedulable_frames": [],
+            "wcrt_ms": 85.692,
+            "within_budget": true
+          },
+          {
+            "asil": "ASIL_B",
+            "assumed_wcet_components": [],
+            "best_case_ms": 5.222,
+            "budget_ms": 80.0,
+            "chain_id": "fc:lighting.rear_tail_light",
+            "chain_name": "RearTailLightControl",
+            "critical_path": [
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 3.0,
+                "entity_id": "comp:logic.lighting_ctrl",
+                "kind": "component",
+                "label": "comp:logic.lighting_ctrl",
+                "latency_ms": 13.0,
+                "period_ms": 10.0,
+                "response_ms": 3.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.0,
+                "entity_id": "svc:lighting.set_rear_tail_state",
+                "kind": "rpc",
+                "label": "rpc(svc:lighting.set_rear_tail_state)",
+                "latency_ms": 4.0,
+                "period_ms": 0.0,
+                "response_ms": 4.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 1.0,
+                "entity_id": "comp:gateway.rear_light_bridge",
+                "kind": "component",
+                "label": "comp:gateway.rear_light_bridge",
+                "latency_ms": 6.0,
+                "period_ms": 5.0,
+                "response_ms": 1.0,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 0.222,
+                "entity_id": "frm:rear_can.tail_cmd_01",
+                "kind": "frame",
+                "label": "frame(frm:rear_can.tail_cmd_01)",
+                "latency_ms": 20.27,
+                "period_ms": 20.0,
+                "response_ms": 0.27,
+                "unschedulable": false
+              },
+              {
+                "assumed_wcet": false,
+                "best_case_ms": 1.0,
+                "entity_id": "comp:actuator.tail_light_driver",
+                "kind": "component",
+                "label": "comp:actuator.tail_light_driver",
+                "latency_ms": 6.0,
+                "period_ms": 5.0,
+                "response_ms": 1.0,
+                "unschedulable": false
+              }
+            ],
+            "jitter_ms": 44.048,
+            "model": "wcrt",
+            "slack_ms": 30.73,
+            "unschedulable_frames": [],
+            "wcrt_ms": 49.27,
+            "within_budget": true
+          }
+        ],
+        "latency_model": "wcrt"
+      },
+      "timing_constraints": [
+        {
+          "asil": "ASIL_B",
+          "chain_ref": "fc:lighting.auto_headlight",
+          "id": "tc:lighting.headlight_reaction",
+          "kind": "REACTION",
+          "max_jitter_ms": 85.0,
+          "max_ms": 100.0,
+          "name": "AutoHeadlightReactionTime",
+          "req_refs": [
+            "REQ-EXT-LIGHT-012"
+          ],
+          "transition_from": null,
+          "transition_to": null
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_ref": null,
+          "id": "tc:power.wake_to_standby",
+          "kind": "MODE_TRANSITION",
+          "max_jitter_ms": null,
+          "max_ms": 200.0,
+          "name": "SleepToStandbyWakeConstraint",
+          "req_refs": [
+            "REQ-EXT-LIGHT-025"
+          ],
+          "transition_from": "sm:vehicle.power_mode::sleep",
+          "transition_to": "sm:vehicle.power_mode::standby"
+        }
+      ]
+    },
     "functional": {
       "chains": [
         {
@@ -1840,14 +3656,14 @@
             {
               "entity_id": "comp:sensor.ambient_light",
               "kind": "component",
-              "label": "comp:sensor.ambient_light:10ms",
-              "latency_ms": 10.0
+              "label": "comp:sensor.ambient_light:12ms",
+              "latency_ms": 12.0
             },
             {
               "entity_id": "frm:front_can.sensor_cluster_01",
               "kind": "frame",
-              "label": "frame(frm:front_can.sensor_cluster_01):20ms",
-              "latency_ms": 20.0
+              "label": "frame(frm:front_can.sensor_cluster_01):20.285ms",
+              "latency_ms": 20.285
             },
             {
               "entity_id": "route:zf.ambient_lux_to_eth",
@@ -1858,8 +3674,8 @@
             {
               "entity_id": "comp:logic.lighting_ctrl",
               "kind": "component",
-              "label": "comp:logic.lighting_ctrl:10ms",
-              "latency_ms": 10.0
+              "label": "comp:logic.lighting_ctrl:13ms",
+              "latency_ms": 13.0
             },
             {
               "entity_id": "svc:lighting.set_beam_state",
@@ -1870,27 +3686,27 @@
             {
               "entity_id": "comp:gateway.front_light_bridge",
               "kind": "component",
-              "label": "comp:gateway.front_light_bridge:5ms",
-              "latency_ms": 5.0
+              "label": "comp:gateway.front_light_bridge:6ms",
+              "latency_ms": 6.0
             },
             {
               "entity_id": "frm:front_can.lighting_cmd_01",
               "kind": "frame",
-              "label": "frame(frm:front_can.lighting_cmd_01):20ms",
-              "latency_ms": 20.0
+              "label": "frame(frm:front_can.lighting_cmd_01):20.4075ms",
+              "latency_ms": 20.4075
             },
             {
               "entity_id": "comp:actuator.headlight_driver",
               "kind": "component",
-              "label": "comp:actuator.headlight_driver:5ms",
-              "latency_ms": 5.0
+              "label": "comp:actuator.headlight_driver:6ms",
+              "latency_ms": 6.0
             }
           ],
-          "computed_latency_ms": 78.0,
+          "computed_latency_ms": 85.692,
           "description": "End-to-end automatic headlight control from ambient light sensor through front zonal gateway and central compute to front headlight actuator.",
           "e2e_latency_budget_ms": 100.0,
           "id": "fc:lighting.auto_headlight",
-          "latency_margin_ms": 22.0,
+          "latency_margin_ms": 14.308,
           "latency_status": "ok",
           "name": "AutoHeadlightControl",
           "req_refs": [
@@ -1928,8 +3744,8 @@
             {
               "entity_id": "comp:logic.lighting_ctrl",
               "kind": "component",
-              "label": "comp:logic.lighting_ctrl:10ms",
-              "latency_ms": 10.0
+              "label": "comp:logic.lighting_ctrl:13ms",
+              "latency_ms": 13.0
             },
             {
               "entity_id": "svc:lighting.set_rear_tail_state",
@@ -1940,27 +3756,27 @@
             {
               "entity_id": "comp:gateway.rear_light_bridge",
               "kind": "component",
-              "label": "comp:gateway.rear_light_bridge:5ms",
-              "latency_ms": 5.0
+              "label": "comp:gateway.rear_light_bridge:6ms",
+              "latency_ms": 6.0
             },
             {
               "entity_id": "frm:rear_can.tail_cmd_01",
               "kind": "frame",
-              "label": "frame(frm:rear_can.tail_cmd_01):20ms",
-              "latency_ms": 20.0
+              "label": "frame(frm:rear_can.tail_cmd_01):20.27ms",
+              "latency_ms": 20.27
             },
             {
               "entity_id": "comp:actuator.tail_light_driver",
               "kind": "component",
-              "label": "comp:actuator.tail_light_driver:5ms",
-              "latency_ms": 5.0
+              "label": "comp:actuator.tail_light_driver:6ms",
+              "latency_ms": 6.0
             }
           ],
-          "computed_latency_ms": 44.0,
+          "computed_latency_ms": 49.27,
           "description": "Wake-capable standby rear tail-light activation from central compute through rear zonal gateway to rear tail-lamp module.",
           "e2e_latency_budget_ms": 80.0,
           "id": "fc:lighting.rear_tail_light",
-          "latency_margin_ms": 36.0,
+          "latency_margin_ms": 30.73,
           "latency_status": "ok",
           "name": "RearTailLightControl",
           "req_refs": [
@@ -3603,8 +5419,10 @@
           "name": "MatrixHeadlightModule",
           "os_platform": "AUTOSAR_CP",
           "power_in": {
+            "connector_id": null,
             "max_current_a": 8.0,
             "nominal_voltage_v": 12.0,
+            "pin": null,
             "source_ref": "pwr:pdc_main.efuse_06"
           },
           "req_refs": [],
@@ -3647,8 +5465,10 @@
           "name": "RearTailLightModule",
           "os_platform": "AUTOSAR_CP",
           "power_in": {
+            "connector_id": null,
             "max_current_a": 6.0,
             "nominal_voltage_v": 12.0,
+            "pin": null,
             "source_ref": "pwr:pdc_main.efuse_08"
           },
           "req_refs": [],
@@ -3677,19 +5497,53 @@
                   },
                   "role": "ETH_1000BASE_T1",
                   "utilization_pct": null
+                },
+                {
+                  "description": "Automotive Ethernet backbone link to RearZoneController.",
+                  "load_current_a": null,
+                  "max_current_a": null,
+                  "pin": "E2",
+                  "pinout_mapping": null,
+                  "role": "ETH_1000BASE_T1",
+                  "utilization_pct": null
+                }
+              ]
+            },
+            {
+              "id": "conn:cc_pwr",
+              "pins": [
+                {
+                  "description": "Primary 12V power feed from MainPowerDistributionCenter.",
+                  "load_current_a": null,
+                  "max_current_a": 40.0,
+                  "pin": "P1",
+                  "pinout_mapping": null,
+                  "role": "PWR_IN",
+                  "utilization_pct": null
+                },
+                {
+                  "description": "Redundant 12V backup feed from BackupPowerDistributionCenter.",
+                  "load_current_a": null,
+                  "max_current_a": 40.0,
+                  "pin": "P2",
+                  "pinout_mapping": null,
+                  "role": "PWR_IN",
+                  "utilization_pct": null
                 }
               ]
             }
           ],
-          "description": "High-performance central vehicle computer hosting lighting arbitration logic.",
+          "description": "High-performance central vehicle computer hosting lighting arbitration logic with dual independent 12V power feeds.",
           "ecu_type": "CENTRAL_COMPUTE",
           "id": "ecu:central_compute",
           "ip_address": "10.10.1.10",
           "name": "CentralCompute",
           "os_platform": "AUTOSAR_AP",
           "power_in": {
+            "connector_id": "conn:cc_pwr",
             "max_current_a": 25.0,
             "nominal_voltage_v": 12.0,
+            "pin": "P1",
             "source_ref": "pwr:pdc_main.efuse_01"
           },
           "req_refs": [],
@@ -3732,8 +5586,10 @@
           "name": "AmbientLightSensor",
           "os_platform": "BAREMETAL",
           "power_in": {
+            "connector_id": null,
             "max_current_a": 0.5,
             "nominal_voltage_v": 12.0,
+            "pin": null,
             "source_ref": "pwr:pdc_main.efuse_05"
           },
           "req_refs": [],
@@ -3809,8 +5665,10 @@
           "name": "FrontZoneController",
           "os_platform": "AUTOSAR_CP",
           "power_in": {
+            "connector_id": null,
             "max_current_a": 30.0,
             "nominal_voltage_v": 12.0,
+            "pin": null,
             "source_ref": "pwr:pdc_main.efuse_04"
           },
           "req_refs": [],
@@ -3877,8 +5735,10 @@
           "name": "RearZoneController",
           "os_platform": "AUTOSAR_CP",
           "power_in": {
+            "connector_id": null,
             "max_current_a": 20.0,
             "nominal_voltage_v": 12.0,
+            "pin": null,
             "source_ref": "pwr:pdc_main.efuse_07"
           },
           "req_refs": [],
@@ -4027,6 +5887,13 @@
     "power": {
       "edges": [
         {
+          "id": "pwr_ch:pwr:pdc_backup->pwr:pdc_backup.efuse_01",
+          "kind": "has_fuse_channel",
+          "label": "40A",
+          "source": "pwr:pdc_backup",
+          "target": "pwr:pdc_backup.efuse_01"
+        },
+        {
           "id": "pwr_ch:pwr:pdc_main->pwr:pdc_main.efuse_01",
           "kind": "has_fuse_channel",
           "label": "40A",
@@ -4067,6 +5934,14 @@
           "label": "10A",
           "source": "pwr:pdc_main",
           "target": "pwr:pdc_main.efuse_08"
+        },
+        {
+          "id": "pwr_feed:pwr:pdc_backup.efuse_01->ecu:central_compute",
+          "kind": "powers_ecu",
+          "label": "25A",
+          "max_current_a": 25.0,
+          "source": "pwr:pdc_backup.efuse_01",
+          "target": "ecu:central_compute"
         },
         {
           "id": "pwr_feed:pwr:pdc_main.efuse_01->ecu:central_compute",
@@ -4162,6 +6037,24 @@
         },
         {
           "asil": "QM",
+          "id": "pwr:pdc_backup",
+          "kind": "power_domain",
+          "name": "BackupPowerDistributionCenter",
+          "supply_voltage_v": 12.0
+        },
+        {
+          "derated_limit_a": 32.0,
+          "id": "pwr:pdc_backup.efuse_01",
+          "kind": "fuse_channel",
+          "name": "eFuse_Backup_CentralCompute",
+          "rated_current_a": 40.0,
+          "status": "ok",
+          "total_load_a": 25.0,
+          "utilization_pct": 78.12,
+          "wake_capable": true
+        },
+        {
+          "asil": "QM",
           "id": "pwr:pdc_main",
           "kind": "power_domain",
           "name": "MainPowerDistributionCenter",
@@ -4243,6 +6136,38 @@
                 {
                   "ecu_id": "ecu:central_compute",
                   "ecu_name": "CentralCompute",
+                  "feed_kind": "redundant",
+                  "max_current_a": 25.0
+                }
+              ],
+              "derated_limit_a": 32.0,
+              "derating_factor": 0.8,
+              "description": "",
+              "id": "pwr:pdc_backup.efuse_01",
+              "name": "eFuse_Backup_CentralCompute",
+              "rated_current_a": 40.0,
+              "status": "ok",
+              "total_load_a": 25.0,
+              "utilization_pct": 78.12,
+              "wake_capable": true,
+              "wire_gauge_mm2": 4.0
+            }
+          ],
+          "description": "Independent secondary 12V backup PDC providing redundant power to CentralCompute (DRC-SAF-005 independent).",
+          "host_ecu_ref": null,
+          "id": "pwr:pdc_backup",
+          "name": "BackupPowerDistributionCenter",
+          "supply_voltage_v": 12.0
+        },
+        {
+          "asil": "QM",
+          "channels": [
+            {
+              "consumers": [
+                {
+                  "ecu_id": "ecu:central_compute",
+                  "ecu_name": "CentralCompute",
+                  "feed_kind": "primary",
                   "max_current_a": 25.0
                 }
               ],
@@ -4263,6 +6188,7 @@
                 {
                   "ecu_id": "ecu:zonal_front",
                   "ecu_name": "FrontZoneController",
+                  "feed_kind": "primary",
                   "max_current_a": 30.0
                 }
               ],
@@ -4283,6 +6209,7 @@
                 {
                   "ecu_id": "ecu:sensor_ambient_light",
                   "ecu_name": "AmbientLightSensor",
+                  "feed_kind": "primary",
                   "max_current_a": 0.5
                 }
               ],
@@ -4303,6 +6230,7 @@
                 {
                   "ecu_id": "ecu:actuator_matrix_headlight",
                   "ecu_name": "MatrixHeadlightModule",
+                  "feed_kind": "primary",
                   "max_current_a": 8.0
                 }
               ],
@@ -4323,6 +6251,7 @@
                 {
                   "ecu_id": "ecu:zonal_rear",
                   "ecu_name": "RearZoneController",
+                  "feed_kind": "primary",
                   "max_current_a": 20.0
                 }
               ],
@@ -4343,6 +6272,7 @@
                 {
                   "ecu_id": "ecu:actuator_tail_light",
                   "ecu_name": "RearTailLightModule",
+                  "feed_kind": "primary",
                   "max_current_a": 6.0
                 }
               ],
@@ -4364,6 +6294,2600 @@
           "id": "pwr:pdc_main",
           "name": "MainPowerDistributionCenter",
           "supply_voltage_v": 12.0
+        }
+      ]
+    },
+    "safety": {
+      "fault_trees": [
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "edges": [
+            {
+              "source": "comp_loss:comp:actuator.headlight_driver",
+              "target": "be:fm:comp.actuator.headlight_driver::omission"
+            },
+            {
+              "source": "comp_loss:comp:actuator.headlight_driver",
+              "target": "ecu_loss:ecu:actuator_matrix_headlight"
+            },
+            {
+              "source": "comp_loss:comp:gateway.front_light_bridge",
+              "target": "be:fm:comp.gateway.front_light_bridge::omission"
+            },
+            {
+              "source": "comp_loss:comp:gateway.front_light_bridge",
+              "target": "ecu_loss:ecu:zonal_front"
+            },
+            {
+              "source": "comp_loss:comp:logic.lighting_ctrl",
+              "target": "be:fm:comp.logic.lighting_ctrl::omission"
+            },
+            {
+              "source": "comp_loss:comp:logic.lighting_ctrl",
+              "target": "ecu_loss:ecu:central_compute"
+            },
+            {
+              "source": "comp_loss:comp:sensor.ambient_light",
+              "target": "be:fm:comp.sensor.ambient_light::omission"
+            },
+            {
+              "source": "comp_loss:comp:sensor.ambient_light",
+              "target": "ecu_loss:ecu:sensor_ambient_light"
+            },
+            {
+              "source": "ecu_dual_pwr:ecu:central_compute",
+              "target": "pwr_feed:pwr:pdc_backup.efuse_01"
+            },
+            {
+              "source": "ecu_dual_pwr:ecu:central_compute",
+              "target": "pwr_feed:pwr:pdc_main.efuse_01"
+            },
+            {
+              "source": "ecu_loss:ecu:actuator_matrix_headlight",
+              "target": "be:fm:ecu.actuator_matrix_headlight::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:actuator_matrix_headlight",
+              "target": "pwr_feed:pwr:pdc_main.efuse_06"
+            },
+            {
+              "source": "ecu_loss:ecu:central_compute",
+              "target": "be:fm:ecu.central_compute::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:central_compute",
+              "target": "ecu_dual_pwr:ecu:central_compute"
+            },
+            {
+              "source": "ecu_loss:ecu:sensor_ambient_light",
+              "target": "be:fm:ecu.sensor_ambient_light::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:sensor_ambient_light",
+              "target": "pwr_feed:pwr:pdc_main.efuse_05"
+            },
+            {
+              "source": "ecu_loss:ecu:zonal_front",
+              "target": "be:fm:ecu.zonal_front::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:zonal_front",
+              "target": "pwr_feed:pwr:pdc_main.efuse_04"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "target": "be:fm:pwr.pdc_backup.efuse_01::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "target": "be:fm:pwr.pdc_backup::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_01",
+              "target": "be:fm:pwr.pdc_main.efuse_01::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_01",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_04",
+              "target": "be:fm:pwr.pdc_main.efuse_04::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_04",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_05",
+              "target": "be:fm:pwr.pdc_main.efuse_05::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_05",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_06",
+              "target": "be:fm:pwr.pdc_main.efuse_06::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_06",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "be:fm:bus.eth_backbone::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "be:fm:bus.front_can::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "be:fm:frm.front_can.sensor_cluster_01::loss"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "be:fm:route.zf.ambient_lux_to_eth::gateway_loss"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "comp_loss:comp:logic.lighting_ctrl"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "comp_loss:comp:sensor.ambient_light"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:0",
+              "target": "ecu_loss:ecu:zonal_front"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:1",
+              "target": "be:fm:bind.eth.lighting_service::loss"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:1",
+              "target": "be:fm:bus.eth_backbone::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:1",
+              "target": "comp_loss:comp:gateway.front_light_bridge"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:1",
+              "target": "comp_loss:comp:logic.lighting_ctrl"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:2",
+              "target": "be:fm:bus.front_can::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:2",
+              "target": "be:fm:frm.front_can.lighting_cmd_01::loss"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:2",
+              "target": "comp_loss:comp:actuator.headlight_driver"
+            },
+            {
+              "source": "step:fc:lighting.auto_headlight:2",
+              "target": "comp_loss:comp:gateway.front_light_bridge"
+            },
+            {
+              "source": "top:fc:lighting.auto_headlight",
+              "target": "step:fc:lighting.auto_headlight:0"
+            },
+            {
+              "source": "top:fc:lighting.auto_headlight",
+              "target": "step:fc:lighting.auto_headlight:1"
+            },
+            {
+              "source": "top:fc:lighting.auto_headlight",
+              "target": "step:fc:lighting.auto_headlight:2"
+            }
+          ],
+          "minimal_cut_sets": [
+            [
+              "fm:bind.eth.lighting_service::loss"
+            ],
+            [
+              "fm:bus.eth_backbone::bus_off"
+            ],
+            [
+              "fm:bus.front_can::bus_off"
+            ],
+            [
+              "fm:comp.actuator.headlight_driver::omission"
+            ],
+            [
+              "fm:comp.gateway.front_light_bridge::omission"
+            ],
+            [
+              "fm:comp.logic.lighting_ctrl::omission"
+            ],
+            [
+              "fm:comp.sensor.ambient_light::omission"
+            ],
+            [
+              "fm:ecu.actuator_matrix_headlight::loss_of_function"
+            ],
+            [
+              "fm:ecu.central_compute::loss_of_function"
+            ],
+            [
+              "fm:ecu.sensor_ambient_light::loss_of_function"
+            ],
+            [
+              "fm:ecu.zonal_front::loss_of_function"
+            ],
+            [
+              "fm:frm.front_can.lighting_cmd_01::loss"
+            ],
+            [
+              "fm:frm.front_can.sensor_cluster_01::loss"
+            ],
+            [
+              "fm:pwr.pdc_main.efuse_04::open"
+            ],
+            [
+              "fm:pwr.pdc_main.efuse_05::open"
+            ],
+            [
+              "fm:pwr.pdc_main.efuse_06::open"
+            ],
+            [
+              "fm:pwr.pdc_main::loss"
+            ],
+            [
+              "fm:route.zf.ambient_lux_to_eth::gateway_loss"
+            ],
+            [
+              "fm:pwr.pdc_backup.efuse_01::open",
+              "fm:pwr.pdc_main.efuse_01::open"
+            ],
+            [
+              "fm:pwr.pdc_backup::loss",
+              "fm:pwr.pdc_main.efuse_01::open"
+            ]
+          ],
+          "nodes": [
+            {
+              "entity_id": "bind:eth.lighting_service",
+              "failure_mode_id": "fm:bind.eth.lighting_service::loss",
+              "id": "be:fm:bind.eth.lighting_service::loss",
+              "kind": "BASIC",
+              "label": "Service Binding Loss: svc:lighting.set_beam_state"
+            },
+            {
+              "entity_id": "bus:eth_backbone",
+              "failure_mode_id": "fm:bus.eth_backbone::bus_off",
+              "id": "be:fm:bus.eth_backbone::bus_off",
+              "kind": "BASIC",
+              "label": "Bus Off: EthBackbone"
+            },
+            {
+              "entity_id": "bus:front_can",
+              "failure_mode_id": "fm:bus.front_can::bus_off",
+              "id": "be:fm:bus.front_can::bus_off",
+              "kind": "BASIC",
+              "label": "Bus Off: FrontCANFD"
+            },
+            {
+              "entity_id": "comp:actuator.headlight_driver",
+              "failure_mode_id": "fm:comp.actuator.headlight_driver::omission",
+              "id": "be:fm:comp.actuator.headlight_driver::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: MatrixHeadlightDriver"
+            },
+            {
+              "entity_id": "comp:gateway.front_light_bridge",
+              "failure_mode_id": "fm:comp.gateway.front_light_bridge::omission",
+              "id": "be:fm:comp.gateway.front_light_bridge::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: FrontZoneLightBridge"
+            },
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "failure_mode_id": "fm:comp.logic.lighting_ctrl::omission",
+              "id": "be:fm:comp.logic.lighting_ctrl::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: AutoLightingController"
+            },
+            {
+              "entity_id": "comp:sensor.ambient_light",
+              "failure_mode_id": "fm:comp.sensor.ambient_light::omission",
+              "id": "be:fm:comp.sensor.ambient_light::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: AmbientLightSensorApp"
+            },
+            {
+              "entity_id": "ecu:actuator_matrix_headlight",
+              "failure_mode_id": "fm:ecu.actuator_matrix_headlight::loss_of_function",
+              "id": "be:fm:ecu.actuator_matrix_headlight::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: MatrixHeadlightModule"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": "fm:ecu.central_compute::loss_of_function",
+              "id": "be:fm:ecu.central_compute::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:sensor_ambient_light",
+              "failure_mode_id": "fm:ecu.sensor_ambient_light::loss_of_function",
+              "id": "be:fm:ecu.sensor_ambient_light::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: AmbientLightSensor"
+            },
+            {
+              "entity_id": "ecu:zonal_front",
+              "failure_mode_id": "fm:ecu.zonal_front::loss_of_function",
+              "id": "be:fm:ecu.zonal_front::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: FrontZoneController"
+            },
+            {
+              "entity_id": "frm:front_can.lighting_cmd_01",
+              "failure_mode_id": "fm:frm.front_can.lighting_cmd_01::loss",
+              "id": "be:fm:frm.front_can.lighting_cmd_01::loss",
+              "kind": "BASIC",
+              "label": "Frame Loss: LightingCmd_01"
+            },
+            {
+              "entity_id": "frm:front_can.sensor_cluster_01",
+              "failure_mode_id": "fm:frm.front_can.sensor_cluster_01::loss",
+              "id": "be:fm:frm.front_can.sensor_cluster_01::loss",
+              "kind": "BASIC",
+              "label": "Frame Loss: SensorCluster_01"
+            },
+            {
+              "entity_id": "pwr:pdc_backup.efuse_01",
+              "failure_mode_id": "fm:pwr.pdc_backup.efuse_01::open",
+              "id": "be:fm:pwr.pdc_backup.efuse_01::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_Backup_CentralCompute"
+            },
+            {
+              "entity_id": "pwr:pdc_backup",
+              "failure_mode_id": "fm:pwr.pdc_backup::loss",
+              "id": "be:fm:pwr.pdc_backup::loss",
+              "kind": "BASIC",
+              "label": "PowerDomain Loss: BackupPowerDistributionCenter"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_01",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_01::open",
+              "id": "be:fm:pwr.pdc_main.efuse_01::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_01_CentralCompute"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_04",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_04::open",
+              "id": "be:fm:pwr.pdc_main.efuse_04::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_04_FrontZone"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_05",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_05::open",
+              "id": "be:fm:pwr.pdc_main.efuse_05::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_05_FrontSensors"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_06",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_06::open",
+              "id": "be:fm:pwr.pdc_main.efuse_06::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_06_FrontHeadlights"
+            },
+            {
+              "entity_id": "pwr:pdc_main",
+              "failure_mode_id": "fm:pwr.pdc_main::loss",
+              "id": "be:fm:pwr.pdc_main::loss",
+              "kind": "BASIC",
+              "label": "PowerDomain Loss: MainPowerDistributionCenter"
+            },
+            {
+              "entity_id": "route:zf.ambient_lux_to_eth",
+              "failure_mode_id": "fm:route.zf.ambient_lux_to_eth::gateway_loss",
+              "id": "be:fm:route.zf.ambient_lux_to_eth::gateway_loss",
+              "kind": "BASIC",
+              "label": "Gateway Route Loss: route:zf.ambient_lux_to_eth"
+            },
+            {
+              "entity_id": "comp:actuator.headlight_driver",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:actuator.headlight_driver",
+              "kind": "OR",
+              "label": "Component Unavailable: MatrixHeadlightDriver"
+            },
+            {
+              "entity_id": "comp:gateway.front_light_bridge",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:gateway.front_light_bridge",
+              "kind": "OR",
+              "label": "Component Unavailable: FrontZoneLightBridge"
+            },
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:logic.lighting_ctrl",
+              "kind": "OR",
+              "label": "Component Unavailable: AutoLightingController"
+            },
+            {
+              "entity_id": "comp:sensor.ambient_light",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:sensor.ambient_light",
+              "kind": "OR",
+              "label": "Component Unavailable: AmbientLightSensorApp"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": null,
+              "id": "ecu_dual_pwr:ecu:central_compute",
+              "kind": "AND",
+              "label": "All Power Feeds Lost: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:actuator_matrix_headlight",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:actuator_matrix_headlight",
+              "kind": "OR",
+              "label": "ECU Unavailable: MatrixHeadlightModule"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:central_compute",
+              "kind": "OR",
+              "label": "ECU Unavailable: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:sensor_ambient_light",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:sensor_ambient_light",
+              "kind": "OR",
+              "label": "ECU Unavailable: AmbientLightSensor"
+            },
+            {
+              "entity_id": "ecu:zonal_front",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:zonal_front",
+              "kind": "OR",
+              "label": "ECU Unavailable: FrontZoneController"
+            },
+            {
+              "entity_id": "pwr:pdc_backup.efuse_01",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_backup.efuse_01"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_01",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_01",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_01"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_04",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_04",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_04"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_05",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_05",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_05"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_06",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_06",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_06"
+            },
+            {
+              "entity_id": "sig:body.ambient_light_lux",
+              "failure_mode_id": null,
+              "id": "step:fc:lighting.auto_headlight:0",
+              "kind": "OR",
+              "label": "Step 1 Failed: sig:body.ambient_light_lux"
+            },
+            {
+              "entity_id": "svc:lighting.set_beam_state",
+              "failure_mode_id": null,
+              "id": "step:fc:lighting.auto_headlight:1",
+              "kind": "OR",
+              "label": "Step 2 Failed: svc:lighting.set_beam_state"
+            },
+            {
+              "entity_id": "sig:body.headlight_beam_cmd",
+              "failure_mode_id": null,
+              "id": "step:fc:lighting.auto_headlight:2",
+              "kind": "OR",
+              "label": "Step 3 Failed: sig:body.headlight_beam_cmd"
+            },
+            {
+              "entity_id": "fc:lighting.auto_headlight",
+              "failure_mode_id": null,
+              "id": "top:fc:lighting.auto_headlight",
+              "kind": "TOP",
+              "label": "Loss of AutoHeadlightControl (violates REQ-SAF-LIGHT-001)"
+            }
+          ],
+          "safety_goal_ref": "REQ-SAF-LIGHT-001",
+          "single_point_faults": [
+            "fm:bind.eth.lighting_service::loss",
+            "fm:bus.eth_backbone::bus_off",
+            "fm:bus.front_can::bus_off",
+            "fm:comp.actuator.headlight_driver::omission",
+            "fm:comp.gateway.front_light_bridge::omission",
+            "fm:comp.logic.lighting_ctrl::omission",
+            "fm:comp.sensor.ambient_light::omission",
+            "fm:ecu.actuator_matrix_headlight::loss_of_function",
+            "fm:ecu.central_compute::loss_of_function",
+            "fm:ecu.sensor_ambient_light::loss_of_function",
+            "fm:ecu.zonal_front::loss_of_function",
+            "fm:frm.front_can.lighting_cmd_01::loss",
+            "fm:frm.front_can.sensor_cluster_01::loss",
+            "fm:pwr.pdc_main.efuse_04::open",
+            "fm:pwr.pdc_main.efuse_05::open",
+            "fm:pwr.pdc_main.efuse_06::open",
+            "fm:pwr.pdc_main::loss",
+            "fm:route.zf.ambient_lux_to_eth::gateway_loss"
+          ],
+          "top_event_id": "top:fc:lighting.auto_headlight",
+          "total_cut_sets": 20,
+          "truncated": false
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "edges": [
+            {
+              "source": "comp_loss:comp:actuator.tail_light_driver",
+              "target": "be:fm:comp.actuator.tail_light_driver::omission"
+            },
+            {
+              "source": "comp_loss:comp:actuator.tail_light_driver",
+              "target": "ecu_loss:ecu:actuator_tail_light"
+            },
+            {
+              "source": "comp_loss:comp:gateway.rear_light_bridge",
+              "target": "be:fm:comp.gateway.rear_light_bridge::omission"
+            },
+            {
+              "source": "comp_loss:comp:gateway.rear_light_bridge",
+              "target": "ecu_loss:ecu:zonal_rear"
+            },
+            {
+              "source": "comp_loss:comp:logic.lighting_ctrl",
+              "target": "be:fm:comp.logic.lighting_ctrl::omission"
+            },
+            {
+              "source": "comp_loss:comp:logic.lighting_ctrl",
+              "target": "ecu_loss:ecu:central_compute"
+            },
+            {
+              "source": "ecu_dual_pwr:ecu:central_compute",
+              "target": "pwr_feed:pwr:pdc_backup.efuse_01"
+            },
+            {
+              "source": "ecu_dual_pwr:ecu:central_compute",
+              "target": "pwr_feed:pwr:pdc_main.efuse_01"
+            },
+            {
+              "source": "ecu_loss:ecu:actuator_tail_light",
+              "target": "be:fm:ecu.actuator_tail_light::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:actuator_tail_light",
+              "target": "pwr_feed:pwr:pdc_main.efuse_08"
+            },
+            {
+              "source": "ecu_loss:ecu:central_compute",
+              "target": "be:fm:ecu.central_compute::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:central_compute",
+              "target": "ecu_dual_pwr:ecu:central_compute"
+            },
+            {
+              "source": "ecu_loss:ecu:zonal_rear",
+              "target": "be:fm:ecu.zonal_rear::loss_of_function"
+            },
+            {
+              "source": "ecu_loss:ecu:zonal_rear",
+              "target": "pwr_feed:pwr:pdc_main.efuse_07"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "target": "be:fm:pwr.pdc_backup.efuse_01::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "target": "be:fm:pwr.pdc_backup::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_01",
+              "target": "be:fm:pwr.pdc_main.efuse_01::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_01",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_07",
+              "target": "be:fm:pwr.pdc_main.efuse_07::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_07",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_08",
+              "target": "be:fm:pwr.pdc_main.efuse_08::open"
+            },
+            {
+              "source": "pwr_feed:pwr:pdc_main.efuse_08",
+              "target": "be:fm:pwr.pdc_main::loss"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:0",
+              "target": "be:fm:bind.eth.rear_lighting_service::loss"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:0",
+              "target": "be:fm:bus.eth_backbone::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:0",
+              "target": "comp_loss:comp:gateway.rear_light_bridge"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:0",
+              "target": "comp_loss:comp:logic.lighting_ctrl"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:1",
+              "target": "be:fm:bus.rear_can::bus_off"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:1",
+              "target": "be:fm:frm.rear_can.tail_cmd_01::loss"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:1",
+              "target": "comp_loss:comp:actuator.tail_light_driver"
+            },
+            {
+              "source": "step:fc:lighting.rear_tail_light:1",
+              "target": "comp_loss:comp:gateway.rear_light_bridge"
+            },
+            {
+              "source": "top:fc:lighting.rear_tail_light",
+              "target": "step:fc:lighting.rear_tail_light:0"
+            },
+            {
+              "source": "top:fc:lighting.rear_tail_light",
+              "target": "step:fc:lighting.rear_tail_light:1"
+            }
+          ],
+          "minimal_cut_sets": [
+            [
+              "fm:bind.eth.rear_lighting_service::loss"
+            ],
+            [
+              "fm:bus.eth_backbone::bus_off"
+            ],
+            [
+              "fm:bus.rear_can::bus_off"
+            ],
+            [
+              "fm:comp.actuator.tail_light_driver::omission"
+            ],
+            [
+              "fm:comp.gateway.rear_light_bridge::omission"
+            ],
+            [
+              "fm:comp.logic.lighting_ctrl::omission"
+            ],
+            [
+              "fm:ecu.actuator_tail_light::loss_of_function"
+            ],
+            [
+              "fm:ecu.central_compute::loss_of_function"
+            ],
+            [
+              "fm:ecu.zonal_rear::loss_of_function"
+            ],
+            [
+              "fm:frm.rear_can.tail_cmd_01::loss"
+            ],
+            [
+              "fm:pwr.pdc_main.efuse_07::open"
+            ],
+            [
+              "fm:pwr.pdc_main.efuse_08::open"
+            ],
+            [
+              "fm:pwr.pdc_main::loss"
+            ],
+            [
+              "fm:pwr.pdc_backup.efuse_01::open",
+              "fm:pwr.pdc_main.efuse_01::open"
+            ],
+            [
+              "fm:pwr.pdc_backup::loss",
+              "fm:pwr.pdc_main.efuse_01::open"
+            ]
+          ],
+          "nodes": [
+            {
+              "entity_id": "bind:eth.rear_lighting_service",
+              "failure_mode_id": "fm:bind.eth.rear_lighting_service::loss",
+              "id": "be:fm:bind.eth.rear_lighting_service::loss",
+              "kind": "BASIC",
+              "label": "Service Binding Loss: svc:lighting.set_rear_tail_state"
+            },
+            {
+              "entity_id": "bus:eth_backbone",
+              "failure_mode_id": "fm:bus.eth_backbone::bus_off",
+              "id": "be:fm:bus.eth_backbone::bus_off",
+              "kind": "BASIC",
+              "label": "Bus Off: EthBackbone"
+            },
+            {
+              "entity_id": "bus:rear_can",
+              "failure_mode_id": "fm:bus.rear_can::bus_off",
+              "id": "be:fm:bus.rear_can::bus_off",
+              "kind": "BASIC",
+              "label": "Bus Off: RearCAN"
+            },
+            {
+              "entity_id": "comp:actuator.tail_light_driver",
+              "failure_mode_id": "fm:comp.actuator.tail_light_driver::omission",
+              "id": "be:fm:comp.actuator.tail_light_driver::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: RearTailLightDriver"
+            },
+            {
+              "entity_id": "comp:gateway.rear_light_bridge",
+              "failure_mode_id": "fm:comp.gateway.rear_light_bridge::omission",
+              "id": "be:fm:comp.gateway.rear_light_bridge::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: RearZoneLightBridge"
+            },
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "failure_mode_id": "fm:comp.logic.lighting_ctrl::omission",
+              "id": "be:fm:comp.logic.lighting_ctrl::omission",
+              "kind": "BASIC",
+              "label": "Component Omission: AutoLightingController"
+            },
+            {
+              "entity_id": "ecu:actuator_tail_light",
+              "failure_mode_id": "fm:ecu.actuator_tail_light::loss_of_function",
+              "id": "be:fm:ecu.actuator_tail_light::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: RearTailLightModule"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": "fm:ecu.central_compute::loss_of_function",
+              "id": "be:fm:ecu.central_compute::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:zonal_rear",
+              "failure_mode_id": "fm:ecu.zonal_rear::loss_of_function",
+              "id": "be:fm:ecu.zonal_rear::loss_of_function",
+              "kind": "BASIC",
+              "label": "ECU Loss: RearZoneController"
+            },
+            {
+              "entity_id": "frm:rear_can.tail_cmd_01",
+              "failure_mode_id": "fm:frm.rear_can.tail_cmd_01::loss",
+              "id": "be:fm:frm.rear_can.tail_cmd_01::loss",
+              "kind": "BASIC",
+              "label": "Frame Loss: TailCmd_01"
+            },
+            {
+              "entity_id": "pwr:pdc_backup.efuse_01",
+              "failure_mode_id": "fm:pwr.pdc_backup.efuse_01::open",
+              "id": "be:fm:pwr.pdc_backup.efuse_01::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_Backup_CentralCompute"
+            },
+            {
+              "entity_id": "pwr:pdc_backup",
+              "failure_mode_id": "fm:pwr.pdc_backup::loss",
+              "id": "be:fm:pwr.pdc_backup::loss",
+              "kind": "BASIC",
+              "label": "PowerDomain Loss: BackupPowerDistributionCenter"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_01",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_01::open",
+              "id": "be:fm:pwr.pdc_main.efuse_01::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_01_CentralCompute"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_07",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_07::open",
+              "id": "be:fm:pwr.pdc_main.efuse_07::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_07_RearZone"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_08",
+              "failure_mode_id": "fm:pwr.pdc_main.efuse_08::open",
+              "id": "be:fm:pwr.pdc_main.efuse_08::open",
+              "kind": "BASIC",
+              "label": "Fuse Open: eFuse_08_RearTailLights"
+            },
+            {
+              "entity_id": "pwr:pdc_main",
+              "failure_mode_id": "fm:pwr.pdc_main::loss",
+              "id": "be:fm:pwr.pdc_main::loss",
+              "kind": "BASIC",
+              "label": "PowerDomain Loss: MainPowerDistributionCenter"
+            },
+            {
+              "entity_id": "comp:actuator.tail_light_driver",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:actuator.tail_light_driver",
+              "kind": "OR",
+              "label": "Component Unavailable: RearTailLightDriver"
+            },
+            {
+              "entity_id": "comp:gateway.rear_light_bridge",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:gateway.rear_light_bridge",
+              "kind": "OR",
+              "label": "Component Unavailable: RearZoneLightBridge"
+            },
+            {
+              "entity_id": "comp:logic.lighting_ctrl",
+              "failure_mode_id": null,
+              "id": "comp_loss:comp:logic.lighting_ctrl",
+              "kind": "OR",
+              "label": "Component Unavailable: AutoLightingController"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": null,
+              "id": "ecu_dual_pwr:ecu:central_compute",
+              "kind": "AND",
+              "label": "All Power Feeds Lost: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:actuator_tail_light",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:actuator_tail_light",
+              "kind": "OR",
+              "label": "ECU Unavailable: RearTailLightModule"
+            },
+            {
+              "entity_id": "ecu:central_compute",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:central_compute",
+              "kind": "OR",
+              "label": "ECU Unavailable: CentralCompute"
+            },
+            {
+              "entity_id": "ecu:zonal_rear",
+              "failure_mode_id": null,
+              "id": "ecu_loss:ecu:zonal_rear",
+              "kind": "OR",
+              "label": "ECU Unavailable: RearZoneController"
+            },
+            {
+              "entity_id": "pwr:pdc_backup.efuse_01",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_backup.efuse_01",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_backup.efuse_01"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_01",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_01",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_01"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_07",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_07",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_07"
+            },
+            {
+              "entity_id": "pwr:pdc_main.efuse_08",
+              "failure_mode_id": null,
+              "id": "pwr_feed:pwr:pdc_main.efuse_08",
+              "kind": "OR",
+              "label": "Power Feed Lost: pwr:pdc_main.efuse_08"
+            },
+            {
+              "entity_id": "svc:lighting.set_rear_tail_state",
+              "failure_mode_id": null,
+              "id": "step:fc:lighting.rear_tail_light:0",
+              "kind": "OR",
+              "label": "Step 1 Failed: svc:lighting.set_rear_tail_state"
+            },
+            {
+              "entity_id": "sig:body.rear_tail_cmd",
+              "failure_mode_id": null,
+              "id": "step:fc:lighting.rear_tail_light:1",
+              "kind": "OR",
+              "label": "Step 2 Failed: sig:body.rear_tail_cmd"
+            },
+            {
+              "entity_id": "fc:lighting.rear_tail_light",
+              "failure_mode_id": null,
+              "id": "top:fc:lighting.rear_tail_light",
+              "kind": "TOP",
+              "label": "Loss of RearTailLightControl (violates REQ-SAF-LIGHT-001)"
+            }
+          ],
+          "safety_goal_ref": "REQ-SAF-LIGHT-001",
+          "single_point_faults": [
+            "fm:bind.eth.rear_lighting_service::loss",
+            "fm:bus.eth_backbone::bus_off",
+            "fm:bus.rear_can::bus_off",
+            "fm:comp.actuator.tail_light_driver::omission",
+            "fm:comp.gateway.rear_light_bridge::omission",
+            "fm:comp.logic.lighting_ctrl::omission",
+            "fm:ecu.actuator_tail_light::loss_of_function",
+            "fm:ecu.central_compute::loss_of_function",
+            "fm:ecu.zonal_rear::loss_of_function",
+            "fm:frm.rear_can.tail_cmd_01::loss",
+            "fm:pwr.pdc_main.efuse_07::open",
+            "fm:pwr.pdc_main.efuse_08::open",
+            "fm:pwr.pdc_main::loss"
+          ],
+          "top_event_id": "top:fc:lighting.rear_tail_light",
+          "total_cut_sets": 15,
+          "truncated": false
+        }
+      ],
+      "fmea": [
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.lighting_service",
+          "element_name": "ExteriorLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "corruption",
+          "failure_mode_id": "fm:bind.eth.lighting_service::corruption",
+          "local_effect": "SOME/IP payload corrupted for ExteriorLightingService",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.lighting_service",
+          "element_name": "ExteriorLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "delay",
+          "failure_mode_id": "fm:bind.eth.lighting_service::delay",
+          "local_effect": "SOME/IP RPC latency exceeded for ExteriorLightingService",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.lighting_service",
+          "element_name": "ExteriorLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:bind.eth.lighting_service::loss",
+          "local_effect": "SOME/IP service ExteriorLightingService unavailable on bus:eth_backbone",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.rear_lighting_service",
+          "element_name": "RearLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "corruption",
+          "failure_mode_id": "fm:bind.eth.rear_lighting_service::corruption",
+          "local_effect": "SOME/IP payload corrupted for RearLightingService",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.rear_lighting_service",
+          "element_name": "RearLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "delay",
+          "failure_mode_id": "fm:bind.eth.rear_lighting_service::delay",
+          "local_effect": "SOME/IP RPC latency exceeded for RearLightingService",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "SOME/IP SD timeout / E2E protection",
+          "detection_rating": null,
+          "element_id": "bind:eth.rear_lighting_service",
+          "element_name": "RearLightingService",
+          "element_type": "ServiceBinding",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:bind.eth.rear_lighting_service::loss",
+          "local_effect": "SOME/IP service RearLightingService unavailable on bus:eth_backbone",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Controller bus-off / link-loss DTC",
+          "detection_rating": null,
+          "element_id": "bus:eth_backbone",
+          "element_name": "EthBackbone",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.eth_backbone::bus_off",
+          "local_effect": "AUTOMOTIVE_ETHERNET bus EthBackbone enters bus-off or link-down state",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Controller bus-off / link-loss DTC",
+          "detection_rating": 2,
+          "element_id": "bus:front_can",
+          "element_name": "FrontCANFD",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.front_can::bus_off",
+          "local_effect": "CAN_FD bus FrontCANFD enters bus-off or link-down state",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": 3,
+          "recommended_action": "Enable automatic bus-off recovery and default low-beam fail-safe.",
+          "rpn": 42,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": 7,
+          "status": "open"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Controller bus-off / link-loss DTC",
+          "detection_rating": null,
+          "element_id": "bus:rear_can",
+          "element_name": "RearCAN",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.rear_can::bus_off",
+          "local_effect": "CAN bus RearCAN enters bus-off or link-down state",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:actuator.headlight_driver",
+          "element_name": "MatrixHeadlightDriver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.actuator.headlight_driver::commission",
+          "local_effect": "Component MatrixHeadlightDriver produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:actuator.headlight_driver",
+          "element_name": "MatrixHeadlightDriver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.actuator.headlight_driver::omission",
+          "local_effect": "Component MatrixHeadlightDriver stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:actuator.tail_light_driver",
+          "element_name": "RearTailLightDriver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.actuator.tail_light_driver::commission",
+          "local_effect": "Component RearTailLightDriver produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:actuator.tail_light_driver",
+          "element_name": "RearTailLightDriver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.actuator.tail_light_driver::omission",
+          "local_effect": "Component RearTailLightDriver stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:gateway.front_light_bridge",
+          "element_name": "FrontZoneLightBridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.gateway.front_light_bridge::commission",
+          "local_effect": "Component FrontZoneLightBridge produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:gateway.front_light_bridge",
+          "element_name": "FrontZoneLightBridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.gateway.front_light_bridge::omission",
+          "local_effect": "Component FrontZoneLightBridge stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:gateway.rear_light_bridge",
+          "element_name": "RearZoneLightBridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.gateway.rear_light_bridge::commission",
+          "local_effect": "Component RearZoneLightBridge produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:gateway.rear_light_bridge",
+          "element_name": "RearZoneLightBridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.gateway.rear_light_bridge::omission",
+          "local_effect": "Component RearZoneLightBridge stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:logic.lighting_ctrl",
+          "element_name": "AutoLightingController",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.logic.lighting_ctrl::commission",
+          "local_effect": "Component AutoLightingController produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:logic.lighting_ctrl",
+          "element_name": "AutoLightingController",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.logic.lighting_ctrl::omission",
+          "local_effect": "Component AutoLightingController stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:sensor.ambient_light",
+          "element_name": "AmbientLightSensorApp",
+          "element_type": "LogicalComponent",
+          "failure_mode": "commission",
+          "failure_mode_id": "fm:comp.sensor.ambient_light::commission",
+          "local_effect": "Component AmbientLightSensorApp produces unintended/erroneous output",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Plausibility / E2E / safety monitor",
+          "detection_rating": null,
+          "element_id": "comp:sensor.ambient_light",
+          "element_name": "AmbientLightSensorApp",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.sensor.ambient_light::omission",
+          "local_effect": "Component AmbientLightSensorApp stops producing outputs",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": null,
+          "element_id": "ecu:actuator_matrix_headlight",
+          "element_name": "MatrixHeadlightModule",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.actuator_matrix_headlight::loss_of_function",
+          "local_effect": "ECU MatrixHeadlightModule (ACTUATOR) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": null,
+          "element_id": "ecu:actuator_tail_light",
+          "element_name": "RearTailLightModule",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.actuator_tail_light::loss_of_function",
+          "local_effect": "ECU RearTailLightModule (ACTUATOR) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": null,
+          "element_id": "ecu:central_compute",
+          "element_name": "CentralCompute",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.central_compute::loss_of_function",
+          "local_effect": "ECU CentralCompute (CENTRAL_COMPUTE) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": null,
+          "element_id": "ecu:sensor_ambient_light",
+          "element_name": "AmbientLightSensor",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.sensor_ambient_light::loss_of_function",
+          "local_effect": "ECU AmbientLightSensor (SMART_SENSOR) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": 2,
+          "element_id": "ecu:zonal_front",
+          "element_name": "FrontZoneController",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.zonal_front::loss_of_function",
+          "local_effect": "ECU FrontZoneController (ZONAL) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": 2,
+          "recommended_action": "Headlight actuator enters hardware limp-home low-beam mode on CAN timeout.",
+          "rpn": 32,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": 8,
+          "status": "in_progress"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Watchdog / network management heartbeat timeout",
+          "detection_rating": null,
+          "element_id": "ecu:zonal_rear",
+          "element_name": "RearZoneController",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.zonal_rear::loss_of_function",
+          "local_effect": "ECU RearZoneController (ZONAL) reset, hang, or hardware failure",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.lighting_cmd_01",
+          "element_name": "LightingCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "corruption",
+          "failure_mode_id": "fm:frm.front_can.lighting_cmd_01::corruption",
+          "local_effect": "Frame LightingCmd_01 (0x250) payload corrupted",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.lighting_cmd_01",
+          "element_name": "LightingCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "delay",
+          "failure_mode_id": "fm:frm.front_can.lighting_cmd_01::delay",
+          "local_effect": "Frame LightingCmd_01 (0x250) exceeds cycle/WCRT deadline",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.lighting_cmd_01",
+          "element_name": "LightingCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.front_can.lighting_cmd_01::loss",
+          "local_effect": "Frame LightingCmd_01 (0x250) not received",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.sensor_cluster_01",
+          "element_name": "SensorCluster_01",
+          "element_type": "Frame",
+          "failure_mode": "corruption",
+          "failure_mode_id": "fm:frm.front_can.sensor_cluster_01::corruption",
+          "local_effect": "Frame SensorCluster_01 (0x240) payload corrupted",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.sensor_cluster_01",
+          "element_name": "SensorCluster_01",
+          "element_type": "Frame",
+          "failure_mode": "delay",
+          "failure_mode_id": "fm:frm.front_can.sensor_cluster_01::delay",
+          "local_effect": "Frame SensorCluster_01 (0x240) exceeds cycle/WCRT deadline",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:front_can.sensor_cluster_01",
+          "element_name": "SensorCluster_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.front_can.sensor_cluster_01::loss",
+          "local_effect": "Frame SensorCluster_01 (0x240) not received",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:rear_can.tail_cmd_01",
+          "element_name": "TailCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "corruption",
+          "failure_mode_id": "fm:frm.rear_can.tail_cmd_01::corruption",
+          "local_effect": "Frame TailCmd_01 (0x310) payload corrupted",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:rear_can.tail_cmd_01",
+          "element_name": "TailCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "delay",
+          "failure_mode_id": "fm:frm.rear_can.tail_cmd_01::delay",
+          "local_effect": "Frame TailCmd_01 (0x310) exceeds cycle/WCRT deadline",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "E2E PROFILE_01 (CRC/counter/timeout)",
+          "detection_rating": null,
+          "element_id": "frm:rear_can.tail_cmd_01",
+          "element_name": "TailCmd_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.rear_can.tail_cmd_01::loss",
+          "local_effect": "Frame TailCmd_01 (0x310) not received",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "DEGRADED",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "DEGRADED",
+              "via": []
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_backup.efuse_01",
+          "element_name": "eFuse_Backup_CentralCompute",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_backup.efuse_01::open",
+          "local_effect": "eFuse/channel eFuse_Backup_CentralCompute (40A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "DEGRADED",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "DEGRADED",
+              "via": []
+            }
+          ],
+          "detection": "Under-voltage supervision / PDC diagnostics",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_backup",
+          "element_name": "BackupPowerDistributionCenter",
+          "element_type": "PowerDomain",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:pwr.pdc_backup::loss",
+          "local_effect": "Complete loss of 12V supply from BackupPowerDistributionCenter",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "DEGRADED",
+              "via": []
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "DEGRADED",
+              "via": []
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": 2,
+          "element_id": "pwr:pdc_main.efuse_01",
+          "element_name": "eFuse_01_CentralCompute",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_01::open",
+          "local_effect": "eFuse/channel eFuse_01_CentralCompute (40A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": 2,
+          "recommended_action": "Mitigated by independent BackupPowerDistributionCenter (pwr:pdc_backup.efuse_01); monitor switchover DTC.",
+          "rpn": 16,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": 4,
+          "status": "closed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": [
+                "ecu:zonal_front"
+              ]
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": 3,
+          "element_id": "pwr:pdc_main.efuse_04",
+          "element_name": "eFuse_04_FrontZone",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_04::open",
+          "local_effect": "eFuse/channel eFuse_04_FrontZone (45A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": 2,
+          "recommended_action": "Evaluate secondary backup power feed for FrontZoneController in Gen2.",
+          "rpn": 48,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": 8,
+          "status": "in_progress"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": [
+                "ecu:sensor_ambient_light"
+              ]
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_main.efuse_05",
+          "element_name": "eFuse_05_FrontSensors",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_05::open",
+          "local_effect": "eFuse/channel eFuse_05_FrontSensors (5A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": [
+                "ecu:actuator_matrix_headlight"
+              ]
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_main.efuse_06",
+          "element_name": "eFuse_06_FrontHeadlights",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_06::open",
+          "local_effect": "eFuse/channel eFuse_06_FrontHeadlights (15A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": [
+                "ecu:zonal_rear"
+              ]
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_main.efuse_07",
+          "element_name": "eFuse_07_RearZone",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_07::open",
+          "local_effect": "eFuse/channel eFuse_07_RearZone (30A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": [
+                "ecu:actuator_tail_light"
+              ]
+            }
+          ],
+          "detection": "eFuse trip feedback / open-load detection",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_main.efuse_08",
+          "element_name": "eFuse_08_RearTailLights",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_08::open",
+          "local_effect": "eFuse/channel eFuse_08_RearTailLights (10A) trips open",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": [
+                "ecu:actuator_matrix_headlight",
+                "ecu:sensor_ambient_light",
+                "ecu:zonal_front"
+              ]
+            },
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.rear_tail_light",
+              "impact": "LOST",
+              "via": [
+                "ecu:actuator_tail_light",
+                "ecu:zonal_rear"
+              ]
+            }
+          ],
+          "detection": "Under-voltage supervision / PDC diagnostics",
+          "detection_rating": null,
+          "element_id": "pwr:pdc_main",
+          "element_name": "MainPowerDistributionCenter",
+          "element_type": "PowerDomain",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:pwr.pdc_main::loss",
+          "local_effect": "Complete loss of 12V supply from MainPowerDistributionCenter",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        },
+        {
+          "affected_chains": [
+            {
+              "asil": "ASIL_B",
+              "chain_id": "fc:lighting.auto_headlight",
+              "impact": "LOST",
+              "via": []
+            }
+          ],
+          "detection": "Downstream frame/signal timeout",
+          "detection_rating": null,
+          "element_id": "route:zf.ambient_lux_to_eth",
+          "element_name": "ambient_lux_to_eth",
+          "element_type": "SignalRouting",
+          "failure_mode": "gateway_loss",
+          "failure_mode_id": "fm:route.zf.ambient_lux_to_eth::gateway_loss",
+          "local_effect": "Gateway ecu:zonal_front drops route bus:front_can->bus:eth_backbone",
+          "max_asil_affected": "ASIL_B",
+          "occurrence": null,
+          "recommended_action": "",
+          "rpn": null,
+          "safety_goals": [
+            "REQ-SAF-LIGHT-001"
+          ],
+          "severity": null,
+          "status": "unreviewed"
+        }
+      ],
+      "single_point_faults": [
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "bind:eth.lighting_service",
+          "element_type": "ServiceBinding",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:bind.eth.lighting_service::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "bus:eth_backbone",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.eth_backbone::bus_off",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "bus:front_can",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.front_can::bus_off",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "comp:actuator.headlight_driver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.actuator.headlight_driver::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "comp:gateway.front_light_bridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.gateway.front_light_bridge::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "comp:logic.lighting_ctrl",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.logic.lighting_ctrl::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "comp:sensor.ambient_light",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.sensor.ambient_light::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "ecu:actuator_matrix_headlight",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.actuator_matrix_headlight::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "ecu:central_compute",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.central_compute::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "ecu:sensor_ambient_light",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.sensor_ambient_light::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "ecu:zonal_front",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.zonal_front::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "frm:front_can.lighting_cmd_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.front_can.lighting_cmd_01::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "frm:front_can.sensor_cluster_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.front_can.sensor_cluster_01::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "pwr:pdc_main.efuse_04",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_04::open",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "pwr:pdc_main.efuse_05",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_05::open",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "pwr:pdc_main.efuse_06",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_06::open",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "pwr:pdc_main",
+          "element_type": "PowerDomain",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:pwr.pdc_main::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.auto_headlight",
+          "chain_name": "AutoHeadlightControl",
+          "element_id": "route:zf.ambient_lux_to_eth",
+          "element_type": "SignalRouting",
+          "failure_mode": "gateway_loss",
+          "failure_mode_id": "fm:route.zf.ambient_lux_to_eth::gateway_loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "bind:eth.rear_lighting_service",
+          "element_type": "ServiceBinding",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:bind.eth.rear_lighting_service::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "bus:eth_backbone",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.eth_backbone::bus_off",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "bus:rear_can",
+          "element_type": "NetworkBus",
+          "failure_mode": "bus_off",
+          "failure_mode_id": "fm:bus.rear_can::bus_off",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "comp:actuator.tail_light_driver",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.actuator.tail_light_driver::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "comp:gateway.rear_light_bridge",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.gateway.rear_light_bridge::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "comp:logic.lighting_ctrl",
+          "element_type": "LogicalComponent",
+          "failure_mode": "omission",
+          "failure_mode_id": "fm:comp.logic.lighting_ctrl::omission",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "ecu:actuator_tail_light",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.actuator_tail_light::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "ecu:central_compute",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.central_compute::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "ecu:zonal_rear",
+          "element_type": "ECU",
+          "failure_mode": "loss_of_function",
+          "failure_mode_id": "fm:ecu.zonal_rear::loss_of_function",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "frm:rear_can.tail_cmd_01",
+          "element_type": "Frame",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:frm.rear_can.tail_cmd_01::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "pwr:pdc_main.efuse_07",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_07::open",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "pwr:pdc_main.efuse_08",
+          "element_type": "FuseChannel",
+          "failure_mode": "open",
+          "failure_mode_id": "fm:pwr.pdc_main.efuse_08::open",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
+        },
+        {
+          "asil": "ASIL_B",
+          "chain_id": "fc:lighting.rear_tail_light",
+          "chain_name": "RearTailLightControl",
+          "element_id": "pwr:pdc_main",
+          "element_type": "PowerDomain",
+          "failure_mode": "loss",
+          "failure_mode_id": "fm:pwr.pdc_main::loss",
+          "safety_goal_ref": "REQ-SAF-LIGHT-001"
         }
       ]
     }

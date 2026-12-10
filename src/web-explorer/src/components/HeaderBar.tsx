@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  CheckSquare,
   GitCompare,
   Layers,
   Moon,
@@ -25,6 +26,7 @@ interface HeaderBarProps {
   onVariantChange: (variant: string) => void;
   onCompareChange: (snapshotId: string | null) => void;
   onOpenSearch: () => void;
+  onOpenTraceability: () => void;
   onToggleTheme: () => void;
 }
 
@@ -42,6 +44,7 @@ export function HeaderBar({
   onVariantChange,
   onCompareChange,
   onOpenSearch,
+  onOpenTraceability,
   onToggleTheme,
 }: HeaderBarProps) {
   const [drcOpen, setDrcOpen] = useState(false);
@@ -74,7 +77,7 @@ export function HeaderBar({
             Arction Architecture Explorer
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            ISO 42010 Static Portal &middot; Schema v2.0
+            ISO 42010 Static Portal &middot; Schema v2.1
           </p>
         </div>
       </div>
@@ -235,6 +238,16 @@ export function HeaderBar({
             </div>
           )}
         </div>
+
+        {/* Traceability Matrix trigger */}
+        <button
+          type="button"
+          onClick={onOpenTraceability}
+          className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-cyan-500 hover:text-cyan-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300"
+        >
+          <CheckSquare className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Traceability</span>
+        </button>
 
         {/* Search trigger */}
         <button

@@ -22,6 +22,10 @@ const KIND_FILTERS = [
   'bus',
   'power_domain',
   'fuse_channel',
+  'state_machine',
+  'sequence',
+  'timing_constraint',
+  'failure_mode',
   'requirement',
 ];
 

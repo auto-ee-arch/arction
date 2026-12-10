@@ -93,6 +93,14 @@ export function formatKindShort(kind: string): string {
       return 'ROUTE';
     case 'pinout_mapping':
       return 'PIN';
+    case 'state_machine':
+      return 'SM';
+    case 'sequence':
+      return 'SEQ';
+    case 'timing_constraint':
+      return 'TIMING';
+    case 'failure_mode':
+      return 'FMEA';
     default:
       return kind.toUpperCase().slice(0, 6);
   }

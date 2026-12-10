@@ -7,6 +7,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router-dom';
+import { BehaviorView } from './components/BehaviorView';
 import { DiffSummaryPanel } from './components/DiffSummaryPanel';
 import { FunctionalView } from './components/FunctionalView';
 import { HeaderBar } from './components/HeaderBar';
@@ -14,7 +15,9 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { NetworkView } from './components/NetworkView';
 import { PhysicalView } from './components/PhysicalView';
 import { PowerView } from './components/PowerView';
+import { SafetyView } from './components/SafetyView';
 import { SearchModal } from './components/SearchModal';
+import { TraceabilityMatrix } from './components/TraceabilityMatrix';
 import { ViewpointTabs } from './components/ViewpointTabs';
 import { fetchManifest, fetchSnapshot } from './lib/dataLoader';
 import { computeSemanticDiff } from './lib/diffEngine';
@@ -30,7 +33,14 @@ import type {
   ViewpointId,
 } from './types/graph';
 
-const VALID_VIEWPOINTS = new Set<ViewpointId>(['functional', 'network', 'physical', 'power']);
+const VALID_VIEWPOINTS = new Set<ViewpointId>([
+  'functional',
+  'network',
+  'physical',
+  'power',
+  'behavior',
+  'safety',
+]);
 
 function normalizeViewpoint(raw: string | undefined): ViewpointId {
   if (raw && VALID_VIEWPOINTS.has(raw as ViewpointId)) {
@@ -126,6 +136,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const [tracedRootId, setTracedRootId] = useState<string | null>(null);
   const [activeChainId, setActiveChainId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [traceMatrixOpen, setTraceMatrixOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
@@ -358,6 +369,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         onVariantChange={handleVariantChange}
         onCompareChange={handleCompareChange}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenTraceability={() => setTraceMatrixOpen(true)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
@@ -472,6 +484,20 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   onSelectEntity={handleSelectEntity}
                 />
               )}
+              {activeViewpoint === 'behavior' && (
+                <BehaviorView
+                  snapshotId={currentSnapshot.id}
+                  payload={payload}
+                  onJumpToEntity={handleJumpToEntity}
+                />
+              )}
+              {activeViewpoint === 'safety' && (
+                <SafetyView
+                  snapshotId={currentSnapshot.id}
+                  payload={payload}
+                  onHighlightImpact={handleJumpToEntity}
+                />
+              )}
             </div>
 
             {selectedEntityId && (
@@ -507,6 +533,14 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         onClose={() => setSearchOpen(false)}
         onSelectEntry={handleSelectSearchEntry}
       />
+
+      {traceMatrixOpen && payload && (
+        <TraceabilityMatrix
+          payload={payload}
+          onClose={() => setTraceMatrixOpen(false)}
+          onJumpToEntity={handleJumpToEntity}
+        />
+      )}
     </div>
   );
 }

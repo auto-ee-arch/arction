@@ -58,7 +58,7 @@ export function computeFallbackGridLayout(
 
 function buildElkOptions(viewpoint: ViewpointId, nodeCount: number): Record<string, string> {
   const isLarge = nodeCount > 40;
-  const direction = viewpoint === 'power' ? 'DOWN' : 'RIGHT';
+  const direction = viewpoint === 'power' || viewpoint === 'safety' ? 'DOWN' : 'RIGHT';
 
   if (isLarge) {
     return {

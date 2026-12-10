@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 
 from typer.testing import CliRunner
 
+from arction.analysis.latency import analyze_latency
 from arction.benchmarks.scale_gen import build_scale_vehicle_loaded_project
 from arction.cli import app
 from arction.core.graph import ArchitectureGraph, build_graph
@@ -18,6 +20,8 @@ from arction.core.loader import load_project
 from arction.core.slicer import slice_project_variant
 from arction.drc import Severity, compute_bus_loads, create_default_engine, occupied_bits
 from arction.exporters.graph_json import build_graph_json_payload, export_portal_data
+from arction.exporters.harness import derive_wires
+from arction.exporters.sysmlv2 import build_sysmlv2_elements, validate_sysml_json
 
 runner = CliRunner()
 
@@ -52,12 +56,16 @@ def test_graph_json_v2_payload_accuracy_across_variants(example_poc_dir: Path) -
         (base_graph, base_payload, "base_ev"),
         (flag_graph, flag_payload, "flagship_ev"),
     ):
-        assert payload["meta"]["schema_version"] == "2.0"
+        assert payload["meta"]["schema_version"] == "2.1"
         assert payload["meta"]["variant"] == vid
-        assert payload["meta"]["counts"] == {
+        counts = payload["meta"]["counts"]
+        for key, expected_val in {
             "requirements": len(graph.requirements),
             "components": len(graph.components),
             "chains": len(graph.chains),
+            "state_machines": len(graph.state_machines),
+            "sequences": len(graph.sequences),
+            "timing_constraints": len(graph.timing_constraints),
             "signals": len(graph.signals),
             "frames": len(graph.frames),
             "services": len(graph.services),
@@ -65,11 +73,17 @@ def test_graph_json_v2_payload_accuracy_across_variants(example_poc_dir: Path) -
             "buses": len(graph.buses),
             "power_domains": len(graph.power_domains),
             "fuse_channels": len(graph.fuse_channels),
+            "harnesses": len(graph.harnesses),
+            "wires": len(graph.wires),
             "allocations": len(graph.allocations),
             "comm_bindings": len(graph.comm_bindings),
             "routings": len(graph.routings),
             "pinouts": len(graph.pinouts),
-        }
+        }.items():
+            assert counts[key] == expected_val
+        assert "behavior" in payload["viewpoints"]
+        assert "safety" in payload["viewpoints"]
+        assert "requirements_matrix" in payload["traceability"]
 
         # 1. Bit layouts match occupied_bits() exactly
         for frm_json in payload["viewpoints"]["network"]["frames"]:
@@ -99,10 +113,11 @@ def test_graph_json_v2_payload_accuracy_across_variants(example_poc_dir: Path) -
         default_derating = graph.config.drc.default_fuse_derating
         expected_consumers: dict[str, list[tuple[str, float]]] = {}
         for ecu in graph.sorted_values(graph.ecus):
-            if ecu.power_in is not None:
-                expected_consumers.setdefault(ecu.power_in.source_ref, []).append(
-                    (ecu.id, ecu.power_in.max_current_a)
-                )
+            for pwr in (ecu.power_in, ecu.power_in_redundant):
+                if pwr is not None:
+                    expected_consumers.setdefault(pwr.source_ref, []).append(
+                        (ecu.id, pwr.max_current_a)
+                    )
         for pdom_json in payload["viewpoints"]["power"]["power_domains"]:
             for ch_json in pdom_json["channels"]:
                 ch_model = graph.fuse_channels[ch_json["id"]]
@@ -193,11 +208,27 @@ def test_scale_gen_50_ecus_1000_signals_passes_graph_and_drc_all_variants() -> N
         errors = [f for f in findings if f.severity == Severity.ERROR]
         assert errors == [], f"DRC errors for {vid}: {errors}"
 
+        t0 = time.perf_counter()
         payload = build_graph_json_payload(v_graph, variant=vid, dataset="full_vehicle_50ecu")
-        assert payload["meta"]["schema_version"] == "2.0"
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 10.0, f"Scale graph.json export took {elapsed:.2f}s (> 10s)"
+        raw_size = len(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+        assert raw_size < 4 * 1024 * 1024, f"Scale graph.json bloated: {raw_size} bytes (>= 4MB)"
+        assert payload["meta"]["schema_version"] == "2.1"
         assert payload["meta"]["counts"]["ecus"] >= 50
         assert payload["meta"]["counts"]["signals"] >= 1000
         assert payload["drc_summary"]["error_count"] == 0
+        # Verify compact FTA guardrail (cut sets capped at <= 50 per chain, safety chains only)
+        for ft in payload["viewpoints"]["safety"]["fault_trees"]:
+            assert len(ft["minimal_cut_sets"]) <= 50
+
+        # Verify Phase 3 exports (latency, SysML v2, harness) pass cleanly on 52-ECU benchmark
+        lat = analyze_latency(v_graph, variant=vid)
+        assert all(c.within_budget for c in lat.chains)
+        sysml_elems = build_sysmlv2_elements(v_graph, variant=vid)
+        assert validate_sysml_json(sysml_elems) == []
+        hrn_res = derive_wires(v_graph)
+        assert len(hrn_res.wires) > 50
 
     # Performance EV adds LiDAR pro chain/service compared to Standard EV
     std_graph, _ = build_graph(slice_project_variant(loaded, "standard_ev"))
@@ -230,7 +261,7 @@ def test_cli_export_graph_json_all_variants(
         gjson = out_dir / vid / "graph.json"
         assert gjson.is_file()
         data: dict[str, Any] = json.loads(gjson.read_text(encoding="utf-8"))
-        assert data["meta"]["schema_version"] == "2.0"
+        assert data["meta"]["schema_version"] == "2.1"
         assert data["meta"]["variant"] == vid
 
 
@@ -278,7 +309,7 @@ def test_cli_portal_data_include_scale_and_zero_git_tags(
     assert manifest_path.is_file()
     manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    assert manifest["schema_version"] == "2.0"
+    assert manifest["schema_version"] == "2.1"
     assert manifest["default_snapshot_id"] is not None
 
     dataset_ids = {d["id"] for d in manifest["datasets"]}
@@ -298,7 +329,7 @@ def test_cli_portal_data_include_scale_and_zero_git_tags(
         snap_file = portal_dir / snap["path"]
         assert snap_file.is_file()
         snap_payload = json.loads(snap_file.read_text(encoding="utf-8"))
-        assert snap_payload["meta"]["schema_version"] == "2.0"
+        assert snap_payload["meta"]["schema_version"] == "2.1"
         assert snap_payload["meta"]["counts"] == snap["counts"]
 
     # Also verify direct API call with max_tags=0 and non-git dir works gracefully

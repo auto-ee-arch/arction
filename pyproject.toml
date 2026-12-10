@@ -4,13 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arction"
-version = "0.2.0"
+version = "0.3.0"
 description = "Automotive E/E Architecture as Code (AaC) compiler, validator, and exporter toolchain"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = [
     "cantools>=39.4.0",
+    "httpx>=0.27.0",
     "jinja2>=3.1.4",
     "lxml>=5.2.0",
     "networkx>=3.3",
@@ -26,6 +27,7 @@ dev = [
     "lxml-stubs>=0.5.1",
     "mypy>=1.10.0",
     "pytest>=8.2.0",
+    "respx>=0.21.0",
     "ruff>=0.4.0",
 ]
 

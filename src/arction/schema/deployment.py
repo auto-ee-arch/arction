@@ -16,6 +16,7 @@ from arction.schema.common import (
     ConnId,
     EcuId,
     FrameId,
+    Identifier,
     PinoutId,
     PortRef,
     RoutingId,
@@ -36,6 +37,7 @@ class SoftwareAllocation(BaseEntity):
     partition: str | None = None
     partition_asil: ASIL | None = None
     core: str | None = None
+    redundancy_group: Identifier | None = None
 
     @model_validator(mode="after")
     def _default_name(self) -> SoftwareAllocation:

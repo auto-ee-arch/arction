@@ -30,11 +30,44 @@ class DRCSettings(StrictModel):
         return self
 
 
+class AnalysisSettings(StrictModel):
+    """Quantitative timing & bus analysis configuration."""
+
+    latency_model: Literal["wcrt", "summation"] = "wcrt"
+    can_stuffing: Literal["iso_11898_1", "factor_1_2"] = "iso_11898_1"
+
+
+class AlmSettings(StrictModel):
+    """ALM connector settings (credentials always read from environment variables)."""
+
+    provider: Literal["jira", "codebeamer", "polarion", "file"] | None = None
+    jira_api_version: Literal["cloud_v3", "dc_v2"] = "cloud_v3"
+    base_url: str | None = None
+    project: str | None = None
+    token_env: str = "ARCTION_ALM_TOKEN"
+    user_env: str | None = None
+    req_id_field: str | None = None
+    asil_field: str | None = None
+    approved_statuses: list[str] = Field(default_factory=lambda: ["Approved", "Accepted", "Done"])
+    file_path: str | None = None
+
+
+class SysmlSettings(StrictModel):
+    """SysML v2 REST API push configuration."""
+
+    server_url: str | None = None
+    project_name: str | None = None
+    token_env: str = "ARCTION_SYSML_TOKEN"
+
+
 class ArctionConfig(StrictModel):
     """Top-level arction.yaml project manifest."""
 
     project_name: str = Field(min_length=1)
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.0", "1.1"] = "1.0"
     description: str = ""
     default_variant: Identifier | None = None
     drc: DRCSettings = Field(default_factory=DRCSettings)
+    analysis: AnalysisSettings = Field(default_factory=AnalysisSettings)
+    alm: AlmSettings = Field(default_factory=AlmSettings)
+    sysml: SysmlSettings = Field(default_factory=SysmlSettings)

@@ -174,6 +174,24 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
         snaps[comp.id] = (comp.model_dump(mode="json"), comp.asil)
     for chain in graph.chains.values():
         snaps[chain.id] = (chain.model_dump(mode="json"), chain.asil)
+    for sm in graph.state_machines.values():
+        eff = sm.asil
+        for st in sm.states:
+            for cid in st.active_chains:
+                linked_chain = graph.chains.get(cid)
+                if linked_chain is not None:
+                    eff = max(eff, linked_chain.asil)
+        snaps[sm.id] = (sm.model_dump(mode="json"), eff)
+    for seq in graph.sequences.values():
+        eff = seq.asil
+        if seq.chain_ref is not None and seq.chain_ref in graph.chains:
+            eff = max(eff, graph.chains[seq.chain_ref].asil)
+        snaps[seq.id] = (seq.model_dump(mode="json"), eff)
+    for tc in graph.timing_constraints.values():
+        eff = tc.asil
+        if tc.chain_ref is not None and tc.chain_ref in graph.chains:
+            eff = max(eff, graph.chains[tc.chain_ref].asil)
+        snaps[tc.id] = (tc.model_dump(mode="json"), eff)
     for sig in graph.signals.values():
         snaps[sig.id] = (sig.model_dump(mode="json"), sig.asil)
     for frm in graph.frames.values():
@@ -200,9 +218,16 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
         for ch in pdom.channels:
             eff = max(eff, ch.asil)
         for ecu in graph.ecus.values():
-            if ecu.power_in is not None and ecu.power_in.source_ref in ch_ids:
+            if (ecu.power_in is not None and ecu.power_in.source_ref in ch_ids) or (
+                ecu.power_in_redundant is not None
+                and ecu.power_in_redundant.source_ref in ch_ids
+            ):
                 eff = max(eff, ecu.asil, ecu.asil_capability)
         snaps[pdom.id] = (pdom.model_dump(mode="json"), eff)
+    for hrn in graph.harnesses.values():
+        snaps[hrn.id] = (hrn.model_dump(mode="json"), hrn.asil)
+    for rating in graph.fmea_ratings.values():
+        snaps[rating.failure_mode_id] = (rating.model_dump(mode="json"), ASIL.QM)
     for alloc in graph.allocations.values():
         eff_asil = alloc.asil
         if alloc.partition_asil is not None:
@@ -500,6 +525,63 @@ def _detect_breaking_changes(
                         ),
                     )
                 )
+
+    # 6. Behavioral & timing contracts
+    for sm_id, base_sm in sorted(base_graph.state_machines.items()):
+        head_sm = head_graph.state_machines.get(sm_id)
+        if head_sm is None:
+            changes.append(
+                BreakingChange(
+                    kind="STATE_MACHINE_DELETED",
+                    entity_id=sm_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"StateMachine '{sm_id}' was deleted",
+                )
+            )
+            continue
+        head_state_names = {s.name for s in head_sm.states}
+        for st in base_sm.states:
+            if st.name not in head_state_names:
+                changes.append(
+                    BreakingChange(
+                        kind="STATE_DELETED",
+                        entity_id=sm_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=f"State '{st.name}' removed from StateMachine '{sm_id}'",
+                    )
+                )
+
+    for seq_id in sorted(base_graph.sequences):
+        if seq_id not in head_graph.sequences:
+            changes.append(
+                BreakingChange(
+                    kind="SEQUENCE_DELETED",
+                    entity_id=seq_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"Sequence '{seq_id}' was deleted",
+                )
+            )
+
+    for tc_id, base_tc in sorted(base_graph.timing_constraints.items()):
+        head_tc = head_graph.timing_constraints.get(tc_id)
+        if head_tc is None:
+            continue
+        if head_tc.max_ms < base_tc.max_ms:
+            changes.append(
+                BreakingChange(
+                    kind="TIMING_CONSTRAINT_TIGHTENED",
+                    entity_id=tc_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=(
+                        f"TimingConstraint '{tc_id}' max_ms tightened: "
+                        f"{base_tc.max_ms:g}ms -> {head_tc.max_ms:g}ms"
+                    ),
+                )
+            )
 
     return changes
 

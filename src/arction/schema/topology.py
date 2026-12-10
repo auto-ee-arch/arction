@@ -17,6 +17,7 @@ from arction.schema.common import (
     StrictModel,
     VariantSpec,
 )
+from arction.schema.harness import Harness
 
 PinRole = Literal[
     "CAN_H",
@@ -57,6 +58,17 @@ class PowerInput(StrictModel):
     source_ref: PowerId
     nominal_voltage_v: float = Field(default=12.0, gt=0.0)
     max_current_a: float = Field(gt=0.0)
+    connector_id: ConnId | None = None
+    pin: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_pin_pair(self) -> PowerInput:
+        if (self.connector_id is None) != (self.pin is None):
+            raise ValueError(
+                f"PowerInput for '{self.source_ref}' must specify both 'connector_id' and 'pin' "
+                "or neither"
+            )
+        return self
 
 
 class ECU(BaseEntity):
@@ -69,6 +81,7 @@ class ECU(BaseEntity):
     wake_capable: bool = False
     ip_address: str | None = None
     power_in: PowerInput | None = None
+    power_in_redundant: PowerInput | None = None
     connectors: list[Connector] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -78,6 +91,26 @@ class ECU(BaseEntity):
                 f"ECU '{self.id}' asil ({self.asil.value}) cannot exceed "
                 f"asil_capability ({self.asil_capability.value})"
             )
+        if self.power_in_redundant is not None:
+            if self.power_in is None:
+                raise ValueError(
+                    f"ECU '{self.id}' cannot specify 'power_in_redundant' without 'power_in'"
+                )
+            if self.power_in_redundant.source_ref == self.power_in.source_ref:
+                raise ValueError(
+                    f"ECU '{self.id}' power_in_redundant.source_ref "
+                    f"('{self.power_in_redundant.source_ref}') must differ from power_in.source_ref"
+                )
+            if (
+                self.power_in.connector_id is not None
+                and self.power_in_redundant.connector_id is not None
+                and (self.power_in.connector_id, self.power_in.pin)
+                == (self.power_in_redundant.connector_id, self.power_in_redundant.pin)
+            ):
+                raise ValueError(
+                    f"ECU '{self.id}' power_in and power_in_redundant cannot share pin "
+                    f"({self.power_in.connector_id}, {self.power_in.pin})"
+                )
         return self
 
 
@@ -131,6 +164,7 @@ class FuseChannel(StrictModel):
     rated_current_a: float = Field(gt=0.0)
     derating_factor: float | None = Field(default=None, gt=0.0, le=1.0)
     wire_gauge_mm2: float | None = Field(default=None, gt=0.0)
+    output_terminal: str | None = Field(default=None, min_length=1)
     wake_capable: bool = False
     description: str = ""
     asil: ASIL = ASIL.QM
@@ -154,3 +188,4 @@ class TopologyFile(StrictModel):
     ecus: list[ECU] = Field(default_factory=list)
     networks: list[NetworkBus] = Field(default_factory=list)
     power_domains: list[PowerDomain] = Field(default_factory=list)
+    harnesses: list[Harness] = Field(default_factory=list)

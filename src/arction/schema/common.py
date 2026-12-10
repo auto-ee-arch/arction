@@ -107,6 +107,17 @@ AllocId = Annotated[str, StringConstraints(pattern=rf"^alloc:{_NS_BODY}$")]
 BindingId = Annotated[str, StringConstraints(pattern=rf"^bind:{_NS_BODY}$")]
 RoutingId = Annotated[str, StringConstraints(pattern=rf"^route:{_NS_BODY}$")]
 PinoutId = Annotated[str, StringConstraints(pattern=rf"^pinout:{_NS_BODY}$")]
+StateMachineId = Annotated[str, StringConstraints(pattern=rf"^sm:{_NS_BODY}$")]
+StateRef = Annotated[str, StringConstraints(pattern=rf"^sm:{_NS_BODY}::[a-z][a-z0-9_]*$")]
+SequenceId = Annotated[str, StringConstraints(pattern=rf"^seq:{_NS_BODY}$")]
+TimingId = Annotated[str, StringConstraints(pattern=rf"^tc:{_NS_BODY}$")]
+HarnessId = Annotated[str, StringConstraints(pattern=rf"^hrn:{_NS_BODY}$")]
+WireId = Annotated[str, StringConstraints(pattern=rf"^wire:{_NS_BODY}$")]
+SpliceId = Annotated[str, StringConstraints(pattern=rf"^splice:{_NS_BODY}$")]
+InlineConnId = Annotated[str, StringConstraints(pattern=rf"^inl:{_NS_BODY}$")]
+FailureModeId = Annotated[
+    str, StringConstraints(pattern=r"^fm:[a-z0-9_.:-]+::[a-z][a-z0-9_]*$")
+]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
 
 InterfaceRef = SignalId | ServiceId
@@ -115,6 +126,7 @@ VariantSpec = str | list[str]
 PORT_REF_RE = re.compile(
     r"^(comp:[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.(in|out)\.([a-z][a-z0-9_]*)$"
 )
+STATE_REF_RE = re.compile(r"^(sm:[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)::([a-z][a-z0-9_]*)$")
 
 
 def parse_port_ref(port_ref: str) -> tuple[str, str, str]:
@@ -123,6 +135,14 @@ def parse_port_ref(port_ref: str) -> tuple[str, str, str]:
     if not match:
         raise ValueError(f"Invalid PortRef format: {port_ref!r}")
     return match.group(1), match.group(2), match.group(3)
+
+
+def parse_state_ref(state_ref: str) -> tuple[str, str]:
+    """Split a StateRef into (state_machine_id, state_name)."""
+    match = STATE_REF_RE.match(state_ref)
+    if not match:
+        raise ValueError(f"Invalid StateRef format: {state_ref!r}")
+    return match.group(1), match.group(2)
 
 
 class BaseEntity(StrictModel):

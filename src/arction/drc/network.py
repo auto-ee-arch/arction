@@ -45,7 +45,7 @@ def occupied_bits(
 
 @dataclass(frozen=True)
 class BusLoadResult:
-    """Computed bus utilization metrics for a CAN / CAN-FD / LIN bus."""
+    """Computed bus utilization metrics (nominal and worst-case) for CAN/CAN-FD/LIN."""
 
     bus_id: str
     bus_name: str
@@ -54,29 +54,53 @@ class BusLoadResult:
     load_ratio: float
     warn_threshold: float
     error_threshold: float
+    nominal_load_ratio: float = 0.0
 
     @property
     def load_percent(self) -> float:
         return self.load_ratio * 100.0
 
+    @property
+    def nominal_load_percent(self) -> float:
+        return self.nominal_load_ratio * 100.0
 
-def _frame_airtime_ms(frame: Frame, bus: NetworkBus) -> float:
-    """Estimate worst-case frame airtime in ms including ~1.2x bit-stuffing overhead."""
+    @property
+    def worst_case_load_percent(self) -> float:
+        return self.load_ratio * 100.0
+
+
+def _frame_airtime_ms(frame: Frame, bus: NetworkBus, *, worst_case: bool = True) -> float:
+    """Estimate frame airtime in ms (worst-case 1.2x stuffing or nominal ~1.05x)."""
+    stuff = 1.2 if worst_case else 1.05
     if bus.bus_type == "CAN":
         overhead = 67 if frame.is_extended else 47
-        stuffed_bits = (overhead + 8 * frame.dlc) * 1.2
+        stuffed_bits = (overhead + 8 * frame.dlc) * stuff
         return stuffed_bits / float(bus.bitrate_kbps)
     if bus.bus_type == "CAN_FD":
         arb_bits = 49 if frame.is_extended else 29
-        data_bits = (27 + 8 * frame.dlc) * 1.2
+        crc_overhead = 27 if frame.dlc <= 16 else 31  # CRC-17 (<=16B) vs CRC-21 (>16B)
+        data_bits = (crc_overhead + 8 * frame.dlc) * stuff
         data_kbps = float(bus.data_bitrate_kbps or bus.bitrate_kbps)
-        return (arb_bits + 3) / float(bus.bitrate_kbps) + data_bits / data_kbps
+        return (arb_bits * stuff + 3.0) / float(bus.bitrate_kbps) + data_bits / data_kbps
     # LIN
-    return ((44 + 10 * frame.dlc) * 1.4) / float(bus.bitrate_kbps)
+    lin_factor = 1.4 if worst_case else 1.15
+    return ((44 + 10 * frame.dlc) * lin_factor) / float(bus.bitrate_kbps)
+
+
+def _nominal_frame_duty_factor(frame: Frame) -> float:
+    """Nominal duty multiplier for event / cyclic_if_active frames vs continuous cyclic."""
+    if frame.send_type == "cyclic":
+        return 1.0
+    if frame.send_type == "cyclic_if_active":
+        return 0.5
+    # event frame: if cycle_time_ms is provided alongside min_debounce_ms, scale proportionally
+    if frame.cycle_time_ms is not None and frame.min_debounce_ms is not None:
+        return min(1.0, frame.min_debounce_ms / frame.cycle_time_ms)
+    return 0.25
 
 
 def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
-    """Compute bus load ratios for all CAN / CAN-FD / LIN buses in `graph`."""
+    """Compute nominal and worst-case bus load ratios for CAN / CAN-FD / LIN buses."""
     results: dict[str, BusLoadResult] = {}
     for bus in graph.sorted_values(graph.buses):
         if bus.bus_type not in {"CAN", "CAN_FD", "LIN"}:
@@ -92,7 +116,8 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
             else graph.config.drc.default_bus_load_error
         )
         bindings = graph.frame_bindings_by_bus.get(bus.id, [])
-        total_ratio = 0.0
+        worst_ratio = 0.0
+        nominal_ratio = 0.0
         count = 0
         for bind in bindings:
             fb = bind.frame_binding
@@ -101,15 +126,21 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
             frame = graph.frames.get(fb.frame_ref)
             if frame is None:
                 continue
-            airtime = _frame_airtime_ms(frame, bus)
-            total_ratio += airtime / frame.effective_period_ms()
+            period = frame.effective_period_ms()
+            worst_ratio += _frame_airtime_ms(frame, bus, worst_case=True) / period
+            nominal_ratio += (
+                _frame_airtime_ms(frame, bus, worst_case=False)
+                * _nominal_frame_duty_factor(frame)
+                / period
+            )
             count += 1
         results[bus.id] = BusLoadResult(
             bus_id=bus.id,
             bus_name=bus.name,
             bus_type=bus.bus_type,
             frame_count=count,
-            load_ratio=total_ratio,
+            load_ratio=worst_ratio,
+            nominal_load_ratio=nominal_ratio,
             warn_threshold=warn_t,
             error_threshold=err_t,
         )
@@ -214,7 +245,8 @@ class BusLoadRule(BaseRule):
                         entity_id=bus_id,
                         location=loc,
                         message=(
-                            f"Bus '{bus_id}' ({res.bus_type}) load is {res.load_percent:.1f}%, "
+                            f"Bus '{bus_id}' ({res.bus_type}) worst-case load is "
+                            f"{res.load_percent:.1f}% (nominal {res.nominal_load_percent:.1f}%), "
                             f"exceeding error threshold {res.error_threshold * 100:.1f}%"
                         ),
                         hint=(
@@ -231,7 +263,8 @@ class BusLoadRule(BaseRule):
                         entity_id=bus_id,
                         location=loc,
                         message=(
-                            f"Bus '{bus_id}' ({res.bus_type}) load is {res.load_percent:.1f}%, "
+                            f"Bus '{bus_id}' ({res.bus_type}) worst-case load is "
+                            f"{res.load_percent:.1f}% (nominal {res.nominal_load_percent:.1f}%), "
                             f"exceeding warning threshold {res.warn_threshold * 100:.1f}%"
                         ),
                         hint="Review frame cycle times to maintain bus load headroom.",
@@ -362,35 +395,87 @@ class OrphanOrUnroutedSignalRule(BaseRule):
         dst_ecu: str,
         buses_by_ecu: dict[str, set[str]],
     ) -> bool:
-        # 1. Direct frame binding from a producer ECU to dst_ecu
-        tx_buses: set[str] = set()
-        for fid in sig_frames:
-            for bind in graph.frame_bindings_by_frame.get(fid, []):
-                fb = bind.frame_binding
-                if fb is None:
-                    continue
-                if fb.tx_ecu_ref in prod_ecus:
-                    tx_buses.add(fb.bus_ref)
-                    if dst_ecu in fb.rx_ecu_refs:
-                        return True
-
-        # 2. Gateway SignalRouting from producer's bus(es) to dst_ecu's bus(es) (or gateway itself)
-        dst_buses = buses_by_ecu.get(dst_ecu, set())
-        prod_buses = set(tx_buses)
+        """Multi-hop BFS verifying a concrete FrameBinding / SignalRouting path to `dst_ecu`."""
+        reachable_ecus: set[str] = set(prod_ecus)
+        reachable_buses: set[str] = set()
+        # Ethernet buses connected to producers may carry signal-oriented gateway routes
         for p_ecu in prod_ecus:
-            prod_buses.update(buses_by_ecu.get(p_ecu, set()))
+            for bid in buses_by_ecu.get(p_ecu, set()):
+                bus_obj = graph.buses.get(bid)
+                if bus_obj is not None and bus_obj.bus_type == "AUTOMOTIVE_ETHERNET":
+                    reachable_buses.add(bid)
 
-        for route in graph.sorted_values(graph.routings):
-            matches_sig = route.signal_ref == sig_id or (
-                route.frame_ref is not None and route.frame_ref in sig_frames
-            )
-            if not matches_sig:
-                continue
-            src_ok = route.source_bus_ref in prod_buses or route.gateway_ecu_ref in prod_ecus
-            dst_ok = route.target_bus_ref in dst_buses or route.gateway_ecu_ref == dst_ecu
-            if src_ok and dst_ok:
-                return True
-        return False
+        matching_routes = [
+            route
+            for route in graph.sorted_values(graph.routings)
+            if route.signal_ref == sig_id
+            or (route.frame_ref is not None and route.frame_ref in sig_frames)
+            or (route.target_frame_ref is not None and route.target_frame_ref in sig_frames)
+        ]
+
+        changed = True
+        while changed:
+            changed = False
+
+            # Expand via FrameBindings whose TX ECU is reachable
+            for fid in sig_frames:
+                for bind in graph.frame_bindings_by_frame.get(fid, []):
+                    fb = bind.frame_binding
+                    if fb is None:
+                        continue
+                    if fb.tx_ecu_ref in reachable_ecus:
+                        if fb.bus_ref not in reachable_buses:
+                            reachable_buses.add(fb.bus_ref)
+                            changed = True
+                        for rx in fb.rx_ecu_refs:
+                            if rx == dst_ecu:
+                                return True
+                            if rx not in reachable_ecus:
+                                reachable_ecus.add(rx)
+                                changed = True
+
+            # Expand via SignalRoutings whose source bus or gateway ECU is reachable
+            for route in matching_routes:
+                src_bus = graph.buses.get(route.source_bus_ref)
+                tgt_bus = graph.buses.get(route.target_bus_ref)
+                if src_bus is None or tgt_bus is None:
+                    continue
+                if route.gateway_ecu_ref not in src_bus.nodes:
+                    continue
+                if route.gateway_ecu_ref not in tgt_bus.nodes:
+                    continue
+
+                if (
+                    route.source_bus_ref in reachable_buses
+                    or route.gateway_ecu_ref in reachable_ecus
+                ):
+                    if route.gateway_ecu_ref == dst_ecu:
+                        return True
+                    if route.gateway_ecu_ref not in reachable_ecus:
+                        reachable_ecus.add(route.gateway_ecu_ref)
+                        changed = True
+                    if route.target_bus_ref not in reachable_buses:
+                        reachable_buses.add(route.target_bus_ref)
+                        changed = True
+                    if tgt_bus.bus_type == "AUTOMOTIVE_ETHERNET":
+                        for node_ecu in tgt_bus.nodes:
+                            if node_ecu == dst_ecu:
+                                return True
+                            if node_ecu not in reachable_ecus:
+                                reachable_ecus.add(node_ecu)
+                                changed = True
+                    if route.target_frame_ref is not None:
+                        for bind in graph.frame_bindings_by_frame.get(route.target_frame_ref, []):
+                            fb = bind.frame_binding
+                            if fb is not None and fb.bus_ref == route.target_bus_ref:
+                                for rx in fb.rx_ecu_refs:
+                                    if rx == dst_ecu:
+                                        return True
+                                    if rx not in reachable_ecus:
+                                        reachable_ecus.add(rx)
+                                        changed = True
+
+        return dst_ecu in reachable_ecus
 
 
 class EthernetSomeIpIsolationRule(BaseRule):
@@ -407,14 +492,59 @@ class EthernetSomeIpIsolationRule(BaseRule):
         findings: list[Finding] = []
         seen_unicast: dict[tuple[str, str, int], str] = {}
         seen_multicast: dict[tuple[int, str, str, int], str] = {}
+        reported_invalid_ip: set[str] = set()
+        canonical_ip_by_ecu: dict[str, str] = {}
+
+        # Validate unique IP addresses per Ethernet bus across connected ECUs
+        for bus in graph.sorted_values(graph.buses):
+            if bus.bus_type != "AUTOMOTIVE_ETHERNET":
+                continue
+            seen_bus_ips: dict[str, str] = {}
+            for ecu_id in sorted(set(bus.nodes)):
+                ecu = graph.ecus.get(ecu_id)
+                if ecu is None or not ecu.ip_address:
+                    continue
+                try:
+                    ip_norm = str(ipaddress.ip_address(ecu.ip_address))
+                except ValueError:
+                    if ecu.id not in reported_invalid_ip:
+                        reported_invalid_ip.add(ecu.id)
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=ecu.id,
+                                location=graph.location_of(ecu.id),
+                                message=(
+                                    f"ECU '{ecu.id}' has invalid ip_address '{ecu.ip_address}'"
+                                ),
+                            )
+                        )
+                    continue
+                canonical_ip_by_ecu[ecu.id] = ip_norm
+                if ip_norm in seen_bus_ips:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=ecu.id,
+                            location=graph.location_of(ecu.id),
+                            message=(
+                                f"ECU '{ecu.id}' duplicates ip_address '{ip_norm}' on Ethernet "
+                                f"bus '{bus.id}' (already assigned to '{seen_bus_ips[ip_norm]}')"
+                            ),
+                        )
+                    )
+                else:
+                    seen_bus_ips[ip_norm] = ecu.id
 
         for bind in graph.sorted_values(graph.comm_bindings):
             sb = bind.service_binding
             if sb is None:
                 continue
             loc = graph.location_of(bind.id)
-            bus = graph.buses.get(sb.bus_ref)
-            if bus is not None and bus.bus_type != "AUTOMOTIVE_ETHERNET":
+            svc_bus = graph.buses.get(sb.bus_ref)
+            if svc_bus is not None and svc_bus.bus_type != "AUTOMOTIVE_ETHERNET":
                 findings.append(
                     Finding(
                         rule_id=self.rule_id,
@@ -423,12 +553,16 @@ class EthernetSomeIpIsolationRule(BaseRule):
                         location=loc,
                         message=(
                             f"ServiceBinding '{bind.id}' binds '{sb.service_ref}' to non-Ethernet "
-                            f"bus '{bus.id}' (bus_type={bus.bus_type})"
+                            f"bus '{svc_bus.id}' (bus_type={svc_bus.bus_type})"
                         ),
                     )
                 )
 
-            if bus is not None and bus.vlan_id is not None and sb.vlan_id != bus.vlan_id:
+            if (
+                svc_bus is not None
+                and svc_bus.vlan_id is not None
+                and sb.vlan_id != svc_bus.vlan_id
+            ):
                 findings.append(
                     Finding(
                         rule_id=self.rule_id,
@@ -437,7 +571,7 @@ class EthernetSomeIpIsolationRule(BaseRule):
                         location=loc,
                         message=(
                             f"ServiceBinding '{bind.id}' vlan_id={sb.vlan_id} does not match "
-                            f"bus '{bus.id}' vlan_id={bus.vlan_id}"
+                            f"bus '{svc_bus.id}' vlan_id={svc_bus.vlan_id}"
                         ),
                     )
                 )
@@ -446,6 +580,19 @@ class EthernetSomeIpIsolationRule(BaseRule):
                 ("provider", sb.provider_ecu_ref),
                 *[("consumer", cid) for cid in sb.consumer_ecu_refs],
             ):
+                if svc_bus is not None and ecu_id not in svc_bus.nodes:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=bind.id,
+                            location=loc,
+                            message=(
+                                f"ServiceBinding '{bind.id}' {role_label} ECU '{ecu_id}' "
+                                f"is not connected to bus '{svc_bus.id}'"
+                            ),
+                        )
+                    )
                 ecu = graph.ecus.get(ecu_id)
                 if ecu is None:
                     continue
@@ -462,23 +609,27 @@ class EthernetSomeIpIsolationRule(BaseRule):
                             ),
                         )
                     )
-                else:
+                elif ecu.id not in canonical_ip_by_ecu:
                     try:
-                        ipaddress.ip_address(ecu.ip_address)
+                        canonical_ip_by_ecu[ecu.id] = str(ipaddress.ip_address(ecu.ip_address))
                     except ValueError:
-                        findings.append(
-                            Finding(
-                                rule_id=self.rule_id,
-                                severity=Severity.ERROR,
-                                entity_id=ecu.id,
-                                location=graph.location_of(ecu.id),
-                                message=(
-                                    f"ECU '{ecu.id}' has invalid ip_address '{ecu.ip_address}'"
-                                ),
+                        if ecu.id not in reported_invalid_ip:
+                            reported_invalid_ip.add(ecu.id)
+                            findings.append(
+                                Finding(
+                                    rule_id=self.rule_id,
+                                    severity=Severity.ERROR,
+                                    entity_id=ecu.id,
+                                    location=graph.location_of(ecu.id),
+                                    message=(
+                                        f"ECU '{ecu.id}' has invalid ip_address "
+                                        f"'{ecu.ip_address}'"
+                                    ),
+                                )
                             )
-                        )
 
-            uni_key = (sb.provider_ecu_ref, sb.protocol, sb.port)
+            endpoint_host = canonical_ip_by_ecu.get(sb.provider_ecu_ref, sb.provider_ecu_ref)
+            uni_key = (endpoint_host, sb.protocol, sb.port)
             if uni_key in seen_unicast:
                 findings.append(
                     Finding(
@@ -488,7 +639,7 @@ class EthernetSomeIpIsolationRule(BaseRule):
                         location=loc,
                         message=(
                             f"ServiceBinding '{bind.id}' conflicts on {sb.protocol} port "
-                            f"{sb.port} of provider ECU '{sb.provider_ecu_ref}' "
+                            f"{sb.port} of provider ECU '{sb.provider_ecu_ref}' ({endpoint_host}) "
                             f"(already used by '{seen_unicast[uni_key]}')"
                         ),
                     )
@@ -497,6 +648,19 @@ class EthernetSomeIpIsolationRule(BaseRule):
                 seen_unicast[uni_key] = bind.id
 
             if sb.multicast_ip is not None:
+                if sb.protocol == "TCP":
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=bind.id,
+                            location=loc,
+                            message=(
+                                f"ServiceBinding '{bind.id}' cannot combine protocol=TCP "
+                                f"with multicast_ip '{sb.multicast_ip}'"
+                            ),
+                        )
+                    )
                 try:
                     mcast_addr = ipaddress.ip_address(sb.multicast_ip)
                 except ValueError:
@@ -526,7 +690,8 @@ class EthernetSomeIpIsolationRule(BaseRule):
                                 ),
                             )
                         )
-                    mkey = (sb.vlan_id, sb.multicast_ip, sb.protocol, sb.port)
+                    mcast_norm = str(mcast_addr)
+                    mkey = (sb.vlan_id, mcast_norm, sb.protocol, sb.port)
                     if mkey in seen_multicast:
                         findings.append(
                             Finding(
@@ -536,7 +701,7 @@ class EthernetSomeIpIsolationRule(BaseRule):
                                 location=loc,
                                 message=(
                                     f"ServiceBinding '{bind.id}' collides on multicast endpoint "
-                                    f"VLAN {sb.vlan_id} {sb.multicast_ip}:{sb.port}/{sb.protocol} "
+                                    f"VLAN {sb.vlan_id} {mcast_norm}:{sb.port}/{sb.protocol} "
                                     f"with '{seen_multicast[mkey]}'"
                                 ),
                             )

@@ -1,11 +1,11 @@
 {
   "yaml.schemas": {
     "./schema/arction-config.schema.json": "arction.yaml",
-    "./schema/requirements.schema.json": "requirements/**/*.yaml",
-    "./schema/functional.schema.json": "functional/**/*.yaml",
-    "./schema/interfaces.schema.json": "interfaces/**/*.yaml",
-    "./schema/topology.schema.json": "topology/**/*.yaml",
-    "./schema/deployment.schema.json": "deployment/**/*.yaml",
-    "./schema/variants.schema.json": "variants/**/*.yaml"
+    "./schema/requirements.schema.json": ["requirements/**/*.yaml", "requirements/**/*.yml"],
+    "./schema/functional.schema.json": ["functional/**/*.yaml", "functional/**/*.yml"],
+    "./schema/interfaces.schema.json": ["interfaces/**/*.yaml", "interfaces/**/*.yml"],
+    "./schema/topology.schema.json": ["topology/**/*.yaml", "topology/**/*.yml"],
+    "./schema/deployment.schema.json": ["deployment/**/*.yaml", "deployment/**/*.yml"],
+    "./schema/variants.schema.json": ["variants/**/*.yaml", "variants/**/*.yml"]
   }
 }

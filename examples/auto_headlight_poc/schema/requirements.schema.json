@@ -1,7 +1,7 @@
 {
   "$defs": {
     "ASIL": {
-      "description": "ISO 26262 Automotive Safety Integrity Level with total ordering.",
+      "description": "ISO 26262 Automotive Safety Integrity Level with explicit total ordering.",
       "enum": [
         "QM",
         "ASIL_A",

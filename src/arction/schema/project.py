@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from arction.schema.common import Identifier, StrictModel
 
@@ -19,6 +19,15 @@ class DRCSettings(StrictModel):
     severity_overrides: dict[str, Literal["ERROR", "WARNING", "INFO"]] = Field(
         default_factory=dict
     )
+
+    @model_validator(mode="after")
+    def _validate_thresholds(self) -> DRCSettings:
+        if self.default_bus_load_warn > self.default_bus_load_error:
+            raise ValueError(
+                f"default_bus_load_warn ({self.default_bus_load_warn}) "
+                f"must be <= default_bus_load_error ({self.default_bus_load_error})"
+            )
+        return self
 
 
 class ArctionConfig(StrictModel):

@@ -1,0 +1,67 @@
+@import '@xyflow/react/dist/style.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --arction-bg: #f8fafc;
+  --arction-surface: #ffffff;
+  --arction-surface-elevated: #f1f5f9;
+  --arction-border: #cbd5e1;
+  --arction-text: #0f172a;
+  --arction-text-muted: #475569;
+  --arction-canvas-bg: #f1f5f9;
+  --arction-grid-dot: #cbd5e1;
+}
+
+.dark {
+  --arction-bg: #020617;
+  --arction-surface: #0f172a;
+  --arction-surface-elevated: #1e293b;
+  --arction-border: #334155;
+  --arction-text: #f1f5f9;
+  --arction-text-muted: #94a3b8;
+  --arction-canvas-bg: #0b1120;
+  --arction-grid-dot: #1e293b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--arction-bg);
+  color: var(--arction-text);
+}
+
+/* React Flow theme integration */
+.react-flow__controls {
+  background-color: var(--arction-surface);
+  border: 1px solid var(--arction-border);
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background-color: var(--arction-surface);
+  border-bottom: 1px solid var(--arction-border);
+  color: var(--arction-text);
+  fill: currentColor;
+}
+
+.react-flow__controls-button:hover {
+  background-color: var(--arction-surface-elevated);
+}
+
+.react-flow__minimap {
+  background-color: var(--arction-surface);
+  border: 1px solid var(--arction-border);
+  border-radius: 0.5rem;
+}
+
+.react-flow__attribution {
+  display: none;
+}

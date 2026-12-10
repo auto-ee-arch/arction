@@ -1,8 +1,9 @@
-"""Deterministic Jinja2-based Markdown Interface Control Document (ICD) exporter."""
+"""Deterministic Jinja2-based Markdown & HTML Interface Control Document (ICD) exporter."""
 # ruff: noqa: E501
 
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from jinja2 import Environment
 
 from arction.core.graph import ArchitectureGraph
 from arction.drc.network import BusLoadResult, compute_bus_loads
+from arction.schema.deployment import SignalRouting
+from arction.schema.functional import FunctionalChain, LogicalComponent
 from arction.schema.interfaces import Frame, ServiceInterface, Signal
 from arction.schema.topology import ECU, FuseChannel, NetworkBus
 
@@ -39,29 +42,29 @@ _ICD_TEMPLATE = """\
 | Bus ID | Name | Type | Frames | Estimated Load | Warn / Error Threshold |
 | :--- | :--- | :--- | ---: | ---: | ---: |
 {% for bl in bus_loads -%}
-| `{{ bl.bus_id }}` | {{ bl.bus_name }} | {{ bl.bus_type }} | {{ bl.frame_count }} | {{ "%.2f"|format(bl.load_percent) }}% | {{ "%.0f"|format(bl.warn_threshold * 100) }}% / {{ "%.0f"|format(bl.error_threshold * 100) }}% |
+| `{{ bl.bus_id }}` | {{ bl.bus_name | md_escape }} | {{ bl.bus_type }} | {{ bl.frame_count }} | {{ "%.2f"|format(bl.load_percent) }}% | {{ "%.0f"|format(bl.warn_threshold * 100) }}% / {{ "%.0f"|format(bl.error_threshold * 100) }}% |
 {% endfor -%}
 {% else -%}
 _No CAN/CAN-FD/LIN buses in scope._
 {% endif %}
 
-## 3. CAN / CAN-FD Frame & Signal Matrix
+## 3. CAN / CAN-FD / LIN Frame & Signal Matrix
 
 {% if bus_sections -%}
 {% for sec in bus_sections -%}
-### Bus `{{ sec.bus.id }}` ({{ sec.bus.name }} — {{ sec.bus.bus_type }}, {{ sec.bus.bitrate_kbps }} kbps{% if sec.bus.data_bitrate_kbps %} / {{ sec.bus.data_bitrate_kbps }} kbps data{% endif %})
+### Bus `{{ sec.bus.id }}` ({{ sec.bus.name | md_escape }} — {{ sec.bus.bus_type }}, {{ sec.bus.bitrate_kbps }} kbps{% if sec.bus.data_bitrate_kbps %} / {{ sec.bus.data_bitrate_kbps }} kbps data{% endif %})
 
 {% for row in sec.frames -%}
-#### `{{ row.frame.id }}` — {{ row.frame.name }} (`0x{{ "%X"|format(row.frame.can_id) }}`, DLC {{ row.frame.dlc }}, {{ row.frame.send_type }} {{ "%g"|format(row.frame.effective_period_ms()) }} ms)
+#### `{{ row.frame.id }}` — {{ row.frame.name | md_escape }} (`0x{{ "%X"|format(row.frame.can_id) }}`, DLC {{ row.frame.dlc }}, {{ row.frame.send_type }} {{ "%g"|format(row.frame.effective_period_ms()) }} ms)
 
 - **TX ECU:** `{{ row.tx_ecu }}`
 - **RX ECUs:** {% if row.rx_ecus %}{{ row.rx_ecus | map('format_code') | join(', ') }}{% else %}_none_{% endif %}
 - **ASIL:** `{{ row.frame.asil.value }}`{% if row.frame.e2e_protection %} · **E2E:** `{{ row.frame.e2e_protection.profile.value }}` (DataID `0x{{ "%X"|format(row.frame.e2e_protection.data_id) }}`){% endif %}
 
-| Signal ID | Name | Start Bit | Len | Order | Type | Scale / Offset | Range | Unit | ASIL | E2E |
-| :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Signal ID | Name | Start Bit | Len | Order | Type | Scale / Offset | Range | Unit | ASIL | E2E | Values |
+| :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 {% for sr in row.signals -%}
-| `{{ sr.signal.id }}` | {{ sr.signal.name }} | {{ sr.start_bit }} | {{ sr.signal.bit_length }} | {{ sr.byte_order }} | {{ sr.signal.datatype }} | {{ "%g"|format(sr.signal.scale) }} / {{ "%g"|format(sr.signal.offset) }} | {{ sr.range_str }} | {{ sr.signal.unit or "-" }} | {{ sr.signal.asil.value }} | {{ sr.signal.e2e_profile.value }} |
+| `{{ sr.signal.id }}` | {{ sr.signal.name | md_escape }} | {{ sr.start_bit }} | {{ sr.signal.bit_length }} | {{ sr.byte_order }} | {{ sr.signal.datatype }} | {{ "%g"|format(sr.signal.scale) }} / {{ "%g"|format(sr.signal.offset) }} | {{ sr.range_str }} | {{ (sr.signal.unit or "-") | md_escape }} | {{ sr.signal.asil.value }} | {{ sr.signal.e2e_profile.value }} | {{ sr.enum_str | md_escape }} |
 {% endfor %}
 
 {% endfor -%}
@@ -73,10 +76,10 @@ _No bound frames in scope._
 ## 4. SOA / SOME/IP Service Catalog
 
 {% if service_rows -%}
-| Service ID | Name | SOME/IP ID | Version | Provider | Consumers | Bus / VLAN | Endpoint | ASIL |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Service ID | Name | SOME/IP ID | Version | Provider | Consumers | Bus / VLAN | Endpoint | Operations | ASIL |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 {% for sr in service_rows -%}
-| `{{ sr.service.id }}` | {{ sr.service.name }} | `0x{{ "%04X"|format(sr.service.service_id) }}` | {{ sr.service.major_version }}.{{ sr.service.minor_version }} | `{{ sr.provider }}` | {{ sr.consumers | map('format_code') | join(', ') }} | `{{ sr.bus_id }}` (VLAN {{ sr.vlan_id }}) | {{ sr.protocol }}:{{ sr.port }} | {{ sr.service.asil.value }} |
+| `{{ sr.service.id }}` | {{ sr.service.name | md_escape }} | `0x{{ "%04X"|format(sr.service.service_id) }}` | {{ sr.service.major_version }}.{{ sr.service.minor_version }} | `{{ sr.provider }}` | {{ sr.consumers | map('format_code') | join(', ') }} | `{{ sr.bus_id }}` (VLAN {{ sr.vlan_id }}) | {{ sr.protocol }}:{{ sr.port }} | {{ sr.ops_summary | md_escape }} | {{ sr.service.asil.value }} |
 {% endfor -%}
 {% else -%}
 _No SOA service bindings in scope._
@@ -88,7 +91,7 @@ _No SOA service bindings in scope._
 | ECU | Connector | Pin | Physical Role | Logical Ref | Load (A) | Pin Limit (A) |
 | :--- | :--- | :--- | :--- | :--- | ---: | ---: |
 {% for pr in pinout_rows -%}
-| `{{ pr.ecu_id }}` | `{{ pr.connector_id }}` | `{{ pr.pin }}` | {{ pr.role }} | `{{ pr.logical_ref }}` | {{ pr.load_str }} | {{ pr.limit_str }} |
+| `{{ pr.ecu_id }}` | `{{ pr.connector_id }}` | `{{ pr.pin | md_escape }}` | {{ pr.role }} | `{{ pr.logical_ref }}` | {{ pr.load_str }} | {{ pr.limit_str }} |
 {% endfor -%}
 {% else -%}
 _No pinout mappings in scope._
@@ -100,7 +103,7 @@ _No pinout mappings in scope._
 | Fuse Channel | Name | Rated (A) | Derated Limit (A) | Allocated Load (A) | Utilization | Wake | Consumers |
 | :--- | :--- | ---: | ---: | ---: | ---: | :---: | :--- |
 {% for pwr in power_rows -%}
-| `{{ pwr.channel.id }}` | {{ pwr.channel.name }} | {{ "%g"|format(pwr.channel.rated_current_a) }} | {{ "%g"|format(pwr.derated_limit_a) }} | {{ "%g"|format(pwr.allocated_a) }} | {{ "%.1f"|format(pwr.utilization_pct) }}% | {{ "Yes" if pwr.channel.wake_capable else "No" }} | {{ pwr.consumers or "-" }} |
+| `{{ pwr.channel.id }}` | {{ pwr.channel.name | md_escape }} | {{ "%g"|format(pwr.channel.rated_current_a) }} | {{ "%g"|format(pwr.derated_limit_a) }} | {{ "%g"|format(pwr.allocated_a) }} | {{ "%.1f"|format(pwr.utilization_pct) }}% | {{ "Yes" if pwr.channel.wake_capable else "No" }} | {{ pwr.consumers or "-" }} |
 {% endfor -%}
 {% else -%}
 _No fuse channels in scope._
@@ -112,10 +115,42 @@ _No fuse channels in scope._
 | Requirement ID | Title | ASIL | Linked Architecture Entities |
 | :--- | :--- | :--- | :--- |
 {% for rr in req_rows -%}
-| `{{ rr.req_id }}` | {{ rr.title }} | {{ rr.asil }} | {{ rr.entities | map('format_code') | join(', ') if rr.entities else "_unlinked_" }} |
+| `{{ rr.req_id }}` | {{ rr.title | md_escape }} | {{ rr.asil }} | {{ rr.entities | map('format_code') | join(', ') if rr.entities else "_unlinked_" }} |
 {% endfor -%}
 {% else -%}
 _No requirements in scope._
+{% endif %}
+
+## 8. Functional Chains, Components & Gateway Routing
+{% if chain_rows %}
+### Functional Chains
+
+| Chain ID | Name | ASIL | Budget (ms) | Standby | Steps |
+| :--- | :--- | :--- | ---: | :---: | ---: |
+{% for ch in chain_rows -%}
+| `{{ ch.id }}` | {{ ch.name | md_escape }} | {{ ch.asil.value }} | {{ "%g"|format(ch.e2e_latency_budget_ms) }} | {{ "Yes" if ch.active_in_standby else "No" }} | {{ ch.steps | length }} |
+{% endfor -%}
+{% endif %}
+{% if component_rows %}
+### Logical Components
+
+| Component ID | Name | ASIL | Period (ms) | Inputs | Outputs |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+{% for comp in component_rows -%}
+| `{{ comp.id }}` | {{ comp.name | md_escape }} | {{ comp.asil.value }} | {{ "%g"|format(comp.period_ms) if comp.period_ms is not none else "-" }} | {{ comp.inputs | length }} | {{ comp.outputs | length }} |
+{% endfor -%}
+{% endif %}
+{% if routing_rows %}
+### Gateway Signal Routings
+
+| Routing ID | Gateway ECU | Source Bus | Target Bus | Signal / Frame | Latency (ms) | ASIL |
+| :--- | :--- | :--- | :--- | :--- | ---: | :--- |
+{% for rt in routing_rows -%}
+| `{{ rt.id }}` | `{{ rt.gateway_ecu_ref }}` | `{{ rt.source_bus_ref }}` | `{{ rt.target_bus_ref }}` | `{{ rt.signal_ref or rt.frame_ref }}` | {{ "%g"|format(rt.latency_ms) }} | {{ rt.asil.value }} |
+{% endfor -%}
+{% endif %}
+{% if not chain_rows and not component_rows and not routing_rows -%}
+_No functional chains, components, or gateway routings in scope._
 {% endif %}
 """
 
@@ -126,6 +161,7 @@ class _SignalRow:
     start_bit: int
     byte_order: str
     range_str: str
+    enum_str: str
 
 
 @dataclass(frozen=True)
@@ -151,6 +187,7 @@ class _ServiceRow:
     vlan_id: int
     protocol: str
     port: int
+    ops_summary: str
 
 
 @dataclass(frozen=True)
@@ -185,6 +222,10 @@ def _format_code(val: str) -> str:
     return f"`{val}`"
 
 
+def _md_escape(val: str) -> str:
+    return val.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def render_icd_markdown(
     graph: ArchitectureGraph,
     *,
@@ -193,6 +234,7 @@ def render_icd_markdown(
     """Render a deterministic Markdown Interface Control Document from `graph`."""
     env = Environment(autoescape=False, trim_blocks=False, lstrip_blocks=False)
     env.filters["format_code"] = _format_code
+    env.filters["md_escape"] = _md_escape
     template = env.from_string(_ICD_TEMPLATE)
 
     bus_loads: list[BusLoadResult] = [
@@ -219,14 +261,24 @@ def render_icd_markdown(
                     continue
                 if sig.min is not None and sig.max is not None:
                     rstr = f"[{sig.min:g}, {sig.max:g}]"
+                elif sig.min is not None:
+                    rstr = f"[{sig.min:g}, +inf)"
+                elif sig.max is not None:
+                    rstr = f"(-inf, {sig.max:g}]"
                 else:
                     rstr = "-"
+                enum_str = (
+                    ", ".join(f"{k}={v}" for k, v in sorted(sig.values.items()))
+                    if sig.values
+                    else "-"
+                )
                 sig_rows.append(
                     _SignalRow(
                         signal=sig,
                         start_bit=m.start_bit,
                         byte_order=m.byte_order,
                         range_str=rstr,
+                        enum_str=enum_str,
                     )
                 )
             frame_rows.append(
@@ -248,6 +300,28 @@ def render_icd_markdown(
         svc = graph.services.get(sb.service_ref)
         if svc is None:
             continue
+        ops_parts: list[str] = []
+        if svc.methods:
+            ops_parts.append(
+                "Methods: "
+                + ", ".join(
+                    f"{m.name}(0x{m.method_id:04X})"
+                    for m in sorted(svc.methods, key=lambda x: (x.method_id, x.name))
+                )
+            )
+        if svc.events:
+            ops_parts.append(
+                "Events: "
+                + ", ".join(
+                    f"{e.name}(0x{e.event_id:04X})"
+                    for e in sorted(svc.events, key=lambda x: (x.event_id, x.name))
+                )
+            )
+        if svc.fields:
+            ops_parts.append(
+                "Fields: "
+                + ", ".join(f"{f.name}:{f.type}" for f in sorted(svc.fields, key=lambda x: x.name))
+            )
         service_rows.append(
             _ServiceRow(
                 service=svc,
@@ -257,6 +331,7 @@ def render_icd_markdown(
                 vlan_id=sb.vlan_id,
                 protocol=sb.protocol,
                 port=sb.port,
+                ops_summary="; ".join(ops_parts) if ops_parts else "-",
             )
         )
     service_rows.sort(key=lambda r: (r.service.service_id, r.service.id))
@@ -324,6 +399,10 @@ def render_icd_markdown(
         for req in graph.sorted_values(graph.requirements)
     ]
 
+    chain_rows: list[FunctionalChain] = graph.sorted_values(graph.chains)
+    component_rows: list[LogicalComponent] = graph.sorted_values(graph.components)
+    routing_rows: list[SignalRouting] = graph.sorted_values(graph.routings)
+
     rendered = template.render(
         project_name=graph.config.project_name,
         scope_label=scope_label,
@@ -344,8 +423,88 @@ def render_icd_markdown(
         pinout_rows=pinout_rows,
         power_rows=power_rows,
         req_rows=req_rows,
+        chain_rows=chain_rows,
+        component_rows=component_rows,
+        routing_rows=routing_rows,
     )
     return rendered.rstrip() + "\n"
+
+
+def render_icd_html(
+    graph: ArchitectureGraph,
+    *,
+    scope_label: str = "",
+) -> str:
+    """Render a deterministic standalone HTML Interface Control Document from `graph`."""
+    md = render_icd_markdown(graph, scope_label=scope_label)
+    escaped_title = html.escape(f"ICD — {graph.config.project_name}")
+    body_lines: list[str] = []
+    in_table = False
+    is_header_row = False
+
+    def _close_table() -> None:
+        nonlocal in_table
+        if in_table:
+            body_lines.append("</tbody></table>")
+            in_table = False
+
+    for raw_line in md.splitlines():
+        line = raw_line.strip()
+        if not line:
+            _close_table()
+            continue
+        if line.startswith("|") and line.endswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if all(set(c) <= {":", "-", " "} for c in cells):
+                continue
+            if not in_table:
+                body_lines.append("<table><thead><tr>")
+                for c in cells:
+                    body_lines.append(f"<th>{html.escape(c)}</th>")
+                body_lines.append("</tr></thead><tbody>")
+                in_table = True
+                is_header_row = False
+            else:
+                body_lines.append("<tr>")
+                for c in cells:
+                    body_lines.append(f"<td>{html.escape(c)}</td>")
+                body_lines.append("</tr>")
+            continue
+        _close_table()
+        if line.startswith("#### "):
+            body_lines.append(f"<h4>{html.escape(line[5:])}</h4>")
+        elif line.startswith("### "):
+            body_lines.append(f"<h3>{html.escape(line[4:])}</h3>")
+        elif line.startswith("## "):
+            body_lines.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line.startswith("# "):
+            body_lines.append(f"<h1>{html.escape(line[2:])}</h1>")
+        elif line.startswith("> "):
+            body_lines.append(f"<blockquote>{html.escape(line[2:])}</blockquote>")
+        elif line.startswith("- "):
+            body_lines.append(f"<p>&bull; {html.escape(line[2:])}</p>")
+        else:
+            body_lines.append(f"<p>{html.escape(line)}</p>")
+    _close_table()
+    _ = is_header_row
+
+    body_html = "\n".join(body_lines)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{escaped_title}</title>\n"
+        "<style>"
+        "body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;"
+        "color:#1e293b;line-height:1.5}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:0.9rem}"
+        "th,td{border:1px solid #cbd5e1;padding:0.4rem 0.6rem;text-align:left}"
+        "th{background:#f1f5f9}"
+        "blockquote{border-left:4px solid #3b82f6;margin:1rem 0;padding:0.5rem 1rem;"
+        "background:#eff6ff}"
+        "</style>\n</head>\n<body>\n"
+        f"{body_html}\n"
+        "</body>\n</html>\n"
+    )
 
 
 def export_icd(
@@ -357,4 +516,16 @@ def export_icd(
     """Write deterministic Markdown ICD to `out_path`."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(render_icd_markdown(graph, scope_label=scope_label), encoding="utf-8")
+    return out_path
+
+
+def export_icd_html(
+    graph: ArchitectureGraph,
+    out_path: Path,
+    *,
+    scope_label: str = "",
+) -> Path:
+    """Write deterministic standalone HTML ICD to `out_path`."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(render_icd_html(graph, scope_label=scope_label), encoding="utf-8")
     return out_path

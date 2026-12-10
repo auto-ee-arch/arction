@@ -21,7 +21,14 @@ from arction.schema.deployment import (
     SoftwareAllocation,
 )
 from arction.schema.functional import FunctionalChain, FunctionalFile, LogicalComponent
-from arction.schema.interfaces import Frame, InterfacesFile, ServiceInterface, Signal
+from arction.schema.interfaces import (
+    DiagnosticDid,
+    DiagnosticDtc,
+    Frame,
+    InterfacesFile,
+    ServiceInterface,
+    Signal,
+)
 from arction.schema.project import ArctionConfig
 from arction.schema.requirements import RequirementsFile, RequirementStub
 from arction.schema.topology import ECU, NetworkBus, PowerDomain, TopologyFile
@@ -69,7 +76,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="interfaces",
         model=InterfacesFile,
         schema_filename="interfaces.schema.json",
-        allowed_keys=frozenset({"signals", "frames", "services"}),
+        allowed_keys=frozenset({"signals", "frames", "services", "dids", "dtcs"}),
     ),
     LayerSpec(
         directory="topology",
@@ -115,6 +122,8 @@ class LoadedProject:
     signals: list[Signal] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
     services: list[ServiceInterface] = field(default_factory=list)
+    dids: list[DiagnosticDid] = field(default_factory=list)
+    dtcs: list[DiagnosticDtc] = field(default_factory=list)
     ecus: list[ECU] = field(default_factory=list)
     networks: list[NetworkBus] = field(default_factory=list)
     power_domains: list[PowerDomain] = field(default_factory=list)
@@ -146,16 +155,18 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
     """Walk a ruamel.yaml AST along a Pydantic error loc tuple to recover file:line."""
     current = raw
     last_loc = _extract_location(raw, rel_file)
+    alias_fallbacks = {"from_port": "from", "to_port": "to"}
 
     for part in loc_path:
         if isinstance(current, CommentedMap) and isinstance(part, str):
-            if part in current:
-                key_pos = current.lc.key(part)
+            lookup = part if part in current else alias_fallbacks.get(part)
+            if lookup is not None and lookup in current:
+                key_pos = current.lc.key(lookup)
                 if key_pos is not None:
                     last_loc = SourceLocation(
                         file=rel_file, line=key_pos[0] + 1, column=key_pos[1] + 1
                     )
-                current = current[part]
+                current = current[lookup]
                 continue
             return last_loc
         if isinstance(current, CommentedSeq) and isinstance(part, int):
@@ -239,8 +250,9 @@ def load_project(root: Path) -> LoadedProject:
     config_path = root / "arction.yaml"
     errors: list[Diagnostic] = []
 
+    fallback_name = root.name or "arction-project"
     if not config_path.is_file():
-        dummy_config = ArctionConfig(project_name=root.name)
+        dummy_config = ArctionConfig(project_name=fallback_name)
         errors.append(
             Diagnostic(
                 code="LOAD-MANIFEST",
@@ -254,14 +266,14 @@ def load_project(root: Path) -> LoadedProject:
     if cfg_err is not None:
         return LoadedProject(
             root=root,
-            config=ArctionConfig(project_name=root.name),
+            config=ArctionConfig(project_name=fallback_name),
             errors=[cfg_err],
         )
 
     if not isinstance(raw_cfg, dict):
         return LoadedProject(
             root=root,
-            config=ArctionConfig(project_name=root.name),
+            config=ArctionConfig(project_name=fallback_name),
             errors=[
                 Diagnostic(
                     code="LOAD-SCHEMA",
@@ -286,11 +298,16 @@ def load_project(root: Path) -> LoadedProject:
             )
         return LoadedProject(
             root=root,
-            config=ArctionConfig(project_name=root.name),
+            config=ArctionConfig(project_name=fallback_name),
             errors=errors,
         )
 
     project = LoadedProject(root=root, config=config)
+    if "default_variant" in raw_cfg:
+        project.register_location(
+            "__config__.default_variant",
+            _locate_error_path(raw_cfg, ("default_variant",), "arction.yaml"),
+        )
 
     for spec in LAYER_SPECS:
         layer_dir = root / spec.directory
@@ -298,7 +315,13 @@ def load_project(root: Path) -> LoadedProject:
             continue
 
         yaml_files = sorted(
-            (p for p in layer_dir.rglob("*") if p.is_file() and p.suffix in {".yaml", ".yml"}),
+            (
+                p
+                for p in layer_dir.rglob("*")
+                if p.is_file()
+                and p.suffix in {".yaml", ".yml"}
+                and not any(part.startswith(".") for part in p.relative_to(layer_dir).parts)
+            ),
             key=lambda p: p.relative_to(root).as_posix(),
         )
 
@@ -380,14 +403,18 @@ def _merge_parsed_file(
         project.signals.extend(parsed.signals)
         project.frames.extend(parsed.frames)
         project.services.extend(parsed.services)
+        project.dids.extend(parsed.dids)
+        project.dtcs.extend(parsed.dtcs)
         _record_list_locations(raw, "signals", rel_file, project)
         _record_list_locations(raw, "frames", rel_file, project)
         _record_list_locations(raw, "services", rel_file, project)
+        _record_list_locations(raw, "dids", rel_file, project)
+        _record_list_locations(raw, "dtcs", rel_file, project)
     elif isinstance(parsed, TopologyFile):
         project.ecus.extend(parsed.ecus)
         project.networks.extend(parsed.networks)
         project.power_domains.extend(parsed.power_domains)
-        _record_list_locations(raw, "ecus", rel_file, project)
+        _record_list_locations(raw, "ecus", rel_file, project, nested_key="connectors")
         _record_list_locations(raw, "networks", rel_file, project)
         _record_list_locations(raw, "power_domains", rel_file, project, nested_key="channels")
     elif isinstance(parsed, DeploymentFile):

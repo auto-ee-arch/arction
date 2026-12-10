@@ -92,19 +92,22 @@ class DRCEngine:
     """Executes registered DRC rules with deterministic finding ordering."""
 
     def __init__(self, rules: list[BaseRule] | None = None) -> None:
-        self._rules: list[BaseRule] = list(rules) if rules is not None else []
+        self._rules_by_id: dict[str, BaseRule] = {}
+        for rule in rules or []:
+            self.register(rule)
 
     def register(self, rule: BaseRule) -> None:
-        self._rules.append(rule)
+        """Register or replace a rule by rule_id (deduplicates colliding rule IDs)."""
+        self._rules_by_id[rule.rule_id] = rule
 
     @property
     def rules(self) -> tuple[BaseRule, ...]:
-        return tuple(self._rules)
+        return tuple(self._rules_by_id[k] for k in sorted(self._rules_by_id))
 
     def run(self, graph: ArchitectureGraph) -> list[Finding]:
         overrides = graph.config.drc.severity_overrides
         findings: list[Finding] = []
-        for rule in sorted(self._rules, key=lambda r: r.rule_id):
+        for rule in self.rules:
             raw_findings = rule.check(graph)
             override_str = overrides.get(rule.rule_id)
             if override_str is not None:

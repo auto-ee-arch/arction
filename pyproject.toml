@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arction"
-version = "0.1.0"
+version = "0.2.0"
 description = "Automotive E/E Architecture as Code (AaC) compiler, validator, and exporter toolchain"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,6 +12,7 @@ license = { file = "LICENSE" }
 dependencies = [
     "cantools>=39.4.0",
     "jinja2>=3.1.4",
+    "lxml>=5.2.0",
     "networkx>=3.3",
     "pydantic>=2.7.0",
     "rich>=13.7.0",
@@ -22,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "hypothesis>=6.100.0",
+    "lxml-stubs>=0.5.1",
     "mypy>=1.10.0",
     "pytest>=8.2.0",
     "ruff>=0.4.0",
@@ -51,6 +53,7 @@ packages = ["arction"]
 [[tool.mypy.overrides]]
 module = [
     "cantools.*",
+    "lxml.*",
     "networkx.*",
     "ruamel.*",
 ]

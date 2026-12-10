@@ -14,3 +14,11 @@ services:
     volumes:
       - .:/workspace
     working_dir: /workspace
+
+  web:
+    build:
+      context: .
+      target: web
+    volumes:
+      - .:/workspace
+    working_dir: /workspace/src/web-explorer

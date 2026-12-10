@@ -41,6 +41,10 @@ class SoftwareAllocation(BaseEntity):
     def _default_name(self) -> SoftwareAllocation:
         if not self.name:
             object.__setattr__(self, "name", self.id.split(".")[-1])
+        if self.partition_asil is not None and not (self.partition and self.partition.strip()):
+            raise ValueError(
+                f"SoftwareAllocation '{self.id}' cannot specify partition_asil without a partition"
+            )
         return self
 
 

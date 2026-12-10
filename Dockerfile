@@ -13,6 +13,10 @@ WORKDIR /workspace
 
 FROM base AS dev
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev lua5.4 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 
@@ -28,3 +32,9 @@ COPY src ./src
 RUN pip install --no-cache-dir .
 
 ENTRYPOINT ["arction"]
+
+FROM node:22-slim AS web
+
+WORKDIR /workspace/src/web-explorer
+
+CMD ["bash"]

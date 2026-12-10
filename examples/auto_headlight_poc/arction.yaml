@@ -1,6 +1,6 @@
 project_name: auto-headlight-poc
 schema_version: "1.0"
-description: "Phase 0 vertical slice POC: AutoHeadlightControl cross-domain E/E architecture"
+description: "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims)"
 default_variant: flagship_ev
 drc:
   default_bus_load_warn: 0.50

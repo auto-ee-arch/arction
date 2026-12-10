@@ -19,23 +19,55 @@ def _mmd_id(entity_id: str) -> str:
 
 
 def _mmd_label(text: str) -> str:
-    return text.replace('"', "'")
+    return text.replace("\r", " ").replace("\n", " ").replace('"', "'")
+
+
+def _d2_label(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .strip()
+    )
+
+
+class _IdAllocator:
+    """Deterministic collision-free diagram node ID allocator."""
+
+    def __init__(self) -> None:
+        self._by_entity: dict[str, str] = {}
+        self._used: set[str] = set()
+
+    def get(self, entity_id: str) -> str:
+        if entity_id in self._by_entity:
+            return self._by_entity[entity_id]
+        base = _mmd_id(entity_id)
+        candidate = base
+        idx = 2
+        while candidate in self._used:
+            candidate = f"{base}_{idx}"
+            idx += 1
+        self._used.add(candidate)
+        self._by_entity[entity_id] = candidate
+        return candidate
 
 
 def render_topology_mermaid(graph: ArchitectureGraph) -> str:
     """Render Physical Topology view (ECUs, Network Buses, Power Distribution)."""
     lines: list[str] = ["flowchart LR"]
+    ids = _IdAllocator()
 
     power_domains = graph.sorted_values(graph.power_domains)
     if power_domains:
         lines.append('    subgraph POWER["Power Distribution"]')
         for pdom in power_domains:
-            pdom_node = _mmd_id(pdom.id)
+            pdom_node = ids.get(pdom.id)
             lines.append(
                 f'        {pdom_node}["{_mmd_label(pdom.name)}<br/>{pdom.supply_voltage_v:g}V"]'
             )
             for ch in sorted(pdom.channels, key=lambda c: c.id):
-                ch_node = _mmd_id(ch.id)
+                ch_node = ids.get(ch.id)
                 lines.append(
                     f'        {ch_node}["{_mmd_label(ch.name)}<br/>{ch.rated_current_a:g}A"]'
                 )
@@ -46,7 +78,7 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
     if ecus:
         lines.append('    subgraph ECUS["ECUs & Controllers"]')
         for ecu in ecus:
-            ecu_node = _mmd_id(ecu.id)
+            ecu_node = ids.get(ecu.id)
             label = (
                 f"{_mmd_label(ecu.name)}<br/>"
                 f"{ecu.ecu_type} | {ecu.asil_capability.value} | {ecu.os_platform}"
@@ -58,7 +90,7 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
     if buses:
         lines.append('    subgraph BUSES["Communication Networks"]')
         for bus in buses:
-            bus_node = _mmd_id(bus.id)
+            bus_node = ids.get(bus.id)
             speed = (
                 f"{bus.bitrate_kbps}/{bus.data_bitrate_kbps} kbps"
                 if bus.data_bitrate_kbps
@@ -68,16 +100,20 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
             lines.append(f'        {bus_node}(["{label}"])')
         lines.append("    end")
 
+    for pdom in power_domains:
+        if pdom.host_ecu_ref is not None and pdom.host_ecu_ref in graph.ecus:
+            lines.append(f'    {ids.get(pdom.host_ecu_ref)} -. "hosts" .-> {ids.get(pdom.id)}')
+
     for ecu in ecus:
         if ecu.power_in is not None:
-            src_node = _mmd_id(ecu.power_in.source_ref)
-            dst_node = _mmd_id(ecu.id)
+            src_node = ids.get(ecu.power_in.source_ref)
+            dst_node = ids.get(ecu.id)
             lines.append(f'    {src_node} -. "{ecu.power_in.max_current_a:g}A max" .-> {dst_node}')
 
     for bus in buses:
-        bus_node = _mmd_id(bus.id)
+        bus_node = ids.get(bus.id)
         for ecu_id in sorted(set(bus.nodes)):
-            lines.append(f"    {_mmd_id(ecu_id)} <--> {bus_node}")
+            lines.append(f"    {ids.get(ecu_id)} <--> {bus_node}")
 
     return "\n".join(lines) + "\n"
 
@@ -85,10 +121,27 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
 def render_functional_mermaid(graph: ArchitectureGraph) -> str:
     """Render Functional Chain view (Sensor -> Logic -> Actuator with ASIL & latency budget)."""
     lines: list[str] = ["flowchart LR"]
+    ids = _IdAllocator()
 
     chains = graph.sorted_values(graph.chains)
+    if not chains:
+        components = graph.sorted_values(graph.components)
+        if not components:
+            lines.append('    empty["No functional chains or components"]')
+        else:
+            lines.append('    subgraph COMPONENTS["Logical Components"]')
+            for comp in components:
+                allocs = graph.allocations_by_component.get(comp.id, [])
+                ecu_str = (
+                    ", ".join(sorted({a.ecu_ref for a in allocs})) if allocs else "unallocated"
+                )
+                label = f"{_mmd_label(comp.name)}<br/>{comp.asil.value} | {ecu_str}"
+                lines.append(f'        {ids.get(comp.id)}["{label}"]')
+            lines.append("    end")
+        return "\n".join(lines) + "\n"
+
     for chain in chains:
-        chain_sg = _mmd_id(chain.id)
+        chain_sg = ids.get(chain.id)
         title = (
             f"{_mmd_label(chain.name)} "
             f"[{chain.asil.value} | Budget: {chain.e2e_latency_budget_ms:g}ms]"
@@ -106,21 +159,21 @@ def render_functional_mermaid(graph: ArchitectureGraph) -> str:
             step_edges.append((src_comp, dst_comp, edge_label))
 
         for comp_id in sorted(comp_ids):
-            comp = graph.components.get(comp_id)
-            node_id = f"{chain_sg}__{_mmd_id(comp_id)}"
-            if comp is not None:
+            chain_comp = graph.components.get(comp_id)
+            node_id = f"{chain_sg}__{ids.get(comp_id)}"
+            if chain_comp is not None:
                 allocs = graph.allocations_by_component.get(comp_id, [])
                 ecu_str = (
                     ", ".join(sorted({a.ecu_ref for a in allocs})) if allocs else "unallocated"
                 )
-                label = f"{_mmd_label(comp.name)}<br/>{comp.asil.value} | {ecu_str}"
+                label = f"{_mmd_label(chain_comp.name)}<br/>{chain_comp.asil.value} | {ecu_str}"
             else:
                 label = _mmd_label(comp_id)
             lines.append(f'        {node_id}["{label}"]')
 
         for src_comp, dst_comp, edge_label in step_edges:
-            src_node = f"{chain_sg}__{_mmd_id(src_comp)}"
-            dst_node = f"{chain_sg}__{_mmd_id(dst_comp)}"
+            src_node = f"{chain_sg}__{ids.get(src_comp)}"
+            dst_node = f"{chain_sg}__{ids.get(dst_comp)}"
             lines.append(f'        {src_node} -->|"{_mmd_label(edge_label)}"| {dst_node}')
 
         lines.append("    end")
@@ -158,8 +211,22 @@ def render_diff_subgraph_mermaid(
                         next_frontier.add(nbr)
         frontier = next_frontier
 
-    visible_nodes.update(removed_present)
+    # Also expand 1-2 hop neighborhood around deleted entities in base_graph
+    if base_graph is not None and removed_present:
+        undirected_base = base_graph.nx_graph.to_undirected()
+        visible_nodes.update(removed_present)
+        rem_frontier: set[str] = set(removed_present)
+        for _ in range(max(hops, 0)):
+            next_rem: set[str] = set()
+            for node in rem_frontier:
+                if node in undirected_base:
+                    for nbr in undirected_base.neighbors(node):
+                        if nbr not in visible_nodes:
+                            visible_nodes.add(nbr)
+                            next_rem.add(nbr)
+            rem_frontier = next_rem
 
+    ids = _IdAllocator()
     lines: list[str] = [
         "flowchart LR",
         "    classDef added fill:#d4edda,stroke:#28a745,stroke-width:2px;",
@@ -169,7 +236,7 @@ def render_diff_subgraph_mermaid(
     ]
 
     for node_id in sorted(visible_nodes):
-        m_id = _mmd_id(node_id)
+        m_id = ids.get(node_id)
         if node_id in head_graph.nx_graph:
             kind = str(head_graph.nx_graph.nodes[node_id].get("kind", "entity"))
         elif base_graph is not None and node_id in base_graph.nx_graph:
@@ -190,29 +257,38 @@ def render_diff_subgraph_mermaid(
         lines.append(f'    {m_id}["{label}"]')
 
     emitted_edges: set[tuple[str, str, str]] = set()
-    for u, v, data in head_graph.nx_graph.edges(data=True):
-        if u in visible_nodes and v in visible_nodes:
-            ekind = str(data.get("kind", "LINKS"))
-            key = (u, v, ekind)
-            if key not in emitted_edges:
-                emitted_edges.add(key)
-                lines.append(f'    {_mmd_id(u)} -->|"{_mmd_label(ekind)}"| {_mmd_id(v)}')
+    head_edges = sorted(
+        (
+            (str(u), str(v), str(data.get("kind", "LINKS")))
+            for u, v, data in head_graph.nx_graph.edges(data=True)
+            if u in visible_nodes and v in visible_nodes
+        )
+    )
+    for u, v, ekind in head_edges:
+        key = (u, v, ekind)
+        if key not in emitted_edges:
+            emitted_edges.add(key)
+            lines.append(f'    {ids.get(u)} -->|"{_mmd_label(ekind)}"| {ids.get(v)}')
 
     if base_graph is not None:
-        for u, v, data in base_graph.nx_graph.edges(data=True):
-            if (u in removed_present or v in removed_present) and (
-                u in visible_nodes and v in visible_nodes
-            ):
-                ekind = str(data.get("kind", "LINKS"))
-                key = (u, v, f"removed:{ekind}")
-                if key not in emitted_edges:
-                    emitted_edges.add(key)
-                    lines.append(
-                        f'    {_mmd_id(u)} -. "removed { _mmd_label(ekind) }" .-> {_mmd_id(v)}'
-                    )
+        base_edges = sorted(
+            (
+                (str(u), str(v), str(data.get("kind", "LINKS")))
+                for u, v, data in base_graph.nx_graph.edges(data=True)
+                if (u in removed_present or v in removed_present)
+                and (u in visible_nodes and v in visible_nodes)
+            )
+        )
+        for u, v, ekind in base_edges:
+            key = (u, v, f"removed:{ekind}")
+            if key not in emitted_edges:
+                emitted_edges.add(key)
+                lines.append(
+                    f'    {ids.get(u)} -. "removed {_mmd_label(ekind)}" .-> {ids.get(v)}'
+                )
 
     for node_id in sorted(visible_nodes):
-        m_id = _mmd_id(node_id)
+        m_id = ids.get(node_id)
         if node_id in added_ids:
             lines.append(f"    class {m_id} added;")
         elif node_id in modified_ids:
@@ -223,6 +299,119 @@ def render_diff_subgraph_mermaid(
             lines.append(f"    class {m_id} impacted;")
 
     return "\n".join(lines) + "\n"
+
+
+def render_topology_d2(graph: ArchitectureGraph) -> str:
+    """Render Physical Topology view in D2 declarative diagram syntax."""
+    lines: list[str] = ["direction: right", ""]
+    ids = _IdAllocator()
+
+    power_domains = graph.sorted_values(graph.power_domains)
+    if power_domains:
+        lines.append('power: "Power Distribution" {')
+        for pdom in power_domains:
+            p_id = ids.get(pdom.id)
+            lines.append(f'  {p_id}: "{_d2_label(pdom.name)} ({pdom.supply_voltage_v:g}V)"')
+            for ch in sorted(pdom.channels, key=lambda c: c.id):
+                c_id = ids.get(ch.id)
+                lines.append(f'  {c_id}: "{_d2_label(ch.name)} ({ch.rated_current_a:g}A)"')
+                lines.append(f"  {p_id} -> {c_id}")
+        lines.append("}")
+        lines.append("")
+
+    ecus = graph.sorted_values(graph.ecus)
+    if ecus:
+        lines.append('ecus: "ECUs & Controllers" {')
+        for ecu in ecus:
+            e_id = ids.get(ecu.id)
+            lbl = (
+                f"{ecu.name} | {ecu.ecu_type} | {ecu.asil_capability.value} | {ecu.os_platform}"
+            )
+            lines.append(f'  {e_id}: "{_d2_label(lbl)}"')
+        lines.append("}")
+        lines.append("")
+
+    buses = graph.sorted_values(graph.buses)
+    if buses:
+        lines.append('buses: "Communication Networks" {')
+        for bus in buses:
+            b_id = ids.get(bus.id)
+            speed = (
+                f"{bus.bitrate_kbps}/{bus.data_bitrate_kbps} kbps"
+                if bus.data_bitrate_kbps
+                else f"{bus.bitrate_kbps} kbps"
+            )
+            lines.append(
+                f'  {b_id}: "{_d2_label(f"{bus.name} | {bus.bus_type} ({speed})")}" {{'
+            )
+            lines.append("    shape: cylinder")
+            lines.append("  }")
+        lines.append("}")
+        lines.append("")
+
+    for pdom in power_domains:
+        if pdom.host_ecu_ref is not None and pdom.host_ecu_ref in graph.ecus:
+            lines.append(f'ecus.{ids.get(pdom.host_ecu_ref)} -> power.{ids.get(pdom.id)}: "hosts"')
+
+    for ecu in ecus:
+        if ecu.power_in is not None:
+            lines.append(
+                f'power.{ids.get(ecu.power_in.source_ref)} -> ecus.{ids.get(ecu.id)}: '
+                f'"{ecu.power_in.max_current_a:g}A max"'
+            )
+
+    for bus in buses:
+        b_id = ids.get(bus.id)
+        for ecu_id in sorted(set(bus.nodes)):
+            lines.append(f"ecus.{ids.get(ecu_id)} <-> buses.{b_id}")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_functional_d2(graph: ArchitectureGraph) -> str:
+    """Render Functional Chain view in D2 declarative diagram syntax."""
+    lines: list[str] = ["direction: right", ""]
+    ids = _IdAllocator()
+
+    chains = graph.sorted_values(graph.chains)
+    if not chains:
+        lines.append('empty: "No functional chains"')
+        return "\n".join(lines) + "\n"
+
+    for chain in chains:
+        c_sg = ids.get(chain.id)
+        title = (
+            f"{chain.name} [{chain.asil.value} | Budget: {chain.e2e_latency_budget_ms:g}ms]"
+        )
+        lines.append(f'{c_sg}: "{_d2_label(title)}" {{')
+        comp_ids: set[str] = set()
+        step_edges: list[tuple[str, str, str]] = []
+        for step in chain.steps:
+            src_comp, _, src_port = parse_port_ref(step.from_port)
+            dst_comp, _, dst_port = parse_port_ref(step.to_port)
+            comp_ids.add(src_comp)
+            comp_ids.add(dst_comp)
+            step_edges.append((src_comp, dst_comp, f"{step.interface} ({src_port} -> {dst_port})"))
+
+        for comp_id in sorted(comp_ids):
+            comp = graph.components.get(comp_id)
+            n_id = ids.get(comp_id)
+            if comp is not None:
+                allocs = graph.allocations_by_component.get(comp_id, [])
+                ecu_str = (
+                    ", ".join(sorted({a.ecu_ref for a in allocs})) if allocs else "unallocated"
+                )
+                lbl = f"{comp.name} | {comp.asil.value} | {ecu_str}"
+            else:
+                lbl = comp_id
+            lines.append(f'  {n_id}: "{_d2_label(lbl)}"')
+
+        for src_comp, dst_comp, edge_lbl in step_edges:
+            lines.append(f'  {ids.get(src_comp)} -> {ids.get(dst_comp)}: "{_d2_label(edge_lbl)}"')
+        lines.append("}")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def export_mermaid(
@@ -240,6 +429,26 @@ def export_mermaid(
             else render_functional_mermaid(graph)
         )
         target = out_dir / f"{view}.mmd"
+        target.write_text(content, encoding="utf-8")
+        written.append(target)
+    return written
+
+
+def export_d2(
+    graph: ArchitectureGraph,
+    out_dir: Path,
+    views: tuple[DiagramView, ...] = ("topology", "functional"),
+) -> list[Path]:
+    """Export requested D2 diagrams into out_dir."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for view in views:
+        content = (
+            render_topology_d2(graph)
+            if view == "topology"
+            else render_functional_d2(graph)
+        )
+        target = out_dir / f"{view}.d2"
         target.write_text(content, encoding="utf-8")
         written.append(target)
     return written

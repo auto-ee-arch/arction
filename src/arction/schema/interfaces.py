@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 from arction.schema.common import (
     BaseEntity,
+    DiagId,
     E2EProfile,
     FrameId,
     Identifier,
@@ -16,6 +18,9 @@ from arction.schema.common import (
     StrictModel,
     VariantSpec,
 )
+
+_UNIT_RE = re.compile(r"^[A-Za-z0-9%°µΩ/_.\-^*()²³]+(?: +[A-Za-z0-9%°µΩ/_.\-^*()²³]+)*\Z")
+_DTC_CODE_RE = re.compile(r"^([PBCU][0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{2})?|0x[0-9A-Fa-f]{6})$")
 
 SignalDatatype = Literal[
     "uint8",
@@ -97,11 +102,36 @@ class Signal(BaseEntity):
             raise ValueError(f"Signal '{self.id}' scale must be non-zero")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError(f"Signal '{self.id}' min ({self.min}) must be <= max ({self.max})")
+        if self.unit and (len(self.unit) > 32 or not _UNIT_RE.match(self.unit)):
+            raise ValueError(
+                f"Signal '{self.id}' has invalid unit {self.unit!r} "
+                "(must be <= 32 chars of valid SI/automotive unit characters)"
+            )
+        if self.datatype == "enum":
+            if not self.values:
+                raise ValueError(
+                    f"Enum signal '{self.id}' must declare non-empty 'values' mapping"
+                )
+            has_neg = any(k < 0 for k in self.values)
+            if has_neg:
+                lo = -(1 << (self.bit_length - 1))
+                hi = (1 << (self.bit_length - 1)) - 1
+            else:
+                lo = 0
+                hi = (1 << self.bit_length) - 1
+            for key in self.values:
+                if key < lo or key > hi:
+                    raise ValueError(
+                        f"Enum signal '{self.id}' value key {key} out of range "
+                        f"[{lo}, {hi}] for bit_length={self.bit_length}"
+                    )
         return self
 
     @property
     def is_signed(self) -> bool:
-        return self.datatype in {"int8", "int16", "int32", "int64"}
+        if self.datatype in {"int8", "int16", "int32", "int64"}:
+            return True
+        return self.datatype == "enum" and any(k < 0 for k in self.values)
 
     @property
     def is_float(self) -> bool:
@@ -183,6 +213,8 @@ class Frame(BaseEntity):
                     f"Frame '{self.id}' can_id=0x{self.can_id:X} exceeds "
                     f"{kind} CAN max 0x{max_id:X}"
                 )
+        elif self.is_extended:
+            raise ValueError(f"LIN frame '{self.id}' cannot set is_extended=True")
         elif self.can_id > 0x3F:
             raise ValueError(f"LIN frame '{self.id}' id=0x{self.can_id:X} exceeds max 0x3F")
 
@@ -230,6 +262,14 @@ class ServiceDatatype(StrictModel):
     element_type: str | None = None
     values: dict[int, str] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def _validate_datatype_kind(self) -> ServiceDatatype:
+        if self.kind == "array" and not self.element_type:
+            raise ValueError(f"Array datatype '{self.name}' must specify 'element_type'")
+        if self.kind == "enum" and not self.values:
+            raise ValueError(f"Enum datatype '{self.name}' must declare non-empty 'values'")
+        return self
+
 
 class ServiceMethod(StrictModel):
     """RPC method on a SOME/IP or DDS ServiceInterface."""
@@ -272,6 +312,82 @@ class ServiceInterface(BaseEntity):
     events: list[ServiceEvent] = Field(default_factory=list)
     fields: list[ServiceField] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _validate_unique_members(self) -> ServiceInterface:
+        dt_names: set[str] = set()
+        for dt in self.datatypes:
+            if dt.name in dt_names:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate datatype '{dt.name}'"
+                )
+            dt_names.add(dt.name)
+
+        meth_names: set[str] = set()
+        meth_ids: set[int] = set()
+        for m in self.methods:
+            if m.name in meth_names:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate method '{m.name}'"
+                )
+            if m.method_id in meth_ids:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate method_id=0x{m.method_id:04X}"
+                )
+            meth_names.add(m.name)
+            meth_ids.add(m.method_id)
+
+        ev_names: set[str] = set()
+        ev_ids: set[int] = set()
+        for ev in self.events:
+            if ev.name in ev_names:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate event '{ev.name}'"
+                )
+            if ev.event_id in ev_ids:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate event_id=0x{ev.event_id:04X}"
+                )
+            ev_names.add(ev.name)
+            ev_ids.add(ev.event_id)
+
+        fld_names: set[str] = set()
+        for fld in self.fields:
+            if fld.name in fld_names:
+                raise ValueError(
+                    f"ServiceInterface '{self.id}' declares duplicate field '{fld.name}'"
+                )
+            fld_names.add(fld.name)
+        return self
+
+
+class DiagnosticDid(BaseEntity):
+    """UDS Data Identifier (DID) definition under interfaces/diagnostics/."""
+
+    id: DiagId
+    did: int = Field(ge=0x0000, le=0xFFFF)
+    data_length_bytes: int = Field(ge=1, le=4095)
+    access: Literal["read_only", "write_only", "read_write"] = "read_only"
+    security_level: int = Field(default=0, ge=0, le=255)
+    signal_refs: list[SignalId] = Field(default_factory=list)
+
+
+class DiagnosticDtc(BaseEntity):
+    """UDS Diagnostic Trouble Code (DTC) definition under interfaces/diagnostics/."""
+
+    id: DiagId
+    dtc_code: str = Field(min_length=5, max_length=10)
+    severity: Literal["info", "warning", "maintenance", "critical"] = "warning"
+    signal_refs: list[SignalId] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_dtc_code(self) -> DiagnosticDtc:
+        if not _DTC_CODE_RE.match(self.dtc_code):
+            raise ValueError(
+                f"DiagnosticDtc '{self.id}' has invalid dtc_code {self.dtc_code!r} "
+                "(expected ISO 15031/UDS format e.g. 'U0100-00', 'B1234', or '0xC10000')"
+            )
+        return self
+
 
 class InterfacesFile(StrictModel):
     """Allowed top-level structure for YAML files under interfaces/."""
@@ -279,3 +395,5 @@ class InterfacesFile(StrictModel):
     signals: list[Signal] = Field(default_factory=list)
     frames: list[Frame] = Field(default_factory=list)
     services: list[ServiceInterface] = Field(default_factory=list)
+    dids: list[DiagnosticDid] = Field(default_factory=list)
+    dtcs: list[DiagnosticDtc] = Field(default_factory=list)

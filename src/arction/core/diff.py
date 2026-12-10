@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import subprocess
+import sys
 import tarfile
 import tempfile
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_project_variant
+from arction.drc import Severity, create_default_engine
 from arction.drc.network import compute_bus_loads
 from arction.exporters.diagram import render_diff_subgraph_mermaid
 from arction.schema.common import ASIL
@@ -28,7 +30,19 @@ class BreakingChange(BaseModel):
     kind: str
     entity_id: str
     variant: str | None = None
+    variants: list[str] = Field(default_factory=list)
     reason: str
+
+
+class DiffDRCFinding(BaseModel):
+    """Serialized DRC finding included in PR review diff reports."""
+
+    variant: str
+    severity: str
+    rule_id: str
+    entity_id: str | None = None
+    location: str = "-"
+    message: str
 
 
 class BusLoadDelta(BaseModel):
@@ -55,6 +69,8 @@ class DiffReport(BaseModel):
     has_breaking_changes: bool = False
     requires_safety_review: bool = False
     safety_impacted_entities: list[str] = Field(default_factory=list)
+    drc_findings: list[DiffDRCFinding] = Field(default_factory=list)
+    has_drc_errors: bool = False
     bus_load_deltas: list[BusLoadDelta] = Field(default_factory=list)
     affected_ecus: list[str] = Field(default_factory=list)
     affected_buses: list[str] = Field(default_factory=list)
@@ -73,7 +89,20 @@ def _resolve_git_top_level(start_dir: Path) -> Path:
         raise RuntimeError(
             f"Cannot resolve Git repository from '{start_dir}': {proc.stderr.strip()}"
         )
-    return Path(proc.stdout.strip())
+    return Path(proc.stdout.strip()).resolve()
+
+
+def _safe_tar_extract(tar: tarfile.TarFile, dest: Path) -> None:
+    """Extract tar archive safely across Python 3.11.0+ (uses data filter on >= 3.11.4)."""
+    if sys.version_info >= (3, 11, 4):
+        tar.extractall(path=dest, filter="data")
+    else:
+        resolved_dest = dest.resolve()
+        for member in tar.getmembers():
+            member_path = (dest / member.name).resolve()
+            if not str(member_path).startswith(str(resolved_dest)):
+                raise RuntimeError(f"Unsafe tar path '{member.name}'")
+        tar.extractall(path=dest)
 
 
 @contextmanager
@@ -84,17 +113,44 @@ def _materialize_ref_or_path(
 ) -> Iterator[Path]:
     """Yield a directory path for either an existing local dir or a Git ref via `git archive`."""
     candidate = Path(ref_or_path)
-    if candidate.is_dir():
+    if repo_dir is None and candidate.is_dir():
         yield candidate.resolve()
         return
+
+    if ref_or_path.startswith("-"):
+        raise ValueError(f"Invalid Git ref '{ref_or_path}': refs must not start with '-'")
 
     anchor = (repo_dir or Path.cwd()).resolve()
     git_root = _resolve_git_top_level(anchor)
     rel_subpath = anchor.relative_to(git_root).as_posix()
 
-    cmd = ["git", "-C", str(git_root), "archive", "--format=tar", ref_or_path]
+    # Validate & resolve ref safely to a tree SHA before invoking git archive
+    rev_proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(git_root),
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            f"{ref_or_path}^{{tree}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if rev_proc.returncode != 0:
+        if candidate.is_dir():
+            yield candidate.resolve()
+            return
+        raise RuntimeError(
+            f"Failed to resolve Git ref '{ref_or_path}': {rev_proc.stderr.strip()}"
+        )
+    tree_sha = rev_proc.stdout.strip()
+
+    cmd = ["git", "-C", str(git_root), "archive", "--format=tar", tree_sha]
     if rel_subpath and rel_subpath != ".":
-        cmd.append(rel_subpath)
+        cmd.extend(["--", rel_subpath])
 
     proc = subprocess.run(cmd, capture_output=True, check=False)
     if proc.returncode != 0:
@@ -104,13 +160,13 @@ def _materialize_ref_or_path(
     with tempfile.TemporaryDirectory(prefix="arction-diff-") as tmp:
         tmp_path = Path(tmp)
         with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
-            tar.extractall(path=tmp_path, filter="data")
+            _safe_tar_extract(tar, tmp_path)
         target = tmp_path / rel_subpath if (rel_subpath and rel_subpath != ".") else tmp_path
         yield target
 
 
 def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any], ASIL]]:
-    """Return canonical serialized snapshots and effective ASIL for all entities in `graph`."""
+    """Return canonical serialized snapshots and effective ASIL (including indirect safety)."""
     snaps: dict[str, tuple[dict[str, Any], ASIL]] = {}
     for req in graph.requirements.values():
         snaps[req.id] = (req.model_dump(mode="json"), req.asil)
@@ -121,25 +177,54 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
     for sig in graph.signals.values():
         snaps[sig.id] = (sig.model_dump(mode="json"), sig.asil)
     for frm in graph.frames.values():
-        snaps[frm.id] = (frm.model_dump(mode="json"), frm.asil)
+        eff = frm.asil
+        for m in frm.signals:
+            mapped_sig = graph.signals.get(m.signal_ref)
+            if mapped_sig is not None:
+                eff = max(eff, mapped_sig.asil)
+        snaps[frm.id] = (frm.model_dump(mode="json"), eff)
     for svc in graph.services.values():
         snaps[svc.id] = (svc.model_dump(mode="json"), svc.asil)
+    for did in graph.dids.values():
+        snaps[did.id] = (did.model_dump(mode="json"), did.asil)
+    for dtc in graph.dtcs.values():
+        snaps[dtc.id] = (dtc.model_dump(mode="json"), dtc.asil)
     for ecu in graph.ecus.values():
         eff_asil = max(ecu.asil, ecu.asil_capability)
         snaps[ecu.id] = (ecu.model_dump(mode="json"), eff_asil)
     for bus in graph.buses.values():
         snaps[bus.id] = (bus.model_dump(mode="json"), bus.asil)
     for pdom in graph.power_domains.values():
-        snaps[pdom.id] = (pdom.model_dump(mode="json"), pdom.asil)
+        eff = pdom.asil
+        ch_ids = {ch.id for ch in pdom.channels}
+        for ch in pdom.channels:
+            eff = max(eff, ch.asil)
+        for ecu in graph.ecus.values():
+            if ecu.power_in is not None and ecu.power_in.source_ref in ch_ids:
+                eff = max(eff, ecu.asil, ecu.asil_capability)
+        snaps[pdom.id] = (pdom.model_dump(mode="json"), eff)
     for alloc in graph.allocations.values():
         eff_asil = alloc.asil
         if alloc.partition_asil is not None:
             eff_asil = max(eff_asil, alloc.partition_asil)
+        alloc_comp = graph.components.get(alloc.component_ref)
+        if alloc_comp is not None:
+            eff_asil = max(eff_asil, alloc_comp.asil)
         snaps[alloc.id] = (alloc.model_dump(mode="json"), eff_asil)
     for bind in graph.comm_bindings.values():
-        snaps[bind.id] = (bind.model_dump(mode="json"), bind.asil)
+        eff = bind.asil
+        if bind.frame_binding is not None and bind.frame_binding.frame_ref in snaps:
+            eff = max(eff, snaps[bind.frame_binding.frame_ref][1])
+        elif bind.service_binding is not None and bind.service_binding.service_ref in snaps:
+            eff = max(eff, snaps[bind.service_binding.service_ref][1])
+        snaps[bind.id] = (bind.model_dump(mode="json"), eff)
     for route in graph.routings.values():
-        snaps[route.id] = (route.model_dump(mode="json"), route.asil)
+        eff = route.asil
+        if route.signal_ref is not None and route.signal_ref in snaps:
+            eff = max(eff, snaps[route.signal_ref][1])
+        if route.frame_ref is not None and route.frame_ref in snaps:
+            eff = max(eff, snaps[route.frame_ref][1])
+        snaps[route.id] = (route.model_dump(mode="json"), eff)
     for pinout in graph.pinouts.values():
         snaps[pinout.id] = (pinout.model_dump(mode="json"), pinout.asil)
     return snaps
@@ -166,7 +251,16 @@ def _detect_breaking_changes(
                 )
             )
             continue
-        for field_name in ("datatype", "bit_length", "scale", "offset"):
+        for field_name in (
+            "datatype",
+            "bit_length",
+            "scale",
+            "offset",
+            "unit",
+            "values",
+            "e2e_profile",
+            "invalid_value",
+        ):
             old_v = getattr(base_sig, field_name)
             new_v = getattr(head_sig, field_name)
             if old_v != new_v:
@@ -175,6 +269,7 @@ def _detect_breaking_changes(
                         kind="SIGNAL_MUTATED",
                         entity_id=sig_id,
                         variant=variant,
+                        variants=[variant] if variant else [],
                         reason=f"Signal '{sig_id}' {field_name} changed: {old_v!r} -> {new_v!r}",
                     )
                 )
@@ -204,13 +299,31 @@ def _detect_breaking_changes(
                     ),
                 )
             )
-        if base_frm.is_extended != head_frm.is_extended or base_frm.is_fd != head_frm.is_fd:
+        if (
+            base_frm.bus_type != head_frm.bus_type
+            or base_frm.is_extended != head_frm.is_extended
+            or base_frm.is_fd != head_frm.is_fd
+        ):
             changes.append(
                 BreakingChange(
                     kind="FRAME_FORMAT_CHANGED",
                     entity_id=frm_id,
                     variant=variant,
-                    reason=f"Frame '{frm_id}' CAN/CAN-FD or extended flag changed",
+                    variants=[variant] if variant else [],
+                    reason=(
+                        f"Frame '{frm_id}' bus_type/CAN-FD/extended flag changed "
+                        f"({base_frm.bus_type} -> {head_frm.bus_type})"
+                    ),
+                )
+            )
+        if base_frm.e2e_protection != head_frm.e2e_protection:
+            changes.append(
+                BreakingChange(
+                    kind="FRAME_E2E_CHANGED",
+                    entity_id=frm_id,
+                    variant=variant,
+                    variants=[variant] if variant else [],
+                    reason=f"Frame '{frm_id}' e2e_protection contract changed",
                 )
             )
         if head_frm.dlc < base_frm.dlc:
@@ -278,24 +391,62 @@ def _detect_breaking_changes(
                     ),
                 )
             )
-        base_contract = {
-            "datatypes": [d.model_dump(mode="json") for d in base_svc.datatypes],
-            "methods": [m.model_dump(mode="json") for m in base_svc.methods],
-            "events": [e.model_dump(mode="json") for e in base_svc.events],
-            "fields": [f.model_dump(mode="json") for f in base_svc.fields],
-        }
-        head_contract = {
-            "datatypes": [d.model_dump(mode="json") for d in head_svc.datatypes],
-            "methods": [m.model_dump(mode="json") for m in head_svc.methods],
-            "events": [e.model_dump(mode="json") for e in head_svc.events],
-            "fields": [f.model_dump(mode="json") for f in head_svc.fields],
-        }
-        if base_contract != head_contract and head_svc.major_version <= base_svc.major_version:
+        def _canonical_svc_contract(svc: ServiceInterface) -> dict[str, Any]:
+            def _strip_param(p: Any) -> dict[str, Any]:
+                return {"name": p.name, "type": p.type}
+
+            return {
+                "datatypes": [
+                    {
+                        "name": d.name,
+                        "kind": d.kind,
+                        "fields": [_strip_param(f) for f in d.fields],
+                        "element_type": d.element_type,
+                        "values": d.values,
+                    }
+                    for d in sorted(svc.datatypes, key=lambda x: x.name)
+                ],
+                "methods": [
+                    {
+                        "name": m.name,
+                        "method_id": m.method_id,
+                        "fire_and_forget": m.fire_and_forget,
+                        "inputs": [_strip_param(p) for p in m.inputs],
+                        "outputs": [_strip_param(p) for p in m.outputs],
+                    }
+                    for m in sorted(svc.methods, key=lambda x: (x.method_id, x.name))
+                ],
+                "events": [
+                    {
+                        "name": e.name,
+                        "event_id": e.event_id,
+                        "eventgroup_id": e.eventgroup_id,
+                        "payload": [_strip_param(p) for p in e.payload],
+                    }
+                    for e in sorted(svc.events, key=lambda x: (x.event_id, x.name))
+                ],
+                "fields": [
+                    {
+                        "name": f.name,
+                        "type": f.type,
+                        "has_getter": f.has_getter,
+                        "has_setter": f.has_setter,
+                        "has_notifier": f.has_notifier,
+                    }
+                    for f in sorted(svc.fields, key=lambda x: x.name)
+                ],
+            }
+
+        if (
+            _canonical_svc_contract(base_svc) != _canonical_svc_contract(head_svc)
+            and head_svc.major_version <= base_svc.major_version
+        ):
             changes.append(
                 BreakingChange(
                     kind="SERVICE_MAJOR_VERSION_UNBUMPED",
                     entity_id=svc_id,
                     variant=variant,
+                    variants=[variant] if variant else [],
                     reason=(
                         f"Service '{svc_id}' payload/methods changed without bumping "
                         f"major_version ({base_svc.major_version} -> {head_svc.major_version})"
@@ -303,11 +454,63 @@ def _detect_breaking_changes(
                 )
             )
 
+    # 4. Communication Bindings (transport endpoint / bus / sender changes)
+    for bind_id, base_bind in sorted(base_graph.comm_bindings.items()):
+        head_bind = head_graph.comm_bindings.get(bind_id)
+        if head_bind is None:
+            continue
+        if base_bind.frame_binding is not None and head_bind.frame_binding is not None:
+            bfb = base_bind.frame_binding
+            hfb = head_bind.frame_binding
+            if bfb.bus_ref != hfb.bus_ref or bfb.tx_ecu_ref != hfb.tx_ecu_ref:
+                changes.append(
+                    BreakingChange(
+                        kind="FRAME_BINDING_CHANGED",
+                        entity_id=bind_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=(
+                            f"FrameBinding '{bind_id}' bus/sender changed: "
+                            f"({bfb.bus_ref}, {bfb.tx_ecu_ref}) -> "
+                            f"({hfb.bus_ref}, {hfb.tx_ecu_ref})"
+                        ),
+                    )
+                )
+        elif base_bind.service_binding is not None and head_bind.service_binding is not None:
+            bsb = base_bind.service_binding
+            hsb = head_bind.service_binding
+            if (
+                bsb.bus_ref != hsb.bus_ref
+                or bsb.provider_ecu_ref != hsb.provider_ecu_ref
+                or bsb.vlan_id != hsb.vlan_id
+                or bsb.protocol != hsb.protocol
+                or bsb.port != hsb.port
+                or bsb.multicast_ip != hsb.multicast_ip
+            ):
+                changes.append(
+                    BreakingChange(
+                        kind="SERVICE_BINDING_CHANGED",
+                        entity_id=bind_id,
+                        variant=variant,
+                        variants=[variant] if variant else [],
+                        reason=(
+                            f"ServiceBinding '{bind_id}' transport endpoint changed "
+                            f"(VLAN {bsb.vlan_id} {bsb.protocol}:{bsb.port} -> "
+                            f"VLAN {hsb.vlan_id} {hsb.protocol}:{hsb.port})"
+                        ),
+                    )
+                )
+
     return changes
 
 
-def _build_checked_graph(project: LoadedProject, label: str) -> ArchitectureGraph:
-    graph, diags = build_graph(project)
+def _build_checked_graph(
+    project: LoadedProject,
+    label: str,
+    *,
+    enforce_slot_uniqueness: bool = True,
+) -> ArchitectureGraph:
+    graph, diags = build_graph(project, enforce_slot_uniqueness=enforce_slot_uniqueness)
     if diags:
         first = "; ".join(d.format() for d in diags[:5])
         raise ValueError(f"Architecture '{label}' failed validation: {first}")
@@ -350,25 +553,37 @@ def diff_projects(
     base_label: str,
     head_label: str,
     variant: str | None = None,
+    include_drc: bool = False,
 ) -> DiffReport:
     """Semantically diff two LoadedProjects with per-variant bus-load calculation."""
-    base_full = _build_checked_graph(base_project, base_label)
-    head_full = _build_checked_graph(head_project, head_label)
-
-    # Determine variants to slice (never compute bus load on unsliced 150% superset)
     base_var_ids = {v.id for v in base_project.variants}
     head_var_ids = {v.id for v in head_project.variants}
+    all_var_ids = base_var_ids | head_var_ids
 
-    target_variants = (
-        [variant] if variant is not None else sorted(base_var_ids | head_var_ids)
+    if variant is not None and variant not in all_var_ids:
+        available = ", ".join(sorted(all_var_ids)) or "(none)"
+        raise ValueError(f"Unknown variant '{variant}' (declared: {available})")
+
+    base_full = _build_checked_graph(
+        base_project, base_label, enforce_slot_uniqueness=not bool(base_var_ids)
     )
+    head_full = _build_checked_graph(
+        head_project, head_label, enforce_slot_uniqueness=not bool(head_var_ids)
+    )
+
+    target_variants = [variant] if variant is not None else sorted(all_var_ids)
 
     added_set: set[str] = set()
     removed_set: set[str] = set()
     modified_set: set[str] = set()
     safety_impacted: set[str] = set()
+    if base_project.config.drc.severity_overrides != head_project.config.drc.severity_overrides:
+        safety_impacted.add("arction.yaml:drc.severity_overrides")
+
     all_breaking: list[BreakingChange] = []
-    seen_breaking_keys: set[tuple[str, str, str]] = set()
+    breaking_by_key: dict[tuple[str, str, str], BreakingChange] = {}
+    drc_findings: list[DiffDRCFinding] = []
+    has_drc_errors = False
     bus_load_deltas: list[BusLoadDelta] = []
     affected_ecus: set[str] = set()
     affected_buses: set[str] = set()
@@ -379,6 +594,7 @@ def diff_projects(
         h_graph: ArchitectureGraph | None,
         var_name: str,
     ) -> None:
+        nonlocal has_drc_errors
         b_snaps = _entity_snapshots(b_graph) if b_graph is not None else {}
         h_snaps = _entity_snapshots(h_graph) if h_graph is not None else {}
 
@@ -405,9 +621,30 @@ def diff_projects(
         if b_graph is not None and h_graph is not None:
             for bc in _detect_breaking_changes(b_graph, h_graph, variant=var_name):
                 dedup_key = (bc.kind, bc.entity_id, bc.reason)
-                if dedup_key not in seen_breaking_keys:
-                    seen_breaking_keys.add(dedup_key)
+                existing = breaking_by_key.get(dedup_key)
+                if existing is None:
+                    if not bc.variants and var_name:
+                        bc = bc.model_copy(update={"variants": [var_name]})
+                    breaking_by_key[dedup_key] = bc
                     all_breaking.append(bc)
+                elif var_name and var_name not in existing.variants:
+                    existing.variants.append(var_name)
+
+        if include_drc and h_graph is not None:
+            engine = create_default_engine(h_graph.config)
+            for finding in engine.run(h_graph):
+                if finding.severity == Severity.ERROR:
+                    has_drc_errors = True
+                drc_findings.append(
+                    DiffDRCFinding(
+                        variant=var_name,
+                        severity=finding.severity.value,
+                        rule_id=finding.rule_id,
+                        entity_id=finding.entity_id,
+                        location=finding.location.format() if finding.location else "-",
+                        message=finding.message,
+                    )
+                )
 
         b_loads = compute_bus_loads(b_graph) if b_graph is not None else {}
         h_loads = compute_bus_loads(h_graph) if h_graph is not None else {}
@@ -463,6 +700,13 @@ def diff_projects(
     else:
         compare_pair(base_full, head_full, "default")
 
+    # Entities moved between trims appear in both added_set and removed_set -> classify as modified
+    reassigned = added_set & removed_set
+    if reassigned:
+        added_set -= reassigned
+        removed_set -= reassigned
+        modified_set |= reassigned
+
     subgraph_mmd = render_diff_subgraph_mermaid(
         head_full,
         added_ids=added_set,
@@ -483,6 +727,8 @@ def diff_projects(
         has_breaking_changes=bool(all_breaking),
         requires_safety_review=bool(safety_impacted),
         safety_impacted_entities=sorted(safety_impacted),
+        drc_findings=drc_findings,
+        has_drc_errors=has_drc_errors,
         bus_load_deltas=bus_load_deltas,
         affected_ecus=sorted(affected_ecus),
         affected_buses=sorted(affected_buses),
@@ -497,6 +743,7 @@ def diff_architectures(
     *,
     repo_dir: Path | None = None,
     variant: str | None = None,
+    include_drc: bool = False,
 ) -> DiffReport:
     """Semantically diff two Git refs or local architecture directories."""
     with (
@@ -511,6 +758,7 @@ def diff_architectures(
             base_label=base_ref_or_path,
             head_label=head_ref_or_path,
             variant=variant,
+            include_drc=include_drc,
         )
 
 
@@ -539,10 +787,23 @@ def render_diff_markdown(report: DiffReport) -> str:
 
     if report.breaking_changes:
         lines.append("### Breaking Interface Changes")
-        lines.append("| Kind | Entity | Reason |")
-        lines.append("| :--- | :--- | :--- |")
+        lines.append("| Kind | Entity | Variants | Reason |")
+        lines.append("| :--- | :--- | :--- | :--- |")
         for bc in report.breaking_changes:
-            lines.append(f"| `{bc.kind}` | `{bc.entity_id}` | {bc.reason} |")
+            v_str = ", ".join(bc.variants) if bc.variants else (bc.variant or "-")
+            reason_esc = bc.reason.replace("|", "\\|").replace("\n", " ")
+            lines.append(f"| `{bc.kind}` | `{bc.entity_id}` | `{v_str}` | {reason_esc} |")
+        lines.append("")
+
+    if report.drc_findings:
+        lines.append("### Automotive DRC Findings")
+        lines.append("| Variant | Severity | Rule | Location | Message |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- |")
+        for f in report.drc_findings:
+            msg_esc = f.message.replace("|", "\\|").replace("\n", " ")
+            lines.append(
+                f"| `{f.variant}` | **{f.severity}** | `{f.rule_id}` | `{f.location}` | {msg_esc} |"
+            )
         lines.append("")
 
     lines.append("### Per-Variant Bus Load Deltas")

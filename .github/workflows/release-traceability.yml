@@ -1,0 +1,83 @@
+name: Arction Release & ALM Traceability Sync
+
+# Triggered on semantic version release tags (v*) to publish immutable SHA-256
+# checksummed bundles (DBC, ARXML, C99, Lua, ICD, Timing, Safety FMEA/FTA,
+# SysML v2, ECAD Harness, Traceability Matrix) and synchronize release baselines
+# back to the configured ALM system.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-traceability:
+    runs-on: ubuntu-latest
+    env:
+      ALM_TOKEN: ${{ secrets.ALM_TOKEN }}
+      ALM_USER: ${{ secrets.ALM_USER }}
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Arction runtime Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: arction-runtime:release
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate & compile full Phase 3 release bundles (--all-variants)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:release \
+            check examples/auto_headlight_poc --all-variants
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:release \
+            drc examples/auto_headlight_poc --strict --all-variants
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:release \
+            build examples/auto_headlight_poc --all-variants --out dist/release
+
+      - name: Verify ALM requirements (offline file provider or configured ALM)
+        run: |
+          docker run --rm \
+            -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
+            -e ARCTION_ALM_USER="${ALM_USER}" \
+            -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:release \
+            alm verify examples/auto_headlight_poc --strict
+
+      - name: Package release archive & publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -c "import shutil; shutil.make_archive('dist/arction-${GITHUB_REF_NAME}', 'zip', 'dist/release')"
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/arction-${GITHUB_REF_NAME}.zip" \
+            --title "Arction ${GITHUB_REF_NAME}" \
+            --generate-notes
+
+      - name: Push release baseline & trace links to external ALM
+        if: env.ALM_TOKEN != ''
+        run: |
+          docker run --rm \
+            -e GITHUB_SHA="${GITHUB_SHA}" \
+            -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
+            -e ARCTION_ALM_USER="${ALM_USER}" \
+            -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:release \
+            alm push examples/auto_headlight_poc \
+              --tag "${GITHUB_REF_NAME}" \
+              --bundle dist/release \
+              --release-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+
+      - name: Skip external ALM push notice when ALM_TOKEN secret is not configured
+        if: env.ALM_TOKEN == ''
+        run: |
+          echo "::notice::ALM_TOKEN secret not configured; skipping external ALM push (GitHub Release assets published)."

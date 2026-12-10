@@ -23,6 +23,9 @@ from arction.schema.common import ASIL
 def _clone(tmp_path: Path, example_poc_dir: Path, name: str = "poc") -> Path:
     dst = tmp_path / name
     shutil.copytree(example_poc_dir, dst)
+    sdir = dst / "safety"
+    if sdir.exists():
+        shutil.rmtree(sdir)
     return dst
 
 
@@ -56,15 +59,13 @@ def test_fmea_fta_impact_and_determinism(tmp_path: Path, example_poc_dir: Path) 
 def test_drc_saf_005_common_cause_vs_independent_power_domain(
     tmp_path: Path, example_poc_dir: Path
 ) -> None:
-    # Case A: power_in_redundant on SAME PowerDomain (pwr:pdc_main) -> DRC-SAF-005 ERROR
+    # Case A: point power_in_redundant to SAME PowerDomain (pwr:pdc_main) -> DRC-SAF-005 ERROR
     repo_bad = _clone(tmp_path, example_poc_dir, "bad")
     cc_bad = repo_bad / "topology" / "ecus" / "central_compute.yaml"
     cc_bad.write_text(
         cc_bad.read_text(encoding="utf-8").replace(
-            "      max_current_a: 25.0",
-            "      max_current_a: 25.0\n    power_in_redundant:\n"
-            "      source_ref: pwr:pdc_main.efuse_04\n      nominal_voltage_v: 12.0\n"
-            "      max_current_a: 5.0",
+            "source_ref: pwr:pdc_backup.efuse_01",
+            "source_ref: pwr:pdc_main.efuse_04",
         ),
         encoding="utf-8",
     )
@@ -78,36 +79,10 @@ def test_drc_saf_005_common_cause_vs_independent_power_domain(
         for f in f_bad
     )
 
-    # Case B: power_in_redundant on SEPARATE PowerDomain (pwr:pdc_backup) -> PASS + DEGRADED
-    repo_ok = _clone(tmp_path, example_poc_dir, "ok")
-    pdc_ok = repo_ok / "topology" / "power" / "pdc_distribution.yaml"
-    pdc_ok.write_text(
-        pdc_ok.read_text(encoding="utf-8")
-        + """
-  - id: pwr:pdc_backup
-    name: BackupPowerDistributionCenter
-    description: Independent secondary 12V backup PDC for central compute redundancy.
-    supply_voltage_v: 12.0
-    channels:
-      - id: pwr:pdc_backup.efuse_01
-        name: eFuse_Backup_CentralCompute
-        rated_current_a: 40.0
-        wire_gauge_mm2: 4.0
-        wake_capable: true
-""",
-        encoding="utf-8",
+    # Case B: default example has power_in_redundant on SEPARATE PowerDomain (pwr:pdc_backup)
+    g_ok, diags_ok = build_graph(
+        slice_project_variant(load_project(example_poc_dir), "flagship_ev")
     )
-    cc_ok = repo_ok / "topology" / "ecus" / "central_compute.yaml"
-    cc_ok.write_text(
-        cc_ok.read_text(encoding="utf-8").replace(
-            "      max_current_a: 25.0",
-            "      max_current_a: 25.0\n    power_in_redundant:\n"
-            "      source_ref: pwr:pdc_backup.efuse_01\n      nominal_voltage_v: 12.0\n"
-            "      max_current_a: 25.0",
-        ),
-        encoding="utf-8",
-    )
-    g_ok, diags_ok = build_graph(slice_project_variant(load_project(repo_ok), "flagship_ev"))
     assert diags_ok == []
     assert RedundancyIndependenceRule().check(g_ok) == []
 

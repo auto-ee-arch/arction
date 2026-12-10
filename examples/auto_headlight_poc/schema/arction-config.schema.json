@@ -1,5 +1,150 @@
 {
   "$defs": {
+    "AlmSettings": {
+      "additionalProperties": false,
+      "description": "ALM connector settings (credentials always read from environment variables).",
+      "properties": {
+        "approved_statuses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Approved Statuses",
+          "type": "array"
+        },
+        "asil_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asil Field"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "file_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Path"
+        },
+        "jira_api_version": {
+          "default": "cloud_v3",
+          "enum": [
+            "cloud_v3",
+            "dc_v2"
+          ],
+          "title": "Jira Api Version",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "enum": [
+                "jira",
+                "codebeamer",
+                "polarion",
+                "file"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "req_id_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Req Id Field"
+        },
+        "token_env": {
+          "default": "ARCTION_ALM_TOKEN",
+          "title": "Token Env",
+          "type": "string"
+        },
+        "user_env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "User Env"
+        }
+      },
+      "title": "AlmSettings",
+      "type": "object"
+    },
+    "AnalysisSettings": {
+      "additionalProperties": false,
+      "description": "Quantitative timing & bus analysis configuration.",
+      "properties": {
+        "can_stuffing": {
+          "default": "iso_11898_1",
+          "enum": [
+            "iso_11898_1",
+            "factor_1_2"
+          ],
+          "title": "Can Stuffing",
+          "type": "string"
+        },
+        "latency_model": {
+          "default": "wcrt",
+          "enum": [
+            "wcrt",
+            "summation"
+          ],
+          "title": "Latency Model",
+          "type": "string"
+        }
+      },
+      "title": "AnalysisSettings",
+      "type": "object"
+    },
     "DRCSettings": {
       "additionalProperties": false,
       "description": "Project-wide Design Rule Check thresholds and plugin settings.",
@@ -47,6 +192,43 @@
       },
       "title": "DRCSettings",
       "type": "object"
+    },
+    "SysmlSettings": {
+      "additionalProperties": false,
+      "description": "SysML v2 REST API push configuration.",
+      "properties": {
+        "project_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Name"
+        },
+        "server_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Server Url"
+        },
+        "token_env": {
+          "default": "ARCTION_SYSML_TOKEN",
+          "title": "Token Env",
+          "type": "string"
+        }
+      },
+      "title": "SysmlSettings",
+      "type": "object"
     }
   },
   "$id": "https://arction.dev/schemas/v1/arction-config.schema.json",
@@ -54,6 +236,12 @@
   "additionalProperties": false,
   "description": "Top-level arction.yaml project manifest.",
   "properties": {
+    "alm": {
+      "$ref": "#/$defs/AlmSettings"
+    },
+    "analysis": {
+      "$ref": "#/$defs/AnalysisSettings"
+    },
     "default_variant": {
       "anyOf": [
         {
@@ -81,10 +269,16 @@
       "type": "string"
     },
     "schema_version": {
-      "const": "1.0",
       "default": "1.0",
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
       "title": "Schema Version",
       "type": "string"
+    },
+    "sysml": {
+      "$ref": "#/$defs/SysmlSettings"
     }
   },
   "required": [

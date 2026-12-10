@@ -1,0 +1,231 @@
+"""Jira Cloud (REST v3 `/search/jql`) and Data Center (REST v2 `/search`) ALM provider."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any, Literal
+
+import httpx
+
+from arction.connectors.alm.base import (
+    AlmRequirement,
+    BaselineInfo,
+    PushReport,
+    TraceLink,
+    escape_jql,
+    format_trace_comment,
+    parse_asil_or_none,
+)
+from arction.connectors.http import build_auth_headers, request_with_retry
+
+
+class JiraProvider:
+    """Jira Cloud v3 (`/rest/api/3/search/jql`) and Data Center v2 (`/rest/api/2/search`)."""
+
+    provider_name = "jira"
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        project: str | None = None,
+        api_version: Literal["cloud_v3", "dc_v2"] = "cloud_v3",
+        token_env: str = "ARCTION_ALM_TOKEN",
+        user_env: str | None = "ARCTION_ALM_USER",
+        req_id_field: str | None = None,
+        asil_field: str | None = None,
+        timeout_s: float = 30.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.project = project
+        self.api_version = api_version
+        self.token_env = token_env
+        self.user_env = user_env
+        self.req_id_field = req_id_field
+        self.asil_field = asil_field
+        self.timeout_s = timeout_s
+
+    def _client(self) -> httpx.Client:
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            **build_auth_headers(
+                token_env=self.token_env,
+                user_env=self.user_env,
+                required=True,
+            ),
+        }
+        return httpx.Client(base_url=self.base_url, headers=headers, timeout=self.timeout_s)
+
+    def _build_jql(self, req_ids: Sequence[str]) -> str:
+        quoted = ", ".join(f'"{escape_jql(rid)}"' for rid in sorted(set(req_ids)))
+        if self.req_id_field:
+            field_expr = f'"{escape_jql(self.req_id_field)}" in ({quoted})'
+        else:
+            field_expr = f"key in ({quoted})"
+        if self.project:
+            return f'project = "{escape_jql(self.project)}" AND {field_expr}'
+        return field_expr
+
+    def _parse_issue(self, issue: dict[str, Any]) -> AlmRequirement:
+        key = str(issue.get("key", ""))
+        fields: dict[str, Any] = issue.get("fields", {}) or {}
+        req_id = (
+            str(fields.get(self.req_id_field) or key) if self.req_id_field else key
+        )
+        title = str(fields.get("summary") or req_id)
+        raw_desc = fields.get("description")
+        desc = raw_desc if isinstance(raw_desc, str) else ""
+        status_obj = fields.get("status")
+        status = (
+            str(status_obj.get("name", ""))
+            if isinstance(status_obj, dict)
+            else str(status_obj or "")
+        )
+        raw_asil = fields.get(self.asil_field) if self.asil_field else None
+        if isinstance(raw_asil, dict):
+            raw_asil = raw_asil.get("value") or raw_asil.get("name")
+        return AlmRequirement(
+            req_id=req_id,
+            alm_key=key,
+            title=title,
+            description=desc,
+            status=status,
+            asil=parse_asil_or_none(raw_asil),
+            url=f"{self.base_url}/browse/{key}",
+        )
+
+    def fetch(self, req_ids: Sequence[str]) -> dict[str, AlmRequirement]:
+        if not req_ids:
+            return {}
+        jql = self._build_jql(req_ids)
+        fields_list = ["summary", "description", "status"]
+        if self.req_id_field:
+            fields_list.append(self.req_id_field)
+        if self.asil_field:
+            fields_list.append(self.asil_field)
+
+        found: dict[str, AlmRequirement] = {}
+        with self._client() as client:
+            if self.api_version == "cloud_v3":
+                next_token: str | None = None
+                while True:
+                    payload: dict[str, Any] = {
+                        "jql": jql,
+                        "fields": fields_list,
+                        "maxResults": 100,
+                    }
+                    if next_token:
+                        payload["nextPageToken"] = next_token
+                    resp = request_with_retry(
+                        client, "POST", "/rest/api/3/search/jql", json=payload
+                    )
+                    data: dict[str, Any] = resp.json()
+                    for issue in data.get("issues", []):
+                        req = self._parse_issue(issue)
+                        found[req.req_id] = req
+                    if data.get("isLast", True) or not data.get("nextPageToken"):
+                        break
+                    next_token = str(data["nextPageToken"])
+            else:
+                start_at = 0
+                while True:
+                    resp = request_with_retry(
+                        client,
+                        "POST",
+                        "/rest/api/2/search",
+                        json={
+                            "jql": jql,
+                            "fields": fields_list,
+                            "startAt": start_at,
+                            "maxResults": 100,
+                        },
+                    )
+                    data = resp.json()
+                    issues = data.get("issues", [])
+                    for issue in issues:
+                        req = self._parse_issue(issue)
+                        found[req.req_id] = req
+                    start_at += len(issues)
+                    total = int(data.get("total", len(issues)))
+                    if not issues or start_at >= total:
+                        break
+        return found
+
+    def push_trace(
+        self,
+        baseline: BaselineInfo,
+        links: Sequence[TraceLink],
+    ) -> PushReport:
+        api_prefix = "/rest/api/3" if self.api_version == "cloud_v3" else "/rest/api/2"
+        fetched = self.fetch([ln.req_id for ln in links])
+        updated: list[str] = []
+        skipped: list[str] = []
+
+        with self._client() as client:
+            for link in sorted(links, key=lambda x: x.req_id):
+                alm_req = fetched.get(link.req_id)
+                issue_key = link.alm_key or (alm_req.alm_key if alm_req else None)
+                if not issue_key:
+                    skipped.append(link.req_id)
+                    continue
+
+                # 1. Idempotent remote link keyed by globalId
+                request_with_retry(
+                    client,
+                    "POST",
+                    f"{api_prefix}/issue/{issue_key}/remotelink",
+                    json={
+                        "globalId": f"arction-baseline:{baseline.tag}",
+                        "object": {
+                            "url": baseline.release_url
+                            or f"https://arction.local/baseline/{baseline.tag}",
+                            "title": (
+                                f"Arction Baseline {baseline.tag} ({baseline.commit_sha[:12]})"
+                            ),
+                        },
+                    },
+                )
+
+                # 2. Trace summary comment (skip duplicate if marker already present)
+                marker = f"arction-baseline:{baseline.tag}"
+                comments_resp = request_with_retry(
+                    client, "GET", f"{api_prefix}/issue/{issue_key}/comment"
+                )
+                existing_comments = comments_resp.json().get("comments", [])
+                already_posted = any(
+                    marker in str(c.get("body", "")) for c in existing_comments
+                )
+                if not already_posted:
+                    text = format_trace_comment(baseline, link)
+                    body_payload: Any = (
+                        {
+                            "type": "doc",
+                            "version": 1,
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [{"type": "text", "text": text}],
+                                }
+                            ],
+                        }
+                        if self.api_version == "cloud_v3"
+                        else text
+                    )
+                    request_with_retry(
+                        client,
+                        "POST",
+                        f"{api_prefix}/issue/{issue_key}/comment",
+                        json={"body": body_payload},
+                    )
+                updated.append(link.req_id)
+
+        return PushReport(
+            provider=self.provider_name,
+            tag=baseline.tag,
+            commit_sha=baseline.commit_sha,
+            updated_count=len(updated),
+            skipped_count=len(skipped),
+            updated_reqs=sorted(updated),
+            skipped_reqs=sorted(skipped),
+        )

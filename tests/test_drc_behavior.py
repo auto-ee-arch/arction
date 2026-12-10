@@ -21,6 +21,9 @@ from arction.exporters.diagram import export_d2, export_mermaid
 def _clone(tmp_path: Path, example_poc_dir: Path) -> Path:
     dst = tmp_path / "poc"
     shutil.copytree(example_poc_dir, dst)
+    beh = dst / "functional" / "behavior"
+    if beh.exists():
+        shutil.rmtree(beh)
     return dst
 
 

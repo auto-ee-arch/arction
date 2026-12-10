@@ -113,6 +113,17 @@
           ],
           "default": null
         },
+        "power_in_redundant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "req_refs": {
           "items": {
             "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
@@ -158,6 +169,40 @@
       "title": "ECU",
       "type": "object"
     },
+    "EcuPinEndpoint": {
+      "additionalProperties": false,
+      "description": "Wire termination on an ECU connector pin.",
+      "properties": {
+        "connector_id": {
+          "pattern": "^conn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Connector Id",
+          "type": "string"
+        },
+        "ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Ecu Ref",
+          "type": "string"
+        },
+        "kind": {
+          "const": "ecu_pin",
+          "default": "ecu_pin",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pin": {
+          "minLength": 1,
+          "title": "Pin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ecu_ref",
+        "connector_id",
+        "pin"
+      ],
+      "title": "EcuPinEndpoint",
+      "type": "object"
+    },
     "FuseChannel": {
       "additionalProperties": false,
       "description": "Protected eFuse or relay channel within a PowerDomain.",
@@ -194,6 +239,19 @@
           "minLength": 1,
           "title": "Name",
           "type": "string"
+        },
+        "output_terminal": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Terminal"
         },
         "rated_current_a": {
           "exclusiveMinimum": 0.0,
@@ -254,6 +312,173 @@
         "rated_current_a"
       ],
       "title": "FuseChannel",
+      "type": "object"
+    },
+    "FuseEndpoint": {
+      "additionalProperties": false,
+      "description": "Wire termination at a PDC/zonal FuseChannel output terminal.",
+      "properties": {
+        "fuse_ref": {
+          "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Fuse Ref",
+          "type": "string"
+        },
+        "kind": {
+          "const": "fuse",
+          "default": "fuse",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fuse_ref"
+      ],
+      "title": "FuseEndpoint",
+      "type": "object"
+    },
+    "Harness": {
+      "additionalProperties": false,
+      "description": "Physical wiring harness assembly grouping splices, inline connectors, and wires.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^hrn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "inline_connectors": {
+          "items": {
+            "$ref": "#/$defs/InlineConnector"
+          },
+          "title": "Inline Connectors",
+          "type": "array"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "splices": {
+          "items": {
+            "$ref": "#/$defs/Splice"
+          },
+          "title": "Splices",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        },
+        "wires": {
+          "items": {
+            "$ref": "#/$defs/Wire"
+          },
+          "title": "Wires",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Harness",
+      "type": "object"
+    },
+    "InlineConnector": {
+      "additionalProperties": false,
+      "description": "Intermediate inline connector joining harness segments.",
+      "properties": {
+        "cavities": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Cavities",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^inl:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "cavities"
+      ],
+      "title": "InlineConnector",
+      "type": "object"
+    },
+    "InlineEndpoint": {
+      "additionalProperties": false,
+      "description": "Wire termination at an inline bulkhead/zone connector cavity.",
+      "properties": {
+        "cavity": {
+          "minLength": 1,
+          "title": "Cavity",
+          "type": "string"
+        },
+        "inline_ref": {
+          "pattern": "^inl:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Inline Ref",
+          "type": "string"
+        },
+        "kind": {
+          "const": "inline",
+          "default": "inline",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "inline_ref",
+        "cavity"
+      ],
+      "title": "InlineEndpoint",
       "type": "object"
     },
     "NetworkBus": {
@@ -558,6 +783,19 @@
       "additionalProperties": false,
       "description": "Power supply connection feeding an ECU from a FuseChannel.",
       "properties": {
+        "connector_id": {
+          "anyOf": [
+            {
+              "pattern": "^conn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Connector Id"
+        },
         "max_current_a": {
           "exclusiveMinimum": 0.0,
           "title": "Max Current A",
@@ -568,6 +806,19 @@
           "exclusiveMinimum": 0.0,
           "title": "Nominal Voltage V",
           "type": "number"
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pin"
         },
         "source_ref": {
           "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
@@ -581,6 +832,215 @@
       ],
       "title": "PowerInput",
       "type": "object"
+    },
+    "Splice": {
+      "additionalProperties": false,
+      "description": "Multi-wire electrical splice within a Harness.",
+      "properties": {
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^splice:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Splice",
+      "type": "object"
+    },
+    "SpliceEndpoint": {
+      "additionalProperties": false,
+      "description": "Wire termination at a harness splice node.",
+      "properties": {
+        "kind": {
+          "const": "splice",
+          "default": "splice",
+          "title": "Kind",
+          "type": "string"
+        },
+        "splice_ref": {
+          "pattern": "^splice:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Splice Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "splice_ref"
+      ],
+      "title": "SpliceEndpoint",
+      "type": "object"
+    },
+    "Wire": {
+      "additionalProperties": false,
+      "description": "Explicit physical wire segment overriding or extending derived harness wires.",
+      "properties": {
+        "bus_ref": {
+          "anyOf": [
+            {
+              "pattern": "^bus:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bus Ref"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "cross_section_mm2": {
+          "exclusiveMinimum": 0.0,
+          "title": "Cross Section Mm2",
+          "type": "number"
+        },
+        "from": {
+          "discriminator": {
+            "mapping": {
+              "ecu_pin": "#/$defs/EcuPinEndpoint",
+              "fuse": "#/$defs/FuseEndpoint",
+              "inline": "#/$defs/InlineEndpoint",
+              "splice": "#/$defs/SpliceEndpoint"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/EcuPinEndpoint"
+            },
+            {
+              "$ref": "#/$defs/SpliceEndpoint"
+            },
+            {
+              "$ref": "#/$defs/InlineEndpoint"
+            },
+            {
+              "$ref": "#/$defs/FuseEndpoint"
+            }
+          ],
+          "title": "From"
+        },
+        "fuse_ref": {
+          "anyOf": [
+            {
+              "pattern": "^pwr:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fuse Ref"
+        },
+        "id": {
+          "pattern": "^wire:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "length_mm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length Mm"
+        },
+        "signal_name": {
+          "default": "",
+          "title": "Signal Name",
+          "type": "string"
+        },
+        "to": {
+          "discriminator": {
+            "mapping": {
+              "ecu_pin": "#/$defs/EcuPinEndpoint",
+              "fuse": "#/$defs/FuseEndpoint",
+              "inline": "#/$defs/InlineEndpoint",
+              "splice": "#/$defs/SpliceEndpoint"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/EcuPinEndpoint"
+            },
+            {
+              "$ref": "#/$defs/SpliceEndpoint"
+            },
+            {
+              "$ref": "#/$defs/InlineEndpoint"
+            },
+            {
+              "$ref": "#/$defs/FuseEndpoint"
+            }
+          ],
+          "title": "To"
+        },
+        "twisted_with": {
+          "anyOf": [
+            {
+              "pattern": "^wire:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Twisted With"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "from",
+        "to",
+        "cross_section_mm2"
+      ],
+      "title": "Wire",
+      "type": "object"
     }
   },
   "$id": "https://arction.dev/schemas/v1/topology.schema.json",
@@ -593,6 +1053,13 @@
         "$ref": "#/$defs/ECU"
       },
       "title": "Ecus",
+      "type": "array"
+    },
+    "harnesses": {
+      "items": {
+        "$ref": "#/$defs/Harness"
+      },
+      "title": "Harnesses",
       "type": "array"
     },
     "networks": {

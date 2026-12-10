@@ -8,13 +8,15 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
-from arction.core.graph import ArchitectureGraph
 from arction.schema.common import ASIL, parse_port_ref
 from arction.schema.functional import FunctionalChain
+
+if TYPE_CHECKING:
+    from arction.core.graph import ArchitectureGraph
 
 ImpactKind = Literal["LOST", "DEGRADED", "UNAFFECTED"]
 FaultGateKind = Literal["TOP", "AND", "OR", "BASIC"]

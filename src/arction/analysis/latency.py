@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from arction.core.graph import ArchitectureGraph
 from arction.schema.common import parse_port_ref
 from arction.schema.functional import FunctionalChain
 from arction.schema.interfaces import Frame
 from arction.schema.topology import NetworkBus
+
+if TYPE_CHECKING:
+    from arction.core.graph import ArchitectureGraph
 
 
 class CanFrameRtaResult(BaseModel):

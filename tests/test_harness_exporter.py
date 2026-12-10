@@ -17,20 +17,24 @@ from arction.exporters.harness import derive_wires, export_harness
 def _clone(tmp_path: Path, example_poc_dir: Path, name: str = "poc") -> Path:
     dst = tmp_path / name
     shutil.copytree(example_poc_dir, dst)
+    hrn = dst / "topology" / "harness"
+    if hrn.exists():
+        shutil.rmtree(hrn)
     return dst
 
 
 def test_harness_derivation_kbl_integrity_and_eth_warning(
     tmp_path: Path, example_poc_dir: Path
 ) -> None:
-    loaded = load_project(example_poc_dir)
+    repo = _clone(tmp_path, example_poc_dir, "no_explicit_hrn")
+    loaded = load_project(repo)
     graph, diags = build_graph(slice_project_variant(loaded, "flagship_ev"))
     assert diags == []
 
     result = derive_wires(graph)
-    # Power-feed wires derived for all 6 ECUs
+    # Power-feed wires derived for all 6 ECUs + 1 redundant power_in on central_compute = 7
     pwr_wires = [w for w in result.wires if w.harness == "hrn:derived_power"]
-    assert len(pwr_wires) == 6
+    assert len(pwr_wires) == 7
     # Eth backbone has 3 ECU pinouts without explicit harness -> HRN-001 warning
     assert any("[HRN-001]" in w and "bus:eth_backbone" in w for w in result.warnings)
 

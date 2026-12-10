@@ -1,7 +1,7 @@
 ecus:
   - id: ecu:central_compute
     name: CentralCompute
-    description: High-performance central vehicle computer hosting lighting arbitration logic.
+    description: High-performance central vehicle computer hosting lighting arbitration logic with dual independent 12V power feeds.
     ecu_type: CENTRAL_COMPUTE
     asil_capability: ASIL_D
     os_platform: AUTOSAR_AP
@@ -11,9 +11,30 @@ ecus:
       source_ref: pwr:pdc_main.efuse_01
       nominal_voltage_v: 12.0
       max_current_a: 25.0
+      connector_id: conn:cc_pwr
+      pin: "P1"
+    power_in_redundant:
+      source_ref: pwr:pdc_backup.efuse_01
+      nominal_voltage_v: 12.0
+      max_current_a: 25.0
+      connector_id: conn:cc_pwr
+      pin: "P2"
     connectors:
       - id: conn:cc_eth
         pins:
           - pin: "E1"
             role: ETH_1000BASE_T1
             description: Automotive Ethernet backbone link to FrontZoneController.
+          - pin: "E2"
+            role: ETH_1000BASE_T1
+            description: Automotive Ethernet backbone link to RearZoneController.
+      - id: conn:cc_pwr
+        pins:
+          - pin: "P1"
+            role: PWR_IN
+            max_current_a: 40.0
+            description: Primary 12V power feed from MainPowerDistributionCenter.
+          - pin: "P2"
+            role: PWR_IN
+            max_current_a: 40.0
+            description: Redundant 12V backup feed from BackupPowerDistributionCenter.

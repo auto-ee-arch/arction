@@ -54,6 +54,19 @@ on:
         description: "Vite base path for static Web Explorer build verification (defaults to /<repo>/)"
         type: string
         default: ""
+      alm_verify:
+        description: "Run ALM requirement verification during PR check"
+        type: boolean
+        default: false
+      alm_verify_blocking:
+        description: "Fail PR check if ALM verification finds errors (requires alm_verify: true)"
+        type: boolean
+        default: false
+    secrets:
+      ALM_TOKEN:
+        required: false
+      ALM_USER:
+        required: false
 
 permissions:
   contents: read
@@ -107,6 +120,20 @@ jobs:
             --repo "${{ inputs.arch_path }}" \
             --include-drc \
             --format markdown --out /workspace/arction-diff.md
+
+      - name: "Stage 2b: ALM Requirement Verification (PR optional)"
+        if: github.event_name == 'pull_request' && inputs.alm_verify
+        continue-on-error: ${{ !inputs.alm_verify_blocking }}
+        env:
+          ARCTION_ALM_TOKEN: ${{ secrets.ALM_TOKEN }}
+          ARCTION_ALM_USER: ${{ secrets.ALM_USER }}
+        run: |
+          docker run --rm \
+            -e ARCTION_ALM_TOKEN \
+            -e ARCTION_ALM_USER \
+            -v "${{ github.workspace }}:/workspace" -w /workspace \
+            "${{ steps.image.outputs.name }}" \
+            alm verify "${{ inputs.arch_path }}" --strict
 
       - name: "Stage 3: Post Sticky PR Visual Review & Enforce Policy Gates"
         if: github.event_name == 'pull_request'

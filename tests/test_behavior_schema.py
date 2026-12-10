@@ -32,6 +32,10 @@ from arction.schema.topology import ECU, PowerInput
 def _copy_poc(tmp_path: Path, poc_path: Path) -> Path:
     dst = tmp_path / "arch"
     shutil.copytree(poc_path, dst)
+    for sub in ("functional/behavior", "safety", "topology/harness"):
+        p = dst / sub
+        if p.exists():
+            shutil.rmtree(p)
     return dst
 
 

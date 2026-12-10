@@ -11,6 +11,11 @@ from rich.console import Console
 from rich.markup import escape as rich_escape
 from rich.table import Table
 
+from arction.cli_commands.alm import alm_app
+from arction.cli_commands.analyze import analyze_app
+from arction.cli_commands.safety import safety_app
+from arction.cli_commands.sysml import sysml_app
+from arction.cli_commands.trace import trace_cmd
 from arction.core.diff import diff_architectures, render_diff_markdown
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import Diagnostic, LoadedProject, export_json_schemas, load_project
@@ -22,8 +27,10 @@ from arction.exporters.c_headers import export_c_headers
 from arction.exporters.dbc import export_dbc
 from arction.exporters.diagram import DiagramView, export_d2, export_mermaid
 from arction.exporters.graph_json import export_graph_json, export_portal_data
+from arction.exporters.harness import export_harness
 from arction.exporters.icd import export_icd, export_icd_html
 from arction.exporters.ldf import export_ldf
+from arction.exporters.sysmlv2 import export_sysmlv2
 from arction.exporters.wireshark import export_wireshark
 from arction.importers.arxml_importer import import_arxml
 from arction.importers.dbc_importer import import_dbc
@@ -32,7 +39,16 @@ AutosarVersion = Literal[
     "r20-11", "r21-11", "r22-11", "r23-11", "r24-11", "r25-11", "r26-11"
 ]
 ExportFormat = Literal[
-    "dbc", "ldf", "icd", "icd-html", "arxml", "c-headers", "wireshark", "graph-json"
+    "dbc",
+    "ldf",
+    "icd",
+    "icd-html",
+    "arxml",
+    "c-headers",
+    "wireshark",
+    "graph-json",
+    "sysmlv2",
+    "harness",
 ]
 
 app = typer.Typer(
@@ -46,6 +62,11 @@ import_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(import_app, name="import")
+app.add_typer(analyze_app, name="analyze")
+app.add_typer(safety_app, name="safety")
+app.add_typer(sysml_app, name="sysml")
+app.add_typer(alm_app, name="alm")
+app.command("trace")(trace_cmd)
 
 console = Console()
 err_console = Console(stderr=True)
@@ -318,6 +339,15 @@ def export_cmd(
             elif fmt == "graph-json":
                 written_json = export_graph_json(graph, target_dir / "graph.json", variant=vid)
                 console.print(f"[green]Wrote[/green] {written_json}")
+            elif fmt == "sysmlv2":
+                for p in export_sysmlv2(graph, target_dir, variant=vid):
+                    console.print(f"[green]Wrote[/green] {p}")
+            elif fmt == "harness":
+                written_hrn, hrn_warns = export_harness(graph, target_dir)
+                for p in written_hrn:
+                    console.print(f"[green]Wrote[/green] {p}")
+                for w in hrn_warns:
+                    console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
     except OSError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
@@ -334,7 +364,7 @@ def diagram(
         typer.Option("--format", "-f", help="Diagram output format."),
     ] = "mermaid",
     view: Annotated[
-        Literal["topology", "functional", "all"],
+        Literal["topology", "functional", "behavior", "all"],
         typer.Option("--view", "-v", help="Architectural viewpoint to render."),
     ] = "all",
     variant: Annotated[
@@ -355,7 +385,7 @@ def diagram(
         path, variant=variant, all_variants=all_variants, use_default_variant=True
     )
     selected: tuple[DiagramView, ...] = (
-        ("topology", "functional") if view == "all" else (view,)
+        ("topology", "functional", "behavior") if view == "all" else (view,)
     )
     try:
         for vid, graph in graphs:

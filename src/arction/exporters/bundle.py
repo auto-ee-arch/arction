@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 from pathlib import Path
 
+from arction.analysis.latency import analyze_latency, render_latency_markdown
+from arction.analysis.safety import analyze_safety, export_safety_artifacts
+from arction.analysis.traceability import export_traceability
 from arction.core.graph import ArchitectureGraph
 from arction.core.slicer import slice_ecu_graph
 from arction.exporters.arxml import export_arxml
 from arction.exporters.c_headers import export_c_headers
 from arction.exporters.dbc import export_dbc
-from arction.exporters.diagram import export_d2, export_mermaid
+from arction.exporters.diagram import DiagramView, export_d2, export_mermaid
 from arction.exporters.graph_json import export_graph_json
+from arction.exporters.harness import derive_wires, export_harness, render_wire_list_csv
 from arction.exporters.icd import export_icd, export_icd_html
 from arction.exporters.ldf import export_ldf
+from arction.exporters.sysmlv2 import export_sysmlv2
 from arction.exporters.wireshark import export_wireshark
 
 
@@ -52,7 +58,7 @@ def build_variant_bundle(
     variant_id: str | None = None,
     autosar_version: str = "r22-11",
 ) -> Path:
-    """Compile a full checksummed bundle (DBC, LDF, ARXML, C99, Lua, ICD, Diagrams, JSON)."""
+    """Compile a full checksummed bundle (DBC..Wireshark + Timing, Safety, SysML, Harness)."""
     _clean_output_dir(out_dir)
     export_dbc(graph, out_dir / "dbc")
     export_ldf(graph, out_dir / "ldf")
@@ -63,9 +69,41 @@ def build_variant_bundle(
     scope = f"Vehicle Variant `{variant_id}`" if variant_id else "Full Architecture"
     export_icd(graph, out_dir / "icd" / "icd.md", scope_label=scope)
     export_icd_html(graph, out_dir / "icd" / "icd.html", scope_label=scope)
-    export_mermaid(graph, out_dir / "diagrams", views=("topology", "functional"))
-    export_d2(graph, out_dir / "diagrams", views=("topology", "functional"))
+
+    views: tuple[DiagramView, ...] = (
+        ("topology", "functional", "behavior")
+        if (graph.state_machines or graph.sequences)
+        else ("topology", "functional")
+    )
+    export_mermaid(graph, out_dir / "diagrams", views=views)
+    export_d2(graph, out_dir / "diagrams", views=views)
+
+    # Phase 3 timing, safety, SysML v2, and harness outputs (deterministic, zero timestamps)
+    timing_dir = out_dir / "timing"
+    timing_dir.mkdir(parents=True, exist_ok=True)
+    latency_rep = analyze_latency(graph, variant=variant_id)
+    (timing_dir / "latency.json").write_text(
+        json.dumps(latency_rep.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (timing_dir / "latency.md").write_text(render_latency_markdown(latency_rep), encoding="utf-8")
+
+    export_safety_artifacts(graph, out_dir / "safety", variant=variant_id)
+    export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
+    export_harness(graph, out_dir / "harness")
     export_graph_json(graph, out_dir / "graph.json", variant=variant_id)
+
+    # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
+    write_sha256_manifest(out_dir)
+    safety_rep = analyze_safety(graph, variant=variant_id, include_unaffected=False)
+    export_traceability(
+        graph,
+        out_dir / "traceability",
+        variant=variant_id,
+        bundle_dir=out_dir,
+        safety_report=safety_rep,
+    )
+    # Re-write manifest to cover traceability outputs too
     write_sha256_manifest(out_dir)
     return out_dir
 
@@ -78,7 +116,7 @@ def build_ecu_slice_bundle(
     variant_id: str | None = None,
     autosar_version: str = "r22-11",
 ) -> Path:
-    """Compile an isolated Tier-1 supplier package (DBC, LDF, ARXML, C99, Lua, ICD, manifest)."""
+    """Compile an isolated Tier-1 supplier package (DBC, LDF, ARXML, C99, Lua, ICD, Harness)."""
     sliced = slice_ecu_graph(graph, ecu_id)
     _clean_output_dir(out_dir)
     export_dbc(sliced, out_dir / "dbc")
@@ -89,5 +127,9 @@ def build_ecu_slice_bundle(
         export_wireshark(sliced, out_dir / "wireshark")
     scope = f"Tier-1 ECU Slice `{ecu_id}`" + (f" (Variant `{variant_id}`)" if variant_id else "")
     export_icd(sliced, out_dir / "icd.md", scope_label=scope)
+    harness_dir = out_dir / "harness"
+    harness_dir.mkdir(parents=True, exist_ok=True)
+    wire_res = derive_wires(sliced)
+    (harness_dir / "wire_list.csv").write_text(render_wire_list_csv(wire_res), encoding="utf-8")
     write_sha256_manifest(out_dir)
     return out_dir

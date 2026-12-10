@@ -56,6 +56,17 @@ class BusLoadDelta(BaseModel):
     delta_pct: float
 
 
+class LatencyDelta(BaseModel):
+    """Per-variant, per-chain WCRT latency delta between base and head."""
+
+    variant: str
+    chain_id: str
+    budget_ms: float
+    base_wcrt_ms: float | None = None
+    head_wcrt_ms: float | None = None
+    delta_ms: float | None = None
+
+
 class DiffReport(BaseModel):
     """Structured semantic diff output for CLI, Markdown PR comments, and CI policy gates."""
 
@@ -72,6 +83,8 @@ class DiffReport(BaseModel):
     drc_findings: list[DiffDRCFinding] = Field(default_factory=list)
     has_drc_errors: bool = False
     bus_load_deltas: list[BusLoadDelta] = Field(default_factory=list)
+    latency_deltas: list[LatencyDelta] = Field(default_factory=list)
+    new_single_point_faults: list[str] = Field(default_factory=list)
     affected_ecus: list[str] = Field(default_factory=list)
     affected_buses: list[str] = Field(default_factory=list)
     affected_chains: list[str] = Field(default_factory=list)
@@ -667,6 +680,8 @@ def diff_projects(
     drc_findings: list[DiffDRCFinding] = []
     has_drc_errors = False
     bus_load_deltas: list[BusLoadDelta] = []
+    latency_deltas: list[LatencyDelta] = []
+    new_spfs: set[str] = set()
     affected_ecus: set[str] = set()
     affected_buses: set[str] = set()
     affected_chains: set[str] = set()
@@ -762,6 +777,59 @@ def diff_projects(
             affected_buses.update(buses)
             affected_chains.update(chains)
 
+        # WCRT latency deltas + new single-point faults (ASIL >= B)
+        from arction.analysis.latency import analyze_latency
+        from arction.analysis.safety import analyze_safety
+
+        b_lat = (
+            {c.chain_id: c for c in analyze_latency(b_graph, variant=var_name).chains}
+            if b_graph is not None
+            else {}
+        )
+        h_lat = (
+            {c.chain_id: c for c in analyze_latency(h_graph, variant=var_name).chains}
+            if h_graph is not None
+            else {}
+        )
+        for cid in sorted(set(b_lat) | set(h_lat)):
+            b_c = b_lat.get(cid)
+            h_c = h_lat.get(cid)
+            b_w = b_c.wcrt_ms if b_c else None
+            h_w = h_c.wcrt_ms if h_c else None
+            if b_w != h_w:
+                delta_w = round(h_w - b_w, 3) if (b_w is not None and h_w is not None) else None
+                latency_deltas.append(
+                    LatencyDelta(
+                        variant=var_name,
+                        chain_id=cid,
+                        budget_ms=(
+                            h_c.budget_ms if h_c is not None else (b_c.budget_ms if b_c else 0.0)
+                        ),
+                        base_wcrt_ms=b_w,
+                        head_wcrt_ms=h_w,
+                        delta_ms=delta_w,
+                    )
+                )
+
+        if h_graph is not None and (local_added or local_modified or local_removed):
+            b_spf_set = (
+                {
+                    f"{s.chain_id}::{s.failure_mode_id}"
+                    for s in analyze_safety(
+                        b_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
+                    ).single_point_faults
+                }
+                if b_graph is not None
+                else set()
+            )
+            h_spf_set = {
+                f"{s.chain_id}::{s.failure_mode_id}"
+                for s in analyze_safety(
+                    h_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
+                ).single_point_faults
+            }
+            new_spfs.update(h_spf_set - b_spf_set)
+
     if target_variants:
         for vid in target_variants:
             b_sliced = (
@@ -812,6 +880,8 @@ def diff_projects(
         drc_findings=drc_findings,
         has_drc_errors=has_drc_errors,
         bus_load_deltas=bus_load_deltas,
+        latency_deltas=latency_deltas,
+        new_single_point_faults=sorted(new_spfs),
         affected_ecus=sorted(affected_ecus),
         affected_buses=sorted(affected_buses),
         affected_chains=sorted(affected_chains),
@@ -901,6 +971,25 @@ def render_diff_markdown(report: DiffReport) -> str:
     else:
         lines.append("_No CAN/CAN-FD/LIN buses evaluated._")
     lines.append("")
+
+    if report.latency_deltas:
+        lines.append("### WCRT E2E Latency Deltas")
+        lines.append("| Variant | Chain | Budget (ms) | Base WCRT (ms) | Head WCRT (ms) | Delta |")
+        lines.append("| :--- | :--- | ---: | ---: | ---: | ---: |")
+        for ld in report.latency_deltas:
+            b_s = f"{ld.base_wcrt_ms:.3f}" if ld.base_wcrt_ms is not None else "-"
+            h_s = f"{ld.head_wcrt_ms:.3f}" if ld.head_wcrt_ms is not None else "UNBOUNDED"
+            d_s = f"{ld.delta_ms:+.3f}ms" if ld.delta_ms is not None else "-"
+            lines.append(
+                f"| `{ld.variant}` | `{ld.chain_id}` | {ld.budget_ms:g} | {b_s} | {h_s} | {d_s} |"
+            )
+        lines.append("")
+
+    if report.new_single_point_faults:
+        lines.append("### New Single-Point Faults Introduced (ASIL >= ASIL_B)")
+        for spf in report.new_single_point_faults[:20]:
+            lines.append(f"- `{spf}`")
+        lines.append("")
 
     lines.append("### Impact Summary")
     lines.append(

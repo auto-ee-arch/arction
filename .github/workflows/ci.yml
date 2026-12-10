@@ -43,7 +43,21 @@ jobs:
           docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
             arction drc examples/auto_headlight_poc --strict --all-variants
           docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction alm verify examples/auto_headlight_poc --strict
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction analyze latency examples/auto_headlight_poc --variant flagship_ev
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction safety impact examples/auto_headlight_poc pwr:pdc_main.efuse_04 --min-asil ASIL_B
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction safety impact examples/auto_headlight_poc pwr:pdc_main.efuse_01 --min-asil ASIL_B
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction export examples/auto_headlight_poc --format sysmlv2 --out dist/ci-sysmlv2
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction export examples/auto_headlight_poc --format harness --out dist/ci-harness
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
             arction build examples/auto_headlight_poc --all-variants --out dist/ci-release
+          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
+            arction trace examples/auto_headlight_poc --bundle dist/ci-release/flagship_ev --out dist/ci-trace.md
           docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \
             arction slice examples/auto_headlight_poc --ecu ecu:zonal_front --variant flagship_ev --out dist/ci-slice-zf
           docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-dev:ci \

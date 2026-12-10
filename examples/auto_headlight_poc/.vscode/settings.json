@@ -6,6 +6,7 @@
     "./schema/interfaces.schema.json": ["interfaces/**/*.yaml", "interfaces/**/*.yml"],
     "./schema/topology.schema.json": ["topology/**/*.yaml", "topology/**/*.yml"],
     "./schema/deployment.schema.json": ["deployment/**/*.yaml", "deployment/**/*.yml"],
-    "./schema/variants.schema.json": ["variants/**/*.yaml", "variants/**/*.yml"]
+    "./schema/variants.schema.json": ["variants/**/*.yaml", "variants/**/*.yml"],
+    "./schema/safety.schema.json": ["safety/**/*.yaml", "safety/**/*.yml"]
   }
 }

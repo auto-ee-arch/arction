@@ -71,6 +71,10 @@ def _replace(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def differences(base: Sources, docs: Sources) -> list[str]:
+    return [k for k in sorted(base.keys() | docs.keys()) if base.get(k) != docs.get(k)]
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -95,8 +99,8 @@ class Store:
                 _replace(path, before)
         self.journal.unlink()
 
-    def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], None]) -> None:
-        changes = {k: (base.get(k), v) for k, v in docs.items() if base.get(k) != v}
+    def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], object]) -> None:
+        changes = {k: (base.get(k), docs.get(k)) for k in differences(base, docs)}
         if read_sources(self.root) != base:
             raise ValueError(
                 "Files changed outside Studio. Review the diff and reopen the project."
@@ -111,7 +115,10 @@ class Store:
                 path = target(self.root, name)
                 if (path.read_bytes().decode("utf-8") if path.exists() else None) != before:
                     raise ValueError(f"Concurrent modification: {name}")
-                _replace(path, after)
+                if after is None:
+                    path.unlink()
+                else:
+                    _replace(path, after)
             saved = read_sources(self.root)
             if docs != saved:
                 raise ValueError("Saved files differ from the validated snapshot.")

@@ -16,10 +16,27 @@ from arction.editor.documents import (
     parse,
     render,
 )
-from arction.editor.persistence import Sources, Store, read_sources, target
+from arction.editor.persistence import Sources, Store, differences, read_sources, target
 from arction.editor.references import references
 from arction.editor.validation import validate
 from arction.exporters.graph_json import build_graph_json_payload
+
+NESTED = ("channels", "connectors", "wires", "splices", "inline_connectors")
+
+
+def _nested(rows: list[Record]) -> list[Record]:
+    return [
+        {"id": identity(child), "kind": kind, "data": child, "file": row["file"]}
+        for row in rows
+        for kind in NESTED
+        if isinstance(row["data"].get(kind), list)
+        for child in row["data"][kind]
+        if isinstance(child, dict) and identity(child)
+    ]
+
+
+def _read_rows(sources: Sources) -> list[Record]:
+    return entities({k: parse(v) for k, v in sources.items()})
 
 
 class ProjectSession:
@@ -32,8 +49,8 @@ class ProjectSession:
         self.undo: list[Sources] = []
         self.redo: list[Sources] = []
         self.version = 0
-        self.rows = entities({k: parse(v) for k, v in self.sources.items()})
-        self.report = validate(self.root, self.sources)
+        self.rows = _read_rows(self.sources)
+        self.report = validate(self.root, self.sources, self.rows)
 
     def state(self) -> Record:
         return {
@@ -41,7 +58,7 @@ class ProjectSession:
             "version": self.version,
             "rows": self.rows,
             "files": list(self.sources),
-            "dirty": [k for k, v in self.sources.items() if self.base.get(k) != v],
+            "dirty": differences(self.base, self.sources),
             "undo": bool(self.undo),
             "redo": bool(self.redo),
             "issues": self.report.issues,
@@ -49,35 +66,62 @@ class ProjectSession:
         }
 
     def _accept(self, sources: Sources) -> None:
-        rows = entities({k: parse(v) for k, v in sources.items()})
-        report = validate(self.root, sources)
+        rows = _read_rows(sources)
+        report = validate(self.root, sources, rows)
         self.rows, self.sources, self.report = rows, sources, report
         self.version += 1
+
+    def _put(
+        self, docs: dict[str, Record], by_id: dict[str, Record], p: Record, create: bool
+    ) -> None:
+        data = p["data"]
+        if not isinstance(data, dict):
+            raise ValueError("Expected object properties.")
+        if create:
+            kind, name = p["kind"], p["file"]
+            target(self.root, name)
+            if name.split("/")[0] != LAYERS.get(kind):
+                raise ValueError("Select a file in the correct layer.")
+            if name not in docs and any(k.casefold() == name.casefold() for k in docs):
+                raise ValueError("The file already exists under different casing.")
+            if name not in docs:
+                docs[name] = parse("")
+            docs[name].setdefault(kind, []).append(merge(None, data))
+            return
+        row = by_id.get(p["id"])
+        if not row or row["kind"] != p.get("kind", row["kind"]):
+            raise ValueError("Cannot identify a unique source object.")
+        if not row["id"].startswith("@") and identity(data) != row["id"]:
+            raise ValueError("Use Rename to change an ID.")
+        if (
+            row["kind"] == "project"
+            and row["data"].get("design_scope")
+            and not data.get("design_scope")
+        ):
+            data = {**data, "design_scope": row["data"]["design_scope"]}
+        merge(row["data"], data)
 
     def _edit(self, method: str, p: Record) -> Record:
         docs = {k: parse(v) for k, v in self.sources.items()}
         rows = entities(docs)
-        matches = [row for row in rows if row["id"] == p.get("id")]
-        nested = [
-            {"id": child["id"], "kind": kind, "data": child, "file": row["file"]}
-            for row in rows
-            for kind in ("channels", "connectors", "wires", "splices", "inline_connectors")
-            for child in row["data"].get(kind, [])
-            if "id" in child
-        ]
-        if method in {"entity.references", "entity.rename"}:
-            matches.extend(r for r in nested if r["id"] == p["id"])
-        if method == "entity.create":
-            kind, name, data = p["kind"], p["file"], p["data"]
-            target(self.root, name)
-            if name.split("/")[0] != LAYERS[kind]:
-                raise ValueError("Select a file in the correct layer.")
-            if name not in docs and any(k.casefold() == name.casefold() for k in docs):
-                raise ValueError("The file already exists under different casing.")
-            if not identity(data) or any(row["id"] == identity(data) for row in rows):
-                raise ValueError("Enter a new, unique ID.")
-            docs.setdefault(name, parse("")).setdefault(kind, []).append(merge(None, data))
+        by_id = {r["id"]: r for r in rows}
+        if method == "project.batch":
+            # Resolve updates against the original snapshot. All writes below are
+            # private until the entire batch has round-tripped successfully.
+            for entry in p["rows"]:
+                self._put(docs, by_id, entry, entry.get("create") or not entry.get("id"))
+        elif method in {
+            "entity.create",
+            "entity.update",
+            "relation.connect",
+            "relation.disconnect",
+        }:
+            self._put(docs, by_id, p, method == "entity.create")
         else:
+            matches = [row for row in rows if row["id"] == p.get("id")]
+            nested = _nested(rows)
+            if method in {"entity.references", "entity.rename"}:
+                matches.extend(r for r in nested if r["id"] == p["id"])
             if len(matches) != 1:
                 raise ValueError("Cannot identify a unique source object.")
             row = matches[0]
@@ -89,20 +133,14 @@ class ProjectSession:
                     raise ValueError("The manifest cannot be renamed or deleted.")
                 new = p["new"] if method == "entity.rename" else "__reference_query__"
                 if method == "entity.rename" and (
-                    not new or any(r["id"] == new for r in [*rows, *nested])
+                    not new or any(identity(r["data"]) == new for r in [*rows, *nested])
                 ):
                     raise ValueError("Enter a new, unique ID.")
-                refs = references(rows, old, new)
+                # Synthetic handles never represent a unique reference target.
+                refs = [] if old.startswith("@draft:") else references(rows, old, new)
                 if method == "entity.delete":
-                    for field in (
-                        "channels",
-                        "connectors",
-                        "wires",
-                        "splices",
-                        "inline_connectors",
-                    ):
-                        for child in item.get(field, []):
-                            refs.extend(references(rows, child["id"], new))
+                    for child in _nested([row]):
+                        refs.extend(references(rows, child["id"], new))
                     refs = [ref for ref in refs if ref["id"] != old]
                 if method == "entity.references" or p.get("preview"):
                     return {"references": refs}
@@ -112,13 +150,9 @@ class ProjectSession:
                             f"Referenced by {refs[0]['id']} and {len(refs) - 1} other fields."
                             " Disconnect first."
                         )
-                    docs[row["file"]][key].remove(item)
+                    del docs[row["file"]][key][row["index"]]
                 else:
                     item["failure_mode_id" if key == "fmea_ratings" else "id"] = new
-            elif method in {"entity.update", "relation.connect", "relation.disconnect"}:
-                if key != "project" and identity(p["data"]) != old:
-                    raise ValueError("Use Rename to change an ID.")
-                merge(item, p["data"])
             else:
                 raise ValueError("Unsupported command.")
         updated = self.sources.copy()
@@ -159,20 +193,18 @@ class ProjectSession:
                     for name in self.state()["dirty"]
                     for line in difflib.unified_diff(
                         self.base.get(name, "").splitlines(True),
-                        self.sources[name].splitlines(True),
+                        self.sources.get(name, "").splitlines(True),
                         fromfile="a/" + name,
                         tofile="b/" + name,
                     )
                 )
             }
         if method == "project.validate":
-            self.report = validate(self.root, self.sources)
+            self.report = validate(self.root, self.sources, self.rows)
         elif method == "project.save":
-            allow = p.get("allowDrc") is True
-            self.report.check(allow)
-            self.store.commit(
-                self.base, self.sources, lambda saved: validate(self.root, saved).check(allow)
-            )
+            # Save verifies the editable representation. Only release requires
+            # successful compilation and design rule checks.
+            self.store.commit(self.base, self.sources, _read_rows)
             self.base = self.sources
             self.version += 1
         elif method in {"history.undo", "history.redo"}:

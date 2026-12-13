@@ -3,7 +3,7 @@
 from typing import Any
 
 from arction.analysis.safety import make_failure_mode_id
-from arction.core.variant_expr import _tokenize
+from arction.core.variant_expr import VariantExprError, _tokenize
 from arction.editor.documents import Record
 
 REFERENCE_FIELDS = {
@@ -43,7 +43,12 @@ def references(rows: list[Record], old: str, new: str) -> list[Record]:
             if value == old:
                 return new
             if old.isidentifier():
-                for token in reversed(_tokenize(value)):
+                try:
+                    tokens = _tokenize(value)
+                except VariantExprError:
+                    # An unfinished expression has no reliable reference spans.
+                    return value
+                for token in reversed(tokens):
                     if token.kind == "IDENT" and token.value == old:
                         value = value[: token.pos] + new + value[token.pos + len(old) :]
         if key.endswith(("_ref", "_refs")) or key in REFERENCE_FIELDS:

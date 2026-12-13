@@ -120,8 +120,8 @@ function buildSyntheticScaleSnapshot(variant: 'standard_ev' | 'performance_ev'):
     link(chainNodes[i]!, chainNodes[i + 1]!);
   }
 
-  const flLoad = isPerf ? 14.2128 : 11.8044;
-  const rrLoad = isPerf ? 8.8062 : 7.2006;
+  const flLoad = isPerf ? 14.28 : 11.85;
+  const rrLoad = isPerf ? 8.845 : 7.225;
 
   return {
     ...template,
@@ -257,7 +257,8 @@ describe('50+ ECU / 1,000+ Signal Scale & Performance Benchmarks (full_vehicle_5
     const elapsedMs = performance.now() - t0;
 
     if (usingRealScale) {
-      expect(diff.addedIds.length).toBe(138);
+      // 138 structural/signal/allocation entities + 8 performance_ev FMEA failure_mode entities
+      expect(diff.addedIds.length).toBe(146);
     } else {
       expect(diff.addedIds.length).toBeGreaterThan(20);
     }
@@ -274,9 +275,9 @@ describe('50+ ECU / 1,000+ Signal Scale & Performance Benchmarks (full_vehicle_5
     const flBus = diff.busLoadDeltas.find((b) => b.busId === 'bus:canfd_fl');
     const rrBus = diff.busLoadDeltas.find((b) => b.busId === 'bus:canfd_rr');
     expect(flBus).toBeDefined();
-    expect(flBus!.deltaPct).toBeCloseTo(14.2128 - 11.8044, 3);
+    expect(flBus!.deltaPct).toBeCloseTo(14.28 - 11.85, 3);
     expect(rrBus).toBeDefined();
-    expect(rrBus!.deltaPct).toBeCloseTo(8.8062 - 7.2006, 3);
+    expect(rrBus!.deltaPct).toBeCloseTo(8.845 - 7.225, 3);
 
     console.info(
       `[ScalePerf] Diff (+${diff.addedIds.length}/~${diff.modifiedIds.length}/-${diff.removedIds.length}): ${elapsedMs.toFixed(2)} ms`,

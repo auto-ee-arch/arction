@@ -90,6 +90,7 @@ ReqId = Annotated[
     str,
     StringConstraints(pattern=r"^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$"),
 ]
+FunctionId = Annotated[str, StringConstraints(pattern=rf"^fn:{_NS_BODY}$")]
 FunctionalChainId = Annotated[str, StringConstraints(pattern=rf"^fc:{_NS_BODY}$")]
 CompId = Annotated[str, StringConstraints(pattern=rf"^comp:{_NS_BODY}$")]
 PortRef = Annotated[

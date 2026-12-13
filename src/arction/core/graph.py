@@ -8,6 +8,7 @@ from typing import TypeVar
 
 import networkx as nx
 
+from arction.core.design import validate_design
 from arction.core.loader import Diagnostic, LoadedProject
 from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_variant_spec
 from arction.schema.behavior import Sequence as BehaviorSequence
@@ -19,7 +20,7 @@ from arction.schema.deployment import (
     SignalRouting,
     SoftwareAllocation,
 )
-from arction.schema.functional import FunctionalChain, LogicalComponent
+from arction.schema.functional import Function, FunctionalChain, LogicalComponent
 from arction.schema.harness import (
     EcuPinEndpoint,
     Endpoint,
@@ -70,6 +71,7 @@ class ArchitectureGraph:
     locations: dict[str, SourceLocation] = field(default_factory=dict)
 
     requirements: dict[str, RequirementStub] = field(default_factory=dict)
+    functions: dict[str, Function] = field(default_factory=dict)
     components: dict[str, LogicalComponent] = field(default_factory=dict)
     chains: dict[str, FunctionalChain] = field(default_factory=dict)
     state_machines: dict[str, StateMachine] = field(default_factory=dict)
@@ -363,6 +365,10 @@ def build_graph(
         else:
             graph.variants[var.id] = var
 
+    for fn in project.functions:
+        if register_entity(fn.id, "function", fn.asil.value):
+            graph.functions[fn.id] = fn
+
     for comp in project.logical_components:
         if register_entity(comp.id, "component", comp.asil.value):
             graph.components[comp.id] = comp
@@ -569,6 +575,10 @@ def build_graph(
         check_variants(req.variants, req.id, graph.location_of(req.id))
 
     # 3. Validate Functional layer
+    for fn in graph.sorted_values(graph.functions):
+        check_variants(fn.variants, fn.id, graph.location_of(fn.id))
+        check_req_refs(fn.id, fn.req_refs)
+
     for comp in graph.sorted_values(graph.components):
         loc = graph.location_of(comp.id)
         check_req_refs(comp.id, comp.req_refs)
@@ -1956,4 +1966,5 @@ def build_graph(
                     )
                 )
 
+    errors.extend(validate_design(graph))
     return graph, errors

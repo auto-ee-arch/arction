@@ -242,6 +242,11 @@
     "analysis": {
       "$ref": "#/$defs/AnalysisSettings"
     },
+    "author": {
+      "default": "",
+      "title": "Author",
+      "type": "string"
+    },
     "default_variant": {
       "anyOf": [
         {
@@ -260,12 +265,30 @@
       "title": "Description",
       "type": "string"
     },
+    "design_scope": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Design Scope"
+    },
     "drc": {
       "$ref": "#/$defs/DRCSettings"
     },
     "project_name": {
       "minLength": 1,
       "title": "Project Name",
+      "type": "string"
+    },
+    "project_version": {
+      "default": "",
+      "title": "Project Version",
       "type": "string"
     },
     "schema_version": {

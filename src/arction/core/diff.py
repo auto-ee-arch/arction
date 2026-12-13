@@ -186,6 +186,8 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
     snaps: dict[str, tuple[dict[str, Any], ASIL]] = {}
     for req in graph.requirements.values():
         snaps[req.id] = (req.model_dump(mode="json"), req.asil)
+    for fn in graph.functions.values():
+        snaps[fn.id] = (fn.model_dump(mode="json"), fn.asil)
     for comp in graph.components.values():
         snaps[comp.id] = (comp.model_dump(mode="json"), comp.asil)
     for chain in graph.chains.values():

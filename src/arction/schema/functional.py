@@ -9,6 +9,7 @@ from arction.schema.common import (
     BaseEntity,
     CompId,
     FunctionalChainId,
+    FunctionId,
     Identifier,
     InterfaceRef,
     PortRef,
@@ -16,6 +17,14 @@ from arction.schema.common import (
     StrictModel,
     VariantSpec,
 )
+
+
+class Function(BaseEntity):
+    """Logical capability that can be decomposed before selecting components."""
+
+    id: FunctionId
+    parent_ref: FunctionId | None = None
+    component_refs: list[CompId] = Field(default_factory=list)
 
 
 class Port(StrictModel):
@@ -84,6 +93,7 @@ class FunctionalChain(BaseEntity):
 class FunctionalFile(StrictModel):
     """Allowed top-level structure for YAML files under functional/."""
 
+    functions: list[Function] = Field(default_factory=list)
     logical_components: list[LogicalComponent] = Field(default_factory=list)
     functional_chains: list[FunctionalChain] = Field(default_factory=list)
     state_machines: list[StateMachine] = Field(default_factory=list)

@@ -21,7 +21,7 @@ from arction.schema.deployment import (
     SignalRouting,
     SoftwareAllocation,
 )
-from arction.schema.functional import FunctionalChain, FunctionalFile, LogicalComponent
+from arction.schema.functional import Function, FunctionalChain, FunctionalFile, LogicalComponent
 from arction.schema.harness import Harness
 from arction.schema.interfaces import (
     DiagnosticDid,
@@ -75,6 +75,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         schema_filename="functional.schema.json",
         allowed_keys=frozenset(
             {
+                "functions",
                 "logical_components",
                 "functional_chains",
                 "state_machines",
@@ -134,6 +135,7 @@ class LoadedProject:
     root: Path
     config: ArctionConfig
     requirements: list[RequirementStub] = field(default_factory=list)
+    functions: list[Function] = field(default_factory=list)
     logical_components: list[LogicalComponent] = field(default_factory=list)
     functional_chains: list[FunctionalChain] = field(default_factory=list)
     state_machines: list[StateMachine] = field(default_factory=list)
@@ -449,11 +451,13 @@ def _merge_parsed_file(
         project.requirements.extend(parsed.requirements)
         _record_list_locations(raw, "requirements", rel_file, project)
     elif isinstance(parsed, FunctionalFile):
+        project.functions.extend(parsed.functions)
         project.logical_components.extend(parsed.logical_components)
         project.functional_chains.extend(parsed.functional_chains)
         project.state_machines.extend(parsed.state_machines)
         project.sequences.extend(parsed.sequences)
         project.timing_constraints.extend(parsed.timing_constraints)
+        _record_list_locations(raw, "functions", rel_file, project)
         _record_list_locations(raw, "logical_components", rel_file, project)
         _record_list_locations(raw, "functional_chains", rel_file, project)
         _record_list_locations(raw, "state_machines", rel_file, project)

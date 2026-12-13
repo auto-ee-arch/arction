@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity,
-  ArrowRight,
   Check,
   ChevronRight,
   CircleAlert,
@@ -25,6 +24,7 @@ import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
 import { Canvas, storePosition } from './Canvas';
 import { connect, diagram, disconnect, type Link } from './diagram';
+import { Welcome } from './Welcome';
 import { Fields } from './Fields';
 import {
   type Data,
@@ -83,7 +83,7 @@ function Studio() {
   const current: Draft | undefined = draft ?? editing;
   const nestedIds: string[] = editing
     ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
-        (editing.data[key] ?? []).map((child: Data) => child.id).filter(Boolean),
+        (Array.isArray(editing.data[key]) ? editing.data[key] : []).map((child: Data) => child?.id).filter(Boolean),
       )
     : [];
   const modified = !!(draft || project?.dirty.length);
@@ -172,17 +172,14 @@ function Studio() {
       setPanel('Issues');
     }
     setStatus(
-      state.issues.length
+      method === 'project.save' ? 'Saved' : state.issues.length
         ? state.issues.length + ' findings'
-        : method === 'project.save'
-          ? 'Saved'
-          : 'Validation passed',
+        : 'Validation passed',
     );
     return state;
   }
   async function apply(): Promise<State | undefined> {
     if (!draft) return project;
-    if (!form.current?.reportValidity()) return;
     const id = draft.data.id ?? draft.data.failure_mode_id ?? draft.id;
     const operation = draft.create
       ? 'entity.create'
@@ -203,21 +200,13 @@ function Studio() {
       }
       const { diff } = await request('project.diff', {}, state);
       const failures = state.issues.filter((i) => i.severity === 'ERROR');
-      const blocked = failures.some((i) => !i.drc);
       setDialog({
         title: 'Review changes · ' + state.dirty.length + ' files',
         body: (
           <>
-            {blocked ? (
-              <p className="warning">Fix structure and reference errors before saving.</p>
-            ) : failures.length > 0 ? (
-              <p className="warning">Saving will accept {failures.length} design rule errors.</p>
-            ) : null}
-            {failures.map((f, i) => (
-              <p key={i}>
-                {f.variant} · {f.code} · {f.message}
-              </p>
-            ))}
+            {failures.length > 0 && (
+              <p className="warning">{failures.length} errors will remain visible after saving. Resolve them before release.</p>
+            )}
             <pre>
               {diff.split('\n').map((line: string, i: number) => (
                 <div
@@ -230,10 +219,10 @@ function Studio() {
             </pre>
           </>
         ),
-        accept: blocked ? undefined : failures.length ? 'Accept DRC errors and save' : 'Save files',
+        accept: 'Save files',
         action: () =>
           void run(async () => {
-            await mutate('project.save', { allowDrc: failures.length > 0 }, selected, state);
+            await mutate('project.save', {}, selected, state);
             after?.();
           }),
       });
@@ -246,14 +235,20 @@ function Studio() {
       body: 'Unapplied properties and unsaved file changes will be lost if discarded.',
       accept: 'Review and save',
       action: () => review(action),
-      discard: action,
+      discard: () => void run(async () => {
+        if (project?.dirty.length) await mutate('project.discard');
+        select('');
+        action();
+      }),
     });
   }
-  function open(folder: boolean) {
+  function open(folder: boolean | number | Data) {
     leave(
       () =>
         void run(async () => {
-          const opened = await api.request('project.open', { folder });
+          const opened = typeof folder === 'object'
+            ? await api.request('project.create', folder)
+            : await api.request('project.open', typeof folder === 'number' ? { recent: folder } : { folder });
           if (!opened) return;
           setProject(opened);
           select('@project');
@@ -349,7 +344,7 @@ function Studio() {
   );
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (busy) return;
+      if (busy || project?.recovery) return;
       if (dialog) {
         if (e.key === 'Escape') setDialog(undefined);
         return;
@@ -445,27 +440,7 @@ function Studio() {
     </>
   );
   if (!project)
-    return (
-      <main className="studio welcome">
-        <article>
-          <Logo />
-          <div className="eyebrow">ELECTRICAL / ELECTRONIC ARCHITECTURE</div>
-          <h1>Open a project</h1>
-          <p>Choose an Arction project folder or its YAML manifest to start designing.</p>
-          <button className="primary" onClick={() => open(true)}>
-            <FolderOpen />
-            Open project folder
-            <ArrowRight />
-          </button>
-          <button onClick={() => open(false)}>
-            <FileCode2 />
-            Select arction.yaml
-          </button>
-          <small>Offline workspace · Local files only</small>
-        </article>
-        {notice}
-      </main>
-    );
+    return <Welcome busy={busy} error={error} open={open} logo={<Logo />} />;
   const containers = project.rows.filter((r) =>
     view === 'Functions' ? r.kind === 'functional_chains' : view === 'Harness' && r.kind === 'harnesses',
   );
@@ -485,6 +460,9 @@ function Studio() {
         <div className="projectName clip" title={project.root}>
           {project.rows[0]?.data.project_name}
         </div>
+        <button title="Start page" onClick={() => leave(() => { select(''); setProject(undefined); })}>
+          <Plus size={16} /> New
+        </button>
         <button title="Open project folder (Ctrl+O)" onClick={() => open(true)}>
           <FolderOpen size={16} />
           Open
@@ -575,7 +553,7 @@ function Studio() {
                     title={r.id}
                     onClick={() => pick(r.id)}
                   >
-                    {r.kind === 'project' ? 'Project settings' : r.data.name || r.id}
+                    {r.kind === 'project' ? 'Project settings' : String(r.data.name || r.data.title || r.id)}
                   </button>
                 ))}
               </details>
@@ -761,12 +739,26 @@ function Studio() {
                   ? project.issues.map((f, i) => (
                       <button
                         key={i}
-                        onClick={() =>
-                          pick(f.id ?? project.rows.find((r) => r.file === f.file)?.id ?? '')
-                        }
+                        onClick={() => guarded(() => {
+                          const row = project.rows.find((r) => r.id === f.id)
+                            ?? project.rows.find((r) => r.file === f.file);
+                          if (!row) return;
+                          select(row.id);
+                          requestAnimationFrame(() => {
+                            const field = form.current?.querySelector<HTMLElement>('[data-field="' + CSS.escape(f.field ?? '') + '"]');
+                            if (!field) return;
+                            let details = field.closest('details');
+                            while (details) {
+                              details.open = true;
+                              details = details.parentElement?.closest('details') ?? null;
+                            }
+                            field.scrollIntoView({ block: 'center' });
+                            field.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+                          });
+                        })}
                       >
                         <b className={f.severity === 'ERROR' ? 'warning' : ''}>{f.code}</b> {f.variant}{' '}
-                        {f.file}:{f.line} {f.message}
+                        {f.message} {f.hint}
                       </button>
                     ))
                   : 'No findings'
@@ -800,6 +792,7 @@ function Studio() {
         </h3>
         {current ? (
           <form
+            noValidate
             ref={form}
             onSubmit={(e) => {
               e.preventDefault();
@@ -874,6 +867,28 @@ function Studio() {
         {drawing.nodes.length} nodes · {drawing.edges.length} connections{' '}
         <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
       </footer>
+      {project.recovery && (
+        <div className="shade">
+          <div className="modal" role="dialog" aria-modal="true">
+            <h2>Unsaved workspace found</h2>
+            <p>{project.recovery === 'conflict'
+              ? 'The project has changed on disk. Keep the recovery copy and go back, or discard it to use the current files.'
+              : 'Restore your last applied edits or discard the local snapshot and use the saved project.'}</p>
+            <footer className="inline">
+              <button onClick={() => setProject(undefined)}>Back</button>
+              <span />
+              <button className="warning" onClick={() => void run(async () => { await mutate('project.discard'); })}>
+                Discard recovery
+              </button>
+              {project.recovery === 'available' && (
+                <button className="primary" onClick={() => void run(async () => { await mutate('project.restore'); })}>
+                  Restore edits
+                </button>
+              )}
+            </footer>
+          </div>
+        </div>
+      )}
       {notice}
     </main>
   );

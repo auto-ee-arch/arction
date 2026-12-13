@@ -4,6 +4,8 @@ import type { GraphPayload } from '../types/graph';
 export type Data = Record<string, any>;
 export type Row = { id: string; kind: string; file: string; data: Data };
 export type Issue = {
+  field?: string;
+  hint?: string;
   code: string;
   message: string;
   severity: string;
@@ -14,6 +16,7 @@ export type Issue = {
   line?: number;
 };
 export type State = {
+  recovery?: 'available' | 'conflict' | null;
   root: string;
   rows: Row[];
   files: string[];

@@ -46,6 +46,7 @@ class ProjectSession:
         self.store = Store(self.root)
         self.store.recover()
         self.base = self.sources = read_sources(self.root)
+        self.recovery, self.pending = self.store.pending(self.base)
         self.undo: list[Sources] = []
         self.redo: list[Sources] = []
         self.version = 0
@@ -56,6 +57,7 @@ class ProjectSession:
         return {
             "root": str(self.root),
             "version": self.version,
+            "recovery": self.recovery,
             "rows": self.rows,
             "files": list(self.sources),
             "dirty": differences(self.base, self.sources),
@@ -68,6 +70,7 @@ class ProjectSession:
     def _accept(self, sources: Sources) -> None:
         rows = _read_rows(sources)
         report = validate(self.root, sources, rows)
+        self.store.autosave(self.base, sources)
         self.rows, self.sources, self.report = rows, sources, report
         self.version += 1
 
@@ -177,6 +180,21 @@ class ProjectSession:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
             return {**self.state(), "schemas": SCHEMAS, "layers": LAYERS}
+        if method == "project.discard":
+            self._accept(self.base)
+            self.undo.clear()
+            self.redo.clear()
+            self.recovery = self.pending = None
+            return self.state()
+        if method == "project.restore":
+            if self.pending is None or read_sources(self.root) != self.base:
+                raise ValueError("Recovery conflict. The saved files have changed.")
+            self._accept(self.pending)
+            self.undo.append(self.base)
+            self.recovery = self.pending = None
+            return self.state()
+        if self.recovery:
+            raise ValueError("Restore or discard the local recovery copy first.")
         if method == "project.getGraph":
             variant = p["variant"]
             graph = self.report.graphs[variant]
@@ -206,6 +224,7 @@ class ProjectSession:
             # successful compilation and design rule checks.
             self.store.commit(self.base, self.sources, _read_rows)
             self.base = self.sources
+            self.store.autosave(self.base, self.sources)
             self.version += 1
         elif method in {"history.undo", "history.redo"}:
             src, dst = (

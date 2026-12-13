@@ -81,6 +81,35 @@ class Store:
         home = Path(os.environ.get("LOCALAPPDATA", Path.home()))
         key = hashlib.sha256(os.fsencode(os.path.normcase(root))).hexdigest()
         self.journal = home / "ArctionStudio" / "recovery" / (key + ".json")
+        self.snapshot = self.journal.with_suffix(".draft")
+
+    def autosave(self, base: Sources, current: Sources) -> None:
+        if current == base:
+            self.snapshot.unlink(missing_ok=True)
+            return
+        _replace(self.snapshot, json.dumps({"base": base, "sources": current}))
+
+    def pending(self, base: Sources) -> tuple[str | None, Sources | None]:
+        if not self.snapshot.exists():
+            return None, None
+        try:
+            data = json.loads(self.snapshot.read_text(encoding="utf-8"))
+            sources = data["sources"]
+            if not isinstance(sources, dict) or "arction.yaml" not in sources:
+                raise ValueError("Invalid snapshot")
+            for name, text in sources.items():
+                target(self.root, name)
+                if not isinstance(text, str):
+                    raise ValueError("Invalid document")
+            if sources == base:
+                # The last commit completed before its draft could be removed.
+                self.snapshot.unlink()
+                return None, None
+            if data["base"] == base:
+                return "available", sources
+        except (KeyError, TypeError, ValueError):
+            pass
+        return "conflict", None
 
     def recover(self) -> None:
         if not self.journal.exists():

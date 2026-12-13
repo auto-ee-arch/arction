@@ -188,3 +188,40 @@ def test_nested_rename_and_feature_expression(project: ProjectSession) -> None:
     assert not project.report.issues
     assert "headlight_type" not in "".join(project.sources.values())
     rpc(project, "project.save")
+
+
+def test_local_draft_restore_and_discard(project: ProjectSession) -> None:
+    before = read_sources(project.root)
+    rpc(project, "entity.create", kind="requirements", file="requirements/draft.yaml", data={})
+    assert read_sources(project.root) == before
+    restarted = ProjectSession(project.root)
+    assert restarted.state()["recovery"] == "available"
+    with pytest.raises(ValueError, match="Restore or discard"):
+        rpc(restarted, "project.save")
+    restored = rpc(restarted, "project.restore")
+    assert restored["dirty"] == ["requirements/draft.yaml"]
+    assert restored["issues"] and restored["undo"]
+    rpc(restarted, "history.undo")
+    assert not restarted.store.snapshot.exists()
+    rpc(restarted, "history.redo")
+    rpc(restarted, "project.save")
+    assert not restarted.store.snapshot.exists()
+    rpc(restarted, "history.undo")
+    after = ProjectSession(project.root)
+    assert after.state()["recovery"] == "available"
+    assert not rpc(after, "project.discard")["dirty"]
+    assert not after.store.snapshot.exists()
+    assert after.report.issues
+
+
+def test_recovery_conflict_never_overwrites(project: ProjectSession) -> None:
+    rpc(project, "entity.create", kind="requirements", file="requirements/new.yaml", data={})
+    manifest = project.root / "arction.yaml"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    saved = read_sources(project.root)
+    restarted = ProjectSession(project.root)
+    assert restarted.state()["recovery"] == "conflict"
+    with pytest.raises(ValueError, match="conflict"):
+        rpc(restarted, "project.restore")
+    rpc(restarted, "project.discard")
+    assert read_sources(project.root) == saved

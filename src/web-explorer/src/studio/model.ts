@@ -44,9 +44,13 @@ declare global {
 }
 
 export const views = [
+  'Requirements',
+  'Functions',
+  'Interfaces',
   'Topology',
   'Deployment',
-  'Functions',
+  'Variants',
+  'Traceability',
   'Network',
   'Power',
   'Pinout',
@@ -58,9 +62,12 @@ export const views = [
 ] as const;
 export type View = (typeof views)[number];
 export const palettes: Partial<Record<View, string[]>> = {
+  Requirements: ['requirements'],
+  Interfaces: ['logical_components', 'functional_chains', 'signals', 'services'],
+  Variants: ['variants','features'],
   Topology: ['ecus', 'networks'],
   Deployment: ['logical_components', 'ecus', 'software_allocations'],
-  Functions: ['logical_components', 'functional_chains', 'signals', 'services'],
+  Functions: ['functions', 'logical_components'],
   Network: ['signals', 'frames', 'services', 'networks', 'communication_bindings', 'signal_routings'],
   Power: ['power_domains', 'ecus'],
   Pinout: ['ecus', 'logical_components', 'networks', 'pinout_mappings'],
@@ -76,6 +83,10 @@ export function label(name: string) {
     );
 }
 export const singular: Record<string, string> = {
+  functions: 'Function',
+  requirements: 'Requirement',
+  variants: 'Variant',
+  features: 'Feature',
   ecus: 'ECU',
   networks: 'Bus',
   logical_components: 'Component',

@@ -222,10 +222,12 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
     return last_loc
 
 
-def _parse_yaml_file(path: Path, rel_file: str) -> tuple[Any, Diagnostic | None]:
+def _parse_yaml_file(
+    path: Path, rel_file: str, content: str | None = None
+) -> tuple[Any, Diagnostic | None]:
     yaml = YAML(typ="rt")
     try:
-        text = path.read_text(encoding="utf-8")
+        text = content if content is not None else path.read_text(encoding="utf-8")
         data = yaml.load(text)
     except YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
@@ -280,23 +282,21 @@ def _record_list_locations(
                     if isinstance(n_item, CommentedMap) and isinstance(n_item.get("id"), str):
                         n_pos = nested_seq.lc.item(n_idx)
                         n_loc = (
-                            SourceLocation(
-                                file=rel_file, line=n_pos[0] + 1, column=n_pos[1] + 1
-                            )
+                            SourceLocation(file=rel_file, line=n_pos[0] + 1, column=n_pos[1] + 1)
                             if n_pos is not None
                             else _extract_location(n_item, rel_file)
                         )
                         project.register_location(n_item["id"], n_loc)
 
 
-def load_project(root: Path) -> LoadedProject:
+def load_project(root: Path, *, sources: dict[str, str] | None = None) -> LoadedProject:
     """Discover and parse an Arction repository into a LoadedProject."""
     root = root.resolve()
     config_path = root / "arction.yaml"
     errors: list[Diagnostic] = []
 
     fallback_name = root.name or "arction-project"
-    if not config_path.is_file():
+    if not (config_path.is_file() if sources is None else "arction.yaml" in sources):
         dummy_config = ArctionConfig(project_name=fallback_name)
         errors.append(
             Diagnostic(
@@ -307,7 +307,9 @@ def load_project(root: Path) -> LoadedProject:
         )
         return LoadedProject(root=root, config=dummy_config, errors=errors)
 
-    raw_cfg, cfg_err = _parse_yaml_file(config_path, "arction.yaml")
+    raw_cfg, cfg_err = _parse_yaml_file(
+        config_path, "arction.yaml", None if sources is None else sources["arction.yaml"]
+    )
     if cfg_err is not None:
         return LoadedProject(
             root=root,
@@ -356,23 +358,30 @@ def load_project(root: Path) -> LoadedProject:
 
     for spec in LAYER_SPECS:
         layer_dir = root / spec.directory
-        if not layer_dir.is_dir():
-            continue
+        if sources is None:
+            if not layer_dir.is_dir():
+                continue
 
-        yaml_files = sorted(
-            (
-                p
-                for p in layer_dir.rglob("*")
-                if p.is_file()
-                and p.suffix in {".yaml", ".yml"}
-                and not any(part.startswith(".") for part in p.relative_to(layer_dir).parts)
-            ),
-            key=lambda p: p.relative_to(root).as_posix(),
-        )
+            yaml_files = sorted(
+                (
+                    p
+                    for p in layer_dir.rglob("*")
+                    if p.is_file()
+                    and p.suffix in {".yaml", ".yml"}
+                    and not any(part.startswith(".") for part in p.relative_to(layer_dir).parts)
+                ),
+                key=lambda p: p.relative_to(root).as_posix(),
+            )
 
+        else:
+            yaml_files = [
+                root / name for name in sorted(sources) if name.startswith(spec.directory + "/")
+            ]
         for file_path in yaml_files:
             rel_file = file_path.relative_to(root).as_posix()
-            raw, parse_err = _parse_yaml_file(file_path, rel_file)
+            raw, parse_err = _parse_yaml_file(
+                file_path, rel_file, None if sources is None else sources[rel_file]
+            )
             if parse_err is not None:
                 project.errors.append(parse_err)
                 continue
@@ -492,9 +501,7 @@ def _merge_parsed_file(
         _record_list_locations(raw, "variants", rel_file, project)
     elif isinstance(parsed, SafetyFile):
         project.fmea_ratings.extend(parsed.fmea_ratings)
-        _record_list_locations(
-            raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id"
-        )
+        _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
 
 
 def export_json_schemas(out_dir: Path) -> list[Path]:

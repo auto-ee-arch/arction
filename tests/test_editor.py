@@ -1,0 +1,138 @@
+"""Integration tests against an isolated copy of the complete reference architecture."""
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from arction.editor import persistence
+from arction.editor.documents import merge, parse, render
+from arction.editor.persistence import Store, read_sources
+from arction.editor.session import ProjectSession
+
+EXAMPLE = Path(__file__).parents[1] / "examples/auto_headlight_poc"
+FRAME = "frm:front_can.sensor_cluster_01"
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ProjectSession:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    return ProjectSession(shutil.copytree(EXAMPLE, tmp_path / "Vehicle 01") / "arction.yaml")
+
+
+def rpc(s: ProjectSession, method: str, **kwargs: Any) -> Any:
+    return json.loads(json.dumps(s.call(method, {"version": s.version, **kwargs})))
+
+
+def test_edit_save_reopen(project: ProjectSession) -> None:
+    original = read_sources(project.root)
+    row = rpc(project, "entity.get", id=FRAME)
+    row["data"]["cycle_time_ms"] = 25
+    assert rpc(project, "entity.update", **row)["dirty"] == [row["file"]]
+    assert "cycle_time_ms: 25" in rpc(project, "project.diff")["diff"]
+    assert read_sources(project.root) == original
+    assert rpc(project, "history.undo")["dirty"] == []
+    rpc(project, "history.redo")
+    with pytest.raises(ValueError, match="stale"):
+        project.call("project.save", {"version": 0})
+    rpc(project, "project.save")
+    original[row["file"]] = original[row["file"]].replace(
+        "cycle_time_ms: 20", "cycle_time_ms: 25", 1
+    )
+    assert read_sources(project.root) == original
+    reopened = ProjectSession(project.root)
+    assert not reopened.report.issues
+    for v in ("base_ev", "flagship_ev"):
+        assert rpc(reopened, "project.getGraph", variant=v)["preview"][FRAME]["cycle_time_ms"] == 25
+
+
+def test_references_and_rollback(project: ProjectSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = "ecu:zonal_front"
+    p = {"id": old, "new": "ecu:front_zone"}
+    assert len(rpc(project, "entity.rename", **p, preview=True)["references"]) > 3
+    with pytest.raises(ValueError, match="Referenced"):
+        rpc(project, "entity.delete", id=old)
+    assert not project.state()["dirty"]
+    state = rpc(project, "entity.rename", **p)
+    assert len(state["dirty"]) > 3
+    assert not state["issues"]
+    assert old not in "".join(project.sources.values())
+    original = persistence._replace
+
+    def fail(path: Path, text: str) -> None:
+        if path.name == Path(state["dirty"][1]).name:
+            raise OSError("Locked file")
+        original(path, text)
+
+    monkeypatch.setattr(persistence, "_replace", fail)
+    with pytest.raises(OSError, match="Locked"):
+        rpc(project, "project.save")
+    assert project.base == read_sources(project.root)
+    monkeypatch.setattr(persistence, "_replace", original)
+    rpc(project, "project.save")
+    assert not ProjectSession(project.root).report.issues
+
+
+def test_save_guards(project: ProjectSession) -> None:
+    row = rpc(project, "entity.get", id=FRAME)
+    row["data"]["signals"][0]["signal_ref"] = "sig:missing"
+    rpc(project, "entity.update", **row)
+    with pytest.raises(ValueError, match="GRAPH"):
+        rpc(project, "project.save", allowDrc=True)
+    rpc(project, "history.undo")
+    row = rpc(project, "entity.get", id=FRAME)
+    row["data"]["signals"][0]["start_bit"] = 15
+    state = rpc(project, "entity.update", **row)
+    assert any(i.get("drc") and i["severity"] == "ERROR" for i in state["issues"])
+    with pytest.raises(ValueError, match="DRC"):
+        rpc(project, "project.save")
+    rpc(project, "project.save", allowDrc=True)
+    rpc(project, "history.undo")
+    (project.root / "arction.yaml").write_text("# changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="outside"):
+        rpc(project, "project.save")
+
+
+def test_create_delete_paths_and_plugins(project: ProjectSession) -> None:
+    entry = {"kind": "requirements", "data": {"id": "REQ-DEMO", "title": "Test"}}
+    for path in ["requirements/../other.yaml", "requirements/x:evil.yaml", "topology/x.yaml"]:
+        with pytest.raises(ValueError):
+            rpc(project, "entity.create", file=path, **entry)
+    rpc(project, "entity.create", file="requirements/sub/demo.yml", **entry)
+    rpc(project, "entity.delete", id="REQ-DEMO")
+    config = rpc(project, "entity.get", id="@project")
+    config["data"]["drc"]["plugins"] = ["missing:Rule"]
+    assert rpc(project, "entity.update", **config)["issues"][0]["code"] == "PLUGIN"
+    rpc(project, "project.getGraph", variant="base_ev")
+    rpc(project, "project.save")
+
+
+def test_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    store = Store(tmp_path)
+    store.journal.parent.mkdir(parents=True)
+    store.journal.write_text(json.dumps({"arction.yaml": ["old", "new"]}))
+    (tmp_path / "arction.yaml").write_text("new")
+    store.recover()
+    assert (tmp_path / "arction.yaml").read_text() == "old"
+
+
+def test_scalar_styles() -> None:
+    original = 'key: 0x2A0  # can id\r\nname: "Sample"\r\n'
+    doc = parse(original)
+    merge(doc, {"key": 0x2B0, "name": "Other"})
+    assert render(doc, original) == original.replace("2A0", "2B0").replace("Sample", "Other")
+
+
+def test_nested_rename_and_feature_expression(project: ProjectSession) -> None:
+    old = "pwr:pdc_main.efuse_04"
+    new = "pwr:pdc_main.efuse_front"
+    changed = rpc(project, "entity.rename", id=old, new=new)
+    assert not changed["issues"]
+    assert "fm:pwr.pdc_main.efuse_front::open" in project.sources["safety/fmea_ratings.yaml"]
+    rpc(project, "entity.rename", id="headlight_type", new="lamp_type")
+    assert not project.report.issues
+    assert "headlight_type" not in "".join(project.sources.values())
+    rpc(project, "project.save")

@@ -1,0 +1,240 @@
+import { type Data, type Draft, type Row, type State, type View, newRow } from './model';
+
+export type Part = { id: string; owner: Row; kind: string; title: string; value: Data };
+export type Link = {
+  id: string;
+  source: string;
+  target: string;
+  owner: Row;
+  field?: string;
+  index?: number;
+  label: string;
+};
+export type Diagram = { nodes: Part[]; edges: Link[] };
+
+const pin = (ecu: string, conn: string, p: string) => [ecu, conn, p].join('/');
+function endpoint(data: Data = {}) {
+  return data.kind === 'ecu_pin'
+    ? pin(data.ecu_ref, data.connector_id, data.pin)
+    : data.kind === 'inline'
+      ? data.inline_ref + '/' + data.cavity
+      : (data.splice_ref ?? data.fuse_ref);
+}
+
+export function diagram(view: View, rows: Row[]): Diagram {
+  const nodes: Part[] = [];
+  const edges: Link[] = [];
+  for (const owner of rows) {
+    const { id, kind, data: d } = owner;
+    function node(key = id, type = kind, title = d.name || id, value = d) {
+      nodes.push({ id: key, owner, kind: type, title, value });
+    }
+    function link(source: string, target: string, label: string, field?: string, index?: number) {
+      edges.push({
+        source,
+        target,
+        label,
+        owner,
+        field,
+        index,
+        id: JSON.stringify([id, field, index, source, target]),
+      });
+    }
+    if (view === 'Topology') {
+      if (kind === 'ecus' || kind === 'networks') node();
+      if (kind === 'networks')
+        d.nodes?.forEach((ecu: string, i: number) => link(ecu, id, d.bus_type, 'nodes', i));
+    } else if (view === 'Deployment') {
+      if (kind === 'ecus' || kind === 'logical_components') node();
+      if (kind === 'software_allocations') link(d.component_ref, d.ecu_ref, d.partition || 'Deployed');
+    } else if (view === 'Functions') {
+      if (kind === 'logical_components') {
+        node();
+        for (const side of ['inputs', 'outputs']) {
+          const input = side === 'inputs';
+          for (const p of d[side] ?? []) {
+            const key = id + (input ? '.in.' : '.out.') + p.name;
+            node(key, input ? 'input' : 'output', p.name, p);
+            link(input ? key : id, input ? id : key, input ? 'in' : 'out', '');
+          }
+        }
+      }
+      if (kind === 'functional_chains')
+        d.steps?.forEach((s: Data, i: number) =>
+          link(s.from ?? s.from_port, s.to ?? s.to_port, d.name, 'steps', i),
+        );
+    } else if (view === 'Network') {
+      if (['signals', 'services', 'networks', 'frames'].includes(kind)) node();
+      if (kind === 'frames')
+        d.signals?.forEach((s: Data, i: number) =>
+          link(s.signal_ref, id, 'Bit ' + s.start_bit, 'signals', i),
+        );
+      if (kind === 'communication_bindings') {
+        const b = d.frame_binding ?? d.service_binding;
+        if (b) link(b.frame_ref ?? b.service_ref, b.bus_ref, b.tx_ecu_ref ?? b.provider_ecu_ref);
+      }
+      if (kind === 'signal_routings') link(d.source_bus_ref, d.target_bus_ref, d.gateway_ecu_ref);
+    } else if (view === 'Power' || view === 'Harness') {
+      if (kind === 'power_domains') {
+        if (view === 'Power') node();
+        for (const ch of d.channels ?? []) {
+          node(ch.id, 'fuse', ch.name, { ...ch, kind: 'fuse', fuse_ref: ch.id });
+          if (view === 'Power') link(id, ch.id, ch.rated_current_a + ' A', '');
+        }
+      }
+      if (view === 'Power' && kind === 'ecus') {
+        node();
+        for (const field of ['power_in', 'power_in_redundant'])
+          if (d[field])
+            link(d[field].source_ref, id, field === 'power_in' ? 'Primary' : 'Backup', field);
+      }
+      if (kind === 'harnesses' && view === 'Harness') {
+        for (const spl of d.splices ?? [])
+          node(spl.id, 'splice', spl.name, { kind: 'splice', splice_ref: spl.id });
+        for (const conn of d.inline_connectors ?? [])
+          for (const cavity of conn.cavities ?? [])
+            node(conn.id + '/' + cavity, 'inline', conn.name + ' · ' + cavity, {
+              kind: 'inline',
+              inline_ref: conn.id,
+              cavity,
+            });
+        d.wires?.forEach((w: Data, i: number) =>
+          link(
+            endpoint(w.from ?? w.from_end),
+            endpoint(w.to ?? w.to_end),
+            w.signal_name || w.id,
+            'wires',
+            i,
+          ),
+        );
+      }
+    }
+    if (view === 'Harness' || view === 'Pinout') {
+      if (kind === 'ecus')
+        for (const c of d.connectors ?? [])
+          for (const p of c.pins ?? []) {
+            node(pin(id, c.id, p.pin), 'ecu_pin', (d.name || id) + ' · ' + p.pin, {
+              kind: 'ecu_pin',
+              ecu_ref: id,
+              connector_id: c.id,
+              pin: p.pin,
+              role: p.role,
+            });
+          }
+      if (view === 'Pinout') {
+        if (kind === 'networks') node();
+        if (kind === 'logical_components')
+          for (const side of ['inputs', 'outputs'])
+            for (const p of d[side] ?? [])
+              node(id + (side === 'inputs' ? '.in.' : '.out.') + p.name, 'port', p.name, p);
+        if (kind === 'pinout_mappings')
+          link(pin(d.ecu_ref, d.connector_id, d.pin), d.logical_ref, d.expected_role);
+      }
+    }
+    if (view === 'States' && kind === 'state_machines') {
+      for (const s of d.states ?? []) node(id + '::' + s.name, 'state', s.name, s);
+      d.transitions?.forEach((t: Data, i: number) =>
+        link(
+          id + '::' + (t.from ?? t.from_state),
+          id + '::' + (t.to ?? t.to_state),
+          t.trigger || t.guard || 'Transition',
+          'transitions',
+          i,
+        ),
+      );
+    }
+  }
+  const ids = new Set(nodes.map((n) => n.id));
+  return { nodes, edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
+}
+
+export function disconnect(edge: Link): Draft | null {
+  const { owner, field, index } = edge;
+  if (field === '') throw Error('Edit this collection in Properties.');
+  if (!field) return null;
+  const data = { ...owner.data };
+  if (index == null) delete data[field];
+  else data[field] = data[field].filter((_: any, i: number) => i !== index);
+  return { ...owner, data, relation: true };
+}
+
+export function connect(project: State, view: View, a: Part, b: Part, container?: Row): Draft {
+  const pair = a.kind + '>' + b.kind;
+  const create = (kind: string, data: Data) => ({ ...newRow(project, kind, data), relation: true });
+  const update = (owner: Row, data: Data) => ({
+    ...owner,
+    relation: true,
+    data: { ...owner.data, ...data },
+  });
+  const append = (owner: Row, k: string, item: any) =>
+    update(owner, { [k]: [...(owner.data[k] ?? []), item] });
+  if (pair === 'ecus>networks' || pair === 'networks>ecus') {
+    const [ecu, bus] = a.kind === 'ecus' ? [a, b] : [b, a];
+    if (bus.value.nodes?.includes(ecu.id)) throw Error('This ECU is already connected.');
+    return append(bus.owner, 'nodes', ecu.id);
+  }
+  if (pair === 'logical_components>ecus')
+    return create('software_allocations', { component_ref: a.id, ecu_ref: b.id });
+  if (pair === 'output>input') {
+    if (a.value.interface_ref !== b.value.interface_ref)
+      throw Error('Select ports with matching interfaces.');
+    const step = { from: a.id, to: b.id, interface: a.value.interface_ref };
+    return container ? append(container, 'steps', step) : create('functional_chains', { steps: [step] });
+  }
+  if (pair === 'signals>frames')
+    return append(b.owner, 'signals', { signal_ref: a.id, start_bit: 0, byte_order: 'intel' });
+  if (pair === 'frames>networks')
+    return create('communication_bindings', {
+      frame_binding: { frame_ref: a.id, bus_ref: b.id, tx_ecu_ref: '', rx_ecu_refs: [] },
+    });
+  if (pair === 'services>networks')
+    return create('communication_bindings', {
+      service_binding: {
+        service_ref: a.id,
+        bus_ref: b.id,
+        provider_ecu_ref: '',
+        vlan_id: b.value.vlan_id ?? 1,
+        port: 1,
+      },
+    });
+  if (pair === 'networks>networks' && view === 'Network')
+    return create('signal_routings', { source_bus_ref: a.id, target_bus_ref: b.id, signal_ref: '' });
+  if (pair === 'fuse>ecus') {
+    if (b.value.power_in_redundant) throw Error('Disconnect an existing power input first.');
+    return update(b.owner, {
+      [b.value.power_in ? 'power_in_redundant' : 'power_in']: { source_ref: a.id, max_current_a: 1 },
+    });
+  }
+  if (pair === 'ecu_pin>port' || pair === 'ecu_pin>networks') {
+    const { ecu_ref, connector_id, pin, role } = a.value;
+    return create('pinout_mappings', {
+      ecu_ref,
+      connector_id,
+      pin,
+      expected_role: role,
+      logical_ref: b.id,
+    });
+  }
+  if (view === 'Harness') {
+    const end = (p: Part) =>
+      p.kind === 'fuse'
+        ? { kind: 'fuse', fuse_ref: p.id }
+        : Object.fromEntries(Object.entries(p.value).filter(([k]) => k !== 'role'));
+    const wire = { id: 'wire:', from: end(a), to: end(b), cross_section_mm2: 0.5 };
+    return container ? append(container, 'wires', wire) : create('harnesses', { wires: [wire] });
+  }
+  if (pair === 'state>state' && a.owner.id === b.owner.id)
+    return append(a.owner, 'transitions', { from: a.value.name, to: b.value.name });
+  throw Error('Unsupported connection. Check direction and endpoint types.');
+}
+
+export const instructions: Partial<Record<View, string>> = {
+  Topology: 'ECU → Bus',
+  Deployment: 'Component → ECU',
+  Functions: 'Output → Input',
+  Network: 'Signal → Frame · Frame / Service → Bus · Bus → Bus',
+  Power: 'Fuse → ECU',
+  Pinout: 'Pin → Bus / Port',
+  Harness: 'Connect two endpoints',
+  States: 'State → State',
+};

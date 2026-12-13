@@ -34,7 +34,9 @@ from arction.drc.safety import (
 from arction.schema.project import ArctionConfig
 
 
-def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
+def create_default_engine(
+    config: ArctionConfig | None = None, *, plugins: bool = True
+) -> DRCEngine:
     """Create a DRCEngine preloaded with all 16 built-in automotive DRC rules + plugins."""
     rules: list[BaseRule] = [
         BitOverlapAndBoundsRule(),
@@ -55,7 +57,8 @@ def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
         TimingConstraintRule(),
     ]
     plugin_specs = config.drc.plugins if config is not None else []
-    rules.extend(load_plugin_rules(plugin_specs))
+    if plugins:
+        rules.extend(load_plugin_rules(plugin_specs))
     return DRCEngine(rules=rules)
 
 

@@ -1,0 +1,124 @@
+import type { GraphPayload } from '../types/graph';
+
+// Values are governed by the Python model's JSON Schema at run time.
+export type Data = Record<string, any>;
+export type Row = { id: string; kind: string; file: string; data: Data };
+export type Issue = {
+  code: string;
+  message: string;
+  severity: string;
+  id?: string;
+  variant?: string;
+  drc?: boolean;
+  file?: string;
+  line?: number;
+};
+export type State = {
+  root: string;
+  rows: Row[];
+  files: string[];
+  version: number;
+  dirty: string[];
+  undo: boolean;
+  redo: boolean;
+  issues: Issue[];
+  layers: Record<string, string>;
+  schemas: Record<string, Data>;
+  active: Record<string, string[]>;
+};
+export type Snapshot = { graph: GraphPayload; preview: Record<string, Data> };
+export type Draft = Row & { create?: boolean; relation?: boolean; position?: { x: number; y: number } };
+export type Reference = { id: string; file: string; path: string };
+declare global {
+  interface Window {
+    studio: {
+      request(method: string, params: Data): Promise<any>;
+      dirty(value: boolean): void;
+      onClose(handler: () => void): () => void;
+      exit(): void;
+    };
+  }
+}
+
+export const views = [
+  'Topology',
+  'Deployment',
+  'Functions',
+  'Network',
+  'Power',
+  'Pinout',
+  'Harness',
+  'States',
+  'Matrix',
+  'Timing',
+  'Safety',
+] as const;
+export type View = (typeof views)[number];
+export const palettes: Partial<Record<View, string[]>> = {
+  Topology: ['ecus', 'networks'],
+  Deployment: ['logical_components', 'ecus', 'software_allocations'],
+  Functions: ['logical_components', 'functional_chains', 'signals', 'services'],
+  Network: ['signals', 'frames', 'services', 'networks', 'communication_bindings', 'signal_routings'],
+  Power: ['power_domains', 'ecus'],
+  Pinout: ['ecus', 'logical_components', 'networks', 'pinout_mappings'],
+  Harness: ['harnesses', 'ecus', 'power_domains'],
+  States: ['state_machines'],
+};
+export function label(name: string) {
+  return name
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\b(Id|Ecu|Ecus|Asil|Can|Drc|Crc|Fmea|Dlc|Ip|Vlan|Did|Dtc|Dids|Dtcs|Alm|E2e)\b/g, (s) =>
+      s.toUpperCase(),
+    );
+}
+export const singular: Record<string, string> = {
+  ecus: 'ECU',
+  networks: 'Bus',
+  logical_components: 'Component',
+  functional_chains: 'Chain',
+  power_domains: 'Power domain',
+  communication_bindings: 'Binding',
+  software_allocations: 'Allocation',
+  state_machines: 'State machine',
+  signal_routings: 'Gateway route',
+  pinout_mappings: 'Pin mapping',
+  signals: 'Signal',
+  frames: 'Frame',
+  services: 'Service',
+  harnesses: 'Harness',
+};
+export function schemaFor(project: State, kind: string) {
+  const root = project.schemas[project.layers[kind] ?? 'project']!;
+  return { root, schema: kind === 'project' ? root : root.properties[kind].items };
+}
+export function resolve(root: Data, schema: Data, value?: any): Data {
+  if (schema.$ref) return root.$defs[schema.$ref.split('/').pop()];
+  const choices = (schema.oneOf ?? schema.anyOf)?.filter((s: Data) => s.type !== 'null');
+  if (!choices) return schema;
+  const branch = choices.find(
+    (s: Data) =>
+      (s.type === 'array' && Array.isArray(value)) ||
+      s.type === typeof value ||
+      (value?.kind && resolve(root, s).properties?.kind?.const === value.kind),
+  );
+  return resolve(root, branch ?? choices[0], value);
+}
+export function initial(root: Data, schema: Data): any {
+  const s = resolve(root, schema);
+  if (s.const != null || s.default != null || s.enum) return s.const ?? s.default ?? s.enum[0];
+  if (s.type === 'object')
+    return Object.fromEntries(
+      (s.required ?? []).map((k: string) => [k, initial(root, s.properties[k])]),
+    );
+  if (s.type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => initial(root, s.items));
+  if (s.type === 'boolean') return false;
+  if (s.type === 'integer' || s.type === 'number') return s.minimum ?? (s.exclusiveMinimum ?? 0) + 1;
+  return '';
+}
+export function newRow(project: State, kind: string, data: Data = {}): Draft {
+  const { root, schema } = schemaFor(project, kind);
+  const file =
+    project.rows.find((r) => r.kind === kind)?.file ?? project.layers[kind] + '/' + kind + '.yaml';
+  return { file, kind, id: '', create: true, data: { ...initial(root, schema), ...data } };
+}

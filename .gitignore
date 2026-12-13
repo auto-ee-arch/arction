@@ -12,3 +12,6 @@ src/web-explorer/node_modules/
 src/web-explorer/dist/
 src/web-explorer/public/data/*
 !src/web-explorer/public/data/.gitkeep
+
+src/desktop/node_modules/
+src/desktop/release/

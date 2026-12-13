@@ -1,0 +1,122 @@
+"""UTF-8 source snapshots and recoverable, optimistic multi-document writes."""
+
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Callable
+from pathlib import Path, PureWindowsPath
+
+from arction.core.loader import LAYER_SPECS
+
+LAYERS = {spec.directory for spec in LAYER_SPECS}
+Sources = dict[str, str]
+
+
+def target(root: Path, name: str) -> Path:
+    parts = name.split("/")
+    if name != "arction.yaml" and (
+        len(parts) < 2 or parts[0] not in LAYERS or not name.endswith((".yaml", ".yml"))
+    ):
+        raise ValueError(f"Invalid source path: {name}")
+    path = root
+    for part in parts:
+        if (
+            not part
+            or part.startswith(".")
+            or part.endswith((" ", "."))
+            or any(c in part for c in '\\:*?"<>|')
+            or PureWindowsPath(part).is_reserved()
+        ):
+            raise ValueError(f"Invalid source path: {name}")
+        path /= part
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Linked sources are not supported: {name}")
+    return path
+
+
+def read_sources(root: Path) -> Sources:
+    names = ["arction.yaml"]
+    for layer in sorted(LAYERS):
+        folder = root / layer
+        if folder.is_symlink() or folder.resolve() != folder:
+            raise ValueError(f"Linked layers are not supported: {layer}")
+        for path in sorted(folder.rglob("*")):
+            if (
+                path.suffix in {".yaml", ".yml"}
+                and path.is_file()
+                and not any(p.startswith(".") for p in path.relative_to(folder).parts)
+            ):
+                names.append(path.relative_to(root).as_posix())
+    return {key: target(root, key).read_bytes().decode("utf-8") for key in names}
+
+
+def _replace(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            stream.write(text.encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            stream.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        if path.exists():
+            tmp.chmod(path.stat().st_mode)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        home = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+        key = hashlib.sha256(os.fsencode(os.path.normcase(root))).hexdigest()
+        self.journal = home / "ArctionStudio" / "recovery" / (key + ".json")
+
+    def recover(self) -> None:
+        if not self.journal.exists():
+            return
+        changes = json.loads(self.journal.read_text("utf-8"))
+        for name, (before, after) in changes.items():
+            path = target(self.root, name)
+            current = path.read_bytes().decode("utf-8") if path.exists() else None
+            if current == before:
+                continue
+            if current != after:
+                raise ValueError(f"Recovery conflict in {name}. Backup: {self.journal}")
+            if before is None:
+                path.unlink()
+            else:
+                _replace(path, before)
+        self.journal.unlink()
+
+    def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], None]) -> None:
+        changes = {k: (base.get(k), v) for k, v in docs.items() if base.get(k) != v}
+        if read_sources(self.root) != base:
+            raise ValueError(
+                "Files changed outside Studio. Review the diff and reopen the project."
+            )
+        if not changes:
+            return
+        if self.journal.exists():
+            raise ValueError("Recovery required. Reopen this project.")
+        _replace(self.journal, json.dumps(changes))
+        try:
+            for name, (before, after) in changes.items():
+                path = target(self.root, name)
+                if (path.read_bytes().decode("utf-8") if path.exists() else None) != before:
+                    raise ValueError(f"Concurrent modification: {name}")
+                _replace(path, after)
+            saved = read_sources(self.root)
+            if docs != saved:
+                raise ValueError("Saved files differ from the validated snapshot.")
+            verify(saved)
+            self.journal.unlink()
+        except BaseException:
+            self.recover()
+            raise

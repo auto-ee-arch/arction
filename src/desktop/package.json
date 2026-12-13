@@ -1,0 +1,50 @@
+{
+  "name": "arction-studio",
+  "description": "Offline E/E architecture editor",
+  "author": "Arction",
+  "version": "0.3.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-builder --win nsis --x64",
+    "smoke": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.12",
+    "playwright-core": "^1.66.0"
+  },
+  "build": {
+    "appId": "dev.arction.studio",
+    "productName": "Arction Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "bridge.cjs",
+      "Arction_1.png",
+      "build/ui/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "build/engine",
+        "to": "engine"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "Arction_1.png",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "multiLanguageInstaller": false,
+      "include": "installer.nsh",
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

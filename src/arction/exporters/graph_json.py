@@ -1688,6 +1688,7 @@ def build_graph_json_payload(
     variant: str | None = None,
     release: str = "main",
     dataset: str = "architecture",
+    plugins: bool = True,
 ) -> dict[str, Any]:
     """Compile a validated ArchitectureGraph into scale-guarded normalized JSON schema v2.1."""
     frames_by_sig: dict[str, list[str]] = {}
@@ -1696,7 +1697,7 @@ def build_graph_json_payload(
             frames_by_sig.setdefault(m.signal_ref, []).append(frm.id)
 
     chain_latencies = _compute_chain_latency(graph, frames_by_sig)
-    findings = create_default_engine(graph.config).run(graph)
+    findings = create_default_engine(graph.config, plugins=plugins).run(graph)
 
     # Scale-guarded safety analysis: omit UNAFFECTED rows, cap cut sets at order<=3 / top 50,
     # and export DAG fault trees only for safety-relevant chains (asil != QM or safety_goal_ref).

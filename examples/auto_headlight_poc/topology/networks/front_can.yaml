@@ -5,6 +5,7 @@ networks:
     bus_type: CAN_FD
     bitrate_kbps: 500
     data_bitrate_kbps: 2000
+    security_zone: body_front
     wake_capable: true
     nodes:
       - ecu:zonal_front
@@ -16,6 +17,7 @@ networks:
     description: Rear zonal classical CAN network connecting RearZoneController and rear tail lamps.
     bus_type: CAN
     bitrate_kbps: 500
+    security_zone: body_rear
     wake_capable: true
     nodes:
       - ecu:zonal_rear
@@ -27,6 +29,7 @@ networks:
     bus_type: AUTOMOTIVE_ETHERNET
     bitrate_kbps: 1000000
     vlan_id: 10
+    security_zone: backbone
     wake_capable: true
     nodes:
       - ecu:central_compute

@@ -182,6 +182,10 @@ export function extractViewpointTraceHighlight(
     return { highlightedNodeIds, highlightedEdgeIds };
   }
 
+  if (viewpoint === 'behavior' || viewpoint === 'safety') {
+    return { highlightedNodeIds, highlightedEdgeIds };
+  }
+
   // power viewpoint
   const vp = payload.viewpoints.power;
   for (const node of vp.nodes) {

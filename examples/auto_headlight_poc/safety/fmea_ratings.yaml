@@ -1,0 +1,32 @@
+fmea_ratings:
+  - failure_mode_id: fm:pwr.pdc_main.efuse_04::open
+    severity: 8
+    occurrence: 2
+    detection: 3
+    recommended_action: "Evaluate secondary backup power feed for FrontZoneController in Gen2."
+    owner: "ee-safety-team"
+    status: in_progress
+
+  - failure_mode_id: fm:pwr.pdc_main.efuse_01::open
+    severity: 4
+    occurrence: 2
+    detection: 2
+    recommended_action: "Mitigated by independent BackupPowerDistributionCenter (pwr:pdc_backup.efuse_01); monitor switchover DTC."
+    owner: "ee-power-team"
+    status: closed
+
+  - failure_mode_id: fm:ecu.zonal_front::loss_of_function
+    severity: 8
+    occurrence: 2
+    detection: 2
+    recommended_action: "Headlight actuator enters hardware limp-home low-beam mode on CAN timeout."
+    owner: "zonal-front-team"
+    status: in_progress
+
+  - failure_mode_id: fm:bus.front_can::bus_off
+    severity: 7
+    occurrence: 3
+    detection: 2
+    recommended_action: "Enable automatic bus-off recovery and default low-beam fail-safe."
+    owner: "network-architects"
+    status: open

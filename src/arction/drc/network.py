@@ -6,8 +6,10 @@ import ipaddress
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
+from arction.analysis.latency import compute_frame_tx_time_ms
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
+from arction.schema.common import ASIL
 from arction.schema.interfaces import Frame
 from arction.schema.topology import NetworkBus
 
@@ -69,22 +71,19 @@ class BusLoadResult:
         return self.load_ratio * 100.0
 
 
-def _frame_airtime_ms(frame: Frame, bus: NetworkBus, *, worst_case: bool = True) -> float:
-    """Estimate frame airtime in ms (worst-case 1.2x stuffing or nominal ~1.05x)."""
-    stuff = 1.2 if worst_case else 1.05
-    if bus.bus_type == "CAN":
-        overhead = 67 if frame.is_extended else 47
-        stuffed_bits = (overhead + 8 * frame.dlc) * stuff
-        return stuffed_bits / float(bus.bitrate_kbps)
-    if bus.bus_type == "CAN_FD":
-        arb_bits = 49 if frame.is_extended else 29
-        crc_overhead = 27 if frame.dlc <= 16 else 31  # CRC-17 (<=16B) vs CRC-21 (>16B)
-        data_bits = (crc_overhead + 8 * frame.dlc) * stuff
-        data_kbps = float(bus.data_bitrate_kbps or bus.bitrate_kbps)
-        return (arb_bits * stuff + 3.0) / float(bus.bitrate_kbps) + data_bits / data_kbps
-    # LIN
-    lin_factor = 1.4 if worst_case else 1.15
-    return ((44 + 10 * frame.dlc) * lin_factor) / float(bus.bitrate_kbps)
+def _frame_airtime_ms(
+    frame: Frame,
+    bus: NetworkBus,
+    *,
+    worst_case: bool = True,
+    can_stuffing: Literal["iso_11898_1", "factor_1_2"] = "iso_11898_1",
+) -> float:
+    """Compute frame airtime in ms using the unified ISO 11898-1 / LIN latency model."""
+    c_best, c_worst = compute_frame_tx_time_ms(frame, bus, can_stuffing=can_stuffing)
+    if worst_case:
+        return c_worst
+    # Nominal load uses unstuffed / nominal bit-time (interpolated lightly above c_best)
+    return c_best + 0.25 * (c_worst - c_best)
 
 
 def _nominal_frame_duty_factor(frame: Frame) -> float:
@@ -127,9 +126,12 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
             if frame is None:
                 continue
             period = frame.effective_period_ms()
-            worst_ratio += _frame_airtime_ms(frame, bus, worst_case=True) / period
+            stuffing = graph.config.analysis.can_stuffing
+            worst_ratio += (
+                _frame_airtime_ms(frame, bus, worst_case=True, can_stuffing=stuffing) / period
+            )
             nominal_ratio += (
-                _frame_airtime_ms(frame, bus, worst_case=False)
+                _frame_airtime_ms(frame, bus, worst_case=False, can_stuffing=stuffing)
                 * _nominal_frame_duty_factor(frame)
                 / period
             )
@@ -398,12 +400,6 @@ class OrphanOrUnroutedSignalRule(BaseRule):
         """Multi-hop BFS verifying a concrete FrameBinding / SignalRouting path to `dst_ecu`."""
         reachable_ecus: set[str] = set(prod_ecus)
         reachable_buses: set[str] = set()
-        # Ethernet buses connected to producers may carry signal-oriented gateway routes
-        for p_ecu in prod_ecus:
-            for bid in buses_by_ecu.get(p_ecu, set()):
-                bus_obj = graph.buses.get(bid)
-                if bus_obj is not None and bus_obj.bus_type == "AUTOMOTIVE_ETHERNET":
-                    reachable_buses.add(bid)
 
         matching_routes = [
             route
@@ -434,7 +430,8 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                                 reachable_ecus.add(rx)
                                 changed = True
 
-            # Expand via SignalRoutings whose source bus or gateway ECU is reachable
+            # Expand via SignalRoutings whose source bus is actually carrying the signal
+            # (or whose gateway ECU itself is a producer ECU on an Ethernet source bus)
             for route in matching_routes:
                 src_bus = graph.buses.get(route.source_bus_ref)
                 tgt_bus = graph.buses.get(route.target_bus_ref)
@@ -445,10 +442,11 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                 if route.gateway_ecu_ref not in tgt_bus.nodes:
                     continue
 
-                if (
-                    route.source_bus_ref in reachable_buses
-                    or route.gateway_ecu_ref in reachable_ecus
-                ):
+                source_has_signal = route.source_bus_ref in reachable_buses or (
+                    src_bus.bus_type == "AUTOMOTIVE_ETHERNET"
+                    and bool(prod_ecus & set(src_bus.nodes))
+                )
+                if source_has_signal:
                     if route.gateway_ecu_ref == dst_ecu:
                         return True
                     if route.gateway_ecu_ref not in reachable_ecus:
@@ -467,7 +465,11 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                     if route.target_frame_ref is not None:
                         for bind in graph.frame_bindings_by_frame.get(route.target_frame_ref, []):
                             fb = bind.frame_binding
-                            if fb is not None and fb.bus_ref == route.target_bus_ref:
+                            if (
+                                fb is not None
+                                and fb.bus_ref == route.target_bus_ref
+                                and fb.tx_ecu_ref == route.gateway_ecu_ref
+                            ):
                                 for rx in fb.rx_ecu_refs:
                                     if rx == dst_ecu:
                                         return True
@@ -558,23 +560,34 @@ class EthernetSomeIpIsolationRule(BaseRule):
                     )
                 )
 
-            if (
-                svc_bus is not None
-                and svc_bus.vlan_id is not None
-                and sb.vlan_id != svc_bus.vlan_id
-            ):
-                findings.append(
-                    Finding(
-                        rule_id=self.rule_id,
-                        severity=Severity.ERROR,
-                        entity_id=bind.id,
-                        location=loc,
-                        message=(
-                            f"ServiceBinding '{bind.id}' vlan_id={sb.vlan_id} does not match "
-                            f"bus '{svc_bus.id}' vlan_id={svc_bus.vlan_id}"
-                        ),
+            if svc_bus is not None and svc_bus.bus_type == "AUTOMOTIVE_ETHERNET":
+                if svc_bus.vlan_id is None:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.WARNING,
+                            entity_id=bind.id,
+                            location=loc,
+                            message=(
+                                f"ServiceBinding '{bind.id}' targets Ethernet bus '{svc_bus.id}' "
+                                f"which has no vlan_id configured for VLAN isolation"
+                            ),
+                            hint="Declare vlan_id on the AUTOMOTIVE_ETHERNET NetworkBus.",
+                        )
                     )
-                )
+                elif sb.vlan_id != svc_bus.vlan_id:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=bind.id,
+                            location=loc,
+                            message=(
+                                f"ServiceBinding '{bind.id}' vlan_id={sb.vlan_id} does not match "
+                                f"bus '{svc_bus.id}' vlan_id={svc_bus.vlan_id}"
+                            ),
+                        )
+                    )
 
             for role_label, ecu_id in (
                 ("provider", sb.provider_ecu_ref),
@@ -708,5 +721,103 @@ class EthernetSomeIpIsolationRule(BaseRule):
                         )
                     else:
                         seen_multicast[mkey] = bind.id
+
+        # ISO/SAE 21434 Cybersecurity Zoning & Cross-Zone Communication Checks
+        untrusted_zones = {"external", "untrusted", "dmz", "diag_external", "public"}
+        authorized_gw_types = {"CENTRAL_COMPUTE", "ZONAL", "DOMAIN"}
+
+        for route in graph.sorted_values(graph.routings):
+            src_bus = graph.buses.get(route.source_bus_ref)
+            tgt_bus = graph.buses.get(route.target_bus_ref)
+            if (
+                src_bus is None
+                or tgt_bus is None
+                or not src_bus.security_zone
+                or not tgt_bus.security_zone
+                or src_bus.security_zone == tgt_bus.security_zone
+            ):
+                continue
+            gw = graph.ecus.get(route.gateway_ecu_ref)
+            if gw is None:
+                continue
+            gw_tags = {t.lower() for t in gw.tags}
+            route_tags = {t.lower() for t in route.tags}
+            crosses_untrusted = (
+                src_bus.security_zone.lower() in untrusted_zones
+                or tgt_bus.security_zone.lower() in untrusted_zones
+            )
+            if crosses_untrusted:
+                if "firewall" not in gw_tags and "cross-zone-approved" not in route_tags:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=route.id,
+                            location=graph.location_of(route.id),
+                            message=(
+                                f"SignalRouting '{route.id}' bridges untrusted security zone "
+                                f"'{src_bus.security_zone}' -> '{tgt_bus.security_zone}' via "
+                                f"ECU '{gw.id}' without 'firewall' tag or 'cross-zone-approved'"
+                            ),
+                            hint=(
+                                "Route untrusted-zone traffic through a firewall-tagged gateway "
+                                "ECU or mark the routing with tag 'cross-zone-approved'."
+                            ),
+                        )
+                    )
+            elif (
+                gw.ecu_type not in authorized_gw_types
+                and "firewall" not in gw_tags
+                and "gateway" not in gw_tags
+            ):
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=route.id,
+                        location=graph.location_of(route.id),
+                        message=(
+                            f"SignalRouting '{route.id}' crosses security zones "
+                            f"'{src_bus.security_zone}' -> '{tgt_bus.security_zone}' via "
+                            f"non-gateway ECU '{gw.id}' (ecu_type={gw.ecu_type})"
+                        ),
+                        hint=(
+                            "Use a CENTRAL_COMPUTE/ZONAL/DOMAIN gateway ECU or add a "
+                            "'firewall'/'gateway' tag to the bridging ECU."
+                        ),
+                    )
+                )
+
+        for bind in graph.sorted_values(graph.comm_bindings):
+            sb = bind.service_binding
+            if sb is None:
+                continue
+            svc_bus = graph.buses.get(sb.bus_ref)
+            svc = graph.services.get(sb.service_ref)
+            if (
+                svc_bus is None
+                or svc is None
+                or not svc_bus.security_zone
+                or svc_bus.security_zone.lower() not in untrusted_zones
+            ):
+                continue
+            if svc.asil != ASIL.QM and "cross-zone-approved" not in {t.lower() for t in bind.tags}:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=bind.id,
+                        location=graph.location_of(bind.id),
+                        message=(
+                            f"ServiceBinding '{bind.id}' exposes safety-relevant service "
+                            f"'{svc.id}' ({svc.asil.value}) on untrusted security zone "
+                            f"'{svc_bus.security_zone}' without 'cross-zone-approved'"
+                        ),
+                        hint=(
+                            "Move safety-relevant services onto an internal security zone or "
+                            "isolate behind an approved firewall gateway."
+                        ),
+                    )
+                )
 
         return findings

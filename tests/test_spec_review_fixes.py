@@ -543,8 +543,10 @@ def test_dbc_importer_initial_value_not_double_scaled_and_arxml_parse_num(tmp_pa
 
 
 def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -> None:
-    sig_crc = Signal(id="sig:s.crc", name="SCrc", datatype="uint8", bit_length=8, asil=ASIL.ASIL_B)
-    sig_cnt = Signal(id="sig:s.cnt", name="SCnt", datatype="uint8", bit_length=4, asil=ASIL.ASIL_B)
+    sig_crc = Signal(
+        id="sig:s.crc", name="SCrc", datatype="uint16", bit_length=16, asil=ASIL.ASIL_B
+    )
+    sig_cnt = Signal(id="sig:s.cnt", name="SCnt", datatype="uint8", bit_length=8, asil=ASIL.ASIL_B)
     sig_val = Signal(
         id="sig:s.val",
         name="SVal",
@@ -568,9 +570,9 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             counter_signal_ref="sig:s.cnt",
         ),
         signals=[
-            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0),
-            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=8),
-            FrameSignalMapping(signal_ref="sig:s.val", start_bit=16),
+            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=16, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.val", start_bit=24, byte_order="intel"),
         ],
     )
     frm2 = Frame(
@@ -588,9 +590,9 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             counter_signal_ref="sig:s.cnt",
         ),
         signals=[
-            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0),
-            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=8),
-            FrameSignalMapping(signal_ref="sig:s.val", start_bit=16),
+            FrameSignalMapping(signal_ref="sig:s.crc", start_bit=0, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.cnt", start_bit=16, byte_order="intel"),
+            FrameSignalMapping(signal_ref="sig:s.val", start_bit=24, byte_order="intel"),
         ],
     )
     comps = [
@@ -599,6 +601,7 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             name="Tx",
             asil=ASIL.ASIL_B,
             period_ms=2.0,
+            wcet_ms=0.5,
             outputs=[Port(name="out", interface_ref="sig:s.val")],
         ),
         LogicalComponent(
@@ -606,6 +609,7 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
             name="Rx",
             asil=ASIL.ASIL_B,
             period_ms=3.0,
+            wcet_ms=0.5,
             inputs=[Port(name="in", interface_ref="sig:s.val")],
         ),
     ]
@@ -712,9 +716,12 @@ def test_drc_multihop_routing_latency_and_e2e_helper_exemption(tmp_path: Path) -
     assert OrphanOrUnroutedSignalRule().check(graph) == []
     # E2E helper signals (CRC/CNT) with ASIL_B + e2e_profile=NONE are exempted on protected frames
     assert SafetySignalProtectionRule().check(graph) == []
-    # Multi-hop latency sums period (2+3) + both hops (10+20) + routing (1.5) = 36.5 ms
-    total_ms, _ = compute_chain_latency(graph, chain)
-    assert total_ms == pytest.approx(36.5)
+    # Legacy summation: period (2+3) + both hops (10+20) + routing (1.5) = 36.5 ms
+    sum_ms, _ = compute_chain_latency(graph, chain, latency_model="summation")
+    assert sum_ms == pytest.approx(36.5)
+    # Default WCRT includes component WCETs + CAN RTA (> 36.5ms, <= 50ms budget)
+    wcrt_ms, _ = compute_chain_latency(graph, chain)
+    assert 37.5 < wcrt_ms < 50.0
     assert LatencyBudgetRule().check(graph) == []
 
 

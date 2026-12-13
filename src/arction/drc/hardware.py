@@ -7,6 +7,7 @@ from typing import ClassVar
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import parse_port_ref
+from arction.schema.harness import EcuPinEndpoint, FuseEndpoint, max_ampacity_a
 
 _BUS_TYPE_ALLOWED_PIN_ROLES: dict[str, frozenset[str]] = {
     "CAN": frozenset({"CAN_H", "CAN_L"}),
@@ -102,7 +103,25 @@ class PinCapabilityMatchRule(BaseRule):
             else:
                 comp_id, direction, _ = parse_port_ref(pinout.logical_ref)
                 comp_ecus = {a.ecu_ref for a in graph.allocations_by_component.get(comp_id, [])}
-                if comp_ecus and pinout.ecu_ref not in comp_ecus:
+                if not comp_ecus:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=pinout.id,
+                            location=loc,
+                            message=(
+                                f"PinoutMapping '{pinout.id}' binds port '{pinout.logical_ref}' "
+                                f"on ECU '{pinout.ecu_ref}', but component '{comp_id}' has no "
+                                f"SoftwareAllocation"
+                            ),
+                            hint=(
+                                f"Allocate '{comp_id}' to '{pinout.ecu_ref}' "
+                                "in sw_allocation.yaml."
+                            ),
+                        )
+                    )
+                elif pinout.ecu_ref not in comp_ecus:
                     findings.append(
                         Finding(
                             rule_id=self.rule_id,
@@ -181,10 +200,9 @@ class FuseAndPowerBudgetRule(BaseRule):
         loads: dict[str, list[tuple[str, float]]] = {}
 
         for ecu in graph.sorted_values(graph.ecus):
-            if ecu.power_in is not None:
-                loads.setdefault(ecu.power_in.source_ref, []).append(
-                    (ecu.id, ecu.power_in.max_current_a)
-                )
+            for pwr in (ecu.power_in, ecu.power_in_redundant):
+                if pwr is not None:
+                    loads.setdefault(pwr.source_ref, []).append((ecu.id, pwr.max_current_a))
 
         default_derating = graph.config.drc.default_fuse_derating
         ch_to_domain = {
@@ -194,26 +212,27 @@ class FuseAndPowerBudgetRule(BaseRule):
         }
 
         for ecu in graph.sorted_values(graph.ecus):
-            if ecu.power_in is None:
-                continue
-            parent_dom = ch_to_domain.get(ecu.power_in.source_ref)
-            if (
-                parent_dom is not None
-                and abs(ecu.power_in.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
-            ):
-                findings.append(
-                    Finding(
-                        rule_id=self.rule_id,
-                        severity=Severity.ERROR,
-                        entity_id=ecu.id,
-                        location=graph.location_of(ecu.id),
-                        message=(
-                            f"ECU '{ecu.id}' nominal_voltage_v={ecu.power_in.nominal_voltage_v:g}V "
-                            f"does not match PowerDomain '{parent_dom.id}' "
-                            f"supply_voltage_v={parent_dom.supply_voltage_v:g}V"
-                        ),
+            for pwr in (ecu.power_in, ecu.power_in_redundant):
+                if pwr is None:
+                    continue
+                parent_dom = ch_to_domain.get(pwr.source_ref)
+                if (
+                    parent_dom is not None
+                    and abs(pwr.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
+                ):
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=ecu.id,
+                            location=graph.location_of(ecu.id),
+                            message=(
+                                f"ECU '{ecu.id}' nominal_voltage_v={pwr.nominal_voltage_v:g}V "
+                                f"does not match PowerDomain '{parent_dom.id}' "
+                                f"supply_voltage_v={parent_dom.supply_voltage_v:g}V"
+                            ),
+                        )
                     )
-                )
 
         for ch in graph.sorted_values(graph.fuse_channels):
             consumers = loads.get(ch.id, [])
@@ -237,28 +256,54 @@ class FuseAndPowerBudgetRule(BaseRule):
                     )
                 )
 
+        # Aggregate all PowerDomains hosted by the same host ECU plus direct HSD/LSD pin loads
+        host_domain_totals: dict[str, tuple[float, list[str]]] = {}
         for pdom in graph.sorted_values(graph.power_domains):
             if pdom.host_ecu_ref is None:
-                continue
-            host_ecu = graph.ecus.get(pdom.host_ecu_ref)
-            if host_ecu is None or host_ecu.power_in is None:
                 continue
             dom_total = sum(
                 curr
                 for ch in pdom.channels
                 for _, curr in loads.get(ch.id, [])
             )
-            if dom_total > host_ecu.power_in.max_current_a + 1e-9:
+            prev_total, prev_doms = host_domain_totals.get(pdom.host_ecu_ref, (0.0, []))
+            host_domain_totals[pdom.host_ecu_ref] = (prev_total + dom_total, [*prev_doms, pdom.id])
+
+        # Also add direct HSD_OUT / LSD_OUT actuator loads from PinoutMappings per ECU
+        direct_pin_loads: dict[str, float] = {}
+        for pinout in graph.sorted_values(graph.pinouts):
+            if pinout.load_current_a is None or pinout.load_current_a <= 0.0:
+                continue
+            pin_obj = graph.get_pin(pinout.ecu_ref, pinout.connector_id, pinout.pin)
+            if pin_obj is not None and pin_obj.role in {"HSD_OUT", "LSD_OUT"}:
+                direct_pin_loads[pinout.ecu_ref] = (
+                    direct_pin_loads.get(pinout.ecu_ref, 0.0) + pinout.load_current_a
+                )
+
+        for host_ecu_id in sorted(set(host_domain_totals) | set(direct_pin_loads)):
+            host_ecu = graph.ecus.get(host_ecu_id)
+            if host_ecu is None or host_ecu.power_in is None:
+                continue
+            dom_total, dom_ids = host_domain_totals.get(host_ecu_id, (0.0, []))
+            pin_total = direct_pin_loads.get(host_ecu_id, 0.0)
+            combined_total = dom_total + pin_total
+            if combined_total > host_ecu.power_in.max_current_a + 1e-9:
+                entity_ref = dom_ids[0] if len(dom_ids) == 1 and pin_total == 0.0 else host_ecu.id
+                detail_parts: list[str] = []
+                if dom_ids:
+                    detail_parts.append(f"PowerDomain(s) {', '.join(dom_ids)} ({dom_total:g}A)")
+                if pin_total > 0.0:
+                    detail_parts.append(f"direct HSD/LSD pin loads ({pin_total:g}A)")
                 findings.append(
                     Finding(
                         rule_id=self.rule_id,
                         severity=Severity.ERROR,
-                        entity_id=pdom.id,
-                        location=graph.location_of(pdom.id),
+                        entity_id=entity_ref,
+                        location=graph.location_of(entity_ref),
                         message=(
-                            f"PowerDomain '{pdom.id}' aggregate downstream load {dom_total:g}A "
-                            f"exceeds host ECU '{host_ecu.id}' power_in.max_current_a "
-                            f"({host_ecu.power_in.max_current_a:g}A)"
+                            f"Host ECU '{host_ecu.id}' aggregate downstream load "
+                            f"{combined_total:g}A [{' + '.join(detail_parts)}] exceeds "
+                            f"power_in.max_current_a ({host_ecu.power_in.max_current_a:g}A)"
                         ),
                     )
                 )
@@ -290,9 +335,12 @@ class WakeupPathConsistencyRule(BaseRule):
             for ch in pdom.channels
         }
 
+        standby_triggers = graph.standby_active_chains()
         for chain in graph.sorted_values(graph.chains):
-            if not chain.active_in_standby:
+            reasons = standby_triggers.get(chain.id)
+            if not reasons:
                 continue
+            trigger_note = f" (active via {', '.join(reasons)})"
 
             chain_loc = graph.location_of(chain.id)
             ecu_ids: set[str] = set()
@@ -325,23 +373,44 @@ class WakeupPathConsistencyRule(BaseRule):
                                 or bool(dst_ecus & set(fb.rx_ecu_refs))
                             ):
                                 bus_ids.add(fb.bus_ref)
-                    for route in graph.sorted_values(graph.routings):
-                        if route.signal_ref == iface or (
-                            route.frame_ref is not None and route.frame_ref in step_fids
-                        ):
+                    matching_routes = [
+                        route
+                        for route in graph.sorted_values(graph.routings)
+                        if route.signal_ref == iface
+                        or (route.frame_ref is not None and route.frame_ref in step_fids)
+                        or (
+                            route.target_frame_ref is not None
+                            and route.target_frame_ref in step_fids
+                        )
+                    ]
+                    # Fixed-point expansion across multi-hop gateway routings
+                    step_buses = set(bus_ids)
+                    step_ecus = set(src_ecus) | set(dst_ecus)
+                    route_changed = True
+                    while route_changed:
+                        route_changed = False
+                        for route in matching_routes:
                             src_b = graph.buses.get(route.source_bus_ref)
                             tgt_b = graph.buses.get(route.target_bus_ref)
                             touches_chain = (
                                 not src_ecus
                                 or not dst_ecus
-                                or (src_b is not None and bool(src_ecus & set(src_b.nodes)))
-                                or (tgt_b is not None and bool(dst_ecus & set(tgt_b.nodes)))
-                                or route.gateway_ecu_ref in (src_ecus | dst_ecus)
+                                or route.source_bus_ref in step_buses
+                                or route.target_bus_ref in step_buses
+                                or (src_b is not None and bool(step_ecus & set(src_b.nodes)))
+                                or (tgt_b is not None and bool(step_ecus & set(tgt_b.nodes)))
+                                or route.gateway_ecu_ref in step_ecus
                             )
                             if touches_chain:
-                                bus_ids.add(route.source_bus_ref)
-                                bus_ids.add(route.target_bus_ref)
-                                ecu_ids.add(route.gateway_ecu_ref)
+                                for b_ref in (route.source_bus_ref, route.target_bus_ref):
+                                    if b_ref not in step_buses:
+                                        step_buses.add(b_ref)
+                                        bus_ids.add(b_ref)
+                                        route_changed = True
+                                if route.gateway_ecu_ref not in step_ecus:
+                                    step_ecus.add(route.gateway_ecu_ref)
+                                    ecu_ids.add(route.gateway_ecu_ref)
+                                    route_changed = True
                 elif iface.startswith("svc:"):
                     for bind in graph.sorted_values(graph.comm_bindings):
                         sb = bind.service_binding
@@ -356,16 +425,19 @@ class WakeupPathConsistencyRule(BaseRule):
             while frontier:
                 cur_id = frontier.pop()
                 cur_ecu = graph.ecus.get(cur_id)
-                if cur_ecu is None or cur_ecu.power_in is None:
+                if cur_ecu is None:
                     continue
-                parent_dom = ch_to_domain.get(cur_ecu.power_in.source_ref)
-                if (
-                    parent_dom is not None
-                    and parent_dom.host_ecu_ref is not None
-                    and parent_dom.host_ecu_ref not in ecu_ids
-                ):
-                    ecu_ids.add(parent_dom.host_ecu_ref)
-                    frontier.append(parent_dom.host_ecu_ref)
+                for pwr in (cur_ecu.power_in, cur_ecu.power_in_redundant):
+                    if pwr is None:
+                        continue
+                    parent_dom = ch_to_domain.get(pwr.source_ref)
+                    if (
+                        parent_dom is not None
+                        and parent_dom.host_ecu_ref is not None
+                        and parent_dom.host_ecu_ref not in ecu_ids
+                    ):
+                        ecu_ids.add(parent_dom.host_ecu_ref)
+                        frontier.append(parent_dom.host_ecu_ref)
 
             for ecu_id in sorted(ecu_ids):
                 ecu = graph.ecus.get(ecu_id)
@@ -379,26 +451,31 @@ class WakeupPathConsistencyRule(BaseRule):
                             entity_id=chain.id,
                             location=chain_loc,
                             message=(
-                                f"Standby-active chain '{chain.id}' depends on ECU '{ecu.id}', "
-                                f"which has wake_capable=false"
+                                f"Standby-active chain '{chain.id}'{trigger_note} depends on "
+                                f"ECU '{ecu.id}', which has wake_capable=false"
                             ),
                         )
                     )
-                if ecu.power_in is not None:
-                    ch = graph.fuse_channels.get(ecu.power_in.source_ref)
-                    if ch is not None and not ch.wake_capable:
-                        findings.append(
-                            Finding(
-                                rule_id=self.rule_id,
-                                severity=Severity.ERROR,
-                                entity_id=chain.id,
-                                location=chain_loc,
-                                message=(
-                                    f"Standby-active chain '{chain.id}' ECU '{ecu.id}' is powered "
-                                    f"by FuseChannel '{ch.id}', which has wake_capable=false"
-                                ),
-                            )
+                pwr_feeds = [
+                    graph.fuse_channels[p.source_ref]
+                    for p in (ecu.power_in, ecu.power_in_redundant)
+                    if p is not None and p.source_ref in graph.fuse_channels
+                ]
+                if pwr_feeds and not any(ch.wake_capable for ch in pwr_feeds):
+                    ch_ids = ", ".join(ch.id for ch in pwr_feeds)
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=chain.id,
+                            location=chain_loc,
+                            message=(
+                                f"Standby-active chain '{chain.id}'{trigger_note} ECU '{ecu.id}' "
+                                f"is powered by FuseChannel '{ch_ids}', "
+                                "which has wake_capable=false"
+                            ),
                         )
+                    )
 
             for bus_id in sorted(bus_ids):
                 bus = graph.buses.get(bus_id)
@@ -410,10 +487,147 @@ class WakeupPathConsistencyRule(BaseRule):
                             entity_id=chain.id,
                             location=chain_loc,
                             message=(
-                                f"Standby-active chain '{chain.id}' communicates over bus "
-                                f"'{bus.id}', which has wake_capable=false"
+                                f"Standby-active chain '{chain.id}'{trigger_note} communicates "
+                                f"over bus '{bus.id}', which has wake_capable=false"
                             ),
                         )
                     )
+
+        return findings
+
+
+class HarnessConsistencyRule(BaseRule):
+    """DRC-HW-003: Verify explicit harness wire pin compatibility, ampacity, and twisted pairs."""
+
+    rule_id: ClassVar[str] = "DRC-HW-003"
+    description: ClassVar[str] = (
+        "Check explicit harness wires for pin-role compatibility (ERROR), ISO 6722 ampacity vs "
+        "fuse rated_current_a (ERROR), >2 wires on non-splice pins (WARNING), and symmetric "
+        "twisted_with pairs (WARNING)."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        if not graph.harnesses:
+            return []
+
+        findings: list[Finding] = []
+        bus_allowed_roles: dict[str, set[str]] = {
+            "CAN": {"CAN_H", "CAN_L"},
+            "CAN_FD": {"CAN_H", "CAN_L"},
+            "LIN": {"LIN"},
+            "AUTOMOTIVE_ETHERNET": {"ETH_100BASE_T1", "ETH_1000BASE_T1"},
+        }
+        pin_wire_counts: dict[tuple[str, str, str], list[str]] = {}
+
+        for hrn in graph.sorted_values(graph.harnesses):
+            h_loc = graph.location_of(hrn.id)
+            for w in sorted(hrn.wires, key=lambda x: x.id):
+                w_loc = graph.location_of(w.id) or h_loc
+
+                # 1. Pin-role compatibility + pin fan-out count
+                for ep in (w.from_end, w.to_end):
+                    if not isinstance(ep, EcuPinEndpoint):
+                        continue
+                    pin_wire_counts.setdefault((ep.ecu_ref, ep.connector_id, ep.pin), []).append(
+                        w.id
+                    )
+                    pin_obj = graph.get_pin(ep.ecu_ref, ep.connector_id, ep.pin)
+                    if pin_obj is None:
+                        continue
+                    if w.bus_ref is not None and w.bus_ref in graph.buses:
+                        bus = graph.buses[w.bus_ref]
+                        allowed = bus_allowed_roles.get(bus.bus_type, set())
+                        if allowed and pin_obj.role not in allowed:
+                            findings.append(
+                                Finding(
+                                    rule_id=self.rule_id,
+                                    severity=Severity.ERROR,
+                                    entity_id=w.id,
+                                    location=w_loc,
+                                    message=(
+                                        f"Wire '{w.id}' for {bus.bus_type} bus '{bus.id}' "
+                                        f"terminates on pin '{ep.ecu_ref}.{ep.connector_id}."
+                                        f"{ep.pin}' with incompatible role '{pin_obj.role}'"
+                                    ),
+                                )
+                            )
+                    if (
+                        w.fuse_ref is not None
+                        or isinstance(w.from_end, FuseEndpoint)
+                        or isinstance(w.to_end, FuseEndpoint)
+                    ) and pin_obj.role not in {"PWR_IN", "HSD_OUT", "LSD_OUT"}:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Power wire '{w.id}' terminates on pin "
+                                    f"'{ep.ecu_ref}.{ep.connector_id}.{ep.pin}' with "
+                                    f"incompatible role '{pin_obj.role}'"
+                                ),
+                            )
+                        )
+
+                # 2. ISO 6722 ampacity vs fuse rated_current_a
+                fuse_id = w.fuse_ref
+                if fuse_id is None:
+                    if isinstance(w.from_end, FuseEndpoint):
+                        fuse_id = w.from_end.fuse_ref
+                    elif isinstance(w.to_end, FuseEndpoint):
+                        fuse_id = w.to_end.fuse_ref
+                if fuse_id is not None and fuse_id in graph.fuse_channels:
+                    ch = graph.fuse_channels[fuse_id]
+                    amp_limit = max_ampacity_a(w.cross_section_mm2)
+                    if ch.rated_current_a > amp_limit + 1e-6:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Wire '{w.id}' cross_section_mm2={w.cross_section_mm2:g}mm² "
+                                    f"(ISO 6722 limit {amp_limit:g}A) is undersized for "
+                                    f"FuseChannel '{ch.id}' rated {ch.rated_current_a:g}A"
+                                ),
+                                hint="Increase wire cross_section_mm2 or reduce fuse rating.",
+                            )
+                        )
+
+                # 3. Twisted pair symmetry warning
+                if w.twisted_with is not None:
+                    partner = graph.wires.get(w.twisted_with)
+                    if partner is not None and partner.twisted_with != w.id:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.WARNING,
+                                entity_id=w.id,
+                                location=w_loc,
+                                message=(
+                                    f"Wire '{w.id}' sets twisted_with='{w.twisted_with}', "
+                                    "but partner wire does not reciprocate"
+                                ),
+                            )
+                        )
+
+        # 4. >2 explicit wires terminated on a single non-splice ECU pin
+        for (ecu_id, conn_id, pin_name), wids in sorted(pin_wire_counts.items()):
+            if len(wids) > 2:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.WARNING,
+                        entity_id=ecu_id,
+                        location=graph.location_of(ecu_id),
+                        message=(
+                            f"Pin '{ecu_id}.{conn_id}.{pin_name}' has {len(wids)} wires "
+                            f"({', '.join(sorted(wids))}); use a Splice for >2 conductors"
+                        ),
+                    )
+                )
 
         return findings

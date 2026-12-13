@@ -1,0 +1,32 @@
+sequences:
+  - id: seq:lighting.auto_headlight_flow
+    name: AutoHeadlightControlSequence
+    description: End-to-end sensor-to-headlight behavioral interaction in drive mode.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-SAF-LIGHT-001
+    chain_ref: fc:lighting.auto_headlight
+    in_state: sm:vehicle.power_mode::drive
+    messages:
+      - from: comp:sensor.ambient_light.out.lux_value
+        to: comp:logic.lighting_ctrl.in.ambient_lux
+        interface: sig:body.ambient_light_lux
+        kind: async
+        label: "AmbientLux (CAN-FD 20ms)"
+      - from: comp:logic.lighting_ctrl.out.beam_cmd
+        to: comp:gateway.front_light_bridge.in.beam_cmd
+        interface: svc:lighting.set_beam_state
+        kind: sync_call
+        label: "set_beam_state (SOME/IP)"
+      - from: comp:gateway.front_light_bridge.out.can_beam_cmd
+        to: comp:actuator.headlight_driver.in.can_beam_cmd
+        interface: sig:body.headlight_beam_cmd
+        kind: async
+        label: "HeadlightBeamCmd (CAN-FD 20ms)"
+      - from: comp:gateway.front_light_bridge.out.can_matrix_mask
+        to: comp:actuator.headlight_driver.in.can_matrix_mask
+        interface: sig:body.matrix_zone_mask
+        kind: async
+        label: "MatrixZoneMask (MATRIX_LED)"
+        variants: "headlight_type == 'MATRIX_LED' && has_matrix_led"

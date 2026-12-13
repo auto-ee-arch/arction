@@ -22,7 +22,7 @@ def test_expanded_poc_passes_all_11_drc_rules_across_all_variants(example_poc_di
         graph, diags = build_graph(slice_project_variant(loaded, vid))
         assert diags == [], f"Unexpected graph errors for {vid}: {diags}"
         engine = create_default_engine(graph.config)
-        assert len(engine.rules) == 11
+        assert len(engine.rules) >= 14
         findings = engine.run(graph)
         formatted = [f.format() for f in findings]
         assert findings == [], f"Unexpected DRC findings for {vid}: {formatted}"

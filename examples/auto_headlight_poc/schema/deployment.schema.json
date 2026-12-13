@@ -520,6 +520,19 @@
           ],
           "default": null
         },
+        "redundancy_group": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Redundancy Group"
+        },
         "req_refs": {
           "items": {
             "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",

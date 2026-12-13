@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from arction.drc.base import BaseRule, DRCEngine, Finding, Severity, load_plugin_rules
+from arction.drc.behavior import (
+    SequenceConsistencyRule,
+    StateMachineWellFormednessRule,
+    TimingConstraintRule,
+)
 from arction.drc.hardware import (
     FuseAndPowerBudgetRule,
+    HarnessConsistencyRule,
     PinCapabilityMatchRule,
     WakeupPathConsistencyRule,
 )
@@ -21,6 +27,7 @@ from arction.drc.safety import (
     AsilCapabilityRule,
     FreedomFromInterferenceRule,
     LatencyBudgetRule,
+    RedundancyIndependenceRule,
     SafetySignalProtectionRule,
     compute_chain_latency,
 )
@@ -28,7 +35,7 @@ from arction.schema.project import ArctionConfig
 
 
 def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
-    """Create a DRCEngine preloaded with all 11 built-in automotive DRC rules + plugins."""
+    """Create a DRCEngine preloaded with all 16 built-in automotive DRC rules + plugins."""
     rules: list[BaseRule] = [
         BitOverlapAndBoundsRule(),
         BusLoadRule(),
@@ -37,10 +44,15 @@ def create_default_engine(config: ArctionConfig | None = None) -> DRCEngine:
         PinCapabilityMatchRule(),
         WakeupPathConsistencyRule(),
         FuseAndPowerBudgetRule(),
+        HarnessConsistencyRule(),
         AsilCapabilityRule(),
         SafetySignalProtectionRule(),
         FreedomFromInterferenceRule(),
         LatencyBudgetRule(),
+        RedundancyIndependenceRule(),
+        StateMachineWellFormednessRule(),
+        SequenceConsistencyRule(),
+        TimingConstraintRule(),
     ]
     plugin_specs = config.drc.plugins if config is not None else []
     rules.extend(load_plugin_rules(plugin_specs))
@@ -58,11 +70,16 @@ __all__ = [
     "Finding",
     "FreedomFromInterferenceRule",
     "FuseAndPowerBudgetRule",
+    "HarnessConsistencyRule",
     "LatencyBudgetRule",
     "OrphanOrUnroutedSignalRule",
     "PinCapabilityMatchRule",
+    "RedundancyIndependenceRule",
     "SafetySignalProtectionRule",
+    "SequenceConsistencyRule",
     "Severity",
+    "StateMachineWellFormednessRule",
+    "TimingConstraintRule",
     "WakeupPathConsistencyRule",
     "compute_bus_loads",
     "compute_chain_latency",

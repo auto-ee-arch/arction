@@ -1,4 +1,4 @@
-"""Deterministic normalized JSON exporter (`schema_version: "2.0"`) and portal data builder."""
+"""Deterministic normalized JSON exporter (`schema_version: "2.1"`) and portal data builder."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from arction.analysis.latency import analyze_latency
+from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
+from arction.analysis.traceability import build_trace_matrix
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_project_variant
@@ -24,8 +27,15 @@ from arction.drc import (
     occupied_bits,
 )
 from arction.schema.common import parse_port_ref
+from arction.schema.harness import (
+    EcuPinEndpoint,
+    Endpoint,
+    FuseEndpoint,
+    InlineEndpoint,
+    SpliceEndpoint,
+)
 
-SCHEMA_VERSION = "2.0"
+SCHEMA_VERSION = "2.1"
 _SLUG_RE = re.compile(r"[^a-z0-9_]+")
 
 
@@ -207,6 +217,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "bitrate_kbps": bus.bitrate_kbps,
                 "data_bitrate_kbps": bus.data_bitrate_kbps,
                 "vlan_id": bus.vlan_id,
+                "security_zone": bus.security_zone,
                 "wake_capable": bus.wake_capable,
                 "load_percent": load_pct,
                 "warn_threshold_pct": warn_pct,
@@ -390,7 +401,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "label": fb.frame_ref,
                 }
             )
-            for rx_ecu in sorted(fb.rx_ecu_refs):
+            for rx_ecu in sorted(set(fb.rx_ecu_refs)):
                 edges_out.append(
                     {
                         "id": f"{bind.id}:rx:{fb.bus_ref}->{rx_ecu}",
@@ -417,7 +428,7 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "label": f"{sb.service_ref} ({sb.protocol}:{sb.port})",
                 }
             )
-            for cons_ecu in sorted(sb.consumer_ecu_refs):
+            for cons_ecu in sorted(set(sb.consumer_ecu_refs)):
                 edges_out.append(
                     {
                         "id": f"{bind.id}:cons:{sb.bus_ref}->{cons_ecu}",
@@ -468,6 +479,18 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
         "nodes": nodes_out,
         "edges": edges_out,
     }
+
+
+def _endpoint_label(end: Endpoint) -> str:
+    if isinstance(end, EcuPinEndpoint):
+        return f"{end.ecu_ref}.{end.connector_id}:{end.pin}"
+    if isinstance(end, SpliceEndpoint):
+        return end.splice_ref
+    if isinstance(end, InlineEndpoint):
+        return f"{end.inline_ref}:{end.cavity}"
+    if isinstance(end, FuseEndpoint):
+        return end.fuse_ref
+    return str(end)
 
 
 def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
@@ -521,6 +544,11 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "wake_capable": ecu.wake_capable,
                 "ip_address": ecu.ip_address,
                 "power_in": ecu.power_in.model_dump(mode="json") if ecu.power_in else None,
+                "power_in_redundant": (
+                    ecu.power_in_redundant.model_dump(mode="json")
+                    if ecu.power_in_redundant
+                    else None
+                ),
                 "req_refs": sorted(ecu.req_refs),
                 "allocated_components": sorted(
                     a.component_ref for a in graph.allocations_by_ecu.get(ecu.id, [])
@@ -594,21 +622,73 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 }
             )
 
-    return {"ecus": ecus_out, "buses": buses_out, "nodes": nodes_out, "edges": edges_out}
+    harnesses_out: list[dict[str, Any]] = []
+    for hrn in graph.sorted_values(graph.harnesses):
+        wires_out: list[dict[str, Any]] = []
+        for wire in sorted(hrn.wires, key=lambda w: w.id):
+            signal_or_bus = wire.bus_ref or wire.fuse_ref or (wire.signal_name or None)
+            wires_out.append(
+                {
+                    "id": wire.id,
+                    "name": wire.signal_name or wire.id,
+                    "from_label": _endpoint_label(wire.from_end),
+                    "to_label": _endpoint_label(wire.to_end),
+                    "gauge_mm2": wire.cross_section_mm2,
+                    "color": wire.color or "",
+                    "signal_or_bus": signal_or_bus,
+                    "twisted_with": wire.twisted_with,
+                }
+            )
+            if (
+                isinstance(wire.from_end, EcuPinEndpoint)
+                and isinstance(wire.to_end, EcuPinEndpoint)
+                and wire.from_end.ecu_ref in graph.ecus
+                and wire.to_end.ecu_ref in graph.ecus
+            ):
+                edges_out.append(
+                    {
+                        "id": f"wire:{wire.id}",
+                        "kind": "wire",
+                        "source": wire.from_end.ecu_ref,
+                        "target": wire.to_end.ecu_ref,
+                        "wire_id": wire.id,
+                        "harness_id": hrn.id,
+                        "label": wire.signal_name or wire.bus_ref or wire.fuse_ref or wire.id,
+                    }
+                )
+        harnesses_out.append(
+            {
+                "id": hrn.id,
+                "name": hrn.name,
+                "asil": hrn.asil.value,
+                "wire_count": len(wires_out),
+                "wires": wires_out,
+            }
+        )
+
+    return {
+        "ecus": ecus_out,
+        "buses": buses_out,
+        "harnesses": harnesses_out,
+        "nodes": nodes_out,
+        "edges": edges_out,
+    }
 
 
 def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
     default_derating = graph.config.drc.default_fuse_derating
     consumers_by_fuse: dict[str, list[dict[str, Any]]] = {}
     for ecu in graph.sorted_values(graph.ecus):
-        if ecu.power_in is not None:
-            consumers_by_fuse.setdefault(ecu.power_in.source_ref, []).append(
-                {
-                    "ecu_id": ecu.id,
-                    "ecu_name": ecu.name,
-                    "max_current_a": ecu.power_in.max_current_a,
-                }
-            )
+        for pwr_kind, pwr in (("primary", ecu.power_in), ("redundant", ecu.power_in_redundant)):
+            if pwr is not None:
+                consumers_by_fuse.setdefault(pwr.source_ref, []).append(
+                    {
+                        "ecu_id": ecu.id,
+                        "ecu_name": ecu.name,
+                        "max_current_a": pwr.max_current_a,
+                        "feed_kind": pwr_kind,
+                    }
+                )
 
     power_domains_out: list[dict[str, Any]] = []
     nodes_out: list[dict[str, Any]] = []
@@ -710,10 +790,11 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 )
                 edges_out.append(
                     {
-                        "id": f"pwr_feed:{ch.id}->{ecu.id}",
+                        "id": f"pwr_feed:{ch.id}->{ecu.id}:{cons['feed_kind']}",
                         "kind": "powers_ecu",
                         "source": ch.id,
                         "target": ecu.id,
+                        "feed_kind": cons["feed_kind"],
                         "max_current_a": cons["max_current_a"],
                         "label": f"{cons['max_current_a']:g}A",
                     }
@@ -739,7 +820,180 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
     return {"power_domains": power_domains_out, "nodes": sorted_nodes, "edges": edges_out}
 
 
-def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[str]]]:
+def _build_behavior_viewpoint(
+    graph: ArchitectureGraph,
+    *,
+    variant: str | None = None,
+) -> dict[str, Any]:
+    """Build Behavior viewpoint: state machines, sequences, timing constraints & WCRT results."""
+    latency_rep = analyze_latency(graph, variant=variant)
+
+    state_machines_out: list[dict[str, Any]] = []
+    for sm in graph.sorted_values(graph.state_machines):
+        state_machines_out.append(
+            {
+                "id": sm.id,
+                "name": sm.name,
+                "kind": sm.kind,
+                "owner_ref": sm.owner_ref,
+                "asil": sm.asil.value,
+                "initial_state": sm.initial_state,
+                "req_refs": sorted(sm.req_refs),
+                "states": [
+                    {
+                        "name": st.name,
+                        "power_class": st.power_class,
+                        "active_chains": list(st.active_chains),
+                        "description": st.description,
+                    }
+                    for st in sm.states
+                ],
+                "transitions": [
+                    {
+                        "from": tr.from_state,
+                        "to": tr.to_state,
+                        "trigger": tr.trigger,
+                        "guard": tr.guard,
+                        "max_duration_ms": tr.max_duration_ms,
+                    }
+                    for tr in sm.transitions
+                ],
+            }
+        )
+
+    sequences_out: list[dict[str, Any]] = []
+    for seq in graph.sorted_values(graph.sequences):
+        msgs_out: list[dict[str, Any]] = []
+        participants: list[str] = []
+        for idx, m in enumerate(seq.messages):
+            sc, _, sp = parse_port_ref(m.from_port)
+            dc, _, dp = parse_port_ref(m.to_port)
+            for cid in (sc, dc):
+                if cid not in participants:
+                    participants.append(cid)
+            msgs_out.append(
+                {
+                    "index": idx,
+                    "from_comp": sc,
+                    "from_port": sp,
+                    "to_comp": dc,
+                    "to_port": dp,
+                    "interface": m.interface,
+                    "kind": m.kind,
+                    "label": m.label or f"{m.interface} ({sp} -> {dp})",
+                }
+            )
+        sequences_out.append(
+            {
+                "id": seq.id,
+                "name": seq.name,
+                "asil": seq.asil.value,
+                "chain_ref": seq.chain_ref,
+                "in_state": seq.in_state,
+                "req_refs": sorted(seq.req_refs),
+                "participants": [
+                    {
+                        "id": cid,
+                        "name": graph.components[cid].name if cid in graph.components else cid,
+                    }
+                    for cid in participants
+                ],
+                "messages": msgs_out,
+            }
+        )
+
+    timing_constraints_out = [
+        {
+            "id": tc.id,
+            "name": tc.name,
+            "kind": tc.kind,
+            "asil": tc.asil.value,
+            "chain_ref": tc.chain_ref,
+            "transition_from": tc.transition_from,
+            "transition_to": tc.transition_to,
+            "max_ms": tc.max_ms,
+            "max_jitter_ms": tc.max_jitter_ms,
+            "req_refs": sorted(tc.req_refs),
+        }
+        for tc in graph.sorted_values(graph.timing_constraints)
+    ]
+
+    return {
+        "state_machines": state_machines_out,
+        "sequences": sequences_out,
+        "timing_constraints": timing_constraints_out,
+        "timing": {
+            "latency_model": latency_rep.latency_model,
+            "can_stuffing": latency_rep.can_stuffing,
+            "chains": [c.model_dump(mode="json") for c in latency_rep.chains],
+            "can_rta": [
+                {
+                    "bus_id": b.bus_id,
+                    "bus_name": b.bus_name,
+                    "bus_type": b.bus_type,
+                    "bitrate_kbps": b.bitrate_kbps,
+                    "data_bitrate_kbps": b.data_bitrate_kbps,
+                    "utilization_pct": round(b.utilization * 100.0, 2),
+                    "all_schedulable": b.all_schedulable,
+                    "frame_count": len(b.frames),
+                    "worst_frame_wcrt_ms": max(
+                        (fr.wcrt_ms for fr in b.frames if fr.wcrt_ms is not None), default=0.0
+                    ),
+                }
+                for b in latency_rep.buses
+            ],
+        },
+    }
+
+
+def _build_safety_viewpoint(safety_rep: SafetyAnalysisReport) -> dict[str, Any]:
+    """Build scale-guarded Safety viewpoint: compact FMEA (affected only), DAG FTA & SPFs."""
+    fmea_out = [
+        {
+            "failure_mode_id": r.failure_mode_id,
+            "element_id": r.element_id,
+            "element_name": r.element_name,
+            "element_type": r.element_type,
+            "failure_mode": r.failure_mode,
+            "local_effect": r.local_effect,
+            "affected_chains": [
+                {
+                    "chain_id": ci.chain_id,
+                    "asil": ci.asil,
+                    "impact": ci.impact,
+                    "via": ci.via,
+                }
+                for ci in r.affected_chains
+            ],
+            "max_asil_affected": r.max_asil_affected,
+            "safety_goals": r.safety_goals,
+            "detection": r.detection,
+            "severity": r.severity,
+            "occurrence": r.occurrence,
+            "detection_rating": r.detection_rating,
+            "rpn": r.rpn,
+            "recommended_action": r.recommended_action,
+            "status": r.status,
+        }
+        for r in safety_rep.fmea
+    ]
+
+    fault_trees_out = [ft.model_dump(mode="json") for ft in safety_rep.fault_trees]
+    spfs_out = [spf.model_dump(mode="json") for spf in safety_rep.single_point_faults]
+
+    return {
+        "fmea": fmea_out,
+        "fault_trees": fault_trees_out,
+        "single_point_faults": spfs_out,
+    }
+
+
+def _build_traceability(
+    graph: ArchitectureGraph,
+    safety_rep: SafetyAnalysisReport,
+    *,
+    variant: str | None = None,
+) -> dict[str, Any]:
     known_ids: set[str] = (
         set(graph.requirements)
         | set(graph.chains)
@@ -751,6 +1005,16 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
         | set(graph.ecus)
         | set(graph.fuse_channels)
         | set(graph.power_domains)
+        | set(graph.harnesses)
+        | set(graph.wires)
+        | set(graph.state_machines)
+        | set(graph.sequences)
+        | set(graph.timing_constraints)
+        | set(graph.comm_bindings)
+        | set(graph.routings)
+        | set(graph.allocations)
+        | set(graph.pinouts)
+        | {row.failure_mode_id for row in safety_rep.fmea}
     )
     fwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
     bwd: dict[str, set[str]] = {eid: set() for eid in known_ids}
@@ -770,10 +1034,23 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
         graph.ecus,
         graph.buses,
         graph.power_domains,
+        graph.harnesses,
+        graph.state_machines,
+        graph.sequences,
+        graph.timing_constraints,
+        graph.comm_bindings,
+        graph.routings,
+        graph.allocations,
+        graph.pinouts,
     ):
         for eid, ent in entity_map.items():
             for req_id in ent.req_refs:
                 link(req_id, eid)
+
+    for row in safety_rep.fmea:
+        link(row.element_id, row.failure_mode_id)
+        for req_id in row.req_refs:
+            link(req_id, row.failure_mode_id)
 
     for chain in graph.chains.values():
         if chain.safety_goal_ref:
@@ -794,6 +1071,8 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
 
     for alloc in graph.allocations.values():
         link(alloc.component_ref, alloc.ecu_ref)
+        link(alloc.component_ref, alloc.id)
+        link(alloc.id, alloc.ecu_ref)
 
     # Signal -> Frame -> Bus -> ECU / Service -> Bus -> ECU
     for frm in graph.frames.values():
@@ -805,26 +1084,80 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
             fb = bind.frame_binding
             link(fb.tx_ecu_ref, fb.frame_ref)
             link(fb.frame_ref, fb.bus_ref)
+            link(fb.tx_ecu_ref, bind.id)
+            link(fb.frame_ref, bind.id)
+            link(bind.id, fb.bus_ref)
             for rx in fb.rx_ecu_refs:
                 # Direct frame -> rx_ecu causal link avoids bus-level transitive explosion
                 link(fb.frame_ref, rx)
+                link(bind.id, rx)
         elif bind.service_binding is not None:
             sb = bind.service_binding
             link(sb.provider_ecu_ref, sb.service_ref)
             link(sb.service_ref, sb.bus_ref)
+            link(sb.provider_ecu_ref, bind.id)
+            link(sb.service_ref, bind.id)
+            link(bind.id, sb.bus_ref)
             for cons in sb.consumer_ecu_refs:
                 # Direct service -> consumer_ecu causal link avoids bus-level transitive explosion
                 link(sb.service_ref, cons)
+                link(bind.id, cons)
 
     for route in graph.routings.values():
+        link(route.source_bus_ref, route.id)
+        link(route.id, route.gateway_ecu_ref)
+        link(route.id, route.target_bus_ref)
         if route.signal_ref:
             link(route.signal_ref, route.gateway_ecu_ref)
             link(route.signal_ref, route.target_bus_ref)
+            link(route.signal_ref, route.id)
         if route.frame_ref:
             link(route.frame_ref, route.gateway_ecu_ref)
             link(route.frame_ref, route.target_bus_ref)
+            link(route.frame_ref, route.id)
         if route.target_frame_ref:
             link(route.gateway_ecu_ref, route.target_frame_ref)
+            link(route.id, route.target_frame_ref)
+
+    for pinout in graph.pinouts.values():
+        link(pinout.ecu_ref, pinout.id)
+        link(pinout.id, pinout.logical_ref)
+
+    # Harness -> Wire -> ECU/Fuse/Bus
+    for hrn in graph.harnesses.values():
+        for wire in hrn.wires:
+            link(hrn.id, wire.id)
+            for end in (wire.from_end, wire.to_end):
+                if isinstance(end, EcuPinEndpoint):
+                    link(wire.id, end.ecu_ref)
+                elif isinstance(end, FuseEndpoint):
+                    link(end.fuse_ref, wire.id)
+            if wire.bus_ref:
+                link(wire.bus_ref, wire.id)
+            if wire.fuse_ref:
+                link(wire.fuse_ref, wire.id)
+
+    # Behavior entities: StateMachine, Sequence, TimingConstraint
+    for sm in graph.state_machines.values():
+        if sm.owner_ref:
+            link(sm.owner_ref, sm.id)
+        for st in sm.states:
+            for ch_id in st.active_chains:
+                link(sm.id, ch_id)
+
+    for seq in graph.sequences.values():
+        if seq.chain_ref:
+            link(seq.chain_ref, seq.id)
+        for seq_msg in seq.messages:
+            sc, _, _ = parse_port_ref(seq_msg.from_port)
+            dc, _, _ = parse_port_ref(seq_msg.to_port)
+            link(seq.id, sc)
+            link(seq.id, dc)
+            link(seq.id, seq_msg.interface)
+
+    for tc in graph.timing_constraints.values():
+        if tc.chain_ref:
+            link(tc.chain_ref, tc.id)
 
     # PowerDomain -> FuseChannel -> ECU
     for pdom in graph.power_domains.values():
@@ -834,16 +1167,45 @@ def _build_traceability(graph: ArchitectureGraph) -> dict[str, dict[str, list[st
             link(pdom.id, ch.id)
 
     for ecu in graph.ecus.values():
-        if ecu.power_in is not None:
-            link(ecu.power_in.source_ref, ecu.id)
+        for pwr in (ecu.power_in, ecu.power_in_redundant):
+            if pwr is not None:
+                link(pwr.source_ref, ecu.id)
+
+    trace_matrix = build_trace_matrix(graph, variant=variant, safety_report=safety_rep)
+    req_matrix_out = [
+        {
+            "req_id": r.req_id,
+            "title": r.title,
+            "asil": r.asil,
+            "status": r.status,
+            "source": r.source,
+            "elements": r.elements,
+            "artifacts": [a.path for a in r.artifacts],
+            "fmea_rows": r.fmea_rows,
+        }
+        for r in trace_matrix.requirements
+    ]
 
     return {
         "forward": {k: sorted(fwd[k]) for k in sorted(fwd) if fwd[k]},
         "backward": {k: sorted(bwd[k]) for k in sorted(bwd) if bwd[k]},
+        "requirements_matrix": req_matrix_out,
+        "artifacts": trace_matrix.entity_artifacts,
+        "artifact_hashes": trace_matrix.artifact_hashes,
+        "coverage": {
+            "total_requirements": trace_matrix.coverage.total_requirements,
+            "linked_requirements": trace_matrix.coverage.linked_requirements,
+            "unlinked_requirements": trace_matrix.coverage.unlinked_requirements,
+            "total_elements": trace_matrix.coverage.total_elements,
+            "traced_elements": trace_matrix.coverage.traced_elements,
+        },
     }
 
 
-def _build_search_index(graph: ArchitectureGraph) -> list[dict[str, Any]]:
+def _build_search_index(
+    graph: ArchitectureGraph,
+    safety_rep: SafetyAnalysisReport,
+) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
 
     for req in graph.sorted_values(graph.requirements):
@@ -860,7 +1222,7 @@ def _build_search_index(graph: ArchitectureGraph) -> list[dict[str, Any]]:
             }
         )
     for comp in graph.sorted_values(graph.components):
-        allocs = graph.allocations_by_component.get(comp.id, [])
+        allocs = sorted(graph.allocations_by_component.get(comp.id, []), key=lambda a: a.id)
         ecu_note = (
             allocs[0].ecu_ref if allocs else f"{len(comp.inputs)} in / {len(comp.outputs)} out"
         )
@@ -983,11 +1345,67 @@ def _build_search_index(graph: ArchitectureGraph) -> list[dict[str, Any]]:
                 }
             )
 
+    for sm in graph.sorted_values(graph.state_machines):
+        items.append(
+            {
+                "id": sm.id,
+                "kind": "state_machine",
+                "name": sm.name,
+                "subtitle": f"{sm.kind} ({len(sm.states)} states)",
+                "asil": sm.asil.value,
+                "viewpoint": "behavior",
+                "req_refs": sorted(sm.req_refs),
+                "tags": sorted(sm.tags),
+            }
+        )
+    for seq in graph.sorted_values(graph.sequences):
+        items.append(
+            {
+                "id": seq.id,
+                "kind": "sequence",
+                "name": seq.name,
+                "subtitle": f"{len(seq.messages)} messages",
+                "asil": seq.asil.value,
+                "viewpoint": "behavior",
+                "req_refs": sorted(seq.req_refs),
+                "tags": sorted(seq.tags),
+            }
+        )
+    for tc in graph.sorted_values(graph.timing_constraints):
+        items.append(
+            {
+                "id": tc.id,
+                "kind": "timing_constraint",
+                "name": tc.name,
+                "subtitle": f"{tc.kind} <= {tc.max_ms:g}ms",
+                "asil": tc.asil.value,
+                "viewpoint": "behavior",
+                "req_refs": sorted(tc.req_refs),
+                "tags": sorted(tc.tags),
+            }
+        )
+    for row in safety_rep.fmea:
+        items.append(
+            {
+                "id": row.failure_mode_id,
+                "kind": "failure_mode",
+                "name": f"{row.element_name}: {row.failure_mode}",
+                "subtitle": f"{row.element_type} · {len(row.affected_chains)} chain(s)",
+                "asil": row.max_asil_affected,
+                "viewpoint": "safety",
+                "req_refs": sorted(row.req_refs),
+                "tags": [],
+            }
+        )
+
     items.sort(key=lambda item: (item["kind"], item["id"]))
     return items
 
 
-def _build_entities_index(graph: ArchitectureGraph) -> dict[str, dict[str, Any]]:
+def _build_entities_index(
+    graph: ArchitectureGraph,
+    safety_rep: SafetyAnalysisReport | None = None,
+) -> dict[str, dict[str, Any]]:
     entities: dict[str, dict[str, Any]] = {}
 
     for req in graph.sorted_values(graph.requirements):
@@ -1180,6 +1598,86 @@ def _build_entities_index(graph: ArchitectureGraph) -> dict[str, dict[str, Any]]
                 "logical_ref": pinout.logical_ref,
             },
         }
+    for sm in graph.sorted_values(graph.state_machines):
+        dump = sm.model_dump(mode="json")
+        entities[sm.id] = {
+            "kind": "state_machine",
+            "name": sm.name,
+            "asil": sm.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "kind": sm.kind,
+                "initial_state": sm.initial_state,
+                "states": len(sm.states),
+            },
+        }
+    for seq in graph.sorted_values(graph.sequences):
+        dump = seq.model_dump(mode="json")
+        entities[seq.id] = {
+            "kind": "sequence",
+            "name": seq.name,
+            "asil": seq.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"chain_ref": seq.chain_ref, "messages": len(seq.messages)},
+        }
+    for tc in graph.sorted_values(graph.timing_constraints):
+        dump = tc.model_dump(mode="json")
+        entities[tc.id] = {
+            "kind": "timing_constraint",
+            "name": tc.name,
+            "asil": tc.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"kind": tc.kind, "max_ms": tc.max_ms, "chain_ref": tc.chain_ref},
+        }
+    for hrn in graph.sorted_values(graph.harnesses):
+        dump = hrn.model_dump(mode="json")
+        entities[hrn.id] = {
+            "kind": "harness",
+            "name": hrn.name,
+            "asil": hrn.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"wires": len(hrn.wires)},
+        }
+        for wire in sorted(hrn.wires, key=lambda w: w.id):
+            w_dump = wire.model_dump(mode="json")
+            entities[wire.id] = {
+                "kind": "wire",
+                "name": wire.signal_name or wire.id,
+                "asil": hrn.asil.value,
+                "hash": _canonical_hash(w_dump),
+                "summary": {
+                    "harness_id": hrn.id,
+                    "gauge_mm2": wire.cross_section_mm2,
+                    "bus_ref": wire.bus_ref,
+                    "fuse_ref": wire.fuse_ref,
+                },
+            }
+    if safety_rep is not None:
+        for row in safety_rep.fmea:
+            fm_attrs = {
+                "element_id": row.element_id,
+                "severity": row.severity,
+                "occurrence": row.occurrence,
+                "detection": row.detection_rating,
+                "rpn": row.rpn,
+                "status": row.status,
+                "effect": row.local_effect,
+            }
+            entities[row.failure_mode_id] = {
+                "kind": "failure_mode",
+                "name": f"{row.element_name}: {row.failure_mode}",
+                "asil": row.max_asil_affected,
+                "hash": _canonical_hash(
+                    {
+                        "failure_mode_id": row.failure_mode_id,
+                        "failure_mode": row.failure_mode,
+                        "max_asil_affected": row.max_asil_affected,
+                        **fm_attrs,
+                    }
+                ),
+                "summary": fm_attrs,
+                "attributes": fm_attrs,
+            }
 
     return {eid: entities[eid] for eid in sorted(entities)}
 
@@ -1191,7 +1689,7 @@ def build_graph_json_payload(
     release: str = "main",
     dataset: str = "architecture",
 ) -> dict[str, Any]:
-    """Compile a validated ArchitectureGraph into normalized JSON schema v2.0."""
+    """Compile a validated ArchitectureGraph into scale-guarded normalized JSON schema v2.1."""
     frames_by_sig: dict[str, list[str]] = {}
     for frm in graph.sorted_values(graph.frames):
         for m in frm.signals:
@@ -1199,12 +1697,26 @@ def build_graph_json_payload(
 
     chain_latencies = _compute_chain_latency(graph, frames_by_sig)
     findings = create_default_engine(graph.config).run(graph)
-    entities = _build_entities_index(graph)
+
+    # Scale-guarded safety analysis: omit UNAFFECTED rows, cap cut sets at order<=3 / top 50,
+    # and export DAG fault trees only for safety-relevant chains (asil != QM or safety_goal_ref).
+    safety_rep = analyze_safety(
+        graph,
+        variant=variant,
+        include_unaffected=False,
+        max_cut_set_order=3,
+        max_cut_sets_per_chain=50,
+        fta_safety_only=True,
+    )
+    entities = _build_entities_index(graph, safety_rep)
 
     counts = {
         "requirements": len(graph.requirements),
         "components": len(graph.components),
         "chains": len(graph.chains),
+        "state_machines": len(graph.state_machines),
+        "sequences": len(graph.sequences),
+        "timing_constraints": len(graph.timing_constraints),
         "signals": len(graph.signals),
         "frames": len(graph.frames),
         "services": len(graph.services),
@@ -1212,10 +1724,14 @@ def build_graph_json_payload(
         "buses": len(graph.buses),
         "power_domains": len(graph.power_domains),
         "fuse_channels": len(graph.fuse_channels),
+        "harnesses": len(graph.harnesses),
+        "wires": len(graph.wires),
         "allocations": len(graph.allocations),
         "comm_bindings": len(graph.comm_bindings),
         "routings": len(graph.routings),
         "pinouts": len(graph.pinouts),
+        "fmea_rows": len(safety_rep.fmea),
+        "single_point_faults": len(safety_rep.single_point_faults),
     }
 
     return {
@@ -1233,9 +1749,11 @@ def build_graph_json_payload(
             "network": _build_network_viewpoint(graph),
             "physical": _build_physical_viewpoint(graph),
             "power": _build_power_viewpoint(graph),
+            "behavior": _build_behavior_viewpoint(graph, variant=variant),
+            "safety": _build_safety_viewpoint(safety_rep),
         },
-        "traceability": _build_traceability(graph),
-        "search_index": _build_search_index(graph),
+        "traceability": _build_traceability(graph, safety_rep, variant=variant),
+        "search_index": _build_search_index(graph, safety_rep),
         "drc_summary": {
             "error_count": sum(1 for f in findings if f.severity == Severity.ERROR),
             "warning_count": sum(1 for f in findings if f.severity == Severity.WARNING),
@@ -1266,7 +1784,7 @@ def export_graph_json(
     release: str = "main",
     dataset: str = "architecture",
 ) -> Path:
-    """Write normalized Graph JSON v2.0 payload deterministically to `out_path`."""
+    """Write normalized Graph JSON v2.1 payload deterministically to `out_path`."""
     payload = build_graph_json_payload(graph, variant=variant, release=release, dataset=dataset)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -1296,8 +1814,8 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
             "tag",
             "-l",
             "v*",
+            "--sort=-version:refname",
             "--sort=-creatordate",
-            "--sort=-refname",
         ],
         capture_output=True,
         text=True,
@@ -1339,7 +1857,7 @@ def _export_loaded_project_snapshots(
             target = out_dir / rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
             )
             snapshots.append(
                 {
@@ -1364,7 +1882,9 @@ def _export_loaded_project_snapshots(
         payload = build_graph_json_payload(graph, variant=None, release=release, dataset=dataset)
         target = out_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        target.write_text(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
+        )
         snapshots.append(
             {
                 "id": f"{dataset}:{release}:default",

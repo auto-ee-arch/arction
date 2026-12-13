@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  CheckSquare,
   GitCompare,
   Layers,
   Moon,
@@ -8,7 +9,7 @@ import {
   Sun,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DatasetMeta, DrcSummary, SnapshotMeta } from '../types/graph';
 
 interface HeaderBarProps {
@@ -19,12 +20,14 @@ interface HeaderBarProps {
   activeVariant: string;
   compareSnapshotId: string | null;
   drcSummary: DrcSummary | null;
+  schemaVersion?: string;
   theme: 'dark' | 'light';
   onDatasetChange: (dataset: string) => void;
   onReleaseChange: (release: string) => void;
   onVariantChange: (variant: string) => void;
   onCompareChange: (snapshotId: string | null) => void;
   onOpenSearch: () => void;
+  onOpenTraceability: () => void;
   onToggleTheme: () => void;
 }
 
@@ -36,15 +39,40 @@ export function HeaderBar({
   activeVariant,
   compareSnapshotId,
   drcSummary,
+  schemaVersion,
   theme,
   onDatasetChange,
   onReleaseChange,
   onVariantChange,
   onCompareChange,
   onOpenSearch,
+  onOpenTraceability,
   onToggleTheme,
 }: HeaderBarProps) {
   const [drcOpen, setDrcOpen] = useState(false);
+  const drcPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!drcOpen) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrcOpen(false);
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (drcPopoverRef.current && !drcPopoverRef.current.contains(e.target as Node)) {
+        setDrcOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [drcOpen]);
   const currentDatasetMeta = datasets.find((d) => d.id === activeDataset);
   const releases = currentDatasetMeta?.releases ?? [activeRelease];
   const releaseVariants = Array.from(
@@ -74,7 +102,7 @@ export function HeaderBar({
             Arction Architecture Explorer
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            ISO 42010 Static Portal &middot; Schema v2.0
+            ISO 42010 Static Portal &middot; Schema v{schemaVersion ?? '2.1'}
           </p>
         </div>
       </div>
@@ -153,7 +181,7 @@ export function HeaderBar({
         </label>
 
         {/* DRC Status badge with findings popover */}
-        <div className="relative">
+        <div ref={drcPopoverRef} className="relative">
           <button
             type="button"
             onClick={() => setDrcOpen((prev) => !prev)}
@@ -235,6 +263,16 @@ export function HeaderBar({
             </div>
           )}
         </div>
+
+        {/* Traceability Matrix trigger */}
+        <button
+          type="button"
+          onClick={onOpenTraceability}
+          className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-cyan-500 hover:text-cyan-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300"
+        >
+          <CheckSquare className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Traceability</span>
+        </button>
 
         {/* Search trigger */}
         <button

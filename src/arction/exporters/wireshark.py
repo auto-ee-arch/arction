@@ -462,11 +462,11 @@ def _render_service_lua(
             )
         event_dissectors.append((event.event_id, event.name, ev_fn))
 
-    # 6. Register ProtoFields & dissector helpers for ServiceFields (sorted by name)
+    # 6. Register ProtoFields for ServiceFields (for future getter/setter/notifier IDs)
     used_fld_slugs: set[str] = set()
     for svc_fld in sorted(svc.fields, key=lambda f: f.name):
         f_slug = _unique_name(_lua_ident(svc_fld.name), used_fld_slugs)
-        _kind, fld_key = _emit_leaf_field_registration(
+        _emit_leaf_field_registration(
             decl_lines,
             f"svc.{svc_slug}.fld",
             f"arction_someip.{svc_slug}.field",
@@ -474,15 +474,6 @@ def _render_service_lua(
             svc_fld.type,
             dt_by_name,
             enum_tables,
-        )
-        fld_fn = f'D["{svc_slug}_fld_{f_slug}"]'
-        _emit_param_list_dissector(
-            decl_lines,
-            fld_fn,
-            [ServiceFieldParam(name=svc_fld.name, type=svc_fld.type)],
-            [fld_key],
-            dt_by_name,
-            dt_dissectors,
         )
 
     decl_lines.append("")
@@ -654,10 +645,6 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
         key=lambda s: (s.service_id, s.major_version, s.id),
     )
 
-    svc_id_counts: dict[int, int] = {}
-    for svc in sorted_services:
-        svc_id_counts[svc.service_id] = svc_id_counts.get(svc.service_id, 0) + 1
-
     used_svc_slugs: set[str] = set()
     service_dispatches: list[tuple[ServiceInterface, list[str]]] = []
     for svc in sorted_services:
@@ -686,6 +673,7 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
             "        local iface_ver = tvb(msg_offset + 13, 1):uint()",
             "        local msg_type = tvb(msg_offset + 14, 1):uint()",
             "",
+            "        local malformed_len = msg_len < 8",
             "        local payload_end = pkt_len",
             "        if (msg_offset + 8 + msg_len) < payload_end then",
             "            payload_end = msg_offset + 8 + msg_len",
@@ -698,6 +686,16 @@ def render_wireshark_lua(graph: ArchitectureGraph) -> str:
             "        local subtree = tree:add(",
             '            p_someip, tvb(msg_offset, msg_total), "Arction SOME/IP"',
             "        )",
+            "        if malformed_len then",
+            "            subtree:add(",
+            "                p_someip, tvb(msg_offset + 4, 4),",
+            '                string.format("Malformed SOME/IP length: %u (< 8 bytes)", msg_len)',
+            "            )",
+            (
+                '            pinfo.cols.info = '
+                'string.format("Malformed SOME/IP (length=%u < 8)", msg_len)'
+            ),
+            "        end",
             '        subtree:add(f["service_id"], tvb(msg_offset + 0, 2))',
             '        subtree:add(f["method_id"], tvb(msg_offset + 2, 2))',
             '        subtree:add(f["length"], tvb(msg_offset + 4, 4))',

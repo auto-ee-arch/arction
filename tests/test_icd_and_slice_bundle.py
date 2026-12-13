@@ -87,7 +87,7 @@ def test_cli_build_all_variants_produces_verified_bundles(
 
     base_json = (out_dir / "base_ev" / "graph.json").read_text(encoding="utf-8")
     flag_json = (out_dir / "flagship_ev" / "graph.json").read_text(encoding="utf-8")
-    assert '"schema_version": "2.0"' in base_json
+    assert '"schema_version": "2.1"' in base_json
     assert "sig:body.matrix_zone_mask" not in base_json
     assert "sig:body.matrix_zone_mask" in flag_json
 

@@ -1,7 +1,7 @@
 {
   "datasets": [
     {
-      "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims)",
+      "description": "Multi-ECU reference vehicle architecture: AutoHeadlightControl + RearTailLightControl (2 CAN, 1 Ethernet, 2 trims, Phase 3 MBSE)",
       "id": "auto_headlight_poc",
       "label": "auto-headlight-poc",
       "releases": [
@@ -18,7 +18,7 @@
     "project_name": "auto-headlight-poc",
     "source_dir": "auto_headlight_poc"
   },
-  "schema_version": "2.0",
+  "schema_version": "2.1",
   "snapshots": [
     {
       "counts": {
@@ -28,14 +28,21 @@
         "comm_bindings": 6,
         "components": 7,
         "ecus": 6,
+        "fmea_rows": 46,
         "frames": 4,
-        "fuse_channels": 6,
+        "fuse_channels": 7,
+        "harnesses": 1,
         "pinouts": 7,
-        "power_domains": 1,
+        "power_domains": 2,
         "requirements": 4,
         "routings": 3,
+        "sequences": 1,
         "services": 2,
-        "signals": 11
+        "signals": 11,
+        "single_point_faults": 31,
+        "state_machines": 1,
+        "timing_constraints": 2,
+        "wires": 2
       },
       "dataset": "auto_headlight_poc",
       "dataset_label": "auto-headlight-poc",
@@ -53,14 +60,21 @@
         "comm_bindings": 6,
         "components": 7,
         "ecus": 6,
+        "fmea_rows": 46,
         "frames": 4,
-        "fuse_channels": 6,
+        "fuse_channels": 7,
+        "harnesses": 1,
         "pinouts": 7,
-        "power_domains": 1,
+        "power_domains": 2,
         "requirements": 4,
         "routings": 3,
+        "sequences": 1,
         "services": 2,
-        "signals": 12
+        "signals": 12,
+        "single_point_faults": 31,
+        "state_machines": 1,
+        "timing_constraints": 2,
+        "wires": 2
       },
       "dataset": "auto_headlight_poc",
       "dataset_label": "auto-headlight-poc",

@@ -1,5 +1,5 @@
 import { ArrowDownRight, ArrowUpRight, Copy, FileCode, Route, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
 import type { DiffResult, GraphPayload, SearchIndexEntry } from '../types/graph';
 
@@ -15,22 +15,36 @@ interface InspectorDrawerProps {
   onClose: () => void;
 }
 
-function findReqRefs(payload: GraphPayload, entityId: string): string[] {
-  const fromSearch = payload.search_index.find((e) => e.id === entityId)?.req_refs;
-  if (fromSearch && fromSearch.length > 0) {
-    return fromSearch;
+function buildReqRefIndex(payload: GraphPayload): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const n of payload.viewpoints.functional.nodes) {
+    if (n.req_refs.length > 0) index.set(n.id, n.req_refs);
   }
-  const fnNode = payload.viewpoints.functional.nodes.find((n) => n.id === entityId);
-  if (fnNode) return fnNode.req_refs;
-  const fnChain = payload.viewpoints.functional.chains.find((c) => c.id === entityId);
-  if (fnChain) return fnChain.req_refs;
-  const frm = payload.viewpoints.network.frames.find((f) => f.id === entityId);
-  if (frm) return frm.req_refs;
-  const svc = payload.viewpoints.network.services.find((s) => s.id === entityId);
-  if (svc) return svc.req_refs;
-  const ecu = payload.viewpoints.physical.ecus.find((e) => e.id === entityId);
-  if (ecu) return ecu.req_refs;
-  return [];
+  for (const c of payload.viewpoints.functional.chains) {
+    if (c.req_refs.length > 0) index.set(c.id, c.req_refs);
+  }
+  for (const f of payload.viewpoints.network.frames) {
+    if (f.req_refs.length > 0) index.set(f.id, f.req_refs);
+  }
+  for (const s of payload.viewpoints.network.services) {
+    if (s.req_refs.length > 0) index.set(s.id, s.req_refs);
+  }
+  for (const e of payload.viewpoints.physical.ecus) {
+    if (e.req_refs.length > 0) index.set(e.id, e.req_refs);
+  }
+  for (const sm of payload.viewpoints.behavior?.state_machines ?? []) {
+    if (sm.req_refs.length > 0) index.set(sm.id, sm.req_refs);
+  }
+  for (const seq of payload.viewpoints.behavior?.sequences ?? []) {
+    if (seq.req_refs.length > 0) index.set(seq.id, seq.req_refs);
+  }
+  for (const tc of payload.viewpoints.behavior?.timing_constraints ?? []) {
+    if (tc.req_refs.length > 0) index.set(tc.id, tc.req_refs);
+  }
+  for (const entry of payload.search_index) {
+    if (entry.req_refs.length > 0) index.set(entry.id, entry.req_refs);
+  }
+  return index;
 }
 
 export function InspectorDrawer({
@@ -47,6 +61,25 @@ export function InspectorDrawer({
   const [copiedLoc, setCopiedLoc] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const searchIndexById = useMemo(() => {
+    const map = new Map<string, SearchIndexEntry>();
+    if (basePayload) {
+      for (const entry of basePayload.search_index) {
+        map.set(entry.id, entry);
+      }
+    }
+    for (const entry of payload.search_index) {
+      map.set(entry.id, entry);
+    }
+    return map;
+  }, [payload.search_index, basePayload]);
+
+  const headReqRefIndex = useMemo(() => buildReqRefIndex(payload), [payload]);
+  const baseReqRefIndex = useMemo(
+    () => (basePayload ? buildReqRefIndex(basePayload) : null),
+    [basePayload],
+  );
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) {
@@ -61,15 +94,13 @@ export function InspectorDrawer({
 
   const inHead = Boolean(payload.entities[entityId]);
   const entity = payload.entities[entityId] ?? basePayload?.entities[entityId];
-  const searchEntry: SearchIndexEntry | undefined =
-    payload.search_index.find((e) => e.id === entityId) ??
-    basePayload?.search_index.find((e) => e.id === entityId);
+  const searchEntry: SearchIndexEntry | undefined = searchIndexById.get(entityId);
   const location = payload.locations[entityId] ?? basePayload?.locations[entityId];
-  const headReqRefs = findReqRefs(payload, entityId);
+  const headReqRefs = headReqRefIndex.get(entityId) ?? [];
   const reqRefs =
     headReqRefs.length > 0 || inHead
       ? headReqRefs
-      : (basePayload ? findReqRefs(basePayload, entityId) : []);
+      : (baseReqRefIndex?.get(entityId) ?? []);
   const diffStatus = diffResult?.statusById.get(entityId);
   const fieldDiffs = diffResult?.fieldDiffs[entityId] ?? [];
 

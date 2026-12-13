@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from arction.schema.common import (
     ASIL,
@@ -16,6 +17,7 @@ from arction.schema.common import (
     ConnId,
     EcuId,
     FrameId,
+    Identifier,
     PinoutId,
     PortRef,
     RoutingId,
@@ -36,6 +38,7 @@ class SoftwareAllocation(BaseEntity):
     partition: str | None = None
     partition_asil: ASIL | None = None
     core: str | None = None
+    redundancy_group: Identifier | None = None
 
     @model_validator(mode="after")
     def _default_name(self) -> SoftwareAllocation:
@@ -69,6 +72,16 @@ class ServiceBinding(StrictModel):
     port: int = Field(ge=1, le=65535)
     multicast_ip: str | None = None
     max_rpc_latency_ms: float = Field(default=0.0, ge=0.0)
+
+    @field_validator("multicast_ip")
+    @classmethod
+    def _validate_multicast_ip(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                ipaddress.ip_address(v)
+            except ValueError as exc:
+                raise ValueError(f"Invalid multicast_ip {v!r}: {exc}") from exc
+        return v
 
 
 class CommunicationBinding(BaseEntity):

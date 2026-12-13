@@ -124,6 +124,8 @@ export function PhysicalView({
       <aside className="h-80 w-full shrink-0 border-t border-slate-200 dark:border-slate-800 lg:h-full lg:w-96 lg:border-l lg:border-t-0">
         <PinoutInspector
           ecus={vp.ecus}
+          harnesses={vp.harnesses ?? []}
+          diffResult={diffResult}
           selectedEntityId={selectedEntityId}
           onSelectEntity={onSelectEntity}
         />

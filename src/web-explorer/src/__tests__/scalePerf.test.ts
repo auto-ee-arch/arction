@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeSemanticDiff } from '../lib/diffEngine';
+import { clearLayoutCache, computeElkLayout } from '../lib/elkLayout';
 import { prepareSearchIndex, searchPreparedIndex } from '../lib/search';
 import { traceEntityBidirectional } from '../lib/traceability';
 import type { EntitySnapshot, GraphPayload, SearchIndexEntry } from '../types/graph';
@@ -119,8 +120,8 @@ function buildSyntheticScaleSnapshot(variant: 'standard_ev' | 'performance_ev'):
     link(chainNodes[i]!, chainNodes[i + 1]!);
   }
 
-  const flLoad = isPerf ? 14.2128 : 11.8044;
-  const rrLoad = isPerf ? 8.8062 : 7.2006;
+  const flLoad = isPerf ? 14.28 : 11.85;
+  const rrLoad = isPerf ? 8.845 : 7.225;
 
   return {
     ...template,
@@ -256,7 +257,8 @@ describe('50+ ECU / 1,000+ Signal Scale & Performance Benchmarks (full_vehicle_5
     const elapsedMs = performance.now() - t0;
 
     if (usingRealScale) {
-      expect(diff.addedIds.length).toBe(138);
+      // 138 structural/signal/allocation entities + 8 performance_ev FMEA failure_mode entities
+      expect(diff.addedIds.length).toBe(146);
     } else {
       expect(diff.addedIds.length).toBeGreaterThan(20);
     }
@@ -273,13 +275,71 @@ describe('50+ ECU / 1,000+ Signal Scale & Performance Benchmarks (full_vehicle_5
     const flBus = diff.busLoadDeltas.find((b) => b.busId === 'bus:canfd_fl');
     const rrBus = diff.busLoadDeltas.find((b) => b.busId === 'bus:canfd_rr');
     expect(flBus).toBeDefined();
-    expect(flBus!.deltaPct).toBeCloseTo(14.2128 - 11.8044, 3);
+    expect(flBus!.deltaPct).toBeCloseTo(14.28 - 11.85, 3);
     expect(rrBus).toBeDefined();
-    expect(rrBus!.deltaPct).toBeCloseTo(8.8062 - 7.2006, 3);
+    expect(rrBus!.deltaPct).toBeCloseTo(8.845 - 7.225, 3);
 
     console.info(
       `[ScalePerf] Diff (+${diff.addedIds.length}/~${diff.modifiedIds.length}/-${diff.removedIds.length}): ${elapsedMs.toFixed(2)} ms`,
     );
     expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it('computes ELK layered layout for 50+ ECU scale graph (including port-aware hints) in < 1000 ms', async () => {
+    clearLayoutCache();
+    const realNodes = performanceEv.viewpoints.physical.nodes;
+    const realEdges = performanceEv.viewpoints.physical.edges;
+
+    const layoutNodes =
+      realNodes.length >= 50
+        ? realNodes.map((n) => ({
+            id: n.id,
+            inputs: n.kind === 'ecu' ? ['bus_in'] : ['ecu_in'],
+            outputs: n.kind === 'ecu' ? ['bus_out'] : ['ecu_out'],
+          }))
+        : Array.from({ length: 52 }, (_, i) => ({
+            id: `ecu:node_${String(i).padStart(2, '0')}`,
+            inputs: ['in_0'],
+            outputs: ['out_0'],
+          }));
+
+    const layoutEdges =
+      realNodes.length >= 50 && realEdges.length > 0
+        ? realEdges.map((e) => ({
+            id: e.id,
+            source: e.source,
+            target: e.target,
+          }))
+        : Array.from({ length: 64 }, (_, i) => ({
+            id: `edge_${i}`,
+            source: layoutNodes[i % 12]!.id,
+            target: layoutNodes[12 + (i % 40)]!.id,
+            sourcePort: 'out_0',
+            targetPort: 'in_0',
+          }));
+
+    const t0 = performance.now();
+    const result = await computeElkLayout(
+      'scale-perf-bench',
+      'physical',
+      layoutNodes,
+      layoutEdges,
+      'perf',
+    );
+    const elapsedMs = performance.now() - t0;
+
+    expect(result.usedFallback).toBe(false);
+    expect(Object.keys(result.positions).length).toBe(layoutNodes.length);
+    for (const node of layoutNodes) {
+      const pos = result.positions[node.id];
+      expect(pos).toBeDefined();
+      expect(Number.isFinite(pos!.x)).toBe(true);
+      expect(Number.isFinite(pos!.y)).toBe(true);
+    }
+
+    console.info(
+      `[ScalePerf] ELK Layout (${layoutNodes.length} nodes, ${layoutEdges.length} edges): ${elapsedMs.toFixed(2)} ms`,
+    );
+    expect(elapsedMs).toBeLessThan(1000);
   });
 });

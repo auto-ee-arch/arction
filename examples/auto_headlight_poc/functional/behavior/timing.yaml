@@ -1,0 +1,22 @@
+timing_constraints:
+  - id: tc:lighting.headlight_reaction
+    name: AutoHeadlightReactionTime
+    description: End-to-end WCRT and jitter bound for automatic low/matrix beam activation.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    kind: REACTION
+    chain_ref: fc:lighting.auto_headlight
+    max_ms: 100
+    max_jitter_ms: 85
+
+  - id: tc:power.wake_to_standby
+    name: SleepToStandbyWakeConstraint
+    description: Maximum allowed wake transition time from sleep to standby for rear tail lamps.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+    kind: MODE_TRANSITION
+    transition_from: sm:vehicle.power_mode::sleep
+    transition_to: sm:vehicle.power_mode::standby
+    max_ms: 200

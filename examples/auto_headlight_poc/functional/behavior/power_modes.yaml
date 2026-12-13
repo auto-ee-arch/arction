@@ -1,0 +1,50 @@
+state_machines:
+  - id: sm:vehicle.power_mode
+    name: VehiclePowerMode
+    description: Canonical vehicle power-mode state machine governing wake-capable standby chains.
+    kind: SYSTEM_POWER
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-025
+      - REQ-SAF-LIGHT-001
+    initial_state: sleep
+    states:
+      - name: sleep
+        power_class: SLEEP
+        description: Quiescent low-power parking state; wake-capable peripherals listen for wake events.
+      - name: standby
+        power_class: STANDBY
+        active_chains:
+          - fc:lighting.rear_tail_light
+        description: Partial wake state supporting standby rear tail-light activation.
+      - name: drive
+        power_class: ACTIVE
+        active_chains:
+          - fc:lighting.auto_headlight
+          - fc:lighting.rear_tail_light
+        description: Full active driving state with automatic front and rear exterior lighting.
+      - name: ota
+        power_class: ACTIVE
+        description: Over-the-air software update state while vehicle is stationary.
+    transitions:
+      - from: sleep
+        to: standby
+        trigger: svc:lighting.set_rear_tail_state
+        guard: "wake_request == true"
+        max_duration_ms: 150
+      - from: standby
+        to: drive
+        guard: "ignition == ON"
+        max_duration_ms: 100
+      - from: drive
+        to: standby
+        guard: "ignition == OFF"
+      - from: standby
+        to: ota
+        guard: "ota_session_requested"
+      - from: ota
+        to: standby
+        guard: "ota_complete"
+      - from: standby
+        to: sleep
+        guard: "idle_timer_s >= 30"

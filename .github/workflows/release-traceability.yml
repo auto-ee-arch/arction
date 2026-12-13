@@ -1,0 +1,139 @@
+name: Arction Release & ALM Traceability Sync
+
+# Triggered on semantic version release tags (v*) to publish immutable SHA-256
+# checksummed bundles (DBC, ARXML, C99, Lua, ICD, Timing, Safety FMEA/FTA,
+# SysML v2, ECAD Harness, Traceability Matrix, plus per-ECU Tier-1 supplier slices)
+# and synchronize release baselines back to the configured ALM system.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-traceability:
+    runs-on: ubuntu-latest
+    env:
+      ALM_TOKEN: ${{ secrets.ALM_TOKEN }}
+      ALM_USER: ${{ secrets.ALM_USER }}
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Arction runtime Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          load: true
+          tags: arction-runtime:release
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate & compile full Phase 3 release bundles (--all-variants)
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+            check examples/auto_headlight_poc --all-variants
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+            drc examples/auto_headlight_poc --strict --all-variants
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+            build examples/auto_headlight_poc --all-variants --out dist/release
+
+      - name: Generate Stage 4 Tier-1 supplier ECU slices across all variants
+        run: |
+          while IFS=$'\t' read -r variant ecu_id; do
+            [ -n "$ecu_id" ] || continue
+            slug="${ecu_id#ecu:}"
+            if [ -n "$variant" ]; then
+              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+                slice examples/auto_headlight_poc --ecu "$ecu_id" --variant "$variant" --out "dist/release/slices/${variant}/${slug}"
+            else
+              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+                slice examples/auto_headlight_poc --ecu "$ecu_id" --out "dist/release/slices/${slug}"
+            fi
+          done < <(python3 - <<'PY'
+          import glob, json, os
+
+          variant_graphs = sorted(glob.glob('dist/release/*/graph.json'))
+          if variant_graphs:
+              for path in variant_graphs:
+                  variant = os.path.basename(os.path.dirname(path))
+                  with open(path, encoding='utf-8') as f:
+                      data = json.load(f)
+                  for ecu in sorted(data['viewpoints']['physical']['ecus'], key=lambda e: e['id']):
+                      print(f"{variant}\t{ecu['id']}")
+          elif os.path.isfile('dist/release/graph.json'):
+              with open('dist/release/graph.json', encoding='utf-8') as f:
+                  data = json.load(f)
+              for ecu in sorted(data['viewpoints']['physical']['ecus'], key=lambda e: e['id']):
+                  print(f"\t{ecu['id']}")
+          PY
+          )
+
+      - name: Verify ALM requirements (offline file provider or configured ALM)
+        run: |
+          docker run --rm \
+            -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
+            -e ARCTION_ALM_USER="${ALM_USER}" \
+            -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+            alm verify examples/auto_headlight_poc --strict
+
+      - name: Package release archive & publish GitHub Release (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -c "import os, shutil; tag = os.environ['GITHUB_REF_NAME']; shutil.make_archive(f'dist/arction-{tag}', 'zip', 'dist/release')"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "dist/arction-${GITHUB_REF_NAME}.zip" \
+              --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "dist/arction-${GITHUB_REF_NAME}.zip" \
+              --title "Arction ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
+
+      - name: Push release baseline & trace links to external ALM
+        if: env.ALM_TOKEN != ''
+        run: |
+          docker run --rm \
+            -e GITHUB_SHA="${GITHUB_SHA}" \
+            -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
+            -e ARCTION_ALM_USER="${ALM_USER}" \
+            -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+            alm push examples/auto_headlight_poc \
+              --tag "${GITHUB_REF_NAME}" \
+              --bundle dist/release \
+              --release-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+
+      - name: Offline ALM file-provider push when ALM_TOKEN secret is not configured
+        if: env.ALM_TOKEN == ''
+        run: |
+          if grep -Eq '^[[:space:]]*provider:[[:space:]]*file([[:space:]]|$)' examples/auto_headlight_poc/arction.yaml; then
+            docker run --rm \
+              -e GITHUB_SHA="${GITHUB_SHA}" \
+              -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+              alm push examples/auto_headlight_poc \
+                --tag "${GITHUB_REF_NAME}" \
+                --bundle dist/release \
+                --release-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
+                --out dist/alm-push
+          else
+            echo "::notice::ALM_TOKEN secret not configured; skipping external ALM push (GitHub Release assets published)."
+          fi
+
+      - name: Upload offline ALM push record artifact
+        if: env.ALM_TOKEN == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: arction-alm-offline-push-${{ github.ref_name }}
+          path: dist/alm-push
+          if-no-files-found: ignore

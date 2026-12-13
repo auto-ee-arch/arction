@@ -19,8 +19,29 @@ from arction.schema.common import (
     VariantSpec,
 )
 
+_UNIT_PATTERN = r"^(?:[A-Za-z0-9%°µΩ/_.\-^*()²³]+(?: +[A-Za-z0-9%°µΩ/_.\-^*()²³]+)*)?$"
 _UNIT_RE = re.compile(r"^[A-Za-z0-9%°µΩ/_.\-^*()²³]+(?: +[A-Za-z0-9%°µΩ/_.\-^*()²³]+)*\Z")
-_DTC_CODE_RE = re.compile(r"^([PBCU][0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{2})?|0x[0-9A-Fa-f]{6})$")
+_DTC_CODE_PATTERN = r"^([PBCU][0-9A-Fa-f]{4}(?:-[0-9A-Fa-f]{2})?|0x[0-9A-Fa-f]{6})$"
+_DTC_CODE_RE = re.compile(_DTC_CODE_PATTERN)
+_SVC_DATATYPE_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+
+SERVICE_PRIMITIVE_TYPES: frozenset[str] = frozenset(
+    {
+        "bool",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "float32",
+        "float64",
+        "string",
+        "bytes",
+    }
+)
 
 SignalDatatype = Literal[
     "uint8",
@@ -74,7 +95,7 @@ class Signal(BaseEntity):
     offset: float = 0.0
     min: float | None = None
     max: float | None = None
-    unit: str = ""
+    unit: str = Field(default="", max_length=32, pattern=_UNIT_PATTERN)
     initial_value: float = 0.0
     invalid_value: float | None = None
     values: dict[int, str] = Field(default_factory=dict)
@@ -256,18 +277,61 @@ class ServiceFieldParam(StrictModel):
 class ServiceDatatype(StrictModel):
     """Named struct/array/enum type declared inside a ServiceInterface."""
 
-    name: str = Field(min_length=1)
+    name: str = Field(min_length=1, pattern=_SVC_DATATYPE_NAME_PATTERN)
     kind: Literal["struct", "array", "enum"] = "struct"
     fields: list[ServiceFieldParam] = Field(default_factory=list)
     element_type: str | None = None
+    length: int | None = Field(default=None, ge=1)
+    max_length: int | None = Field(default=None, ge=1)
     values: dict[int, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_datatype_kind(self) -> ServiceDatatype:
-        if self.kind == "array" and not self.element_type:
-            raise ValueError(f"Array datatype '{self.name}' must specify 'element_type'")
-        if self.kind == "enum" and not self.values:
-            raise ValueError(f"Enum datatype '{self.name}' must declare non-empty 'values'")
+        if self.kind == "struct":
+            if not self.fields:
+                raise ValueError(f"Struct datatype '{self.name}' must declare non-empty 'fields'")
+            seen_fields: set[str] = set()
+            for fld in self.fields:
+                if fld.name in seen_fields:
+                    raise ValueError(
+                        f"Struct datatype '{self.name}' declares duplicate field '{fld.name}'"
+                    )
+                seen_fields.add(fld.name)
+            if self.element_type is not None:
+                raise ValueError(f"Struct datatype '{self.name}' cannot specify 'element_type'")
+            if self.values:
+                raise ValueError(f"Struct datatype '{self.name}' cannot specify 'values'")
+            if self.length is not None or self.max_length is not None:
+                raise ValueError(
+                    f"Struct datatype '{self.name}' cannot specify 'length' or 'max_length'"
+                )
+        elif self.kind == "array":
+            if not self.element_type or not self.element_type.strip():
+                raise ValueError(f"Array datatype '{self.name}' must specify 'element_type'")
+            if self.fields:
+                raise ValueError(f"Array datatype '{self.name}' cannot specify 'fields'")
+            if self.values:
+                raise ValueError(f"Array datatype '{self.name}' cannot specify 'values'")
+            if (
+                self.length is not None
+                and self.max_length is not None
+                and self.length > self.max_length
+            ):
+                raise ValueError(
+                    f"Array datatype '{self.name}' length ({self.length}) "
+                    f"cannot exceed max_length ({self.max_length})"
+                )
+        elif self.kind == "enum":
+            if not self.values:
+                raise ValueError(f"Enum datatype '{self.name}' must declare non-empty 'values'")
+            if self.fields:
+                raise ValueError(f"Enum datatype '{self.name}' cannot specify 'fields'")
+            if self.element_type is not None:
+                raise ValueError(f"Enum datatype '{self.name}' cannot specify 'element_type'")
+            if self.length is not None or self.max_length is not None:
+                raise ValueError(
+                    f"Enum datatype '{self.name}' cannot specify 'length' or 'max_length'"
+                )
         return self
 
 
@@ -280,6 +344,25 @@ class ServiceMethod(StrictModel):
     inputs: list[ServiceFieldParam] = Field(default_factory=list)
     outputs: list[ServiceFieldParam] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _validate_unique_params(self) -> ServiceMethod:
+        seen_in: set[str] = set()
+        for param in self.inputs:
+            if param.name in seen_in:
+                raise ValueError(
+                    f"ServiceMethod '{self.name}' declares duplicate input parameter '{param.name}'"
+                )
+            seen_in.add(param.name)
+        seen_out: set[str] = set()
+        for param in self.outputs:
+            if param.name in seen_out:
+                raise ValueError(
+                    f"ServiceMethod '{self.name}' declares duplicate output parameter "
+                    f"'{param.name}'"
+                )
+            seen_out.add(param.name)
+        return self
+
 
 class ServiceEvent(StrictModel):
     """Event published by a SOME/IP or DDS ServiceInterface."""
@@ -288,6 +371,18 @@ class ServiceEvent(StrictModel):
     event_id: int = Field(ge=0x8000, le=0xFFFF)
     eventgroup_id: int = Field(default=1, ge=1, le=0xFFFF)
     payload: list[ServiceFieldParam] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_unique_payload(self) -> ServiceEvent:
+        seen_names: set[str] = set()
+        for param in self.payload:
+            if param.name in seen_names:
+                raise ValueError(
+                    f"ServiceEvent '{self.name}' declares duplicate payload parameter "
+                    f"'{param.name}'"
+                )
+            seen_names.add(param.name)
+        return self
 
 
 class ServiceField(StrictModel):
@@ -375,7 +470,7 @@ class DiagnosticDtc(BaseEntity):
     """UDS Diagnostic Trouble Code (DTC) definition under interfaces/diagnostics/."""
 
     id: DiagId
-    dtc_code: str = Field(min_length=5, max_length=10)
+    dtc_code: str = Field(min_length=5, max_length=10, pattern=_DTC_CODE_PATTERN)
     severity: Literal["info", "warning", "maintenance", "critical"] = "warning"
     signal_refs: list[SignalId] = Field(default_factory=list)
 

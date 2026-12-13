@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from arction.schema.behavior import Sequence, StateMachine, TimingConstraint
 from arction.schema.common import (
     BaseEntity,
     CompId,
@@ -33,6 +34,31 @@ class LogicalComponent(BaseEntity):
     inputs: list[Port] = Field(default_factory=list)
     outputs: list[Port] = Field(default_factory=list)
     period_ms: float | None = Field(default=None, gt=0.0)
+    wcet_ms: float | None = Field(default=None, gt=0.0)
+    bcet_ms: float | None = Field(default=None, ge=0.0)
+
+    @model_validator(mode="after")
+    def _validate_timing_bounds(self) -> LogicalComponent:
+        if (
+            self.wcet_ms is not None
+            and self.period_ms is not None
+            and self.wcet_ms > self.period_ms
+        ):
+            raise ValueError(
+                f"LogicalComponent '{self.id}' wcet_ms ({self.wcet_ms}) "
+                f"cannot exceed period_ms ({self.period_ms})"
+            )
+        if self.bcet_ms is not None:
+            if self.wcet_ms is None:
+                raise ValueError(
+                    f"LogicalComponent '{self.id}' cannot specify bcet_ms without wcet_ms"
+                )
+            if self.bcet_ms > self.wcet_ms:
+                raise ValueError(
+                    f"LogicalComponent '{self.id}' bcet_ms ({self.bcet_ms}) "
+                    f"cannot exceed wcet_ms ({self.wcet_ms})"
+                )
+        return self
 
 
 class FunctionalChainStep(StrictModel):
@@ -41,6 +67,7 @@ class FunctionalChainStep(StrictModel):
     from_port: PortRef = Field(alias="from")
     to_port: PortRef = Field(alias="to")
     interface: InterfaceRef
+    redundancy_group: Identifier | None = None
     variants: VariantSpec | None = None
 
 
@@ -59,3 +86,6 @@ class FunctionalFile(StrictModel):
 
     logical_components: list[LogicalComponent] = Field(default_factory=list)
     functional_chains: list[FunctionalChain] = Field(default_factory=list)
+    state_machines: list[StateMachine] = Field(default_factory=list)
+    sequences: list[Sequence] = Field(default_factory=list)
+    timing_constraints: list[TimingConstraint] = Field(default_factory=list)

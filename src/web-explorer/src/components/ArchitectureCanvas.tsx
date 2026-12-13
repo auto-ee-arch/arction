@@ -14,7 +14,7 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import { computeElkLayout } from '../lib/elkLayout';
+import { computeElkLayout, type LayoutInputPort } from '../lib/elkLayout';
 import {
   formatKindShort,
   getAsilBadgeClasses,
@@ -32,6 +32,9 @@ export interface CanvasNodeInput {
   metaLine?: string;
   status?: 'ok' | 'warn' | 'error';
   diffStatus?: DiffStatus;
+  inputs?: string[];
+  outputs?: string[];
+  ports?: LayoutInputPort[];
 }
 
 export interface CanvasEdgeInput {
@@ -41,6 +44,8 @@ export interface CanvasEdgeInput {
   label?: string;
   kind?: string;
   diffStatus?: DiffStatus;
+  sourcePort?: string;
+  targetPort?: string;
 }
 
 export interface EntityNodeData extends Record<string, unknown> {
@@ -99,6 +104,7 @@ export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityFlo
       <Handle
         type="target"
         position={targetPos}
+        isConnectable={false}
         className="!h-2 !w-2 !border-slate-400 !bg-cyan-500 dark:!border-slate-600"
       />
       <div className="flex items-center justify-between gap-1.5">
@@ -156,6 +162,7 @@ export const EntityNode = memo(function EntityNode({ data }: NodeProps<EntityFlo
       <Handle
         type="source"
         position={sourcePos}
+        isConnectable={false}
         className="!h-2 !w-2 !border-slate-400 !bg-cyan-500 dark:!border-slate-600"
       />
     </div>
@@ -209,8 +216,19 @@ function InnerCanvas({
     computeElkLayout(
       snapshotId,
       viewpoint,
-      nodes.map((n) => ({ id: n.id })),
-      edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+      nodes.map((n) => ({
+        id: n.id,
+        inputs: n.inputs,
+        outputs: n.outputs,
+        ports: n.ports,
+      })),
+      edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourcePort: e.sourcePort,
+        targetPort: e.targetPort,
+      })),
       cacheTag,
     ).then((res) => {
       if (cancelled) {
@@ -319,6 +337,8 @@ function InnerCanvas({
         edges={flowEdges}
         nodeTypes={nodeTypes}
         onNodeClick={(_evt, node) => onSelectNode(node.id)}
+        nodesDraggable={false}
+        nodesConnectable={false}
         onlyRenderVisibleElements
         minZoom={0.12}
         maxZoom={2}

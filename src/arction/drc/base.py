@@ -109,13 +109,17 @@ class DRCEngine:
         findings: list[Finding] = []
         for rule in self.rules:
             raw_findings = rule.check(graph)
-            override_str = overrides.get(rule.rule_id)
-            if override_str is not None:
-                override_sev = Severity(override_str)
-                raw_findings = [
-                    f.model_copy(update={"severity": override_sev}) for f in raw_findings
-                ]
-            findings.extend(raw_findings)
+            rule_override = overrides.get(rule.rule_id)
+            adjusted: list[Finding] = []
+            for f in raw_findings:
+                finding_override = overrides.get(f.rule_id)
+                if finding_override is not None:
+                    adjusted.append(f.model_copy(update={"severity": Severity(finding_override)}))
+                elif rule_override is not None and f.severity != Severity.INFO:
+                    adjusted.append(f.model_copy(update={"severity": Severity(rule_override)}))
+                else:
+                    adjusted.append(f)
+            findings.extend(adjusted)
 
         findings.sort(
             key=lambda f: (

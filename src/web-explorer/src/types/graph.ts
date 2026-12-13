@@ -1,6 +1,12 @@
 export type AsilLevel = 'QM' | 'ASIL_A' | 'ASIL_B' | 'ASIL_C' | 'ASIL_D';
 
-export type ViewpointId = 'functional' | 'network' | 'physical' | 'power';
+export type ViewpointId =
+  | 'functional'
+  | 'network'
+  | 'physical'
+  | 'power'
+  | 'behavior'
+  | 'safety';
 
 export type SearchViewpoint = ViewpointId | 'requirements';
 
@@ -21,6 +27,13 @@ export interface SnapshotCounts {
   comm_bindings: number;
   routings: number;
   pinouts: number;
+  state_machines?: number;
+  sequences?: number;
+  timing_constraints?: number;
+  harnesses?: number;
+  wires?: number;
+  fmea_rows?: number;
+  single_point_faults?: number;
 }
 
 export interface DatasetMeta {
@@ -148,6 +161,7 @@ export interface BusMetric {
   bitrate_kbps: number;
   data_bitrate_kbps: number | null;
   vlan_id: number | null;
+  security_zone?: string | null;
   wake_capable: boolean;
   load_percent: number;
   warn_threshold_pct: number;
@@ -157,6 +171,8 @@ export interface BusMetric {
   service_count: number;
   nodes: string[];
 }
+
+export type NetworkBusInfo = BusMetric;
 
 export interface ByteCell {
   byte: number;
@@ -368,6 +384,8 @@ export interface PowerInInfo {
   source_ref: string;
   nominal_voltage_v: number;
   max_current_a: number;
+  connector_id?: string | null;
+  pin?: string | null;
 }
 
 export interface PhysicalEcu {
@@ -380,9 +398,29 @@ export interface PhysicalEcu {
   wake_capable: boolean;
   ip_address: string | null;
   power_in: PowerInInfo | null;
+  power_in_redundant?: PowerInInfo | null;
   req_refs: string[];
   allocated_components: string[];
   connectors: PhysicalConnector[];
+}
+
+export interface HarnessWireInfo {
+  id: string;
+  name: string;
+  from_label: string;
+  to_label: string;
+  gauge_mm2: number;
+  color: string;
+  signal_or_bus: string | null;
+  twisted_with: string | null;
+}
+
+export interface HarnessInfo {
+  id: string;
+  name: string;
+  asil: AsilLevel;
+  wire_count: number;
+  wires: HarnessWireInfo[];
 }
 
 export interface PhysicalBus {
@@ -418,6 +456,7 @@ export interface PhysicalTopologyEdge {
 export interface PhysicalViewpoint {
   ecus: PhysicalEcu[];
   buses: PhysicalBus[];
+  harnesses?: HarnessInfo[];
   nodes: PhysicalTopologyNode[];
   edges: PhysicalTopologyEdge[];
 }
@@ -426,6 +465,7 @@ export interface FuseConsumerInfo {
   ecu_id: string;
   ecu_name: string;
   max_current_a: number;
+  feed_kind?: 'primary' | 'redundant';
 }
 
 export interface FuseChannelInfo {
@@ -483,9 +523,204 @@ export interface PowerViewpoint {
   edges: PowerTopologyEdge[];
 }
 
+export interface StateInfo {
+  name: string;
+  power_class: 'SLEEP' | 'STANDBY' | 'ACTIVE';
+  active_chains: string[];
+  description: string;
+}
+
+export interface TransitionInfo {
+  from: string;
+  to: string;
+  trigger: string | null;
+  guard: string;
+  max_duration_ms: number | null;
+}
+
+export interface StateMachineInfo {
+  id: string;
+  name: string;
+  kind: 'SYSTEM_POWER' | 'SYSTEM_MODE' | 'COMPONENT';
+  owner_ref: string | null;
+  asil: AsilLevel;
+  initial_state: string;
+  req_refs: string[];
+  states: StateInfo[];
+  transitions: TransitionInfo[];
+}
+
+export interface SequenceMessageInfo {
+  index: number;
+  from_comp: string;
+  from_port: string;
+  to_comp: string;
+  to_port: string;
+  interface: string;
+  kind: 'async' | 'sync_call' | 'reply';
+  label: string;
+}
+
+export interface SequenceInfo {
+  id: string;
+  name: string;
+  asil: AsilLevel;
+  chain_ref: string | null;
+  in_state: string | null;
+  req_refs: string[];
+  participants: Array<{ id: string; name: string }>;
+  messages: SequenceMessageInfo[];
+}
+
+export interface TimingConstraintInfo {
+  id: string;
+  name: string;
+  kind: 'E2E_LATENCY' | 'MODE_TRANSITION' | 'REACTION';
+  asil: AsilLevel;
+  chain_ref: string | null;
+  transition_from: string | null;
+  transition_to: string | null;
+  max_ms: number;
+  max_jitter_ms: number | null;
+  req_refs: string[];
+}
+
+export interface ChainLatencyInfo {
+  chain_id: string;
+  chain_name: string;
+  asil: AsilLevel;
+  budget_ms: number;
+  model: 'wcrt' | 'summation';
+  wcrt_ms: number | null;
+  best_case_ms: number;
+  jitter_ms: number | null;
+  slack_ms: number | null;
+  within_budget: boolean;
+  assumed_wcet_components?: string[];
+  unschedulable_frames?: string[];
+  critical_path?: string[];
+}
+
+export interface CanBusRtaInfo {
+  bus_id: string;
+  bus_name: string;
+  bus_type: string;
+  bitrate_kbps: number;
+  data_bitrate_kbps: number | null;
+  utilization_pct: number;
+  all_schedulable: boolean;
+  frame_count: number;
+  worst_frame_wcrt_ms: number;
+}
+
+export interface BehaviorViewpoint {
+  state_machines: StateMachineInfo[];
+  sequences: SequenceInfo[];
+  timing_constraints: TimingConstraintInfo[];
+  timing: {
+    latency_model: 'wcrt' | 'summation';
+    can_stuffing: string;
+    chains: ChainLatencyInfo[];
+    can_rta: CanBusRtaInfo[];
+  };
+}
+
+export interface FmeaChainImpact {
+  chain_id: string;
+  asil: AsilLevel;
+  impact: 'LOST' | 'DEGRADED' | 'UNAFFECTED';
+  via: string[];
+}
+
+export interface FmeaRowInfo {
+  failure_mode_id: string;
+  element_id: string;
+  element_name: string;
+  element_type: string;
+  failure_mode: string;
+  local_effect: string;
+  affected_chains: FmeaChainImpact[];
+  max_asil_affected: AsilLevel;
+  safety_goals: string[];
+  detection: string;
+  severity: number | null;
+  occurrence: number | null;
+  detection_rating: number | null;
+  rpn: number | null;
+  recommended_action: string;
+  status: string;
+}
+
+export interface FaultTreeNodeInfo {
+  id: string;
+  kind: 'TOP' | 'AND' | 'OR' | 'BASIC';
+  label: string;
+  entity_id: string | null;
+  failure_mode_id: string | null;
+}
+
+export interface FaultTreeEdgeInfo {
+  source: string;
+  target: string;
+}
+
+export interface FaultTreeInfo {
+  chain_id: string;
+  chain_name: string;
+  asil: AsilLevel;
+  safety_goal_ref: string | null;
+  top_event_id: string;
+  nodes: FaultTreeNodeInfo[];
+  edges: FaultTreeEdgeInfo[];
+  minimal_cut_sets: string[][];
+  total_cut_sets: number;
+  truncated: boolean;
+  single_point_faults: string[];
+}
+
+export interface SinglePointFaultInfo {
+  chain_id: string;
+  chain_name: string;
+  asil: AsilLevel;
+  safety_goal_ref: string | null;
+  failure_mode_id: string;
+  element_id: string;
+  element_type: string;
+  failure_mode: string;
+}
+
+export interface SafetyViewpoint {
+  fmea: FmeaRowInfo[];
+  fault_trees: FaultTreeInfo[];
+  single_point_faults: SinglePointFaultInfo[];
+}
+
+export interface RequirementTraceMatrixRow {
+  req_id: string;
+  title: string;
+  asil: AsilLevel;
+  status: string;
+  source: string;
+  elements: string[];
+  artifacts: string[];
+  fmea_rows: string[];
+}
+
+export interface TraceCoverageInfo {
+  total_requirements: number;
+  linked_requirements: number;
+  unlinked_requirements: string[];
+  total_elements: number;
+  traced_elements: number;
+}
+
 export interface TraceabilityIndex {
   forward: Record<string, string[]>;
   backward: Record<string, string[]>;
+  requirements_matrix?: RequirementTraceMatrixRow[];
+  artifacts?: Record<string, string[]>;
+  artifact_hashes?: Record<string, string>;
+  coverage?: TraceCoverageInfo;
 }
 
 export interface SearchIndexEntry {
@@ -501,7 +736,7 @@ export interface SearchIndexEntry {
 
 export interface DrcFinding {
   rule_id: string;
-  severity: 'error' | 'warning' | 'info' | string;
+  severity: 'error' | 'warning' | 'info' | 'ERROR' | 'WARNING' | 'INFO' | string;
   entity_id: string | null;
   location: string | null;
   message: string;
@@ -529,6 +764,8 @@ export interface GraphPayload {
     network: NetworkViewpoint;
     physical: PhysicalViewpoint;
     power: PowerViewpoint;
+    behavior?: BehaviorViewpoint;
+    safety?: SafetyViewpoint;
   };
   traceability: TraceabilityIndex;
   search_index: SearchIndexEntry[];

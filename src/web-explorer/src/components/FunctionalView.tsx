@@ -70,6 +70,8 @@ export function FunctionalView({
           .filter(Boolean)
           .join(' · '),
         diffStatus: diffResult?.statusById.get(n.id),
+        inputs: n.inputs.map((p) => p.name),
+        outputs: n.outputs.map((p) => p.name),
       });
     }
     if (basePayload && diffResult) {
@@ -98,6 +100,8 @@ export function FunctionalView({
       label: e.interface,
       kind: e.chain_id,
       diffStatus: diffResult?.statusById.get(e.interface),
+      sourcePort: e.from_port.split('.').pop(),
+      targetPort: e.to_port.split('.').pop(),
     }));
     if (basePayload && diffResult) {
       const existing = new Set(edges.map((e) => `${e.source}->${e.target}::${e.label}`));

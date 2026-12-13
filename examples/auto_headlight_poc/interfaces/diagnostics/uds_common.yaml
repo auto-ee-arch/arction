@@ -1,0 +1,26 @@
+dids:
+  - id: diag:lighting.ambient_lux_did
+    name: AmbientLightLuxReadout
+    description: UDS ReadDataByIdentifier for calibrated ambient light illuminance and validity.
+    did: 0xF190
+    data_length_bytes: 2
+    access: read_only
+    security_level: 0
+    asil: QM
+    req_refs:
+      - REQ-EXT-LIGHT-012
+    signal_refs:
+      - sig:body.ambient_light_lux
+      - sig:body.ambient_light_valid
+
+dtcs:
+  - id: diag:lighting.ambient_sensor_fault
+    name: AmbientLightSensorFault
+    description: UDS DTC raised when ambient light sensor reading is invalid or times out.
+    dtc_code: B1201-00
+    severity: critical
+    asil: ASIL_B
+    req_refs:
+      - REQ-SAF-LIGHT-001
+    signal_refs:
+      - sig:body.ambient_light_valid

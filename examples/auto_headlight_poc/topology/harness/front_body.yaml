@@ -1,0 +1,42 @@
+harnesses:
+  - id: hrn:eth_backbone
+    name: EthBackboneHarness
+    description: Point-to-point 1000BASE-T1 Automotive Ethernet backbone twisted pairs between CentralCompute and zonal controllers.
+    asil: ASIL_B
+    req_refs:
+      - REQ-EXT-LIGHT-012
+      - REQ-EXT-LIGHT-025
+    wires:
+      - id: wire:eth.cc_to_zf
+        from:
+          kind: ecu_pin
+          ecu_ref: ecu:central_compute
+          connector_id: conn:cc_eth
+          pin: "E1"
+        to:
+          kind: ecu_pin
+          ecu_ref: ecu:zonal_front
+          connector_id: conn:zf_a
+          pin: "A20"
+        bus_ref: bus:eth_backbone
+        signal_name: "ETH_1000BASE_T1_FRONT"
+        cross_section_mm2: 0.35
+        color: "YE/GN"
+        length_mm: 2400
+
+      - id: wire:eth.cc_to_zr
+        from:
+          kind: ecu_pin
+          ecu_ref: ecu:central_compute
+          connector_id: conn:cc_eth
+          pin: "E2"
+        to:
+          kind: ecu_pin
+          ecu_ref: ecu:zonal_rear
+          connector_id: conn:zr_a
+          pin: "B20"
+        bus_ref: bus:eth_backbone
+        signal_name: "ETH_1000BASE_T1_REAR"
+        cross_section_mm2: 0.35
+        color: "YE/GN"
+        length_mm: 3200

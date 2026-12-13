@@ -2,6 +2,11 @@ name: Deploy Arction Web Explorer to GitHub Pages
 
 # Deploys the static Web Architecture Explorer exclusively from main, release tags,
 # or manual workflow_dispatch. Pull requests NEVER trigger this workflow.
+#
+# NOTE (GitHub Pages Environment Protection):
+# In Settings -> Environments -> `github-pages` -> Deployment branches and tags,
+# ensure both the `main` branch and `v*` tag pattern are allowed so tag pushes
+# can deploy cleanly alongside `main`.
 on:
   push:
     branches:
@@ -43,7 +48,7 @@ jobs:
 
       - name: Compile Web Explorer portal data (main + up to 5 release tags + scale benchmark)
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace arction-runtime:pages \
+          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:pages \
             portal-data examples/auto_headlight_poc --out src/web-explorer/public/data --max-tags 5 --include-scale
 
       - name: Set up Node.js 22

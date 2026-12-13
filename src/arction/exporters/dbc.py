@@ -64,7 +64,11 @@ def _signal_bounds(sig: Signal) -> tuple[float, float]:
     if sig.min is not None and sig.max is not None:
         return sig.min, sig.max
     if sig.is_float:
-        return (sig.min or 0.0, sig.max or 0.0)
+        if sig.min is not None:
+            return (sig.min, max(sig.min, 0.0))
+        if sig.max is not None:
+            return (min(0.0, sig.max), sig.max)
+        return (0.0, 0.0)
     if sig.is_signed:
         raw_min = -(1 << (sig.bit_length - 1))
         raw_max = (1 << (sig.bit_length - 1)) - 1
@@ -248,7 +252,7 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         send_type_idx = {"cyclic": 0, "event": 1, "cyclic_if_active": 2}[frame.send_type]
         attr_values.append(f'BA_ "GenMsgSendType" BO_ {dbc_id} {send_type_idx};')
         if frame.cycle_time_ms is not None:
-            cycle_int = round(frame.cycle_time_ms)
+            cycle_int = max(1, round(frame.cycle_time_ms)) if frame.cycle_time_ms > 0 else 0
             max_cycle_ms = max(max_cycle_ms, cycle_int)
             attr_values.append(f'BA_ "GenMsgCycleTime" BO_ {dbc_id} {cycle_int};')
 

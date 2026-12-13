@@ -151,7 +151,7 @@ describe('App full SPA rendering & interaction (auto_headlight_poc)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Power & eFuse/i }));
     await waitFor(() => {
-      expect(screen.getByText('eFuse Current Budget (1 domains)')).toBeInTheDocument();
+      expect(screen.getByText('eFuse Current Budget (2 domains)')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('tab', { name: /Functional/i }));
@@ -189,7 +189,7 @@ describe('App full SPA rendering & interaction (auto_headlight_poc)', () => {
       name: 'Variant and Release Diff Summary',
     });
     expect(within(diffSummary).getByText('+1 Added')).toBeInTheDocument();
-    expect(within(diffSummary).getByText('~4 Modified')).toBeInTheDocument();
+    expect(within(diffSummary).getByText('~5 Modified')).toBeInTheDocument();
     expect(within(diffSummary).getByText('-0 Removed')).toBeInTheDocument();
 
     fireEvent.click(within(diffSummary).getByRole('button', { name: /Inspect Changes/i }));

@@ -7,6 +7,7 @@ logical_components:
       - REQ-EXT-LIGHT-012
       - REQ-SAF-LIGHT-001
     period_ms: 10
+    wcet_ms: 2.0
     outputs:
       - name: lux_value
         interface_ref: sig:body.ambient_light_lux
@@ -24,6 +25,7 @@ logical_components:
       - REQ-SAF-LIGHT-001
       - REQ-EXT-LIGHT-025
     period_ms: 10
+    wcet_ms: 3.0
     inputs:
       - name: ambient_lux
         interface_ref: sig:body.ambient_light_lux
@@ -42,6 +44,7 @@ logical_components:
     req_refs:
       - REQ-COMFORT-LIGHT-003
     period_ms: 50
+    wcet_ms: 5.0
     outputs:
       - name: welcome_cmd
         interface_ref: sig:body.welcome_mode_cmd
@@ -54,6 +57,7 @@ logical_components:
       - REQ-EXT-LIGHT-012
       - REQ-SAF-LIGHT-001
     period_ms: 5
+    wcet_ms: 1.0
     inputs:
       - name: beam_cmd
         interface_ref: svc:lighting.set_beam_state
@@ -74,6 +78,7 @@ logical_components:
       - REQ-EXT-LIGHT-012
       - REQ-SAF-LIGHT-001
     period_ms: 5
+    wcet_ms: 1.0
     inputs:
       - name: can_beam_cmd
         interface_ref: sig:body.headlight_beam_cmd
@@ -88,6 +93,7 @@ logical_components:
     req_refs:
       - REQ-EXT-LIGHT-025
     period_ms: 5
+    wcet_ms: 1.0
     inputs:
       - name: rear_tail_cmd
         interface_ref: svc:lighting.set_rear_tail_state
@@ -102,6 +108,7 @@ logical_components:
     req_refs:
       - REQ-EXT-LIGHT-025
     period_ms: 5
+    wcet_ms: 1.0
     inputs:
       - name: can_tail_cmd
         interface_ref: sig:body.rear_tail_cmd

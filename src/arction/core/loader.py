@@ -12,6 +12,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 
+from arction.schema.behavior import Sequence, StateMachine, TimingConstraint
 from arction.schema.common import SourceLocation
 from arction.schema.deployment import (
     CommunicationBinding,
@@ -21,6 +22,7 @@ from arction.schema.deployment import (
     SoftwareAllocation,
 )
 from arction.schema.functional import FunctionalChain, FunctionalFile, LogicalComponent
+from arction.schema.harness import Harness
 from arction.schema.interfaces import (
     DiagnosticDid,
     DiagnosticDtc,
@@ -31,6 +33,7 @@ from arction.schema.interfaces import (
 )
 from arction.schema.project import ArctionConfig
 from arction.schema.requirements import RequirementsFile, RequirementStub
+from arction.schema.safety import FmeaRating, SafetyFile
 from arction.schema.topology import ECU, NetworkBus, PowerDomain, TopologyFile
 from arction.schema.variants import FeatureFlag, VariantsFile, VehicleVariant
 
@@ -70,7 +73,15 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="functional",
         model=FunctionalFile,
         schema_filename="functional.schema.json",
-        allowed_keys=frozenset({"logical_components", "functional_chains"}),
+        allowed_keys=frozenset(
+            {
+                "logical_components",
+                "functional_chains",
+                "state_machines",
+                "sequences",
+                "timing_constraints",
+            }
+        ),
     ),
     LayerSpec(
         directory="interfaces",
@@ -82,7 +93,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="topology",
         model=TopologyFile,
         schema_filename="topology.schema.json",
-        allowed_keys=frozenset({"ecus", "networks", "power_domains"}),
+        allowed_keys=frozenset({"ecus", "networks", "power_domains", "harnesses"}),
     ),
     LayerSpec(
         directory="deployment",
@@ -103,6 +114,12 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         schema_filename="variants.schema.json",
         allowed_keys=frozenset({"features", "variants"}),
     ),
+    LayerSpec(
+        directory="safety",
+        model=SafetyFile,
+        schema_filename="safety.schema.json",
+        allowed_keys=frozenset({"fmea_ratings"}),
+    ),
 )
 
 _KEY_TO_LAYER: dict[str, str] = {
@@ -119,6 +136,9 @@ class LoadedProject:
     requirements: list[RequirementStub] = field(default_factory=list)
     logical_components: list[LogicalComponent] = field(default_factory=list)
     functional_chains: list[FunctionalChain] = field(default_factory=list)
+    state_machines: list[StateMachine] = field(default_factory=list)
+    sequences: list[Sequence] = field(default_factory=list)
+    timing_constraints: list[TimingConstraint] = field(default_factory=list)
     signals: list[Signal] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
     services: list[ServiceInterface] = field(default_factory=list)
@@ -127,12 +147,14 @@ class LoadedProject:
     ecus: list[ECU] = field(default_factory=list)
     networks: list[NetworkBus] = field(default_factory=list)
     power_domains: list[PowerDomain] = field(default_factory=list)
+    harnesses: list[Harness] = field(default_factory=list)
     software_allocations: list[SoftwareAllocation] = field(default_factory=list)
     communication_bindings: list[CommunicationBinding] = field(default_factory=list)
     signal_routings: list[SignalRouting] = field(default_factory=list)
     pinout_mappings: list[PinoutMapping] = field(default_factory=list)
     features: list[FeatureFlag] = field(default_factory=list)
     variants: list[VehicleVariant] = field(default_factory=list)
+    fmea_ratings: list[FmeaRating] = field(default_factory=list)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     all_locations: dict[str, list[SourceLocation]] = field(default_factory=dict)
     errors: list[Diagnostic] = field(default_factory=list)
@@ -155,9 +177,16 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
     """Walk a ruamel.yaml AST along a Pydantic error loc tuple to recover file:line."""
     current = raw
     last_loc = _extract_location(raw, rel_file)
-    alias_fallbacks = {"from_port": "from", "to_port": "to"}
+    alias_fallbacks = {
+        "from_port": "from",
+        "to_port": "to",
+        "from_state": "from",
+        "to_state": "to",
+        "from_end": "from",
+        "to_end": "to",
+    }
 
-    for part in loc_path:
+    for idx, part in enumerate(loc_path):
         if isinstance(current, CommentedMap) and isinstance(part, str):
             lookup = part if part in current else alias_fallbacks.get(part)
             if lookup is not None and lookup in current:
@@ -168,6 +197,16 @@ def _locate_error_path(raw: Any, loc_path: tuple[int | str, ...], rel_file: str)
                     )
                 current = current[lookup]
                 continue
+            # Skip Pydantic v2 discriminated-union branch tags (e.g. 'ecu_pin', 'fuse_channel')
+            # when a subsequent path segment exists inside the current mapping.
+            if idx + 1 < len(loc_path):
+                next_part = loc_path[idx + 1]
+                if isinstance(next_part, str):
+                    next_lookup = (
+                        next_part if next_part in current else alias_fallbacks.get(next_part)
+                    )
+                    if next_lookup is not None and next_lookup in current:
+                        continue
             return last_loc
         if isinstance(current, CommentedSeq) and isinstance(part, int):
             if 0 <= part < len(current):
@@ -213,16 +252,19 @@ def _record_list_locations(
     project: LoadedProject,
     *,
     nested_key: str | None = None,
+    nested_keys: tuple[str, ...] = (),
+    id_field: str = "id",
 ) -> None:
     if not isinstance(raw_map, CommentedMap) or key not in raw_map:
         return
     seq = raw_map[key]
     if not isinstance(seq, CommentedSeq):
         return
+    all_nested = (*((nested_key,) if nested_key else ()), *nested_keys)
     for idx, item in enumerate(seq):
         if not isinstance(item, CommentedMap):
             continue
-        item_id = item.get("id")
+        item_id = item.get(id_field)
         if isinstance(item_id, str):
             pos = seq.lc.item(idx)
             loc = (
@@ -231,17 +273,20 @@ def _record_list_locations(
                 else _extract_location(item, rel_file)
             )
             project.register_location(item_id, loc)
-        if nested_key and nested_key in item and isinstance(item[nested_key], CommentedSeq):
-            nested_seq = item[nested_key]
-            for n_idx, n_item in enumerate(nested_seq):
-                if isinstance(n_item, CommentedMap) and isinstance(n_item.get("id"), str):
-                    n_pos = nested_seq.lc.item(n_idx)
-                    n_loc = (
-                        SourceLocation(file=rel_file, line=n_pos[0] + 1, column=n_pos[1] + 1)
-                        if n_pos is not None
-                        else _extract_location(n_item, rel_file)
-                    )
-                    project.register_location(n_item["id"], n_loc)
+        for n_key in all_nested:
+            if n_key in item and isinstance(item[n_key], CommentedSeq):
+                nested_seq = item[n_key]
+                for n_idx, n_item in enumerate(nested_seq):
+                    if isinstance(n_item, CommentedMap) and isinstance(n_item.get("id"), str):
+                        n_pos = nested_seq.lc.item(n_idx)
+                        n_loc = (
+                            SourceLocation(
+                                file=rel_file, line=n_pos[0] + 1, column=n_pos[1] + 1
+                            )
+                            if n_pos is not None
+                            else _extract_location(n_item, rel_file)
+                        )
+                        project.register_location(n_item["id"], n_loc)
 
 
 def load_project(root: Path) -> LoadedProject:
@@ -397,8 +442,14 @@ def _merge_parsed_file(
     elif isinstance(parsed, FunctionalFile):
         project.logical_components.extend(parsed.logical_components)
         project.functional_chains.extend(parsed.functional_chains)
+        project.state_machines.extend(parsed.state_machines)
+        project.sequences.extend(parsed.sequences)
+        project.timing_constraints.extend(parsed.timing_constraints)
         _record_list_locations(raw, "logical_components", rel_file, project)
         _record_list_locations(raw, "functional_chains", rel_file, project)
+        _record_list_locations(raw, "state_machines", rel_file, project)
+        _record_list_locations(raw, "sequences", rel_file, project)
+        _record_list_locations(raw, "timing_constraints", rel_file, project)
     elif isinstance(parsed, InterfacesFile):
         project.signals.extend(parsed.signals)
         project.frames.extend(parsed.frames)
@@ -414,9 +465,17 @@ def _merge_parsed_file(
         project.ecus.extend(parsed.ecus)
         project.networks.extend(parsed.networks)
         project.power_domains.extend(parsed.power_domains)
+        project.harnesses.extend(parsed.harnesses)
         _record_list_locations(raw, "ecus", rel_file, project, nested_key="connectors")
         _record_list_locations(raw, "networks", rel_file, project)
         _record_list_locations(raw, "power_domains", rel_file, project, nested_key="channels")
+        _record_list_locations(
+            raw,
+            "harnesses",
+            rel_file,
+            project,
+            nested_keys=("splices", "inline_connectors", "wires"),
+        )
     elif isinstance(parsed, DeploymentFile):
         project.software_allocations.extend(parsed.software_allocations)
         project.communication_bindings.extend(parsed.communication_bindings)
@@ -431,6 +490,11 @@ def _merge_parsed_file(
         project.variants.extend(parsed.variants)
         _record_list_locations(raw, "features", rel_file, project)
         _record_list_locations(raw, "variants", rel_file, project)
+    elif isinstance(parsed, SafetyFile):
+        project.fmea_ratings.extend(parsed.fmea_ratings)
+        _record_list_locations(
+            raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id"
+        )
 
 
 def export_json_schemas(out_dir: Path) -> list[Path]:

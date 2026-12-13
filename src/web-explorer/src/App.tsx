@@ -7,6 +7,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router-dom';
+import { BehaviorView } from './components/BehaviorView';
 import { DiffSummaryPanel } from './components/DiffSummaryPanel';
 import { FunctionalView } from './components/FunctionalView';
 import { HeaderBar } from './components/HeaderBar';
@@ -14,7 +15,9 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { NetworkView } from './components/NetworkView';
 import { PhysicalView } from './components/PhysicalView';
 import { PowerView } from './components/PowerView';
+import { SafetyView } from './components/SafetyView';
 import { SearchModal } from './components/SearchModal';
+import { TraceabilityMatrix } from './components/TraceabilityMatrix';
 import { ViewpointTabs } from './components/ViewpointTabs';
 import { fetchManifest, fetchSnapshot } from './lib/dataLoader';
 import { computeSemanticDiff } from './lib/diffEngine';
@@ -30,7 +33,14 @@ import type {
   ViewpointId,
 } from './types/graph';
 
-const VALID_VIEWPOINTS = new Set<ViewpointId>(['functional', 'network', 'physical', 'power']);
+const VALID_VIEWPOINTS = new Set<ViewpointId>([
+  'functional',
+  'network',
+  'physical',
+  'power',
+  'behavior',
+  'safety',
+]);
 
 function normalizeViewpoint(raw: string | undefined): ViewpointId {
   if (raw && VALID_VIEWPOINTS.has(raw as ViewpointId)) {
@@ -56,6 +66,41 @@ function safeDecode(raw: string | undefined): string {
   } catch {
     return raw;
   }
+}
+
+function inferViewpointFromEntityId(entityId: string): ViewpointId | null {
+  if (entityId.startsWith('fm:')) return 'safety';
+  if (entityId.startsWith('sm:') || entityId.startsWith('seq:') || entityId.startsWith('tc:')) {
+    return 'behavior';
+  }
+  if (
+    entityId.startsWith('bind:') ||
+    entityId.startsWith('route:') ||
+    entityId.startsWith('frm:') ||
+    entityId.startsWith('sig:') ||
+    entityId.startsWith('svc:') ||
+    entityId.startsWith('bus:')
+  ) {
+    return 'network';
+  }
+  if (
+    entityId.startsWith('alloc:') ||
+    entityId.startsWith('comp:') ||
+    entityId.startsWith('fc:')
+  ) {
+    return 'functional';
+  }
+  if (
+    entityId.startsWith('pin:') ||
+    entityId.startsWith('pinout:') ||
+    entityId.startsWith('hrn:') ||
+    entityId.startsWith('wire:') ||
+    entityId.startsWith('ecu:')
+  ) {
+    return 'physical';
+  }
+  if (entityId.startsWith('pwr:')) return 'power';
+  return null;
 }
 
 function buildSnapshotRoute(
@@ -126,6 +171,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const [tracedRootId, setTracedRootId] = useState<string | null>(null);
   const [activeChainId, setActiveChainId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [traceMatrixOpen, setTraceMatrixOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
@@ -201,8 +247,11 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     if (!payload || !tracedRootId) {
       return new Set<string>();
     }
-    return traceEntityBidirectional(payload.traceability, tracedRootId).visitedIds;
-  }, [payload, tracedRootId]);
+    const inHead = Boolean(payload.entities[tracedRootId]);
+    const traceIndex =
+      inHead || !basePayload ? payload.traceability : basePayload.traceability;
+    return traceEntityBidirectional(traceIndex, tracedRootId).visitedIds;
+  }, [payload, basePayload, tracedRootId]);
 
   const { highlightedNodeIds, highlightedEdgeIds } = useMemo(() => {
     if (!payload) {
@@ -219,7 +268,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     );
   }, [payload, activeViewpoint, traceIds, activeChainId]);
 
-  const traceActive = Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId);
+  const traceActive =
+    (Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId)) &&
+    (highlightedNodeIds.size > 0 || highlightedEdgeIds.size > 0);
 
   const navigateToSnapshot = useCallback(
     (
@@ -310,7 +361,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
       const targetVp: ViewpointId =
         searchMatch && searchMatch.viewpoint !== 'requirements'
           ? searchMatch.viewpoint
-          : activeViewpoint;
+          : searchMatch
+            ? activeViewpoint
+            : (inferViewpointFromEntityId(entityId) ?? activeViewpoint);
 
       if (targetVp !== activeViewpoint) {
         navigateToSnapshot(
@@ -322,7 +375,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
       }
       setSelectedEntityId(entityId);
       setTracedRootId(entityId);
-      setActiveChainId(searchMatch?.kind === 'chain' ? entityId : null);
+      setActiveChainId(
+        searchMatch?.kind === 'chain' || entityId.startsWith('fc:') ? entityId : null,
+      );
     },
     [payload, basePayload, currentSnapshot, activeViewpoint, navigateToSnapshot],
   );
@@ -352,12 +407,14 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         activeVariant={currentSnapshot.variant}
         compareSnapshotId={compareSnapshot?.id ?? null}
         drcSummary={payload?.drc_summary ?? null}
+        schemaVersion={payload?.meta.schema_version ?? manifest.schema_version}
         theme={theme}
         onDatasetChange={handleDatasetChange}
         onReleaseChange={handleReleaseChange}
         onVariantChange={handleVariantChange}
         onCompareChange={handleCompareChange}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenTraceability={() => setTraceMatrixOpen(true)}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
@@ -472,6 +529,24 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   onSelectEntity={handleSelectEntity}
                 />
               )}
+              {activeViewpoint === 'behavior' && (
+                <BehaviorView
+                  snapshotId={currentSnapshot.id}
+                  payload={payload}
+                  selectedEntityId={selectedEntityId}
+                  diffResult={diffResult}
+                  onJumpToEntity={handleJumpToEntity}
+                />
+              )}
+              {activeViewpoint === 'safety' && (
+                <SafetyView
+                  snapshotId={currentSnapshot.id}
+                  payload={payload}
+                  selectedEntityId={selectedEntityId}
+                  diffResult={diffResult}
+                  onHighlightImpact={handleJumpToEntity}
+                />
+              )}
             </div>
 
             {selectedEntityId && (
@@ -507,6 +582,14 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         onClose={() => setSearchOpen(false)}
         onSelectEntry={handleSelectSearchEntry}
       />
+
+      {traceMatrixOpen && payload && (
+        <TraceabilityMatrix
+          payload={payload}
+          onClose={() => setTraceMatrixOpen(false)}
+          onJumpToEntity={handleJumpToEntity}
+        />
+      )}
     </div>
   );
 }

@@ -1,17 +1,10 @@
-import { Activity, Cpu, Network, Zap } from 'lucide-react';
-import type { ViewpointId } from '../types/graph';
+import { Activity, Cpu, GitBranch, Network, ShieldAlert, Zap } from 'lucide-react';
+import type { SnapshotCounts, ViewpointId } from '../types/graph';
 
 interface ViewpointTabsProps {
   activeViewpoint: ViewpointId;
   onSelectViewpoint: (vp: ViewpointId) => void;
-  counts?: {
-    components: number;
-    chains: number;
-    frames: number;
-    services: number;
-    ecus: number;
-    fuse_channels: number;
-  };
+  counts?: SnapshotCounts;
 }
 
 interface TabDef {
@@ -46,6 +39,24 @@ export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: Vi
       label: 'Power & eFuse',
       icon: Zap,
       badge: counts ? `${counts.fuse_channels} ch` : undefined,
+    },
+    {
+      id: 'behavior',
+      label: 'Behavior & Timing',
+      icon: GitBranch,
+      badge:
+        counts && (counts.state_machines ?? 0) + (counts.sequences ?? 0) > 0
+          ? `${counts.state_machines ?? 0} SM · ${counts.sequences ?? 0} seq`
+          : undefined,
+    },
+    {
+      id: 'safety',
+      label: 'Safety (FMEA/FTA)',
+      icon: ShieldAlert,
+      badge:
+        counts && counts.fmea_rows !== undefined
+          ? `${counts.fmea_rows} FM · ${counts.single_point_faults ?? 0} SPF`
+          : undefined,
     },
   ];
 

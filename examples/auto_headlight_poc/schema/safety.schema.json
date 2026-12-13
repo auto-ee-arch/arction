@@ -1,0 +1,76 @@
+{
+  "$defs": {
+    "FmeaRating": {
+      "additionalProperties": false,
+      "description": "Human-maintained Severity/Occurrence/Detection ratings for a generated failure mode.",
+      "properties": {
+        "detection": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Detection",
+          "type": "integer"
+        },
+        "failure_mode_id": {
+          "pattern": "^fm:[a-z0-9_.:-]+::[a-z][a-z0-9_]*$",
+          "title": "Failure Mode Id",
+          "type": "string"
+        },
+        "occurrence": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Occurrence",
+          "type": "integer"
+        },
+        "owner": {
+          "default": "",
+          "title": "Owner",
+          "type": "string"
+        },
+        "recommended_action": {
+          "default": "",
+          "title": "Recommended Action",
+          "type": "string"
+        },
+        "severity": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Severity",
+          "type": "integer"
+        },
+        "status": {
+          "default": "open",
+          "enum": [
+            "open",
+            "in_progress",
+            "closed"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "failure_mode_id",
+        "severity",
+        "occurrence",
+        "detection"
+      ],
+      "title": "FmeaRating",
+      "type": "object"
+    }
+  },
+  "$id": "https://arction.dev/schemas/v1/safety.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Allowed top-level structure for YAML files under safety/.",
+  "properties": {
+    "fmea_ratings": {
+      "items": {
+        "$ref": "#/$defs/FmeaRating"
+      },
+      "title": "Fmea Ratings",
+      "type": "array"
+    }
+  },
+  "title": "Arction safety/ Layer Schema",
+  "type": "object"
+}

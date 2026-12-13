@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
+import { getDiffBadgeClasses, getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
   ArchitectureCanvas,
@@ -144,23 +144,38 @@ export function PowerView({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
-          {vp.power_domains.map((domain) => (
+          {vp.power_domains.map((domain) => {
+            const domainDiff = diffResult?.statusById.get(domain.id);
+            return (
             <div key={domain.id} className="space-y-2">
               <button
                 type="button"
                 onClick={() => onSelectEntity(domain.id)}
-                className="flex w-full items-center justify-between rounded-md bg-slate-100 px-2.5 py-1.5 text-left dark:bg-slate-800"
+                className="flex w-full items-center justify-between gap-2 rounded-md bg-slate-100 px-2.5 py-1.5 text-left dark:bg-slate-800"
               >
-                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  {domain.name}
-                </span>
-                <span className="font-mono text-[11px] text-cyan-600 dark:text-cyan-400">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    {domain.name}
+                  </span>
+                  {domainDiff && domainDiff !== 'unchanged' && (
+                    <span
+                      className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-bold uppercase ${getDiffBadgeClasses(
+                        domainDiff,
+                      )}`}
+                    >
+                      {domainDiff}
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-cyan-600 dark:text-cyan-400">
                   {domain.supply_voltage_v}V &middot; {domain.channels.length} ch
                 </span>
               </button>
 
               <div className="space-y-2">
-                {domain.channels.map((ch) => (
+                {domain.channels.map((ch) => {
+                  const chDiff = diffResult?.statusById.get(ch.id);
+                  return (
                   <div
                     key={ch.id}
                     role="button"
@@ -179,9 +194,20 @@ export function PowerView({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {ch.name}
-                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {ch.name}
+                        </span>
+                        {chDiff && chDiff !== 'unchanged' && (
+                          <span
+                            className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] font-bold uppercase ${getDiffBadgeClasses(
+                              chDiff,
+                            )}`}
+                          >
+                            {chDiff}
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={`shrink-0 font-mono text-xs font-bold ${getHealthTextColor(
                           ch.status,
@@ -213,24 +239,33 @@ export function PowerView({
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {ch.consumers.map((c) => (
                           <button
-                            key={c.ecu_id}
+                            key={`${c.ecu_id}:${c.feed_kind ?? 'primary'}`}
                             type="button"
                             onClick={(ev) => {
                               ev.stopPropagation();
                               onSelectEntity(c.ecu_id);
                             }}
-                            className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:bg-cyan-500/20 dark:bg-slate-800 dark:text-slate-300"
+                            className="inline-flex items-center gap-1 rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:bg-cyan-500/20 dark:bg-slate-800 dark:text-slate-300"
                           >
-                            {c.ecu_name} ({c.max_current_a}A)
+                            <span>
+                              {c.ecu_name} ({c.max_current_a}A)
+                            </span>
+                            {c.feed_kind === 'redundant' && (
+                              <span className="rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Redundant
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </aside>
     </div>

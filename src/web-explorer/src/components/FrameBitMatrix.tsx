@@ -178,6 +178,18 @@ export function FrameBitMatrix({
 
   const grid = useMemo(() => (activeFrame ? buildFrameBitGrid(activeFrame) : null), [activeFrame]);
 
+  const removedFrameSignals = useMemo(() => {
+    if (!activeFrame || !baseFrames || !diffResult) {
+      return [];
+    }
+    const baseFrame = baseFrames.find((f) => f.id === activeFrame.id);
+    if (!baseFrame) {
+      return [];
+    }
+    const currentRefs = new Set(activeFrame.bit_layout.signals.map((s) => s.signal_ref));
+    return baseFrame.bit_layout.signals.filter((s) => !currentRefs.has(s.signal_ref));
+  }, [activeFrame, baseFrames, diffResult]);
+
   return (
     <div className="flex flex-col gap-3 lg:flex-row">
       {/* Frame selector list */}
@@ -489,6 +501,70 @@ export function FrameBitMatrix({
                               +{enumKeys.length - 4} more
                             </span>
                           )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {removedFrameSignals.map((sig) => {
+                  const enumKeys = Object.entries(sig.values ?? {});
+                  return (
+                    <tr
+                      key={`removed-${sig.signal_ref}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectEntity(sig.signal_ref)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectEntity(sig.signal_ref);
+                        }
+                      }}
+                      className="cursor-pointer bg-rose-500/10 opacity-85 transition hover:bg-rose-500/15"
+                    >
+                      <td className="px-2 py-1.5">
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-900 line-through dark:text-slate-100">
+                          <span>{sig.name}</span>
+                          <span
+                            className={`rounded border px-1 py-0.5 font-mono text-[9px] font-semibold uppercase no-underline ${getDiffBadgeClasses(
+                              'removed',
+                            )}`}
+                          >
+                            removed
+                          </span>
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {sig.signal_ref}
+                        </div>
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11px]">
+                        {sig.start_bit} / {sig.bit_length}b
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span className="rounded bg-slate-200 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-800">
+                          {sig.byte_order}
+                        </span>
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11px]">{sig.datatype}</td>
+                      <td className="px-2 py-1.5 font-mono text-[11px]">
+                        {sig.scale} / {sig.offset}
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-[11px]">
+                        {sig.min !== null || sig.max !== null
+                          ? `[${sig.min ?? '-∞'}, ${sig.max ?? '∞'}]`
+                          : '—'}{' '}
+                        {sig.unit}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {enumKeys.slice(0, 4).map(([k, v]) => (
+                            <span
+                              key={k}
+                              className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              {k}:{v}
+                            </span>
+                          ))}
                         </div>
                       </td>
                     </tr>

@@ -127,6 +127,19 @@
           ],
           "title": "Interface"
         },
+        "redundancy_group": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Redundancy Group"
+        },
         "to": {
           "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
           "title": "To",
@@ -166,6 +179,19 @@
         "asil": {
           "$ref": "#/$defs/ASIL",
           "default": "QM"
+        },
+        "bcet_ms": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bcet Ms"
         },
         "description": {
           "default": "",
@@ -237,6 +263,19 @@
             }
           ],
           "title": "Variants"
+        },
+        "wcet_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wcet Ms"
         }
       },
       "required": [
@@ -298,6 +337,524 @@
       ],
       "title": "Port",
       "type": "object"
+    },
+    "Sequence": {
+      "additionalProperties": false,
+      "description": "Ordered behavioral interaction diagram scoped to a chain or system state.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "chain_ref": {
+          "anyOf": [
+            {
+              "pattern": "^fc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chain Ref"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^seq:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "in_state": {
+          "anyOf": [
+            {
+              "pattern": "^sm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*::[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "In State"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/SequenceMessage"
+          },
+          "minItems": 1,
+          "title": "Messages",
+          "type": "array"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "messages"
+      ],
+      "title": "Sequence",
+      "type": "object"
+    },
+    "SequenceMessage": {
+      "additionalProperties": false,
+      "description": "Ordered interaction message between two component ports in a Sequence.",
+      "properties": {
+        "from": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
+          "title": "From",
+          "type": "string"
+        },
+        "interface": {
+          "anyOf": [
+            {
+              "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            }
+          ],
+          "title": "Interface"
+        },
+        "kind": {
+          "default": "async",
+          "enum": [
+            "async",
+            "sync_call",
+            "reply"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "to": {
+          "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.(in|out)\\.[a-z][a-z0-9_]*$",
+          "title": "To",
+          "type": "string"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "interface"
+      ],
+      "title": "SequenceMessage",
+      "type": "object"
+    },
+    "State": {
+      "additionalProperties": false,
+      "description": "Single state within a StateMachine.",
+      "properties": {
+        "active_chains": {
+          "items": {
+            "pattern": "^fc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Active Chains",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "entry_actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Entry Actions",
+          "type": "array"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "power_class": {
+          "default": "ACTIVE",
+          "enum": [
+            "SLEEP",
+            "STANDBY",
+            "ACTIVE"
+          ],
+          "title": "Power Class",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "State",
+      "type": "object"
+    },
+    "StateMachine": {
+      "additionalProperties": false,
+      "description": "System power mode, system mode, or component-scoped state machine.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^sm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "initial_state": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Initial State",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "SYSTEM_POWER",
+            "SYSTEM_MODE",
+            "COMPONENT"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "owner_ref": {
+          "anyOf": [
+            {
+              "pattern": "^comp:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Ref"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "states": {
+          "items": {
+            "$ref": "#/$defs/State"
+          },
+          "minItems": 1,
+          "title": "States",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/$defs/Transition"
+          },
+          "title": "Transitions",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "initial_state",
+        "states"
+      ],
+      "title": "StateMachine",
+      "type": "object"
+    },
+    "TimingConstraint": {
+      "additionalProperties": false,
+      "description": "Explicit end-to-end latency, reaction, or mode-transition timing requirement.",
+      "properties": {
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "chain_ref": {
+          "anyOf": [
+            {
+              "pattern": "^fc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chain Ref"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^tc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "E2E_LATENCY",
+            "MODE_TRANSITION",
+            "REACTION"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "max_jitter_ms": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Jitter Ms"
+        },
+        "max_ms": {
+          "exclusiveMinimum": 0.0,
+          "title": "Max Ms",
+          "type": "number"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "transition_from": {
+          "anyOf": [
+            {
+              "pattern": "^sm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*::[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transition From"
+        },
+        "transition_to": {
+          "anyOf": [
+            {
+              "pattern": "^sm:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*::[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transition To"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "max_ms"
+      ],
+      "title": "TimingConstraint",
+      "type": "object"
+    },
+    "Transition": {
+      "additionalProperties": false,
+      "description": "Directed state transition within a StateMachine.",
+      "properties": {
+        "from": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "From",
+          "type": "string"
+        },
+        "guard": {
+          "default": "",
+          "title": "Guard",
+          "type": "string"
+        },
+        "max_duration_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Duration Ms"
+        },
+        "to": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "To",
+          "type": "string"
+        },
+        "trigger": {
+          "anyOf": [
+            {
+              "pattern": "^sig:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "pattern": "^svc:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trigger"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "Transition",
+      "type": "object"
     }
   },
   "$id": "https://arction.dev/schemas/v1/functional.schema.json",
@@ -317,6 +874,27 @@
         "$ref": "#/$defs/LogicalComponent"
       },
       "title": "Logical Components",
+      "type": "array"
+    },
+    "sequences": {
+      "items": {
+        "$ref": "#/$defs/Sequence"
+      },
+      "title": "Sequences",
+      "type": "array"
+    },
+    "state_machines": {
+      "items": {
+        "$ref": "#/$defs/StateMachine"
+      },
+      "title": "State Machines",
+      "type": "array"
+    },
+    "timing_constraints": {
+      "items": {
+        "$ref": "#/$defs/TimingConstraint"
+      },
+      "title": "Timing Constraints",
       "type": "array"
     }
   },

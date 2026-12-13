@@ -24,6 +24,9 @@ import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
 import { Canvas, storePosition } from './Canvas';
 import { connect, diagram, disconnect, type Link } from './diagram';
+import { Catalog, DesignBar, Release } from './Design';
+import { Wizard, type Launch } from './Wizard';
+import { Traceability } from './Traceability';
 import { Welcome } from './Welcome';
 import { Fields } from './Fields';
 import {
@@ -60,6 +63,9 @@ function Logo() {
   );
 }
 function Studio() {
+  const [launch, setLaunch] = useState<Launch>();
+  const [delivery, setDelivery] = useState(false);
+  const [scope, setScope] = useState('');
   const [project, setProject] = useState<State>();
   const [view, setView] = useState<View>('Topology');
   const [variant, setVariant] = useState('');
@@ -87,22 +93,20 @@ function Studio() {
       )
     : [];
   const modified = !!(draft || project?.dirty.length);
-  const graphView = !palettes[view];
+  const graphView = ['Matrix','Timing','Safety'].includes(view);
   const preview =
     variant || project?.rows[0]?.data.default_variant || Object.keys(project?.active ?? {})[0] || '';
-  const storage = 'layout:' + JSON.stringify([project?.root, view, variant]);
-  const drawing = useMemo(() => {
-    const source = project?.rows ?? [];
-    return diagram(
-      view,
-      variant
-        ? source.flatMap((r) => {
-            const data = snapshot?.preview[r.id];
-            return data ? [{ ...r, data }] : [];
-          })
-        : source,
-    );
-  }, [project, snapshot, view, variant]);
+  const storage = 'layout:' + JSON.stringify([project?.root, view, variant, ...(view === 'Functions' && scope ? [scope] : [])]);
+  const source = useMemo(() => {
+    const rows = project?.rows ?? [];
+    if (!variant) return rows;
+    return rows.flatMap(r => {
+      const data = snapshot?.preview[r.id];
+      return data ? [{ ...r, data }] : [];
+    });
+  }, [project, snapshot, variant]);
+  const activeScope = source.some(r => r.kind === 'functions' && r.id === scope) ? scope : '';
+  const drawing = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
   useEffect(() => {
     api.dirty(modified);
     document.title =
@@ -254,7 +258,10 @@ function Studio() {
           select('@project');
           setVariant('');
           setQuery('');
-          setView('Topology');
+          setScope('');
+          setLaunch(undefined);
+          setDelivery(false);
+          setView(opened.rows[0]?.data.design_scope ? 'Requirements' : 'Topology');
           setContainer('');
           setExpanded(!!opened.issues.length);
           setPanel('Issues');
@@ -345,6 +352,13 @@ function Studio() {
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (busy || project?.recovery) return;
+      if (delivery || launch) {
+        if (e.key === 'Escape') {
+          setDelivery(false);
+          setLaunch(undefined);
+        }
+        return;
+      }
       if (dialog) {
         if (e.key === 'Escape') setDialog(undefined);
         return;
@@ -442,10 +456,17 @@ function Studio() {
   if (!project)
     return <Welcome busy={busy} error={error} open={open} logo={<Logo />} />;
   const containers = project.rows.filter((r) =>
-    view === 'Functions' ? r.kind === 'functional_chains' : view === 'Harness' && r.kind === 'harnesses',
+    ['Interfaces', 'Functions'].includes(view) ? r.kind === 'functional_chains' : view === 'Harness' && r.kind === 'harnesses',
   );
   const analysis = snapshot?.graph;
   const editingMode = !variant;
+  function enter(id: string) {
+    guarded(() => { select(id); setScope(id); });
+  }
+  const designProps = {
+    view, rows: source, selected, pick, scope: activeScope, enter,
+    launch: editingMode ? (w: Launch) => guarded(() => setLaunch(w)) : undefined,
+  };
   function create(kind: string, position?: { x: number; y: number }) {
     if (!project || !project.layers[kind]) return;
     guarded(() => {
@@ -458,7 +479,7 @@ function Studio() {
       <header className="inline">
         <Logo />
         <div className="projectName clip" title={project.root}>
-          {project.rows[0]?.data.project_name}
+          {String(project.rows[0]?.data.project_name ?? 'Untitled')}
         </div>
         <button title="Start page" onClick={() => leave(() => { select(''); setProject(undefined); })}>
           <Plus size={16} /> New
@@ -487,6 +508,16 @@ function Studio() {
           <Activity size={16} />
           Validate
         </button>
+        <button onClick={() => {
+          if (modified) {
+            setError('Save your latest changes before releasing.');
+            return;
+          }
+          void run(async () => {
+            await mutate('project.validate');
+            setDelivery(true);
+          });
+        }}>Release</button>
         <select
           aria-label="Variant preview"
           value={variant}
@@ -616,11 +647,12 @@ function Studio() {
             </button>
           ))}
         </nav>
-        {editingMode && ['Functions', 'Harness'].includes(view) && (
+        <DesignBar {...designProps} />
+        {editingMode && ['Interfaces', 'Harness'].includes(view) && (
           <div className="destination inline">
             Add connections to
             <select value={container} onChange={(e) => setContainer(e.target.value)}>
-              <option value="">New {view === 'Functions' ? 'chain' : 'harness'}</option>
+              <option value="">New {view === 'Interfaces' ? 'chain' : 'harness'}</option>
               {containers.map((c) => (
                 <option key={c.id}>{c.id}</option>
               ))}
@@ -628,10 +660,14 @@ function Studio() {
           </div>
         )}
         <div className="stage">
-          {!graphView ? (
+          {view === 'Requirements' || view === 'Variants' ? (
+            <Catalog {...designProps} />
+          ) : view === 'Traceability' ? (
+            <Traceability rows={source} selected={selected} pick={pick} />
+          ) : !graphView ? (
             <Canvas
               diagram={drawing}
-              {...{ view, selected, storage, create }}
+              {...{ view, selected, storage, create, enter }}
               pick={(id, part) =>
                 guarded(() => {
                   select(id);
@@ -867,6 +903,26 @@ function Studio() {
         {drawing.nodes.length} nodes · {drawing.edges.length} connections{' '}
         <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
       </footer>
+      {launch && (
+        <Wizard project={project} launch={launch} cancel={() => setLaunch(undefined)}
+          apply={rows => void run(async () => {
+            const state = await mutate('project.batch', { rows }, rows[0]?.data.id);
+            if (launch.stage === 'Functions') {
+              setView('Functions');
+              setScope(rows[0]?.data.parent_ref || '');
+            }
+            setLaunch(undefined);
+            if (!state.issues.length) setExpanded(false);
+          })} />
+      )}
+      {delivery && <Release project={project} close={() => setDelivery(false)}
+        publish={variants => void run(async () => {
+          const result = await request('project.release', { variants });
+          if (result) {
+            setDelivery(false);
+            setDialog({ title: 'Release complete', body: 'Bundles saved in ' + result.path });
+          }
+        })} />}
       {project.recovery && (
         <div className="shade">
           <div className="modal" role="dialog" aria-modal="true">

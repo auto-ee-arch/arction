@@ -1,0 +1,882 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  FileCode2,
+  FileDiff,
+  FolderOpen,
+  Layers,
+  PanelLeft,
+  Pencil,
+  Plus,
+  Redo2,
+  Save,
+  Search,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { BehaviorView } from '../components/BehaviorView';
+import { SafetyView } from '../components/SafetyView';
+import { FrameBitMatrix } from '../components/FrameBitMatrix';
+import { Canvas, storePosition } from './Canvas';
+import { connect, diagram, disconnect, type Link } from './diagram';
+import { Fields } from './Fields';
+import {
+  type Data,
+  type Draft,
+  type Reference,
+  type Snapshot,
+  type State,
+  type View,
+  label,
+  newRow,
+  palettes,
+  singular,
+  views,
+} from './model';
+import '../index.css';
+import './studio.css';
+
+const api = window.studio;
+type Dialog = {
+  title: string;
+  body?: ReactNode;
+  accept?: string;
+  action?: () => void;
+  discard?: () => void;
+  rename?: string;
+};
+function Logo() {
+  return (
+    <div className="brand inline">
+      <img src="../../Arction_1.png" alt="" width={30} height={30} />
+      Arction <b>Studio</b>
+    </div>
+  );
+}
+function Studio() {
+  const [project, setProject] = useState<State>();
+  const [view, setView] = useState<View>('Topology');
+  const [variant, setVariant] = useState('');
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [selected, setSelected] = useState('');
+  const [draft, setDraft] = useState<Draft>();
+  const [child, setChild] = useState('');
+  const [edge, setEdge] = useState<Link>();
+  const [refs, setRefs] = useState<Reference[]>([]);
+  const [query, setQuery] = useState('');
+  const [container, setContainer] = useState('');
+  const [dialog, setDialog] = useState<Dialog>();
+  const [rename, setRename] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [panel, setPanel] = useState('Issues');
+  const [expanded, setExpanded] = useState(false);
+  const [status, setStatus] = useState('Ready');
+  const form = useRef<HTMLFormElement>(null);
+  const editing = project?.rows.find((r) => r.id === selected);
+  const current: Draft | undefined = draft ?? editing;
+  const nestedIds: string[] = editing
+    ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
+        (editing.data[key] ?? []).map((child: Data) => child.id).filter(Boolean),
+      )
+    : [];
+  const modified = !!(draft || project?.dirty.length);
+  const graphView = !palettes[view];
+  const preview =
+    variant || project?.rows[0]?.data.default_variant || Object.keys(project?.active ?? {})[0] || '';
+  const storage = 'layout:' + JSON.stringify([project?.root, view, variant]);
+  const drawing = useMemo(() => {
+    const source = project?.rows ?? [];
+    return diagram(
+      view,
+      variant
+        ? source.flatMap((r) => {
+            const data = snapshot?.preview[r.id];
+            return data ? [{ ...r, data }] : [];
+          })
+        : source,
+    );
+  }, [project, snapshot, view, variant]);
+  useEffect(() => {
+    api.dirty(modified);
+    document.title =
+      (modified ? '* ' : '') + (project?.rows[0]?.data.project_name ?? 'Welcome') + ' — Arction Studio';
+  }, [modified, project]);
+  useEffect(() => {
+    let live = true;
+    setSnapshot(undefined);
+    if (project && (variant || graphView) && project.active[preview]) {
+      api
+        .request('project.getGraph', { variant: preview, version: project.version })
+        .then((s) => {
+          if (live) setSnapshot(s);
+        })
+        .catch((e) => {
+          if (live) setError(e.message);
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [project, variant, preview, graphView]);
+  async function run(task: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await task();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function select(id: string) {
+    setDraft(undefined);
+    setChild('');
+    setEdge(undefined);
+    setSelected(id);
+    setRefs([]);
+    setError('');
+  }
+  function guarded(action: () => void) {
+    if (!draft) return action();
+    setDialog({
+      title: 'Discard unapplied properties?',
+      accept: 'Discard',
+      action: () => {
+        setDraft(undefined);
+        action();
+      },
+    });
+  }
+  function pick(id: string) {
+    if (project?.rows.some((row) => row.id === id)) guarded(() => select(id));
+  }
+  async function request(method: string, p: Data = {}, base = project) {
+    return api.request(method, { ...p, version: base?.version });
+  }
+  async function mutate(method: string, p: Data = {}, id = selected, base = project) {
+    const state: State = { ...base, ...(await request(method, p, base)) };
+    setProject(state);
+    select(state.rows.some((r) => r.id === id) ? id : '');
+    if (variant && !state.active[variant]) setVariant('');
+    if (state.issues.length) {
+      setExpanded(true);
+      setPanel('Issues');
+    }
+    setStatus(
+      state.issues.length
+        ? state.issues.length + ' findings'
+        : method === 'project.save'
+          ? 'Saved'
+          : 'Validation passed',
+    );
+    return state;
+  }
+  async function apply(): Promise<State | undefined> {
+    if (!draft) return project;
+    if (!form.current?.reportValidity()) return;
+    const id = draft.data.id ?? draft.data.failure_mode_id ?? draft.id;
+    const operation = draft.create
+      ? 'entity.create'
+      : draft.relation
+        ? 'relation.connect'
+        : 'entity.update';
+    const result = await mutate(operation, draft, id);
+    if (draft.position) storePosition(storage, id, draft.position);
+    return result;
+  }
+  function review(after?: () => void) {
+    void run(async () => {
+      const state = await apply();
+      if (!state) return;
+      if (!state.dirty.length) {
+        after?.();
+        return;
+      }
+      const { diff } = await request('project.diff', {}, state);
+      const failures = state.issues.filter((i) => i.severity === 'ERROR');
+      const blocked = failures.some((i) => !i.drc);
+      setDialog({
+        title: 'Review changes · ' + state.dirty.length + ' files',
+        body: (
+          <>
+            {blocked ? (
+              <p className="warning">Fix structure and reference errors before saving.</p>
+            ) : failures.length > 0 ? (
+              <p className="warning">Saving will accept {failures.length} design rule errors.</p>
+            ) : null}
+            {failures.map((f, i) => (
+              <p key={i}>
+                {f.variant} · {f.code} · {f.message}
+              </p>
+            ))}
+            <pre>
+              {diff.split('\n').map((line: string, i: number) => (
+                <div
+                  key={i}
+                  className={line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : ''}
+                >
+                  {line}
+                </div>
+              ))}
+            </pre>
+          </>
+        ),
+        accept: blocked ? undefined : failures.length ? 'Accept DRC errors and save' : 'Save files',
+        action: () =>
+          void run(async () => {
+            await mutate('project.save', { allowDrc: failures.length > 0 }, selected, state);
+            after?.();
+          }),
+      });
+    });
+  }
+  function leave(action: () => void) {
+    if (!modified) return action();
+    setDialog({
+      title: 'Save your changes?',
+      body: 'Unapplied properties and unsaved file changes will be lost if discarded.',
+      accept: 'Review and save',
+      action: () => review(action),
+      discard: action,
+    });
+  }
+  function open(folder: boolean) {
+    leave(
+      () =>
+        void run(async () => {
+          const opened = await api.request('project.open', { folder });
+          if (!opened) return;
+          setProject(opened);
+          select('@project');
+          setVariant('');
+          setQuery('');
+          setView('Topology');
+          setContainer('');
+          setExpanded(!!opened.issues.length);
+          setPanel('Issues');
+          setStatus('Project opened');
+        }),
+    );
+  }
+  function history(method: string) {
+    guarded(
+      () =>
+        void run(async () => {
+          await mutate('history.' + method);
+        }),
+    );
+  }
+  function remove() {
+    if (!project || !editing || selected === '@project' || variant || draft) return;
+    if (child) {
+      setError('Remove this item in the parent properties.');
+      return;
+    }
+    void run(async () => {
+      if (edge?.field != null) {
+        const change = disconnect(edge);
+        if (change)
+          setDialog({
+            title: 'Disconnect ' + edge.label + '?',
+            body: edge.source + ' → ' + edge.target,
+            accept: 'Disconnect',
+            action: () =>
+              void run(async () => {
+                await mutate('relation.disconnect', change);
+              }),
+          });
+        return;
+      }
+      const { references } = await request('entity.references', { id: selected });
+      if (references.length) {
+        setRefs(references);
+        setPanel('References');
+        setExpanded(true);
+        setError('Disconnect incoming references before deleting ' + selected + '.');
+        return;
+      }
+      setDialog({
+        title: 'Delete ' + selected + '?',
+        body: editing.file,
+        accept: 'Delete',
+        action: () =>
+          void run(async () => {
+            await mutate('entity.delete', { id: selected });
+          }),
+      });
+    });
+  }
+  function showReferences(renaming = false, id = selected) {
+    void run(async () => {
+      const { references } = await request('entity.references', { id });
+      setRefs(references);
+      if (renaming) {
+        setRename(id);
+        setDialog({
+          title: 'Rename identifier',
+          rename: id,
+          accept: 'Rename',
+          body: (
+            <>
+              <p>Update {references.length} structured references in one operation.</p>
+              {references.map((r: Reference, i: number) => (
+                <p key={i}>
+                  {r.file} · {r.path}
+                </p>
+              ))}
+            </>
+          ),
+        });
+      } else {
+        setPanel('References');
+        setExpanded(true);
+      }
+    });
+  }
+  useEffect(() =>
+    api.onClose(() => {
+      if (!busy) leave(api.exit);
+    }),
+  );
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (busy) return;
+      if (dialog) {
+        if (e.key === 'Escape') setDialog(undefined);
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const typing = (e.target as HTMLElement)?.matches('input,textarea,select');
+      if (e.ctrlKey || e.metaKey) {
+        if (key === 's' && project) {
+          e.preventDefault();
+          review();
+        }
+        if (key === 'o') {
+          e.preventDefault();
+          open(true);
+        }
+        if (!typing && key === 'z' && project?.undo) {
+          e.preventDefault();
+          history('undo');
+        }
+        if (!typing && key === 'y' && project?.redo) {
+          e.preventDefault();
+          history('redo');
+        }
+      }
+      if (!typing && key === 'delete') remove();
+    }
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  });
+  const modal = dialog && (
+    <div className="shade">
+      <div role="dialog" aria-modal="true" className="modal">
+        <h2>{dialog.title}</h2>
+        {dialog.rename && (
+          <input
+            autoFocus
+            aria-label="New ID"
+            value={rename}
+            onChange={(e) => setRename(e.target.value)}
+          />
+        )}
+        <section>{dialog.body}</section>
+        <footer className="inline">
+          {dialog.discard && (
+            <button
+              className="warning"
+              onClick={() => {
+                setDialog(undefined);
+                dialog.discard?.();
+              }}
+            >
+              Discard
+            </button>
+          )}
+          <span />
+          <button onClick={() => setDialog(undefined)}>Cancel</button>
+          {dialog.accept && (
+            <button
+              className="primary"
+              onClick={() => {
+                setDialog(undefined);
+                if (dialog.rename)
+                  void run(async () => {
+                    await mutate(
+                      'entity.rename',
+                      { id: dialog.rename, new: rename },
+                      dialog.rename === selected ? rename : selected,
+                    );
+                  });
+                else dialog.action?.();
+              }}
+            >
+              {dialog.accept}
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+  const notice = (
+    <>
+      {error && (
+        <div className="notice inline">
+          <CircleAlert size={18} />
+          <span>{error}</span>
+          <button onClick={() => setError('')}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {busy && <div className="loading">Processing…</div>}
+      {modal}
+    </>
+  );
+  if (!project)
+    return (
+      <main className="studio welcome">
+        <article>
+          <Logo />
+          <div className="eyebrow">ELECTRICAL / ELECTRONIC ARCHITECTURE</div>
+          <h1>Open a project</h1>
+          <p>Choose an Arction project folder or its YAML manifest to start designing.</p>
+          <button className="primary" onClick={() => open(true)}>
+            <FolderOpen />
+            Open project folder
+            <ArrowRight />
+          </button>
+          <button onClick={() => open(false)}>
+            <FileCode2 />
+            Select arction.yaml
+          </button>
+          <small>Offline workspace · Local files only</small>
+        </article>
+        {notice}
+      </main>
+    );
+  const containers = project.rows.filter((r) =>
+    view === 'Functions' ? r.kind === 'functional_chains' : view === 'Harness' && r.kind === 'harnesses',
+  );
+  const analysis = snapshot?.graph;
+  const editingMode = !variant;
+  function create(kind: string, position?: { x: number; y: number }) {
+    if (!project || !project.layers[kind]) return;
+    guarded(() => {
+      select('');
+      setDraft({ ...newRow(project, kind), position });
+    });
+  }
+  return (
+    <main className="studio workspace">
+      <header className="inline">
+        <Logo />
+        <div className="projectName clip" title={project.root}>
+          {project.rows[0]?.data.project_name}
+        </div>
+        <button title="Open project folder (Ctrl+O)" onClick={() => open(true)}>
+          <FolderOpen size={16} />
+          Open
+        </button>
+        <button title="Open arction.yaml" onClick={() => open(false)}>
+          <FileCode2 size={16} />
+        </button>
+        <button title="Undo (Ctrl+Z)" disabled={!project.undo} onClick={() => history('undo')}>
+          <Undo2 size={16} />
+        </button>
+        <button title="Redo (Ctrl+Y)" disabled={!project.redo} onClick={() => history('redo')}>
+          <Redo2 size={16} />
+        </button>
+        <button
+          onClick={() =>
+            void run(async () => {
+              const state = await apply();
+              if (state) await mutate('project.validate', {}, selected, state);
+            })
+          }
+        >
+          <Activity size={16} />
+          Validate
+        </button>
+        <select
+          aria-label="Variant preview"
+          value={variant}
+          onChange={(e) => {
+            const v = e.target.value;
+            guarded(() => {
+              select('');
+              setVariant(v);
+            });
+          }}
+        >
+          <option value="">All variants · Edit source</option>
+          {Object.keys(project.active)
+            .filter(Boolean)
+            .map((v) => (
+              <option key={v} value={v}>
+                Preview · {v}
+              </option>
+            ))}
+        </select>
+        <button
+          className="primary"
+          disabled={!modified}
+          title="Review and save (Ctrl+S)"
+          onClick={() => review()}
+        >
+          <Save size={16} />
+          Save{modified ? ' *' : ''}
+        </button>
+      </header>
+      <aside className="tree">
+        <h3>
+          <PanelLeft size={15} />
+          Explorer
+        </h3>
+        <div className="filter inline">
+          <Search size={14} />
+          <input
+            aria-label="Search"
+            placeholder="Find an object"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <div className="treeList">
+          {project.files.map((file) => {
+            const entries = project.rows.filter(
+              (r) =>
+                r.file === file &&
+                [r.id, r.data.name, file].join(' ').toLowerCase().includes(query.toLowerCase()),
+            );
+            if (!entries.length) return null;
+            return (
+              <details key={file} open={!!query || entries.some((r) => r.id === selected) || undefined}>
+                <summary className="clip" title={file}>
+                  <ChevronRight size={13} />
+                  {project.dirty.includes(file) ? '● ' : ''}
+                  {file}
+                </summary>
+                {entries.map((r) => (
+                  <button
+                    key={r.id}
+                    className={'clip ' + (r.id === selected ? 'active' : '')}
+                    title={r.id}
+                    onClick={() => pick(r.id)}
+                  >
+                    {r.kind === 'project' ? 'Project settings' : r.data.name || r.id}
+                  </button>
+                ))}
+              </details>
+            );
+          })}
+        </div>
+        {editingMode && (
+          <div className="toolbox">
+            <h3>
+              <Layers size={15} />
+              Toolbox
+            </h3>
+            <div className="tools">
+              {palettes[view]?.map((kind) => (
+                <button
+                  key={kind}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'copy';
+                    e.dataTransfer.setData('application/arction', kind);
+                  }}
+                  onClick={() => create(kind)}
+                >
+                  <Plus size={13} />
+                  {singular[kind]}
+                </button>
+              ))}
+            </div>
+            <select aria-label="Add object" value="" onChange={(e) => create(e.target.value)}>
+              <option disabled value="">
+                Add any object…
+              </option>
+              {Object.keys(project.layers)
+                .sort()
+                .map((k) => (
+                  <option value={k} key={k}>
+                    {label(k)}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+      </aside>
+      <section className="center">
+        <nav>
+          {views.map((v) => (
+            <button
+              className={view === v ? 'active' : ''}
+              key={v}
+              onClick={() =>
+                guarded(() => {
+                  setView(v);
+                  setChild('');
+                  setEdge(undefined);
+                  setContainer('');
+                })
+              }
+            >
+              {v}
+            </button>
+          ))}
+        </nav>
+        {editingMode && ['Functions', 'Harness'].includes(view) && (
+          <div className="destination inline">
+            Add connections to
+            <select value={container} onChange={(e) => setContainer(e.target.value)}>
+              <option value="">New {view === 'Functions' ? 'chain' : 'harness'}</option>
+              {containers.map((c) => (
+                <option key={c.id}>{c.id}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="stage">
+          {!graphView ? (
+            <Canvas
+              diagram={drawing}
+              {...{ view, selected, storage, create }}
+              pick={(id, part) =>
+                guarded(() => {
+                  select(id);
+                  if (part !== id) {
+                    setChild(part);
+                    requestAnimationFrame(() =>
+                      form.current
+                        ?.querySelectorAll('details.nested')
+                        .forEach((d) => d.setAttribute('open', '')),
+                    );
+                  }
+                })
+              }
+              readOnly={!editingMode}
+              edge={(e) =>
+                guarded(() => {
+                  select(e.owner.id);
+                  setEdge(e);
+                })
+              }
+              link={(a, b) =>
+                guarded(() => {
+                  try {
+                    const relation = connect(
+                      project,
+                      view,
+                      a,
+                      b,
+                      containers.find((c) => c.id === container),
+                    );
+                    select(relation.id);
+                    setDraft(relation);
+                    requestAnimationFrame(() => {
+                      const list = form.current?.querySelectorAll('details.nested');
+                      list?.forEach((d) => d.setAttribute('open', ''));
+                      form.current?.querySelector('.fields')?.scrollTo(0, 0);
+                    });
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                })
+              }
+            />
+          ) : !analysis ? (
+            <div className="empty">
+              {project.active[preview]
+                ? 'Loading preview…'
+                : 'Resolve validation errors to see analysis'}
+            </div>
+          ) : (
+            <div className="analysis">
+              <p>Analysis · {preview || 'Full architecture'}</p>
+              {view === 'Matrix' ? (
+                <FrameBitMatrix
+                  frames={analysis.viewpoints.network.frames}
+                  selectedEntityId={selected}
+                  selectedBusId={null}
+                  onSelectEntity={pick}
+                />
+              ) : view === 'Timing' ? (
+                <BehaviorView
+                  snapshotId={storage + project.version}
+                  payload={analysis}
+                  onJumpToEntity={pick}
+                />
+              ) : (
+                <SafetyView
+                  snapshotId={storage + project.version}
+                  payload={analysis}
+                  onHighlightImpact={pick}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        <div className="bottom">
+          <div className="inline">
+            {['Issues', 'Changes', 'References'].map((name, i) => (
+              <button
+                key={name}
+                disabled={i === 2 && (!editing || selected === '@project')}
+                className={expanded && panel === name ? 'active' : ''}
+                onClick={() => {
+                  if (name === 'References' && (!expanded || panel !== name)) {
+                    showReferences();
+                    return;
+                  }
+                  setExpanded(panel !== name || !expanded);
+                  setPanel(name);
+                }}
+              >
+                {name} {[project.issues.length, project.dirty.length, ''][i]}
+              </button>
+            ))}
+            <span />
+            <button disabled={!modified} onClick={() => review()}>
+              <FileDiff size={15} />
+              Review diff
+            </button>
+          </div>
+          {expanded && (
+            <div className="results">
+              {panel === 'Issues'
+                ? project.issues.length
+                  ? project.issues.map((f, i) => (
+                      <button
+                        key={i}
+                        onClick={() =>
+                          pick(f.id ?? project.rows.find((r) => r.file === f.file)?.id ?? '')
+                        }
+                      >
+                        <b className={f.severity === 'ERROR' ? 'warning' : ''}>{f.code}</b> {f.variant}{' '}
+                        {f.file}:{f.line} {f.message}
+                      </button>
+                    ))
+                  : 'No findings'
+                : panel === 'Changes'
+                  ? project.dirty.join(' · ') || 'No changes'
+                  : refs.length
+                    ? refs.map((r, i) => (
+                        <button key={i} onClick={() => pick(r.id)}>
+                          {r.id} · {r.file} · {r.path}
+                        </button>
+                      ))
+                    : 'No incoming references'}
+            </div>
+          )}
+        </div>
+      </section>
+      <aside className="inspector">
+        <h3 className="inline">
+          {draft?.create ? 'New object' : draft?.relation ? 'Connect' : 'Properties'}
+          <span />
+          {editingMode && editing && selected !== '@project' && !child && !draft && (
+            <>
+              <button title="Rename ID" onClick={() => showReferences(true)}>
+                <Pencil size={14} />
+              </button>
+              <button title={edge ? 'Disconnect' : 'Delete'} onClick={remove}>
+                <Trash2 size={14} />
+              </button>
+            </>
+          )}
+        </h3>
+        {current ? (
+          <form
+            ref={form}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                await apply();
+              });
+            }}
+          >
+            <div className="summary">
+              <b>{singular[current.kind] ?? label(current.kind)}</b>
+              {child && <small>Editing parent of {child}</small>}
+              <small>{current.file}</small>
+              {edge && <small>Connection · {edge.label}</small>}
+              <small>
+                {variant
+                  ? 'Preview only · source properties'
+                  : 'Applies to · ' +
+                    (current.create || selected === '@project'
+                      ? 'shared source'
+                      : Object.entries(project.active)
+                          .filter(([, ids]) => ids.includes(selected))
+                          .map(([v]) => v)
+                          .join(', ') || 'full project')}
+              </small>
+              {editingMode && nestedIds.length > 0 && !draft && (
+                <select
+                  aria-label="Rename child ID"
+                  value=""
+                  onChange={(e) => showReferences(true, e.target.value)}
+                >
+                  <option value="" disabled>
+                    Rename child ID…
+                  </option>
+                  {nestedIds.map((id) => (
+                    <option key={id}>{id}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <fieldset
+              key={JSON.stringify([
+                project.root,
+                current.kind,
+                current.id,
+                project.version,
+                current.relation,
+              ])}
+              disabled={!editingMode}
+              className="fields"
+            >
+              <Fields project={project} draft={current} change={setDraft} />
+            </fieldset>
+            {draft && (
+              <div className="actions inline">
+                <button type="button" onClick={() => setDraft(undefined)}>
+                  Cancel
+                </button>
+                <span />
+                <button className="primary" type="submit">
+                  <Check size={14} />
+                  Apply
+                </button>
+              </div>
+            )}
+          </form>
+        ) : (
+          <div className="hint">Select a node, connection or file to inspect its properties.</div>
+        )}
+      </aside>
+      <footer className="status inline">
+        <span>{status}</span>
+        {drawing.nodes.length} nodes · {drawing.edges.length} connections{' '}
+        <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
+      </footer>
+      {notice}
+    </main>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<Studio />);

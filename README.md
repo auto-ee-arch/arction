@@ -2,10 +2,14 @@
 
 **Automotive E/E Architecture as Code (AaC)** — a compiler-driven validation, Design Rule Check (DRC), semantic diffing, and deterministic artifact generation toolchain for modern vehicle electrical/electronic architectures.
 
+## Arction Studio for Windows
+
+[Arction Studio](src/desktop/README.md) opens a local project folder or `arction.yaml` for offline editing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
+
 ## Core Principles
 
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
-2. **Text as SSOT, Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
+2. **Text as SSOT, Compiled Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
 3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, and optional `safety/`), enforced by the loader and per-layer JSON Schemas.
 4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 16 automotive DRC rules run before any export or merge.
 

@@ -1,7 +1,10 @@
-import { createContext, useContext, useId, useState } from 'react';
+import { createContext, useContext, useId, useMemo, useState } from 'react';
 import { ChevronUp, Plus, X } from 'lucide-react';
 import { type Data, type Draft, type State, initial, resolve, schemaFor, label } from './model';
+import { uniqueId } from './ids';
+import { list } from './authoring';
 
+const ReferenceLabels = createContext(new Map<string, string>());
 const ProtectedIDs = createContext<string[]>([]);
 interface Props {
   project: State;
@@ -14,36 +17,110 @@ interface Props {
   required?: boolean;
 }
 
-function referenceOptions(project: State, schema: Data, name: string) {
-  const options = project.rows.flatMap(({ id, data, kind }) => {
-    const ids = [id];
-    for (const k of ['connectors', 'channels', 'splices', 'inline_connectors', 'wires'])
-      for (const row of data[k] ?? []) ids.push(row.id);
-    if (kind === 'logical_components')
-      for (const k of ['inputs', 'outputs'])
-        for (const port of data[k] ?? [])
-          ids.push(id + '.' + k.slice(0, k === 'inputs' ? 2 : 3) + '.' + port.name);
-    if (kind === 'state_machines') for (const s of data.states ?? []) ids.push(id + '::' + s.name);
-    return ids;
-  });
-  const patterns = (schema.anyOf ?? [schema]).flatMap((s: Data) =>
+function referenceLabels(project: State) {
+  const labels = new Map<string, string>();
+  for (const { id, data, kind } of project.rows) {
+    if (id.startsWith('@')) continue;
+    const caption = String(data.title || data.name || data.description || id);
+    labels.set(id, caption);
+    for (const field of ['connectors', 'channels', 'splices', 'inline_connectors', 'wires']) {
+      for (const child of list(data[field])) {
+        if (typeof child?.id === 'string') labels.set(child.id, caption + ' · ' + (child.name || child.id));
+      }
+    }
+    if (kind === 'logical_components') {
+      for (const side of ['inputs', 'outputs']) {
+        for (const port of list(data[side])) {
+          if (typeof port?.name !== 'string') continue;
+          const direction = side === 'inputs' ? 'in' : 'out';
+          labels.set(id + '.' + direction + '.' + port.name, caption + ' · ' + port.name);
+        }
+      }
+    }
+    if (kind === 'state_machines') {
+      for (const state of list(data.states)) {
+        if (typeof state?.name === 'string') labels.set(id + '::' + state.name, caption + ' · ' + state.name);
+      }
+    }
+  }
+  return labels;
+}
+
+function referenceOptions(project: State, labels: Map<string, string>, schema: Data, name: string) {
+  if (name === 'variants' || name === 'default_variant') {
+    const choices = project.rows
+      .filter(r => r.kind === 'variants' || (r.kind === 'features' && name === 'variants'))
+      .map(r => r.id).filter(id => labels.has(id));
+    return name === 'variants' ? ['all', ...choices] : choices;
+  }
+  const patterns: RegExp[] = (schema.anyOf ?? [schema]).flatMap((s: Data) =>
     s.pattern ? [new RegExp(s.pattern)] : [],
   );
-  if (name === 'variants' || name === 'default_variant')
-    return [
-      'all',
-      ...project.rows.filter((r) => ['variants', 'features'].includes(r.kind)).map((r) => r.id),
-    ];
-  return options.filter((id) => patterns.some((p: RegExp) => p.test(id)));
+  return Array.from(labels.keys()).filter(id => patterns.some(p => p.test(id)));
+}
+
+function Dictionary({ project, root, schema, name, value, change }: Props) {
+  const [key, setKey] = useState('');
+  const uid = useId();
+  const features = name === 'features' ? project.rows.filter(r => r.kind === 'features') : [];
+  const feature = (id: string) => features.find(r => r.id === id)?.data;
+  function valueSchema(id: string) {
+    const flag = feature(id);
+    if (flag?.type === 'bool') return { type: 'boolean' };
+    if (flag?.type === 'enum') return { type: 'string', enum: list(flag.values) };
+    return schema.additionalProperties ?? Object.values(schema.patternProperties ?? {})[0]
+      ?? { type: 'string' };
+  }
+  const entry = name === 'values' && /^-?\d+$/.test(key.trim()) && Number.isSafeInteger(Number(key))
+    ? String(Number(key)) : key.trim();
+  const exists = Object.hasOwn(value, entry);
+  return (
+    <>
+      {Object.keys(value).map(k => (
+        <div className="item" key={k}>
+          <div className="inline">
+            <span className="clip">{String(feature(k)?.description || k)}</span>
+            <button type="button" title={'Remove ' + k} onClick={() => {
+              const next = { ...value };
+              delete next[k];
+              change(next);
+            }}>
+              <X size={14} />
+            </button>
+          </div>
+          <Field project={project} root={root} schema={valueSchema(k)} name="value"
+            required value={value[k]} change={v => change({ ...value, [k]: v })} />
+        </div>
+      ))}
+      <div className="inline">
+        <input aria-label="New key" list={features.length ? uid : undefined}
+          placeholder={name === 'features' ? 'Choose a feature' : name === 'values' ? 'Code' : 'Rule ID'}
+          value={key} onChange={event => setKey(event.target.value)} />
+        {!!features.length && (
+          <datalist id={uid}>
+            {features.filter(r => !Object.hasOwn(value, r.id)).map(r => (
+              <option key={r.id} value={r.id} label={String(r.data.description || r.id)} />
+            ))}
+          </datalist>
+        )}
+        <button type="button" className="addField" disabled={!entry || exists} onClick={() => {
+          change({ ...value, [entry]: feature(entry)?.default ?? initial(root, valueSchema(entry)) });
+          setKey('');
+        }}>Add entry</button>
+      </div>
+      {exists && <small>This key already exists.</small>}
+    </>
+  );
 }
 
 function Field(props: Props) {
   const { project, root, schema, name, value, change, locked, required } = props;
   const uid = useId();
+  const labels = useContext(ReferenceLabels);
   const protectedID = useContext(ProtectedIDs).includes(value) && name === 'id';
   const [hex, setHex] = useState<string>();
   const s = resolve(root, schema, value);
-  const title = label(name);
+  const title = name === 'req_refs' ? 'Requirements' : label(name.replace(/_refs?$/, ''));
   const children = { project, root };
   const reset = !required && value != null && !locked && (
     <button type="button" className="erase" title={'Unset ' + title} onClick={() => change(undefined)}>
@@ -53,7 +130,7 @@ function Field(props: Props) {
   if (schema.discriminator) {
     const choices = schema.oneOf.map((item: Data) => resolve(root, item));
     return (
-      <fieldset>
+      <fieldset data-field={name}>
         <legend>{title}</legend>
         <select
           value={value?.kind ?? ''}
@@ -78,13 +155,25 @@ function Field(props: Props) {
   if (s.type === 'object' || s.type === 'array') {
     if (value == null)
       return (
-        <button type="button" className="addField" onClick={() => change(initial(root, s))}>
+        <button type="button" data-field={name} className="addField" onClick={() => change(initial(root, s))}>
           <Plus size={14} />
           {title}
         </button>
       );
+    if (s.type === 'array' ? !Array.isArray(value) : typeof value !== 'object' || Array.isArray(value)) {
+      return (
+        <div className="field" data-field={name}>
+          <label>{title}</label>
+          <p className="warning">Unexpected value · {JSON.stringify(value)}</p>
+          <button type="button" className="addField" onClick={() => change(initial(root, s))}>
+            Replace with {s.type === 'array' ? 'a list' : 'an object'}
+          </button>
+          {reset}
+        </div>
+      );
+    }
     return (
-      <details className="nested" open={required || undefined}>
+      <details data-field={name} className="nested" open={required || undefined}>
         <summary>
           {title} {Array.isArray(value) ? '(' + value.length + ')' : ''}
         </summary>
@@ -94,7 +183,7 @@ function Field(props: Props) {
               <div className="item" key={i}>
                 <div className="inline">
                   <b>{i + 1}</b>
-                  <span className="clip">{item?.name ?? item?.id ?? item?.signal_ref}</span>
+                  <span className="clip">{String(item?.name ?? item?.id ?? item?.signal_ref ?? labels.get(item) ?? '')}</span>
                   <button
                     type="button"
                     disabled={!i}
@@ -137,19 +226,7 @@ function Field(props: Props) {
         ) : s.properties ? (
           <ObjectFields {...children} schema={s} value={value} change={change} />
         ) : (
-          <textarea
-            defaultValue={JSON.stringify(value, null, 2)}
-            onChange={(e) => {
-              try {
-                const parsed = JSON.parse(e.target.value);
-                if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw Error();
-                e.target.setCustomValidity('');
-                change(parsed);
-              } catch {
-                e.target.setCustomValidity('Enter a JSON object');
-              }
-            }}
-          />
+          <Dictionary {...props} schema={s} />
         )}
         {name === 'variants' && Array.isArray(value) && (
           <button type="button" onClick={() => change('')}>
@@ -166,14 +243,13 @@ function Field(props: Props) {
     /(_refs?$|^interface$|^trigger$|^nodes$|^from$|^to$|connector_id|variants?|twisted_with|active_chains)/.test(
       name,
     );
-  const ids = ref ? referenceOptions(project, s, name) : [];
+  const ids = ref ? referenceOptions(project, labels, schema, name) : [];
   return (
-    <div className="field">
+    <div className="field" data-field={name}>
       <label htmlFor={uid} title={s.description ?? name}>
         {title}
         {required && <i> *</i>}
       </label>
-      {reset}
       {opts ? (
         <select
           id={uid}
@@ -182,6 +258,7 @@ function Field(props: Props) {
           onChange={(e) => change(opts.find((o: any) => String(o) === e.target.value))}
         >
           <option value="">Default {s.default != null ? '· ' + s.default : ''}</option>
+          {value != null && !opts.includes(value) && <option value={String(value)}>{String(value)} · Invalid</option>}
           {opts.map((op: any) => (
             <option key={String(op)}>{String(op)}</option>
           ))}
@@ -192,11 +269,11 @@ function Field(props: Props) {
         <input
           id={uid}
           required
-          pattern="(0[xX][0-9a-fA-F]+|[0-9]+)"
-          value={hex ?? (value == null ? '' : '0x' + Number(value).toString(16).toUpperCase())}
+          value={hex ?? (typeof value === 'number' ? '0x' + value.toString(16).toUpperCase() : value ?? '')}
           onChange={(e) => {
             setHex(e.target.value);
-            if (e.target.validity.valid) change(Number(e.target.value));
+            const raw = e.target.value;
+            change(/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(raw) ? Number(raw) : raw);
           }}
         />
       ) : (
@@ -210,7 +287,7 @@ function Field(props: Props) {
           required={required}
           readOnly={locked || protectedID || s.const != null}
           value={value ?? s.const ?? ''}
-          placeholder={String(s.default ?? s.pattern ?? 'Optional')}
+          placeholder={String(s.default ?? (ids.length ? 'Choose or enter a reference' : required ? '' : 'Optional'))}
           onChange={(e) =>
             change(
               numeric
@@ -224,13 +301,15 @@ function Field(props: Props) {
           }
         />
       )}
+      {reset}
       {ids.length > 0 && (
         <datalist id={uid + '-ids'}>
           {ids.map((id) => (
-            <option key={id} value={id} />
+            <option key={id} value={id} label={labels.get(id)} />
           ))}
         </datalist>
       )}
+      {ref && labels.has(value) && labels.get(value) !== value && <small>{labels.get(value)}</small>}
       {name === 'variants' && schema.anyOf && (
         <button type="button" onClick={() => change(['all'])}>
           Use list
@@ -240,11 +319,16 @@ function Field(props: Props) {
   );
 }
 
-function ObjectFields({ project, root, schema, value, change, locked }: Omit<Props, 'name'>) {
+function ObjectFields({ project, root, schema, value, change, locked, advanced }: Omit<Props, 'name'> & {
+  advanced?: 'basic' | 'advanced';
+}) {
   const s = resolve(root, schema, value);
   return (
     <>
       {Object.entries<Data>(s.properties).map(([field, item]) => {
+        if (field === 'design_scope' && (value[field] == null ||
+            (typeof value[field] === 'string' && value[field]))) return null;
+        if (advanced && (advanced === 'advanced') !== (field === 'id')) return null;
         const alias =
           field === 'from' || field === 'to'
             ? ['port', 'state', 'end'].map((t) => field + '_' + t).find((k) => k in value)
@@ -256,8 +340,10 @@ function ObjectFields({ project, root, schema, value, change, locked }: Omit<Pro
             {...{ project, root }}
             schema={
               field === 'default' && value.type === 'enum'
-                ? { type: 'string', enum: value.values }
-                : item
+                ? { type: 'string', enum: list(value.values) }
+                : field === 'default' && value.type === 'bool'
+                  ? { type: 'boolean' }
+                  : item
             }
             name={field}
             required={s.required?.includes(field)}
@@ -269,6 +355,22 @@ function ObjectFields({ project, root, schema, value, change, locked }: Omit<Pro
               change(next);
             }}
           />
+        );
+      })}
+      {advanced !== 'advanced' && s.additionalProperties === false && Object.keys(value).map(k => {
+        if (Object.hasOwn(s.properties, k)) return null;
+        const alias = /^(from|to)_(port|state|end)$/.exec(k);
+        if (alias && s.properties[alias[1]!]) return null;
+        return (
+          <div className="field" key={k} data-field={k}>
+            <p className="warning">Unknown field · {k}</p>
+            <code>{JSON.stringify(value[k])}</code>
+            <button type="button" className="addField" onClick={() => {
+              const next = { ...value };
+              delete next[k];
+              change(next);
+            }}>Remove {k}</button>
+          </div>
         );
       })}
     </>
@@ -288,38 +390,52 @@ export function Fields({
   const original = project.rows.find((r) => r.id === draft.id);
   const ids = original
     ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
-        (original.data[key] ?? []).map((child: Data) => child.id).filter(Boolean),
+        list(original.data[key]).map(child => child?.id).filter(Boolean),
       )
     : [];
+  const labels = useMemo(() => referenceLabels(project), [project.rows]);
+  const reserved = useMemo(() => project.rows.map(r => r.data.id || r.id), [project.rows]);
+  const edit = (data: Data) => {
+    const caption = (d: Data) => d.title || d.name || (draft.kind === 'features' && d.description);
+    const before = caption(draft.data);
+    const after = caption(data);
+    const generated = (text: string) => uniqueId(draft.kind, text, new Set(reserved));
+    if (draft.create && before !== after &&
+        (!data.id || (typeof before === 'string' && data.id === generated(before)))) {
+      data.id = typeof after === 'string' && after.trim() ? generated(after) : '';
+    }
+    change({ ...draft, data });
+  };
+  const shared = { project, root, schema, value: draft.data, change: edit };
   return (
-    <>
-      {draft.create && (
-        <div className="field">
-          <label htmlFor="source">Destination YAML</label>
-          <input
-            id="source"
-            required
-            value={draft.file}
-            list="sources"
-            onChange={(e) => change({ ...draft, file: e.target.value })}
-          />
-          <datalist id="sources">
-            {project.files
-              .filter((f) => f.startsWith(project.layers[draft.kind] + '/'))
-              .map((f) => (
-                <option value={f} key={f} />
-              ))}
-          </datalist>
-        </div>
-      )}
+    <ReferenceLabels.Provider value={labels}>
       <ProtectedIDs.Provider value={ids}>
-        <ObjectFields
-          {...{ project, root, schema }}
-          locked={!draft.create}
-          value={draft.data}
-          change={(data) => change({ ...draft, data })}
-        />
+        <ObjectFields {...shared} advanced={draft.create ? 'basic' : undefined}
+          locked={!draft.create && !draft.id.startsWith('@draft:')} />
+        {draft.create && (
+          <details className="nested">
+            <summary>Advanced</summary>
+            <ObjectFields {...shared} advanced="advanced" />
+            <div className="field">
+              <label htmlFor="source">Destination YAML</label>
+              <input
+                id="source"
+                required
+                value={draft.file}
+                list="sources"
+                onChange={(e) => change({ ...draft, file: e.target.value })}
+              />
+              <datalist id="sources">
+                {project.files
+                  .filter((f) => f.startsWith(project.layers[draft.kind] + '/'))
+                  .map((f) => (
+                    <option value={f} key={f} />
+                  ))}
+              </datalist>
+            </div>
+          </details>
+        )}
       </ProtectedIDs.Provider>
-    </>
+    </ReferenceLabels.Provider>
   );
 }

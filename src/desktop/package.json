@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "package": "electron-builder --win nsis --x64",
+    "test": "node --test projects.test.cjs",
     "smoke": "node smoke.cjs"
   },
   "devDependencies": {
@@ -25,6 +26,7 @@
       "main.cjs",
       "preload.cjs",
       "bridge.cjs",
+      "projects.cjs",
       "Arction_1.png",
       "build/ui/**/*"
     ],

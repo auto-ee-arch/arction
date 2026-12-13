@@ -2,24 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { startEngine } = require('./bridge.cjs');
+const { projectRequests } = require('./projects.cjs');
 
-const commands = new Set([
-  'project.getTree',
-  'project.getGraph',
-  'project.diff',
-  'project.validate',
-  'project.save',
-  'entity.get',
-  'entity.create',
-  'entity.update',
-  'entity.delete',
-  'entity.rename',
-  'entity.references',
-  'relation.connect',
-  'relation.disconnect',
-  'history.undo',
-  'history.redo',
-]);
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
@@ -74,24 +58,13 @@ else
         win.close();
       }
     });
-    ipcMain.handle('studio:request', async (event, method, params) => {
+    const request = projectRequests(engine, async (options) => {
+      const result = await dialog.showOpenDialog(win, options);
+      return result.canceled ? null : result.filePaths[0];
+    }, app.getPath('userData'));
+    ipcMain.handle('studio:request', (event, method, params) => {
       if (event.senderFrame !== win.webContents.mainFrame) throw Error('Invalid sender');
-      if (method === 'project.open') {
-        const result = await dialog.showOpenDialog(
-          win,
-          params.folder
-            ? { title: 'Open Arction project', properties: ['openDirectory'] }
-            : {
-                title: 'Open arction.yaml',
-                properties: ['openFile'],
-                filters: [{ name: 'Project manifest', extensions: ['yaml'] }],
-              },
-        );
-        if (result.canceled) return null;
-        return engine.request(method, { path: result.filePaths[0] });
-      }
-      if (!commands.has(method)) throw Error('Unknown command');
-      return engine.request(method, params);
+      return request(method, params);
     });
     win.loadFile(path.join(__dirname, 'build/ui/studio.html'));
   });

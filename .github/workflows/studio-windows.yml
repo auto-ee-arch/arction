@@ -23,9 +23,10 @@ jobs:
         with:
           node-version: '22'
       - run: python -m pip install -e ".[dev]" pyinstaller
-      - run: python -m pytest tests/test_editor.py
+      - run: python -m pytest tests/test_editor.py tests/test_initialize.py tests/test_delivery.py tests/test_authoring_workflow.py
       - run: npm ci --prefix src/web-explorer
       - run: npm ci --prefix src/desktop
+      - run: npm test --prefix src/desktop
       - run: npm run typecheck --prefix src/web-explorer
       - run: npm run studio --prefix src/web-explorer
       - run: python -m PyInstaller --onedir --noconfirm --name engine --distpath src/desktop/build --specpath build --paths src src/arction/editor/rpc.py

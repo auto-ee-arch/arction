@@ -41,7 +41,7 @@ async function smoke() {
     await app.evaluate(({ dialog }, [parent, folder]) => {
       dialog.showOpenDialog = async (_window, options) => ({
         canceled: false,
-        filePaths: [options.title === 'Choose parent folder' ? parent : folder],
+        filePaths: [['Choose parent folder', 'Choose release folder'].includes(options.title) ? parent : folder],
       });
     }, [temp, root]);
     await page.getByText('New Architecture').click();
@@ -54,6 +54,7 @@ async function smoke() {
     await page.getByText('Create', { exact: true }).click();
     await page.locator('.projectName').filter({ hasText: 'Headlight' }).waitFor();
     assert.match(fs.readFileSync(path.join(temp, 'Headlight/arction.yaml'), 'utf8'), /design_scope: feature/);
+    await require('./headlight.cjs').designHeadlight(page, temp);
     await page.getByTitle('Open project folder (Ctrl+O)').click();
     await page.locator('.part').first().waitFor();
     await checkLogo();

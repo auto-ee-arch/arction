@@ -4,16 +4,27 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
+async function removeProfile(temp) {
+  try {
+    await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    // A lingering Windows lock on the disposable profile should not block packaging.
+    if (process.platform !== 'win32' || error.code !== 'EBUSY') throw error;
+    console.warn('Temporary smoke profile is still locked after retries:', error.message);
+  }
+}
+
 async function smoke() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-'));
   const root = path.join(temp, 'Vehicle model');
-  fs.cpSync(path.resolve(__dirname, '../../examples/auto_headlight_poc'), root, { recursive: true });
-  const app = await _electron.launch({
-    executablePath: require('electron'),
-    args: [__dirname, '--user-data-dir=' + temp, '--disable-gpu'],
-  });
-  let page;
+  let app, page;
+  let failed = false;
   try {
+    fs.cpSync(path.resolve(__dirname, '../../examples/auto_headlight_poc'), root, { recursive: true });
+    app = await _electron.launch({
+      executablePath: require('electron'),
+      args: [__dirname, '--user-data-dir=' + temp, '--disable-gpu'],
+    });
     page = await app.firstWindow();
     page.on('console', (m) => {
       if (m.type() === 'error') console.warn(m.text());
@@ -79,16 +90,37 @@ async function smoke() {
     await page.getByText('Save files', { exact: true }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     assert.match(fs.readFileSync(path.join(root, 'topology/bus-smoke.yaml'), 'utf8'), /ecu:zonal_front/);
-    console.log('Electron smoke passed');
   } catch (error) {
-    if (page && process.env.STUDIO_CAPTURE)
-      await page.screenshot({ path: process.env.STUDIO_CAPTURE + '.error.png' });
-    if (page) console.error((await page.locator('body').innerText()).slice(-800));
+    failed = true;
+    if (page && !page.isClosed()) {
+      try {
+        if (process.env.STUDIO_CAPTURE)
+          await page.screenshot({ path: process.env.STUDIO_CAPTURE + '.error.png' });
+        console.error((await page.locator('body').innerText()).slice(-800));
+      } catch (diagnosticError) {
+        console.warn('Could not capture smoke diagnostics:', diagnosticError);
+      }
+    }
     throw error;
   } finally {
-    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
-    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
+    try {
+      if (app && failed) {
+        // A failed edit can leave the test window waiting for a discard confirmation.
+        await app
+          .evaluate(({ BrowserWindow }) => {
+            for (const win of BrowserWindow.getAllWindows()) win.removeAllListeners('close');
+          })
+          .catch(() => {});
+      }
+      // Playwright waits for process exit. Chromium's profile files can stay locked briefly on Windows.
+      await app?.close();
+      await removeProfile(temp);
+    } catch (cleanupError) {
+      if (!failed) throw cleanupError;
+      console.warn('Smoke cleanup failed for %s:', temp, cleanupError);
+    }
   }
+  console.log('Electron smoke passed');
 }
 smoke().catch((e) => {
   console.error(e);

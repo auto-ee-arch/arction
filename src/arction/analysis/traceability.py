@@ -154,6 +154,9 @@ def compute_entity_artifacts(
             ["icd/icd.md", "sysmlv2/model.json", *arxml_files, *wireshark_files]
         )
 
+    for fn in graph.sorted_values(graph.functions):
+        mapping[fn.id] = _keep(["icd/icd.md", "sysmlv2/model.json"])
+
     for comp in graph.sorted_values(graph.components):
         mapping[comp.id] = _keep(
             ["icd/icd.md", "sysmlv2/model.json", "safety/fmea.json", *arxml_files]
@@ -241,6 +244,9 @@ def build_trace_matrix(
     safety_report: SafetyAnalysisReport | None = None,
 ) -> TraceMatrix:
     """Build deterministic Requirement -> Element -> Artifact(sha256) -> FMEA matrix."""
+    # The core package imports exporters, which also depend on this module.
+    from arction.core.design import expand_design_traces, roll_up_requirements
+
     manifest_hashes = _read_manifest_sha256(bundle_dir)
     entity_artifacts = compute_entity_artifacts(
         graph, manifest_hashes=manifest_hashes if manifest_hashes else None
@@ -253,10 +259,10 @@ def build_trace_matrix(
 
     # Collect requirement -> architecture element IDs
     req_to_elems: dict[str, set[str]] = {rid: set() for rid in graph.requirements}
-    traced_entities: set[str] = set()
     all_traceable_entities: set[str] = set()
 
     entity_collections: tuple[Mapping[str, object], ...] = (
+        graph.functions,
         graph.components,
         graph.chains,
         graph.state_machines,
@@ -283,9 +289,11 @@ def build_trace_matrix(
             if isinstance(sg, str) and sg:
                 refs.append(sg)
             if refs:
-                traced_entities.add(eid)
                 for rid in refs:
                     req_to_elems.setdefault(rid, set()).add(eid)
+
+    expand_design_traces(graph, req_to_elems)
+    traced_entities = {eid for linked in req_to_elems.values() for eid in linked}
 
     # Collect requirement -> FMEA failure_mode_ids (via req_refs & safety_goals on FMEA rows)
     req_to_fmea: dict[str, set[str]] = {rid: set() for rid in graph.requirements}
@@ -297,6 +305,7 @@ def build_trace_matrix(
             if rid in req_to_fmea:
                 req_to_fmea[rid].add(row.failure_mode_id)
 
+    roll_up_requirements(graph, req_to_fmea)
     entries: list[RequirementTraceEntry] = []
     unlinked_reqs: list[str] = []
     used_artifact_hashes: dict[str, str] = {}

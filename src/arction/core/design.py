@@ -102,3 +102,33 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
         if comp.id not in graph.allocations_by_component:
             issue("DESIGN-DEPLOYMENT", f"Deploy '{comp.name}' to an ECU.", comp.id)
     return errors
+
+
+def roll_up_requirements(graph: ArchitectureGraph, links: dict[str, set[str]]) -> None:
+    """Aggregate links from requirement leaves to roots on an acyclic graph."""
+    parents = nx.DiGraph()
+    parents.add_edges_from(
+        (req.id, req.parent_ref) for req in graph.requirements.values() if req.parent_ref
+    )
+    for rid in nx.topological_sort(parents):
+        parent = graph.requirements[rid].parent_ref
+        if parent:
+            links[parent].update(links[rid])
+
+
+def expand_design_traces(graph: ArchitectureGraph, links: dict[str, set[str]]) -> None:
+    """Extend direct links through function decomposition and implementation."""
+    for fn in graph.functions.values():
+        for rid in function_requirements(graph, fn.id):
+            links[rid].add(fn.id)
+            links[rid].update(fn.component_refs)
+    if graph.config.design_scope is not None:
+        for linked_ids in links.values():
+            deployed = [
+                allocation
+                for cid in linked_ids
+                for allocation in graph.allocations_by_component.get(cid, [])
+            ]
+            for allocation in deployed:
+                linked_ids.update((allocation.id, allocation.ecu_ref))
+    roll_up_requirements(graph, links)

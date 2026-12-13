@@ -169,7 +169,12 @@ def _build_functional_viewpoint(
             }
         )
 
-    return {"nodes": nodes, "edges": edges, "chains": chains_out}
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "chains": chains_out,
+        "functions": [fn.model_dump(mode="json") for fn in graph.sorted_values(graph.functions)],
+    }
 
 
 def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
@@ -996,6 +1001,7 @@ def _build_traceability(
 ) -> dict[str, Any]:
     known_ids: set[str] = (
         set(graph.requirements)
+        | set(graph.functions)
         | set(graph.chains)
         | set(graph.components)
         | set(graph.signals)
@@ -1024,8 +1030,18 @@ def _build_traceability(
             fwd[src].add(dst)
             bwd[dst].add(src)
 
+    for req in graph.requirements.values():
+        if req.parent_ref:
+            link(req.parent_ref, req.id)
+    for fn in graph.functions.values():
+        if fn.parent_ref:
+            link(fn.parent_ref, fn.id)
+        for cid in fn.component_refs:
+            link(fn.id, cid)
+
     # Requirements -> implementing entities
     for entity_map in (
+        graph.functions,
         graph.chains,
         graph.components,
         graph.signals,
@@ -1221,6 +1237,19 @@ def _build_search_index(
                 "tags": sorted(req.tags),
             }
         )
+    for fn in graph.sorted_values(graph.functions):
+        items.append(
+            {
+                "id": fn.id,
+                "kind": "function",
+                "name": fn.name,
+                "subtitle": fn.parent_ref or "Function",
+                "asil": fn.asil.value,
+                "viewpoint": "functional",
+                "req_refs": sorted(fn.req_refs),
+                "tags": sorted(fn.tags),
+            }
+        )
     for comp in graph.sorted_values(graph.components):
         allocs = sorted(graph.allocations_by_component.get(comp.id, []), key=lambda a: a.id)
         ecu_note = (
@@ -1409,13 +1438,25 @@ def _build_entities_index(
     entities: dict[str, dict[str, Any]] = {}
 
     for req in graph.sorted_values(graph.requirements):
-        dump = req.model_dump(mode="json")
+        dump = req.model_dump(mode="json", exclude_none=True)
         entities[req.id] = {
             "kind": "requirement",
             "name": req.title,
             "asil": req.asil.value,
             "hash": _canonical_hash(dump),
-            "summary": {"status": req.status, "source": req.source},
+            "summary": {
+                "status": req.status,
+                "source": req.source,
+                **{k: dump[k] for k in ("kind", "parent_ref") if k in dump},
+            },
+        }
+    for fn in graph.sorted_values(graph.functions):
+        entities[fn.id] = {
+            "kind": "function",
+            "name": fn.name,
+            "asil": fn.asil.value,
+            "hash": _canonical_hash(fn.model_dump(mode="json")),
+            "summary": {"parent_ref": fn.parent_ref, "component_refs": sorted(fn.component_refs)},
         }
     for comp in graph.sorted_values(graph.components):
         dump = comp.model_dump(mode="json")
@@ -1713,6 +1754,7 @@ def build_graph_json_payload(
 
     counts = {
         "requirements": len(graph.requirements),
+        "functions": len(graph.functions),
         "components": len(graph.components),
         "chains": len(graph.chains),
         "state_machines": len(graph.state_machines),

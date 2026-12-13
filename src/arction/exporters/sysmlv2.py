@@ -19,6 +19,7 @@ _IDENT_RE = re.compile(r"[^A-Za-z0-9_]")
 ALLOWED_SYSML_TYPES: frozenset[str] = frozenset(
     {
         "Package",
+        "ActionUsage",
         "RequirementDefinition",
         "RequirementUsage",
         "SatisfyRequirementUsage",
@@ -164,6 +165,12 @@ def build_sysmlv2_elements(
                 "definition": [{"@id": rdef}],
                 "title": req.title,
                 "status": req.status,
+                **({"kind": req.kind} if req.kind else {}),
+                **(
+                    {"parentRequirement": {"@id": sysml_uuid(proj, req.parent_ref)}}
+                    if req.parent_ref
+                    else {}
+                ),
             },
         )
         req_usage_ids[req.id] = rusage
@@ -261,6 +268,32 @@ def build_sysmlv2_elements(
         iface_port_def_ids[svc.id] = pdef_uid
         _add_metadata(svc.id, s_uid, asil=svc.asil.value, variants=svc.variants, tags=svc.tags)
         _add_satisfies(svc.id, s_uid, svc.req_refs)
+
+    for fn in graph.sorted_values(graph.functions):
+        fn_uid = _add(
+            fn.id,
+            "ActionUsage",
+            _sysml_ident(fn.name),
+            owner_id=pkg_func,
+            extra=(
+                {"parentFunction": {"@id": sysml_uuid(proj, fn.parent_ref)}}
+                if fn.parent_ref
+                else {}
+            ),
+        )
+        _add_metadata(fn.id, fn_uid, asil=fn.asil.value, variants=fn.variants, tags=fn.tags)
+        _add_satisfies(fn.id, fn_uid, fn.req_refs)
+        for cid in sorted(set(fn.component_refs)):
+            _add(
+                f"implements:{cid}->{fn.id}",
+                "AllocationUsage",
+                _sysml_ident(f"{fn.id}_to_{cid}"),
+                owner_id=pkg_func,
+                extra={
+                    "source": [{"@id": fn_uid}],
+                    "target": [{"@id": sysml_uuid(proj, cid)}],
+                },
+            )
 
     # Functional: LogicalComponents, Ports, FunctionalChains
     comp_usage_ids: dict[str, str] = {}
@@ -638,6 +671,12 @@ def render_sysmlv2_textual(
     lines.append("")
 
     lines.append("  package Functional {")
+    for fn in graph.sorted_values(graph.functions):
+        usage = _sysml_ident(fn.id)
+        lines.append(f"    action {usage};")
+        for cid in sorted(set(fn.component_refs)):
+            component = _sysml_ident(cid.removeprefix("comp:"))
+            lines.append(f"    allocate {usage} to {component};")
     for comp in graph.sorted_values(graph.components):
         cname = _sysml_ident(comp.name)
         cuse = _sysml_ident(comp.id.removeprefix("comp:"))

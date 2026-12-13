@@ -1,14 +1,23 @@
 """Hierarchy, variant and release checks for requirements-driven designs."""
 
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
+from arction.analysis.traceability import build_trace_matrix
 from arction.cli import app
 from arction.core.graph import build_graph
 from arction.core.loader import load_project
 from arction.core.slicer import slice_ecu_graph, slice_project_variant
+from arction.exporters.graph_json import build_graph_json_payload
+from arction.exporters.icd import render_icd_markdown
+from arction.exporters.sysmlv2 import (
+    build_sysmlv2_elements,
+    render_sysmlv2_textual,
+    validate_sysml_json,
+)
 
 PROJECT = {
     "arction.yaml": "project_name: Pilot\ndesign_scope: vehicle",
@@ -130,3 +139,46 @@ def test_deployment_check(tmp_path: Path) -> None:
     incomplete = {k: v for k, v in PROJECT.items() if not k.startswith("deployment/")}
     _, errors = build_graph(load_project(tmp_path, sources=incomplete))
     assert [(e.code, e.entity_id) for e in errors] == [("DESIGN-DEPLOYMENT", "comp:controller")]
+
+
+def test_traceability_from_requirement_to_deployment(tmp_path: Path) -> None:
+    project = load_project(tmp_path, sources=PROJECT)
+    graph, errors = build_graph(project)
+    assert not errors
+
+    trace = build_trace_matrix(graph)
+    assert not trace.coverage.unlinked_requirements
+    assert not trace.coverage.untraced_elements
+    for row in trace.requirements:
+        assert set(row.elements) == {
+            "fn:lights",
+            "fn:lights.decide",
+            "comp:controller",
+            "alloc:front",
+            "ecu:front",
+        }
+
+    payload = build_graph_json_payload(graph)
+    assert payload["meta"]["counts"]["functions"] == 2
+    assert payload["entities"]["req:auto"]["summary"]["parent_ref"] == "req:lights"
+    assert payload["entities"]["fn:lights.decide"]["summary"]["parent_ref"] == "fn:lights"
+    path = [
+        "req:lights",
+        "req:auto",
+        "fn:lights",
+        "fn:lights.decide",
+        "comp:controller",
+        "alloc:front",
+        "ecu:front",
+    ]
+    links = payload["traceability"]
+    for source, target in pairwise(path):
+        assert target in links["forward"][source]
+        assert source in links["backward"][target]
+
+    assert "fn:lights.decide" in render_icd_markdown(graph)
+    elements = build_sysmlv2_elements(graph)
+    assert not validate_sysml_json(elements)
+    assert any(e.get("parentFunction") for e in elements)
+    assert any(e.get("parentRequirement") for e in elements)
+    assert "allocate fn_lights_decide to controller;" in render_sysmlv2_textual(graph)

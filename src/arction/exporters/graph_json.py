@@ -1784,9 +1784,12 @@ def export_graph_json(
     variant: str | None = None,
     release: str = "main",
     dataset: str = "architecture",
+    plugins: bool = True,
 ) -> Path:
     """Write normalized Graph JSON v2.1 payload deterministically to `out_path`."""
-    payload = build_graph_json_payload(graph, variant=variant, release=release, dataset=dataset)
+    payload = build_graph_json_payload(
+        graph, variant=variant, release=release, dataset=dataset, plugins=plugins
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return out_path

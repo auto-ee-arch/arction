@@ -56,6 +56,7 @@ def build_variant_bundle(
     out_dir: Path,
     *,
     variant_id: str | None = None,
+    plugins: bool = True,
     autosar_version: str = "r22-11",
 ) -> Path:
     """Compile a full checksummed bundle (DBC..Wireshark + Timing, Safety, SysML, Harness)."""
@@ -91,7 +92,7 @@ def build_variant_bundle(
     export_safety_artifacts(graph, out_dir / "safety", variant=variant_id)
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
     export_harness(graph, out_dir / "harness")
-    export_graph_json(graph, out_dir / "graph.json", variant=variant_id)
+    export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
 
     # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
     write_sha256_manifest(out_dir)

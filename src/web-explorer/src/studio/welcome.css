@@ -89,7 +89,7 @@
   display: block;
   font-weight: 600;
 }
-.studio.start .start-wizard label :is(input:not([type=radio]), select, textarea, button) {
+.studio.start .start-wizard label :is(input:not([type='radio']), select, textarea, button) {
   color: #e4edf7;
   background: #0e1722;
   width: 100%;
@@ -139,6 +139,6 @@
   margin-top: auto;
   padding-top: 18px;
 }
-.start-wizard [role=alert] {
+.start-wizard [role='alert'] {
   color: #ffa59c;
 }

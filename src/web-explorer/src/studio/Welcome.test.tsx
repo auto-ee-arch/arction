@@ -35,9 +35,15 @@ it('previews an empty design and creates only after confirmation', async () => {
   expect(screen.getByText('C:\\Projects\\Demo')).toBeVisible();
   expect(open).not.toHaveBeenCalled();
   await user.click(screen.getByText('Create'));
-  expect(open).toHaveBeenCalledWith(expect.objectContaining({
-    parent: 'C:\\Projects', name: 'Demo', scope: 'feature', architecture: null, variants: ['Default'],
-  }));
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      parent: 'C:\\Projects',
+      name: 'Demo',
+      scope: 'feature',
+      architecture: null,
+      variants: ['Default'],
+    }),
+  );
 });
 
 it('configures a custom scope, controllers, and multiple variants', async () => {
@@ -61,7 +67,13 @@ it('configures a custom scope, controllers, and multiple variants', async () => 
   await user.click(screen.getByText('Next'));
   expect(screen.getByText('Zonal · 5 ECUs · CAN FD')).toBeVisible();
   await user.click(screen.getByText('Create'));
-  expect(open).toHaveBeenCalledWith(expect.objectContaining({
-    scope: 'Pilot', architecture: 'zonal', central: 1, zones: 4, variants: ['Base', 'Sport'],
-  }));
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      scope: 'Pilot',
+      architecture: 'zonal',
+      central: 1,
+      zones: 4,
+      variants: ['Base', 'Sport'],
+    }),
+  );
 });

@@ -53,6 +53,7 @@ type Dialog = {
   action?: () => void;
   discard?: () => void;
   rename?: string;
+  closeLabel?: string;
 };
 function Logo() {
   return (
@@ -89,28 +90,42 @@ function Studio() {
   const current: Draft | undefined = draft ?? editing;
   const nestedIds: string[] = editing
     ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
-        (Array.isArray(editing.data[key]) ? editing.data[key] : []).map((child: Data) => child?.id).filter(Boolean),
+        (Array.isArray(editing.data[key]) ? editing.data[key] : [])
+          .map((child: Data) => child?.id)
+          .filter(Boolean),
       )
     : [];
   const modified = !!(draft || project?.dirty.length);
-  const graphView = ['Matrix','Timing','Safety'].includes(view);
+  const graphView = ['Matrix', 'Timing', 'Safety'].includes(view);
   const preview =
-    variant || project?.rows[0]?.data.default_variant || Object.keys(project?.active ?? {})[0] || '';
-  const storage = 'layout:' + JSON.stringify([project?.root, view, variant, ...(view === 'Functions' && scope ? [scope] : [])]);
+    variant ||
+    project?.rows[0]?.data.default_variant ||
+    Object.keys(project?.active ?? {})[0] ||
+    '';
+  const storage =
+    'layout:' +
+    JSON.stringify([
+      project?.root,
+      view,
+      variant,
+      ...(view === 'Functions' && scope ? [scope] : []),
+    ]);
   const source = useMemo(() => {
     const rows = project?.rows ?? [];
     if (!variant) return rows;
-    return rows.flatMap(r => {
+    return rows.flatMap((r) => {
       const data = snapshot?.preview[r.id];
       return data ? [{ ...r, data }] : [];
     });
   }, [project, snapshot, variant]);
-  const activeScope = source.some(r => r.kind === 'functions' && r.id === scope) ? scope : '';
+  const activeScope = source.some((r) => r.kind === 'functions' && r.id === scope) ? scope : '';
   const drawing = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
   useEffect(() => {
     api.dirty(modified);
     document.title =
-      (modified ? '* ' : '') + (project?.rows[0]?.data.project_name ?? 'Welcome') + ' — Arction Studio';
+      (modified ? '* ' : '') +
+      (project?.rows[0]?.data.project_name ?? 'Welcome') +
+      ' — Arction Studio';
   }, [modified, project]);
   useEffect(() => {
     let live = true;
@@ -176,9 +191,11 @@ function Studio() {
       setPanel('Issues');
     }
     setStatus(
-      method === 'project.save' ? 'Saved' : state.issues.length
-        ? state.issues.length + ' findings'
-        : 'Validation passed',
+      method === 'project.save'
+        ? 'Saved'
+        : state.issues.length
+          ? state.issues.length + ' findings'
+          : 'Validation passed',
     );
     return state;
   }
@@ -209,7 +226,10 @@ function Studio() {
         body: (
           <>
             {failures.length > 0 && (
-              <p className="warning">{failures.length} errors will remain visible after saving. Resolve them before release.</p>
+              <p className="warning">
+                {failures.length} errors will remain visible after saving. Resolve them before
+                release.
+              </p>
             )}
             <pre>
               {diff.split('\n').map((line: string, i: number) => (
@@ -239,20 +259,25 @@ function Studio() {
       body: 'Unapplied properties and unsaved file changes will be lost if discarded.',
       accept: 'Review and save',
       action: () => review(action),
-      discard: () => void run(async () => {
-        if (project?.dirty.length) await mutate('project.discard');
-        select('');
-        action();
-      }),
+      discard: () =>
+        void run(async () => {
+          if (project?.dirty.length) await mutate('project.discard');
+          select('');
+          action();
+        }),
     });
   }
   function open(folder: boolean | number | Data) {
     leave(
       () =>
         void run(async () => {
-          const opened = typeof folder === 'object'
-            ? await api.request('project.create', folder)
-            : await api.request('project.open', typeof folder === 'number' ? { recent: folder } : { folder });
+          const opened =
+            typeof folder === 'object'
+              ? await api.request('project.create', folder)
+              : await api.request(
+                  'project.open',
+                  typeof folder === 'number' ? { recent: folder } : { folder },
+                );
           if (!opened) return;
           setProject(opened);
           select('@project');
@@ -414,7 +439,7 @@ function Studio() {
             </button>
           )}
           <span />
-          <button onClick={() => setDialog(undefined)}>Cancel</button>
+          <button onClick={() => setDialog(undefined)}>{dialog.closeLabel ?? 'Cancel'}</button>
           {dialog.accept && (
             <button
               className="primary"
@@ -453,18 +478,27 @@ function Studio() {
       {modal}
     </>
   );
-  if (!project)
-    return <Welcome busy={busy} error={error} open={open} logo={<Logo />} />;
+  if (!project) return <Welcome busy={busy} error={error} open={open} logo={<Logo />} />;
   const containers = project.rows.filter((r) =>
-    ['Interfaces', 'Functions'].includes(view) ? r.kind === 'functional_chains' : view === 'Harness' && r.kind === 'harnesses',
+    ['Interfaces', 'Functions'].includes(view)
+      ? r.kind === 'functional_chains'
+      : view === 'Harness' && r.kind === 'harnesses',
   );
   const analysis = snapshot?.graph;
   const editingMode = !variant;
   function enter(id: string) {
-    guarded(() => { select(id); setScope(id); });
+    guarded(() => {
+      select(id);
+      setScope(id);
+    });
   }
   const designProps = {
-    view, rows: source, selected, pick, scope: activeScope, enter,
+    view,
+    rows: source,
+    selected,
+    pick,
+    scope: activeScope,
+    enter,
     launch: editingMode ? (w: Launch) => guarded(() => setLaunch(w)) : undefined,
   };
   function create(kind: string, position?: { x: number; y: number }) {
@@ -481,7 +515,15 @@ function Studio() {
         <div className="projectName clip" title={project.root}>
           {String(project.rows[0]?.data.project_name ?? 'Untitled')}
         </div>
-        <button title="Start page" onClick={() => leave(() => { select(''); setProject(undefined); })}>
+        <button
+          title="Start page"
+          onClick={() =>
+            leave(() => {
+              select('');
+              setProject(undefined);
+            })
+          }
+        >
           <Plus size={16} /> New
         </button>
         <button title="Open project folder (Ctrl+O)" onClick={() => open(true)}>
@@ -508,16 +550,20 @@ function Studio() {
           <Activity size={16} />
           Validate
         </button>
-        <button onClick={() => {
-          if (modified) {
-            setError('Save your latest changes before releasing.');
-            return;
-          }
-          void run(async () => {
-            await mutate('project.validate');
-            setDelivery(true);
-          });
-        }}>Release</button>
+        <button
+          onClick={() => {
+            if (modified) {
+              review(() => setDelivery(true));
+            } else {
+              void run(async () => {
+                await mutate('project.validate');
+                setDelivery(true);
+              });
+            }
+          }}
+        >
+          Release
+        </button>
         <select
           aria-label="Variant preview"
           value={variant}
@@ -571,7 +617,10 @@ function Studio() {
             );
             if (!entries.length) return null;
             return (
-              <details key={file} open={!!query || entries.some((r) => r.id === selected) || undefined}>
+              <details
+                key={file}
+                open={!!query || entries.some((r) => r.id === selected) || undefined}
+              >
                 <summary className="clip" title={file}>
                   <ChevronRight size={13} />
                   {project.dirty.includes(file) ? '● ' : ''}
@@ -584,7 +633,9 @@ function Studio() {
                     title={r.id}
                     onClick={() => pick(r.id)}
                   >
-                    {r.kind === 'project' ? 'Project settings' : String(r.data.name || r.data.title || r.id)}
+                    {r.kind === 'project'
+                      ? 'Project settings'
+                      : String(r.data.name || r.data.title || r.id)}
                   </button>
                 ))}
               </details>
@@ -775,26 +826,36 @@ function Studio() {
                   ? project.issues.map((f, i) => (
                       <button
                         key={i}
-                        onClick={() => guarded(() => {
-                          const row = project.rows.find((r) => r.id === f.id)
-                            ?? project.rows.find((r) => r.file === f.file);
-                          if (!row) return;
-                          select(row.id);
-                          requestAnimationFrame(() => {
-                            const field = form.current?.querySelector<HTMLElement>('[data-field="' + CSS.escape(f.field ?? '') + '"]');
-                            if (!field) return;
-                            let details = field.closest('details');
-                            while (details) {
-                              details.open = true;
-                              details = details.parentElement?.closest('details') ?? null;
-                            }
-                            field.scrollIntoView({ block: 'center' });
-                            field.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
-                          });
-                        })}
+                        title={[f.file, f.line].filter(Boolean).join(':')}
+                        onClick={() =>
+                          guarded(() => {
+                            const row =
+                              project.rows.find((r) => r.id === f.id) ??
+                              project.rows.find((r) => r.file === f.file);
+                            if (!row) return;
+                            select(row.id);
+                            requestAnimationFrame(() => {
+                              const field = form.current?.querySelector<HTMLElement>(
+                                '[data-field="' + CSS.escape(f.field ?? '') + '"]',
+                              );
+                              if (!field) return;
+                              let details = field.closest('details');
+                              while (details) {
+                                details.open = true;
+                                details = details.parentElement?.closest('details') ?? null;
+                              }
+                              field.scrollIntoView({ block: 'center' });
+                              field
+                                .querySelector<HTMLElement>('input, select, textarea, button')
+                                ?.focus();
+                            });
+                          })
+                        }
                       >
-                        <b className={f.severity === 'ERROR' ? 'warning' : ''}>{f.code}</b> {f.variant}{' '}
-                        {f.message} {f.hint}
+                        <b className={f.severity === 'ERROR' ? 'warning' : ''}>
+                          {f.severity} · {f.code}
+                        </b>{' '}
+                        {f.variant} {f.message} {f.hint}
                       </button>
                     ))
                   : 'No findings'
@@ -817,9 +878,11 @@ function Studio() {
           <span />
           {editingMode && editing && selected !== '@project' && !child && !draft && (
             <>
-              <button title="Rename ID" onClick={() => showReferences(true)}>
-                <Pencil size={14} />
-              </button>
+              {!selected.startsWith('@draft:') && (
+                <button title="Rename ID" onClick={() => showReferences(true)}>
+                  <Pencil size={14} />
+                </button>
+              )}
               <button title={edge ? 'Disconnect' : 'Delete'} onClick={remove}>
                 <Trash2 size={14} />
               </button>
@@ -904,40 +967,73 @@ function Studio() {
         <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
       </footer>
       {launch && (
-        <Wizard project={project} launch={launch} cancel={() => setLaunch(undefined)}
-          apply={rows => void run(async () => {
-            const state = await mutate('project.batch', { rows }, rows[0]?.data.id);
-            if (launch.stage === 'Functions') {
-              setView('Functions');
-              setScope(rows[0]?.data.parent_ref || '');
-            }
-            setLaunch(undefined);
-            if (!state.issues.length) setExpanded(false);
-          })} />
-      )}
-      {delivery && <Release project={project} close={() => setDelivery(false)}
-        publish={variants => void run(async () => {
-          const result = await request('project.release', { variants });
-          if (result) {
-            setDelivery(false);
-            setDialog({ title: 'Release complete', body: 'Bundles saved in ' + result.path });
+        <Wizard
+          project={project}
+          launch={launch}
+          cancel={() => setLaunch(undefined)}
+          apply={(rows) =>
+            void run(async () => {
+              const state = await mutate('project.batch', { rows }, rows[0]?.data.id);
+              if (launch.stage === 'Functions') {
+                setView('Functions');
+                setScope(rows[0]?.data.parent_ref || '');
+              }
+              setLaunch(undefined);
+              if (!state.issues.length) setExpanded(false);
+            })
           }
-        })} />}
+        />
+      )}
+      {delivery && (
+        <Release
+          project={project}
+          close={() => setDelivery(false)}
+          publish={(variants) =>
+            void run(async () => {
+              const result = await request('project.release', { variants });
+              if (result) {
+                setDelivery(false);
+                setDialog({
+                  title: 'Release complete',
+                  closeLabel: 'Done',
+                  body: 'Bundles saved in ' + result.path,
+                });
+              }
+            })
+          }
+        />
+      )}
       {project.recovery && (
         <div className="shade">
           <div className="modal" role="dialog" aria-modal="true">
             <h2>Unsaved workspace found</h2>
-            <p>{project.recovery === 'conflict'
-              ? 'The project has changed on disk. Keep the recovery copy and go back, or discard it to use the current files.'
-              : 'Restore your last applied edits or discard the local snapshot and use the saved project.'}</p>
+            <p>
+              {project.recovery === 'conflict'
+                ? 'The project has changed on disk. Keep the recovery copy and go back, or discard it to use the current files.'
+                : 'Restore your last applied edits or discard the local snapshot and use the saved project.'}
+            </p>
             <footer className="inline">
               <button onClick={() => setProject(undefined)}>Back</button>
               <span />
-              <button className="warning" onClick={() => void run(async () => { await mutate('project.discard'); })}>
+              <button
+                className="warning"
+                onClick={() =>
+                  void run(async () => {
+                    await mutate('project.discard');
+                  })
+                }
+              >
                 Discard recovery
               </button>
               {project.recovery === 'available' && (
-                <button className="primary" onClick={() => void run(async () => { await mutate('project.restore'); })}>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    void run(async () => {
+                      await mutate('project.restore');
+                    })
+                  }
+                >
                   Restore edits
                 </button>
               )}

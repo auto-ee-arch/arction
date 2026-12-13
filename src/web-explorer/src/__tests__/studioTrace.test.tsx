@@ -14,11 +14,24 @@ const rows = [
   row('req:lights', 'requirements', { title: 'Lighting' }),
   row('req:auto', 'requirements', { title: 'Automatic lights', parent_ref: 'req:lights' }),
   row('fn:control', 'functions', { name: 'Control', req_refs: ['req:auto'] }),
-  row('fn:read', 'functions', { name: 'Read', parent_ref: 'fn:control', component_refs: ['comp:read'] }),
-  row('comp:read', 'logical_components', { name: 'Sensor', outputs: [{ interface_ref: 'sig:lux' }] }),
+  row('fn:read', 'functions', {
+    name: 'Read',
+    parent_ref: 'fn:control',
+    component_refs: ['comp:read'],
+  }),
+  row('comp:read', 'logical_components', {
+    name: 'Sensor',
+    outputs: [{ interface_ref: 'sig:lux' }],
+  }),
   row('sig:lux', 'signals', { name: 'Illuminance' }),
-  row('comp:decide', 'logical_components', { name: 'Decide', inputs: [{ interface_ref: 'sig:lux' }] }),
-  row('alloc:controller', 'software_allocations', { component_ref: 'comp:decide', ecu_ref: 'ecu:front' }),
+  row('comp:decide', 'logical_components', {
+    name: 'Decide',
+    inputs: [{ interface_ref: 'sig:lux' }],
+  }),
+  row('alloc:controller', 'software_allocations', {
+    component_ref: 'comp:decide',
+    ecu_ref: 'ecu:front',
+  }),
   row('ecu:front', 'ecus', { name: 'Front ECU' }),
 ];
 

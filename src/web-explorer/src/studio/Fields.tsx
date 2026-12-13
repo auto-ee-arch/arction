@@ -25,7 +25,8 @@ function referenceLabels(project: State) {
     labels.set(id, caption);
     for (const field of ['connectors', 'channels', 'splices', 'inline_connectors', 'wires']) {
       for (const child of list(data[field])) {
-        if (typeof child?.id === 'string') labels.set(child.id, caption + ' · ' + (child.name || child.id));
+        if (typeof child?.id === 'string')
+          labels.set(child.id, caption + ' · ' + (child.name || child.id));
       }
     }
     if (kind === 'logical_components') {
@@ -39,7 +40,8 @@ function referenceLabels(project: State) {
     }
     if (kind === 'state_machines') {
       for (const state of list(data.states)) {
-        if (typeof state?.name === 'string') labels.set(id + '::' + state.name, caption + ' · ' + state.name);
+        if (typeof state?.name === 'string')
+          labels.set(id + '::' + state.name, caption + ' · ' + state.name);
       }
     }
   }
@@ -49,64 +51,98 @@ function referenceLabels(project: State) {
 function referenceOptions(project: State, labels: Map<string, string>, schema: Data, name: string) {
   if (name === 'variants' || name === 'default_variant') {
     const choices = project.rows
-      .filter(r => r.kind === 'variants' || (r.kind === 'features' && name === 'variants'))
-      .map(r => r.id).filter(id => labels.has(id));
+      .filter((r) => r.kind === 'variants' || (r.kind === 'features' && name === 'variants'))
+      .map((r) => r.id)
+      .filter((id) => labels.has(id));
     return name === 'variants' ? ['all', ...choices] : choices;
   }
   const patterns: RegExp[] = (schema.anyOf ?? [schema]).flatMap((s: Data) =>
     s.pattern ? [new RegExp(s.pattern)] : [],
   );
-  return Array.from(labels.keys()).filter(id => patterns.some(p => p.test(id)));
+  return Array.from(labels.keys()).filter((id) => patterns.some((p) => p.test(id)));
 }
 
 function Dictionary({ project, root, schema, name, value, change }: Props) {
   const [key, setKey] = useState('');
   const uid = useId();
-  const features = name === 'features' ? project.rows.filter(r => r.kind === 'features') : [];
-  const feature = (id: string) => features.find(r => r.id === id)?.data;
+  const features = name === 'features' ? project.rows.filter((r) => r.kind === 'features') : [];
+  const feature = (id: string) => features.find((r) => r.id === id)?.data;
   function valueSchema(id: string) {
     const flag = feature(id);
     if (flag?.type === 'bool') return { type: 'boolean' };
     if (flag?.type === 'enum') return { type: 'string', enum: list(flag.values) };
-    return schema.additionalProperties ?? Object.values(schema.patternProperties ?? {})[0]
-      ?? { type: 'string' };
+    return (
+      schema.additionalProperties ??
+      Object.values(schema.patternProperties ?? {})[0] ?? { type: 'string' }
+    );
   }
-  const entry = name === 'values' && /^-?\d+$/.test(key.trim()) && Number.isSafeInteger(Number(key))
-    ? String(Number(key)) : key.trim();
+  const entry =
+    name === 'values' && /^-?\d+$/.test(key.trim()) && Number.isSafeInteger(Number(key))
+      ? String(Number(key))
+      : key.trim();
   const exists = Object.hasOwn(value, entry);
   return (
     <>
-      {Object.keys(value).map(k => (
+      {Object.keys(value).map((k) => (
         <div className="item" key={k}>
           <div className="inline">
             <span className="clip">{String(feature(k)?.description || k)}</span>
-            <button type="button" title={'Remove ' + k} onClick={() => {
-              const next = { ...value };
-              delete next[k];
-              change(next);
-            }}>
+            <button
+              type="button"
+              title={'Remove ' + k}
+              onClick={() => {
+                const next = { ...value };
+                delete next[k];
+                change(next);
+              }}
+            >
               <X size={14} />
             </button>
           </div>
-          <Field project={project} root={root} schema={valueSchema(k)} name="value"
-            required value={value[k]} change={v => change({ ...value, [k]: v })} />
+          <Field
+            project={project}
+            root={root}
+            schema={valueSchema(k)}
+            name="value"
+            required
+            value={value[k]}
+            change={(v) => change({ ...value, [k]: v })}
+          />
         </div>
       ))}
       <div className="inline">
-        <input aria-label="New key" list={features.length ? uid : undefined}
-          placeholder={name === 'features' ? 'Choose a feature' : name === 'values' ? 'Code' : 'Rule ID'}
-          value={key} onChange={event => setKey(event.target.value)} />
+        <input
+          aria-label="New key"
+          list={features.length ? uid : undefined}
+          placeholder={
+            name === 'features' ? 'Choose a feature' : name === 'values' ? 'Code' : 'Rule ID'
+          }
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+        />
         {!!features.length && (
           <datalist id={uid}>
-            {features.filter(r => !Object.hasOwn(value, r.id)).map(r => (
-              <option key={r.id} value={r.id} label={String(r.data.description || r.id)} />
-            ))}
+            {features
+              .filter((r) => !Object.hasOwn(value, r.id))
+              .map((r) => (
+                <option key={r.id} value={r.id} label={String(r.data.description || r.id)} />
+              ))}
           </datalist>
         )}
-        <button type="button" className="addField" disabled={!entry || exists} onClick={() => {
-          change({ ...value, [entry]: feature(entry)?.default ?? initial(root, valueSchema(entry)) });
-          setKey('');
-        }}>Add entry</button>
+        <button
+          type="button"
+          className="addField"
+          disabled={!entry || exists}
+          onClick={() => {
+            change({
+              ...value,
+              [entry]: feature(entry)?.default ?? initial(root, valueSchema(entry)),
+            });
+            setKey('');
+          }}
+        >
+          Add entry
+        </button>
       </div>
       {exists && <small>This key already exists.</small>}
     </>
@@ -123,7 +159,12 @@ function Field(props: Props) {
   const title = name === 'req_refs' ? 'Requirements' : label(name.replace(/_refs?$/, ''));
   const children = { project, root };
   const reset = !required && value != null && !locked && (
-    <button type="button" className="erase" title={'Unset ' + title} onClick={() => change(undefined)}>
+    <button
+      type="button"
+      className="erase"
+      title={'Unset ' + title}
+      onClick={() => change(undefined)}
+    >
       <X size={12} />
     </button>
   );
@@ -155,12 +196,19 @@ function Field(props: Props) {
   if (s.type === 'object' || s.type === 'array') {
     if (value == null)
       return (
-        <button type="button" data-field={name} className="addField" onClick={() => change(initial(root, s))}>
+        <button
+          type="button"
+          data-field={name}
+          className="addField"
+          onClick={() => change(initial(root, s))}
+        >
           <Plus size={14} />
           {title}
         </button>
       );
-    if (s.type === 'array' ? !Array.isArray(value) : typeof value !== 'object' || Array.isArray(value)) {
+    if (
+      s.type === 'array' ? !Array.isArray(value) : typeof value !== 'object' || Array.isArray(value)
+    ) {
       return (
         <div className="field" data-field={name}>
           <label>{title}</label>
@@ -183,7 +231,9 @@ function Field(props: Props) {
               <div className="item" key={i}>
                 <div className="inline">
                   <b>{i + 1}</b>
-                  <span className="clip">{String(item?.name ?? item?.id ?? item?.signal_ref ?? labels.get(item) ?? '')}</span>
+                  <span className="clip">
+                    {String(item?.name ?? item?.id ?? item?.signal_ref ?? labels.get(item) ?? '')}
+                  </span>
                   <button
                     type="button"
                     disabled={!i}
@@ -258,7 +308,9 @@ function Field(props: Props) {
           onChange={(e) => change(opts.find((o: any) => String(o) === e.target.value))}
         >
           <option value="">Default {s.default != null ? '· ' + s.default : ''}</option>
-          {value != null && !opts.includes(value) && <option value={String(value)}>{String(value)} · Invalid</option>}
+          {value != null && !opts.includes(value) && (
+            <option value={String(value)}>{String(value)} · Invalid</option>
+          )}
           {opts.map((op: any) => (
             <option key={String(op)}>{String(op)}</option>
           ))}
@@ -269,7 +321,10 @@ function Field(props: Props) {
         <input
           id={uid}
           required
-          value={hex ?? (typeof value === 'number' ? '0x' + value.toString(16).toUpperCase() : value ?? '')}
+          value={
+            hex ??
+            (typeof value === 'number' ? '0x' + value.toString(16).toUpperCase() : (value ?? ''))
+          }
           onChange={(e) => {
             setHex(e.target.value);
             const raw = e.target.value;
@@ -287,7 +342,9 @@ function Field(props: Props) {
           required={required}
           readOnly={locked || protectedID || s.const != null}
           value={value ?? s.const ?? ''}
-          placeholder={String(s.default ?? (ids.length ? 'Choose or enter a reference' : required ? '' : 'Optional'))}
+          placeholder={String(
+            s.default ?? (ids.length ? 'Choose or enter a reference' : required ? '' : 'Optional'),
+          )}
           onChange={(e) =>
             change(
               numeric
@@ -309,7 +366,9 @@ function Field(props: Props) {
           ))}
         </datalist>
       )}
-      {ref && labels.has(value) && labels.get(value) !== value && <small>{labels.get(value)}</small>}
+      {ref && labels.has(value) && labels.get(value) !== value && (
+        <small>{labels.get(value)}</small>
+      )}
       {name === 'variants' && schema.anyOf && (
         <button type="button" onClick={() => change(['all'])}>
           Use list
@@ -319,15 +378,26 @@ function Field(props: Props) {
   );
 }
 
-function ObjectFields({ project, root, schema, value, change, locked, advanced }: Omit<Props, 'name'> & {
+function ObjectFields({
+  project,
+  root,
+  schema,
+  value,
+  change,
+  locked,
+  advanced,
+}: Omit<Props, 'name'> & {
   advanced?: 'basic' | 'advanced';
 }) {
   const s = resolve(root, schema, value);
   return (
     <>
       {Object.entries<Data>(s.properties).map(([field, item]) => {
-        if (field === 'design_scope' && (value[field] == null ||
-            (typeof value[field] === 'string' && value[field]))) return null;
+        if (
+          field === 'design_scope' &&
+          (value[field] == null || (typeof value[field] === 'string' && value[field]))
+        )
+          return null;
         if (advanced && (advanced === 'advanced') !== (field === 'id')) return null;
         const alias =
           field === 'from' || field === 'to'
@@ -357,22 +427,30 @@ function ObjectFields({ project, root, schema, value, change, locked, advanced }
           />
         );
       })}
-      {advanced !== 'advanced' && s.additionalProperties === false && Object.keys(value).map(k => {
-        if (Object.hasOwn(s.properties, k)) return null;
-        const alias = /^(from|to)_(port|state|end)$/.exec(k);
-        if (alias && s.properties[alias[1]!]) return null;
-        return (
-          <div className="field" key={k} data-field={k}>
-            <p className="warning">Unknown field · {k}</p>
-            <code>{JSON.stringify(value[k])}</code>
-            <button type="button" className="addField" onClick={() => {
-              const next = { ...value };
-              delete next[k];
-              change(next);
-            }}>Remove {k}</button>
-          </div>
-        );
-      })}
+      {advanced !== 'advanced' &&
+        s.additionalProperties === false &&
+        Object.keys(value).map((k) => {
+          if (Object.hasOwn(s.properties, k)) return null;
+          const alias = /^(from|to)_(port|state|end)$/.exec(k);
+          if (alias && s.properties[alias[1]!]) return null;
+          return (
+            <div className="field" key={k} data-field={k}>
+              <p className="warning">Unknown field · {k}</p>
+              <code>{JSON.stringify(value[k])}</code>
+              <button
+                type="button"
+                className="addField"
+                onClick={() => {
+                  const next = { ...value };
+                  delete next[k];
+                  change(next);
+                }}
+              >
+                Remove {k}
+              </button>
+            </div>
+          );
+        })}
     </>
   );
 }
@@ -390,18 +468,23 @@ export function Fields({
   const original = project.rows.find((r) => r.id === draft.id);
   const ids = original
     ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
-        list(original.data[key]).map(child => child?.id).filter(Boolean),
+        list(original.data[key])
+          .map((child) => child?.id)
+          .filter(Boolean),
       )
     : [];
   const labels = useMemo(() => referenceLabels(project), [project.rows]);
-  const reserved = useMemo(() => project.rows.map(r => r.data.id || r.id), [project.rows]);
+  const reserved = useMemo(() => project.rows.map((r) => r.data.id || r.id), [project.rows]);
   const edit = (data: Data) => {
     const caption = (d: Data) => d.title || d.name || (draft.kind === 'features' && d.description);
     const before = caption(draft.data);
     const after = caption(data);
     const generated = (text: string) => uniqueId(draft.kind, text, new Set(reserved));
-    if (draft.create && before !== after &&
-        (!data.id || (typeof before === 'string' && data.id === generated(before)))) {
+    if (
+      draft.create &&
+      before !== after &&
+      (!data.id || (typeof before === 'string' && data.id === generated(before)))
+    ) {
       data.id = typeof after === 'string' && after.trim() ? generated(after) : '';
     }
     change({ ...draft, data });
@@ -410,8 +493,11 @@ export function Fields({
   return (
     <ReferenceLabels.Provider value={labels}>
       <ProtectedIDs.Provider value={ids}>
-        <ObjectFields {...shared} advanced={draft.create ? 'basic' : undefined}
-          locked={!draft.create && !draft.id.startsWith('@draft:')} />
+        <ObjectFields
+          {...shared}
+          advanced={draft.create ? 'basic' : undefined}
+          locked={!draft.create && !draft.id.startsWith('@draft:')}
+        />
         {draft.create && (
           <details className="nested">
             <summary>Advanced</summary>

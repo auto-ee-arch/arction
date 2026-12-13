@@ -1,15 +1,34 @@
 const namespaces: Record<string, string> = {
-  requirements: 'req', functions: 'fn', logical_components: 'comp', functional_chains: 'fc',
-  signals: 'sig', frames: 'frm', services: 'svc', ecus: 'ecu', networks: 'bus',
-  power_domains: 'pwr', software_allocations: 'alloc', communication_bindings: 'bind',
-  signal_routings: 'route', pinout_mappings: 'pinout', state_machines: 'sm',
-  sequences: 'seq', timing_constraints: 'tc', harnesses: 'hrn', dids: 'diag', dtcs: 'diag',
+  requirements: 'req',
+  functions: 'fn',
+  logical_components: 'comp',
+  functional_chains: 'fc',
+  signals: 'sig',
+  frames: 'frm',
+  services: 'svc',
+  ecus: 'ecu',
+  networks: 'bus',
+  power_domains: 'pwr',
+  software_allocations: 'alloc',
+  communication_bindings: 'bind',
+  signal_routings: 'route',
+  pinout_mappings: 'pinout',
+  state_machines: 'sm',
+  sequences: 'seq',
+  timing_constraints: 'tc',
+  harnesses: 'hrn',
+  dids: 'diag',
+  dtcs: 'diag',
 };
 
 /** Reserve a schema-compatible identifier for the duration of a preview. */
 export function uniqueId(kind: string, name: string, used: Set<string>) {
   const prefix = namespaces[kind];
-  let stem = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'item';
+  let stem =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '') || 'item';
   if (/^[0-9]/.test(stem) || ['true', 'false', 'all', 'in'].includes(stem)) stem = 'item_' + stem;
   const base = prefix ? prefix + ':' + stem : stem;
   let id = base;

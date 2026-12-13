@@ -2,20 +2,35 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Wizard } from '../studio/Wizard';
 import {
-  ancestors, assistants, buildChanges, requirementTree, type Assistant,
+  ancestors,
+  assistants,
+  buildChanges,
+  requirementTree,
+  type Assistant,
 } from '../studio/authoring';
 import type { Data, Draft, Row, State } from '../studio/model';
 
 const row = (kind: string, id: string, data: Data): Row => ({
-  kind, id, file: kind + '/existing.yaml', data: { id, ...data },
+  kind,
+  id,
+  file: kind + '/existing.yaml',
+  data: { id, ...data },
 });
 
 function design(): State {
   return {
-    root: '/vehicle', version: 3, schemas: {}, active: {}, undo: false, redo: false,
-    dirty: [], files: [], issues: [],
+    root: '/vehicle',
+    version: 3,
+    schemas: {},
+    active: {},
+    undo: false,
+    redo: false,
+    dirty: [],
+    files: [],
+    issues: [],
     layers: {
-      functional_chains: 'functional', software_allocations: 'deployment',
+      functional_chains: 'functional',
+      software_allocations: 'deployment',
       communication_bindings: 'deployment',
     },
     rows: [
@@ -27,8 +42,16 @@ function design(): State {
       row('ecus', 'ecu:front', { name: 'Front' }),
       row('ecus', 'ecu:rear', { name: 'Rear' }),
       row('ecus', 'ecu:local', { name: 'Local' }),
-      row('networks', 'bus:can', { name: 'Body', bus_type: 'CAN', nodes: ['ecu:front', 'ecu:rear'] }),
-      row('networks', 'bus:fd', { name: 'Zone', bus_type: 'CAN_FD', nodes: ['ecu:local', 'ecu:front'] }),
+      row('networks', 'bus:can', {
+        name: 'Body',
+        bus_type: 'CAN',
+        nodes: ['ecu:front', 'ecu:rear'],
+      }),
+      row('networks', 'bus:fd', {
+        name: 'Zone',
+        bus_type: 'CAN_FD',
+        nodes: ['ecu:local', 'ecu:front'],
+      }),
       row('signals', 'sig:lux', { name: 'Lux' }),
       row('frames', 'frm:status', { name: 'Status', can_id: 1 }),
       row('features', 'fog', { description: 'Fog lamps', type: 'bool', default: false }),
@@ -72,9 +95,14 @@ describe('Hierarchy navigation', () => {
       row('requirements', 'req:f', { parent_ref: 'req:e' }),
     ];
     expect(requirementTree(rows).map(({ row: r, depth }) => [r.id, depth])).toEqual([
-      ['req:a', 0], ['req:b', 1], ['req:c', 2], ['req:d', 0], ['req:e', 0], ['req:f', 1],
+      ['req:a', 0],
+      ['req:b', 1],
+      ['req:c', 2],
+      ['req:d', 0],
+      ['req:e', 0],
+      ['req:f', 1],
     ]);
-    expect(ancestors(rows, 'req:c').map(r => r.id)).toEqual(['req:a', 'req:b', 'req:c']);
+    expect(ancestors(rows, 'req:c').map((r) => r.id)).toEqual(['req:a', 'req:b', 'req:c']);
     expect(ancestors(rows, 'req:e')).toHaveLength(2);
   });
 });
@@ -97,9 +125,11 @@ describe('Guided authoring', () => {
     expect(project).toEqual(before);
     expect(apply).toHaveBeenCalledTimes(1);
     const batch = apply.mock.calls[0]![0];
-    expect(batch.map(r => r.data.id)).toEqual(['req:auto_2', 'req:auto_3', 'req:auto_4']);
+    expect(batch.map((r) => r.data.id)).toEqual(['req:auto_2', 'req:auto_3', 'req:auto_4']);
     expect(batch[0]).toMatchObject({
-      kind: 'requirements', create: true, file: 'requirements/existing.yaml',
+      kind: 'requirements',
+      create: true,
+      file: 'requirements/existing.yaml',
       data: { title: 'Auto', kind: 'Customer', parent_ref: 'req:lights', asil: 'ASIL_B' },
     });
   });
@@ -107,7 +137,8 @@ describe('Guided authoring', () => {
   it('links an existing function and clears the old selection when switching to new functions', async () => {
     const project = design();
     const [existing] = buildChanges(project, 'Functions', {
-      requirement: 'req:auto', existing: 'fn:control',
+      requirement: 'req:auto',
+      existing: 'fn:control',
     });
     expect(existing?.data.req_refs).toEqual(['req:lights', 'req:auto']);
     const { apply } = launch('Functions', { requirement: 'req:auto' }, project);
@@ -118,20 +149,25 @@ describe('Guided authoring', () => {
     change(/Names ·/, 'Filter');
     await commitPreview();
     expect(apply.mock.calls[0]![0][0]).toMatchObject({
-      create: true, kind: 'functions', data: { parent_ref: 'fn:control', name: 'Filter', req_refs: [] },
+      create: true,
+      kind: 'functions',
+      data: { parent_ref: 'fn:control', name: 'Filter', req_refs: [] },
     });
   });
 
   it('creates implementations or links existing components without modifying the source', async () => {
     const project = design();
-    const changes = buildChanges(project, 'Implementation', { fn: 'fn:control', names: 'Fuse\nFilter' });
+    const changes = buildChanges(project, 'Implementation', {
+      fn: 'fn:control',
+      names: 'Fuse\nFilter',
+    });
     expect(changes[0]?.data.asil).toBe('ASIL_A');
     expect(changes[2]?.data.component_refs).toEqual(['comp:fuse', 'comp:filter']);
     const { apply } = launch('Implementation', { fn: 'fn:control' }, project);
     change('Component', 'comp:read');
     await commitPreview();
     expect(apply.mock.calls[0]![0][0]?.data.component_refs).toEqual(['comp:read']);
-    expect(project.rows.find(r => r.id === 'fn:control')?.data.component_refs).toBeUndefined();
+    expect(project.rows.find((r) => r.id === 'fn:control')?.data.component_refs).toBeUndefined();
   });
 
   it('creates a consistent interface, typed ports, and chain after correcting a self connection', async () => {
@@ -149,7 +185,9 @@ describe('Guided authoring', () => {
     expect(batch[1]?.data.outputs[0]).toEqual({ name: 'lux_2', interface_ref: 'sig:lux_2' });
     expect(batch[2]?.data.inputs[0]).toEqual({ name: 'lux_2', interface_ref: 'sig:lux_2' });
     expect(batch[3]?.data.steps[0]).toEqual({
-      from: 'comp:read.out.lux_2', to: 'comp:actuate.in.lux_2', interface: 'sig:lux_2',
+      from: 'comp:read.out.lux_2',
+      to: 'comp:actuate.in.lux_2',
+      interface: 'sig:lux_2',
     });
   });
 
@@ -166,9 +204,15 @@ describe('Guided authoring', () => {
     change('Requirement', 'req:auto');
     click('Preview');
     expect(await screen.findByRole('button', { name: 'Apply changes' })).toBeVisible();
-    expect(request).toHaveBeenCalledWith('topology.preview', expect.objectContaining({
-      version: 3, zones: 3, architecture: 'distributed', req_refs: ['req:auto'],
-    }));
+    expect(request).toHaveBeenCalledWith(
+      'topology.preview',
+      expect.objectContaining({
+        version: 3,
+        zones: 3,
+        architecture: 'distributed',
+        req_refs: ['req:auto'],
+      }),
+    );
     click('Cancel');
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(apply).not.toHaveBeenCalled();
@@ -199,7 +243,10 @@ describe('Guided authoring', () => {
     const [frame, binding] = apply.mock.calls[0]![0];
     expect(frame?.data).toMatchObject({ bus_type: 'CAN_FD', can_id: 2, is_fd: true });
     expect(binding?.data.frame_binding).toEqual({
-      bus_ref: 'bus:fd', tx_ecu_ref: 'ecu:local', rx_ecu_refs: ['ecu:front'], frame_ref: frame?.data.id,
+      bus_ref: 'bus:fd',
+      tx_ecu_ref: 'ecu:local',
+      rx_ecu_refs: ['ecu:front'],
+      frame_ref: frame?.data.id,
     });
   });
 
@@ -210,7 +257,8 @@ describe('Guided authoring', () => {
     change('region', 'JP');
     await commitPreview();
     expect(apply.mock.calls[0]![0][0]?.data).toMatchObject({
-      id: 'base_2', features: { fog: true, region: 'JP' },
+      id: 'base_2',
+      features: { fog: true, region: 'JP' },
     });
   });
 

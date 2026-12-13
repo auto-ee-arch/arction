@@ -19,7 +19,9 @@
   outline: 2px solid var(--teal);
   outline-offset: -1px;
 }
-.studio :is(header, aside, nav, .bottom, .float, .destination, .modal, .notice, .welcome article) button,
+.studio
+  :is(header, aside, nav, .bottom, .float, .destination, .modal, .notice, .welcome article)
+  button,
 .welcome button {
   display: inline-flex;
   align-items: center;
@@ -552,18 +554,36 @@
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
 }
-.studio .designBar:empty { display: none; }
+.studio .designBar:empty {
+  display: none;
+}
 .studio .designBar > button {
   color: var(--teal);
   background: #193438;
   border: 1px solid #295051;
   padding: 4px 8px;
 }
-.crumbs { width: 100%; overflow: auto; white-space: nowrap; }
-.catalog { height: 100%; padding: 20px; overflow: auto; }
-.catalog h2 { font-size: 19px; font-weight: 600; }
-.catalog p, .assistant p { color: var(--dim); margin: 4px 0 16px; }
-.catalog button, .catalog .onboard {
+.crumbs {
+  width: 100%;
+  overflow: auto;
+  white-space: nowrap;
+}
+.catalog {
+  height: 100%;
+  padding: 20px;
+  overflow: auto;
+}
+.catalog h2 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.catalog p,
+.assistant p {
+  color: var(--dim);
+  margin: 4px 0 16px;
+}
+.catalog button,
+.catalog .onboard {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -575,17 +595,59 @@
   margin-bottom: 6px;
   width: 100%;
 }
-.catalog .onboard { border: 1px dashed #456075; color: var(--teal); padding: 28px; }
-.catalog button.active { border-color: var(--teal); }
-.catalog span { flex: 1; }
-.catalog small { color: var(--dim); font-size: 11px; display: block; }
-.catalog strong { font-weight: 550; }
-.assistant { width: min(590px, 85vw); }
-.assistant section { padding-right: 6px; }
-.assistant label { display: block; color: #b6cadd; margin: 0 0 13px; font-size: 12px; }
-.assistant label.inline { display: flex; }
-.assistant label input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--teal); }
-.assistant label :is(input, select, textarea) { margin-top: 4px; font-size: 14px; }
-.assistant .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
-.assistant summary { padding: 9px 0; border-top: 1px solid var(--line); cursor: pointer; }
-.assistant pre { overflow: auto; }
+.catalog .onboard {
+  border: 1px dashed #456075;
+  color: var(--teal);
+  padding: 28px;
+}
+.catalog button.active {
+  border-color: var(--teal);
+}
+.catalog span {
+  flex: 1;
+}
+.catalog small {
+  color: var(--dim);
+  font-size: 11px;
+  display: block;
+}
+.catalog strong {
+  font-weight: 550;
+}
+.assistant {
+  width: min(590px, 85vw);
+}
+.assistant section {
+  padding-right: 6px;
+}
+.assistant label {
+  display: block;
+  color: #b6cadd;
+  margin: 0 0 13px;
+  font-size: 12px;
+}
+.assistant label.inline {
+  display: flex;
+}
+.assistant label input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--teal);
+}
+.assistant label :is(input, select, textarea) {
+  margin-top: 4px;
+  font-size: 14px;
+}
+.assistant .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+.assistant summary {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.assistant pre {
+  overflow: auto;
+}

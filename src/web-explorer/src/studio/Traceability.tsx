@@ -129,7 +129,9 @@ function designLinks(rows: Row[]) {
 }
 
 function component(ref: unknown) {
-  return typeof ref === 'string' && ref.startsWith('comp:') ? ref.replace(/\.(in|out)\.[^.]+$/, '') : ref;
+  return typeof ref === 'string' && ref.startsWith('comp:')
+    ? ref.replace(/\.(in|out)\.[^.]+$/, '')
+    : ref;
 }
 
 export function Traceability({ rows, selected, pick }: Props) {
@@ -137,10 +139,13 @@ export function Traceability({ rows, selected, pick }: Props) {
   const objects = useMemo(() => rows.filter((row) => row.kind !== 'project'), [rows]);
   const byId = useMemo(() => new Map(objects.map((row) => [row.id, row])), [objects]);
   const { index, missing } = useMemo(() => designLinks(objects), [objects]);
-  const focus = byId.get(selected) ?? objects.find((row) => row.kind === 'requirements') ?? objects[0];
+  const focus =
+    byId.get(selected) ?? objects.find((row) => row.kind === 'requirements') ?? objects[0];
 
   if (!focus) {
-    return <p className="designTrace">Add a requirement or design object to start tracing links.</p>;
+    return (
+      <p className="designTrace">Add a requirement or design object to start tracing links.</p>
+    );
   }
   const { upstreamIds, downstreamIds } = traceEntityBidirectional(index, focus.id);
   const unresolved = missing.get(focus.id);
@@ -161,7 +166,10 @@ export function Traceability({ rows, selected, pick }: Props) {
           return (
             <button key={id} title={row.id} onClick={() => pick(id)}>
               <span>
-                <small>{kindOf(row)}{linked.has(id) && ' · Direct'}</small>
+                <small>
+                  {kindOf(row)}
+                  {linked.has(id) && ' · Direct'}
+                </small>
                 <strong>{nameOf(row)}</strong>
               </span>
               <ChevronRight size={15} />
@@ -174,7 +182,9 @@ export function Traceability({ rows, selected, pick }: Props) {
 
   return (
     <div className="designTrace">
-      <h2><GitBranch size={19} /> Traceability</h2>
+      <h2>
+        <GitBranch size={19} /> Traceability
+      </h2>
       <p>Choose an object to inspect its sources and see which objects a change could affect.</p>
       <select aria-label="Trace from" value={focus.id} onChange={(e) => pick(e.target.value)}>
         {objects.map((row) => (

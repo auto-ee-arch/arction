@@ -68,7 +68,18 @@ export function localLayout(key: string): Positions {
 export function storePosition(key: string, id: string, position: XYPosition) {
   localStorage.setItem(key, JSON.stringify({ ...localLayout(key), [id]: position }));
 }
-function Scene({ diagram, view, storage, selected, readOnly, enter, pick, link, edge, create }: Props) {
+function Scene({
+  diagram,
+  view,
+  storage,
+  selected,
+  readOnly,
+  enter,
+  pick,
+  link,
+  edge,
+  create,
+}: Props) {
   const flow = useReactFlow();
   const [positions, setPositions] = useState<Positions>({});
   const [layout, setLayout] = useState(0);
@@ -130,7 +141,8 @@ function Scene({ diagram, view, storage, selected, readOnly, enter, pick, link, 
       onDrop={(e) => {
         e.preventDefault();
         const kind = e.dataTransfer.getData('application/arction');
-        if (!readOnly && kind) create(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+        if (!readOnly && kind)
+          create(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       }}
     >
       <ReactFlow
@@ -153,7 +165,8 @@ function Scene({ diagram, view, storage, selected, readOnly, enter, pick, link, 
         onNodesChange={(changes) =>
           setPositions((prev) => {
             const next = { ...prev };
-            for (const c of changes) if (c.type === 'position' && c.position) next[c.id] = c.position;
+            for (const c of changes)
+              if (c.type === 'position' && c.position) next[c.id] = c.position;
             return next;
           })
         }

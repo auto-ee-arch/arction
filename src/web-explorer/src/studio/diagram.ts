@@ -22,17 +22,20 @@ function endpoint(data: Data = {}) {
 }
 
 function items(value: unknown): any[] {
-  return Array.isArray(value) ? value.filter(v => v != null) : [];
+  return Array.isArray(value) ? value.filter((v) => v != null) : [];
 }
 
 export function diagram(view: View, rows: Row[], parent = ''): Diagram {
   const nodes: Part[] = [];
   const edges: Link[] = [];
-  const functions = rows.filter(r => r.kind === 'functions');
-  const scope = functions.find(r => r.id === parent);
-  const local = functions.filter(r => scope ? r.data.parent_ref === scope.id :
-    !functions.some(p => p.id === r.data.parent_ref));
-  const visible = new Set([...local, ...(scope ? [scope] : [])].flatMap(r => items(r.data.component_refs)));
+  const functions = rows.filter((r) => r.kind === 'functions');
+  const scope = functions.find((r) => r.id === parent);
+  const local = functions.filter((r) =>
+    scope ? r.data.parent_ref === scope.id : !functions.some((p) => p.id === r.data.parent_ref),
+  );
+  const visible = new Set(
+    [...local, ...(scope ? [scope] : [])].flatMap((r) => items(r.data.component_refs)),
+  );
   for (const owner of rows) {
     const { id, kind, data: d } = owner;
     function node(key = id, type = kind, title = d.name || id, value = d) {
@@ -55,12 +58,19 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
         items(d.nodes).forEach((ecu: string, i: number) => link(ecu, id, d.bus_type, 'nodes', i));
     } else if (view === 'Deployment') {
       if (kind === 'ecus' || kind === 'logical_components') node();
-      if (kind === 'software_allocations') link(d.component_ref, d.ecu_ref, d.partition || 'Deployed');
+      if (kind === 'software_allocations')
+        link(d.component_ref, d.ecu_ref, d.partition || 'Deployed');
     } else if (view === 'Functions' || view === 'Interfaces') {
-      if (view === 'Functions' && kind === 'functions' && (local.includes(owner) || scope === owner)) {
+      if (
+        view === 'Functions' &&
+        kind === 'functions' &&
+        (local.includes(owner) || scope === owner)
+      ) {
         node();
         if (scope && owner !== scope) link(scope.id, id, 'Decomposes', 'parent_ref');
-        items(d.component_refs).forEach((ref, i) => link(id, ref, 'Implements', 'component_refs', i));
+        items(d.component_refs).forEach((ref, i) =>
+          link(id, ref, 'Implements', 'component_refs', i),
+        );
       }
       if (view === 'Functions' && functions.length && !visible.has(id)) continue;
       if (kind === 'logical_components') {
@@ -196,7 +206,9 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
     if (a.value.interface_ref !== b.value.interface_ref)
       throw Error('Select ports with matching interfaces.');
     const step = { from: a.id, to: b.id, interface: a.value.interface_ref };
-    return container ? append(container, 'steps', step) : create('functional_chains', { steps: [step] });
+    return container
+      ? append(container, 'steps', step)
+      : create('functional_chains', { steps: [step] });
   }
   if (pair === 'signals>frames')
     return append(b.owner, 'signals', { signal_ref: a.id, start_bit: 0, byte_order: 'intel' });
@@ -215,11 +227,18 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
       },
     });
   if (pair === 'networks>networks' && view === 'Network')
-    return create('signal_routings', { source_bus_ref: a.id, target_bus_ref: b.id, signal_ref: '' });
+    return create('signal_routings', {
+      source_bus_ref: a.id,
+      target_bus_ref: b.id,
+      signal_ref: '',
+    });
   if (pair === 'fuse>ecus') {
     if (b.value.power_in_redundant) throw Error('Disconnect an existing power input first.');
     return update(b.owner, {
-      [b.value.power_in ? 'power_in_redundant' : 'power_in']: { source_ref: a.id, max_current_a: 1 },
+      [b.value.power_in ? 'power_in_redundant' : 'power_in']: {
+        source_ref: a.id,
+        max_current_a: 1,
+      },
     });
   }
   if (pair === 'ecu_pin>port' || pair === 'ecu_pin>networks') {

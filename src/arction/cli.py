@@ -25,6 +25,7 @@ from arction.cli_commands import (
 )
 from arction.cli_commands.alm import alm_app
 from arction.cli_commands.analyze import analyze_app
+from arction.cli_commands.init import init_cmd
 from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
@@ -81,6 +82,7 @@ app.add_typer(safety_app, name="safety")
 app.add_typer(sysml_app, name="sysml")
 app.add_typer(alm_app, name="alm")
 app.command("trace")(trace_cmd)
+app.command("init")(init_cmd)
 
 # Re-export shared helpers for backwards compatibility with callers/tests
 _ = _print_diagnostics

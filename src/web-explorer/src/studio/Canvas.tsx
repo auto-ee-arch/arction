@@ -45,11 +45,12 @@ function Card({ data, selected }: NodeProps<Node<{ part: Part }>>) {
 }
 const nodeTypes = { part: Card };
 
-type Props = {
+export type Props = {
   diagram: Diagram;
   view: View;
   storage: string;
   selected?: string;
+  highlight?: string[];
   readOnly: boolean;
   enter?: (id: string) => void;
   pick: (id: string, part: string) => void;
@@ -74,6 +75,7 @@ function Scene({
   storage,
   selected,
   readOnly,
+  highlight = [],
   enter,
   pick,
   link,
@@ -114,6 +116,7 @@ function Scene({
     measured: { width: 222, height: 89 },
     data: { part },
     selected: selected === part.owner.id,
+    style: {opacity: highlight.length && !highlight.includes(part.id) ? 0.26 : 1},
     position: positions[part.id] ?? { x: (i % 4) * 272, y: Math.floor(i / 4) * 142 },
   }));
   const edges = diagram.edges.map((e) => ({
@@ -126,7 +129,8 @@ function Scene({
         : e.label?.length > 12
           ? e.label.slice(0, 10) + '…'
           : e.label,
-    style: { stroke: selected === e.owner.id ? '#51e0c3' : '#6386a6', strokeWidth: 1.7 },
+    style: { stroke: selected === e.owner.id ? '#51e0c3' : '#6386a6', strokeWidth: 1.7,
+      opacity: highlight.length && !highlight.includes(e.owner.id) ? 0.15 : 1 },
     labelStyle: { fill: '#c8d8e9', fontSize: 11 },
     labelBgStyle: { fill: '#162433' },
     markerEnd: { type: MarkerType.ArrowClosed, color: '#6386a6' },
@@ -157,6 +161,7 @@ function Scene({
         onNodeDoubleClick={(_, n) => {
           if (n.data.part.kind === 'functions') enter?.(n.id);
         }}
+        onPaneClick={()=>pick('','')}
         onNodeClick={(_, n) => pick(n.data.part.owner.id, n.id)}
         onEdgeClick={(_, e) => {
           const entry = diagram.edges.find((a) => a.id === e.id);

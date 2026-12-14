@@ -20,6 +20,7 @@ from arction.drc.network import (
     BusLoadRule,
     EthernetSomeIpIsolationRule,
     OrphanOrUnroutedSignalRule,
+    PhysicalNetworkRule,
     compute_bus_loads,
     occupied_bits,
 )
@@ -37,12 +38,13 @@ from arction.schema.project import ArctionConfig
 def create_default_engine(
     config: ArctionConfig | None = None, *, plugins: bool = True
 ) -> DRCEngine:
-    """Create a DRCEngine preloaded with all 16 built-in automotive DRC rules + plugins."""
+    """Create a DRCEngine preloaded with all built-in automotive DRC rules + plugins."""
     rules: list[BaseRule] = [
         BitOverlapAndBoundsRule(),
         BusLoadRule(),
         OrphanOrUnroutedSignalRule(),
         EthernetSomeIpIsolationRule(),
+        PhysicalNetworkRule(),
         PinCapabilityMatchRule(),
         WakeupPathConsistencyRule(),
         FuseAndPowerBudgetRule(),
@@ -76,6 +78,7 @@ __all__ = [
     "HarnessConsistencyRule",
     "LatencyBudgetRule",
     "OrphanOrUnroutedSignalRule",
+    "PhysicalNetworkRule",
     "PinCapabilityMatchRule",
     "RedundancyIndependenceRule",
     "SafetySignalProtectionRule",

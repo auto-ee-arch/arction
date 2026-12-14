@@ -34,7 +34,7 @@ from arction.schema.interfaces import (
 from arction.schema.project import ArctionConfig
 from arction.schema.requirements import RequirementsFile, RequirementStub
 from arction.schema.safety import FmeaRating, SafetyFile
-from arction.schema.topology import ECU, NetworkBus, PowerDomain, TopologyFile
+from arction.schema.topology import ECU, EthernetLink, NetworkBus, PowerDomain, TopologyFile
 from arction.schema.variants import FeatureFlag, VariantsFile, VehicleVariant
 
 
@@ -94,7 +94,9 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="topology",
         model=TopologyFile,
         schema_filename="topology.schema.json",
-        allowed_keys=frozenset({"ecus", "networks", "power_domains", "harnesses"}),
+        allowed_keys=frozenset(
+            {"ecus", "networks", "ethernet_links", "power_domains", "harnesses"}
+        ),
     ),
     LayerSpec(
         directory="deployment",
@@ -148,6 +150,7 @@ class LoadedProject:
     dtcs: list[DiagnosticDtc] = field(default_factory=list)
     ecus: list[ECU] = field(default_factory=list)
     networks: list[NetworkBus] = field(default_factory=list)
+    ethernet_links: list[EthernetLink] = field(default_factory=list)
     power_domains: list[PowerDomain] = field(default_factory=list)
     harnesses: list[Harness] = field(default_factory=list)
     software_allocations: list[SoftwareAllocation] = field(default_factory=list)
@@ -477,10 +480,12 @@ def _merge_parsed_file(
     elif isinstance(parsed, TopologyFile):
         project.ecus.extend(parsed.ecus)
         project.networks.extend(parsed.networks)
+        project.ethernet_links.extend(parsed.ethernet_links)
         project.power_domains.extend(parsed.power_domains)
         project.harnesses.extend(parsed.harnesses)
         _record_list_locations(raw, "ecus", rel_file, project, nested_key="connectors")
         _record_list_locations(raw, "networks", rel_file, project)
+        _record_list_locations(raw, "ethernet_links", rel_file, project)
         _record_list_locations(raw, "power_domains", rel_file, project, nested_key="channels")
         _record_list_locations(
             raw,

@@ -228,6 +228,8 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
     for ecu in graph.ecus.values():
         eff_asil = max(ecu.asil, ecu.asil_capability)
         snaps[ecu.id] = (ecu.model_dump(mode="json"), eff_asil)
+    for link in graph.ethernet_links.values():
+        snaps[link.id] = (link.model_dump(mode="json"), link.asil)
     for bus in graph.buses.values():
         eff = bus.asil
         for bind in graph.frame_bindings_by_bus.get(bus.id, []):

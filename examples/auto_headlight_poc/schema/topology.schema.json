@@ -69,6 +69,20 @@
           "title": "Ecu Type",
           "type": "string"
         },
+        "ethernet_ports": {
+          "items": {
+            "$ref": "#/$defs/EthernetPort"
+          },
+          "title": "Ethernet Ports",
+          "type": "array"
+        },
+        "ethernet_switches": {
+          "items": {
+            "$ref": "#/$defs/EthernetSwitch"
+          },
+          "title": "Ethernet Switches",
+          "type": "array"
+        },
         "id": {
           "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
           "title": "Id",
@@ -201,6 +215,216 @@
         "pin"
       ],
       "title": "EcuPinEndpoint",
+      "type": "object"
+    },
+    "EthernetEndpoint": {
+      "additionalProperties": false,
+      "description": "A port is addressed within its owning ECU.",
+      "properties": {
+        "ecu_ref": {
+          "pattern": "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Ecu Ref",
+          "type": "string"
+        },
+        "port": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Port",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ecu_ref",
+        "port"
+      ],
+      "title": "EthernetEndpoint",
+      "type": "object"
+    },
+    "EthernetLink": {
+      "additionalProperties": false,
+      "description": "A point-to-point physical cable separate from logical domain membership.",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/EthernetEndpoint"
+        },
+        "asil": {
+          "$ref": "#/$defs/ASIL",
+          "default": "QM"
+        },
+        "b": {
+          "$ref": "#/$defs/EthernetEndpoint"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "harness_ref": {
+          "anyOf": [
+            {
+              "pattern": "^hrn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Harness Ref"
+        },
+        "id": {
+          "pattern": "^link:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "req_refs": {
+          "items": {
+            "pattern": "^(REQ-[A-Z0-9][A-Z0-9_-]*|req:[a-z0-9][a-z0-9._-]*)$",
+            "type": "string"
+          },
+          "title": "Req Refs",
+          "type": "array"
+        },
+        "speed_mbps": {
+          "enum": [
+            100,
+            1000
+          ],
+          "title": "Speed Mbps",
+          "type": "integer"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "variants": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Variants"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "a",
+        "b",
+        "speed_mbps"
+      ],
+      "title": "EthernetLink",
+      "type": "object"
+    },
+    "EthernetPort": {
+      "additionalProperties": false,
+      "description": "ECU-local Ethernet PHY. An empty VLAN list passes all VLANs.",
+      "properties": {
+        "connector_id": {
+          "anyOf": [
+            {
+              "pattern": "^conn:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Connector Id"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "phy": {
+          "enum": [
+            "100BASE-T1",
+            "1000BASE-T1"
+          ],
+          "title": "Phy",
+          "type": "string"
+        },
+        "pins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Pins",
+          "type": "array"
+        },
+        "speed_mbps": {
+          "enum": [
+            100,
+            1000
+          ],
+          "title": "Speed Mbps",
+          "type": "integer"
+        },
+        "vlan_ids": {
+          "items": {
+            "maximum": 4094,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Vlan Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "phy",
+        "speed_mbps"
+      ],
+      "title": "EthernetPort",
+      "type": "object"
+    },
+    "EthernetSwitch": {
+      "additionalProperties": false,
+      "description": "An embedded switch bridges its named ports, subject to VLAN filters.",
+      "properties": {
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "ports": {
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Ports",
+          "type": "array"
+        },
+        "vlan_ids": {
+          "items": {
+            "maximum": 4094,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Vlan Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "ports"
+      ],
+      "title": "EthernetSwitch",
       "type": "object"
     },
     "FuseChannel": {
@@ -483,7 +707,7 @@
     },
     "NetworkBus": {
       "additionalProperties": false,
-      "description": "Physical communication bus or Automotive Ethernet segment.",
+      "description": "Shared CAN/LIN bus or logical Automotive Ethernet domain.",
       "properties": {
         "asil": {
           "$ref": "#/$defs/ASIL",
@@ -503,6 +727,16 @@
           ],
           "title": "Bus Type",
           "type": "string"
+        },
+        "controller_names": {
+          "patternProperties": {
+            "^ecu:[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            }
+          },
+          "title": "Controller Names",
+          "type": "object"
         },
         "data_bitrate_kbps": {
           "anyOf": [
@@ -1053,6 +1287,13 @@
         "$ref": "#/$defs/ECU"
       },
       "title": "Ecus",
+      "type": "array"
+    },
+    "ethernet_links": {
+      "items": {
+        "$ref": "#/$defs/EthernetLink"
+      },
+      "title": "Ethernet Links",
       "type": "array"
     },
     "harnesses": {

@@ -4,11 +4,21 @@ from pathlib import Path
 
 import pytest
 
+from arction.core.diff import diff_projects
 from arction.core.ethernet import physical_path
 from arction.core.graph import build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_ecu_graph, slice_project_variant
 from arction.drc import PhysicalNetworkRule, Severity
+from arction.exporters.arxml import render_arxml
+from arction.exporters.diagram import render_topology_d2, render_topology_mermaid
+from arction.exporters.graph_json import build_graph_json_payload
+from arction.exporters.icd import render_icd_markdown
+from arction.exporters.sysmlv2 import (
+    build_sysmlv2_elements,
+    render_sysmlv2_textual,
+    validate_sysml_json,
+)
 
 TOPOLOGY = """
 ecus:
@@ -181,3 +191,112 @@ def test_variant_specific_occupancy(tmp_path: Path) -> None:
         graph, errors = build_graph(slice_project_variant(project, variant))
         assert not errors
         assert physical_path(graph, 7, "ecu:a", "ecu:c") == [first, "link:right"]
+
+
+def test_harness_pair_and_pin_integrity(tmp_path: Path) -> None:
+    mapped = TOPOLOGY.replace("name: Left", "name: Left\n  harness_ref: hrn:pair")
+    for ecu, name in (("a", "ext"), ("b", "left")):
+        mapped = mapped.replace(
+            f"  ethernet_ports:\n    - {{name: {name}, phy: 100BASE-T1",
+            f"""  connectors:
+    - id: conn:{ecu}
+      pins:
+        - {{pin: plus, role: ETH_100BASE_T1}}
+        - {{pin: minus, role: ETH_100BASE_T1}}
+  ethernet_ports:
+    - {{name: {name}, connector_id: 'conn:{ecu}', pins: [plus, minus], phy: 100BASE-T1""",
+            1,
+        )
+    mapped += """
+harnesses:
+- id: hrn:pair
+  name: Pair
+  wires:
+"""
+    for pin in ("plus", "minus"):
+        mapped += f"""
+    - id: wire:{pin}
+      from: {{kind: ecu_pin, ecu_ref: 'ecu:a', connector_id: 'conn:a', pin: {pin}}}
+      to: {{kind: ecu_pin, ecu_ref: 'ecu:b', connector_id: 'conn:b', pin: {pin}}}
+      cross_section_mm2: 0.35
+"""
+    graph, errors = build_graph(load(tmp_path, mapped))
+    assert not errors
+    assert graph.nx_graph.has_edge("link:left", "hrn:pair")
+    for old, new, code in (
+        ("role: ETH_100BASE_T1", "role: GPIO_IN", "ETH-PIN"),
+        ("pins: [plus, minus]", "pins: [plus, plus]", "ETH-PIN"),
+        ("connector_id: 'conn:a'", "connector_id: 'conn:x'", "ETH-PIN"),
+        ("'conn:b', pin: minus", "'conn:b', pin: plus", "ETH-HARNESS"),
+    ):
+        _, errors = build_graph(load(tmp_path, mapped.replace(old, new, 1)))
+        assert any(e.code == code for e in errors), errors
+
+
+def test_rejects_forwarding_loops_but_allows_independent_hosts(tmp_path: Path) -> None:
+    dual = (
+        TOPOLOGY.replace(
+            "  name: Sensor",
+            """  name: Sensor
+  ethernet_switches: [{name: ingress, ports: [ext, backup]}]""",
+        )
+        .replace(
+            "  ethernet_ports:",
+            "  ethernet_ports:\n    - {name: backup, phy: 100BASE-T1, speed_mbps: 100}",
+            1,
+        )
+        .replace(
+            "networks:",
+            """
+- id: link:backup
+  name: Backup
+  speed_mbps: 100
+  a: {ecu_ref: 'ecu:a', port: backup}
+  b: {ecu_ref: 'ecu:b', port: spare}
+networks:""",
+        )
+    )
+    _, errors = build_graph(load(tmp_path, dual))
+    assert any(e.code == "ETH-CYCLE" for e in errors)
+    independent = dual.replace("  ethernet_switches: [{name: ingress, ports: [ext, backup]}]", "")
+    assert not build_graph(load(tmp_path, independent))[1]
+
+
+def test_internal_vlan_filter_and_service_on_unspecified_domain(tmp_path: Path) -> None:
+    blocked = TOPOLOGY.replace("name: left, phy", "name: left, vlan_ids: [4], phy")
+    graph, errors = build_graph(load(tmp_path, blocked))
+    assert [e.code for e in errors] == ["ETH-UNREACHABLE"]
+    assert physical_path(graph, 7, "ecu:a", "ecu:c") is None
+    graph, errors = build_graph(load(tmp_path, blocked.replace("vlan_id: 7", ""), service=True))
+    assert not errors
+    assert any(f.severity == Severity.ERROR for f in PhysicalNetworkRule().check(graph))
+
+
+def test_exports_and_diff_include_physical_resources(tmp_path: Path) -> None:
+    project = load(tmp_path)
+    graph, errors = build_graph(project)
+    assert not errors
+    payload = build_graph_json_payload(graph)
+    physical = payload["viewpoints"]["physical"]
+    assert not physical["buses"]
+    assert physical["ecus"][1]["ethernet_switches"][0]["name"] == "sw"
+    assert [edge["id"] for edge in physical["edges"]] == ["link:left", "link:right"]
+    assert physical["ethernet_links"][0]["a"]["port"] == "ext"
+    assert payload["viewpoints"]["network"]["buses"][0]["id"] == "bus:vision"
+    assert payload["entities"]["link:left"]["kind"] == "ethernet_link"
+    assert payload["traceability"]["backward"]["link:left"] == ["ecu:a", "ecu:b"]
+    for drawing in (render_topology_mermaid(graph), render_topology_d2(graph)):
+        assert "ext / 100 Mbps / left" in drawing
+        assert "Vision" not in drawing
+    assert "link:left" in render_icd_markdown(graph)
+    assert "Arction:EthernetLink" in render_arxml(graph)
+    assert "connect a.ext to b.left;" in render_sysmlv2_textual(graph)
+    assert not validate_sysml_json(build_sysmlv2_elements(graph))
+    report = diff_projects(
+        project,
+        load(tmp_path, TOPOLOGY.replace("name: Left", "name: First")),
+        base_label="source",
+        head_label="target",
+    )
+    assert report.modified_entities == ["link:left"]
+    assert {"ecu:a", "ecu:b"}.issubset(report.affected_ecus)

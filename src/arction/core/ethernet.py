@@ -9,13 +9,21 @@ from typing import TYPE_CHECKING
 import networkx as nx
 
 from arction.core.loader import Diagnostic
-from arction.schema.topology import EthernetLink, EthernetPort, EthernetSwitch
+from arction.schema.harness import EcuPinEndpoint, Harness
+from arction.schema.topology import EthernetLink, EthernetPort, EthernetSwitch, NetworkBus
 
 if TYPE_CHECKING:
     from arction.core.graph import ArchitectureGraph
 
 PortKey = tuple[str, str]
 PinKey = tuple[str, str, str]
+
+
+def has_physical_members(graph: ArchitectureGraph, bus: NetworkBus) -> bool:
+    """Distinguish mapped Ethernet domains from legacy logical-only records."""
+    return bus.bus_type == "AUTOMOTIVE_ETHERNET" and any(
+        graph.ecus[e].ethernet_ports for e in bus.nodes if e in graph.ecus
+    )
 
 
 def _fabric(graph: ArchitectureGraph, vlan: int | None) -> nx.Graph:
@@ -44,6 +52,31 @@ def _fabric(graph: ArchitectureGraph, vlan: int | None) -> nx.Graph:
 
 def _endpoints(link: EthernetLink) -> tuple[PortKey, PortKey]:
     return (link.a.ecu_ref, link.a.port), (link.b.ecu_ref, link.b.port)
+
+
+def _wire_pair(harness: Harness, link: EthernetLink, ports: dict[PortKey, EthernetPort]) -> bool:
+    """Verify two separate conductors through the assigned harness, including inline joints."""
+    terminals: list[set[EcuPinEndpoint]] = []
+    for key in _endpoints(link):
+        port = ports.get(key)
+        if not port or not port.connector_id or len(port.pins) != 2:
+            return True  # Optional details are reported by DRC when absent.
+        terminals.append(
+            {
+                EcuPinEndpoint(ecu_ref=key[0], connector_id=port.connector_id, pin=pin)
+                for pin in port.pins
+            }
+        )
+    wiring = nx.Graph()
+    wiring.add_edges_from((w.from_end, w.to_end) for w in harness.wires)
+    sources, targets = terminals
+    for source in sources:
+        if source not in wiring:
+            return False
+        net = nx.node_connected_component(wiring, source)
+        if len(net & sources) != 1 or len(net & targets) != 1:
+            return False
+    return True
 
 
 def physical_path(
@@ -83,9 +116,7 @@ def _reachability(graph: ArchitectureGraph) -> list[Diagnostic]:
     # An intermediate ECU may participate in several disconnected components.
     islands: dict[int | None, dict[str, set[int]]] = {}
     for bus in graph.sorted_values(graph.buses):
-        if bus.bus_type != "AUTOMOTIVE_ETHERNET":
-            continue
-        if not any(graph.ecus[e].ethernet_ports for e in bus.nodes if e in graph.ecus):
+        if not has_physical_members(graph, bus):
             continue  # Logical-only legacy domain.
         vlan = bus.vlan_id
         if vlan not in islands:
@@ -204,6 +235,14 @@ def validate_physical_network(
                 issue("ETH-HARNESS", link.id, f"Unknown harness '{link.harness_ref}'.")
             else:
                 graph.nx_graph.add_edge(link.id, link.harness_ref, kind="USES_HARNESS")
+                harness = graph.harnesses[link.harness_ref]
+                if enforce_slots and harness.wires and not _wire_pair(harness, link, ports):
+                    issue(
+                        "ETH-HARNESS",
+                        link.id,
+                        f"'{harness.name}' must connect the two mapped pin pairs for '{link.name}' "
+                        "with separate conductors.",
+                    )
 
     if enforce_slots and not errors and ports:
         errors.extend(_reachability(graph))

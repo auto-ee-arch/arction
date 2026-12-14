@@ -201,6 +201,8 @@ def compute_entity_artifacts(
             ]
         )
 
+    for cable in graph.sorted_values(graph.ethernet_links):
+        mapping[cable.id] = _keep(["icd/icd.md", "sysmlv2/model.json", *arxml_files])
     for bus in graph.sorted_values(graph.buses):
         mapping[bus.id] = _keep(
             [*_bus_artifacts(bus.id), "harness/wire_list.csv", "safety/fmea.json"]
@@ -272,6 +274,7 @@ def build_trace_matrix(
         graph.frames,
         graph.services,
         graph.ecus,
+        graph.ethernet_links,
         graph.buses,
         graph.power_domains,
         graph.fuse_channels,

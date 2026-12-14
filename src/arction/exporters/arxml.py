@@ -638,6 +638,15 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
         if ecu.req_refs:
             ecu_meta.append(("req_refs", ",".join(sorted(ecu.req_refs))))
         _add_sdg(ecu_ad, "Arction:ECU", ecu_meta)
+        # Preserve physical wiring in named metadata groups. Ethernet clusters
+        # and service endpoints continue to describe the logical networks.
+        for eth in sorted(ecu.ethernet_ports, key=lambda p: p.name):
+            _add_sdg(ecu_ad, "Arction:EthernetPort", [("port", eth.model_dump_json())])
+        for switch in sorted(ecu.ethernet_switches, key=lambda s: s.name):
+            _add_sdg(ecu_ad, "Arction:EthernetSwitch", [("switch", switch.model_dump_json())])
+        for cable in graph.sorted_values(graph.ethernet_links):
+            if cable.a.ecu_ref == ecu.id:
+                _add_sdg(ecu_ad, "Arction:EthernetLink", [("link", cable.model_dump_json())])
 
         tx_fids = sorted(ecu_tx_pdus.get(ecu.id, set()))
         rx_fids = sorted(ecu_rx_pdus.get(ecu.id, set()))
@@ -781,6 +790,10 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
             if bus.data_bitrate_kbps is not None:
                 bus_meta.append(("data_bitrate_kbps", str(bus.data_bitrate_kbps)))
             _add_sdg(c_ad, "Arction:Bus", bus_meta)
+            for member, controller in sorted(bus.controller_names.items()):
+                _add_sdg(
+                    c_ad, "Arction:Controller", [("ecu_ref", member), ("name", controller)]
+                )
 
             if bus.bus_type == "LIN":
                 vars_el = _sub(cluster, "LIN-CLUSTER-VARIANTS")

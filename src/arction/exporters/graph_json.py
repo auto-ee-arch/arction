@@ -16,6 +16,7 @@ from typing import Any
 from arction.analysis.latency import analyze_latency
 from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
 from arction.analysis.traceability import build_trace_matrix
+from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_project_variant
@@ -559,9 +560,24 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     a.component_ref for a in graph.allocations_by_ecu.get(ecu.id, [])
                 ),
                 "connectors": connectors_out,
+                **(
+                    {
+                        "ethernet_ports": [
+                            p.model_dump(mode="json") for p in ecu.ethernet_ports
+                        ],
+                        "ethernet_switches": [
+                            s.model_dump(mode="json") for s in ecu.ethernet_switches
+                        ],
+                    }
+                    if ecu.ethernet_ports
+                    else {}
+                ),
             }
         )
 
+    physical_buses = [
+        bus for bus in graph.sorted_values(graph.buses) if not has_physical_members(graph, bus)
+    ]
     buses_out = [
         {
             "id": bus.id,
@@ -572,8 +588,9 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "vlan_id": bus.vlan_id,
             "wake_capable": bus.wake_capable,
             "nodes": sorted(set(bus.nodes)),
+            **({"controller_names": bus.controller_names} if bus.controller_names else {}),
         }
-        for bus in graph.sorted_values(graph.buses)
+        for bus in physical_buses
     ]
 
     nodes_out: list[dict[str, Any]] = [
@@ -596,12 +613,22 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "asil": bus.asil.value,
             "wake_capable": bus.wake_capable,
         }
-        for bus in graph.sorted_values(graph.buses)
+        for bus in physical_buses
     ]
 
     edges_out: list[dict[str, Any]] = []
     seen_links: set[tuple[str, str]] = set()
-    for bus in graph.sorted_values(graph.buses):
+    for cable in graph.sorted_values(graph.ethernet_links):
+        edges_out.append(
+            {
+                "id": cable.id,
+                "kind": "ethernet_link",
+                "source": cable.a.ecu_ref,
+                "target": cable.b.ecu_ref,
+                "label": f"{cable.a.port} · {cable.speed_mbps} Mbps · {cable.b.port}",
+            }
+        )
+    for bus in physical_buses:
         for ecu_id in sorted(set(bus.nodes)):
             if ecu_id in graph.ecus:
                 seen_links.add((ecu_id, bus.id))
@@ -615,6 +642,9 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     }
                 )
     for pm in graph.sorted_values(graph.pinouts):
+        target_bus = graph.buses.get(pm.logical_ref)
+        if target_bus and has_physical_members(graph, target_bus):
+            continue
         if pm.logical_ref.startswith("bus:") and (pm.ecu_ref, pm.logical_ref) not in seen_links:
             seen_links.add((pm.ecu_ref, pm.logical_ref))
             edges_out.append(
@@ -675,6 +705,13 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
         "ecus": ecus_out,
         "buses": buses_out,
         "harnesses": harnesses_out,
+        **(
+            {"ethernet_links": [
+                cable.model_dump(mode="json") for cable in graph.sorted_values(graph.ethernet_links)
+            ]}
+            if graph.ethernet_links
+            else {}
+        ),
         "nodes": nodes_out,
         "edges": edges_out,
     }
@@ -1009,6 +1046,7 @@ def _build_traceability(
         | set(graph.services)
         | set(graph.buses)
         | set(graph.ecus)
+        | set(graph.ethernet_links)
         | set(graph.fuse_channels)
         | set(graph.power_domains)
         | set(graph.harnesses)
@@ -1048,6 +1086,7 @@ def _build_traceability(
         graph.frames,
         graph.services,
         graph.ecus,
+        graph.ethernet_links,
         graph.buses,
         graph.power_domains,
         graph.harnesses,
@@ -1138,6 +1177,13 @@ def _build_traceability(
     for pinout in graph.pinouts.values():
         link(pinout.ecu_ref, pinout.id)
         link(pinout.id, pinout.logical_ref)
+
+    # Terminating a cable does not imply forwarding to other ports on that ECU.
+    for cable in graph.ethernet_links.values():
+        link(cable.a.ecu_ref, cable.id)
+        link(cable.b.ecu_ref, cable.id)
+        if cable.harness_ref:
+            link(cable.id, cable.harness_ref)
 
     # Harness -> Wire -> ECU/Fuse/Bus
     for hrn in graph.harnesses.values():
@@ -1334,6 +1380,19 @@ def _build_search_index(
                 "tags": sorted(bus.tags),
             }
         )
+    for cable in graph.sorted_values(graph.ethernet_links):
+        items.append(
+            {
+                "id": cable.id,
+                "kind": "ethernet_link",
+                "name": cable.name,
+                "subtitle": f"{cable.a.port} · {cable.speed_mbps} Mbps · {cable.b.port}",
+                "asil": cable.asil.value,
+                "viewpoint": "physical",
+                "req_refs": sorted(cable.req_refs),
+                "tags": sorted(cable.tags),
+            }
+        )
     for ecu in graph.sorted_values(graph.ecus):
         items.append(
             {
@@ -1528,6 +1587,9 @@ def _build_entities_index(
         }
     for ecu in graph.sorted_values(graph.ecus):
         dump = ecu.model_dump(mode="json")
+        for field in ("ethernet_ports", "ethernet_switches"):
+            if not dump[field]:
+                del dump[field]
         entities[ecu.id] = {
             "kind": "ecu",
             "name": ecu.name,
@@ -1540,8 +1602,19 @@ def _build_entities_index(
                 "ip_address": ecu.ip_address,
             },
         }
+    for cable in graph.sorted_values(graph.ethernet_links):
+        dump = cable.model_dump(mode="json")
+        entities[cable.id] = {
+            "kind": "ethernet_link",
+            "name": cable.name,
+            "asil": cable.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {k: dump[k] for k in ("a", "b", "speed_mbps", "harness_ref")},
+        }
     for bus in graph.sorted_values(graph.buses):
         dump = bus.model_dump(mode="json")
+        if not bus.controller_names:
+            del dump["controller_names"]
         entities[bus.id] = {
             "kind": "bus",
             "name": bus.name,
@@ -1764,6 +1837,7 @@ def build_graph_json_payload(
         "frames": len(graph.frames),
         "services": len(graph.services),
         "ecus": len(graph.ecus),
+        **({"ethernet_links": len(graph.ethernet_links)} if graph.ethernet_links else {}),
         "buses": len(graph.buses),
         "power_domains": len(graph.power_domains),
         "fuse_channels": len(graph.fuse_channels),

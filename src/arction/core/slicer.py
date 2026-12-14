@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from arction.core.design import function_requirements
-from arction.core.ethernet import physical_path
+from arction.core.ethernet import has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject
 from arction.core.variant_expr import evaluate_variant_spec
@@ -614,9 +614,13 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         cable.id for cable in graph.ethernet_links.values()
         if ecu_id in (cable.a.ecu_ref, cable.b.ecu_ref)
     }
+    service_members: dict[str, set[str]] = {}
     for binding in kept_bindings:
         service = binding.service_binding
         if service:
+            service_members.setdefault(service.bus_ref, set()).update(
+                (service.provider_ecu_ref, *service.consumer_ecu_refs)
+            )
             for consumer in service.consumer_ecu_refs:
                 hops = physical_path(graph, service.vlan_id, service.provider_ecu_ref, consumer)
                 cables.update(hops or [])
@@ -665,8 +669,9 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         target_bus = graph.buses.get(bus_id)
         if target_bus is not None:
             members = [n for n in target_bus.nodes if n in valid_ecu_ids]
-            if target_bus.bus_type == "AUTOMOTIVE_ETHERNET" and graph.ethernet_links:
-                members = [n for n in members if n == ecu_id or n in eth_peer_ecu_ids]
+            if has_physical_members(graph, target_bus):
+                participants = service_members.get(bus_id, set())
+                members = [n for n in members if n == ecu_id or n in participants]
             sliced_buses.append(
                 _strip_variant_expr(
                     target_bus.model_copy(

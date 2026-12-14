@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from arction.analysis.latency import compute_frame_tx_time_ms
-from arction.core.ethernet import physical_path
+from arction.core.ethernet import has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
@@ -847,6 +847,8 @@ class PhysicalNetworkRule(BaseRule):
             occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
             if link.harness_ref is None:
                 report(link.id, f"'{link.name}' has no harness assignment.")
+            elif (h := graph.harnesses.get(link.harness_ref)) is not None and not h.wires:
+                report(link.id, f"'{link.name}' has no harness wires yet.")
         for ecu in graph.sorted_values(graph.ecus):
             for port in ecu.ethernet_ports:
                 owner = f"{ecu.name} · {port.name}"
@@ -863,7 +865,7 @@ class PhysicalNetworkRule(BaseRule):
             bus = graph.buses.get(service.bus_ref)
             if bus is None or bus.vlan_id is not None:
                 continue
-            if not any(graph.ecus[e].ethernet_ports for e in bus.nodes if e in graph.ecus):
+            if not has_physical_members(graph, bus):
                 continue
             for consumer in service.consumer_ecu_refs:
                 path = physical_path(graph, service.vlan_id, service.provider_ecu_ref, consumer)

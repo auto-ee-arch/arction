@@ -472,6 +472,28 @@ def build_sysmlv2_elements(
             extra={"definition": [{"@id": edef_uid}]},
         )
         ecu_usage_ids[ecu.id] = euse_uid
+        for eth in ecu.ethernet_ports:
+            _add(
+                f"{ecu.id}::ethernet::{eth.name}",
+                "PortUsage",
+                eth.name,
+                owner_id=euse_uid,
+                extra=eth.model_dump(mode="json", exclude={"name"}),
+            )
+        for switch in ecu.ethernet_switches:
+            _add(
+                f"{ecu.id}::switch::{switch.name}",
+                "PartUsage",
+                switch.name,
+                owner_id=euse_uid,
+                extra={
+                    "vlan_ids": switch.vlan_ids,
+                    "ports": [
+                        {"@id": sysml_uuid(proj, f"{ecu.id}::ethernet::{name}")}
+                        for name in sorted(switch.ports)
+                    ],
+                },
+            )
         for conn in ecu.connectors:
             c_uid = _add(
                 f"{ecu.id}::{conn.id}",
@@ -490,6 +512,23 @@ def build_sysmlv2_elements(
         _add_metadata(ecu.id, euse_uid, asil=ecu.asil.value, variants=ecu.variants, tags=ecu.tags)
         _add_satisfies(ecu.id, euse_uid, ecu.req_refs)
 
+    for cable in graph.sorted_values(graph.ethernet_links):
+        a = sysml_uuid(proj, f"{cable.a.ecu_ref}::ethernet::{cable.a.port}")
+        b = sysml_uuid(proj, f"{cable.b.ecu_ref}::ethernet::{cable.b.port}")
+        cable_uid = _add(
+            cable.id,
+            "ConnectionUsage",
+            _sysml_ident(cable.name),
+            owner_id=vehicle_uid,
+            extra={
+                "source": [{"@id": a}],
+                "target": [{"@id": b}],
+                "speed_mbps": cable.speed_mbps,
+                "harness_ref": cable.harness_ref,
+            },
+        )
+        _add_satisfies(cable.id, cable_uid, cable.req_refs)
+
     for bus in graph.sorted_values(graph.buses):
         b_uid = _add(
             bus.id,
@@ -500,6 +539,7 @@ def build_sysmlv2_elements(
                 "bus_type": bus.bus_type,
                 "bitrate_kbps": bus.bitrate_kbps,
                 "data_bitrate_kbps": bus.data_bitrate_kbps,
+                **({"controller_names": bus.controller_names} if bus.controller_names else {}),
             },
         )
         for nid in sorted(bus.nodes):
@@ -755,6 +795,8 @@ def render_sysmlv2_textual(
         lines.append(f'      attribute ecu_type : String = "{ecu.ecu_type}";')
         lines.append(f'      attribute asil_capability : String = "{ecu.asil_capability.value}";')
         lines.append(f'      attribute os_platform : String = "{ecu.os_platform}";')
+        for eth in ecu.ethernet_ports:
+            lines.append(f"      port {eth.name};")
         lines.append("    }")
     for bus in graph.sorted_values(graph.buses):
         bname = _sysml_ident(bus.name)
@@ -775,6 +817,10 @@ def render_sysmlv2_textual(
     for ecu in graph.sorted_values(graph.ecus):
         euse = _sysml_ident(ecu.id.removeprefix("ecu:"))
         lines.append(f"      part {euse} : {_sysml_ident(ecu.name)};")
+    for cable in graph.sorted_values(graph.ethernet_links):
+        src_name = _sysml_ident(cable.a.ecu_ref.removeprefix("ecu:"))
+        dst_name = _sysml_ident(cable.b.ecu_ref.removeprefix("ecu:"))
+        lines.append(f"      connect {src_name}.{cable.a.port} to {dst_name}.{cable.b.port};")
     lines.append("    }")
     lines.append("  }")
     lines.append("")

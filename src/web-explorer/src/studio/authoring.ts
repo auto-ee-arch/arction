@@ -158,8 +158,8 @@ export function buildChanges(project: State, stage: Assistant, values: Data): Dr
       break;
     }
     case 'Topology':
-      for (const kind of ['ecus', 'networks'])
-        for (const item of values.topology[kind]) create(kind, item.name, item);
+      for (const kind of ['ecus', 'networks', 'ethernet_links'])
+        for (const item of list(values.topology[kind])) create(kind, item.name, item);
       break;
     case 'Deployment':
       for (const [component, ecu] of Object.entries<string>(values.assignments)) {

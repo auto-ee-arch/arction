@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useEthernetSetup } from './EthernetSetup';
 import { assistants, buildChanges, caption, list, records, type Assistant } from './authoring';
 import { label, type State, type Row, type Draft, type Data } from './model';
 
@@ -59,6 +60,12 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
   const [preview, show] = useState<Draft[]>();
   const [error, fail] = useState('');
   const [waiting, wait] = useState(false);
+  const withCentral = ['zonal', 'domain'].includes(values.architecture);
+  const ethernet = useEthernetSetup(
+    stage === 'Topology' && values.network === 'AUTOMOTIVE_ETHERNET',
+    Number(values.zones),
+    withCentral ? Number(values.central) : 0,
+  );
   const change = (key: string, value: any) =>
     set({
       ...values,
@@ -158,10 +165,9 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
               version: project.version,
               architecture: values.architecture,
               zones: Number(values.zones),
-              central: ['zonal', 'domain'].includes(values.architecture)
-                ? Number(values.central)
-                : 1,
+              central: withCentral ? Number(values.central) : 1,
               network: values.network,
+              ...ethernet.options,
               req_refs: values.requirement ? [values.requirement] : [],
             })
           : undefined;
@@ -190,6 +196,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
           {preview ? (
             <>
               <p>Review {preview.length} changes. Apply them together and undo in one step.</p>
+              {ethernet.summary && <p>{ethernet.summary}</p>}
               {preview.map((r) => (
                 <details key={r.data.id}>
                   <summary>
@@ -280,7 +287,8 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
               {stage === 'Topology' && (
                 <>
                   <p>
-                    Generate a group of ECUs on a shared bus. Existing controllers stay in place.
+                    Generate new controllers and their physical connections. Existing ECUs stay in
+                    place.
                   </p>
                   <div className="pair">
                     {choice('architecture', 'Architecture', [
@@ -291,9 +299,9 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
                     ])}
                     {choice('network', 'Network', ['CAN', 'CAN_FD', 'LIN', 'AUTOMOTIVE_ETHERNET'])}
                     {input('zones', 'Controllers', 'number', true)}
-                    {['zonal', 'domain'].includes(values.architecture) &&
-                      input('central', 'Central computers', 'number', true)}
+                    {withCentral && input('central', 'Central computers', 'number', true)}
                   </div>
+                  {ethernet.fields}
                   {req}
                 </>
               )}
@@ -393,6 +401,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
                         'signals',
                         'ecus',
                         'networks',
+                        'ethernet_links',
                         'software_allocations',
                       ].includes(r.kind),
                     ),
@@ -418,7 +427,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
               Back
             </button>
           )}
-          <button className="primary" type="submit" disabled={waiting}>
+          <button className="primary" type="submit" disabled={waiting || ethernet.invalid}>
             {preview ? 'Apply changes' : 'Preview'}
           </button>
         </footer>

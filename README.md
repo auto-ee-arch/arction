@@ -73,6 +73,42 @@ docker compose build arction
 docker compose run --rm arction check examples/auto_headlight_poc --all-variants
 ```
 
+## Generate a physical network
+
+In Studio, open **New Architecture → Configuration** and choose an architecture, or select **Generate topology** in an existing project. Choose CAN, CAN FD or LIN for a shared bus with named controllers. Choose Ethernet to configure point-to-point links, embedded switches and optional local buses. Review the settings before creating the project. In an open project, **Preview** lists the proposed objects. **Apply changes** adds the whole group as one undoable edit.
+
+The CLI uses the same generator. Run `docker compose run --rm dev arction init` for interactive setup or supply the options directly. Add `--preview` to print the topology as JSON without creating any files.
+
+```bash
+# Preview a single cable between two ECUs
+docker compose run --rm dev arction init --preview \
+  --architecture distributed --zones 2 --network AUTOMOTIVE_ETHERNET --ethernet-layout direct
+
+# Create a star with four zone controllers and two spare switch ports
+docker compose run --rm dev arction init designs/star \
+  --architecture zonal --zones 4 --network AUTOMOTIVE_ETHERNET \
+  --ethernet-layout star --switch-ports 6 --speed-mbps 1000 --vlan 12
+
+# Create a cascade with one CAN FD and one LIN bus per zone
+docker compose run --rm dev arction init designs/mixed \
+  --architecture zonal --zones 4 --network AUTOMOTIVE_ETHERNET \
+  --ethernet-layout cascade --local-bus CAN_FD --local-bus LIN
+```
+
+| Studio setting | CLI option | Meaning |
+| --- | --- | --- |
+| Architecture | `--architecture` | Choose `distributed`, `centralized`, `domain` or `zonal`. Omit to start without a topology. |
+| Controllers | `--zones` | Generate 1–64 controllers. For `centralized`, this counts central computers. |
+| Central computers | `--central` | Add 1–16 central computers to domain or zonal designs. Defaults to one. |
+| Network | `--network` | Choose `CAN`, `CAN_FD` (default), `LIN` or `AUTOMOTIVE_ETHERNET`. |
+| Ethernet layout | `--ethernet-layout` | `direct` joins exactly two ECUs. `star` needs at least three, with the switch in the first ECU. `cascade` needs at least four, with a switch in every intermediate ECU. Automatic selection uses direct for two ECUs and star for larger groups. |
+| Link speed (Mbit/s) | `--speed-mbps` | Choose 100 (default) or 1000 for all links and matching T1 ports. |
+| VLAN | `--vlan` | Assign VLAN 1–4094 to the logical Ethernet domain, ports and switches. Defaults to 1. |
+| Switch ports | `--switch-ports` | Total ports per embedded switch, up to 128. Omit to create only connected ports. |
+| Local CAN, CAN FD, LIN | `--local-bus` | Repeat `CAN`, `CAN_FD` or `LIN` up to eight times each. Every controller gets that mix of local buses. Additional central computers in zonal and domain designs are excluded. |
+
+The mixed example creates five Ethernet ECUs, four cables, three embedded switches and eight local buses. Each local bus includes one editable sensor ECU. Review the generated connector pin pairs and peripheral assignments against your hardware. Harness references remain open for later design. Generated projects still require requirements and implementations before release.
+
 ## Phase 2–3 Exporters, MBSE Analysis, ALM & Release Bundles
 
 - **Exporters (`arction export --format ...`):** Supports `dbc`, `ldf`, `icd`, `icd-html`, `arxml` (AUTOSAR `r20-11` through `r26-11`, default `--autosar-version r22-11`), `c-headers`, `wireshark`, `graph-json` (schema **v2.1**), `sysmlv2` (API JSON with deterministic UUIDv5 IDs + valid OMG SysML v2 textual `.sysml`), and `harness` (neutral CSV wire list + VDA KBL 2.4 XML subset). `arction diagram` supports `--view topology|functional|behavior|all` in Mermaid and D2.

@@ -1,5 +1,6 @@
 """Creation, topology preview, and CLI coverage for ADR 0007."""
 
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +9,8 @@ from ruamel.yaml import YAML
 from typer.testing import CliRunner
 
 from arction.cli import app
+from arction.core.ethernet import physical_path
+from arction.core.graph import build_graph
 from arction.core.loader import LAYER_SPECS, load_project
 from arction.initialize import generate_topology, initialize_project
 
@@ -109,3 +112,105 @@ def test_preview_preserves_existing_ids(layout: str) -> None:
             assert item["id"] not in used
             assert item["req_refs"] == ["req:demo"]
     assert second["networks"][0]["nodes"] == [x["id"] for x in second["ecus"]]
+
+
+@pytest.mark.parametrize(
+    ("layout", "zones", "hops", "switches"),
+    [("direct", 1, 1, 0), ("star", 4, 1, 1), ("cascade", 4, 4, 3)],
+)
+def test_mixed_ethernet_cli(
+    tmp_path: Path, layout: str, zones: int, hops: int, switches: int
+) -> None:
+    root = tmp_path / "Network"
+    args = [
+        "init",
+        str(root),
+        "--architecture",
+        "zonal",
+        "--zones",
+        str(zones),
+        "--network",
+        "AUTOMOTIVE_ETHERNET",
+        "--ethernet-layout",
+        layout,
+        "--speed-mbps",
+        "1000",
+        "--vlan",
+        "12",
+        "--local-bus",
+        "CAN_FD",
+        "--local-bus",
+        "CAN",
+        "--local-bus",
+        "LIN",
+        "--local-bus",
+        "LIN",
+    ]
+    if switches:
+        args += ["--switch-ports", "6"]
+    result = runner.invoke(app, [*args, "--preview"])
+    assert result.exit_code == 0, result.output
+    assert not root.exists()
+    preview = json.loads(result.output)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert YAML(typ="safe").load(root / "topology/controllers.yaml") == preview
+    project = load_project(root)
+    graph, errors = build_graph(project)
+    assert [error.code for error in errors] == ["DESIGN-EMPTY"]
+    assert len(graph.ecus) == 1 + zones * 5
+    assert len(graph.ethernet_links) == zones
+    assert len(graph.buses) == 1 + zones * 4
+    domain = project.networks[0]
+    assert domain.vlan_id == 12 and domain.bitrate_kbps == 1_000_000
+    assert len(domain.nodes) == zones + 1
+    assert len(physical_path(graph, 12, domain.nodes[0], domain.nodes[-1]) or []) == hops
+    assert physical_path(graph, 1, domain.nodes[0], domain.nodes[-1]) is None
+    hardware = [switch for ecu in project.ecus for switch in ecu.ethernet_switches]
+    assert len(hardware) == switches
+    assert all(len(switch.ports) == 6 for switch in hardware)
+    assert [bus.controller_names[domain.nodes[1]] for bus in project.networks[1:5]] == [
+        "can1",
+        "can2",
+        "lin1",
+        "lin2",
+    ]
+
+
+def test_repeated_ethernet_preview_avoids_existing_ids() -> None:
+    def ids(data: dict) -> set[str]:
+        return {r["id"] for rows in data.values() for r in rows} | {
+            connector["id"] for ecu in data["ecus"] for connector in ecu.get("connectors", [])
+        }
+
+    first = generate_topology("zonal", 2, "AUTOMOTIVE_ETHERNET", local_buses=["LIN"])
+    second = generate_topology(
+        "zonal",
+        2,
+        "AUTOMOTIVE_ETHERNET",
+        existing=sorted(ids(first)),
+        req_refs=["req:demo"],
+        local_buses=["LIN"],
+    )
+    assert ids(first).isdisjoint(ids(second))
+    assert all(r["req_refs"] == ["req:demo"] for rows in second.values() for r in rows)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"ethernet_layout": "direct"},
+        {"ethernet_layout": "cascade"},
+        {"ethernet_layout": "invalid"},
+        {"switch_ports": 1},
+        {"speed_mbps": 10},
+        {"vlan": 4095},
+        {"local_buses": ["INVALID"]},
+    ],
+)
+def test_invalid_ethernet_generation(tmp_path: Path, options: dict) -> None:
+    with pytest.raises(ValueError):
+        initialize_project(
+            tmp_path, architecture="zonal", zones=2, network="AUTOMOTIVE_ETHERNET", **options
+        )
+    assert not list(tmp_path.iterdir())

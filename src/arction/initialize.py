@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ ARCHITECTURES = {
     "zonal": ("Zone controller", "ZONAL"),
 }
 BITRATES = {"CAN": 500, "CAN_FD": 500, "LIN": 20, "AUTOMOTIVE_ETHERNET": 100_000}
+LOCAL_BUSES = ("CAN", "CAN_FD", "LIN")
 
 
 def _unique(base: str, used: set[str]) -> str:
@@ -33,12 +35,95 @@ def _unique(base: str, used: set[str]) -> str:
     return candidate
 
 
+def _ethernet(
+    ecus: list[dict[str, Any]],
+    used: set[str],
+    layout: str | None,
+    speed: int,
+    vlan: int,
+    switch_ports: int | None,
+) -> list[dict[str, Any]]:
+    """Create PHY endpoints and a tree of links, with one switch per forwarding ECU."""
+    count = len(ecus)
+    if layout is None:
+        layout = "direct" if count == 2 else "star"
+    if layout not in {"direct", "star", "cascade"}:
+        raise ValueError("Choose direct, star or cascade for the Ethernet layout.")
+    if layout == "direct" and count != 2:
+        raise ValueError("Direct Ethernet needs exactly two ECUs.")
+    if layout == "star" and count < 3:
+        raise ValueError("A star needs at least three ECUs. Use direct for two ECUs.")
+    if layout == "cascade" and count < 4:
+        raise ValueError("A cascade needs at least four ECUs for two embedded switches.")
+    if speed not in {100, 1000} or not 1 <= vlan <= 4094:
+        raise ValueError("Choose 100 or 1000 Mbit/s and a VLAN from 1 to 4094.")
+    if switch_ports is not None:
+        if layout == "direct":
+            raise ValueError("Direct Ethernet has no switch. Omit the switch port count.")
+        minimum = count - 1 if layout == "star" else 2
+        if not minimum <= switch_ports <= 128:
+            raise ValueError(f"Choose {minimum} to 128 ports per embedded switch.")
+
+    links: list[dict[str, Any]] = []
+    for i in range(1, count):
+        source = ecus[0 if layout == "star" else i - 1]
+        target = ecus[i]
+        port = i if layout == "star" else (1 if i == 1 else 2)
+        links.append(
+            {
+                "id": _unique(f"link:ethernet_{i}", used),
+                "name": f"{source['name']} to {target['name']}",
+                "a": {"ecu_ref": source["id"], "port": f"eth{port}"},
+                "b": {"ecu_ref": target["id"], "port": "eth1"},
+                "speed_mbps": speed,
+                "req_refs": source["req_refs"],
+            }
+        )
+    for i, ecu in enumerate(ecus):
+        ports = 1
+        if layout == "star" and i == 0:
+            ports = switch_ports or count - 1
+        elif layout == "cascade" and 0 < i < count - 1:
+            ports = switch_ports or 2
+        connector = _unique(f"conn:{ecu['id'][4:]}_eth", used)
+        names = [f"eth{n}" for n in range(1, ports + 1)]
+        ecu["ethernet_ports"] = [
+            {
+                "name": name,
+                "phy": f"{speed}BASE-T1",
+                "speed_mbps": speed,
+                "vlan_ids": [vlan],
+                "connector_id": connector,
+                "pins": [f"{name}+", f"{name}-"],
+            }
+            for name in names
+        ]
+        ecu["connectors"] = [
+            {
+                "id": connector,
+                "pins": [
+                    {"pin": pin, "role": f"ETH_{speed}BASE_T1"}
+                    for endpoint in ecu["ethernet_ports"]
+                    for pin in endpoint["pins"]
+                ],
+            }
+        ]
+        if ports > 1:
+            ecu["ethernet_switches"] = [{"name": "sw1", "ports": names, "vlan_ids": [vlan]}]
+    return links
+
+
 def generate_topology(
     architecture: str,
     zones: int,
     network: str = "CAN_FD",
     *,
     central: int = 1,
+    ethernet_layout: str | None = None,
+    speed_mbps: int = 100,
+    vlan: int = 1,
+    switch_ports: int | None = None,
+    local_buses: list[str] | None = None,
     existing: list[str] | None = None,
     req_refs: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -49,41 +134,78 @@ def generate_topology(
         raise ValueError(f"Choose a network from {', '.join(BITRATES)}.")
     if not 1 <= zones <= 64 or not 1 <= central <= 16:
         raise ValueError("Choose 1 to 64 controllers and 1 to 16 central computers.")
+    if local_buses and any(
+        kind not in LOCAL_BUSES or count > 8 for kind, count in Counter(local_buses).items()
+    ):
+        raise ValueError("Choose up to eight local buses per type from CAN, CAN_FD or LIN.")
 
     used = set(existing or [])
     ecus: list[dict[str, Any]] = []
 
-    def controllers(style: str, count: int) -> None:
-        label, role = ARCHITECTURES[style]
-        for i in range(1, count + 1):
-            name = f"{label} {i}"
-            ecus.append(
-                {
-                    "id": _unique("ecu:" + name.lower().replace(" ", "_"), used),
-                    "name": name,
-                    "ecu_type": role,
-                    "asil_capability": "QM",
-                    "os_platform": "AUTOSAR_AP" if role == "CENTRAL_COMPUTE" else "AUTOSAR_CP",
-                    "req_refs": req_refs or [],
-                }
-            )
+    def controller(name: str, role: str) -> str:
+        identifier = _unique("ecu:" + name.lower().replace(" ", "_"), used)
+        ecus.append(
+            {
+                "id": identifier,
+                "name": name,
+                "ecu_type": role,
+                "asil_capability": "QM",
+                "os_platform": "AUTOSAR_AP" if role == "CENTRAL_COMPUTE" else "AUTOSAR_CP",
+                "req_refs": req_refs or [],
+            }
+        )
+        return identifier
 
+    networks: list[dict[str, Any]] = []
+    topology: dict[str, Any] = {"ecus": ecus, "networks": networks}
     if architecture in {"domain", "zonal"}:
-        controllers("centralized", central)
-    controllers(architecture, zones)
-    bus: dict[str, Any] = {
-        "id": _unique("bus:" + network.lower(), used),
-        "name": network.replace("_", " "),
-        "bus_type": network,
-        "bitrate_kbps": BITRATES[network],
-        "nodes": [ecu["id"] for ecu in ecus],
-        "req_refs": req_refs or [],
-    }
-    if network == "CAN_FD":
-        bus["data_bitrate_kbps"] = 2000
-    return TopologyFile.model_validate({"ecus": ecus, "networks": [bus]}).model_dump(
-        mode="json", exclude_unset=True
-    )
+        for i in range(1, central + 1):
+            controller(f"Central computer {i}", "CENTRAL_COMPUTE")
+    label, role = ARCHITECTURES[architecture]
+    for i in range(1, zones + 1):
+        controller(f"{label} {i}", role)
+
+    def bus(kind: str, name: str, nodes: list[str]) -> dict[str, Any]:
+        record: dict[str, Any] = {
+            "id": _unique("bus:" + name.lower().replace(" ", "_"), used),
+            "name": name,
+            "bus_type": kind,
+            "bitrate_kbps": BITRATES[kind],
+            "nodes": nodes,
+            "req_refs": req_refs or [],
+        }
+        if kind == "CAN_FD":
+            record["data_bitrate_kbps"] = 2000
+        networks.append(record)
+        return record
+
+    backbone = bus(network, network.replace("_", " "), [ecu["id"] for ecu in ecus])
+    if network == "AUTOMOTIVE_ETHERNET":
+        backbone.update(bitrate_kbps=speed_mbps * 1000, vlan_id=vlan)
+        topology["ethernet_links"] = _ethernet(
+            ecus, used, ethernet_layout, speed_mbps, vlan, switch_ports
+        )
+        # Freeze the set of backbone controllers before adding local peripherals.
+        for host in ecus[-zones:]:
+            counts: Counter[str] = Counter()
+            for kind in local_buses or []:
+                family = "lin" if kind == "LIN" else "can"
+                counts[family] += 1
+                title = f"{host['name']} {kind.replace('_', ' ')} {counts[family]}"
+                sensor = controller(f"{title} peripheral", "SMART_SENSOR")
+                local = bus(kind, title, [host["id"], sensor])
+                local["controller_names"] = {
+                    host["id"]: f"{family}{counts[family]}",
+                    sensor: f"{family}1",
+                }
+    elif (
+        ethernet_layout or switch_ports is not None or local_buses or speed_mbps != 100 or vlan != 1
+    ):
+        raise ValueError("Select AUTOMOTIVE_ETHERNET to configure Ethernet and local buses.")
+    else:
+        channel = "lin1" if network == "LIN" else "can1"
+        backbone["controller_names"] = dict.fromkeys(backbone["nodes"], channel)
+    return TopologyFile.model_validate(topology).model_dump(mode="json", exclude_unset=True)
 
 
 def _variants(names: list[str]) -> list[VehicleVariant]:
@@ -115,6 +237,11 @@ def initialize_project(
     zones: int = 4,
     central: int = 1,
     network: str = "CAN_FD",
+    ethernet_layout: str | None = None,
+    speed_mbps: int = 100,
+    vlan: int = 1,
+    switch_ports: int | None = None,
+    local_buses: list[str] | None = None,
 ) -> Path:
     """Create an architecture in a new or empty directory and return its absolute path."""
     root = Path(path).expanduser().absolute()
@@ -133,8 +260,25 @@ def initialize_project(
     }
     if architecture:
         files["topology/controllers.yaml"] = generate_topology(
-            architecture, zones, network, central=central
+            architecture,
+            zones,
+            network,
+            central=central,
+            ethernet_layout=ethernet_layout,
+            speed_mbps=speed_mbps,
+            vlan=vlan,
+            switch_ports=switch_ports,
+            local_buses=local_buses,
         )
+    elif (
+        ethernet_layout
+        or switch_ports is not None
+        or local_buses
+        or network != "CAN_FD"
+        or speed_mbps != 100
+        or vlan != 1
+    ):
+        raise ValueError("Choose an architecture before configuring networks.")
     # Write the manifest last. An incomplete project should never appear ready to open.
     files["arction.yaml"] = config.model_dump(mode="json", exclude_defaults=True)
     yaml = YAML()

@@ -482,13 +482,15 @@ def build_sysmlv2_elements(
             extra={"definition": [{"@id": edef_uid}]},
         )
         ecu_usage_ids[ecu.id] = euse_uid
+        is_schema_1_2 = graph.config.schema_version == "1.2"
         for eth in ecu.ethernet_ports:
+            exclude_fields = {"name", "connector_id", "pins"} if is_schema_1_2 else {"name"}
             _add(
                 f"{ecu.id}::ethernet::{eth.name}",
                 "PortUsage",
                 eth.name,
                 owner_id=euse_uid,
-                extra=eth.model_dump(mode="json", exclude={"name"}),
+                extra=eth.model_dump(mode="json", exclude=exclude_fields),
             )
         for switch in ecu.ethernet_switches:
             _add(
@@ -504,54 +506,75 @@ def build_sysmlv2_elements(
                     ],
                 },
             )
-        for conn in ecu.connectors:
-            c_uid = _add(
-                f"{ecu.id}::{conn.id}",
+        for hw_ch in ecu.hardware_channels:
+            _add(
+                f"{ecu.id}::hwio::{hw_ch.name}",
                 "PortUsage",
-                _sysml_ident(conn.id),
-                owner_id=edef_uid,
+                _sysml_ident(hw_ch.name),
+                owner_id=euse_uid,
+                extra={
+                    "channel_type": hw_ch.channel_type.value,
+                    "capacity": hw_ch.capacity,
+                },
             )
-            for pin in conn.pins:
-                _add(
-                    f"{ecu.id}::{conn.id}::{pin.pin}",
+        if not is_schema_1_2:
+            for conn in ecu.connectors:
+                c_uid = _add(
+                    f"{ecu.id}::{conn.id}",
                     "PortUsage",
-                    f"pin_{_sysml_ident(pin.pin)}",
-                    owner_id=c_uid,
-                    extra={"role": pin.role, "max_current_a": pin.max_current_a},
+                    _sysml_ident(conn.id),
+                    owner_id=edef_uid,
                 )
+                for pin in conn.pins:
+                    _add(
+                        f"{ecu.id}::{conn.id}::{pin.pin}",
+                        "PortUsage",
+                        f"pin_{_sysml_ident(pin.pin)}",
+                        owner_id=c_uid,
+                        extra={"role": pin.role, "max_current_a": pin.max_current_a},
+                    )
         _add_metadata(ecu.id, euse_uid, asil=ecu.asil.value, variants=ecu.variants, tags=ecu.tags)
         _add_satisfies(ecu.id, euse_uid, ecu.req_refs)
 
+    is_schema_1_2 = graph.config.schema_version == "1.2"
     for cable in graph.sorted_values(graph.ethernet_links):
         a = sysml_uuid(proj, f"{cable.a.ecu_ref}::ethernet::{cable.a.port}")
         b = sysml_uuid(proj, f"{cable.b.ecu_ref}::ethernet::{cable.b.port}")
+        cable_extra: dict[str, Any] = {
+            "source": [{"@id": a}],
+            "target": [{"@id": b}],
+            "speed_mbps": cable.speed_mbps,
+        }
+        if not is_schema_1_2:
+            cable_extra["harness_ref"] = cable.harness_ref
         cable_uid = _add(
             cable.id,
             "ConnectionUsage",
             _sysml_ident(cable.name),
             owner_id=vehicle_uid,
-            extra={
-                "source": [{"@id": a}],
-                "target": [{"@id": b}],
-                "speed_mbps": cable.speed_mbps,
-                "harness_ref": cable.harness_ref,
-            },
+            extra=cable_extra,
         )
         _add_satisfies(cable.id, cable_uid, cable.req_refs)
 
     for bus in graph.sorted_values(graph.buses):
+        bus_extra: dict[str, Any] = {
+            "bus_type": bus.bus_type,
+            "bitrate_kbps": bus.bitrate_kbps,
+            "data_bitrate_kbps": bus.data_bitrate_kbps,
+            **({"controller_names": bus.controller_names} if bus.controller_names else {}),
+        }
+        if bus.modeling_stage is not None:
+            bus_extra["modeling_stage"] = bus.modeling_stage
+        if bus.redundancy_requirement != "none":
+            bus_extra["redundancy_requirement"] = bus.redundancy_requirement
         b_uid = _add(
             bus.id,
             "PartUsage",
             _sysml_ident(bus.name),
             owner_id=vehicle_uid,
-            extra={
-                "bus_type": bus.bus_type,
-                "bitrate_kbps": bus.bitrate_kbps,
-                "data_bitrate_kbps": bus.data_bitrate_kbps,
-                **({"controller_names": bus.controller_names} if bus.controller_names else {}),
-            },
+            extra=bus_extra,
         )
+        _add_satisfies(bus.id, b_uid, bus.req_refs)
         for nid in sorted(bus.nodes):
             if nid in ecu_usage_ids:
                 _add(
@@ -563,13 +586,19 @@ def build_sysmlv2_elements(
                 )
 
     for pdom in graph.sorted_values(graph.power_domains):
+        pdom_extra: dict[str, Any] = {"supply_voltage_v": pdom.supply_voltage_v}
+        if pdom.source_ref is not None:
+            pdom_extra["source_ref"] = pdom.source_ref
+        if pdom.capacity_w is not None:
+            pdom_extra["capacity_w"] = pdom.capacity_w
         pd_uid = _add(
             pdom.id,
             "PartUsage",
             _sysml_ident(pdom.name),
             owner_id=vehicle_uid,
-            extra={"supply_voltage_v": pdom.supply_voltage_v},
+            extra=pdom_extra,
         )
+        _add_satisfies(pdom.id, pd_uid, pdom.req_refs)
         for ch in sorted(pdom.channels, key=lambda c: c.id):
             _add(
                 ch.id,
@@ -579,7 +608,7 @@ def build_sysmlv2_elements(
                 extra={"rated_current_a": ch.rated_current_a, "wake_capable": ch.wake_capable},
             )
 
-    # Deployment: SoftwareAllocation -> AllocationUsage
+    # Deployment: SoftwareAllocation & IOAllocation -> AllocationUsage
     for alloc in graph.sorted_values(graph.allocations):
         src = comp_usage_ids.get(alloc.component_ref)
         tgt = ecu_usage_ids.get(alloc.ecu_ref)
@@ -591,7 +620,32 @@ def build_sysmlv2_elements(
             a_extra["source"] = [{"@id": src}]
         if tgt is not None:
             a_extra["target"] = [{"@id": tgt}]
-        _add(alloc.id, "AllocationUsage", _sysml_ident(alloc.id), owner_id=pkg_dep, extra=a_extra)
+        a_uid = _add(
+            alloc.id, "AllocationUsage", _sysml_ident(alloc.id), owner_id=pkg_dep, extra=a_extra
+        )
+        _add_satisfies(alloc.id, a_uid, alloc.req_refs)
+
+    for io_alloc in graph.sorted_values(graph.io_allocations):
+        io_comp, _, _ = parse_port_ref(io_alloc.port_ref)
+        io_src = comp_usage_ids.get(io_comp)
+        io_tgt = sysml_uuid(proj, f"{io_alloc.ecu_ref}::hwio::{io_alloc.channel}")
+        io_extra: dict[str, Any] = {
+            "port_ref": io_alloc.port_ref,
+            "channel": io_alloc.channel,
+            "channel_type": io_alloc.channel_type.value,
+        }
+        if io_src is not None:
+            io_extra["source"] = [{"@id": io_src}]
+        if io_alloc.ecu_ref in ecu_usage_ids:
+            io_extra["target"] = [{"@id": io_tgt}]
+        io_uid = _add(
+            io_alloc.id,
+            "AllocationUsage",
+            _sysml_ident(io_alloc.id),
+            owner_id=pkg_dep,
+            extra=io_extra,
+        )
+        _add_satisfies(io_alloc.id, io_uid, io_alloc.req_refs)
 
     # Variants metadata summary
     for feat in graph.sorted_values(graph.features):

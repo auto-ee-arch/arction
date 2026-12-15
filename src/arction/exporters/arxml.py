@@ -640,13 +640,20 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
         _add_sdg(ecu_ad, "Arction:ECU", ecu_meta)
         # Preserve physical wiring in named metadata groups. Ethernet clusters
         # and service endpoints continue to describe the logical networks.
+        is_schema_1_2 = graph.config.schema_version == "1.2"
         for eth in sorted(ecu.ethernet_ports, key=lambda p: p.name):
-            _add_sdg(ecu_ad, "Arction:EthernetPort", [("port", eth.model_dump_json())])
+            eth_json = eth.model_dump_json(
+                exclude={"connector_id", "pins"} if is_schema_1_2 else set()
+            )
+            _add_sdg(ecu_ad, "Arction:EthernetPort", [("port", eth_json)])
         for switch in sorted(ecu.ethernet_switches, key=lambda s: s.name):
             _add_sdg(ecu_ad, "Arction:EthernetSwitch", [("switch", switch.model_dump_json())])
         for cable in graph.sorted_values(graph.ethernet_links):
             if cable.a.ecu_ref == ecu.id:
-                _add_sdg(ecu_ad, "Arction:EthernetLink", [("link", cable.model_dump_json())])
+                cable_json = cable.model_dump_json(
+                    exclude={"harness_ref"} if is_schema_1_2 else set()
+                )
+                _add_sdg(ecu_ad, "Arction:EthernetLink", [("link", cable_json)])
 
         tx_fids = sorted(ecu_tx_pdus.get(ecu.id, set()))
         rx_fids = sorted(ecu_rx_pdus.get(ecu.id, set()))
@@ -915,6 +922,12 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
             ]
             if bus.vlan_id is not None:
                 eth_meta.append(("vlan_id", str(bus.vlan_id)))
+            if bus.modeling_stage is not None:
+                eth_meta.append(("modeling_stage", bus.modeling_stage))
+            if bus.redundancy_requirement != "none":
+                eth_meta.append(("redundancy_requirement", bus.redundancy_requirement))
+            if bus.standby_link_refs:
+                eth_meta.append(("standby_link_refs", ",".join(sorted(bus.standby_link_refs))))
             _add_sdg(eth_ad, "Arction:Bus", eth_meta)
 
             for bind in graph.service_bindings_by_bus.get(bus.id, []):

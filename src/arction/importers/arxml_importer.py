@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -363,6 +364,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
     # 2. ECUs (ECU-INSTANCE)
     # ------------------------------------------------------------------
     ecus_by_id: dict[str, dict[str, Any]] = {}
+    ethernet_links_by_id: dict[str, dict[str, Any]] = {}
     ecu_path_to_id: dict[str, str] = {}
     ecu_sn_to_id: dict[str, str] = {}
     defaulted_asil_ecus = 0
@@ -411,6 +413,42 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         }
         if ip_addr:
             ecu_entry["ip_address"] = ip_addr
+        eth_ports_out: list[dict[str, Any]] = []
+        for ep_sdg in _read_sdg_list(ecu_el, "Arction:EthernetPort"):
+            raw_port = ep_sdg.get("port")
+            if raw_port:
+                try:
+                    parsed_port = json.loads(raw_port)
+                    if isinstance(parsed_port, dict):
+                        eth_ports_out.append(parsed_port)
+                except json.JSONDecodeError:
+                    report.warnings.append(f"Ignored invalid Arction:EthernetPort SDG on {ecu_id}.")
+        if eth_ports_out:
+            ecu_entry["ethernet_ports"] = eth_ports_out
+        eth_switches_out: list[dict[str, Any]] = []
+        for sw_sdg in _read_sdg_list(ecu_el, "Arction:EthernetSwitch"):
+            raw_sw = sw_sdg.get("switch")
+            if raw_sw:
+                try:
+                    parsed_sw = json.loads(raw_sw)
+                    if isinstance(parsed_sw, dict):
+                        eth_switches_out.append(parsed_sw)
+                except json.JSONDecodeError:
+                    report.warnings.append(
+                        f"Ignored invalid Arction:EthernetSwitch SDG on {ecu_id}."
+                    )
+        if eth_switches_out:
+            ecu_entry["ethernet_switches"] = eth_switches_out
+        for lk_sdg in _read_sdg_list(ecu_el, "Arction:EthernetLink"):
+            raw_lk = lk_sdg.get("link")
+            if raw_lk:
+                try:
+                    parsed_lk = json.loads(raw_lk)
+                    if isinstance(parsed_lk, dict) and isinstance(parsed_lk.get("id"), str):
+                        parsed_lk.pop("harness_ref", None)
+                        ethernet_links_by_id[parsed_lk["id"]] = parsed_lk
+                except json.JSONDecodeError:
+                    report.warnings.append(f"Ignored invalid Arction:EthernetLink SDG on {ecu_id}.")
         ecus_by_id[ecu_id] = ecu_entry
 
         # Check ASSOCIATED-COM-I-PDU-GROUP-REFS
@@ -614,6 +652,8 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                         ne_sn = _child_text(ne, "SHORT-NAME") or ""
                         ip = _child_text(
                             ne, "NETWORK-ENDPOINT-ADDRESSES", "IPV-4-CONFIGURATION", "IPV-4-ADDRESS"
+                        ) or _child_text(
+                            ne, "NETWORK-ENDPOINT-ADDRESSES", "IPV-6-CONFIGURATION", "IPV-6-ADDRESS"
                         )
                         if ip and ne_sn.startswith("EP_"):
                             ecu_sn_guess = ne_sn.removeprefix("EP_")
@@ -1424,10 +1464,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
         dep_method_ids: dict[str, int] = {}
         dep_event_ids: dict[str, int] = {}
         dep_event_groups: dict[str, int] = {}
-        for dep in _find_all(root, "SOMEIP-SERVICE-INTERFACE-DEPLOYMENT"):
-            dep_si_el = _resolve_child_ref(dep, "SERVICE-INTERFACE-REF", path_to_elem)
-            if dep_si_el is not si:
-                continue
+        for dep in (dep_el,) if dep_el is not None else ():
             md_el = _child(dep, "METHOD-DEPLOYMENTS")
             if md_el is not None:
                 for mdep in _children(md_el, "SOMEIP-METHOD-DEPLOYMENT"):
@@ -1656,18 +1693,18 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
 
     # Resolve Ethernet ServiceBindings (with monotonic unique dummy IP allocator)
     next_dummy_ip_idx = 1
-    svc_path_to_id = {}
     for si in _find_all(root, "SERVICE-INTERFACE"):
         si_p = elem_to_path.get(si, "")
-        si_sdg = _read_sdgs(si).get("Arction:Service", {})
-        if si_p and si_sdg.get("arction_id") in services_by_id:
-            svc_path_to_id[si_p] = si_sdg["arction_id"]
-        elif si_p:
-            si_sn = _child_text(si, "SHORT-NAME") or ""
-            for sid_k, s_obj in services_by_id.items():
-                if s_obj.get("name") == si_sn:
-                    svc_path_to_id[si_p] = sid_k
-                    break
+        if si_p and si_p not in svc_path_to_id:
+            si_sdg = _read_sdgs(si).get("Arction:Service", {})
+            if si_sdg.get("arction_id") in services_by_id:
+                svc_path_to_id[si_p] = si_sdg["arction_id"]
+            else:
+                si_sn = _child_text(si, "SHORT-NAME") or ""
+                for sid_k, s_obj in services_by_id.items():
+                    if s_obj.get("name") == si_sn:
+                        svc_path_to_id[si_p] = sid_k
+                        break
 
     for bus_id, sb_sdg in eth_service_bindings:
         sref = sb_sdg.get("service_ref", "")
@@ -1930,6 +1967,14 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             _dump_yaml(
                 out_dir / "topology" / "ecus" / "ecus.yaml",
                 {"ecus": [ecus_by_id[k] for k in sorted(ecus_by_id)]},
+            )
+        )
+
+    if ethernet_links_by_id:
+        report.written_files.append(
+            _dump_yaml(
+                out_dir / "topology" / "networks" / "ethernet_links.yaml",
+                {"ethernet_links": [ethernet_links_by_id[k] for k in sorted(ethernet_links_by_id)]},
             )
         )
 

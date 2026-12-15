@@ -235,6 +235,26 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "frame_count": frame_count,
                 "service_count": len(graph.service_bindings_by_bus.get(bus.id, [])),
                 "nodes": sorted(set(bus.nodes)),
+                **(
+                    {"modeling_stage": bus.modeling_stage}
+                    if bus.modeling_stage is not None
+                    else {}
+                ),
+                **(
+                    {"redundancy_requirement": bus.redundancy_requirement}
+                    if bus.redundancy_requirement != "none"
+                    else {}
+                ),
+                **(
+                    {"standby_link_refs": list(bus.standby_link_refs)}
+                    if bus.standby_link_refs
+                    else {}
+                ),
+                **(
+                    {"frer_streams": [s.model_dump(mode="json") for s in bus.frer_streams]}
+                    if bus.frer_streams
+                    else {}
+                ),
             }
         )
 
@@ -503,45 +523,50 @@ def _endpoint_label(end: Endpoint) -> str:
 
 
 def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
-    pinout_by_key = {
-        (p.ecu_ref, p.connector_id, p.pin): p for p in graph.sorted_values(graph.pinouts)
-    }
+    is_schema_1_2 = graph.config.schema_version == "1.2"
+    pinout_by_key = (
+        {}
+        if is_schema_1_2
+        else {(p.ecu_ref, p.connector_id, p.pin): p for p in graph.sorted_values(graph.pinouts)}
+    )
 
     ecus_out: list[dict[str, Any]] = []
     for ecu in graph.sorted_values(graph.ecus):
         connectors_out: list[dict[str, Any]] = []
-        for conn in ecu.connectors:
-            pins_out: list[dict[str, Any]] = []
-            for pin in conn.pins:
-                pm = pinout_by_key.get((ecu.id, conn.id, pin.pin))
-                load_a = pm.load_current_a if pm is not None else None
-                util_pct = (
-                    round((load_a / pin.max_current_a) * 100.0, 2)
-                    if (load_a is not None and pin.max_current_a and pin.max_current_a > 0.0)
-                    else None
-                )
-                pins_out.append(
-                    {
-                        "pin": pin.pin,
-                        "role": pin.role,
-                        "max_current_a": pin.max_current_a,
-                        "description": pin.description,
-                        "load_current_a": load_a,
-                        "utilization_pct": util_pct,
-                        "pinout_mapping": (
-                            {
-                                "id": pm.id,
-                                "logical_ref": pm.logical_ref,
-                                "expected_role": pm.expected_role,
-                                "load_current_a": pm.load_current_a,
-                            }
-                            if pm is not None
-                            else None
-                        ),
-                    }
-                )
-            connectors_out.append({"id": conn.id, "pins": pins_out})
+        if not is_schema_1_2:
+            for conn in ecu.connectors:
+                pins_out: list[dict[str, Any]] = []
+                for pin in conn.pins:
+                    pm = pinout_by_key.get((ecu.id, conn.id, pin.pin))
+                    load_a = pm.load_current_a if pm is not None else None
+                    util_pct = (
+                        round((load_a / pin.max_current_a) * 100.0, 2)
+                        if (load_a is not None and pin.max_current_a and pin.max_current_a > 0.0)
+                        else None
+                    )
+                    pins_out.append(
+                        {
+                            "pin": pin.pin,
+                            "role": pin.role,
+                            "max_current_a": pin.max_current_a,
+                            "description": pin.description,
+                            "load_current_a": load_a,
+                            "utilization_pct": util_pct,
+                            "pinout_mapping": (
+                                {
+                                    "id": pm.id,
+                                    "logical_ref": pm.logical_ref,
+                                    "expected_role": pm.expected_role,
+                                    "load_current_a": pm.load_current_a,
+                                }
+                                if pm is not None
+                                else None
+                            ),
+                        }
+                    )
+                connectors_out.append({"id": conn.id, "pins": pins_out})
 
+        port_exclude = {"connector_id", "pins"} if is_schema_1_2 else set()
         ecus_out.append(
             {
                 "id": ecu.id,
@@ -552,11 +577,36 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "os_platform": ecu.os_platform,
                 "wake_capable": ecu.wake_capable,
                 "ip_address": ecu.ip_address,
-                "power_in": ecu.power_in.model_dump(mode="json") if ecu.power_in else None,
+                "power_in": (
+                    ecu.power_in.model_dump(
+                        mode="json",
+                        exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                    )
+                    if ecu.power_in
+                    else None
+                ),
                 "power_in_redundant": (
-                    ecu.power_in_redundant.model_dump(mode="json")
+                    ecu.power_in_redundant.model_dump(
+                        mode="json",
+                        exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                    )
                     if ecu.power_in_redundant
                     else None
+                ),
+                **(
+                    {"power_consumption": ecu.power_consumption.model_dump(mode="json")}
+                    if ecu.power_consumption is not None
+                    else {}
+                ),
+                **({"power_redundant": True} if ecu.power_redundant else {}),
+                **(
+                    {
+                        "hardware_channels": [
+                            ch.model_dump(mode="json") for ch in ecu.hardware_channels
+                        ]
+                    }
+                    if ecu.hardware_channels
+                    else {}
                 ),
                 "req_refs": sorted(ecu.req_refs),
                 "allocated_components": sorted(
@@ -566,13 +616,20 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 **(
                     {
                         "ethernet_ports": [
-                            p.model_dump(mode="json") for p in ecu.ethernet_ports
-                        ],
-                        "ethernet_switches": [
-                            s.model_dump(mode="json") for s in ecu.ethernet_switches
-                        ],
+                            p.model_dump(mode="json", exclude=port_exclude)
+                            for p in ecu.ethernet_ports
+                        ]
                     }
                     if ecu.ethernet_ports
+                    else {}
+                ),
+                **(
+                    {
+                        "ethernet_switches": [
+                            s.model_dump(mode="json") for s in ecu.ethernet_switches
+                        ]
+                    }
+                    if ecu.ethernet_switches
                     else {}
                 ),
             }
@@ -644,75 +701,91 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                         "label": bus.bus_type,
                     }
                 )
-    for pm in graph.sorted_values(graph.pinouts):
-        target_bus = graph.buses.get(pm.logical_ref)
-        if target_bus and has_physical_members(graph, target_bus):
-            continue
-        if pm.logical_ref.startswith("bus:") and (pm.ecu_ref, pm.logical_ref) not in seen_links:
-            seen_links.add((pm.ecu_ref, pm.logical_ref))
-            edges_out.append(
-                {
-                    "id": f"pin:{pm.id}",
-                    "kind": "pin_connection",
-                    "source": pm.ecu_ref,
-                    "target": pm.logical_ref,
-                    "label": f"{pm.connector_id}.{pm.pin}",
-                }
-            )
-
-    harnesses_out: list[dict[str, Any]] = []
-    for hrn in graph.sorted_values(graph.harnesses):
-        wires_out: list[dict[str, Any]] = []
-        for wire in sorted(hrn.wires, key=lambda w: w.id):
-            signal_or_bus = wire.bus_ref or wire.fuse_ref or (wire.signal_name or None)
-            wires_out.append(
-                {
-                    "id": wire.id,
-                    "name": wire.signal_name or wire.id,
-                    "from_label": _endpoint_label(wire.from_end),
-                    "to_label": _endpoint_label(wire.to_end),
-                    "gauge_mm2": wire.cross_section_mm2,
-                    "color": wire.color or "",
-                    "signal_or_bus": signal_or_bus,
-                    "twisted_with": wire.twisted_with,
-                }
-            )
-            if (
-                isinstance(wire.from_end, EcuPinEndpoint)
-                and isinstance(wire.to_end, EcuPinEndpoint)
-                and wire.from_end.ecu_ref in graph.ecus
-                and wire.to_end.ecu_ref in graph.ecus
-            ):
+    if not is_schema_1_2:
+        for pm in graph.sorted_values(graph.pinouts):
+            target_bus = graph.buses.get(pm.logical_ref)
+            if target_bus and has_physical_members(graph, target_bus):
+                continue
+            if pm.logical_ref.startswith("bus:") and (pm.ecu_ref, pm.logical_ref) not in seen_links:
+                seen_links.add((pm.ecu_ref, pm.logical_ref))
                 edges_out.append(
                     {
-                        "id": f"wire:{wire.id}",
-                        "kind": "wire",
-                        "source": wire.from_end.ecu_ref,
-                        "target": wire.to_end.ecu_ref,
-                        "wire_id": wire.id,
-                        "harness_id": hrn.id,
-                        "label": wire.signal_name or wire.bus_ref or wire.fuse_ref or wire.id,
+                        "id": f"pin:{pm.id}",
+                        "kind": "pin_connection",
+                        "source": pm.ecu_ref,
+                        "target": pm.logical_ref,
+                        "label": f"{pm.connector_id}.{pm.pin}",
                     }
                 )
-        harnesses_out.append(
-            {
-                "id": hrn.id,
-                "name": hrn.name,
-                "asil": hrn.asil.value,
-                "wire_count": len(wires_out),
-                "wires": wires_out,
-            }
-        )
 
+    harnesses_out: list[dict[str, Any]] = []
+    if not is_schema_1_2:
+        for hrn in graph.sorted_values(graph.harnesses):
+            wires_out: list[dict[str, Any]] = []
+            for wire in sorted(hrn.wires, key=lambda w: w.id):
+                signal_or_bus = wire.bus_ref or wire.fuse_ref or (wire.signal_name or None)
+                wires_out.append(
+                    {
+                        "id": wire.id,
+                        "name": wire.signal_name or wire.id,
+                        "from_label": _endpoint_label(wire.from_end),
+                        "to_label": _endpoint_label(wire.to_end),
+                        "gauge_mm2": wire.cross_section_mm2,
+                        "color": wire.color or "",
+                        "signal_or_bus": signal_or_bus,
+                        "twisted_with": wire.twisted_with,
+                    }
+                )
+                if (
+                    isinstance(wire.from_end, EcuPinEndpoint)
+                    and isinstance(wire.to_end, EcuPinEndpoint)
+                    and wire.from_end.ecu_ref in graph.ecus
+                    and wire.to_end.ecu_ref in graph.ecus
+                ):
+                    edges_out.append(
+                        {
+                            "id": f"wire:{wire.id}",
+                            "kind": "wire",
+                            "source": wire.from_end.ecu_ref,
+                            "target": wire.to_end.ecu_ref,
+                            "wire_id": wire.id,
+                            "harness_id": hrn.id,
+                            "label": wire.signal_name or wire.bus_ref or wire.fuse_ref or wire.id,
+                        }
+                    )
+            harnesses_out.append(
+                {
+                    "id": hrn.id,
+                    "name": hrn.name,
+                    "asil": hrn.asil.value,
+                    "wire_count": len(wires_out),
+                    "wires": wires_out,
+                }
+            )
+
+    link_exclude = {"harness_ref"} if is_schema_1_2 else set()
     return {
         "ecus": ecus_out,
         "buses": buses_out,
         "harnesses": harnesses_out,
         **(
-            {"ethernet_links": [
-                cable.model_dump(mode="json") for cable in graph.sorted_values(graph.ethernet_links)
-            ]}
+            {
+                "ethernet_links": [
+                    cable.model_dump(mode="json", exclude=link_exclude)
+                    for cable in graph.sorted_values(graph.ethernet_links)
+                ]
+            }
             if graph.ethernet_links
+            else {}
+        ),
+        **(
+            {
+                "io_allocations": [
+                    io.model_dump(mode="json")
+                    for io in graph.sorted_values(graph.io_allocations)
+                ]
+            }
+            if graph.io_allocations
             else {}
         ),
         "nodes": nodes_out,
@@ -776,10 +849,12 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             derated_limit = round(ch.rated_current_a * derating, 4)
             consumers = consumers_by_fuse.get(ch.id, [])
             total_load = round(sum(float(c["max_current_a"]) for c in consumers), 4)
-            util_pct = round((total_load / derated_limit) * 100.0, 2) if derated_limit > 0 else 0.0
-            if total_load > derated_limit:
+            util_pct = (
+                round((total_load / derated_limit) * 100.0, 2) if derated_limit > 0 else None
+            )
+            if derated_limit > 0 and total_load > derated_limit:
                 status = "error"
-            elif util_pct > 85.0:
+            elif util_pct is not None and util_pct > 85.0:
                 status = "warn"
             else:
                 status = "ok"
@@ -794,7 +869,11 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "total_load_a": total_load,
                     "utilization_pct": util_pct,
                     "status": status,
-                    "wire_gauge_mm2": ch.wire_gauge_mm2,
+                    **(
+                        {"wire_gauge_mm2": ch.wire_gauge_mm2}
+                        if graph.config.schema_version != "1.2"
+                        else {}
+                    ),
                     "wake_capable": ch.wake_capable,
                     "description": ch.description,
                     "consumers": consumers,
@@ -1177,30 +1256,38 @@ def _build_traceability(
             link(route.gateway_ecu_ref, route.target_frame_ref)
             link(route.id, route.target_frame_ref)
 
-    for pinout in graph.pinouts.values():
-        link(pinout.ecu_ref, pinout.id)
-        link(pinout.id, pinout.logical_ref)
+    is_schema_1_2 = graph.config.schema_version == "1.2"
+    if not is_schema_1_2:
+        for pinout in graph.pinouts.values():
+            link(pinout.ecu_ref, pinout.id)
+            link(pinout.id, pinout.logical_ref)
+
+    for io_alloc in graph.io_allocations.values():
+        comp_id, _, _ = parse_port_ref(io_alloc.port_ref)
+        link(comp_id, io_alloc.id)
+        link(io_alloc.id, io_alloc.ecu_ref)
 
     # Terminating a cable does not imply forwarding to other ports on that ECU.
     for cable in graph.ethernet_links.values():
         link(cable.a.ecu_ref, cable.id)
         link(cable.b.ecu_ref, cable.id)
-        if cable.harness_ref:
+        if cable.harness_ref and not is_schema_1_2:
             link(cable.id, cable.harness_ref)
 
-    # Harness -> Wire -> ECU/Fuse/Bus
-    for hrn in graph.harnesses.values():
-        for wire in hrn.wires:
-            link(hrn.id, wire.id)
-            for end in (wire.from_end, wire.to_end):
-                if isinstance(end, EcuPinEndpoint):
-                    link(wire.id, end.ecu_ref)
-                elif isinstance(end, FuseEndpoint):
-                    link(end.fuse_ref, wire.id)
-            if wire.bus_ref:
-                link(wire.bus_ref, wire.id)
-            if wire.fuse_ref:
-                link(wire.fuse_ref, wire.id)
+    # Harness -> Wire -> ECU/Fuse/Bus (legacy schemas only)
+    if not is_schema_1_2:
+        for hrn in graph.harnesses.values():
+            for wire in hrn.wires:
+                link(hrn.id, wire.id)
+                for end in (wire.from_end, wire.to_end):
+                    if isinstance(end, EcuPinEndpoint):
+                        link(wire.id, end.ecu_ref)
+                    elif isinstance(end, FuseEndpoint):
+                        link(end.fuse_ref, wire.id)
+                if wire.bus_ref:
+                    link(wire.bus_ref, wire.id)
+                if wire.fuse_ref:
+                    link(wire.fuse_ref, wire.id)
 
     # Behavior entities: StateMachine, Sequence, TimingConstraint
     for sm in graph.state_machines.values():
@@ -1237,8 +1324,25 @@ def _build_traceability(
                 link(pwr.source_ref, ecu.id)
 
     trace_matrix = build_trace_matrix(graph, variant=variant, safety_report=safety_rep)
-    req_matrix_out = [
-        {
+    req_matrix_out = []
+    for r in trace_matrix.requirements:
+        direct_ids = [ref.id for ref in r.relations.direct]
+        rel_payload: dict[str, list[str]] = {}
+        if r.relations.parents:
+            rel_payload["parents"] = [ref.id for ref in r.relations.parents]
+        if r.relations.children:
+            rel_payload["children"] = [ref.id for ref in r.relations.children]
+        if direct_ids and (is_schema_1_2 or direct_ids != r.elements):
+            rel_payload["direct"] = direct_ids
+        if r.relations.derived:
+            rel_payload["derived"] = [ref.id for ref in r.relations.derived]
+        if r.relations.deployment:
+            rel_payload["deployment"] = [ref.id for ref in r.relations.deployment]
+        if is_schema_1_2 and r.relations.communication:
+            rel_payload["communication"] = [
+                ref.id for ref in r.relations.communication if not ref.id.startswith("bind:")
+            ]
+        row_out: dict[str, Any] = {
             "req_id": r.req_id,
             "title": r.title,
             "asil": r.asil,
@@ -1248,8 +1352,9 @@ def _build_traceability(
             "artifacts": [a.path for a in r.artifacts],
             "fmea_rows": r.fmea_rows,
         }
-        for r in trace_matrix.requirements
-    ]
+        if rel_payload:
+            row_out["relations"] = rel_payload
+        req_matrix_out.append(row_out)
 
     return {
         "forward": {k: sorted(fwd[k]) for k in sorted(fwd) if fwd[k]},
@@ -1701,19 +1806,57 @@ def _build_entities_index(
                 "latency_ms": route.latency_ms,
             },
         }
-    for pinout in graph.sorted_values(graph.pinouts):
-        dump = pinout.model_dump(mode="json")
-        entities[pinout.id] = {
-            "kind": "pinout_mapping",
-            "name": pinout.name,
-            "asil": pinout.asil.value,
+    is_schema_1_2 = graph.config.schema_version == "1.2"
+    if not is_schema_1_2:
+        for pinout in graph.sorted_values(graph.pinouts):
+            dump = pinout.model_dump(mode="json")
+            entities[pinout.id] = {
+                "kind": "pinout_mapping",
+                "name": pinout.name,
+                "asil": pinout.asil.value,
+                "hash": _canonical_hash(dump),
+                "summary": {
+                    "ecu_ref": pinout.ecu_ref,
+                    "connector_id": pinout.connector_id,
+                    "pin": pinout.pin,
+                    "logical_ref": pinout.logical_ref,
+                },
+            }
+    for io_alloc in graph.sorted_values(graph.io_allocations):
+        dump = io_alloc.model_dump(mode="json")
+        entities[io_alloc.id] = {
+            "kind": "io_allocation",
+            "name": io_alloc.name,
+            "asil": io_alloc.asil.value,
             "hash": _canonical_hash(dump),
             "summary": {
-                "ecu_ref": pinout.ecu_ref,
-                "connector_id": pinout.connector_id,
-                "pin": pinout.pin,
-                "logical_ref": pinout.logical_ref,
+                "ecu_ref": io_alloc.ecu_ref,
+                "channel": io_alloc.channel,
+                "channel_type": io_alloc.channel_type.value,
+                "port_ref": io_alloc.port_ref,
             },
+        }
+    for did in graph.sorted_values(graph.dids):
+        dump = did.model_dump(mode="json")
+        entities[did.id] = {
+            "kind": "did",
+            "name": did.name,
+            "asil": did.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {
+                "did": f"0x{did.did:04X}",
+                "access": did.access,
+                "data_length_bytes": did.data_length_bytes,
+            },
+        }
+    for dtc in graph.sorted_values(graph.dtcs):
+        dump = dtc.model_dump(mode="json")
+        entities[dtc.id] = {
+            "kind": "dtc",
+            "name": dtc.name,
+            "asil": dtc.asil.value,
+            "hash": _canonical_hash(dump),
+            "summary": {"dtc_code": dtc.dtc_code, "severity": dtc.severity},
         }
     for sm in graph.sorted_values(graph.state_machines):
         dump = sm.model_dump(mode="json")
@@ -1746,29 +1889,30 @@ def _build_entities_index(
             "hash": _canonical_hash(dump),
             "summary": {"kind": tc.kind, "max_ms": tc.max_ms, "chain_ref": tc.chain_ref},
         }
-    for hrn in graph.sorted_values(graph.harnesses):
-        dump = hrn.model_dump(mode="json")
-        entities[hrn.id] = {
-            "kind": "harness",
-            "name": hrn.name,
-            "asil": hrn.asil.value,
-            "hash": _canonical_hash(dump),
-            "summary": {"wires": len(hrn.wires)},
-        }
-        for wire in sorted(hrn.wires, key=lambda w: w.id):
-            w_dump = wire.model_dump(mode="json")
-            entities[wire.id] = {
-                "kind": "wire",
-                "name": wire.signal_name or wire.id,
+    if not is_schema_1_2:
+        for hrn in graph.sorted_values(graph.harnesses):
+            dump = hrn.model_dump(mode="json")
+            entities[hrn.id] = {
+                "kind": "harness",
+                "name": hrn.name,
                 "asil": hrn.asil.value,
-                "hash": _canonical_hash(w_dump),
-                "summary": {
-                    "harness_id": hrn.id,
-                    "gauge_mm2": wire.cross_section_mm2,
-                    "bus_ref": wire.bus_ref,
-                    "fuse_ref": wire.fuse_ref,
-                },
+                "hash": _canonical_hash(dump),
+                "summary": {"wires": len(hrn.wires)},
             }
+            for wire in sorted(hrn.wires, key=lambda w: w.id):
+                w_dump = wire.model_dump(mode="json")
+                entities[wire.id] = {
+                    "kind": "wire",
+                    "name": wire.signal_name or wire.id,
+                    "asil": hrn.asil.value,
+                    "hash": _canonical_hash(w_dump),
+                    "summary": {
+                        "harness_id": hrn.id,
+                        "gauge_mm2": wire.cross_section_mm2,
+                        "bus_ref": wire.bus_ref,
+                        "fuse_ref": wire.fuse_ref,
+                    },
+                }
     if safety_rep is not None:
         for row in safety_rep.fmea:
             fm_attrs = {
@@ -1828,6 +1972,7 @@ def build_graph_json_payload(
     )
     entities = _build_entities_index(graph, safety_rep)
 
+    is_schema_1_2 = graph.config.schema_version == "1.2"
     counts = {
         "requirements": len(graph.requirements),
         "functions": len(graph.functions),
@@ -1839,17 +1984,20 @@ def build_graph_json_payload(
         "signals": len(graph.signals),
         "frames": len(graph.frames),
         "services": len(graph.services),
+        **({"dids": len(graph.dids)} if graph.dids else {}),
+        **({"dtcs": len(graph.dtcs)} if graph.dtcs else {}),
         "ecus": len(graph.ecus),
         **({"ethernet_links": len(graph.ethernet_links)} if graph.ethernet_links else {}),
         "buses": len(graph.buses),
         "power_domains": len(graph.power_domains),
         "fuse_channels": len(graph.fuse_channels),
-        "harnesses": len(graph.harnesses),
-        "wires": len(graph.wires),
+        "harnesses": 0 if is_schema_1_2 else len(graph.harnesses),
+        "wires": 0 if is_schema_1_2 else len(graph.wires),
         "allocations": len(graph.allocations),
+        **({"io_allocations": len(graph.io_allocations)} if graph.io_allocations else {}),
         "comm_bindings": len(graph.comm_bindings),
         "routings": len(graph.routings),
-        "pinouts": len(graph.pinouts),
+        "pinouts": 0 if is_schema_1_2 else len(graph.pinouts),
         "fmea_rows": len(safety_rep.fmea),
         "single_point_faults": len(safety_rep.single_point_faults),
     }
@@ -1857,6 +2005,13 @@ def build_graph_json_payload(
     return {
         "meta": {
             "schema_version": SCHEMA_VERSION,
+            "project_schema_version": graph.config.schema_version,
+            "design_scope": graph.config.design_scope,
+            **(
+                {"architecture_scope": graph.config.architecture_scope.model_dump(mode="json")}
+                if graph.config.architecture_scope is not None
+                else {}
+            ),
             "project_name": graph.config.project_name,
             "description": graph.config.description,
             "dataset": dataset,

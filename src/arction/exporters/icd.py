@@ -87,6 +87,19 @@ _No bound frames in scope._
 _No SOA service bindings in scope._
 {% endif %}
 
+{% if is_schema_1_2 -%}
+## 5. Hardware I/O Allocations
+
+{% if io_allocation_rows -%}
+| Allocation ID | ECU | Channel | Type | Logical Port |
+| :--- | :--- | :--- | :--- | :--- |
+{% for io in io_allocation_rows -%}
+| `{{ io.id }}` | `{{ io.ecu_ref }}` | `{{ io.channel }}` | {{ io.channel_type.value }} | `{{ io.port_ref }}` |
+{% endfor -%}
+{% else -%}
+_No hardware I/O allocations in scope._
+{% endif %}
+{% else -%}
 ## 5. ECU Connector Pinouts
 
 {% if pinout_rows -%}
@@ -98,6 +111,7 @@ _No SOA service bindings in scope._
 {% else -%}
 _No pinout mappings in scope._
 {% endif %}
+{% endif %}
 
 ## 6. Power Distribution Budget
 
@@ -105,7 +119,7 @@ _No pinout mappings in scope._
 | Fuse Channel | Name | Rated (A) | Derated Limit (A) | Allocated Load (A) | Utilization | Wake | Consumers |
 | :--- | :--- | ---: | ---: | ---: | ---: | :---: | :--- |
 {% for pwr in power_rows -%}
-| `{{ pwr.channel.id }}` | {{ pwr.channel.name | md_escape }} | {{ "%g"|format(pwr.channel.rated_current_a) }} | {{ "%g"|format(pwr.derated_limit_a) }} | {{ "%g"|format(pwr.allocated_a) }} | {{ "%.1f"|format(pwr.utilization_pct) }}% | {{ "Yes" if pwr.channel.wake_capable else "No" }} | {{ pwr.consumers or "-" }} |
+| `{{ pwr.channel.id }}` | {{ pwr.channel.name | md_escape }} | {{ "%g"|format(pwr.channel.rated_current_a) }} | {{ "%g"|format(pwr.derated_limit_a) }} | {{ "%g"|format(pwr.allocated_a) }} | {{ "%.1f%%"|format(pwr.utilization_pct) if pwr.utilization_pct is not none else "N/A" }} | {{ "Yes" if pwr.channel.wake_capable else "No" }} | {{ pwr.consumers or "-" }} |
 {% endfor -%}
 {% else -%}
 _No fuse channels in scope._
@@ -157,11 +171,19 @@ _No functional chains, components, or gateway routings in scope._
 {% if cables %}
 ## 9. Physical Ethernet links
 
+{% if is_schema_1_2 -%}
+| Cable | Endpoint A | Endpoint B | Speed (Mbps) |
+| :--- | :--- | :--- | ---: |
+{% for cable in cables -%}
+| `{{ cable.id }}` | `{{ cable.a.ecu_ref }}.{{ cable.a.port }}` | `{{ cable.b.ecu_ref }}.{{ cable.b.port }}` | {{ cable.speed_mbps }} |
+{% endfor -%}
+{% else -%}
 | Cable | Endpoint A | Endpoint B | Speed (Mbps) | Harness |
 | :--- | :--- | :--- | ---: | :--- |
 {% for cable in cables -%}
 | `{{ cable.id }}` | `{{ cable.a.ecu_ref }}.{{ cable.a.port }}` | `{{ cable.b.ecu_ref }}.{{ cable.b.port }}` | {{ cable.speed_mbps }} | {{ cable.harness_ref or 'Unassigned' }} |
 {% endfor -%}
+{% endif %}
 {% endif %}
 """
 
@@ -217,7 +239,7 @@ class _PowerRow:
     channel: FuseChannel
     derated_limit_a: float
     allocated_a: float
-    utilization_pct: float
+    utilization_pct: float | None
     consumers: str
 
 
@@ -387,7 +409,7 @@ def render_icd_markdown(
         limit = ch.rated_current_a * derating
         consumers = ecus_by_fuse.get(ch.id, [])
         alloc_a = sum(curr for _, curr, _ in consumers)
-        util = (alloc_a / limit * 100.0) if limit > 0 else 0.0
+        util = (alloc_a / limit * 100.0) if limit > 0 else None
         consumer_str = ", ".join(
             f"`{e.id}` ({curr:g}A{' redundant' if is_red else ''})"
             for e, curr, is_red in consumers
@@ -422,9 +444,13 @@ def render_icd_markdown(
     component_rows: list[LogicalComponent] = graph.sorted_values(graph.components)
     routing_rows: list[SignalRouting] = graph.sorted_values(graph.routings)
 
+    is_schema_1_2 = graph.config.schema_version == "1.2"
+    io_allocation_rows = graph.sorted_values(graph.io_allocations)
     rendered = template.render(
         project_name=graph.config.project_name,
         scope_label=scope_label,
+        is_schema_1_2=is_schema_1_2,
+        io_allocation_rows=io_allocation_rows,
         counts={
             "requirements": len(graph.requirements),
             "components": len(graph.components),

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,8 @@ class NetworkScenario:
     failed_link: str | None
     disconnected_members: tuple[str, ...]
     activated_standby_links: tuple[str, ...] = ()
+    frer_surviving_paths: dict[str, int] = field(default_factory=dict)
+    frer_unreachable_streams: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,28 +73,39 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
         if "cable" in active[a][b]
     }))
 
-    def endpoints_share_component(source: str, target: str) -> bool:
-        for component in nx.connected_components(active):
+    def endpoints_share_component(
+        fabric: nx.Graph, source: str, target: str,
+    ) -> bool:
+        for component in nx.connected_components(fabric):
             ecus = {ecu for ecu, port in component if not port.startswith("@")}
             if source in ecus and target in ecus:
                 return True
         return False
 
+    names = Counter(stream.name for stream in bus.frer_streams)
+    duplicates = {name for name, count in names.items() if count > 1}
+    errors.extend(f"Duplicate FRER stream name '{name}'." for name in sorted(duplicates))
+    internal = active.copy() if bus.frer_streams else active
+    if bus.frer_streams:
+        internal.remove_edges_from(
+            [(a, b) for a, b, data in active.edges(data=True) if "cable" in data]
+        )
+    valid_paths: dict[str, list[list[str]]] = {}
     for stream in bus.frer_streams:
+        if stream.name in duplicates:
+            continue
+        paths: list[list[str]] = []
+        valid_paths[stream.name] = paths
         if stream.source_ref not in members or stream.destination_ref not in members:
             errors.append(f"FRER stream '{stream.name}' must join network members.")
         if stream.replication_ref == stream.elimination_ref:
             errors.append(
                 f"FRER stream '{stream.name}' needs distinct replication and elimination."
             )
-        if not endpoints_share_component(stream.source_ref, stream.replication_ref):
+        if not endpoints_share_component(active, stream.source_ref, stream.replication_ref):
             errors.append(f"FRER stream '{stream.name}' cannot reach its replication ECU.")
-        if not endpoints_share_component(stream.elimination_ref, stream.destination_ref):
+        if not endpoints_share_component(active, stream.elimination_ref, stream.destination_ref):
             errors.append(f"FRER stream '{stream.name}' cannot reach its destination ECU.")
-        internal = active.copy()
-        internal.remove_edges_from(
-            [(a, b) for a, b, data in active.edges(data=True) if "cable" in data]
-        )
         used: set[str] = set()
         for path in stream.paths:
             starts = {
@@ -113,23 +127,47 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
             if (not path or len(set(path)) != len(path)
                     or not any(node[0] == stream.elimination_ref for node in starts)):
                 errors.append(f"FRER stream '{stream.name}' has an invalid forwarding path.")
+            else:
+                paths.append(path)
             if used.intersection(path):
                 errors.append(f"FRER stream '{stream.name}' shares a cable between paths.")
             used.update(path)
 
-    scenarios = [NetworkScenario(None, _members(active, members))]
+    def frer_evidence(
+        fabric: nx.Graph, failed_link: str | None,
+    ) -> tuple[dict[str, int], tuple[str, ...]]:
+        """Count parallel member paths without activating generic standby links."""
+        surviving: dict[str, int] = {}
+        unreachable: set[str] = set()
+        for stream in bus.frer_streams:
+            count = sum(failed_link not in path for path in valid_paths.get(stream.name, []))
+            surviving[stream.name] = count
+            if not (
+                count
+                and endpoints_share_component(fabric, stream.source_ref, stream.replication_ref)
+                and endpoints_share_component(
+                    fabric, stream.elimination_ref, stream.destination_ref,
+                )
+            ):
+                unreachable.add(stream.name)
+        return surviving, tuple(sorted(unreachable))
+
+    scenarios = [NetworkScenario(None, _members(active, members), (), *frer_evidence(active, None))]
     if bus.redundancy_requirement == "single_link_tolerant" and not loop_links:
         for fail in sorted(relevant_links):
             forwarding = active.copy()
             if fail not in standby:
                 forwarding.remove_edge(*all_links[fail])
+            frer = frer_evidence(forwarding, fail)
             enabled: list[str] = []
             for ref in sorted((standby & relevant_links) - {fail}):
                 a, b = all_links[ref]
                 if not nx.has_path(forwarding, a, b):
                     forwarding.add_edge(a, b)
                     enabled.append(ref)
-            scenarios.append(NetworkScenario(fail, _members(forwarding, members), tuple(enabled)))
+            scenarios.append(NetworkScenario(
+                fail, _members(forwarding, members), tuple(enabled), *frer,
+            ))
 
     return EthernetAnalysis(
         bus.id, True, tuple(scenarios), loop_links, tuple(dict.fromkeys(errors))

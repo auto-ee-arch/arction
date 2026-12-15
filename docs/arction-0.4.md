@@ -47,6 +47,7 @@ In Studio, save the project, resolve release blockers, and choose a destination 
 ## Analysis boundaries and follow-up
 
 - An Ethernet cable is not a forwarding decision. The model can describe forwarding topology and declared standby behavior, and use that to assess single-link tolerance. Treat FRER path evidence as static architecture information, not an IEEE conformance claim, real-time simulation or proof of recovery time. Time synchronization, scheduled shaping, policing and resource reservation require separate analysis.
+- FRER path copies are evaluated in parallel during normal operation. On a required single-link outage, the report counts the configured paths that survive and names streams that cannot deliver, including failures on the source or destination access segment. Generic standby forwarding is reported separately and does not restore FRER reachability.
 - Power results are based on declared sources, channels, loads and operating modes. Missing data is not zero. Capacity and single-fault analysis do not model circuit transients, startup, temperature or electrical safety.
 - Hardware I/O results describe channel types, direction, capacity and assignments. They do not prove connector mapping, harness routability or hardware availability. Manually confirm editor recommendations against the selected ECU design.
 

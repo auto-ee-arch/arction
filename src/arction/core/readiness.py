@@ -134,13 +134,16 @@ def assess_architecture(
         )
         if bus.redundancy_requirement != "none":
             failures = [scenario for scenario in result.scenarios[1:]
-                        if scenario.disconnected_members]
+                        if scenario.disconnected_members or scenario.frer_unreachable_streams]
             blocked = not failed and (bool(result.loop_links) or len(result.scenarios) <= 1)
             record(
                 "redundancy", "failed" if failed or failures else
                 "blocked" if blocked else "passed", bus.name,
                 "Failed scenarios: " + ", ".join(
-                    s.failed_link or "normal operation" for s in failures
+                    (s.failed_link or "normal operation")
+                    + (f" (unreachable FRER streams: {', '.join(s.frer_unreachable_streams)})"
+                       if s.frer_unreachable_streams else "")
+                    for s in failures
                 ) if failures else
                 "Single-link tolerance requires a connected normal forwarding topology and "
                 "at least one relevant modeled link." if failed or blocked else

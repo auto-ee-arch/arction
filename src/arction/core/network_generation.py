@@ -70,8 +70,10 @@ def propose_ethernet_topology(
         for endpoint in (link.a, link.b)
     }
     names: dict[str, set[str]] = {
-        ecu: {item.name for item in [*graph.ecus[ecu].ethernet_ports,
-                                   *graph.ecus[ecu].ethernet_switches]}
+        ecu: (
+            {port.name for port in graph.ecus[ecu].ethernet_ports}
+            | {switch.name for switch in graph.ecus[ecu].ethernet_switches}
+        )
         for ecu in members
     }
     proposed_ports: dict[str, list[EthernetPort]] = defaultdict(list)
@@ -117,7 +119,7 @@ def propose_ethernet_topology(
                 switch_ports[ecu.id].append(endpoint.port)
     bridges: dict[str, EthernetSwitch] = {}
     for ecu_id, port_names in sorted(switch_ports.items()):
-        if len(port_names) < 2 or template == "dual_star" and ecu_id not in members[:2]:
+        if len(port_names) < 2 or (template == "dual_star" and ecu_id not in members[:2]):
             continue
         number = 1
         while f"generated_switch_{number}" in names[ecu_id]:

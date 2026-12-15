@@ -54,7 +54,7 @@ def test_reject_stale_preview_and_future_schema(project: Path) -> None:
     config.write_text('schema_version: "2.0"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="changed after preview"):
         apply_migration(plan, confirmed=True)
-    with pytest.raises(ValueError, match="expected 1.0 or 1.1"):
+    with pytest.raises(ValueError, match=r"expected 1\.0 or 1\.1"):
         preview_migration(project)
 
 
@@ -67,10 +67,13 @@ def test_failed_second_write_rolls_back_first(
     outcome = {"failure_injected": False}
 
     def fail_once(path: Path, text: str) -> None:
-        if path.is_relative_to(project) and path.name != "arction.yaml":
-            if not outcome["failure_injected"]:
-                outcome["failure_injected"] = True
-                raise OSError("test interruption")
+        if (
+            path.is_relative_to(project)
+            and path.name != "arction.yaml"
+            and not outcome["failure_injected"]
+        ):
+            outcome["failure_injected"] = True
+            raise OSError("test interruption")
         real_replace(path, text)
 
     monkeypatch.setattr(persistence, "_replace", fail_once)

@@ -97,7 +97,7 @@ def analyze_power(
             feed_by_ecu[feed.ecu_ref].append(feed)
 
     def evaluate(failed: Resource | None) -> PowerScenario:
-        usage: Counter[Resource] = Counter()
+        usage: dict[Resource, float] = defaultdict(float)
         unsupplied = []
         options = {
             ecu: [

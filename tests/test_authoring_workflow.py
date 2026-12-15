@@ -41,7 +41,9 @@ def test_headlight_from_empty_folder_to_two_releases(
 
         try:
             project = call("project.create", path=str(root), name="Automatic headlight")
-            assert project["issues"][0]["code"] == "DESIGN-EMPTY"
+            assert "DESIGN-EMPTY" not in {issue["code"] for issue in project["issues"]}
+            assert any(row["code"] == "RELEASE-REQUIREMENTS"
+                       for row in project["release_blockers"])
 
             def row(kind: str, /, **data: Any) -> dict[str, Any]:
                 return {
@@ -73,7 +75,7 @@ def test_headlight_from_empty_folder_to_two_releases(
             )
             call("project.save")
             reopened = call("project.open", path=str(root))
-            assert reopened["issues"][0]["id"] == "req:auto"
+            assert any(row["id"] == "req:auto" for row in reopened["release_blockers"])
             topology = call("topology.preview", architecture="distributed", zones=2, network="CAN")
             sender, receiver = [e["id"] for e in topology["ecus"]]
             bus = topology["networks"][0]["id"]

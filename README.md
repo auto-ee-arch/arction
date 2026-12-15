@@ -6,6 +6,10 @@
 
 [Arction Studio](src/desktop/README.md) creates new projects and opens existing local folders or `arction.yaml` for offline editing. Start with requirements, decompose functions and preview generated interfaces, topology, deployment and variants. Save incomplete designs and resolve errors before releasing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
 
+## Arction 0.4
+
+See the [Schema 1.2 migration, release and validation guide](docs/arction-0.4.md).
+
 ## Core Principles
 
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
@@ -107,7 +111,7 @@ docker compose run --rm dev arction init designs/mixed \
 | Switch ports | `--switch-ports` | Total ports per embedded switch, up to 128. Omit to create only connected ports. |
 | Local CAN, CAN FD, LIN | `--local-bus` | Repeat `CAN`, `CAN_FD` or `LIN` up to eight times each. Every controller gets that mix of local buses. Additional central computers in zonal and domain designs are excluded. |
 
-The mixed example creates five Ethernet ECUs, four cables, three embedded switches and eight local buses. Each local bus includes one editable sensor ECU. Review the generated connector pin pairs and peripheral assignments against your hardware. Harness references remain open for later design. Generated projects still require requirements and implementations before release.
+The mixed example creates five Ethernet ECUs, four cables, three embedded switches and eight local buses. Each local bus includes one editable sensor ECU. Review the ports, link assignments and peripherals against your hardware. Detailed wiring is not generated for Schema 1.2. Generated projects still require requirements and implementations before release.
 
 ## Phase 2–3 Exporters, MBSE Analysis, ALM & Release Bundles
 

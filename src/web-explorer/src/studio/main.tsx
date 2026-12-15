@@ -124,7 +124,7 @@ function ExternalChanges({
                   <label>
                     Resolution
                     <select
-                      value={typeof results[file.path] === 'object' ? 'manual' : results[file.path] ?? ''}
+                      value={typeof results[file.path] === 'object' ? 'manual' : String(results[file.path] ?? '')}
                       onChange={(event) => {
                         const value = event.target.value;
                         const updated = { ...results };
@@ -661,6 +661,7 @@ function Studio() {
   const designProps = {
     view,
     rows: source,
+    traceIndex: project.trace_index?.[variant],
     selected,
     pick,
     scope: activeScope,
@@ -967,7 +968,15 @@ function Studio() {
               onSelect={pick}
             />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') && resourceReport ? (
-            <ResourceReports report={resourceReport} />
+            <ResourceReports
+              key={preview}
+              report={resourceReport}
+              variant={preview}
+              existingIds={project.rows.map((row) => row.id)}
+              onApply={draft || external ? undefined : async (rows) => {
+                await mutate('project.batch', { rows }, rows[0]?.data.id);
+              }}
+            />
           ) : view === 'Requirements' || view === 'Variants' ? (
             <Catalog {...designProps} />
           ) : view === 'Traceability' ? (

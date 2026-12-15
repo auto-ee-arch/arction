@@ -555,15 +555,15 @@ def _validate_architecture_fields(
     def inspect(node: Any, path: tuple[int | str, ...], fields: tuple[str, ...]) -> None:
         if not isinstance(node, dict):
             return
-        for field in fields:
-            if field not in node:
+        for field_name in fields:
+            if field_name not in node:
                 continue
             project.errors.append(
                 Diagnostic(
                     "LOAD-LEGACY-ELECTRICAL",
-                    f"{'.'.join(map(str, (*path, field)))} is not part of schema 1.2; "
+                    f"{'.'.join(map(str, (*path, field_name)))} is not part of schema 1.2; "
                     "migrate and archive detailed wiring before editing.",
-                    _locate_error_path(raw, (*path, field), rel_file),
+                    _locate_error_path(raw, (*path, field_name), rel_file),
                     node.get("id"),
                 )
             )

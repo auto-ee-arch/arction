@@ -139,7 +139,10 @@ def _convert_io(documents: dict[str, Record]) -> list[str]:
         try:
             identifier, ref, ecu_ref = (mapping[k] for k in ("id", "logical_ref", "ecu_ref"))
             component_id, direction, port_name = parse_port_ref(ref)
-            kind = ROLES[mapping.get("expected_role")]
+            role = mapping.get("expected_role")
+            if not isinstance(role, str):
+                raise ValueError
+            kind = ROLES[role]
             if kind.direction != direction or mapping.get("variants"):
                 raise ValueError
             (ecu,) = [row for row in ecus if row.get("id") == ecu_ref]

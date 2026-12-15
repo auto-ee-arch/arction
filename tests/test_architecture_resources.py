@@ -120,3 +120,26 @@ def test_graph_report_budgets_declared_feed_and_lists_unallocated_io() -> None:
     } in normal["resources"]
     assert result["hardware_io"]["status"] == "not_assessed"
     assert result["hardware_io"]["unallocated_ports"] == ["comp:temp.in.sample"]
+
+
+def test_required_resource_categories_cannot_pass_on_empty_models() -> None:
+    from arction.core.graph import ArchitectureGraph
+    from arction.core.resource_reports import build_resource_report
+    from arction.schema.project import ArchitectureScope, ArctionConfig
+    from arction.schema.topology import ECU
+
+    graph = ArchitectureGraph(config=ArctionConfig(
+        project_name="Required resources",
+        architecture_scope=ArchitectureScope(power_architecture="required", hardware_io="required"),
+    ))
+    graph.ecus["ecu:hpc"] = ECU(
+        id="ecu:hpc",
+        name="HPC",
+        ecu_type="CENTRAL_COMPUTE",
+        asil_capability="QM",
+        os_platform="LINUX",
+        hardware_channels=[HardwareChannel(name="io_1", channel_type=ChannelType.AI)],
+    )
+    result = build_resource_report(graph)
+    assert result["power"]["status"] == "not_assessed"
+    assert result["hardware_io"]["status"] == "not_assessed"

@@ -168,7 +168,8 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             "channels": [
                 {"ecu_ref": ecu, **channel.model_dump(mode="json"),
                  "used": counts[ecu, channel.name]}
-                for ecu, items in channels.items() for channel in sorted(items, key=lambda x: x.name)
+                for ecu, items in channels.items()
+                for channel in sorted(items, key=lambda x: x.name)
             ],
             "allocations": [allocation.model_dump(mode="json") for allocation in allocations],
         },

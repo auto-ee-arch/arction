@@ -35,7 +35,12 @@ def init_cmd(
         str, typer.Option(help="CAN, CAN_FD, LIN or AUTOMOTIVE_ETHERNET.")
     ] = "CAN_FD",
     ethernet_layout: Annotated[
-        str | None, typer.Option(help="Physical Ethernet layout (direct, star, cascade, dual_star or ring).")
+        str | None,
+        typer.Option(help="Ethernet layout: direct, star, cascade, dual_star, ring or custom."),
+    ] = None,
+    custom_edge: Annotated[
+        list[str] | None,
+        typer.Option("--custom-edge", help="Repeat numbered controller pairs such as 1-2."),
     ] = None,
     speed_mbps: Annotated[int, typer.Option(help="Ethernet speed, 100 or 1000 Mbit/s.")] = 100,
     vlan: Annotated[int, typer.Option(help="Ethernet VLAN identifier (1-4094).")] = 1,
@@ -45,6 +50,10 @@ def init_cmd(
     local_bus: Annotated[
         list[str] | None,
         typer.Option("--local-bus", help="Repeat CAN, CAN_FD or LIN per Ethernet controller."),
+    ] = None,
+    additional_bus: Annotated[
+        list[str] | None,
+        typer.Option("--additional-bus", help="Share CAN, CAN_FD or LIN across controllers."),
     ] = None,
     preview: Annotated[
         bool, typer.Option("--preview", help="Print the proposed topology as JSON without writing.")
@@ -70,9 +79,15 @@ def init_cmd(
             network = typer.prompt("Network (CAN/CAN_FD/LIN/AUTOMOTIVE_ETHERNET)", default=network)
             if network == "AUTOMOTIVE_ETHERNET":
                 layout = typer.prompt(
-                    "Ethernet layout (auto/direct/star/cascade/dual_star/ring)", default=ethernet_layout or "auto"
+                    "Ethernet layout (auto/direct/star/cascade/dual_star/ring/custom)",
+                    default=ethernet_layout or "auto",
                 )
                 ethernet_layout = None if layout == "auto" else layout
+                if layout == "custom":
+                    custom_edge = typer.prompt(
+                        "Ethernet controller pairs (comma separated, e.g. 1-2,1-3)",
+                        default=",".join(custom_edge or []),
+                    ).split(",")
                 speed_mbps = typer.prompt("Link speed (100/1000 Mbit/s)", default=speed_mbps)
                 vlan = typer.prompt("VLAN", default=vlan)
                 if layout != "direct":
@@ -88,6 +103,12 @@ def init_cmd(
         if not typer.confirm(f"Create architecture in {path}?", default=True):
             raise typer.Abort()
     try:
+        custom_edges: list[tuple[int, int]] = []
+        for pair in custom_edge or []:
+            parts = pair.split("-")
+            if len(parts) != 2 or not all(part.strip().isdigit() for part in parts):
+                raise ValueError(f"Invalid controller pair '{pair}'; use a pair such as 1-2.")
+            custom_edges.append((int(parts[0]), int(parts[1])))
         if preview:
             if not architecture:
                 raise ValueError("Choose an architecture with --architecture to preview.")
@@ -102,6 +123,8 @@ def init_cmd(
                 switch_ports=switch_ports,
                 local_buses=local_bus,
                 schema_version="1.2",
+                custom_edges=custom_edges,
+                additional_buses=additional_bus,
             )
             typer.echo(json.dumps(topology, indent=2))
             return
@@ -123,6 +146,8 @@ def init_cmd(
             vlan=vlan,
             switch_ports=switch_ports,
             local_buses=local_bus,
+            custom_edges=custom_edges,
+            additional_buses=additional_bus,
         )
     except (ValueError, OSError) as exc:
         typer.echo(f"Could not create project. {exc}", err=True)

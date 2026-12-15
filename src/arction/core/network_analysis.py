@@ -81,7 +81,9 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
         if stream.source_ref not in members or stream.destination_ref not in members:
             errors.append(f"FRER stream '{stream.name}' must join network members.")
         if stream.replication_ref == stream.elimination_ref:
-            errors.append(f"FRER stream '{stream.name}' needs distinct replication and elimination.")
+            errors.append(
+                f"FRER stream '{stream.name}' needs distinct replication and elimination."
+            )
         if not endpoints_share_component(stream.source_ref, stream.replication_ref):
             errors.append(f"FRER stream '{stream.name}' cannot reach its replication ECU.")
         if not endpoints_share_component(stream.elimination_ref, stream.destination_ref):

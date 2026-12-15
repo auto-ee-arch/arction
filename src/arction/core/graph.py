@@ -72,6 +72,7 @@ class ArchitectureGraph:
     config: ArctionConfig
     nx_graph: nx.MultiDiGraph = field(default_factory=nx.MultiDiGraph)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
+    design_findings: list[Diagnostic] = field(default_factory=list)
 
     requirements: dict[str, RequirementStub] = field(default_factory=dict)
     functions: dict[str, Function] = field(default_factory=dict)
@@ -1183,36 +1184,40 @@ def build_graph(
             graph.allocations_by_ecu.setdefault(alloc.ecu_ref, []).append(alloc)
             graph.nx_graph.add_edge(alloc.component_ref, alloc.ecu_ref, kind="ALLOCATED_TO")
 
-    for alloc in graph.sorted_values(graph.io_allocations):
-        loc = graph.location_of(alloc.id)
-        check_req_refs(alloc.id, alloc.req_refs)
-        check_variants(alloc.variants, alloc.id, loc)
+    for io_alloc in graph.sorted_values(graph.io_allocations):
+        loc = graph.location_of(io_alloc.id)
+        check_req_refs(io_alloc.id, io_alloc.req_refs)
+        check_variants(io_alloc.variants, io_alloc.id, loc)
         endpoint = _check_port_ref(
-            alloc.port_ref, alloc.id, loc, graph.components, errors,
-            expected_direction=alloc.channel_type.direction,
+            io_alloc.port_ref, io_alloc.id, loc, graph.components, errors,
+            expected_direction=io_alloc.channel_type.direction,
         )
         if endpoint is not None:
             comp_id, direction, name = endpoint
             comp = graph.components[comp_id]
             ports = comp.inputs if direction == "in" else comp.outputs
             port = next(p for p in ports if p.name == name)
-            if port.hardware_io != alloc.channel_type:
+            if port.hardware_io != io_alloc.channel_type:
                 errors.append(Diagnostic(
                     code="GRAPH-PORT-TYPE",
-                    message=f"Port '{alloc.port_ref}' does not declare {alloc.channel_type} I/O",
+                    message=(
+                        f"Port '{io_alloc.port_ref}' does not declare {io_alloc.channel_type} I/O"
+                    ),
                     location=loc,
-                    entity_id=alloc.id,
+                    entity_id=io_alloc.id,
                 ))
-            graph.nx_graph.add_edge(comp_id, alloc.id, kind="HAS_IO_ALLOCATION")
-        if alloc.ecu_ref not in graph.ecus:
+            graph.nx_graph.add_edge(comp_id, io_alloc.id, kind="HAS_IO_ALLOCATION")
+        if io_alloc.ecu_ref not in graph.ecus:
             errors.append(Diagnostic(
                 code="GRAPH-REF",
-                message=f"I/O allocation '{alloc.id}' references unknown ECU '{alloc.ecu_ref}'",
+                message=(
+                    f"I/O allocation '{io_alloc.id}' references unknown ECU '{io_alloc.ecu_ref}'"
+                ),
                 location=loc,
-                entity_id=alloc.id,
+                entity_id=io_alloc.id,
             ))
         else:
-            graph.nx_graph.add_edge(alloc.id, alloc.ecu_ref, kind="ALLOCATES_HARDWARE_IO")
+            graph.nx_graph.add_edge(io_alloc.id, io_alloc.ecu_ref, kind="ALLOCATES_HARDWARE_IO")
 
     seen_can_ids: dict[tuple[str, int], str] = {}
     for bind in graph.sorted_values(graph.comm_bindings):
@@ -2031,5 +2036,9 @@ def build_graph(
                     )
                 )
 
-    errors.extend(validate_design(graph))
+    for issue in validate_design(graph):
+        if graph.config.schema_version == "1.2" and issue.code.startswith("DESIGN-"):
+            graph.design_findings.append(issue)
+        else:
+            errors.append(issue)
     return graph, errors

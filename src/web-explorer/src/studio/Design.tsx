@@ -20,6 +20,7 @@ type Props = {
   enter: (id: string) => void;
   launch?: (wizard: Launch) => void;
   pick: (id: string) => void;
+  traceIndex?: TraceIndex;
 };
 
 export function DesignBar({ rows, view, scope, selected, launch, enter }: Props) {
@@ -69,6 +70,12 @@ export function DesignBar({ rows, view, scope, selected, launch, enter }: Props)
   );
 }
 
+export type TraceRef = {id: string; kind: string; file: string | null; line: number | null};
+export type TraceRelations = Record<
+  'parents' | 'children' | 'direct' | 'derived' | 'deployment' | 'communication',
+  TraceRef[]
+>;
+export type TraceIndex = Record<string, TraceRelations>;
 type RequirementReferenceKind = 'direct' | 'children' | 'safety';
 type RequirementReferences = Record<RequirementReferenceKind, Row[]>;
 
@@ -83,43 +90,81 @@ function requirementReferences(rows: Row[]) {
     if (Array.isArray(row.data.req_refs)) {
       for (const id of new Set(row.data.req_refs)) add(id, 'direct', row);
     }
-    if (row.kind === 'requirements') add(row.data.parent_ref, 'children', row);
+    if (row.kind === 'requirements') {
+      add(row.data.parent_ref, 'children', row);
+    }
     add(row.data.safety_goal_ref, 'safety', row);
   }
   return index;
 }
 
-function ReferenceDetails({links, pick}: {links: RequirementReferences; pick: Props['pick']}) {
-  const groups = [
-    {title: 'Direct references', rows: links.direct},
-    {title: 'Child requirements', rows: links.children},
-    {title: 'Safety goal references', rows: links.safety},
-  ];
+const traceTitles: Record<keyof TraceRelations | 'safety', string> = {
+  parents: 'Parent requirements',
+  children: 'Child requirements',
+  direct: 'Direct references',
+  derived: 'Derived relationships',
+  deployment: 'Deployment impact',
+  communication: 'Communication impact',
+  safety: 'Safety goal references',
+};
+
+const traceKeys = Object.keys(traceTitles) as Array<keyof typeof traceTitles>;
+
+function ReferenceDetails({links, pick, rowsById, compiled}: {
+  links: Partial<TraceRelations> & {safety?: TraceRef[]};
+  pick: Props['pick'];
+  rowsById: Map<string, Row>;
+  compiled: boolean;
+}) {
   return (
     <section className="requirementReferences" aria-label="Requirement relationships">
       <h3>Requirement relationships</h3>
-      {groups.filter((group) => group.rows.length).map(({title, rows}) => (
-        <div key={title}>
-          <h4>{title} ({rows.length})</h4>
-          <ul>
-            {rows.map((target) => (
-              <li key={target.id}>
-                <button type="button" onClick={() => pick(target.id)}>
-                  <span>{caption(target)}<small>{label(target.kind)} · {target.id} · {target.file}</small></span>
-                  <ArrowRight size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+      {!compiled && <p>Draft references only. Resolve validation errors to see derived impact.</p>}
+      {traceKeys.map((key) => {
+        const targets = links[key];
+        if (!targets?.length) return null;
+        return (
+          <div key={key}>
+            <h4>{traceTitles[key]} ({targets.length})</h4>
+            <ul>
+              {targets.map((target) => {
+                const row = rowsById.get(target.id);
+                const source = target.file && (
+                  target.line === null ? target.file : String(target.file) + ':' + target.line
+                );
+                return (
+                  <li key={target.id}>
+                    <button type="button" disabled={!row} onClick={() => pick(target.id)}>
+                      <span>
+                        {row ? caption(row) : target.id}
+                        <small>
+                          {row ? label(row.kind) : target.kind} · {target.id}
+                          {source && <> · {source}</>}
+                        </small>
+                      </span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
     </section>
   );
 }
 
-export function Catalog({ view, rows, selected, pick }: Props) {
+export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
   const requirements = view === 'Requirements';
-  const index = useMemo(() => requirements ? requirementReferences(rows) : undefined, [rows, requirements]);
+  const fallback = useMemo(
+    () => requirements && !traceIndex ? requirementReferences(rows) : undefined,
+    [rows, requirements, traceIndex],
+  );
+  const rowsById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
+  const asRef = (row: Row): TraceRef => ({
+    id: row.id, kind: row.kind, file: row.file, line: null,
+  });
   const tree = requirements
     ? requirementTree(rows)
     : [...records(rows, 'variants'), ...records(rows, 'features')].map((row) => ({
@@ -141,7 +186,17 @@ export function Catalog({ view, rows, selected, pick }: Props) {
         </div>
       )}
       {tree.map(({ row, depth }) => {
-        const links = index?.get(row.id);
+        const resolved = traceIndex?.[row.id];
+        const fromDraft = fallback?.get(row.id);
+        const parent = typeof row.data.parent_ref === 'string'
+          ? rowsById.get(row.data.parent_ref)
+          : undefined;
+        const links = resolved ?? (!traceIndex && (fromDraft || parent) ? {
+          parents: parent ? [asRef(parent)] : [],
+          children: fromDraft?.children.map(asRef) ?? [],
+          direct: fromDraft?.direct.map(asRef) ?? [],
+          safety: fromDraft?.safety.map(asRef) ?? [],
+        } : undefined);
         const isSelected = selected === row.id;
         return (
           <div key={row.id}>
@@ -165,13 +220,16 @@ export function Catalog({ view, rows, selected, pick }: Props) {
                 </strong>
               </span>
               {requirements && <small>
-                {links?.direct.length ?? 0} linked
-                {!!links?.children.length && <> · {links.children.length} child</>}
-                {!!links?.safety.length && <> · {links.safety.length} safety</>}
+                {traceIndex && !resolved ? 'Not in variant' : <>
+                  {links?.direct.length ?? 0} direct
+                  {!!links?.children.length && <> · {links.children.length} child</>}
+                </>}
               </small>}
               <ArrowRight size={14} />
             </button>
-            {isSelected && links && <ReferenceDetails links={links} pick={pick} />}
+            {isSelected && links && <ReferenceDetails
+              links={links} pick={pick} compiled={!!resolved} rowsById={rowsById}
+            />}
           </div>
         );
       })}

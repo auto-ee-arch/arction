@@ -101,7 +101,8 @@ def physical_path(
     return None
 
 
-def _reachability(graph: ArchitectureGraph) -> list[Diagnostic]:
+def ethernet_design_findings(graph: ArchitectureGraph) -> list[Diagnostic]:
+    """Assess forwarding after structural graph validation is complete."""
     errors: list[Diagnostic] = []
     from arction.core.network_analysis import analyze_ethernet_network
 
@@ -135,7 +136,8 @@ def _reachability(graph: ArchitectureGraph) -> list[Diagnostic]:
             report = analyze_ethernet_network(graph, bus)
             issues: list[tuple[str, str]] = []
             if report.loop_links:
-                issues.append(("ETH-CYCLE", "Active forwarding loop: " + ", ".join(report.loop_links)))
+                loop = ", ".join(report.loop_links)
+                issues.append(("ETH-CYCLE", f"Active forwarding loop: {loop}."))
             issues.extend(("ETH-FORWARDING", error) for error in report.configuration_errors)
             for scenario in report.scenarios:
                 if scenario.disconnected_members:
@@ -277,6 +279,11 @@ def validate_physical_network(
                     )
 
     any_physical_network = any(has_physical_members(graph, bus) for bus in graph.buses.values())
-    if enforce_slots and not errors and (ports or any_physical_network):
-        errors.extend(_reachability(graph))
+    if (
+        graph.config.schema_version != "1.2"
+        and enforce_slots
+        and not errors
+        and (ports or any_physical_network)
+    ):
+        errors.extend(ethernet_design_findings(graph))
     return errors

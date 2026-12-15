@@ -73,6 +73,7 @@ class ProjectSession:
             "coverage": self.report.coverage,
             "release_blockers": self.report.release_blockers,
             "resources": self.report.resources,
+            "trace_index": self.report.trace_index,
             "active": {v: list(items) for v, items in self.report.previews.items()},
         }
 
@@ -111,6 +112,10 @@ class ProjectSession:
             and not data.get("design_scope")
         ):
             data = {**data, "design_scope": row["data"]["design_scope"]}
+        if row["kind"] == "project" and data.get("schema_version", "1.0") != row["data"].get(
+            "schema_version", "1.0",
+        ):
+            raise ValueError("Use Upgrade schema to change the project schema version.")
         merge(row["data"], data)
 
     def _edit(self, method: str, p: Record) -> Record:

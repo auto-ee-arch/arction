@@ -12,7 +12,9 @@ from arction.editor.migration import apply_migration, preview_migration
 def migrate_cmd(
     path: Annotated[Path, typer.Argument(help="Path to the Arction project.")] = Path("."),
     apply: Annotated[bool, typer.Option("--apply", help="Apply the previewed upgrade.")] = False,
-    yes: Annotated[bool, typer.Option("--yes", help="Confirm the upgrade without prompting.")] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Confirm the upgrade without prompting."),
+    ] = False,
 ) -> None:
     """Preview a Schema 1.2 upgrade, or apply it after making a verified backup."""
     try:

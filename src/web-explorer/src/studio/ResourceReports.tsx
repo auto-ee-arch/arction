@@ -1,5 +1,25 @@
 import { useState } from 'react'
 
+type Candidate = { ecu_ref: string; channel: string }
+type Recommendation = {
+  port_ref: string
+  channel_type: string
+  candidates: Candidate[]
+}
+export type HardwareAllocationRow = {
+  kind: 'io_allocations'
+  file: string
+  create: true
+  data: {
+    id: string
+    name: string
+    port_ref: string
+    ecu_ref: string
+    channel: string
+    channel_type: string
+    variants: string[]
+  }
+}
 type Findings = { code: string; object_id: string; message: string; mode?: string }
 type Status = 'passed' | 'failed' | 'not_assessed' | 'not_applicable' | 'blocked'
 
@@ -19,6 +39,7 @@ export type ArchitectureResourceReport = {
     status: Status
     findings: Findings[]
     unallocated_ports: string[]
+    recommendations?: Recommendation[]
     channels: { ecu_ref: string; name: string; channel_type: string; used: number; capacity: number }[]
   }
 }
@@ -38,7 +59,98 @@ function Diagnostics({ findings }: { findings: Findings[] }) {
     </li>)}</ul>
 }
 
-export function ResourceReports({ report }: { report: ArchitectureResourceReport }) {
+type Props = {
+  report: ArchitectureResourceReport
+  variant?: string
+  existingIds?: string[]
+  onApply?: (rows: HardwareAllocationRow[]) => Promise<void>
+}
+
+function channelKey(candidate: Candidate): string {
+  return `${candidate.ecu_ref}/${candidate.channel}`
+}
+
+function AllocationPreview({ report, variant, existingIds, onApply }: Props) {
+  const [selected, setSelected] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const recommendations = report.hardware_io.recommendations ?? []
+  const selectedIds = new Set(existingIds ?? [])
+  const proposed: HardwareAllocationRow[] = []
+  const requested = new Map<string, number>()
+  const issues: string[] = []
+
+  for (const recommendation of recommendations) {
+    const key = selected[recommendation.port_ref]
+    if (!key) continue
+    const candidate = recommendation.candidates.find(item => channelKey(item) === key)
+    if (!candidate) {
+      issues.push(`${recommendation.port_ref}: the selected channel is no longer available.`)
+      continue
+    }
+    const baseId = `alloc:hw_${recommendation.port_ref.replace(/[^a-z0-9_]+/g, '_')}`
+    let id = baseId
+    for (let suffix = 2; selectedIds.has(id); suffix++) id = `${baseId}_${suffix}`
+    selectedIds.add(id)
+    requested.set(key, (requested.get(key) ?? 0) + 1)
+    proposed.push({
+      kind: 'io_allocations', file: 'deployment/io_allocations.yaml', create: true,
+      data: {
+        id, name: `Hardware I/O: ${recommendation.port_ref}`, port_ref: recommendation.port_ref,
+        ...candidate, channel_type: recommendation.channel_type,
+        variants: variant ? [variant] : ['all'],
+      },
+    })
+  }
+  for (const row of report.hardware_io.channels) {
+    const key = channelKey({ ecu_ref: row.ecu_ref, channel: row.name })
+    if (row.used + (requested.get(key) ?? 0) > row.capacity && requested.has(key)) {
+      issues.push(`${key}: selected allocations exceed available capacity.`)
+    }
+  }
+
+  return recommendations.length > 0 && <div>
+    <h3>Suggest hardware allocations</h3>
+    <p>Choose channels to preview. Existing allocations will not be changed.</p>
+    <table>
+      <thead><tr><th>Logical port</th><th>Type</th><th>Proposed channel</th></tr></thead>
+      <tbody>{recommendations.map(row => <tr key={row.port_ref}>
+        <th scope="row">{row.port_ref}</th><td>{row.channel_type}</td>
+        <td>{row.candidates.length > 0 ?
+          <select aria-label={`Channel for ${row.port_ref}`} value={selected[row.port_ref] ?? ''}
+            disabled={!onApply || busy}
+            onChange={event => {
+              setSelected({ ...selected, [row.port_ref]: event.target.value })
+              setError('')
+            }}>
+            <option value="">Exclude from batch</option>
+            {row.candidates.map(item => <option key={channelKey(item)} value={channelKey(item)}>
+              {channelKey(item)}
+            </option>)}
+          </select> : 'No compatible channel on a deployed ECU'}</td>
+      </tr>)}</tbody>
+    </table>
+    <p>{proposed.length} selected · {recommendations.length - proposed.length} unresolved or excluded</p>
+    {issues.map(issue => <p role="alert" key={issue}>{issue}</p>)}
+    {error && <p role="alert">{error}</p>}
+    {onApply && <button type="button" disabled={busy || issues.length > 0 || !proposed.length}
+      onClick={async () => {
+        setBusy(true)
+        setError('')
+        try {
+          await onApply(proposed)
+          setSelected({})
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason))
+        } finally {
+          setBusy(false)
+        }
+      }}>Apply selected allocations</button>}
+  </div>
+}
+
+export function ResourceReports(props: Props) {
+  const { report, variant } = props
   const [mode, setMode] = useState('typical')
   const modes = Object.keys(report.power.modes)
   const effectiveMode = modes.includes(mode) ? mode : modes[0]
@@ -83,6 +195,7 @@ export function ResourceReports({ report }: { report: ArchitectureResourceReport
       {report.hardware_io.unallocated_ports.length > 0 &&
         <p>Unallocated ports: {report.hardware_io.unallocated_ports.join(', ')}</p>}
       <Diagnostics findings={report.hardware_io.findings} />
+      <AllocationPreview {...props} key={variant ?? ''} />
     </section>
   </div>
 }

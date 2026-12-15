@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from arction.analysis.traceability import build_requirement_trace_index
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import Diagnostic, load_project
 from arction.core.readiness import assess_architecture, blocked_coverage
@@ -21,6 +22,7 @@ class Report:
     coverage: list[Record] = field(default_factory=list)
     release_blockers: list[Record] = field(default_factory=list)
     resources: dict[str, Record] = field(default_factory=dict)
+    trace_index: dict[str, dict[str, Record]] = field(default_factory=dict)
 
     def blocked(self, reason: str, *, schema: bool = True, variant: str = "") -> None:
         self.coverage.extend(
@@ -37,6 +39,10 @@ class Report:
     def assess(self, graph: ArchitectureGraph, variant: str, drc_errors: tuple[str, ...]) -> None:
         resources = build_resource_report(graph)
         self.resources[variant] = resources
+        self.trace_index[variant] = {
+            req_id: row.model_dump(mode="json")
+            for req_id, row in build_requirement_trace_index(graph).items()
+        }
         readiness = assess_architecture(graph, variant, findings=drc_errors, resources=resources)
         self.coverage.extend(item.as_record() for item in readiness.coverage)
         self.release_blockers.extend({
@@ -125,11 +131,16 @@ def _compile(root: Path, sources: Sources) -> Report:
         report.errors(loaded.errors)
         report.blocked(loaded.errors[0].message)
         return report
-    _, errors = build_graph(loaded, enforce_slot_uniqueness=not loaded.variants)
+    full_graph, errors = build_graph(loaded, enforce_slot_uniqueness=not loaded.variants)
     report.errors(errors)
     if errors:
         report.blocked(errors[0].message, schema=False)
         return report
+    if loaded.variants:
+        report.trace_index[""] = {
+            req_id: row.model_dump(mode="json")
+            for req_id, row in build_requirement_trace_index(full_graph).items()
+        }
     engine = create_default_engine(loaded.config, plugins=False)
     for variant in [v.id for v in loaded.variants] or [""]:
         project = slice_project_variant(loaded, variant) if variant else loaded

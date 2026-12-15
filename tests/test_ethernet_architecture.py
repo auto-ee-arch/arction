@@ -5,6 +5,7 @@ from pathlib import Path
 from arction.core.graph import build_graph
 from arction.core.network_analysis import analyze_ethernet_network
 from arction.core.network_generation import connection_matrix, propose_ethernet_topology
+from arction.drc import PhysicalNetworkRule, Severity
 from test_physical_network import TOPOLOGY, load
 
 
@@ -15,10 +16,28 @@ def test_logical_ethernet_is_not_assessed(tmp_path: Path) -> None:
     assert not analyze_ethernet_network(graph, graph.buses["bus:vision"]).assessed
 
 
+def test_native_partial_ethernet_is_loadable_and_names_disconnected_members(
+    tmp_path: Path,
+) -> None:
+    topology = TOPOLOGY.replace("  vlan_id: 7\n", "  vlan_id: 99\n  modeling_stage: physical\n")
+    project = load(tmp_path, topology)
+    project.config = project.config.model_copy(update={"schema_version": "1.2"})
+    graph, structural = build_graph(project)
+    assert not any(diagnostic.code.startswith("ETH-") for diagnostic in structural)
+    findings = PhysicalNetworkRule().check(graph)
+    assert any(
+        finding.severity == Severity.ERROR
+        and "ETH-UNREACHABLE" in finding.message
+        and "ecu:a" in finding.message
+        for finding in findings
+    )
+
+
 def test_single_link_requirement_fails_on_chain(tmp_path: Path) -> None:
     topology = TOPOLOGY.replace(
         "  vlan_id: 7\n",
-        "  vlan_id: 7\n  modeling_stage: physical\n  redundancy_requirement: single_link_tolerant\n",
+        "  vlan_id: 7\n  modeling_stage: physical\n"
+        "  redundancy_requirement: single_link_tolerant\n",
     )
     graph, errors = build_graph(load(tmp_path, topology))
     assert sum(error.code == "ETH-REDUNDANCY" for error in errors) == 2

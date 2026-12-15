@@ -157,7 +157,7 @@ def test_mixed_ethernet_cli(
     assert YAML(typ="safe").load(root / "topology/controllers.yaml") == preview
     project = load_project(root)
     graph, errors = build_graph(project)
-    assert [error.code for error in errors] == ["DESIGN-EMPTY"]
+    assert errors == []
     assert len(graph.ecus) == 1 + zones * 5
     assert len(graph.ethernet_links) == zones
     assert len(graph.buses) == 1 + zones * 4
@@ -235,3 +235,35 @@ def test_schema_12_topology_has_no_detailed_wiring(tmp_path: Path, layout: str) 
     assert project.networks[0].modeling_stage == "physical"
     assert bool(project.networks[0].standby_link_refs) == (layout == "ring")
     assert len(graph.buses) == 9
+
+
+def test_custom_topology_preview_accepts_numbered_links() -> None:
+    result = runner.invoke(app, [
+        "init", "--preview", "--architecture", "zonal", "--zones", "2",
+        "--network", "AUTOMOTIVE_ETHERNET", "--ethernet-layout", "custom",
+        "--custom-edge", "1-2", "--custom-edge", "1-3",
+    ])
+    assert result.exit_code == 0, result.output
+    topology = json.loads(result.output)
+    assert len(topology["ethernet_links"]) == 2
+    assert len(topology["ecus"][0]["ethernet_switches"]) == 1
+
+
+def test_regional_and_additional_networks_use_distinct_controller_channels(tmp_path: Path) -> None:
+    root = initialize_project(
+        tmp_path / "Network",
+        architecture="zonal",
+        zones=2,
+        network="AUTOMOTIVE_ETHERNET",
+        local_buses=["CAN_FD"],
+        additional_buses=["CAN", "CAN_FD", "LIN"],
+    )
+    project = load_project(root)
+    assert not project.errors
+    backbone, *buses = project.networks
+    additional = [bus for bus in buses if bus.name.startswith("Additional")]
+    assert len(additional) == 3
+    assert all(bus.nodes == backbone.nodes for bus in additional)
+    for ecu in backbone.nodes:
+        channels = [bus.controller_names[ecu] for bus in buses if ecu in bus.controller_names]
+        assert len(set(channels)) == len(channels)

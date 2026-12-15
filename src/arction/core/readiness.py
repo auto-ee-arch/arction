@@ -64,7 +64,7 @@ def assess_architecture(
     ) -> None:
         row = Coverage(key, status, label, detail, refs, variant)
         rows.append(row)
-        if new_policy and (status == "failed" or mandatory and status != "passed"):
+        if new_policy and (status == "failed" or (mandatory and status != "passed")):
             blockers.append(row)
 
     record("schema", "passed", "project sources", "Project schema and references checked.")
@@ -157,6 +157,20 @@ def assess_architecture(
             status = "not_applicable" if application == "not_applicable" else "not_assessed"
         detail = "See the resource report for supply and allocation findings."
         record(key, status, label, detail, mandatory=application == "required")
+
+    design_scope = {
+        "DESIGN-REQUIREMENT": scope.functional_architecture,
+        "DESIGN-FUNCTION": scope.functional_architecture,
+        "DESIGN-TRACE": scope.requirements,
+        "DESIGN-DEPLOYMENT": scope.software_deployment,
+    }
+    for issue in graph.design_findings:
+        mandatory = design_scope.get(issue.code) == "required"
+        record(
+            "design_completeness", "failed" if mandatory else "not_assessed",
+            "design completeness", issue.message,
+            (issue.entity_id,) if issue.entity_id else (), mandatory=mandatory,
+        )
 
     record(
         "design_rules", "failed" if findings else "passed", "built-in design rules",

@@ -45,12 +45,12 @@ def _ethernet(
     architecture_only: bool,
     custom_edges: list[tuple[int, int]] | None,
 ) -> list[dict[str, Any]]:
-    """Create PHY endpoints and a tree of links, with one switch per forwarding ECU."""
+    """Create PHY endpoints and links, with one switch per forwarding ECU."""
     count = len(ecus)
     if layout is None:
         layout = "direct" if count == 2 else "star"
     if layout not in {"direct", "star", "cascade", "dual_star", "ring", "custom"}:
-        raise ValueError("Choose direct, star, cascade, dual_star, ring or custom for the Ethernet layout.")
+        raise ValueError("Choose direct, star, cascade, dual_star, ring or custom Ethernet.")
     if layout == "direct" and count != 2:
         raise ValueError("Direct Ethernet needs exactly two ECUs.")
     if layout == "star" and count < 3:
@@ -162,6 +162,7 @@ def generate_topology(
     req_refs: list[str] | None = None,
     schema_version: str = "1.1",
     custom_edges: list[tuple[int, int]] | None = None,
+    additional_buses: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate an independent controller cluster without replacing existing objects."""
     if custom_edges and (network != "AUTOMOTIVE_ETHERNET" or ethernet_layout != "custom"):
@@ -176,6 +177,10 @@ def generate_topology(
         kind not in LOCAL_BUSES or count > 8 for kind, count in Counter(local_buses).items()
     ):
         raise ValueError("Choose up to eight local buses per type from CAN, CAN_FD or LIN.")
+    if additional_buses and any(
+        kind not in LOCAL_BUSES or count > 8 for kind, count in Counter(additional_buses).items()
+    ):
+        raise ValueError("Choose up to eight additional buses per type from CAN, CAN_FD or LIN.")
 
     used = set(existing or [])
     ecus: list[dict[str, Any]] = []
@@ -248,6 +253,26 @@ def generate_topology(
     else:
         channel = "lin1" if network == "LIN" else "can1"
         backbone["controller_names"] = dict.fromkeys(backbone["nodes"], channel)
+    if additional_buses:
+        counts = Counter(additional_buses)
+        used_channels: dict[str, set[str]] = {node: set() for node in backbone["nodes"]}
+        for existing_bus in networks:
+            for node, channel in existing_bus.get("controller_names", {}).items():
+                if node in used_channels:
+                    used_channels[node].add(channel)
+        for kind, count in sorted(counts.items()):
+            family = "lin" if kind == "LIN" else "can"
+            for i in range(1, count + 1):
+                record = bus(kind, f"Additional {kind.replace('_', ' ')} {i}", backbone["nodes"])
+                channels = {}
+                for node in backbone["nodes"]:
+                    index = 1
+                    while f"{family}{index}" in used_channels[node]:
+                        index += 1
+                    channel = f"{family}{index}"
+                    channels[node] = channel
+                    used_channels[node].add(channel)
+                record["controller_names"] = channels
     return TopologyFile.model_validate(topology).model_dump(mode="json", exclude_unset=True)
 
 
@@ -286,6 +311,7 @@ def initialize_project(
     switch_ports: int | None = None,
     local_buses: list[str] | None = None,
     custom_edges: list[tuple[int, int]] | None = None,
+    additional_buses: list[str] | None = None,
 ) -> Path:
     """Create an architecture in a new or empty directory and return its absolute path."""
     root = Path(path).expanduser().absolute()
@@ -315,11 +341,14 @@ def initialize_project(
             local_buses=local_buses,
             schema_version=config.schema_version,
             custom_edges=custom_edges,
+            additional_buses=additional_buses,
         )
     elif (
         ethernet_layout
         or switch_ports is not None
         or local_buses
+        or custom_edges
+        or additional_buses
         or network != "CAN_FD"
         or speed_mbps != 100
         or vlan != 1

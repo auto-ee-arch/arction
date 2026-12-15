@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from arction.analysis.latency import compute_frame_tx_time_ms
-from arction.core.ethernet import has_physical_members, physical_path
+from arction.core.ethernet import ethernet_design_findings, has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
@@ -843,6 +843,10 @@ class PhysicalNetworkRule(BaseRule):
             ))
 
         occupied: set[tuple[str, str]] = set()
+        if graph.config.schema_version == "1.2":
+            for finding in ethernet_design_findings(graph):
+                message = f"{finding.code}: {finding.message}"
+                report(finding.entity_id or "", message, Severity.ERROR)
         for link in graph.sorted_values(graph.ethernet_links):
             occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
             if graph.config.schema_version == "1.2":

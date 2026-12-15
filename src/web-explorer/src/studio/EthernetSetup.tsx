@@ -10,6 +10,7 @@ export function useEthernetSetup(enabled: boolean, controllers: number, central:
   const [ports, setPorts] = useState('');
   const [custom, setCustom] = useState('');
   const [local, setLocal] = useState({ CAN: '0', CAN_FD: '0', LIN: '0' });
+  const [additional, setAdditional] = useState({ CAN: '0', CAN_FD: '0', LIN: '0' });
   if (!enabled) return { options: {}, fields: null, summary: '', extra: 0, invalid: false };
 
   const count = controllers + central;
@@ -18,7 +19,7 @@ export function useEthernetSetup(enabled: boolean, controllers: number, central:
   const edges = custom.split(/[,\n]/).map((edge) => edge.trim()).filter(Boolean);
   const customEdges = edges.map((edge) => edge.split('-').map(Number));
   const invalidCustom = !customEdges.length || customEdges.some((pair, i) =>
-    !/^\d+\s*-\s*\d+$/.test(edges[i]) || pair[0] === pair[1] ||
+    !/^\d+\s*-\s*\d+$/.test(edges[i] ?? "") || pair[0] === pair[1] ||
     pair.some((value) => value < 1 || value > count),
   );
   const invalid = mode === 'custom' ? invalidCustom :
@@ -27,12 +28,16 @@ export function useEthernetSetup(enabled: boolean, controllers: number, central:
     Array.from({ length: Math.min(Number(local[type]), 8) }, () => type),
   );
   const extra = controllers * buses.length;
+  const additionalBuses = localTypes.flatMap((type) =>
+    Array.from({ length: Math.min(Number(additional[type]), 8) }, () => type),
+  );
   const options = {
     ethernet_layout: mode,
     speed_mbps: speed,
     vlan: Number(vlan),
     switch_ports: mode === 'direct' || !ports ? null : Number(ports),
     local_buses: buses,
+    ...(additionalBuses.length ? { additional_buses: additionalBuses } : {}),
     ...(mode === 'custom' ? { custom_edges: customEdges } : {}),
   };
   const labels = localTypes
@@ -160,6 +165,25 @@ export function useEthernetSetup(enabled: boolean, controllers: number, central:
           ))}
         </div>
         <div className="start-help">Each local bus includes one editable sensor ECU.</div>
+      </fieldset>
+      <fieldset>
+        <legend>Additional networks shared across controllers</legend>
+        <div className="pair start-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+          {localTypes.map((type) => (
+            <label key={type}>
+              Additional {type.replace('_', ' ')}
+              <input
+                type="number"
+                min={0}
+                max={8}
+                required
+                value={additional[type]}
+                onChange={(e) => setAdditional({ ...additional, [type]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <small>Shared networks join backbone controllers without adding peripheral ECUs.</small>
       </fieldset>
     </>
   );

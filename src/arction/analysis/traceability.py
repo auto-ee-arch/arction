@@ -108,9 +108,9 @@ def build_requirement_trace_index(
         for entity in seeds:
             for alloc in graph.allocations_by_component.get(entity, []):
                 impact.update((alloc.id, alloc.ecu_ref))
-            alloc = graph.allocations.get(entity)
-            if alloc is not None:
-                impact.add(alloc.ecu_ref)
+            explicit_alloc = graph.allocations.get(entity)
+            if explicit_alloc is not None:
+                impact.add(explicit_alloc.ecu_ref)
         impact.update(linked(seeds | impact, out_edges, {"ALLOCATES_HARDWARE_IO"}))
         return impact
 

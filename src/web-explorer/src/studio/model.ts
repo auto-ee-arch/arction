@@ -1,5 +1,6 @@
 import type { GraphPayload } from '../types/graph';
 import type { CoverageEntry } from './ArchitectureOverview';
+import type { TraceIndex } from './Design';
 import type { ArchitectureResourceReport } from './ResourceReports';
 
 // Values are governed by the Python model's JSON Schema at run time.
@@ -30,6 +31,7 @@ export type State = {
   coverage?: CoverageEntry[];
   release_blockers?: Issue[];
   resources?: Record<string, ArchitectureResourceReport>;
+  trace_index?: Record<string, TraceIndex>;
   layers: Record<string, string>;
   schemas: Record<string, Data>;
   active: Record<string, string[]>;

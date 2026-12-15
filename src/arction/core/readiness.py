@@ -98,6 +98,7 @@ def assess_architecture(
             mandatory=scope.physical_network == "required",
         )
 
+    physical_required = scope.physical_network == "required"
     for bus in graph.sorted_values(graph.buses):
         if bus.bus_type != "AUTOMOTIVE_ETHERNET":
             stage_assessed = bus.modeling_stage != "logical"
@@ -106,7 +107,7 @@ def assess_architecture(
                 "physical_network", status, bus.name,
                 f"{len(bus.nodes)} modeled shared-bus attachment(s)." if stage_assessed
                 else "Shared-bus connectivity is not assessed in the logical stage.",
-                (bus.id,), mandatory=True,
+                (bus.id,), mandatory=physical_required,
             )
             continue
         result = analyze_ethernet_network(graph, bus)
@@ -115,7 +116,7 @@ def assess_architecture(
             record(
                 "physical_network", "not_assessed", bus.name,
                 "Physical Ethernet reachability is not assessed in the logical stage.",
-                (bus.id,), mandatory=True,
+                (bus.id,), mandatory=physical_required,
             )
             continue
         failed = result.scenarios[0].disconnected_members if result.scenarios else ()
@@ -130,7 +131,7 @@ def assess_architecture(
         record(
             "physical_network", "failed"
             if failed or result.configuration_errors or result.loop_links else "passed",
-            bus.name, detail, (bus.id, *failed), mandatory=True,
+            bus.name, detail, (bus.id, *failed), mandatory=physical_required,
         )
         if bus.redundancy_requirement != "none":
             failures = [scenario for scenario in result.scenarios[1:]
@@ -145,7 +146,8 @@ def assess_architecture(
                 "Single-link tolerance requires a connected normal forwarding topology and "
                 "at least one relevant modeled link." if failed or blocked else
                 "All modeled single-link failure scenarios preserve connectivity.",
-                (bus.id, *(s.failed_link for s in failures if s.failed_link)), mandatory=True,
+                (bus.id, *(s.failed_link for s in failures if s.failed_link)),
+                mandatory=physical_required,
             )
 
     for key, label, application in (
@@ -181,7 +183,7 @@ def assess_architecture(
     record(
         "design_rules", "failed" if findings else "passed", "built-in design rules",
         f"{len(findings)} error finding(s)." if findings else "No error findings.",
-        findings,
+        tuple(ref for ref in findings if ":" in ref),
     )
     return Readiness(tuple(rows), tuple(blockers), networks)
 

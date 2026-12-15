@@ -239,26 +239,50 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
 
     sliced_pdoms: list[PowerDomain] = []
     active_fuse_ids: set[str] = set()
-    for p in project.power_domains:
-        if not _is_active(p.variants, variant, features):
-            continue
+    all_pdom_ids = {p.id for p in project.power_domains}
+    pre_pdoms = [p for p in project.power_domains if _is_active(p.variants, variant, features)]
+    active_pdom_ids = {p.id for p in pre_pdoms}
+    for p in pre_pdoms:
         active_channels = [ch for ch in p.channels if _is_active(ch.variants, variant, features)]
         active_fuse_ids.update(ch.id for ch in active_channels)
         host_ref = p.host_ecu_ref if p.host_ecu_ref in active_ecu_ids else None
+        source_ref = (
+            p.source_ref
+            if p.source_ref is None
+            or p.source_ref not in all_pdom_ids
+            or p.source_ref in active_pdom_ids
+            else None
+        )
         sliced_pdoms.append(
-            p.model_copy(update={"host_ecu_ref": host_ref, "channels": active_channels})
+            p.model_copy(
+                update={
+                    "host_ecu_ref": host_ref,
+                    "source_ref": source_ref,
+                    "channels": active_channels,
+                }
+            )
         )
 
     sliced_ecus: list[ECU] = []
     for ecu in pre_ecus:
+        power_in = (
+            ecu.power_in
+            if ecu.power_in is not None and ecu.power_in.source_ref in active_fuse_ids
+            else None
+        )
+        power_in_redundant = (
+            ecu.power_in_redundant
+            if ecu.power_in_redundant is not None
+            and ecu.power_in_redundant.source_ref in active_fuse_ids
+            else None
+        )
+        if power_in is None and power_in_redundant is not None:
+            power_in, power_in_redundant = power_in_redundant, None
         updates: dict[str, object] = {}
-        if ecu.power_in is not None and ecu.power_in.source_ref not in active_fuse_ids:
-            updates["power_in"] = None
-        if (
-            ecu.power_in_redundant is not None
-            and ecu.power_in_redundant.source_ref not in active_fuse_ids
-        ):
-            updates["power_in_redundant"] = None
+        if power_in is not ecu.power_in:
+            updates["power_in"] = power_in
+        if power_in_redundant is not ecu.power_in_redundant:
+            updates["power_in_redundant"] = power_in_redundant
         sliced_ecus.append(ecu.model_copy(update=updates) if updates else ecu)
 
     def _endpoint_active(ep: Endpoint) -> bool:
@@ -298,13 +322,51 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         ]
         sliced_harnesses.append(hrn.model_copy(update={"wires": cleaned_wires}))
 
+    active_harness_ids = {h.id for h in sliced_harnesses}
     sliced_links = [
-        link
+        (
+            link.model_copy(update={"harness_ref": None})
+            if link.harness_ref is not None and link.harness_ref not in active_harness_ids
+            else link
+        )
         for link in project.ethernet_links
         if _is_active(link.variants, variant, features)
         and link.a.ecu_ref in active_ecu_ids
         and link.b.ecu_ref in active_ecu_ids
     ]
+    active_link_ids = {link.id for link in sliced_links}
+    # Prune Ethernet standby/FRER references to links and ECUs surviving this variant slice.
+    pruned_networks: list[NetworkBus] = []
+    for bus in sliced_networks:
+        standby = [ref for ref in bus.standby_link_refs if ref in active_link_ids]
+        frer_streams = [
+            stream.model_copy(
+                update={
+                    "paths": [
+                        path
+                        for path in stream.paths
+                        if path and all(link_ref in active_link_ids for link_ref in path)
+                    ]
+                }
+            )
+            for stream in bus.frer_streams
+            if {
+                stream.source_ref,
+                stream.replication_ref,
+                stream.elimination_ref,
+                stream.destination_ref,
+            }.issubset(active_ecu_ids)
+        ]
+        frer_streams = [s for s in frer_streams if len(s.paths) >= 2]
+        if standby != bus.standby_link_refs or frer_streams != bus.frer_streams:
+            pruned_networks.append(
+                bus.model_copy(
+                    update={"standby_link_refs": standby, "frer_streams": frer_streams}
+                )
+            )
+        else:
+            pruned_networks.append(bus)
+    sliced_networks = pruned_networks
 
     sliced_allocs = [
         a
@@ -375,6 +437,13 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             or parse_port_ref(p.logical_ref)[0] in active_comp_ids
         )
     ]
+    sliced_io_allocations = [
+        io
+        for io in project.io_allocations
+        if _is_active(io.variants, variant, features)
+        and io.ecu_ref in active_ecu_ids
+        and parse_port_ref(io.port_ref)[0] in active_comp_ids
+    ]
     kept_ids = _collect_surviving_ids(
         entity_groups=(
             sliced_reqs,
@@ -396,6 +465,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             sliced_bindings,
             sliced_routings,
             sliced_pinouts,
+            sliced_io_allocations,
             project.features,
             project.variants,
         ),
@@ -428,11 +498,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         communication_bindings=sliced_bindings,
         signal_routings=sliced_routings,
         pinout_mappings=sliced_pinouts,
-        io_allocations=[
-            io for io in project.io_allocations
-            if _is_active(io.variants, variant, features) and io.ecu_ref in active_ecu_ids
-            and parse_port_ref(io.port_ref)[0] in active_comp_ids
-        ],
+        io_allocations=sliced_io_allocations,
         features=list(project.features),
         variants=list(project.variants),
         fmea_ratings=list(project.fmea_ratings),
@@ -658,6 +724,9 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                         ],
                         "power_in": None,
                         "power_in_redundant": None,
+                        "power_consumption": None,
+                        "power_redundant": False,
+                        "hardware_channels": [],
                         "req_refs": [],
                         "tags": [],
                         "variants": ["all"],
@@ -685,6 +754,28 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                             "controller_names": {
                                 n: v for n, v in target_bus.controller_names.items() if n == ecu_id
                             },
+                            "standby_link_refs": [
+                                ref for ref in target_bus.standby_link_refs if ref in cables
+                            ],
+                            "frer_streams": [
+                                s
+                                for stream in target_bus.frer_streams
+                                if {
+                                    stream.source_ref,
+                                    stream.replication_ref,
+                                    stream.elimination_ref,
+                                    stream.destination_ref,
+                                }.issubset(valid_ecu_ids)
+                                and len(
+                                    valid_paths := [
+                                        p
+                                        for p in stream.paths
+                                        if p and all(ref in cables for ref in p)
+                                    ]
+                                )
+                                >= 2
+                                for s in (stream.model_copy(update={"paths": valid_paths}),)
+                            ],
                         }
                     )
                 )
@@ -725,6 +816,18 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                         )
                     )
                 )
+
+    kept_pdom_ids = {p.id for p in sliced_pdoms}
+    sliced_pdoms = [
+        (
+            p.model_copy(update={"source_ref": None})
+            if p.source_ref is not None
+            and p.source_ref in graph.power_domains
+            and p.source_ref not in kept_pdom_ids
+            else p
+        )
+        for p in sliced_pdoms
+    ]
 
     # 5b. Retain component-owned StateMachines for kept components
     kept_state_machines: list[StateMachine] = []
@@ -909,6 +1012,12 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         if rid in graph.requirements
     ]
 
+    kept_io_allocs = [
+        _strip_variant_expr(io)
+        for io in graph.sorted_values(graph.io_allocations)
+        if io.ecu_ref == ecu_id and parse_port_ref(io.port_ref)[0] in kept_comp_ids
+    ]
+
     kept_ids = _collect_surviving_ids(
         entity_groups=(
             kept_reqs,
@@ -927,6 +1036,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             kept_bindings,
             kept_routings,
             kept_pinouts,
+            kept_io_allocs,
         ),
         power_domains=sliced_pdoms,
         harnesses=kept_harnesses,
@@ -965,6 +1075,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         communication_bindings=kept_bindings,
         signal_routings=kept_routings,
         pinout_mappings=kept_pinouts,
+        io_allocations=kept_io_allocs,
         features=[],
         variants=[],
         locations={k: v for k, v in graph.locations.items() if k in kept_ids},

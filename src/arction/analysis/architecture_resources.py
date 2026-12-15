@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from math import isclose
 
@@ -33,6 +33,7 @@ class PowerScenario:
     capacities_w: dict[Resource, float]
     unsupplied: tuple[str, ...]
     unknown: tuple[str, ...]
+    overloaded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,54 +99,96 @@ def analyze_power(
 
     def evaluate(failed: Resource | None) -> PowerScenario:
         usage: dict[Resource, float] = defaultdict(float)
-        unsupplied = []
-        options = {
+        unsupplied: list[str] = []
+        overloaded: list[str] = []
+        # Backup feeds (priority > 0) are only assigned to ECUs with explicit redundancy enabled
+        # (ADR 0021).
+        eligible = {
             ecu: [
-                feed for feed in feed_by_ecu[ecu]
-                if failed not in _feed_resources(feed) and demand <= feed.input_capacity_w
+                feed
+                for feed in feed_by_ecu[ecu]
+                if failed not in _feed_resources(feed)
+                and (feed.priority == 0 or ecu in redundant)
             ]
+            for ecu in demands
+        }
+        options = {
+            ecu: [feed for feed in eligible[ecu] if demand <= feed.input_capacity_w]
             for ecu, demand in demands.items()
         }
-        order = sorted(demands, key=lambda e: (
-            failed is not None and e not in redundant, len(options[e]), -demands[e], e
-        ))
+        order = sorted(
+            demands,
+            key=lambda e: (
+                failed is not None and e not in redundant,
+                len(options[e]),
+                -demands[e],
+                e,
+            ),
+        )
         for ecu in order:
             demand = demands[ecu]
+            if not eligible[ecu]:
+                unsupplied.append(ecu)
+                continue
             available = [
-                _feed_resources(feed) for feed in options[ecu]
+                _feed_resources(feed)
+                for feed in options[ecu]
                 if all(
-                    resource not in capacities or
-                    usage[resource] + demand <= capacities[resource] + 1e-9
+                    resource not in capacities
+                    or usage[resource] + demand <= capacities[resource] + 1e-9
                     for resource in _feed_resources(feed)
                 )
             ]
-            if not available:
-                unsupplied.append(ecu)
-                continue
-            for resource in available[0]:
-                usage[resource] += demand
-        return PowerScenario(failed, dict(usage), capacities, tuple(sorted(unsupplied)), unknown)
+            if available:
+                for resource in available[0]:
+                    usage[resource] += demand
+            else:
+                # Compatible supply exists, but input or upstream capacity is exceeded.
+                overloaded.append(ecu)
+                for resource in _feed_resources(eligible[ecu][0]):
+                    usage[resource] += demand
+        return PowerScenario(
+            failed,
+            dict(usage),
+            capacities,
+            tuple(sorted(unsupplied)),
+            unknown,
+            tuple(sorted(overloaded)),
+        )
 
     normal = evaluate(None)
     for ecu in normal.unsupplied:
-        findings.append(Finding("POWER-UNSUPPLIED", ecu, "No available compatible supply capacity"))
+        findings.append(Finding("POWER-UNSUPPLIED", ecu, "No compatible supply path available"))
+    for ecu in normal.overloaded:
+        findings.append(
+            Finding("POWER-OVERLOAD", ecu, "Supply input, channel, domain, or source overloaded")
+        )
     relevant = {
-        resource for ecu in redundant for feed in feed_by_ecu[ecu]
+        resource
+        for ecu in redundant
+        for feed in feed_by_ecu[ecu]
         for resource in _feed_resources(feed)
     }
     failures = tuple(evaluate(resource) for resource in sorted(relevant))
     for scenario in failures:
-        for ecu in redundant.intersection(scenario.unsupplied):
-            findings.append(Finding("POWER-REDUNDANCY", ecu,
-                                    f"Supply unavailable after failure: {scenario.failed}"))
+        impaired = set(scenario.unsupplied) | set(scenario.overloaded)
+        for ecu in sorted(redundant.intersection(impaired)):
+            findings.append(
+                Finding(
+                    "POWER-REDUNDANCY",
+                    ecu,
+                    f"Supply unavailable after failure: {scenario.failed}",
+                )
+            )
     return PowerReport(mode, normal, failures, tuple(findings))
 
 
 def analyze_io(
     channels: Mapping[str, Sequence[HardwareChannel]],
     allocations: Sequence[IOAllocation],
+    deployed_ecus: Mapping[str, Collection[str]] | None = None,
 ) -> tuple[Finding, ...]:
-    """Check allocations after variant slicing, with strict direction and channel type."""
+    """Check allocations after variant slicing, with strict direction, type, and deployment ECU."""
     lookup = {(ecu, ch.name): ch for ecu, items in channels.items() for ch in items}
     counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
     ports = Counter(alloc.port_ref for alloc in allocations)
@@ -157,10 +200,19 @@ def analyze_io(
     for alloc in allocations:
         key = (alloc.ecu_ref, alloc.channel)
         channel = lookup.get(key)
+        comp_id, direction, _ = parse_port_ref(alloc.port_ref)
         if ports[alloc.port_ref] > 1:
             findings.append(Finding("IO-DUPLICATE-PORT", alloc.id, "Port allocated multiple times"))
-        if parse_port_ref(alloc.port_ref)[1] != alloc.channel_type.direction:
+        if direction != alloc.channel_type.direction:
             findings.append(Finding("IO-DIRECTION", alloc.id, "Logical port direction mismatch"))
+        if deployed_ecus is not None and alloc.ecu_ref not in deployed_ecus.get(comp_id, ()):
+            findings.append(
+                Finding(
+                    "IO-DEPLOYMENT",
+                    alloc.id,
+                    f"Component '{comp_id}' is not deployed to ECU '{alloc.ecu_ref}'",
+                )
+            )
         if channel is None:
             findings.append(Finding("IO-MISSING-CHANNEL", alloc.id, "ECU channel not found"))
             continue

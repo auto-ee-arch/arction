@@ -1,5 +1,6 @@
 """Studio validation never loads project plugins or Python entry points."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,19 +55,6 @@ class Report:
             "id": item.refs[0] if item.refs else None,
             "variant": variant,
         } for item in readiness.blockers)
-        if graph.config.schema_version != "1.2":
-            return
-        for group in ("power", "hardware_io"):
-            for resource_issue in resources[group]["findings"]:
-                code = resource_issue["code"]
-                self.issues.append({
-                    "code": code,
-                    "severity": "WARNING" if code == "POWER-UNKNOWN" else "ERROR",
-                    "message": resource_issue["message"],
-                    "id": resource_issue["object_id"],
-                    "variant": variant,
-                    "drc": True,
-                })
 
     def errors(self, errors: list[Diagnostic], variant: str = "") -> None:
         for error in errors:
@@ -111,8 +99,11 @@ class Report:
                 if issue["code"] == "GRAPH-DUP-ID":
                     issue["field"] = "failure_mode_id" if owner["kind"] == "fmea_ratings" else "id"
 
-    def check(self, allow_drc: bool = False) -> None:
+    def check(self, allow_drc: bool = False, variants: Collection[str] | None = None) -> None:
+        allowed = set(variants) | {""} if variants is not None else None
         for issue in self.issues:
+            if allowed is not None and issue.get("variant", "") not in allowed:
+                continue
             if issue["severity"] == "ERROR" and not (allow_drc and issue.get("drc")):
                 raise ValueError(f"{issue['code']}: {issue['message']}")
 
@@ -160,7 +151,13 @@ def _compile(root: Path, sources: Sources) -> Report:
         }
         findings = engine.run(graph)
         report.assess(
-            graph, variant, tuple(f.rule_id for f in findings if f.severity.value == "ERROR")
+            graph,
+            variant,
+            tuple(
+                f.entity_id or f.rule_id
+                for f in findings
+                if f.severity.value == "ERROR"
+            ),
         )
         for f in findings:
             report.issues.append(

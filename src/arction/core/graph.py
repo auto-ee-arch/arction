@@ -494,7 +494,7 @@ def build_graph(
             graph.routings[route.id] = route
 
     for allocation in project.io_allocations:
-        if register_entity(allocation.id, "io_allocation"):
+        if register_entity(allocation.id, "io_allocation", allocation.asil.value):
             graph.io_allocations[allocation.id] = allocation
 
     for pinout in project.pinout_mappings:
@@ -1106,6 +1106,53 @@ def build_graph(
             else:
                 seen_nodes.add(node_ecu)
                 graph.nx_graph.add_edge(node_ecu, bus.id, kind="CONNECTED_TO_BUS")
+        # Validate Ethernet standby and FRER references regardless of modeling_stage (ADR 0012).
+        for standby_ref in bus.standby_link_refs:
+            if standby_ref not in graph.ethernet_links:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-REF",
+                        message=(
+                            f"Bus '{bus.id}' standby_link_refs references unknown "
+                            f"EthernetLink '{standby_ref}'"
+                        ),
+                        location=loc,
+                        entity_id=bus.id,
+                    )
+                )
+        for stream in bus.frer_streams:
+            for role_name, ecu_ref in (
+                ("source_ref", stream.source_ref),
+                ("replication_ref", stream.replication_ref),
+                ("elimination_ref", stream.elimination_ref),
+                ("destination_ref", stream.destination_ref),
+            ):
+                if ecu_ref not in graph.ecus:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-REF",
+                            message=(
+                                f"Bus '{bus.id}' FRER stream '{stream.name}' {role_name} "
+                                f"references unknown ECU '{ecu_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=bus.id,
+                        )
+                    )
+            for path in stream.paths:
+                for link_ref in path:
+                    if link_ref not in graph.ethernet_links:
+                        errors.append(
+                            Diagnostic(
+                                code="GRAPH-REF",
+                                message=(
+                                    f"Bus '{bus.id}' FRER stream '{stream.name}' path "
+                                    f"references unknown EthernetLink '{link_ref}'"
+                                ),
+                                location=loc,
+                                entity_id=bus.id,
+                            )
+                        )
 
     domain_dependencies = nx.DiGraph()
     for domain in graph.sorted_values(graph.power_domains):

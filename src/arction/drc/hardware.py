@@ -631,3 +631,39 @@ class HarnessConsistencyRule(BaseRule):
                 )
 
         return findings
+
+
+class ArchitectureResourcesRule(BaseRule):
+    """DRC-RES-001: Schema 1.2 operating-mode power architecture & hardware I/O resource checks."""
+
+    rule_id = "DRC-RES-001"
+    description = (
+        "Validate Schema 1.2 operating-mode power budgets, single-fault supply redundancy, "
+        "and variant-scoped hardware I/O allocations."
+    )
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        if graph.config.schema_version != "1.2":
+            return []
+        from arction.core.resource_reports import build_resource_report
+
+        report = build_resource_report(graph)
+        findings: list[Finding] = []
+        for group in ("power", "hardware_io"):
+            for item in report[group]["findings"]:
+                code = str(item["code"])
+                obj_id = str(item["object_id"])
+                mode = item.get("mode")
+                msg = str(item["message"])
+                if mode:
+                    msg = f"[{mode}] {msg}"
+                findings.append(
+                    Finding(
+                        rule_id=code,
+                        severity=Severity.WARNING if code == "POWER-UNKNOWN" else Severity.ERROR,
+                        entity_id=obj_id,
+                        location=graph.location_of(obj_id),
+                        message=msg,
+                    )
+                )
+        return findings

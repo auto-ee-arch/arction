@@ -20,19 +20,30 @@ if TYPE_CHECKING:
 
 
 def _format_scenario(scenario: PowerScenario) -> dict[str, Any]:
-    return {
-        "failed": scenario.failed,
-        "unsupplied": scenario.unsupplied,
-        "unknown": scenario.unknown,
-        "resources": [
+    resources = []
+    for key in sorted(scenario.usage_w.keys() | scenario.capacities_w.keys()):
+        usage = scenario.usage_w.get(key, 0.0)
+        capacity = scenario.capacities_w.get(key)
+        utilization = (
+            round(usage / capacity, 4)
+            if capacity is not None and capacity > 0
+            else None
+        )
+        resources.append(
             {
                 "kind": key[0],
                 "id": key[1],
-                "usage_w": scenario.usage_w.get(key, 0),
-                "capacity_w": scenario.capacities_w.get(key),
+                "usage_w": usage,
+                "capacity_w": capacity,
+                "utilization": utilization,
             }
-            for key in sorted(scenario.usage_w.keys() | scenario.capacities_w.keys())
-        ],
+        )
+    return {
+        "failed": scenario.failed,
+        "unsupplied": scenario.unsupplied,
+        "overloaded": scenario.overloaded,
+        "unknown": scenario.unknown,
+        "resources": resources,
     }
 
 
@@ -83,7 +94,12 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
                 upstream[root.id] = root.capacity_w
             else:
                 root_source = root.source_ref or root.id
-                upstream_capacity = root.source_capacity_w or domain.source_capacity_w
+                upstream_capacity = root.source_capacity_w
+                derating = (
+                    fuse.derating_factor
+                    if fuse.derating_factor is not None
+                    else graph.config.drc.default_fuse_derating
+                )
                 feeds.append(PowerFeed(
                     ecu_ref=ecu.id,
                     source_ref=root_source,
@@ -91,10 +107,7 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
                     channel_ref=power.source_ref,
                     voltage_v=domain.supply_voltage_v,
                     nominal_voltage_v=power.nominal_voltage_v,
-                    channel_capacity_w=(
-                        domain.supply_voltage_v * fuse.rated_current_a
-                        * (fuse.derating_factor or 1)
-                    ),
+                    channel_capacity_w=domain.supply_voltage_v * fuse.rated_current_a * derating,
                     input_capacity_w=power.nominal_voltage_v * power.max_current_a,
                     domain_capacity_w=domain.capacity_w,
                     upstream_domains=upstream,
@@ -121,7 +134,11 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
     )
     allocations = graph.sorted_values(graph.io_allocations)
     counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
-    io_findings = analyze_io(channels, allocations)
+    deployed_ecus = {
+        comp_id: frozenset(a.ecu_ref for a in allocs)
+        for comp_id, allocs in graph.allocations_by_component.items()
+    }
+    io_findings = analyze_io(channels, allocations, deployed_ecus=deployed_ecus)
     hardware_ports = sorted(
         (
             f"{comp.id}.{direction}.{port.name}", comp.id, port.hardware_io
@@ -132,12 +149,26 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
     )
     allocated_ports = {alloc.port_ref for alloc in allocations}
     unallocated_ports = [ref for ref, _, _ in hardware_ports if ref not in allocated_ports]
+    channel_lookup = {
+        (ecu, ch.name): ch
+        for ecu, items in channels.items()
+        for ch in items
+    }
     recommendations = [
         {
             "port_ref": ref,
             "channel_type": channel_type.value,
             "candidates": [
-                {"ecu_ref": ecu, "channel": candidate}
+                {
+                    "ecu_ref": ecu,
+                    "channel": candidate,
+                    "reason": (
+                        f"Deployed ECU '{ecu}' has compatible {channel_type.value} "
+                        f"({channel_type.direction}) channel '{candidate}' with "
+                        f"{channel_lookup[(ecu, candidate)].capacity - counts[ecu, candidate]} "
+                        "free slot(s)."
+                    ),
+                }
                 for ecu in sorted(
                     {a.ecu_ref for a in graph.allocations_by_component.get(comp, [])}
                 )
@@ -145,6 +176,29 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             ],
         }
         for ref, comp, channel_type in hardware_ports if ref not in allocated_ports
+    ]
+    inventory_totals: dict[tuple[str, str], dict[str, int]] = {}
+    channel_rows: list[dict[str, Any]] = []
+    for ecu_id, items in channels.items():
+        for channel in sorted(items, key=lambda x: x.name):
+            used = counts[ecu_id, channel.name]
+            available = max(0, channel.capacity - used)
+            channel_rows.append(
+                {
+                    "ecu_ref": ecu_id,
+                    **channel.model_dump(mode="json"),
+                    "used": used,
+                    "available": available,
+                }
+            )
+            inv_key = (ecu_id, channel.channel_type.value)
+            bucket = inventory_totals.setdefault(inv_key, {"used": 0, "total": 0, "available": 0})
+            bucket["used"] += used
+            bucket["total"] += channel.capacity
+            bucket["available"] += available
+    inventory = [
+        {"ecu_ref": ecu, "channel_type": ctype, **stats}
+        for (ecu, ctype), stats in sorted(inventory_totals.items())
     ]
     return {
         "power": {
@@ -165,12 +219,8 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             "findings": [asdict(item) for item in io_findings],
             "unallocated_ports": unallocated_ports,
             "recommendations": recommendations,
-            "channels": [
-                {"ecu_ref": ecu, **channel.model_dump(mode="json"),
-                 "used": counts[ecu, channel.name]}
-                for ecu, items in channels.items()
-                for channel in sorted(items, key=lambda x: x.name)
-            ],
+            "channels": channel_rows,
+            "inventory": inventory,
             "allocations": [allocation.model_dump(mode="json") for allocation in allocations],
         },
     }

@@ -23,8 +23,15 @@ def release(session: ProjectSession, params: Record) -> Record:
 
     check_disk()
     report = session.report
-    report.check(False)
-    chosen = params.get("variants", list(report.graphs))
+    requested = params.get("variants")
+    if requested is not None:
+        if not isinstance(requested, list) or not requested:
+            raise ValueError("Select one or more validated variants.")
+        report.check(False, variants=requested)
+        chosen = requested
+    else:
+        report.check(False)
+        chosen = list(report.graphs)
     if not chosen or any(v not in report.graphs for v in chosen):
         raise ValueError("Select one or more validated variants.")
     if any(graph.config.drc.plugins for graph in report.graphs.values()):
@@ -32,6 +39,8 @@ def release(session: ProjectSession, params: Record) -> Record:
     for variant in dict.fromkeys(chosen):
         require_release_ready(report.graphs[variant], variant)
     parent = Path(params["out"]).resolve(strict=True)
+    if not parent.is_dir():
+        raise ValueError("Select an existing directory for release output.")
     # The bundle writer clears its destination. Only give it fresh, private directories.
     destination = parent / f"release-{uuid4().hex[:12]}"
     with TemporaryDirectory(dir=parent) as tmp:

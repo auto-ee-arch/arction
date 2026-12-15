@@ -56,7 +56,7 @@ def resolve_graphs(
     ):
         effective_variant = loaded.config.default_variant
 
-    will_slice = all_variants or effective_variant is not None
+    will_slice = (all_variants and bool(loaded.variants)) or effective_variant is not None
     full_graph, base_diags = build_graph(loaded, enforce_slot_uniqueness=not will_slice)
     if base_diags:
         print_diagnostics(base_diags)

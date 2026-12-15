@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import {
   Activity,
   Check,
-  ChevronRight,
   CircleAlert,
   FileCode2,
   FileDiff,
@@ -14,12 +13,12 @@ import {
   Plus,
   Redo2,
   Save,
-  Search,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
 import { ArchitectureOverview, ValidationCoverage } from './ArchitectureOverview';
+import { ExplorerTree } from './ExplorerTree';
 import { ResourceReports } from './ResourceReports';
 import { ReleaseIntegrity } from './ReleaseIntegrity';
 import { MigrationDetails } from './MigrationDetails';
@@ -811,49 +810,16 @@ function Studio() {
           <PanelLeft size={15} />
           Explorer
         </h3>
-        <div className="filter inline">
-          <Search size={14} />
-          <input
-            aria-label="Search"
-            placeholder="Find an object"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        <div className="treeList">
-          {project.files.map((file) => {
-            const entries = project.rows.filter(
-              (r) =>
-                r.file === file &&
-                [r.id, r.data.name, file].join(' ').toLowerCase().includes(query.toLowerCase()),
-            );
-            if (!entries.length) return null;
-            return (
-              <details
-                key={file}
-                open={!!query || entries.some((r) => r.id === selected) || undefined}
-              >
-                <summary className="clip" title={file}>
-                  <ChevronRight size={13} />
-                  {project.dirty.includes(file) ? '● ' : ''}
-                  {file}
-                </summary>
-                {entries.map((r) => (
-                  <button
-                    key={r.id}
-                    className={'clip ' + (r.id === selected ? 'active' : '')}
-                    title={r.id}
-                    onClick={() => pick(r.id)}
-                  >
-                    {r.kind === 'project'
-                      ? 'Project settings'
-                      : String(r.data.name || r.data.title || r.id)}
-                  </button>
-                ))}
-              </details>
-            );
-          })}
-        </div>
+        <ExplorerTree
+          key={project.root}
+          files={project.files}
+          rows={project.rows}
+          dirty={project.dirty}
+          selected={selected}
+          query={query}
+          onQueryChange={setQuery}
+          onPick={pick}
+        />
         {editingMode && (
           <div className="toolbox">
             <h3>

@@ -89,7 +89,10 @@ def build_variant_bundle(
     )
     (timing_dir / "latency.md").write_text(render_latency_markdown(latency_rep), encoding="utf-8")
 
-    export_safety_artifacts(graph, out_dir / "safety", variant=variant_id)
+    safety_rep = analyze_safety(graph, variant=variant_id, include_unaffected=True)
+    export_safety_artifacts(
+        graph, out_dir / "safety", variant=variant_id, report=safety_rep
+    )
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
     if graph.config.schema_version != "1.2":
         export_harness(graph, out_dir / "harness")
@@ -97,7 +100,6 @@ def build_variant_bundle(
 
     # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
     write_sha256_manifest(out_dir)
-    safety_rep = analyze_safety(graph, variant=variant_id, include_unaffected=False)
     export_traceability(
         graph,
         out_dir / "traceability",

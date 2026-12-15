@@ -113,6 +113,9 @@ class ArchitectureGraph:
     pinouts_by_ecu: dict[str, list[PinoutMapping]] = field(default_factory=dict)
     fuse_to_domain: dict[str, str] = field(default_factory=dict)
     wire_to_harness: dict[str, str] = field(default_factory=dict)
+    frames_by_signal: dict[str, list[Frame]] = field(default_factory=dict)
+    _connectors_by_key: dict[tuple[str, str], Connector] = field(default_factory=dict, repr=False)
+    _pins_by_key: dict[tuple[str, str, str], Pin] = field(default_factory=dict, repr=False)
 
     def location_of(self, entity_id: str) -> SourceLocation | None:
         return self.locations.get(entity_id)
@@ -121,6 +124,9 @@ class ArchitectureGraph:
         return [mapping[k] for k in sorted(mapping)]
 
     def get_connector(self, ecu_id: str, connector_id: str) -> Connector | None:
+        cached = self._connectors_by_key.get((ecu_id, connector_id))
+        if cached is not None:
+            return cached
         ecu = self.ecus.get(ecu_id)
         if ecu is None:
             return None
@@ -130,6 +136,9 @@ class ArchitectureGraph:
         return None
 
     def get_pin(self, ecu_id: str, connector_id: str, pin_name: str) -> Pin | None:
+        cached = self._pins_by_key.get((ecu_id, connector_id, pin_name))
+        if cached is not None:
+            return cached
         conn = self.get_connector(ecu_id, connector_id)
         if conn is None:
             return None
@@ -418,6 +427,10 @@ def build_graph(
     for ecu in project.ecus:
         if register_entity(ecu.id, "ecu", ecu.asil_capability.value):
             graph.ecus[ecu.id] = ecu
+            for conn in ecu.connectors:
+                graph._connectors_by_key.setdefault((ecu.id, conn.id), conn)
+                for pin in conn.pins:
+                    graph._pins_by_key.setdefault((ecu.id, conn.id, pin.pin), pin)
 
     for bus in project.networks:
         if register_entity(bus.id, "bus", bus.asil.value):
@@ -790,21 +803,9 @@ def build_graph(
                         )
                     )
 
-    primitive_svc_types = {
-        "bool",
-        "int8",
-        "int16",
-        "int32",
-        "int64",
-        "uint8",
-        "uint16",
-        "uint32",
-        "uint64",
-        "float32",
-        "float64",
-        "string",
-        "bytes",
-    }
+    from arction.schema.interfaces import SERVICE_PRIMITIVE_TYPES
+
+    primitive_svc_types = SERVICE_PRIMITIVE_TYPES
     seen_services: dict[tuple[int, int], str] = {}
     for svc in graph.sorted_values(graph.services):
         loc = graph.location_of(svc.id)
@@ -837,7 +838,7 @@ def build_graph(
             context: str,
             s_id: str,
             s_loc: SourceLocation | None,
-            valid_types: set[str] = known_types,
+            valid_types: frozenset[str] = known_types,
         ) -> None:
             if type_name not in valid_types:
                 errors.append(

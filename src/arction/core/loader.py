@@ -571,26 +571,46 @@ def _merge_parsed_file(
         _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
 
 
+LEGACY_ELECTRICAL_FIELDS: dict[str, tuple[str, ...]] = {
+    "TopologyFile": ("harnesses",),
+    "DeploymentFile": ("pinout_mappings",),
+    "ECU": ("connectors",),
+    "PowerInput": ("connector_id", "pin"),
+    "EthernetPort": ("connector_id", "pins"),
+    "EthernetLink": ("harness_ref",),
+    "FuseChannel": ("wire_gauge_mm2", "output_terminal"),
+}
+
+_LEGACY_ELECTRICAL_DEFS: frozenset[str] = frozenset(
+    {
+        "Connector",
+        "Pin",
+        "Harness",
+        "Wire",
+        "Splice",
+        "InlineConnector",
+        "PinoutMapping",
+        "EcuPinEndpoint",
+        "FuseEndpoint",
+        "InlineEndpoint",
+        "SpliceEndpoint",
+    }
+)
+
+
 def schema_document(model: type[BaseModel], *, native: bool = False) -> dict[str, Any]:
     """Preserve legacy parsers without exposing wiring fields to native authoring."""
     schema = model.model_json_schema()
     if not native:
         return schema
     definitions = schema.get("$defs", {})
-    removal = {
-        "TopologyFile": ("harnesses",),
-        "DeploymentFile": ("pinout_mappings",),
-        "ECU": ("connectors",),
-        "PowerInput": ("connector_id", "pin"),
-        "EthernetPort": ("connector_id", "pins"),
-        "EthernetLink": ("harness_ref",),
-        "FuseChannel": ("wire_gauge_mm2", "output_terminal"),
-    }
-    for name, fields in removal.items():
+    for name, fields in LEGACY_ELECTRICAL_FIELDS.items():
         entry = schema if model.__name__ == name else definitions.get(name, {})
         properties = entry.get("properties", {})
         for field_name in fields:
             properties.pop(field_name, None)
+    for dead_def in _LEGACY_ELECTRICAL_DEFS:
+        definitions.pop(dead_def, None)
     if model is ArctionConfig:
         props = schema["properties"]["schema_version"]
         props["enum"] = ["1.2"]

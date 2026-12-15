@@ -805,7 +805,15 @@ def analyze_safety(
                 )
             )
 
-    # 2. Evaluate each failure mode against every chain DAG
+    # 2. Evaluate each failure mode against only chain DAGs containing probe_fm
+    dag_basic_fms: dict[str, set[str]] = {
+        cid: {
+            node.failure_mode_id
+            for node in dag.nodes.values()
+            if node.failure_mode_id is not None
+        }
+        for cid, (_chain, dag, _top_id) in chain_dags.items()
+    }
     fmea_rows: list[FmeaRow] = []
     for fm_id, elem_id, elem_name, elem_type, mode, local_eff, reqs, det in catalog:
         # Map corruption/delay/commission to underlying loss/omission event for propagation
@@ -821,6 +829,8 @@ def analyze_safety(
         all_reqs: set[str] = set(reqs)
 
         for cid in sorted(chain_dags):
+            if probe_fm not in dag_basic_fms[cid]:
+                continue
             chain, dag, top_id = chain_dags[cid]
             values, degraded = dag.evaluate({probe_fm})
             if values.get(top_id, False):
@@ -1074,10 +1084,12 @@ def export_safety_artifacts(
     out_dir: Path,
     *,
     variant: str | None = None,
+    report: SafetyAnalysisReport | None = None,
 ) -> list[Path]:
     """Write FMEA (md/csv/json), FTA (json/mmd per chain), and single_point_faults.md."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = analyze_safety(graph, variant=variant, include_unaffected=True)
+    if report is None:
+        report = analyze_safety(graph, variant=variant, include_unaffected=True)
     written: list[Path] = []
 
     p_md = out_dir / "fmea.md"

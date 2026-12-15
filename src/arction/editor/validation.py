@@ -136,12 +136,16 @@ def _compile(root: Path, sources: Sources) -> Report:
         }
     engine = create_default_engine(loaded.config, plugins=False)
     for variant in [v.id for v in loaded.variants] or [""]:
-        project = slice_project_variant(loaded, variant) if variant else loaded
-        graph, errors = build_graph(project)
-        report.errors(errors, variant)
-        if errors:
-            report.blocked(errors[0].message, schema=False, variant=variant)
-            continue
+        if variant:
+            project = slice_project_variant(loaded, variant)
+            graph, errors = build_graph(project)
+            report.errors(errors, variant)
+            if errors:
+                report.blocked(errors[0].message, schema=False, variant=variant)
+                continue
+        else:
+            project = loaded
+            graph = full_graph
         report.graphs[variant] = graph
         report.previews[variant] = {
             item.id: item.model_dump(mode="json", by_alias=True, exclude_none=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 import math
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -668,16 +669,16 @@ def analyze_chain_latency(
         adj.setdefault(src_c, []).append((dst_c, s_w, s_b, s_hops))
 
     queue = sorted(c for c in all_comps if in_degree.get(c, 0) == 0)
+    heapq.heapify(queue)
     topo: list[str] = []
     deg = dict(in_degree)
     while queue:
-        u = queue.pop(0)
+        u = heapq.heappop(queue)
         topo.append(u)
         for v, _, _, _ in adj.get(u, ()):
             deg[v] -= 1
             if deg[v] == 0:
-                queue.append(v)
-                queue.sort()
+                heapq.heappush(queue, v)
 
     def _comp_hop(cid: str) -> tuple[float, float, list[HopLatency]]:
         comp = graph.components.get(cid)

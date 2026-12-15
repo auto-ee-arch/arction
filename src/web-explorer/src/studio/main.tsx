@@ -19,6 +19,11 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import { ArchitectureOverview, ValidationCoverage } from './ArchitectureOverview';
+import { ResourceReports } from './ResourceReports';
+import { ReleaseIntegrity } from './ReleaseIntegrity';
+import { MigrationDetails } from './MigrationDetails';
+import { ConnectionMatrix } from './ConnectionMatrix';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
@@ -67,7 +72,105 @@ function Logo() {
     </div>
   );
 }
+type ExternalStatus = {
+  changed: boolean;
+  revision: number;
+  error?: string;
+  files?: { path: string; kind: string }[];
+};
+type ExternalFile = {
+  path: string;
+  base: string | null;
+  studio: string | null;
+  disk: string | null;
+  merged: string | null;
+  conflict: boolean;
+};
+type ExternalReview = { revision: number; files: ExternalFile[] };
+type Resolution = 'studio' | 'disk' | { text: string };
+
+function ExternalChanges({
+  review,
+  close,
+  merge,
+  busy,
+  error,
+}: {
+  review: ExternalReview;
+  close: () => void;
+  merge: (resolutions: Record<string, Resolution>) => void;
+  busy: boolean;
+  error: string;
+}) {
+  const [results, setResults] = useState<Record<string, Resolution>>({});
+  return (
+    <div className="shade">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="External project changes">
+        <h2>Review external project changes</h2>
+        {error && <p role="alert">{error}</p>}
+        <p>Reload applies disk changes, keeps nonconflicting Studio edits and never writes to disk.</p>
+        <section>
+          {review.files.map((file) => (
+            <details key={file.path} open={file.conflict || undefined}>
+              <summary>{file.path} · {file.conflict ? 'Conflict' : 'Ready to reload'}</summary>
+              {(['base', 'studio', 'disk', 'merged'] as const).map((side) => (
+                <details key={side} open={file.conflict && side !== 'merged' ? true : undefined}>
+                  <summary>{side}</summary>
+                  <pre>{file[side] ?? '(file absent)'}</pre>
+                </details>
+              ))}
+              {file.conflict && (
+                <>
+                  <label>
+                    Resolution
+                    <select
+                      value={typeof results[file.path] === 'object' ? 'manual' : results[file.path] ?? ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        const updated = { ...results };
+                        if (value === 'manual') updated[file.path] = { text: file.studio ?? '' };
+                        else if (value === 'studio' || value === 'disk') updated[file.path] = value;
+                        else delete updated[file.path];
+                        setResults(updated);
+                      }}
+                    >
+                      <option value="">Choose a resolution</option>
+                      <option value="studio">Keep Studio</option>
+                      <option value="disk">Keep disk</option>
+                      <option value="manual">Edit YAML manually</option>
+                    </select>
+                  </label>
+                  {typeof results[file.path] === 'object' && (
+                    <textarea
+                      aria-label={`Merged YAML for ${file.path}`}
+                      value={(results[file.path] as { text: string }).text}
+                      onChange={(event) =>
+                        setResults({ ...results, [file.path]: { text: event.target.value } })
+                      }
+                    />
+                  )}
+                </>
+              )}
+            </details>
+          ))}
+        </section>
+        <footer className="inline">
+          <button disabled={busy} onClick={close}>Later</button>
+          <button
+            disabled={busy || review.files.some((f) => f.conflict && !results[f.path])}
+            onClick={() => merge(results)}
+          >
+            Reload and keep edits
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 function Studio() {
+  const [external, setExternal] = useState<ExternalStatus>();
+  const [externalReview, setExternalReview] = useState<ExternalReview>();
   const [launch, setLaunch] = useState<Launch>();
   const [delivery, setDelivery] = useState(false);
   const [cable, setCable] = useState<CableSeed>();
@@ -75,7 +178,7 @@ function Studio() {
   const [display, setDisplay] = useState(displayDefaults);
   const [scope, setScope] = useState('');
   const [project, setProject] = useState<State>();
-  const [view, setView] = useState<View>('Topology');
+  const [view, setView] = useState<View>('Overview');
   const [variant, setVariant] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [selected, setSelected] = useState('');
@@ -161,6 +264,40 @@ function Studio() {
       live = false;
     };
   }, [project, variant, preview, graphView]);
+  const projectRoot = project?.root;
+  const projectVersion = project?.version;
+  useEffect(() => {
+    if (!projectRoot) {
+      setExternal(undefined);
+      setExternalReview(undefined);
+      return;
+    }
+    let active = true;
+    let inFlight = false;
+    async function check() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const state = await api.request('project.externalStatus', {});
+        if (active) setExternal(state.changed ? state : undefined);
+      } catch {
+        // A project may be closing or reopening; the next check retries.
+      } finally {
+        inFlight = false;
+      }
+    }
+    const timer = window.setInterval(() => void check(), 1500);
+    const onFocus = () => void check();
+    const stopWatching = api.onExternalChange?.(onFocus);
+    window.addEventListener('focus', onFocus);
+    void check();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      stopWatching?.();
+    };
+  }, [projectRoot, projectVersion]);
   async function run(task: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -307,7 +444,7 @@ function Studio() {
           setDelivery(false);
           setFilters(allNetworks);
           setCable(undefined);
-          setView(opened.rows[0]?.data.design_scope ? 'Requirements' : 'Topology');
+          setView(opened.rows[0]?.data.schema_version === '1.2' ? 'Overview' : 'Topology');
           setContainer('');
           setExpanded(!!opened.issues.length);
           setPanel('Issues');
@@ -404,6 +541,10 @@ function Studio() {
           setCable(undefined);
           setLaunch(undefined);
         }
+        return;
+      }
+      if (externalReview) {
+        if (e.key === 'Escape' && !busy) setExternalReview(undefined);
         return;
       }
       if (dialog) {
@@ -507,6 +648,9 @@ function Studio() {
       : view === 'Harness' && r.kind === 'harnesses',
   );
   const analysis = snapshot?.graph;
+  const nativeSchema = project?.rows[0]?.data.schema_version === '1.2';
+  const legacySchema = ['1.0', '1.1'].includes(project?.rows[0]?.data.schema_version ?? '1.0');
+  const resourceReport = project?.resources?.[preview];
   const editingMode = !variant;
   function enter(id: string) {
     guarded(() => {
@@ -548,6 +692,22 @@ function Studio() {
         >
           <Plus size={16} /> New
         </button>
+        {external && (
+          <button
+            role="status"
+            disabled={busy || Boolean(project.recovery)}
+            title={external.error ?? external.files?.map((file) => file.kind + ': ' + file.path).join(', ')}
+            onClick={() => void run(async () => {
+              if (external.error) throw new Error(external.error);
+              const state = await apply();
+              if (!state) return;
+              const review = await request('project.externalReview', { revision: external.revision }, state);
+              setExternalReview(review);
+            })}
+          >
+            External changes · Review{external.files ? ` (${external.files.length})` : ''}
+          </button>
+        )}
         <button title="Open project folder (Ctrl+O)" onClick={() => open(true)}>
           <FolderOpen size={16} />
           Open
@@ -565,14 +725,41 @@ function Studio() {
           onClick={() =>
             void run(async () => {
               const state = await apply();
-              if (state) await mutate('project.validate', {}, selected, state);
+              if (state) {
+                await mutate('project.validate', {}, selected, state);
+                setPanel('Validation');
+                setExpanded(true);
+              }
             })
           }
         >
           <Activity size={16} />
           Validate
         </button>
+        {legacySchema && (
+          <button
+            disabled={modified || !!external || !!project.recovery}
+            onClick={() => void run(async () => {
+              const plan = await request('project.migrationPreview');
+              setDialog({
+                title: 'Review schema upgrade',
+                body: <MigrationDetails plan={plan} />,
+                accept: 'Back up and upgrade',
+                action: () => void run(async () => {
+                  const result = await request('project.migrate', { confirmed: true });
+                  setProject(result.state);
+                  setVariant('');
+                  select('@project');
+                  setView('Overview');
+                  setDialog({ title: 'Schema 1.2 upgrade complete', closeLabel: 'Done',
+                    body: 'Original project and electrical archive saved in ' + result.backup });
+                }),
+              });
+            })}
+          >Upgrade schema</button>
+        )}
         <button
+          disabled={!!external}
           onClick={() => {
             if (modified) {
               review(() => setDelivery(true));
@@ -704,7 +891,7 @@ function Studio() {
       </aside>
       <section className="center">
         <nav>
-          {views.map((v) => (
+          {views.filter((v) => !nativeSchema || !['Pinout', 'Harness'].includes(v)).map((v) => (
             <button
               className={view === v ? 'active' : ''}
               key={v}
@@ -768,7 +955,20 @@ function Studio() {
           </div>
         )}
         <div className="stage">
-          {view === 'Requirements' || view === 'Variants' ? (
+          {view === 'Overview' ? (
+            <ArchitectureOverview
+              rows={source}
+              project={project.rows[0]?.data.project_name}
+              schema={project.rows[0]?.data.schema_version}
+              variant={preview}
+              coverage={project.coverage}
+              release_blockers={project.release_blockers}
+              onNavigate={(next) => guarded(() => setView(next))}
+              onSelect={pick}
+            />
+          ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') && resourceReport ? (
+            <ResourceReports report={resourceReport} />
+          ) : view === 'Requirements' || view === 'Variants' ? (
             <Catalog {...designProps} />
           ) : view === 'Traceability' ? (
             <Traceability rows={source} selected={selected} pick={pick} />
@@ -847,12 +1047,15 @@ function Studio() {
             <div className="analysis">
               <p>Analysis · {preview || 'Full architecture'}</p>
               {view === 'Matrix' ? (
+                <>
+                <ConnectionMatrix rows={source} />
                 <FrameBitMatrix
                   frames={analysis.viewpoints.network.frames}
                   selectedEntityId={selected}
                   selectedBusId={null}
                   onSelectEntity={pick}
                 />
+                </>
               ) : view === 'Timing' ? (
                 <BehaviorView
                   snapshotId={storage + project.version}
@@ -871,7 +1074,7 @@ function Studio() {
         </div>
         <div className="bottom">
           <div className="inline">
-            {['Issues', 'Changes', 'References'].map((name, i) => (
+            {['Issues', 'Changes', 'References', 'Validation'].map((name, i) => (
               <button
                 key={name}
                 disabled={i === 2 && (!editing || selected === '@project')}
@@ -896,7 +1099,10 @@ function Studio() {
           </div>
           {expanded && (
             <div className="results">
-              {panel === 'Issues'
+              {panel === 'Validation' ? (
+                <ValidationCoverage coverage={project.coverage}
+                  release_blockers={project.release_blockers} onSelect={pick} />
+              ) : panel === 'Issues'
                 ? project.issues.length
                   ? project.issues.map((f, i) => (
                       <button
@@ -1077,6 +1283,20 @@ function Studio() {
           }
         />
       )}
+      {externalReview && (
+        <ExternalChanges
+          key={externalReview.revision}
+          review={externalReview}
+          close={() => setExternalReview(undefined)}
+          busy={busy}
+          error={error}
+          merge={(resolutions) => void run(async () => {
+            await mutate('project.externalApply', { revision: externalReview.revision, resolutions });
+            setExternal(undefined);
+            setExternalReview(undefined);
+          })}
+        />
+      )}
       {delivery && (
         <Release
           project={project}
@@ -1089,7 +1309,7 @@ function Studio() {
                 setDialog({
                   title: 'Release complete',
                   closeLabel: 'Done',
-                  body: 'Bundles saved in ' + result.path,
+                  body: <ReleaseIntegrity path={result.path} verify={() => request('project.verifyRelease')} />,
                 });
               }
             })

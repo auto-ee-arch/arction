@@ -297,7 +297,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
                       'zonal',
                       'centralized',
                     ])}
-                    {choice('network', 'Network', ['CAN', 'CAN_FD', 'LIN', 'AUTOMOTIVE_ETHERNET'])}
+                    {choice('network', 'Backbone network', ['CAN', 'CAN_FD', 'LIN', 'AUTOMOTIVE_ETHERNET'])}
                     {input('zones', 'Controllers', 'number', true)}
                     {withCentral && input('central', 'Central computers', 'number', true)}
                   </div>

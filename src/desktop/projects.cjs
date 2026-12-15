@@ -6,6 +6,11 @@ const commands = new Set([
   'project.getGraph',
   'project.diff',
   'project.validate',
+  'project.externalStatus',
+  'project.externalReview',
+  'project.externalApply',
+  'project.migrationPreview',
+  'project.migrate',
   'project.save',
   'project.restore',
   'project.discard',
@@ -35,13 +40,66 @@ function readRecent(file) {
   return [];
 }
 
+function preferences(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+  } catch {
+    // Older and new profiles can safely start with defaults.
+  }
+  return {};
+}
+
+function withDefault(options, candidate) {
+  try {
+    if (
+      typeof candidate === 'string' &&
+      path.isAbsolute(candidate) &&
+      fs.statSync(candidate, { throwIfNoEntry: false })?.isDirectory()
+    ) {
+      return { ...options, defaultPath: candidate };
+    }
+  } catch {
+    // A disconnected or inaccessible location is not a suitable default.
+  }
+  return options;
+}
+
 function projectRequests(engine, choose, profile) {
   const history = path.join(profile, 'recent-projects.json');
   let recent = readRecent(history);
   let location;
+  let activeRoot;
+  let openGeneration = 0;
+  let lastRelease;
+  const preferenceFile = path.join(profile, 'project-directories.json');
+  const prefs = preferences(preferenceFile);
+  const releaseParents = new Map(
+    Object.entries(prefs.releaseParents ?? {}).filter(
+      ([root, parent]) => path.isAbsolute(root) && typeof parent === 'string' && path.isAbsolute(parent),
+    ),
+  );
+
+  function saveDirectories() {
+    try {
+      fs.writeFileSync(
+        preferenceFile,
+        JSON.stringify({ ...prefs, releaseParents: Object.fromEntries(releaseParents) }),
+        { mode: 0o600 },
+      );
+    } catch (error) {
+      console.warn('Could not update project directory preferences.', error.message);
+    }
+  }
 
   async function open(method, params) {
     const result = await engine.request(method, params);
+    activeRoot = result.root;
+    openGeneration += 1;
+    lastRelease = undefined;
+    if (method === 'project.create') prefs.createParent = path.dirname(result.root);
+    if (method === 'project.open') prefs.openParent = path.dirname(result.root);
+    saveDirectories();
     recent = [result.root, ...recent.filter((p) => p !== result.root)].slice(0, 5);
     try {
       fs.writeFileSync(history, JSON.stringify(recent), { mode: 0o600 });
@@ -54,7 +112,9 @@ function projectRequests(engine, choose, profile) {
   return async (method, params = {}) => {
     if (method === 'project.recent') return recent;
     if (method === 'project.location') {
-      const parent = await choose({ title: 'Choose parent folder', properties: ['openDirectory'] });
+      const parent = await choose(
+        withDefault({ title: 'Choose parent folder', properties: ['openDirectory'] }, prefs.createParent),
+      );
       if (parent) location = parent;
       return parent;
     }
@@ -78,7 +138,7 @@ function projectRequests(engine, choose, profile) {
         if (!Number.isInteger(index) || !recent[index]) throw Error('Choose a recent project.');
         return open(method, { path: recent[index] });
       }
-      const selected = await choose(
+      const selected = await choose(withDefault(
         params.folder
           ? { title: 'Open Arction project', properties: ['openDirectory'] }
           : {
@@ -86,12 +146,34 @@ function projectRequests(engine, choose, profile) {
               properties: ['openFile'],
               filters: [{ name: 'Project manifest', extensions: ['yaml'] }],
             },
-      );
+        prefs.openParent,
+      ));
       return selected ? open(method, { path: selected }) : null;
     }
     if (method === 'project.release') {
-      const out = await choose({ title: 'Choose release folder', properties: ['openDirectory'] });
-      return out ? engine.request(method, { ...params, out }) : null;
+      const root = activeRoot;
+      const generation = openGeneration;
+      const out = await choose(withDefault(
+        { title: 'Choose release folder', properties: ['openDirectory'] },
+        releaseParents.get(root),
+      ));
+      if (!out) return null;
+      if (generation !== openGeneration) {
+        throw Error('The active project changed. Choose a release folder again.');
+      }
+      const result = await engine.request(method, { ...params, out });
+      if (result?.path && Array.isArray(result.variants) && root) {
+        releaseParents.set(root, out);
+        saveDirectories();
+        if (generation === openGeneration) {
+          lastRelease = { path: result.path, variants: result.variants };
+        }
+      }
+      return result;
+    }
+    if (method === 'project.verifyRelease') {
+      if (!lastRelease) throw Error('Complete a release before verifying it.');
+      return engine.request(method, lastRelease);
     }
     if (!commands.has(method)) throw Error('Unknown command');
     return engine.request(method, params);

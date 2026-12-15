@@ -58,13 +58,38 @@ else
         win.close();
       }
     });
+    let watcher;
+    let watchTimer;
+    function observeProject(root) {
+      watcher?.close();
+      clearTimeout(watchTimer);
+      try {
+        watcher = fs.watch(root, { recursive: true }, (_event, file) => {
+          if (file && (String(file).split(/[/\\]/).some((part) => part.startsWith('.')))) return;
+          clearTimeout(watchTimer);
+          watchTimer = setTimeout(() => {
+            if (!win.isDestroyed()) win.webContents.send('studio:external-change');
+          }, 250);
+        });
+        watcher.on('error', () => watcher?.close());
+      } catch {
+        // The studio's periodic source comparison also handles unsupported filesystems.
+      }
+    }
+    win.once('closed', () => {
+      watcher?.close();
+      clearTimeout(watchTimer);
+    });
     const request = projectRequests(engine, async (options) => {
       const result = await dialog.showOpenDialog(win, options);
       return result.canceled ? null : result.filePaths[0];
     }, app.getPath('userData'));
-    ipcMain.handle('studio:request', (event, method, params) => {
+    ipcMain.handle('studio:request', async (event, method, params) => {
       if (event.senderFrame !== win.webContents.mainFrame) throw Error('Invalid sender');
-      return request(method, params);
+      const result = await request(method, params);
+      if ((method === 'project.open' || method === 'project.create') && result?.root)
+        observeProject(result.root);
+      return result;
     });
     win.loadFile(path.join(__dirname, 'build/ui/studio.html'));
   });

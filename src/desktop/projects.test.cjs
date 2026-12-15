@@ -49,3 +49,58 @@ test('only a selected directory may receive release output', async (t) => {
   assert.equal(await cancel('project.release'), null);
   assert.equal(await cancel('project.open'), null);
 });
+
+test('native directory defaults survive restarts and release history is project-local', async (t) => {
+  const { parent } = setup(t);
+  const a = path.join(parent, 'a', 'project');
+  const b = path.join(parent, 'b', 'project');
+  const createParent = path.join(parent, 'create');
+  const releaseA = path.join(parent, 'released-a');
+  for (const dir of [a, b, createParent, releaseA]) fs.mkdirSync(dir, { recursive: true });
+  const calls = [];
+  let selected;
+  let failRelease = false;
+  const engine = { request: async (method, params) => {
+    if (method === 'project.release') {
+      if (failRelease) throw Error('failed release');
+      return { path: path.join(params.out, 'release-id'), variants: ['default'] };
+    }
+    if (method === 'project.verifyRelease') return params;
+    return { root: params.path };
+  }};
+  const make = () => projectRequests(engine, async options => {
+    calls.push(options);
+    return selected;
+  }, parent);
+  let request = make();
+  selected = createParent;
+  await request('project.location');
+  await request('project.create', { name: 'new', parent: createParent });
+  selected = a;
+  await request('project.open', { folder: true });
+  selected = releaseA;
+  await request('project.release');
+  assert.deepEqual(await request('project.verifyRelease', { path: b }), {
+    path: path.join(releaseA, 'release-id'), variants: ['default'],
+  });
+  selected = b;
+  failRelease = true;
+  await assert.rejects(request('project.release'), /failed release/);
+
+  request = make();
+  selected = null;
+  await request('project.location');
+  assert.equal(calls.at(-1).defaultPath, createParent);
+  selected = b;
+  await request('project.open', { folder: true });
+  assert.equal(calls.at(-1).defaultPath, path.dirname(a));
+  selected = null;
+  await request('project.release');
+  assert.equal(calls.at(-1).defaultPath, undefined);
+  await assert.rejects(request('project.verifyRelease'));
+  selected = a;
+  await request('project.open', { folder: true });
+  selected = null;
+  await request('project.release');
+  assert.equal(calls.at(-1).defaultPath, releaseA);
+});

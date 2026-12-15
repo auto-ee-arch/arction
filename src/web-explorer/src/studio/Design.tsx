@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowRight, CornerDownRight, Plus } from 'lucide-react';
 import {
   ancestors,
@@ -8,7 +8,8 @@ import {
   requirementTree,
   type Assistant,
 } from './authoring';
-import type { Row, View, State, Data } from './model';
+import { label, type Row, type View, type State, type Data } from './model';
+import './overview.css';
 import type { Launch } from './Wizard';
 
 type Props = {
@@ -68,8 +69,57 @@ export function DesignBar({ rows, view, scope, selected, launch, enter }: Props)
   );
 }
 
+type RequirementReferenceKind = 'direct' | 'children' | 'safety';
+type RequirementReferences = Record<RequirementReferenceKind, Row[]>;
+
+function requirementReferences(rows: Row[]) {
+  const index = new Map<string, RequirementReferences>();
+  function add(id: unknown, kind: RequirementReferenceKind, row: Row) {
+    if (typeof id !== 'string' || id === row.id) return;
+    if (!index.has(id)) index.set(id, {direct: [], children: [], safety: []});
+    index.get(id)![kind].push(row);
+  }
+  for (const row of rows) {
+    if (Array.isArray(row.data.req_refs)) {
+      for (const id of new Set(row.data.req_refs)) add(id, 'direct', row);
+    }
+    if (row.kind === 'requirements') add(row.data.parent_ref, 'children', row);
+    add(row.data.safety_goal_ref, 'safety', row);
+  }
+  return index;
+}
+
+function ReferenceDetails({links, pick}: {links: RequirementReferences; pick: Props['pick']}) {
+  const groups = [
+    {title: 'Direct references', rows: links.direct},
+    {title: 'Child requirements', rows: links.children},
+    {title: 'Safety goal references', rows: links.safety},
+  ];
+  return (
+    <section className="requirementReferences" aria-label="Requirement relationships">
+      <h3>Requirement relationships</h3>
+      {groups.filter((group) => group.rows.length).map(({title, rows}) => (
+        <div key={title}>
+          <h4>{title} ({rows.length})</h4>
+          <ul>
+            {rows.map((target) => (
+              <li key={target.id}>
+                <button type="button" onClick={() => pick(target.id)}>
+                  <span>{caption(target)}<small>{label(target.kind)} · {target.id} · {target.file}</small></span>
+                  <ArrowRight size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function Catalog({ view, rows, selected, pick }: Props) {
   const requirements = view === 'Requirements';
+  const index = useMemo(() => requirements ? requirementReferences(rows) : undefined, [rows, requirements]);
   const tree = requirements
     ? requirementTree(rows)
     : [...records(rows, 'variants'), ...records(rows, 'features')].map((row) => ({
@@ -91,36 +141,38 @@ export function Catalog({ view, rows, selected, pick }: Props) {
         </div>
       )}
       {tree.map(({ row, depth }) => {
-        const links = rows.filter(
-          (r) =>
-            r.kind === 'functions' &&
-            Array.isArray(r.data.req_refs) &&
-            r.data.req_refs.includes(row.id),
-        );
+        const links = index?.get(row.id);
+        const isSelected = selected === row.id;
         return (
-          <button
-            key={row.id}
-            className={selected === row.id ? 'active' : ''}
-            style={{ paddingLeft: 12 + Math.min(depth, 12) * 16 }}
-            title={row.id}
-            onClick={() => pick(row.id)}
-          >
-            {depth > 0 && <CornerDownRight size={14} />}
-            <span className="clip">
-              <small>
-                {requirements
-                  ? String(row.data.kind || 'Requirement')
-                  : row.kind === 'features'
-                    ? 'Feature'
-                    : 'Variant'}
-              </small>
-              <strong>
-                {row.kind === 'features' ? String(row.data.description || row.id) : caption(row)}
-              </strong>
-            </span>
-            {requirements && <small>{links.length} linked</small>}
-            <ArrowRight size={14} />
-          </button>
+          <div key={row.id}>
+            <button
+              className={isSelected ? 'active' : ''}
+              style={{ paddingLeft: 12 + Math.min(depth, 12) * 16 }}
+              title={row.id}
+              onClick={() => pick(row.id)}
+            >
+              {depth > 0 && <CornerDownRight size={14} />}
+              <span className="clip">
+                <small>
+                  {requirements
+                    ? String(row.data.kind || 'Requirement')
+                    : row.kind === 'features'
+                      ? 'Feature'
+                      : 'Variant'}
+                </small>
+                <strong>
+                  {row.kind === 'features' ? String(row.data.description || row.id) : caption(row)}
+                </strong>
+              </span>
+              {requirements && <small>
+                {links?.direct.length ?? 0} linked
+                {!!links?.children.length && <> · {links.children.length} child</>}
+                {!!links?.safety.length && <> · {links.safety.length} safety</>}
+              </small>}
+              <ArrowRight size={14} />
+            </button>
+            {isSelected && links && <ReferenceDetails links={links} pick={pick} />}
+          </div>
         );
       })}
     </div>
@@ -139,6 +191,7 @@ export function Release({
   const keys = Object.keys(project.active);
   const [chosen, choose] = useState(keys);
   const errors = project.issues.filter((i) => i.severity === 'ERROR');
+  const blockers = (project.release_blockers ?? []).filter((i) => !i.variant || chosen.includes(i.variant));
   const plugins = project.issues.some((i) => i.code === 'PLUGIN');
   return (
     <div className="shade">
@@ -151,6 +204,11 @@ export function Release({
             <p>
               Studio will recheck all variants and create a new folder with checksummed bundles.
             </p>
+          )}
+          {blockers.length > 0 && (
+            <ul aria-label="Release blockers">{blockers.map((item, i) => (
+              <li key={i}>{item.variant ? item.variant + ': ' : ''}{item.message}</li>
+            ))}</ul>
           )}
           {plugins && (
             <p className="warning">
@@ -180,7 +238,7 @@ export function Release({
           <span />
           <button
             className="primary"
-            disabled={plugins || !!errors.length || !chosen.length}
+            disabled={plugins || !!errors.length || !!blockers.length || !chosen.length}
             onClick={() => publish(chosen)}
           >
             Choose folder and release

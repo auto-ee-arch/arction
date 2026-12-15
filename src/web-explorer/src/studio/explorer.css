@@ -4,7 +4,7 @@
 .explorerTree li { min-width: 0; }
 .explorerTree li > ul { padding-inline-start: 10px; }
 .studio .explorerTree .explorerDisclosure {
-  display: flex; align-items: center; gap: 4px; width: 100%; padding: 6px 3px;
+  display: flex; align-items: center; justify-content: flex-start; gap: 4px; width: 100%; padding: 6px 3px;
   color: #aec1d6; font-size: 12px; text-align: left;
 }
 .explorerDisclosure > svg { flex: none; }

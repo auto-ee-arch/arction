@@ -34,7 +34,7 @@ async function designNetwork(page) {
   await page.locator('.projectName').filter({ hasText: 'Network lab' }).waitFor();
   await button('Physical Topology', page.locator('nav')).click();
   await click('Generate topology');
-  await choice('Network', 'AUTOMOTIVE_ETHERNET');
+  await choice('Backbone network', 'AUTOMOTIVE_ETHERNET');
   await number('Switch ports', 3);
   await apply();
   await switches.first().waitFor();
@@ -59,7 +59,7 @@ async function designNetwork(page) {
   await page.getByTitle('Undo (Ctrl+Z)').click();
   await switches.first().waitFor({ state: 'hidden' });
   await click('Generate topology');
-  await choice('Network', 'AUTOMOTIVE_ETHERNET');
+  await choice('Backbone network', 'AUTOMOTIVE_ETHERNET');
   await number('Controllers', 3);
   await choice('Ethernet layout', 'cascade');
   await choice('Link speed (Mbit/s)', '1000');
@@ -149,6 +149,7 @@ async function designNetwork(page) {
   await page.getByText('Saved', { exact: true }).waitFor();
   await click('New');
   await page.locator('.start-recent button').first().click();
+  await page.getByRole('heading', { name: 'Architecture Overview', exact: true }).waitFor();
   await error.click();
   await button('Physical Topology', page.locator('nav')).click();
   assert.equal(

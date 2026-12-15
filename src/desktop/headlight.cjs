@@ -27,22 +27,27 @@ async function designHeadlight(page, temp) {
     await page.getByText('Saved', { exact: true }).waitFor();
   }
   const lines = 'Names · one per line';
+  await page.getByRole('heading', {name: 'Architecture Overview'}).waitFor();
+  await page.getByText('No requirements authored.', {exact:true}).first().waitFor();
+  await view('Requirements');
   await wizard('Add requirements', { [lines]: 'Vehicle lighting' });
   // Simulate renderer loss before saving. Only the recovery area should have changed.
   assert.deepEqual(fs.readdirSync(path.join(temp, 'Headlight/requirements')), []);
   await page.reload();
   await page.locator('.start-recent button').first().click();
   await click('Restore edits');
+  await view('Requirements');
   await page.locator('.catalog button').filter({ hasText: 'Vehicle lighting' }).click();
   await wizard('Add child', { [lines]: 'Headlights' });
   await wizard('Add child', { [lines]: 'Automatic beam' });
   await save();
   await click('New');
   await page.locator('.start-recent button').first().click();
-  await page.getByText(/Link 'Automatic beam'/).waitFor();
   await click('Release');
+  await modal.getByText(/Link 'Automatic beam'/).waitFor();
   assert.ok(await button('Choose folder and release').isDisabled());
   await click('Cancel');
+  await view('Requirements');
   await page.locator('.catalog button').filter({ hasText: 'Automatic beam' }).click();
   await wizard('Create or link function', { [lines]: 'Control lights' });
   await wizard('Add subfunction', { [lines]: 'Sense light\nDecide beam' });

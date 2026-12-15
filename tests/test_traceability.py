@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from arction.analysis.traceability import (
+    build_requirement_trace_index,
     build_trace_matrix,
     render_trace_csv,
     render_trace_markdown,
@@ -61,3 +62,35 @@ def test_traceability_matrix_embeds_manifest_sha256_and_fmea_rows(
     # Re-read trace.json from bundle and confirm valid JSON matching schema
     raw = json.loads(trace_json_path.read_text(encoding="utf-8"))
     assert raw["coverage"]["linked_requirements"] == 4
+
+def test_requirement_index_separates_hierarchy_explicit_refs_and_impact(
+    example_poc_dir: Path,
+) -> None:
+    graph, diagnostics = build_graph(
+        slice_project_variant(load_project(example_poc_dir), "flagship_ev")
+    )
+    assert diagnostics == []
+    child_id = "REQ-EXT-LIGHT-012"
+    parent_id = "REQ-SAF-LIGHT-001"
+    chain_id = "fc:lighting.auto_headlight"
+    graph.requirements[child_id] = graph.requirements[child_id].model_copy(
+        update={"parent_ref": parent_id}
+    )
+    graph.nx_graph.add_edge(chain_id, child_id, kind="TRACES_TO_REQ")
+    index = build_requirement_trace_index(graph)
+
+    row = index[child_id]
+    assert [ref.id for ref in row.parents] == [parent_id]
+    assert [ref.id for ref in index[parent_id].children] == [child_id]
+    by_id = {ref.id: ref for ref in row.direct}
+    assert len(by_id) == len(row.direct)
+    assert by_id[chain_id].file == "functional/chains/auto_headlight.yaml"
+    assert by_id[chain_id].kind == "chain"
+    assert any(ref.kind == "component" for ref in row.direct)
+    assert row.deployment
+    assert row.communication
+    direct_ids = set(by_id)
+    all_impact = row.derived + row.deployment + row.communication
+    assert not direct_ids.intersection(ref.id for ref in all_impact)
+    assert len({ref.id for ref in all_impact}) == len(all_impact)
+    assert build_requirement_trace_index(graph) == index

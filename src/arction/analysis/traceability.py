@@ -27,6 +27,159 @@ class ArtifactRef(BaseModel):
     sha256: str | None = None
 
 
+class TraceEntityRef(BaseModel):
+    """Stable object identity and source location for an architecture relation."""
+
+    id: str
+    kind: str
+    file: str | None = None
+    line: int | None = None
+
+
+class RequirementTraceRelations(BaseModel):
+    """Distinct immediate requirement links and transitive design impact."""
+
+    parents: list[TraceEntityRef] = Field(default_factory=list)
+    children: list[TraceEntityRef] = Field(default_factory=list)
+    direct: list[TraceEntityRef] = Field(default_factory=list)
+    derived: list[TraceEntityRef] = Field(default_factory=list)
+    deployment: list[TraceEntityRef] = Field(default_factory=list)
+    communication: list[TraceEntityRef] = Field(default_factory=list)
+
+
+def build_requirement_trace_index(
+    graph: ArchitectureGraph,
+) -> dict[str, RequirementTraceRelations]:
+    """Index explicit req_refs independently from inheritance and design impact."""
+    from arction.core.design import function_requirements
+
+    topology = graph.nx_graph
+    direct: dict[str, set[str]] = {rid: set() for rid in graph.requirements}
+    children: dict[str, set[str]] = {rid: set() for rid in graph.requirements}
+    derived: dict[str, set[str]] = {rid: set() for rid in graph.requirements}
+    out_edges: dict[str, list[tuple[str, str]]] = {}
+    in_edges: dict[str, list[tuple[str, str]]] = {}
+    for src, dst, attrs in topology.edges(data=True):
+        kind = attrs.get("kind", "")
+        out_edges.setdefault(src, []).append((kind, dst))
+        in_edges.setdefault(dst, []).append((kind, src))
+        if kind == "TRACES_TO_REQ" and dst in direct:
+            chain = graph.chains.get(src)
+            if chain is not None and chain.safety_goal_ref == dst and dst not in chain.req_refs:
+                # A safety goal is not an explicit req_refs relationship.
+                derived[dst].add(src)
+            else:
+                direct[dst].add(src)
+    for req in graph.requirements.values():
+        parent = req.parent_ref
+        if parent is not None and parent in children and parent != req.id:
+            children[parent].add(req.id)
+    for fn in graph.functions.values():
+        for rid in function_requirements(graph, fn.id):
+            if rid in derived:
+                derived[rid].add(fn.id)
+
+    def refs(ids: set[str]) -> list[TraceEntityRef]:
+        output = []
+        for entity_id in sorted(ids):
+            loc = graph.location_of(entity_id)
+            output.append(TraceEntityRef(
+                id=entity_id,
+                kind=topology.nodes.get(entity_id, {}).get("kind", "unknown"),
+                file=loc.file if loc else None,
+                line=loc.line if loc else None,
+            ))
+        return output
+
+    def linked(
+        ids: set[str],
+        edges: dict[str, list[tuple[str, str]]],
+        allowed: set[str],
+    ) -> set[str]:
+        return {
+            target
+            for entity in ids
+            for kind, target in edges.get(entity, [])
+            if kind in allowed
+        }
+
+    def scan_deployment(seeds: set[str]) -> set[str]:
+        impact = linked(seeds, out_edges, {"ALLOCATED_TO", "HAS_IO_ALLOCATION"})
+        for entity in seeds:
+            for alloc in graph.allocations_by_component.get(entity, []):
+                impact.update((alloc.id, alloc.ecu_ref))
+            alloc = graph.allocations.get(entity)
+            if alloc is not None:
+                impact.add(alloc.ecu_ref)
+        impact.update(linked(seeds | impact, out_edges, {"ALLOCATES_HARDWARE_IO"}))
+        return impact
+
+    associations: dict[str, set[str]] = {}
+
+    def associate(record: str, endpoints: set[str]) -> None:
+        associations.setdefault(record, set()).update(endpoints)
+        for endpoint in endpoints:
+            associations.setdefault(endpoint, set()).add(record)
+
+    for binding in graph.comm_bindings.values():
+        frame = binding.frame_binding
+        service = binding.service_binding
+        if frame is not None:
+            associate(binding.id, {frame.frame_ref, frame.bus_ref})
+        elif service is not None:
+            associate(binding.id, {service.service_ref, service.bus_ref})
+    for route in graph.routings.values():
+        associate(route.id, {
+            ref
+            for ref in (
+                route.signal_ref, route.frame_ref, route.target_frame_ref,
+                route.source_bus_ref, route.target_bus_ref,
+            )
+            if ref is not None
+        })
+
+    def scan_communication(seeds: set[str]) -> set[str]:
+        kinds = {
+            "CONNECTED_TO_BUS", "CHAIN_USES_INTERFACE", "PRODUCES_INTERFACE",
+            "BOUND_TO_BUS", "TX_FRAME", "PROVIDES_SERVICE",
+        }
+        impact = linked(seeds, out_edges, kinds)
+        impact.update(linked(seeds, in_edges, {"PACKS_SIGNAL", "RX_FRAME", "CONSUMES_SERVICE"}))
+        impact.update(linked(impact, out_edges, {"BOUND_TO_BUS"}))
+        impact.update({
+            target for seed in seeds | impact for target in associations.get(seed, set())
+        })
+        return impact
+
+    index = {}
+    for rid in sorted(graph.requirements):
+        descendants: set[str] = set()
+        queue = list(children[rid])
+        while queue:
+            child = queue.pop()
+            if child != rid and child not in descendants:
+                descendants.add(child)
+                queue.extend(children[child])
+        seeds = set(direct[rid]) | derived[rid]
+        for child in descendants:
+            seeds.update(direct[child] | derived[child])
+        logical = linked(seeds, in_edges, {"IMPLEMENTS"})
+        logical.update(linked(seeds, out_edges, {"CHAIN_USES_COMPONENT"}))
+        deployment = scan_deployment(seeds | logical)
+        communication = scan_communication(seeds | logical | deployment) - deployment
+        parent = graph.requirements[rid].parent_ref
+        parents = {parent} if parent and parent in graph.requirements and parent != rid else set()
+        index[rid] = RequirementTraceRelations(
+            parents=refs(parents),
+            children=refs(children[rid]),
+            direct=refs(direct[rid]),
+            derived=refs((seeds | logical) - direct[rid] - deployment - communication),
+            deployment=refs(deployment - direct[rid]),
+            communication=refs(communication - direct[rid]),
+        )
+    return index
+
+
 class RequirementTraceEntry(BaseModel):
     """Bidirectional trace row for one RequirementStub."""
 
@@ -38,6 +191,7 @@ class RequirementTraceEntry(BaseModel):
     elements: list[str] = Field(default_factory=list)
     artifacts: list[ArtifactRef] = Field(default_factory=list)
     fmea_rows: list[str] = Field(default_factory=list)
+    relations: RequirementTraceRelations = Field(default_factory=RequirementTraceRelations)
 
 
 class TraceCoverageSummary(BaseModel):
@@ -309,6 +463,7 @@ def build_trace_matrix(
                 req_to_fmea[rid].add(row.failure_mode_id)
 
     roll_up_requirements(graph, req_to_fmea)
+    relations = build_requirement_trace_index(graph)
     entries: list[RequirementTraceEntry] = []
     unlinked_reqs: list[str] = []
     used_artifact_hashes: dict[str, str] = {}
@@ -342,6 +497,7 @@ def build_trace_matrix(
                 elements=elems,
                 artifacts=art_refs,
                 fmea_rows=fmea_ids,
+                relations=relations[req.id],
             )
         )
 

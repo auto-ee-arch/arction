@@ -42,39 +42,57 @@ def _ethernet(
     speed: int,
     vlan: int,
     switch_ports: int | None,
+    architecture_only: bool,
+    custom_edges: list[tuple[int, int]] | None,
 ) -> list[dict[str, Any]]:
     """Create PHY endpoints and a tree of links, with one switch per forwarding ECU."""
     count = len(ecus)
     if layout is None:
         layout = "direct" if count == 2 else "star"
-    if layout not in {"direct", "star", "cascade"}:
-        raise ValueError("Choose direct, star or cascade for the Ethernet layout.")
+    if layout not in {"direct", "star", "cascade", "dual_star", "ring", "custom"}:
+        raise ValueError("Choose direct, star, cascade, dual_star, ring or custom for the Ethernet layout.")
     if layout == "direct" and count != 2:
         raise ValueError("Direct Ethernet needs exactly two ECUs.")
     if layout == "star" and count < 3:
         raise ValueError("A star needs at least three ECUs. Use direct for two ECUs.")
     if layout == "cascade" and count < 4:
         raise ValueError("A cascade needs at least four ECUs for two embedded switches.")
+    if layout in {"ring", "dual_star", "custom"} and not architecture_only:
+        raise ValueError("Advanced topology layouts require Schema 1.2.")
+    if layout in {"ring", "dual_star"} and count < 3:
+        raise ValueError("Ring and dual star each need at least three ECUs.")
     if speed not in {100, 1000} or not 1 <= vlan <= 4094:
         raise ValueError("Choose 100 or 1000 Mbit/s and a VLAN from 1 to 4094.")
     if switch_ports is not None:
         if layout == "direct":
             raise ValueError("Direct Ethernet has no switch. Omit the switch port count.")
-        minimum = count - 1 if layout == "star" else 2
+        minimum = {"star": count - 1, "dual_star": count - 1}.get(layout, 2)
         if not minimum <= switch_ports <= 128:
             raise ValueError(f"Choose {minimum} to 128 ports per embedded switch.")
 
     links: list[dict[str, Any]] = []
-    for i in range(1, count):
-        source = ecus[0 if layout == "star" else i - 1]
-        target = ecus[i]
-        port = i if layout == "star" else (1 if i == 1 else 2)
+    pairs = [(0 if layout == "star" else i - 1, i) for i in range(1, count)]
+    if layout == "ring":
+        pairs.append((count - 1, 0))
+    elif layout == "dual_star":
+        pairs = [(0, 1), *[(hub, endpoint) for hub in range(2) for endpoint in range(2, count)]]
+    if layout == "custom":
+        if not custom_edges or any(
+            a == b or a < 1 or b < 1 or a > count or b > count
+            for a, b in custom_edges
+        ):
+            raise ValueError("Custom edges must join distinct controller numbers in the preview.")
+        pairs = [(a - 1, b - 1) for a, b in custom_edges]
+    used_ports: Counter[int] = Counter()
+    for i, (a, b) in enumerate(pairs, start=1):
+        source, target = ecus[a], ecus[b]
+        used_ports.update((a, b))
         links.append(
             {
                 "id": _unique(f"link:ethernet_{i}", used),
                 "name": f"{source['name']} to {target['name']}",
-                "a": {"ecu_ref": source["id"], "port": f"eth{port}"},
-                "b": {"ecu_ref": target["id"], "port": "eth1"},
+                "a": {"ecu_ref": source["id"], "port": f"eth{used_ports[a]}"},
+                "b": {"ecu_ref": target["id"], "port": f"eth{used_ports[b]}"},
                 "speed_mbps": speed,
                 "req_refs": source["req_refs"],
             }
@@ -85,6 +103,22 @@ def _ethernet(
             ports = switch_ports or count - 1
         elif layout == "cascade" and 0 < i < count - 1:
             ports = switch_ports or 2
+        elif layout == "ring" or (layout == "dual_star" and i < 2):
+            ports = switch_ports or used_ports[i]
+        elif layout == "dual_star":
+            ports = used_ports[i]
+        elif layout == "custom":
+            ports = max(used_ports[i], switch_ports or 0) if used_ports[i] > 1 else used_ports[i]
+        if architecture_only:
+            names = [f"eth{n}" for n in range(1, ports + 1)]
+            ecu["ethernet_ports"] = [
+                {"name": name, "phy": f"{speed}BASE-T1",
+                 "speed_mbps": speed, "vlan_ids": [vlan]}
+                for name in names
+            ]
+            if ports > 1 and (layout != "dual_star" or i < 2):
+                ecu["ethernet_switches"] = [{"name": "sw1", "ports": names, "vlan_ids": [vlan]}]
+            continue
         connector = _unique(f"conn:{ecu['id'][4:]}_eth", used)
         names = [f"eth{n}" for n in range(1, ports + 1)]
         ecu["ethernet_ports"] = [
@@ -126,8 +160,12 @@ def generate_topology(
     local_buses: list[str] | None = None,
     existing: list[str] | None = None,
     req_refs: list[str] | None = None,
+    schema_version: str = "1.1",
+    custom_edges: list[tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     """Generate an independent controller cluster without replacing existing objects."""
+    if custom_edges and (network != "AUTOMOTIVE_ETHERNET" or ethernet_layout != "custom"):
+        raise ValueError("Custom edges require the Custom Ethernet layout.")
     if architecture not in ARCHITECTURES:
         raise ValueError(f"Choose an architecture from {', '.join(ARCHITECTURES)}.")
     if network not in BITRATES:
@@ -183,8 +221,13 @@ def generate_topology(
     if network == "AUTOMOTIVE_ETHERNET":
         backbone.update(bitrate_kbps=speed_mbps * 1000, vlan_id=vlan)
         topology["ethernet_links"] = _ethernet(
-            ecus, used, ethernet_layout, speed_mbps, vlan, switch_ports
+            ecus, used, ethernet_layout, speed_mbps, vlan, switch_ports,
+            schema_version == "1.2", custom_edges,
         )
+        if schema_version == "1.2":
+            backbone["modeling_stage"] = "physical"
+            if ethernet_layout == "ring":
+                backbone["standby_link_refs"] = [topology["ethernet_links"][-1]["id"]]
         # Freeze the set of backbone controllers before adding local peripherals.
         for host in ecus[-zones:]:
             counts: Counter[str] = Counter()
@@ -242,13 +285,14 @@ def initialize_project(
     vlan: int = 1,
     switch_ports: int | None = None,
     local_buses: list[str] | None = None,
+    custom_edges: list[tuple[int, int]] | None = None,
 ) -> Path:
     """Create an architecture in a new or empty directory and return its absolute path."""
     root = Path(path).expanduser().absolute()
     trims = _variants(variants or ["Default"])
     config = ArctionConfig(
         project_name=(root.name if name is None else name).strip(),
-        schema_version="1.1",
+        schema_version="1.2",
         description=description,
         author=author,
         project_version=project_version,
@@ -269,6 +313,8 @@ def initialize_project(
             vlan=vlan,
             switch_ports=switch_ports,
             local_buses=local_buses,
+            schema_version=config.schema_version,
+            custom_edges=custom_edges,
         )
     elif (
         ethernet_layout

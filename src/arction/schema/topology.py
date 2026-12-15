@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from arction.schema.architecture_resources import HardwareChannel, PowerConsumption
 from arction.schema.common import (
     ASIL,
     BaseEntity,
@@ -126,6 +127,9 @@ class ECU(BaseEntity):
     ip_address: str | None = None
     power_in: PowerInput | None = None
     power_in_redundant: PowerInput | None = None
+    power_consumption: PowerConsumption | None = None
+    power_redundant: bool = False
+    hardware_channels: list[HardwareChannel] = Field(default_factory=list)
     connectors: list[Connector] = Field(default_factory=list)
     ethernet_ports: list[EthernetPort] = Field(default_factory=list)
     ethernet_switches: list[EthernetSwitch] = Field(default_factory=list)
@@ -170,6 +174,17 @@ class ECU(BaseEntity):
         return self
 
 
+class FrerStream(StrictModel):
+    """Explicit architecture-level FRER replication and elimination paths."""
+
+    name: Identifier
+    source_ref: EcuId
+    replication_ref: EcuId
+    elimination_ref: EcuId
+    destination_ref: EcuId
+    paths: list[list[EthernetLinkId]] = Field(min_length=2)
+
+
 class NetworkBus(BaseEntity):
     """Shared CAN/LIN bus or logical Automotive Ethernet domain."""
 
@@ -184,6 +199,10 @@ class NetworkBus(BaseEntity):
     max_bus_load_error: float | None = Field(default=None, gt=0.0, le=1.0)
     nodes: list[EcuId] = Field(default_factory=list)
     controller_names: dict[EcuId, Identifier] = Field(default_factory=dict)
+    modeling_stage: Literal["logical", "physical"] | None = None
+    redundancy_requirement: Literal["none", "single_link_tolerant"] = "none"
+    standby_link_refs: list[EthernetLinkId] = Field(default_factory=list)
+    frer_streams: list[FrerStream] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_bus_constraints(self) -> NetworkBus:
@@ -200,6 +219,10 @@ class NetworkBus(BaseEntity):
             raise ValueError(
                 f"NetworkBus '{self.id}' vlan_id is only valid for AUTOMOTIVE_ETHERNET buses"
             )
+        if self.bus_type != "AUTOMOTIVE_ETHERNET" and (
+            self.standby_link_refs or self.frer_streams or self.redundancy_requirement != "none"
+        ):
+            raise ValueError("Ethernet forwarding configuration requires an Ethernet network")
         if self.data_bitrate_kbps is not None:
             if self.bus_type != "CAN_FD":
                 raise ValueError(
@@ -235,6 +258,9 @@ class PowerDomain(BaseEntity):
 
     id: PowerId
     supply_voltage_v: float = Field(default=12.0, gt=0.0)
+    source_ref: PowerId | None = None
+    capacity_w: float | None = Field(default=None, gt=0.0)
+    source_capacity_w: float | None = Field(default=None, gt=0.0)
     host_ecu_ref: EcuId | None = None
     channels: list[FuseChannel] = Field(default_factory=list)
 

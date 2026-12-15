@@ -19,6 +19,7 @@ from arction.analysis.traceability import build_trace_matrix
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
+from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
 from arction.drc import (
     Severity,
@@ -1861,6 +1862,7 @@ def build_graph_json_payload(
             "variant": variant,
             "counts": counts,
         },
+        "architecture_resources": build_resource_report(graph),
         "viewpoints": {
             "functional": _build_functional_viewpoint(graph, chain_latencies),
             "network": _build_network_viewpoint(graph),

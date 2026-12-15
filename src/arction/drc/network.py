@@ -845,6 +845,8 @@ class PhysicalNetworkRule(BaseRule):
         occupied: set[tuple[str, str]] = set()
         for link in graph.sorted_values(graph.ethernet_links):
             occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
+            if graph.config.schema_version == "1.2":
+                continue
             if link.harness_ref is None:
                 report(link.id, f"'{link.name}' has no harness assignment.")
             elif (h := graph.harnesses.get(link.harness_ref)) is not None and not h.wires:
@@ -854,7 +856,7 @@ class PhysicalNetworkRule(BaseRule):
                 owner = f"{ecu.name} · {port.name}"
                 if (ecu.id, port.name) not in occupied:
                     report(ecu.id, f"'{owner}' is unused.")
-                elif not port.pins:
+                elif not port.pins and graph.config.schema_version != "1.2":
                     report(ecu.id, f"Map connector pins for '{owner}' when available.")
 
         # A domain without a fixed VLAN can still carry VLAN-specific services.
@@ -868,7 +870,10 @@ class PhysicalNetworkRule(BaseRule):
             if not has_physical_members(graph, bus):
                 continue
             for consumer in service.consumer_ecu_refs:
-                path = physical_path(graph, service.vlan_id, service.provider_ecu_ref, consumer)
+                path = physical_path(
+                    graph, service.vlan_id, service.provider_ecu_ref, consumer,
+                    excluded=set(bus.standby_link_refs),
+                )
                 if path is None:
                     report(
                         binding.id,

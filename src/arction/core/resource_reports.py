@@ -1,0 +1,175 @@
+"""Derive architecture power and hardware I/O views from a variant-sliced graph."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
+
+from arction.analysis.architecture_resources import (
+    Finding,
+    PowerScenario,
+    analyze_io,
+    analyze_power,
+    recommend_channels,
+)
+from arction.schema.architecture_resources import PowerFeed
+
+if TYPE_CHECKING:
+    from arction.core.graph import ArchitectureGraph
+
+
+def _format_scenario(scenario: PowerScenario) -> dict[str, Any]:
+    return {
+        "failed": scenario.failed,
+        "unsupplied": scenario.unsupplied,
+        "unknown": scenario.unknown,
+        "resources": [
+            {
+                "kind": key[0],
+                "id": key[1],
+                "usage_w": scenario.usage_w.get(key, 0),
+                "capacity_w": scenario.capacities_w.get(key),
+            }
+            for key in sorted(scenario.usage_w.keys() | scenario.capacities_w.keys())
+        ],
+    }
+
+
+def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
+    """Return one deterministic JSON-serializable contract for CLI, Studio, and exports."""
+    power_findings: list[Finding] = []
+    scope = graph.config.architecture_scope
+    power_required = scope is not None and scope.power_architecture == "required"
+    io_required = scope is not None and scope.hardware_io == "required"
+    missing_ecu_loads = []
+    loads = {}
+    feeds = []
+    modes = {"typical", "peak", "sleep"}
+    redundant: set[str] = set()
+    channels = {
+        ecu.id: ecu.hardware_channels for ecu in graph.sorted_values(graph.ecus)
+        if ecu.hardware_channels
+    }
+    for ecu in graph.sorted_values(graph.ecus):
+        if ecu.power_consumption is not None:
+            loads[ecu.id] = ecu.power_consumption
+            modes.update(ecu.power_consumption.operating_modes)
+        elif power_required:
+            missing_ecu_loads.append(ecu.id)
+        if ecu.power_redundant:
+            redundant.add(ecu.id)
+        for priority, power in enumerate((ecu.power_in, ecu.power_in_redundant)):
+            if power is None:
+                continue
+            domain = graph.power_domain_of_fuse(power.source_ref)
+            fuse = graph.fuse_channels.get(power.source_ref)
+            if domain is None or fuse is None:
+                power_findings.append(
+                    Finding("POWER-MISSING-FEED", ecu.id, f"Unknown feed {power.source_ref}")
+                )
+                continue
+            upstream: dict[str, float | None] = {}
+            visited = {domain.id}
+            root = domain
+            while root.source_ref is not None and root.source_ref in graph.power_domains:
+                root = graph.power_domains[root.source_ref]
+                if root.id in visited:
+                    power_findings.append(Finding(
+                        "POWER-CYCLE", ecu.id, f"Supply cycle includes {root.id}",
+                    ))
+                    break
+                visited.add(root.id)
+                upstream[root.id] = root.capacity_w
+            else:
+                root_source = root.source_ref or root.id
+                upstream_capacity = root.source_capacity_w or domain.source_capacity_w
+                feeds.append(PowerFeed(
+                    ecu_ref=ecu.id,
+                    source_ref=root_source,
+                    domain_ref=domain.id,
+                    channel_ref=power.source_ref,
+                    voltage_v=domain.supply_voltage_v,
+                    nominal_voltage_v=power.nominal_voltage_v,
+                    channel_capacity_w=(
+                        domain.supply_voltage_v * fuse.rated_current_a
+                        * (fuse.derating_factor or 1)
+                    ),
+                    input_capacity_w=power.nominal_voltage_v * power.max_current_a,
+                    domain_capacity_w=domain.capacity_w,
+                    upstream_domains=upstream,
+                    source_capacity_w=upstream_capacity,
+                    priority=priority,
+                ))
+
+    for ecu_id in missing_ecu_loads:
+        power_findings.append(Finding("POWER-UNKNOWN", ecu_id, "No ECU power consumption modeled."))
+
+    per_mode: dict[str, Any] = {}
+    for mode in sorted(modes):
+        if not (loads or feeds or redundant or power_findings):
+            break
+        report = analyze_power(loads, feeds, mode, frozenset(redundant))
+        per_mode[mode] = {
+            "normal": _format_scenario(report.normal),
+            "failures": [_format_scenario(scenario) for scenario in report.failures],
+            "findings": [asdict(item) for item in report.findings],
+        }
+    all_power_findings = [*map(asdict, power_findings)]
+    all_power_findings.extend(
+        dict(item, mode=mode) for mode, row in per_mode.items() for item in row["findings"]
+    )
+    allocations = graph.sorted_values(graph.io_allocations)
+    counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
+    io_findings = analyze_io(channels, allocations)
+    hardware_ports = sorted(
+        (
+            f"{comp.id}.{direction}.{port.name}", comp.id, port.hardware_io
+        )
+        for comp in graph.sorted_values(graph.components)
+        for direction, ports in (("in", comp.inputs), ("out", comp.outputs))
+        for port in ports if port.hardware_io is not None
+    )
+    allocated_ports = {alloc.port_ref for alloc in allocations}
+    unallocated_ports = [ref for ref, _, _ in hardware_ports if ref not in allocated_ports]
+    recommendations = [
+        {
+            "port_ref": ref,
+            "channel_type": channel_type.value,
+            "candidates": [
+                {"ecu_ref": ecu, "channel": candidate}
+                for ecu in sorted(
+                    {a.ecu_ref for a in graph.allocations_by_component.get(comp, [])}
+                )
+                for candidate in recommend_channels(channels, allocations, ecu, ref, channel_type)
+            ],
+        }
+        for ref, comp, channel_type in hardware_ports if ref not in allocated_ports
+    ]
+    return {
+        "power": {
+            "status": (
+                "failed" if any(item["code"] != "POWER-UNKNOWN" for item in all_power_findings)
+                else "not_assessed" if all_power_findings
+                else "passed" if per_mode else "not_applicable"
+            ),
+            "findings": all_power_findings,
+            "modes": per_mode,
+        },
+        "hardware_io": {
+            "status": (
+                "failed" if io_findings
+                else "not_assessed" if unallocated_ports or (io_required and not hardware_ports)
+                else "passed" if channels or allocations else "not_applicable"
+            ),
+            "findings": [asdict(item) for item in io_findings],
+            "unallocated_ports": unallocated_ports,
+            "recommendations": recommendations,
+            "channels": [
+                {"ecu_ref": ecu, **channel.model_dump(mode="json"),
+                 "used": counts[ecu, channel.name]}
+                for ecu, items in channels.items() for channel in sorted(items, key=lambda x: x.name)
+            ],
+            "allocations": [allocation.model_dump(mode="json") for allocation in allocations],
+        },
+    }

@@ -60,6 +60,28 @@ class SysmlSettings(StrictModel):
     token_env: str = "ARCTION_SYSML_TOKEN"
 
 
+Applicability = Literal["required", "optional", "not_applicable"]
+
+
+class ArchitectureScope(StrictModel):
+    """Release expectations; populated data is validated regardless of scope."""
+
+    requirements: Applicability = "required"
+    functional_architecture: Applicability = "required"
+    software_deployment: Applicability = "required"
+    communication_architecture: Applicability = "required"
+    physical_network: Applicability = "required"
+    power_architecture: Applicability = "optional"
+    hardware_io: Applicability = "optional"
+
+    @classmethod
+    def for_design_scope(cls, scope: str | None) -> ArchitectureScope:
+        if scope in {None, "vehicle"}:
+            return cls()
+        return cls(software_deployment="optional", communication_architecture="optional",
+                   physical_network="optional")
+
+
 class ArctionConfig(StrictModel):
     """Top-level arction.yaml project manifest."""
 
@@ -67,8 +89,9 @@ class ArctionConfig(StrictModel):
     design_scope: str | None = Field(default=None, min_length=1)
     author: str = ""
     project_version: str = ""
-    schema_version: Literal["1.0", "1.1"] = "1.0"
+    schema_version: Literal["1.0", "1.1", "1.2"] = "1.0"
     description: str = ""
+    architecture_scope: ArchitectureScope | None = None
     default_variant: Identifier | None = None
     drc: DRCSettings = Field(default_factory=DRCSettings)
     analysis: AnalysisSettings = Field(default_factory=AnalysisSettings)

@@ -26,11 +26,15 @@ from arction.cli_commands import (
 from arction.cli_commands.alm import alm_app
 from arction.cli_commands.analyze import analyze_app
 from arction.cli_commands.init import init_cmd
+from arction.cli_commands.migration import migrate_cmd
 from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
 from arction.core.diff import diff_architectures, render_diff_markdown
 from arction.core.loader import export_json_schemas
+from arction.core.readiness import assess_architecture, require_release_ready
+from arction.core.resource_reports import build_resource_report
+from arction.drc import create_default_engine
 from arction.exporters.arxml import export_arxml
 from arction.exporters.bundle import build_ecu_slice_bundle, build_variant_bundle
 from arction.exporters.c_headers import export_c_headers
@@ -83,6 +87,7 @@ app.add_typer(sysml_app, name="sysml")
 app.add_typer(alm_app, name="alm")
 app.command("trace")(trace_cmd)
 app.command("init")(init_cmd)
+app.command("migrate")(migrate_cmd)
 
 # Re-export shared helpers for backwards compatibility with callers/tests
 _ = _print_diagnostics
@@ -113,6 +118,41 @@ def check(
             f"{len(graph.chains)} chains, {len(graph.signals)} signals, "
             f"{len(graph.frames)} frames, {len(graph.ecus)} ECUs, {len(graph.buses)} buses."
         )
+        if graph.config.schema_version == "1.2":
+            console.print(
+                "Schema and references checked. See architecture-report for release readiness."
+            )
+
+
+@app.command("architecture-report")
+def architecture_report(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    variant: Annotated[str | None, typer.Option("--variant")] = None,
+    all_variants: Annotated[bool, typer.Option("--all-variants")] = False,
+) -> None:
+    """Print validation coverage, architectural resources, and release blockers as JSON."""
+    graphs = _resolve_graphs(
+        path, variant=variant, all_variants=all_variants, use_default_variant=True
+    )
+    reports = []
+    for vid, graph in graphs:
+        findings = create_default_engine(graph.config).run(graph)
+        resources = build_resource_report(graph)
+        readiness = assess_architecture(
+            graph, vid or "",
+            findings=tuple(f.rule_id for f in findings if f.severity.value == "ERROR"),
+            resources=resources,
+        )
+        reports.append({
+            "variant": vid,
+            "coverage": [item.as_record() for item in readiness.coverage],
+            "release_blockers": [item.as_record() for item in readiness.blockers],
+            "resources": resources,
+        })
+    typer.echo(json.dumps(reports, indent=2, sort_keys=True))
 
 
 @app.command()
@@ -388,12 +428,14 @@ def build(
 
     try:
         for vid, graph in graphs:
+            require_release_ready(graph, vid or "")
+        for vid, graph in graphs:
             target = out / vid if vid else out
             build_variant_bundle(
                 graph, target, variant_id=vid, autosar_version=autosar_version
             )
             console.print(f"[bold green]Built bundle[/bold green] {target} (manifest.sha256)")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 

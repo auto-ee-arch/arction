@@ -35,7 +35,7 @@ def init_cmd(
         str, typer.Option(help="CAN, CAN_FD, LIN or AUTOMOTIVE_ETHERNET.")
     ] = "CAN_FD",
     ethernet_layout: Annotated[
-        str | None, typer.Option(help="Physical Ethernet layout (direct, star or cascade).")
+        str | None, typer.Option(help="Physical Ethernet layout (direct, star, cascade, dual_star or ring).")
     ] = None,
     speed_mbps: Annotated[int, typer.Option(help="Ethernet speed, 100 or 1000 Mbit/s.")] = 100,
     vlan: Annotated[int, typer.Option(help="Ethernet VLAN identifier (1-4094).")] = 1,
@@ -70,7 +70,7 @@ def init_cmd(
             network = typer.prompt("Network (CAN/CAN_FD/LIN/AUTOMOTIVE_ETHERNET)", default=network)
             if network == "AUTOMOTIVE_ETHERNET":
                 layout = typer.prompt(
-                    "Ethernet layout (auto/direct/star/cascade)", default=ethernet_layout or "auto"
+                    "Ethernet layout (auto/direct/star/cascade/dual_star/ring)", default=ethernet_layout or "auto"
                 )
                 ethernet_layout = None if layout == "auto" else layout
                 speed_mbps = typer.prompt("Link speed (100/1000 Mbit/s)", default=speed_mbps)
@@ -101,6 +101,7 @@ def init_cmd(
                 vlan=vlan,
                 switch_ports=switch_ports,
                 local_buses=local_bus,
+                schema_version="1.2",
             )
             typer.echo(json.dumps(topology, indent=2))
             return

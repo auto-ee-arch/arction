@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import Field, model_validator
 
+from arction.schema.architecture_resources import ChannelType
 from arction.schema.behavior import Sequence, StateMachine, TimingConstraint
 from arction.schema.common import (
     BaseEntity,
@@ -32,6 +33,7 @@ class Port(StrictModel):
 
     name: Identifier
     interface_ref: InterfaceRef
+    hardware_io: ChannelType | None = None
     variants: VariantSpec | None = None
     description: str = ""
 

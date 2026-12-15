@@ -66,7 +66,7 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
     if graph.config.design_scope is None:
         return errors
 
-    if not graph.requirements:
+    if not graph.requirements and graph.config.schema_version != "1.2":
         errors.append(
             Diagnostic(
                 "DESIGN-EMPTY",

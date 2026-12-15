@@ -21,12 +21,18 @@ PinKey = tuple[str, str, str]
 
 def has_physical_members(graph: ArchitectureGraph, bus: NetworkBus) -> bool:
     """Distinguish mapped Ethernet domains from legacy logical-only records."""
-    return bus.bus_type == "AUTOMOTIVE_ETHERNET" and any(
+    if bus.bus_type != "AUTOMOTIVE_ETHERNET":
+        return False
+    if bus.modeling_stage is not None or graph.config.schema_version == "1.2":
+        return bus.modeling_stage == "physical"
+    return any(
         graph.ecus[e].ethernet_ports for e in bus.nodes if e in graph.ecus
     )
 
 
-def _fabric(graph: ArchitectureGraph, vlan: int | None) -> nx.Graph:
+def _fabric(
+    graph: ArchitectureGraph, vlan: int | None, excluded: set[str] | None = None,
+) -> nx.Graph:
     """Build the forwarding graph. ECU identity alone never joins two ports."""
     fabric = nx.Graph()
 
@@ -45,7 +51,7 @@ def _fabric(graph: ArchitectureGraph, vlan: int | None) -> nx.Graph:
                         fabric.add_edge((ecu.id, local), (ecu.id, "@" + switch.name))
     for link in graph.sorted_values(graph.ethernet_links):
         a, b = _endpoints(link)
-        if a in fabric and b in fabric:
+        if a in fabric and b in fabric and (excluded is None or link.id not in excluded):
             fabric.add_edge(a, b, cable=link.id)
     return fabric
 
@@ -80,10 +86,11 @@ def _wire_pair(harness: Harness, link: EthernetLink, ports: dict[PortKey, Ethern
 
 
 def physical_path(
-    graph: ArchitectureGraph, vlan_id: int | None, source_ecu: str, target_ecu: str
+    graph: ArchitectureGraph, vlan_id: int | None, source_ecu: str, target_ecu: str,
+    *, excluded: set[str] | None = None,
 ) -> list[str] | None:
     """Return one deterministic sequence of cable IDs or None for disconnected ECUs."""
-    fabric = _fabric(graph, vlan_id)
+    fabric = _fabric(graph, vlan_id, excluded)
     starts = sorted(n for n in fabric if n[0] == source_ecu and not n[1].startswith("@"))
     if not starts:
         return None
@@ -96,8 +103,14 @@ def physical_path(
 
 def _reachability(graph: ArchitectureGraph) -> list[Diagnostic]:
     errors: list[Diagnostic] = []
+    from arction.core.network_analysis import analyze_ethernet_network
+
     physical = _fabric(graph, None)
-    for cycle in nx.cycle_basis(physical):
+    legacy_only = graph.config.schema_version != "1.2" and not any(
+        bus.modeling_stage is not None or bus.standby_link_refs or bus.frer_streams
+        for bus in graph.buses.values()
+    )
+    for cycle in nx.cycle_basis(physical) if legacy_only else []:
         cable = min(
             physical[a][b]["cable"]
             for a, b in pairwise([*cycle, cycle[0]])
@@ -118,6 +131,25 @@ def _reachability(graph: ArchitectureGraph) -> list[Diagnostic]:
     for bus in graph.sorted_values(graph.buses):
         if not has_physical_members(graph, bus):
             continue  # Logical-only legacy domain.
+        if not legacy_only:
+            report = analyze_ethernet_network(graph, bus)
+            issues: list[tuple[str, str]] = []
+            if report.loop_links:
+                issues.append(("ETH-CYCLE", "Active forwarding loop: " + ", ".join(report.loop_links)))
+            issues.extend(("ETH-FORWARDING", error) for error in report.configuration_errors)
+            for scenario in report.scenarios:
+                if scenario.disconnected_members:
+                    detail = ", ".join(scenario.disconnected_members)
+                    if scenario.failed_link is None:
+                        msg = f"Disconnected network members: {detail}."
+                        issues.append(("ETH-UNREACHABLE", msg))
+                    else:
+                        msg = f"After {scenario.failed_link} fails: {detail}."
+                        issues.append(("ETH-REDUNDANCY", msg))
+            errors.extend(
+                Diagnostic(code, msg, graph.location_of(bus.id), bus.id) for code, msg in issues
+            )
+            continue
         vlan = bus.vlan_id
         if vlan not in islands:
             fabric = physical if vlan is None else _fabric(graph, vlan)
@@ -244,6 +276,7 @@ def validate_physical_network(
                         "with separate conductors.",
                     )
 
-    if enforce_slots and not errors and ports:
+    any_physical_network = any(has_physical_members(graph, bus) for bus in graph.buses.values())
+    if enforce_slots and not errors and (ports or any_physical_network):
         errors.extend(_reachability(graph))
     return errors

@@ -214,3 +214,24 @@ def test_invalid_ethernet_generation(tmp_path: Path, options: dict) -> None:
             tmp_path, architecture="zonal", zones=2, network="AUTOMOTIVE_ETHERNET", **options
         )
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("layout", ["ring", "dual_star"])
+def test_schema_12_topology_has_no_detailed_wiring(tmp_path: Path, layout: str) -> None:
+    root = initialize_project(
+        tmp_path / "Network",
+        architecture="zonal",
+        network="AUTOMOTIVE_ETHERNET",
+        ethernet_layout=layout,
+        local_buses=["CAN_FD", "LIN"],
+    )
+    project = load_project(root)
+    assert project.config.schema_version == "1.2"
+    assert not project.errors
+    graph, errors = build_graph(project)
+    assert not any(error.code.startswith("ETH-") for error in errors)
+    assert all(not ecu.connectors for ecu in project.ecus)
+    assert all(not port.pins for ecu in project.ecus for port in ecu.ethernet_ports)
+    assert project.networks[0].modeling_stage == "physical"
+    assert bool(project.networks[0].standby_link_refs) == (layout == "ring")
+    assert len(graph.buses) == 9

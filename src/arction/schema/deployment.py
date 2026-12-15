@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from arction.schema.architecture_resources import IOAllocation
 from arction.schema.common import (
     ASIL,
     AllocId,
@@ -161,3 +162,4 @@ class DeploymentFile(StrictModel):
     communication_bindings: list[CommunicationBinding] = Field(default_factory=list)
     signal_routings: list[SignalRouting] = Field(default_factory=list)
     pinout_mappings: list[PinoutMapping] = Field(default_factory=list)
+    io_allocations: list[IOAllocation] = Field(default_factory=list)

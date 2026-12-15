@@ -131,7 +131,13 @@ def _fmt_cycle_ms(cycle_ms: float) -> str:
 
 
 def _sanitized_comment(text: str) -> str:
-    return text.replace("*/", "* /").replace("\n", " ").strip()
+    return (
+        text.replace("*/", "* /")
+        .replace("/*", "/ *")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .strip()
+    )
 
 
 def _unique_name(base: str, used: set[str]) -> str:
@@ -917,7 +923,7 @@ def export_c_headers(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
-    used_bus_slugs: set[str] = set()
+    used_bus_slugs: set[str] = {"services"} if graph.services else set()
     for bus in graph.sorted_values(graph.buses):
         if bus.bus_type not in {"CAN", "CAN_FD", "LIN"}:
             continue

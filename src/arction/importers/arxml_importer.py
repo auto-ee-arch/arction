@@ -1111,10 +1111,17 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
     # 5. cantools CAN fallback for brownfield third-party ARXML files
     # ------------------------------------------------------------------
     if not frames_list:
-        try:
-            raw_db = cantools.database.load_file(str(arxml_path), database_format="arxml")
-        except Exception:
+        raw_head = arxml_path.read_bytes()[:65536].upper()
+        if b"<!DOCTYPE" in raw_head or b"<!ENTITY" in raw_head:
+            report.warnings.append(
+                "Skipped cantools ARXML fallback because XML contains DOCTYPE/ENTITY declarations."
+            )
             raw_db = None
+        else:
+            try:
+                raw_db = cantools.database.load_file(str(arxml_path), database_format="arxml")
+            except Exception:
+                raw_db = None
 
         if isinstance(raw_db, cantools.database.can.Database) and raw_db.messages:
             report.warnings.append(
@@ -1229,7 +1236,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                         "bit_length": sig_len,
                         "scale": float(s.scale) if s.scale != 0 else 1.0,
                         "offset": float(s.offset),
-                        "unit": (s.unit or "").strip()[:32],
+                        "unit": _sanitize_unit(s.unit),
                         "asil": "QM",
                         "req_refs": [],
                         "e2e_profile": "NONE",
@@ -1370,9 +1377,16 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             dt_entry["fields"] = flds
         enum_sdg = idt_sdgs.get("Arction:EnumValues", {})
         if enum_sdg:
-            dt_entry["values"] = {
-                int(k): v for k, v in sorted(enum_sdg.items(), key=lambda kv: int(kv[0]))
-            }
+            parsed_enum: dict[int, str] = {}
+            for k, v in enum_sdg.items():
+                try:
+                    parsed_enum[int(k)] = v
+                except (TypeError, ValueError):
+                    report.warnings.append(
+                        f"Ignored non-integer enum key '{k}' in Arction:EnumValues for {dt_name}."
+                    )
+            if parsed_enum:
+                dt_entry["values"] = dict(sorted(parsed_enum.items()))
         datatypes_by_svc_id.setdefault(owner_svc_id, []).append(dt_entry)
 
     next_auto_svc_id = 0x1000

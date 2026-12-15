@@ -17,7 +17,10 @@ from arction.connectors.alm.base import (
     format_trace_comment,
     parse_asil_or_none,
 )
-from arction.connectors.http import build_auth_headers, request_with_retry
+from arction.connectors.http import build_auth_headers, request_with_retry, validate_endpoint_url
+
+_MAX_PAGES = 200
+_BATCH_SIZE = 50
 
 
 class CodebeamerProvider:
@@ -36,7 +39,7 @@ class CodebeamerProvider:
         asil_field: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_endpoint_url(base_url)
         self.project = project
         self.token_env = token_env
         self.user_env = user_env
@@ -78,43 +81,47 @@ class CodebeamerProvider:
     def fetch(self, req_ids: Sequence[str]) -> dict[str, AlmRequirement]:
         if not req_ids:
             return {}
-        cbql = self._build_cbql(req_ids)
+        unique_ids = sorted(set(req_ids))
         found: dict[str, AlmRequirement] = {}
         with self._client() as client:
-            page = 1
-            while True:
-                resp = request_with_retry(
-                    client,
-                    "POST",
-                    "/api/v3/items/query",
-                    json={"queryString": cbql, "page": page, "pageSize": 100},
-                )
-                data: dict[str, Any] = resp.json()
-                items = data.get("items", [])
-                for item in items:
-                    item_id = str(item.get("id", ""))
-                    raw_req_id = self._extract_custom(item, self.req_id_field) or item_id
-                    req_id = str(raw_req_id)
-                    status_obj = item.get("status")
-                    status = (
-                        str(status_obj.get("name", ""))
-                        if isinstance(status_obj, dict)
-                        else str(status_obj or "")
+            for offset in range(0, len(unique_ids), _BATCH_SIZE):
+                batch = unique_ids[offset : offset + _BATCH_SIZE]
+                cbql = self._build_cbql(batch)
+                page = 1
+                while page <= _MAX_PAGES:
+                    resp = request_with_retry(
+                        client,
+                        "POST",
+                        "/api/v3/items/query",
+                        retry_non_idempotent=True,
+                        json={"queryString": cbql, "page": page, "pageSize": 100},
                     )
-                    asil_val = self._extract_custom(item, self.asil_field)
-                    found[req_id] = AlmRequirement(
-                        req_id=req_id,
-                        alm_key=item_id,
-                        title=str(item.get("summary") or item.get("name") or req_id),
-                        description=str(item.get("description") or ""),
-                        status=status,
-                        asil=parse_asil_or_none(asil_val),
-                        url=f"{self.base_url}/item/{item_id}",
-                    )
-                total = int(data.get("total", len(items)))
-                if not items or page * 100 >= total:
-                    break
-                page += 1
+                    data: dict[str, Any] = resp.json()
+                    items = data.get("items", [])
+                    for item in items:
+                        item_id = str(item.get("id", ""))
+                        raw_req_id = self._extract_custom(item, self.req_id_field) or item_id
+                        req_id = str(raw_req_id)
+                        status_obj = item.get("status")
+                        status = (
+                            str(status_obj.get("name", ""))
+                            if isinstance(status_obj, dict)
+                            else str(status_obj or "")
+                        )
+                        asil_val = self._extract_custom(item, self.asil_field)
+                        found[req_id] = AlmRequirement(
+                            req_id=req_id,
+                            alm_key=item_id,
+                            title=str(item.get("summary") or item.get("name") or req_id),
+                            description=str(item.get("description") or ""),
+                            status=status,
+                            asil=parse_asil_or_none(asil_val),
+                            url=f"{self.base_url}/item/{item_id}",
+                        )
+                    total = int(data.get("total", len(items)))
+                    if not items or page * 100 >= total:
+                        break
+                    page += 1
         return found
 
     def push_trace(

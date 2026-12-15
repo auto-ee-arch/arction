@@ -17,7 +17,10 @@ from arction.connectors.alm.base import (
     format_trace_comment,
     parse_asil_or_none,
 )
-from arction.connectors.http import build_auth_headers, request_with_retry
+from arction.connectors.http import build_auth_headers, request_with_retry, validate_endpoint_url
+
+_MAX_PAGES = 200
+_BATCH_SIZE = 50
 
 
 def _extract_adf_text(node: Any) -> str:
@@ -54,7 +57,7 @@ class JiraProvider:
         asil_field: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_endpoint_url(base_url)
         self.project = project
         self.api_version = api_version
         self.token_env = token_env
@@ -122,7 +125,7 @@ class JiraProvider:
         found: dict[str, AlmRequirement] = {}
         if self.api_version == "cloud_v3":
             next_token: str | None = None
-            while True:
+            for _ in range(_MAX_PAGES):
                 payload: dict[str, Any] = {
                     "jql": jql,
                     "fields": fields_list,
@@ -131,7 +134,11 @@ class JiraProvider:
                 if next_token:
                     payload["nextPageToken"] = next_token
                 resp = request_with_retry(
-                    client, "POST", "/rest/api/3/search/jql", json=payload
+                    client,
+                    "POST",
+                    "/rest/api/3/search/jql",
+                    retry_non_idempotent=True,
+                    json=payload,
                 )
                 data: dict[str, Any] = resp.json()
                 for issue in data.get("issues", []):
@@ -142,11 +149,12 @@ class JiraProvider:
                 next_token = str(data["nextPageToken"])
         else:
             start_at = 0
-            while True:
+            for _ in range(_MAX_PAGES):
                 resp = request_with_retry(
                     client,
                     "POST",
                     "/rest/api/2/search",
+                    retry_non_idempotent=True,
                     json={
                         "jql": jql,
                         "fields": fields_list,
@@ -168,38 +176,42 @@ class JiraProvider:
     def fetch(self, req_ids: Sequence[str]) -> dict[str, AlmRequirement]:
         if not req_ids:
             return {}
-        jql = self._build_jql(req_ids)
+        unique_ids = sorted(set(req_ids))
         fields_list = ["summary", "description", "status"]
         if self.req_id_field:
             fields_list.append(self.req_id_field)
         if self.asil_field:
             fields_list.append(self.asil_field)
 
+        found: dict[str, AlmRequirement] = {}
         with self._client() as client:
-            try:
-                return self._fetch_jql(client, jql, fields_list)
-            except httpx.HTTPStatusError as exc:
-                # Jira rejects `key in (...)` with HTTP 400 if any single key does not exist;
-                # fall back to individual issue lookups so missing IDs surface cleanly as ALM-001.
-                if exc.response.status_code != 400 or self.req_id_field is not None:
-                    raise
-                api_prefix = "/rest/api/3" if self.api_version == "cloud_v3" else "/rest/api/2"
-                found: dict[str, AlmRequirement] = {}
-                for rid in sorted(set(req_ids)):
-                    try:
-                        resp = request_with_retry(
-                            client,
-                            "GET",
-                            f"{api_prefix}/issue/{quote(rid, safe='')}",
-                            params={"fields": ",".join(fields_list)},
-                        )
-                    except httpx.HTTPStatusError as single_exc:
-                        if single_exc.response.status_code in {400, 404}:
-                            continue
+            for offset in range(0, len(unique_ids), _BATCH_SIZE):
+                batch = unique_ids[offset : offset + _BATCH_SIZE]
+                jql = self._build_jql(batch)
+                try:
+                    found.update(self._fetch_jql(client, jql, fields_list))
+                except httpx.HTTPStatusError as exc:
+                    # Jira rejects `key in (...)` with HTTP 400 if any single key does not exist;
+                    # fall back to individual issue lookups so missing IDs surface cleanly as
+                    # ALM-001.
+                    if exc.response.status_code != 400 or self.req_id_field is not None:
                         raise
-                    req = self._parse_issue(resp.json())
-                    found[req.req_id] = req
-                return found
+                    api_prefix = "/rest/api/3" if self.api_version == "cloud_v3" else "/rest/api/2"
+                    for rid in batch:
+                        try:
+                            resp = request_with_retry(
+                                client,
+                                "GET",
+                                f"{api_prefix}/issue/{quote(rid, safe='')}",
+                                params={"fields": ",".join(fields_list)},
+                            )
+                        except httpx.HTTPStatusError as single_exc:
+                            if single_exc.response.status_code in {400, 404}:
+                                continue
+                            raise
+                        req = self._parse_issue(resp.json())
+                        found[req.req_id] = req
+        return found
 
     def push_trace(
         self,

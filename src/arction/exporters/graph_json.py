@@ -1928,6 +1928,7 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
     if top_proc.returncode != 0:
         return None
@@ -1948,6 +1949,7 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
     if tag_proc.returncode != 0:
         return None
@@ -1955,6 +1957,31 @@ def _discover_git_tags(project_path: Path, max_tags: int) -> tuple[Path, str, li
     if not tags:
         return None
     return git_root, rel_subpath, tags
+
+
+def _safe_path_segment(value: str) -> str:
+    """Sanitize a release/dataset/variant name for use as a single path segment."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    if not cleaned or cleaned in {".", ".."}:
+        raise ValueError(f"Unsafe path segment: '{value}'")
+    return cleaned
+
+
+def _safe_extract_tar(tar: tarfile.TarFile, dest: Path) -> None:
+    """Safely extract tar archive entries strictly within dest."""
+    if sys.version_info >= (3, 11, 4):
+        tar.extractall(path=dest, filter="data")
+        return
+    dest_resolved = dest.resolve()
+    safe_members: list[tarfile.TarInfo] = []
+    for member in tar.getmembers():
+        if member.issym() or member.islnk() or member.isdev():
+            continue
+        member_target = (dest_resolved / member.name).resolve()
+        if not member_target.is_relative_to(dest_resolved):
+            raise ValueError(f"Tar archive member escapes destination: {member.name}")
+        safe_members.append(member)
+    tar.extractall(path=dest_resolved, members=safe_members)
 
 
 def _export_loaded_project_snapshots(
@@ -1968,6 +1995,9 @@ def _export_loaded_project_snapshots(
 ) -> list[dict[str, Any]]:
     snapshots: list[dict[str, Any]] = []
     declared_variants = sorted(v.id for v in loaded.variants)
+    out_resolved = out_dir.resolve()
+    safe_dataset = _safe_path_segment(dataset)
+    safe_release = _safe_path_segment(release)
 
     if declared_variants:
         default_var = loaded.config.default_variant or declared_variants[0]
@@ -1980,9 +2010,12 @@ def _export_loaded_project_snapshots(
                     f"Validation failed for dataset='{dataset}', release='{release}', "
                     f"variant='{vid}': {msg}"
                 )
-            rel_path = f"{dataset}/{release}/{vid}.json"
+            safe_vid = _safe_path_segment(vid)
+            rel_path = f"{safe_dataset}/{safe_release}/{safe_vid}.json"
             payload = build_graph_json_payload(graph, variant=vid, release=release, dataset=dataset)
-            target = out_dir / rel_path
+            target = (out_resolved / rel_path).resolve()
+            if not target.is_relative_to(out_resolved):
+                raise ValueError(f"Snapshot output path escapes out_dir: {rel_path}")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
                 json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
@@ -2006,9 +2039,11 @@ def _export_loaded_project_snapshots(
             raise ValueError(
                 f"Validation failed for dataset='{dataset}', release='{release}': {msg}"
             )
-        rel_path = f"{dataset}/{release}/default.json"
+        rel_path = f"{safe_dataset}/{safe_release}/default.json"
         payload = build_graph_json_payload(graph, variant=None, release=release, dataset=dataset)
-        target = out_dir / rel_path
+        target = (out_resolved / rel_path).resolve()
+        if not target.is_relative_to(out_resolved):
+            raise ValueError(f"Snapshot output path escapes out_dir: {rel_path}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
@@ -2075,16 +2110,13 @@ def export_portal_data(
             cmd = ["git", "-C", str(git_root), "archive", "--format=tar", tag]
             if rel_subpath and rel_subpath != ".":
                 cmd.append(rel_subpath)
-            proc = subprocess.run(cmd, capture_output=True, check=False)
+            proc = subprocess.run(cmd, capture_output=True, check=False, timeout=30)
             if proc.returncode != 0:
                 continue
             with tempfile.TemporaryDirectory(prefix="arction-portal-tag-") as tmp:
                 tmp_path = Path(tmp)
                 with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
-                    if sys.version_info >= (3, 11, 4):
-                        tar.extractall(path=tmp_path, filter="data")
-                    else:
-                        tar.extractall(path=tmp_path)
+                    _safe_extract_tar(tar, tmp_path)
                 target_dir = (
                     tmp_path / rel_subpath if (rel_subpath and rel_subpath != ".") else tmp_path
                 )

@@ -62,6 +62,16 @@ def _sysml_str(val: str) -> str:
     return val.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
 
 
+def _sysml_comment(val: str) -> str:
+    return (
+        val.replace("*/", "* /")
+        .replace("/*", "/ *")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .strip()
+    )
+
+
 def _iface_type_name(arction_id: str) -> str:
     if arction_id.startswith("sig:"):
         return f"Sig_{_sysml_ident(arction_id.removeprefix('sig:'))}"
@@ -658,8 +668,8 @@ def render_sysmlv2_textual(
     """
     pkg_name = _sysml_ident(graph.config.project_name)
     lines: list[str] = [
-        f"/* Arction SysML v2 Textual Projection: {graph.config.project_name}"
-        + (f" (variant={variant})" if variant else "")
+        f"/* Arction SysML v2 Textual Projection: {_sysml_comment(graph.config.project_name)}"
+        + (f" (variant={_sysml_comment(variant)})" if variant else "")
         + " */",
         f"package {pkg_name} {{",
         "  private import ScalarValues::*;",
@@ -674,7 +684,8 @@ def render_sysmlv2_textual(
     for req in graph.sorted_values(graph.requirements):
         rname = _sysml_ident(req.id)
         lines.append(f"    requirement def {rname} {{")
-        lines.append(f'      doc /* [{req.id}] {_sysml_str(req.description or req.title)} */')
+        req_doc = _sysml_comment(req.description or req.title)
+        lines.append(f"      doc /* [{_sysml_comment(req.id)}] {req_doc} */")
         lines.append(f'      @ArctionMetadata {{ asil = "{req.asil.value}"; }}')
         lines.append("    }")
         lines.append(f"    requirement {rname}_req : {rname};")
@@ -758,7 +769,7 @@ def render_sysmlv2_textual(
                 trig_part = (
                     f" accept {_sysml_ident(tr.trigger)}" if tr.trigger else ""
                 )
-                guard_part = f" if /* {_sysml_str(tr.guard)} */" if tr.guard else ""
+                guard_part = f" /* guard: {_sysml_comment(tr.guard)} */" if tr.guard else ""
                 dur_comment = (
                     f" /* max_duration_ms={tr.max_duration_ms:g} */"
                     if tr.max_duration_ms is not None

@@ -17,7 +17,10 @@ from arction.connectors.alm.base import (
     format_trace_comment,
     parse_asil_or_none,
 )
-from arction.connectors.http import build_auth_headers, request_with_retry
+from arction.connectors.http import build_auth_headers, request_with_retry, validate_endpoint_url
+
+_MAX_PAGES = 200
+_BATCH_SIZE = 50
 
 
 class PolarionProvider:
@@ -36,7 +39,7 @@ class PolarionProvider:
         asil_field: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_endpoint_url(base_url)
         self.project = project
         self.token_env = token_env
         self.user_env = user_env
@@ -63,46 +66,49 @@ class PolarionProvider:
     def fetch(self, req_ids: Sequence[str]) -> dict[str, AlmRequirement]:
         if not req_ids:
             return {}
-        query = self._build_query(req_ids)
+        unique_ids = sorted(set(req_ids))
         found: dict[str, AlmRequirement] = {}
         safe_proj = quote(self.project, safe="")
         with self._client() as client:
-            page_num = 1
-            while True:
-                resp = request_with_retry(
-                    client,
-                    "GET",
-                    f"/polarion/rest/v1/projects/{safe_proj}/workitems",
-                    params={"query": query, "page[size]": 100, "page[number]": page_num},
-                )
-                body: dict[str, Any] = resp.json()
-                items = body.get("data", [])
-                for item in items:
-                    attrs: dict[str, Any] = item.get("attributes", {}) or {}
-                    wi_id = str(attrs.get("id") or str(item.get("id", "")).split("/")[-1])
-                    req_id = str(attrs.get(self.req_id_field) or wi_id)
-                    desc_obj = attrs.get("description")
-                    desc = (
-                        str(desc_obj.get("value", ""))
-                        if isinstance(desc_obj, dict)
-                        else str(desc_obj or "")
+            for offset in range(0, len(unique_ids), _BATCH_SIZE):
+                batch = unique_ids[offset : offset + _BATCH_SIZE]
+                query = self._build_query(batch)
+                page_num = 1
+                while page_num <= _MAX_PAGES:
+                    resp = request_with_retry(
+                        client,
+                        "GET",
+                        f"/polarion/rest/v1/projects/{safe_proj}/workitems",
+                        params={"query": query, "page[size]": 100, "page[number]": page_num},
                     )
-                    found[req_id] = AlmRequirement(
-                        req_id=req_id,
-                        alm_key=wi_id,
-                        title=str(attrs.get("title") or req_id),
-                        description=desc,
-                        status=str(attrs.get("status") or ""),
-                        asil=parse_asil_or_none(attrs.get(self.asil_field)),
-                        url=(
-                            f"{self.base_url}/polarion/#/project/{self.project}"
-                            f"/workitem?id={wi_id}"
-                        ),
-                    )
-                next_link = (body.get("links") or {}).get("next")
-                if not items or not next_link:
-                    break
-                page_num += 1
+                    body: dict[str, Any] = resp.json()
+                    items = body.get("data", [])
+                    for item in items:
+                        attrs: dict[str, Any] = item.get("attributes", {}) or {}
+                        wi_id = str(attrs.get("id") or str(item.get("id", "")).split("/")[-1])
+                        req_id = str(attrs.get(self.req_id_field) or wi_id)
+                        desc_obj = attrs.get("description")
+                        desc = (
+                            str(desc_obj.get("value", ""))
+                            if isinstance(desc_obj, dict)
+                            else str(desc_obj or "")
+                        )
+                        found[req_id] = AlmRequirement(
+                            req_id=req_id,
+                            alm_key=wi_id,
+                            title=str(attrs.get("title") or req_id),
+                            description=desc,
+                            status=str(attrs.get("status") or ""),
+                            asil=parse_asil_or_none(attrs.get(self.asil_field)),
+                            url=(
+                                f"{self.base_url}/polarion/#/project/{self.project}"
+                                f"/workitem?id={wi_id}"
+                            ),
+                        )
+                    next_link = (body.get("links") or {}).get("next")
+                    if not items or not next_link:
+                        break
+                    page_num += 1
         return found
 
     def push_trace(

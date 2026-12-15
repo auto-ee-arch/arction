@@ -104,3 +104,39 @@ test('native directory defaults survive restarts and release history is project-
   await request('project.release');
   assert.equal(calls.at(-1).defaultPath, releaseA);
 });
+
+test('projects IPC validates params shape, strips unknown fields, and supports close', async (t) => {
+  const { parent, request } = setup(t);
+  await assert.rejects(request('project.open', null), /Invalid request parameters/);
+  await assert.rejects(request('project.open', ['bad']), /Invalid request parameters/);
+  await request('project.location');
+  const created = await request('project.create', {
+    parent,
+    name: 'CleanProj',
+    evilFlag: true,
+    scope: 'vehicle',
+  });
+  assert.equal(created.evilFlag, undefined);
+  assert.equal(created.scope, 'vehicle');
+  const closed = await request('project.close');
+  assert.equal(closed.method, 'project.close');
+});
+
+test('bridge tolerates stray non-JSON stdout and enforces request timeout', async () => {
+  const { startEngine } = require('./bridge.cjs');
+  const script = [
+    "const rl = require('node:readline').createInterface({ input: process.stdin });",
+    "process.stdout.write('stray startup log\\n');",
+    'rl.on("line", (line) => {',
+    '  const req = JSON.parse(line);',
+    '  if (req.method === "ping") process.stdout.write(JSON.stringify({ id: req.id, result: "pong" }) + "\\n");',
+    '});',
+  ].join('\n');
+  const engine = startEngine(process.execPath, ['-e', script], { timeoutMs: 250 });
+  try {
+    assert.equal(await engine.request('ping', {}), 'pong');
+    await assert.rejects(engine.request('hang', {}), /timed out/);
+  } finally {
+    engine.stop();
+  }
+});

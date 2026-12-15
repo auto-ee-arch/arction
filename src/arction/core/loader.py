@@ -297,6 +297,23 @@ def _record_list_locations(
                         project.register_location(n_item["id"], n_loc)
 
 
+def _is_contained_non_symlink(root: Path, candidate: Path) -> bool:
+    """Return True if candidate and every ancestor below root are real files/dirs inside root."""
+    try:
+        rel = candidate.relative_to(root)
+    except ValueError:
+        return False
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    try:
+        return candidate.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
 def load_project(root: Path, *, sources: dict[str, str] | None = None) -> LoadedProject:
     """Discover and parse an Arction repository into a LoadedProject."""
     root = root.resolve()
@@ -304,6 +321,16 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
     errors: list[Diagnostic] = []
 
     fallback_name = root.name or "arction-project"
+    if sources is None and config_path.is_symlink():
+        dummy_config = ArctionConfig(project_name=fallback_name)
+        errors.append(
+            Diagnostic(
+                code="LOAD-IO",
+                message="Symlinked project manifest 'arction.yaml' is not supported",
+                location=SourceLocation(file="arction.yaml", line=1, column=1),
+            )
+        )
+        return LoadedProject(root=root, config=dummy_config, errors=errors)
     if not (config_path.is_file() if sources is None else "arction.yaml" in sources):
         dummy_config = ArctionConfig(project_name=fallback_name)
         errors.append(
@@ -367,19 +394,43 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
     for spec in LAYER_SPECS:
         layer_dir = root / spec.directory
         if sources is None:
+            if layer_dir.is_symlink():
+                project.errors.append(
+                    Diagnostic(
+                        code="LOAD-IO",
+                        message=f"Symlinked layer directory '{spec.directory}' is not supported",
+                        location=SourceLocation(file=spec.directory, line=1, column=1),
+                    )
+                )
+                continue
             if not layer_dir.is_dir():
                 continue
 
-            yaml_files = sorted(
-                (
-                    p
-                    for p in layer_dir.rglob("*")
-                    if p.is_file()
-                    and p.suffix in {".yaml", ".yml"}
-                    and not any(part.startswith(".") for part in p.relative_to(layer_dir).parts)
-                ),
-                key=lambda p: p.relative_to(root).as_posix(),
-            )
+            yaml_files = []
+            for p in sorted(
+                layer_dir.rglob("*"),
+                key=lambda path: path.relative_to(root).as_posix(),
+            ):
+                if p.suffix not in {".yaml", ".yml"} or any(
+                    part.startswith(".") for part in p.relative_to(layer_dir).parts
+                ):
+                    continue
+                if not _is_contained_non_symlink(root, p):
+                    project.errors.append(
+                        Diagnostic(
+                            code="LOAD-IO",
+                            message=(
+                                f"Symlinked or out-of-root source file "
+                                f"'{p.relative_to(root).as_posix()}' is not supported"
+                            ),
+                            location=SourceLocation(
+                                file=p.relative_to(root).as_posix(), line=1, column=1
+                            ),
+                        )
+                    )
+                    continue
+                if p.is_file():
+                    yaml_files.append(p)
 
         else:
             yaml_files = [

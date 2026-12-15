@@ -10,11 +10,13 @@ else
     const engineDir = app.isPackaged
       ? path.join(process.resourcesPath, 'engine')
       : path.join(__dirname, 'build/engine');
-    const exe = path.join(engineDir, 'arction-engine.exe');
+    const binaryName = process.platform === 'win32' ? 'arction-engine.exe' : 'arction-engine';
+    const exe = path.join(engineDir, binaryName);
+    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
     const engine =
-      app.isPackaged || (process.platform === 'win32' && fs.existsSync(exe))
+      app.isPackaged || fs.existsSync(exe)
         ? startEngine(exe, [])
-        : startEngine('python', ['-m', 'arction.editor.rpc'], { cwd: path.join(__dirname, '..') });
+        : startEngine(pythonCmd, ['-m', 'arction.editor.rpc'], { cwd: path.join(__dirname, '..') });
     Menu.setApplicationMenu(null);
     const win = new BrowserWindow({
       icon: path.join(__dirname, 'Arction_1.png'),
@@ -50,19 +52,23 @@ else
       app.quit();
     });
     ipcMain.on('studio:dirty', (event, value) => {
-      if (event.sender === win.webContents) dirty = !!value;
+      if (event.senderFrame === win.webContents.mainFrame) dirty = !!value;
     });
     ipcMain.on('studio:exit', (event) => {
-      if (event.sender === win.webContents) {
+      if (event.senderFrame === win.webContents.mainFrame) {
         closing = true;
         win.close();
       }
     });
     let watcher;
     let watchTimer;
-    function observeProject(root) {
+    function stopObservingProject() {
       watcher?.close();
+      watcher = undefined;
       clearTimeout(watchTimer);
+    }
+    function observeProject(root) {
+      stopObservingProject();
       try {
         watcher = fs.watch(root, { recursive: true }, (_event, file) => {
           if (file && (String(file).split(/[/\\]/).some((part) => part.startsWith('.')))) return;
@@ -71,14 +77,13 @@ else
             if (!win.isDestroyed()) win.webContents.send('studio:external-change');
           }, 250);
         });
-        watcher.on('error', () => watcher?.close());
+        watcher.on('error', () => stopObservingProject());
       } catch {
         // The studio's periodic source comparison also handles unsupported filesystems.
       }
     }
     win.once('closed', () => {
-      watcher?.close();
-      clearTimeout(watchTimer);
+      stopObservingProject();
     });
     const request = projectRequests(engine, async (options) => {
       const result = await dialog.showOpenDialog(win, options);
@@ -87,7 +92,8 @@ else
     ipcMain.handle('studio:request', async (event, method, params) => {
       if (event.senderFrame !== win.webContents.mainFrame) throw Error('Invalid sender');
       const result = await request(method, params);
-      if ((method === 'project.open' || method === 'project.create') && result?.root)
+      if (method === 'project.close') stopObservingProject();
+      else if ((method === 'project.open' || method === 'project.create') && result?.root)
         observeProject(result.root);
       return result;
     });

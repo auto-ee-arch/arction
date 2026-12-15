@@ -298,6 +298,14 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
             if comp_id in snaps:
                 eff = max(eff, snaps[comp_id][1])
         snaps[pinout.id] = (pinout.model_dump(mode="json"), eff)
+    for io_alloc in graph.io_allocations.values():
+        eff = io_alloc.asil
+        comp_id = io_alloc.port_ref.split(".in.", 1)[0].split(".out.", 1)[0]
+        if comp_id in snaps:
+            eff = max(eff, snaps[comp_id][1])
+        if io_alloc.ecu_ref in snaps:
+            eff = max(eff, snaps[io_alloc.ecu_ref][1])
+        snaps[io_alloc.id] = (io_alloc.model_dump(mode="json"), eff)
     # Propagate effective ASIL to FmeaRating overlays (never blindly QM) so modifying
     # safety FMEA ratings or closing action items requires Safety Engineer review.
     for rating in graph.fmea_ratings.values():
@@ -305,15 +313,31 @@ def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any
         fm_id = rating.failure_mode_id
         if fm_id.startswith("fm:"):
             body = fm_id[3:]
-            # failure_mode_id format: fm:<entity_id>.<mode_suffix>
-            candidate_eid = body.rsplit(".", 1)[0] if "." in body else body
-            if candidate_eid in snaps:
-                eff = max(eff, snaps[candidate_eid][1])
-            elif candidate_eid in graph.fuse_to_domain:
-                pdom_id = graph.fuse_to_domain[candidate_eid]
-                if pdom_id in snaps:
-                    eff = max(eff, snaps[pdom_id][1])
-            else:
+            # failure_mode_id formats:
+            # - fm:<kind>.<slug>::<mode_suffix> (canonical safety analysis format)
+            # - fm:<entity_id>.<mode_suffix> (legacy format)
+            candidates: list[str] = []
+            if "::" in body:
+                entity_token = body.split("::", 1)[0]
+                candidates.append(entity_token)
+                if "." in entity_token:
+                    candidates.append(entity_token.replace(".", ":", 1))
+            if "." in body:
+                candidates.append(body.rsplit(".", 1)[0])
+            candidates.append(body)
+            matched = False
+            for candidate_eid in candidates:
+                if candidate_eid in snaps:
+                    eff = max(eff, snaps[candidate_eid][1])
+                    matched = True
+                    break
+                if candidate_eid in graph.fuse_to_domain:
+                    pdom_id = graph.fuse_to_domain[candidate_eid]
+                    if pdom_id in snaps:
+                        eff = max(eff, snaps[pdom_id][1])
+                        matched = True
+                        break
+            if not matched:
                 # Fallback: any unmatched/safety-file overlay conservatively requires safety review
                 eff = ASIL.ASIL_A
         else:
@@ -827,6 +851,7 @@ def diff_projects(
     head_label: str,
     variant: str | None = None,
     include_drc: bool = False,
+    allow_plugins: bool = False,
 ) -> DiffReport:
     """Semantically diff two LoadedProjects with per-variant bus-load calculation."""
     base_var_ids = {v.id for v in base_project.variants}
@@ -906,7 +931,7 @@ def diff_projects(
                     existing.variants.append(var_name)
 
         if include_drc and h_graph is not None:
-            engine = create_default_engine(h_graph.config)
+            engine = create_default_engine(h_graph.config, plugins=allow_plugins)
             for finding in engine.run(h_graph):
                 if finding.severity == Severity.ERROR:
                     has_drc_errors = True

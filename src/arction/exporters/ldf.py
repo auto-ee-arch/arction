@@ -236,11 +236,11 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
             lines.append(f"  Enc_{sname} {{")
             if sig.values:
                 for val, label in sorted(sig.values.items()):
-                    esc = label.replace('"', "'")
+                    esc = label.replace('"', "'").replace("\r", " ").replace("\n", " ")
                     lines.append(f'    logical_value, {val}, "{esc}";')
             else:
                 lo, hi = _raw_physical_bounds(sig)
-                unit = sig.unit.replace('"', "'")
+                unit = sig.unit.replace('"', "'").replace("\r", " ").replace("\n", " ")
                 lines.append(
                     f'    physical_value, {lo}, {hi}, {sig.scale:g}, {sig.offset:g}, "{unit}";'
                 )

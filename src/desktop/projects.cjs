@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const commands = new Set([
+  'project.close',
   'project.getTree',
   'project.getGraph',
   'project.diff',
@@ -27,6 +28,47 @@ const commands = new Set([
   'history.undo',
   'history.redo',
 ]);
+
+const CREATE_FIELDS = new Set([
+  'name',
+  'description',
+  'scope',
+  'author',
+  'project_version',
+  'variants',
+  'architecture',
+  'zones',
+  'central',
+  'network',
+  'ethernet_layout',
+  'speed_mbps',
+  'vlan',
+  'switch_ports',
+  'local_buses',
+  'custom_edges',
+  'additional_buses',
+]);
+
+const RELEASE_FIELDS = new Set(['version', 'variants', 'formats', 'ecus', 'strict_warnings']);
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function pickFields(source, allowed) {
+  const out = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (allowed.has(key)) out[key] = value;
+  }
+  return out;
+}
+
+function writeJsonAtomic(file, payload) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
 
 function readRecent(file) {
   try {
@@ -82,11 +124,10 @@ function projectRequests(engine, choose, profile) {
 
   function saveDirectories() {
     try {
-      fs.writeFileSync(
-        preferenceFile,
-        JSON.stringify({ ...prefs, releaseParents: Object.fromEntries(releaseParents) }),
-        { mode: 0o600 },
-      );
+      writeJsonAtomic(preferenceFile, {
+        ...prefs,
+        releaseParents: Object.fromEntries(releaseParents),
+      });
     } catch (error) {
       console.warn('Could not update project directory preferences.', error.message);
     }
@@ -102,15 +143,23 @@ function projectRequests(engine, choose, profile) {
     saveDirectories();
     recent = [result.root, ...recent.filter((p) => p !== result.root)].slice(0, 5);
     try {
-      fs.writeFileSync(history, JSON.stringify(recent), { mode: 0o600 });
+      writeJsonAtomic(history, recent);
     } catch (error) {
       console.warn('Could not update project history.', error.message);
     }
     return result;
   }
 
-  return async (method, params = {}) => {
+  return async (method, rawParams = {}) => {
+    const params = rawParams === undefined ? {} : rawParams;
+    if (!isPlainObject(params)) throw Error('Invalid request parameters.');
     if (method === 'project.recent') return recent;
+    if (method === 'project.close') {
+      activeRoot = undefined;
+      openGeneration += 1;
+      lastRelease = undefined;
+      return engine.request(method, {});
+    }
     if (method === 'project.location') {
       const parent = await choose(
         withDefault({ title: 'Choose parent folder', properties: ['openDirectory'] }, prefs.createParent),
@@ -119,7 +168,7 @@ function projectRequests(engine, choose, profile) {
       return parent;
     }
     if (method === 'project.create') {
-      const name = params.name?.trim();
+      const name = typeof params.name === 'string' ? params.name.trim() : '';
       if (!location || location !== params.parent) throw Error('Choose a project location.');
       if (
         !name ||
@@ -128,8 +177,7 @@ function projectRequests(engine, choose, profile) {
       )
         throw Error('Enter a valid project folder name.');
       // The renderer supplies a single child name. Only a native dialog grants a parent path.
-      const options = { ...params, name, path: path.join(location, name) };
-      delete options.parent;
+      const options = { ...pickFields(params, CREATE_FIELDS), name, path: path.join(location, name) };
       return open(method, options);
     }
     if (method === 'project.open') {
@@ -161,7 +209,7 @@ function projectRequests(engine, choose, profile) {
       if (generation !== openGeneration) {
         throw Error('The active project changed. Choose a release folder again.');
       }
-      const result = await engine.request(method, { ...params, out });
+      const result = await engine.request(method, { ...pickFields(params, RELEASE_FIELDS), out });
       if (result?.path && Array.isArray(result.variants) && root) {
         releaseParents.set(root, out);
         saveDirectories();

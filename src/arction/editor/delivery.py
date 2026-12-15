@@ -23,8 +23,20 @@ def release(session: ProjectSession, params: Record) -> Record:
 
     check_disk()
     report = session.report
-    report.check(False)
     chosen = params.get("variants", list(report.graphs))
+    native = any(graph.config.schema_version == "1.2" for graph in report.graphs.values())
+    if not native:
+        report.check(False)
+    else:
+        if not isinstance(chosen, list):
+            raise ValueError("Select one or more validated variants.")
+        for issue in report.issues:
+            variant = issue.get("variant")
+            if issue["severity"] != "ERROR":
+                continue
+            if issue.get("drc") and variant and variant not in chosen:
+                continue
+            raise ValueError(f"{issue['code']}: {issue['message']}")
     if not chosen or any(v not in report.graphs for v in chosen):
         raise ValueError("Select one or more validated variants.")
     if any(graph.config.drc.plugins for graph in report.graphs.values()):

@@ -52,3 +52,40 @@ def test_no_release_on_empty_or_dirty_project(
     with pytest.raises(ValueError, match="save"):
         release(editor, {"version": 1, "out": str(tmp_path)})
     assert not list(tmp_path.glob("release-*"))
+
+
+@pytest.mark.parametrize(
+    ("schema", "variant", "drc", "blocked"),
+    [
+        ("1.2", "base_ev", True, False),
+        ("1.2", "flagship_ev", True, True),
+        ("1.2", "", True, True),
+        ("1.2", "base_ev", False, True),
+        ("1.1", "base_ev", True, True),
+    ],
+)
+def test_release_checks_relevant_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    schema: str, variant: str, drc: bool, blocked: bool,
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    editor = ProjectSession(shutil.copytree("examples/auto_headlight_poc", tmp_path / "source"))
+    # Isolate delivery filtering from validation and bundle construction.
+    for graph in editor.report.graphs.values():
+        graph.config = graph.config.model_copy(update={"schema_version": schema})
+    editor.report.issues = [{
+        "severity": "ERROR", "code": "TEST", "message": "Diagnostic",
+        "variant": variant, "drc": drc,
+    }]
+    monkeypatch.setattr(editor, "call", lambda *_: editor.state())
+    monkeypatch.setattr("arction.editor.delivery.require_release_ready", lambda *_: None)
+    monkeypatch.setattr(
+        "arction.editor.delivery.build_variant_bundle",
+        lambda _, path, **kwargs: path.mkdir(parents=True),
+    )
+    params = {"version": 0, "out": str(tmp_path), "variants": ["flagship_ev"]}
+    if blocked:
+        with pytest.raises(ValueError, match="TEST: Diagnostic"):
+            release(editor, params)
+    else:
+        assert release(editor, params)["variants"] == ["flagship_ev"]

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Catalog, type TraceIndex } from './Design';
-import type { Row } from './model';
+import { Catalog, Release, type TraceIndex } from './Design';
+import type { Row, State } from './model';
 
 it('presents variant-specific direct and derived requirement links with source navigation', async () => {
   const requirement = {id: 'REQ-001', kind: 'requirements', file: 'requirements/a.yaml',
@@ -29,4 +29,20 @@ it('presents variant-specific direct and derived requirement links with source n
   expect(screen.getByText(/functional\/component.yaml:12/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', {name: /Body ECU/}));
   expect(pick).toHaveBeenCalledWith(ecu.id);
+});
+
+it.each(['1.1', '1.2'])('applies the release selection policy for schema %s', async (schema) => {
+  const project: State = {
+    root: '', rows: [{id: '@project', file: 'arction.yaml', kind: 'project',
+      data: {schema_version: schema}}],
+    files: [], version: 0, dirty: [], undo: false, redo: false, layers: {}, schemas: {},
+    active: {base: [], premium: []},
+    issues: [{severity: 'ERROR', code: 'RULE', message: 'Premium error', variant: 'premium', drc: true}],
+  };
+  render(<Release project={project} close={vi.fn()} publish={vi.fn()} />);
+  const button = screen.getByRole('button', {name: /choose folder and release/i});
+  expect(button).toBeDisabled();
+  await userEvent.click(screen.getByRole('checkbox', {name: 'premium'}));
+  if (schema === '1.2') expect(button).toBeEnabled();
+  else expect(button).toBeDisabled();
 });

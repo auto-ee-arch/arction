@@ -2,6 +2,9 @@ import { type Data, type Draft, type Row, type State, type View, newRow } from '
 
 export type Part = { id: string; owner: Row; kind: string; title: string; value: Data };
 export type Link = {
+  sourcePort?: string;
+  targetPort?: string;
+  protocol?: string;
   id: string;
   source: string;
   target: string;
@@ -53,9 +56,40 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
       });
     }
     if (view === 'Topology') {
-      if (kind === 'ecus' || kind === 'networks') node();
-      if (kind === 'networks')
-        items(d.nodes).forEach((ecu: string, i: number) => link(ecu, id, d.bus_type, 'nodes', i));
+      if (kind === 'ecus') node();
+      if (kind === 'networks' && d.bus_type !== 'AUTOMOTIVE_ETHERNET') {
+        node();
+        const repeated = new Set<string>();
+        if (Array.isArray(d.nodes))
+          d.nodes.forEach((ecu: string, index: number) => {
+            if (typeof ecu !== 'string' || repeated.has(ecu)) return;
+            repeated.add(ecu);
+            edges.push({
+              id: JSON.stringify([id, ecu]),
+              source: ecu,
+              target: id,
+              owner,
+              field: 'nodes',
+              index,
+              label: d.bus_type,
+              protocol: d.bus_type,
+              sourcePort:
+                d.controller_names?.[ecu] ?? String(d.bus_type ?? 'Bus').replace('_', ' '),
+            });
+          });
+      }
+      if (kind === 'ethernet_links') {
+        edges.push({
+          id,
+          source: d.a?.ecu_ref,
+          target: d.b?.ecu_ref,
+          sourcePort: d.a?.port,
+          targetPort: d.b?.port,
+          protocol: 'AUTOMOTIVE_ETHERNET',
+          owner,
+          label: d.speed_mbps ? String(d.speed_mbps) + ' Mb/s' : 'Ethernet',
+        });
+      }
     } else if (view === 'Deployment') {
       if (kind === 'ecus' || kind === 'logical_components') node();
       if (kind === 'software_allocations')
@@ -89,14 +123,25 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
           link(s.from ?? s.from_port, s.to ?? s.to_port, d.name, 'steps', i),
         );
     } else if (view === 'Network') {
-      if (['signals', 'services', 'networks', 'frames'].includes(kind)) node();
+      if (['signals', 'services', 'frames', 'ecus'].includes(kind)) node();
+      if (kind === 'networks') {
+        node(id, kind, String(d.name || id) + (d.vlan_id ? ' · VLAN ' + d.vlan_id : ''));
+        if (Array.isArray(d.nodes))
+          d.nodes.forEach((member: string, i: number) => link(id, member, 'Member', 'nodes', i));
+      }
       if (kind === 'frames')
         items(d.signals).forEach((s: Data, i: number) =>
           link(s.signal_ref, id, 'Bit ' + s.start_bit, 'signals', i),
         );
       if (kind === 'communication_bindings') {
         const b = d.frame_binding ?? d.service_binding;
-        if (b) link(b.frame_ref ?? b.service_ref, b.bus_ref, b.tx_ecu_ref ?? b.provider_ecu_ref);
+        if (b) {
+          const contract = b.frame_ref ?? b.service_ref;
+          link(contract, b.bus_ref, b.frame_ref ? 'Carries' : 'VLAN ' + (b.vlan_id ?? '—'));
+          link(b.tx_ecu_ref ?? b.provider_ecu_ref, contract, b.frame_ref ? 'Sender' : 'Provider');
+          for (const receiver of items(b.rx_ecu_refs ?? b.consumer_ecu_refs))
+            link(contract, receiver, b.frame_ref ? 'Receiver' : 'Consumer');
+        }
       }
       if (kind === 'signal_routings') link(d.source_bus_ref, d.target_bus_ref, d.gateway_ecu_ref);
     } else if (view === 'Power' || view === 'Harness') {
@@ -180,6 +225,11 @@ export function disconnect(edge: Link): Draft | null {
   const data = { ...owner.data };
   if (index == null) delete data[field];
   else data[field] = data[field].filter((_: any, i: number) => i !== index);
+  if (field === 'nodes' && data.controller_names) {
+    const member = owner.data.nodes[index!];
+    data.controller_names = { ...data.controller_names };
+    if (!data.nodes.includes(member)) delete data.controller_names[member];
+  }
   return { ...owner, data, relation: true };
 }
 
@@ -193,10 +243,16 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
   });
   const append = (owner: Row, k: string, item: any) =>
     update(owner, { [k]: [...(owner.data[k] ?? []), item] });
+  if (a.kind === 'ethernet_port' || b.kind === 'ethernet_port')
+    throw Error(
+      'Connect Ethernet ports to another ECU. Use the round ECU handle for a shared bus.',
+    );
   if (pair === 'functions>functions') return update(b.owner, { parent_ref: a.id });
   if (pair === 'functions>logical_components') return append(a.owner, 'component_refs', b.id);
   if (pair === 'ecus>networks' || pair === 'networks>ecus') {
     const [ecu, bus] = a.kind === 'ecus' ? [a, b] : [b, a];
+    if (view === 'Topology' && bus.value.bus_type === 'AUTOMOTIVE_ETHERNET')
+      throw Error('Use Logical Network to change VLAN membership.');
     if (bus.value.nodes?.includes(ecu.id)) throw Error('This ECU is already connected.');
     return append(bus.owner, 'nodes', ecu.id);
   }
@@ -265,7 +321,7 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
 }
 
 export const instructions: Partial<Record<View, string>> = {
-  Topology: 'ECU → Bus',
+  Topology: 'ECU → Bus · Ethernet port ↔ Port',
   Deployment: 'Component → ECU',
   Functions: 'Double-click to explore · Function → Child or Component',
   Interfaces: 'Output → Input',

@@ -90,7 +90,7 @@ export function label(name: string) {
     .replaceAll('_', ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
     .replace(
-      /\b(Id|Ecu|Ecus|Asil|Can|Drc|Crc|Fmea|Dlc|Ip|Vlan|Did|Dtc|Dids|Dtcs|Alm|E2e)\b/g,
+      /\b(Id|Ecu|Ecus|Asil|Can|Drc|Crc|Fmea|Dlc|Ip|Vlan|Did|Dtc|Dids|Dtcs|Alm|E2e|Phy|Vlans)\b/g,
       (s) => s.toUpperCase(),
     );
 }
@@ -101,6 +101,7 @@ export const singular: Record<string, string> = {
   features: 'Feature',
   ecus: 'ECU',
   networks: 'Bus',
+  ethernet_links: 'Ethernet link',
   logical_components: 'Component',
   functional_chains: 'Chain',
   power_domains: 'Power domain',

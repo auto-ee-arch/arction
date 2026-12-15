@@ -8,6 +8,7 @@ const namespaces: Record<string, string> = {
   services: 'svc',
   ecus: 'ecu',
   networks: 'bus',
+  ethernet_links: 'link',
   power_domains: 'pwr',
   software_allocations: 'alloc',
   communication_bindings: 'bind',

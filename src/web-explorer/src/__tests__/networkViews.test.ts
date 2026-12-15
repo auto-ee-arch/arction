@@ -160,14 +160,10 @@ describe('Physical and logical network projections', () => {
     expect(physicalMembers(rows, members, 7)).toEqual(new Set(route));
     expect(physicalMembers([...rows].reverse(), [...members].reverse(), 7)).toEqual(new Set(route));
     const index = domains(rows);
-    const filtered = projectNetwork(
-      diagram('Topology', rows),
-      rows,
-      true,
-      index,
-      { protocol: ethernet, network: 'bus:lighting' },
-      'bus:lighting',
-    );
+    const filtered = projectNetwork(diagram('Topology', rows), rows, true, index, {
+      protocol: ethernet,
+      network: 'bus:lighting',
+    })('bus:lighting');
     expect(new Set(filtered.highlight)).toEqual(new Set(route));
     expect(ids(filtered.drawing.edges)).toEqual(new Set(['link:one', 'link:two', 'link:three']));
     expect(ids(filtered.drawing.nodes)).toEqual(
@@ -201,14 +197,10 @@ describe('Physical and logical network projections', () => {
 
   it('keeps unassigned cables under the Ethernet protocol and excludes CAN controllers', () => {
     const rows = vehicle();
-    const filtered = projectNetwork(
-      diagram('Topology', rows),
-      rows,
-      true,
-      domains(rows),
-      { protocol: ethernet, network: '' },
-      'link:two',
-    );
+    const filtered = projectNetwork(diagram('Topology', rows), rows, true, domains(rows), {
+      protocol: ethernet,
+      network: '',
+    })('link:two');
     expect(ids(filtered.drawing.edges)).toEqual(
       new Set(['link:one', 'link:two', 'link:three', 'link:spur']),
     );
@@ -216,17 +208,23 @@ describe('Physical and logical network projections', () => {
     expect(ids(filtered.matching)).toEqual(new Set(['bus:lighting']));
   });
 
+  it('reuses the filtered drawing across selection changes', () => {
+    const rows = vehicle();
+    const focus = projectNetwork(diagram('Network', rows), rows, false, domains(rows), {
+      protocol: ethernet,
+      network: '',
+    });
+    expect(focus('bus:lighting').drawing).toBe(focus('svc:lamps').drawing);
+    expect(focus('ecu:front').related).toHaveLength(0);
+  });
+
   it('keeps service roles distinct from signal and frame roles when filtering', () => {
     const rows = vehicle();
     function logical(protocol: string, selected: string) {
-      return projectNetwork(
-        diagram('Network', rows),
-        rows,
-        false,
-        domains(rows),
-        { protocol, network: '' },
-        selected,
-      );
+      return projectNetwork(diagram('Network', rows), rows, false, domains(rows), {
+        protocol,
+        network: '',
+      })(selected);
     }
     const eth = logical(ethernet, 'svc:lamps');
     expect(ids(eth.drawing.nodes)).toEqual(

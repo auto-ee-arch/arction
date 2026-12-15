@@ -92,7 +92,11 @@ function designLinks(rows: Row[]) {
       downstream(component(step?.to ?? step?.to_port));
     }
 
-    if (kind === 'software_allocations') {
+    if (kind === 'ethernet_links') {
+      upstream(d.a?.ecu_ref);
+      upstream(d.b?.ecu_ref);
+      downstream(d.harness_ref);
+    } else if (kind === 'software_allocations') {
       upstream(d.component_ref);
       downstream(d.ecu_ref);
     } else if (kind === 'communication_bindings') {

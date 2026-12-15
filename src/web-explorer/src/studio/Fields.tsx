@@ -6,6 +6,7 @@ import { list } from './authoring';
 
 const ReferenceLabels = createContext(new Map<string, string>());
 const ProtectedIDs = createContext<string[]>([]);
+const Editing = createContext<Data>({});
 interface Props {
   project: State;
   root: Data;
@@ -13,6 +14,7 @@ interface Props {
   name: string;
   value: any;
   change: (value: any) => void;
+  owner?: Data;
   locked?: boolean;
   required?: boolean;
 }
@@ -65,7 +67,15 @@ function referenceOptions(project: State, labels: Map<string, string>, schema: D
 function Dictionary({ project, root, schema, name, value, change }: Props) {
   const [key, setKey] = useState('');
   const uid = useId();
-  const features = name === 'features' ? project.rows.filter((r) => r.kind === 'features') : [];
+  const controllers = name === 'controller_names';
+  const members = list(useContext(Editing).nodes);
+  const choices = project.rows.filter(
+    (r) =>
+      (controllers
+        ? r.kind === 'ecus' && members.includes(r.id)
+        : name === 'features' && r.kind === 'features') && !r.id.startsWith('@draft:'),
+  );
+  const features = controllers ? [] : choices;
   const feature = (id: string) => features.find((r) => r.id === id)?.data;
   function valueSchema(id: string) {
     const flag = feature(id);
@@ -86,7 +96,9 @@ function Dictionary({ project, root, schema, name, value, change }: Props) {
       {Object.keys(value).map((k) => (
         <div className="item" key={k}>
           <div className="inline">
-            <span className="clip">{String(feature(k)?.description || k)}</span>
+            <span className="clip">
+              {String(choices.find((r) => r.id === k)?.data.name || feature(k)?.description || k)}
+            </span>
             <button
               type="button"
               title={'Remove ' + k}
@@ -113,19 +125,29 @@ function Dictionary({ project, root, schema, name, value, change }: Props) {
       <div className="inline">
         <input
           aria-label="New key"
-          list={features.length ? uid : undefined}
+          list={choices.length ? uid : undefined}
           placeholder={
-            name === 'features' ? 'Choose a feature' : name === 'values' ? 'Code' : 'Rule ID'
+            controllers
+              ? 'Choose an ECU'
+              : name === 'features'
+                ? 'Choose a feature'
+                : name === 'values'
+                  ? 'Code'
+                  : 'Rule ID'
           }
           value={key}
           onChange={(event) => setKey(event.target.value)}
         />
-        {!!features.length && (
+        {!!choices.length && (
           <datalist id={uid}>
-            {features
+            {choices
               .filter((r) => !Object.hasOwn(value, r.id))
               .map((r) => (
-                <option key={r.id} value={r.id} label={String(r.data.description || r.id)} />
+                <option
+                  key={r.id}
+                  value={r.id}
+                  label={String(r.data.name || r.data.description || r.id)}
+                />
               ))}
           </datalist>
         )}
@@ -149,14 +171,40 @@ function Dictionary({ project, root, schema, name, value, change }: Props) {
   );
 }
 
+// Suggestions follow the selected ECU and include unsaved local edits.
+// They remain free-text fields so missing references can be saved and repaired.
+function physicalOptions(props: Props, draft: Data): string[] | undefined {
+  const { name, owner, project } = props;
+  if (!owner) return;
+  let result: unknown[];
+  if (name === 'port' && 'ecu_ref' in owner) {
+    const ecu = project.rows.find((r) => r.kind === 'ecus' && r.id === owner.ecu_ref);
+    result = list(ecu?.data.ethernet_ports).map((p) => p?.name);
+  } else if (name === 'ports' && draft.ethernet_ports) {
+    result = list(draft.ethernet_ports).map((p) => p?.name);
+  } else if (name === 'connector_id' && 'phy' in owner) {
+    result = list(draft.connectors).map((c) => c?.id);
+  } else if (name === 'pins' && 'phy' in owner) {
+    const connector = list(draft.connectors).find((c) => c?.id === owner.connector_id);
+    result = list(connector?.pins).map((pin) => pin?.pin);
+  } else return;
+  return [...new Set(result.filter((id): id is string => typeof id === 'string' && !!id))];
+}
+
 function Field(props: Props) {
   const { project, root, schema, name, value, change, locked, required } = props;
   const uid = useId();
   const labels = useContext(ReferenceLabels);
+  const draft = useContext(Editing);
   const protectedID = useContext(ProtectedIDs).includes(value) && name === 'id';
   const [hex, setHex] = useState<string>();
   const s = resolve(root, schema, value);
-  const title = name === 'req_refs' ? 'Requirements' : label(name.replace(/_refs?$/, ''));
+  const title =
+    s.title === 'EthernetEndpoint'
+      ? 'Endpoint ' + name.toUpperCase()
+      : name === 'req_refs'
+        ? 'Requirements'
+        : label(name.replace(/_refs?$/, ''));
   const children = { project, root };
   const reset = !required && value != null && !locked && (
     <button
@@ -258,6 +306,7 @@ function Field(props: Props) {
                 <Field
                   {...children}
                   name={name}
+                  owner={props.owner}
                   schema={s.items}
                   required
                   value={item}
@@ -293,7 +342,8 @@ function Field(props: Props) {
     /(_refs?$|^interface$|^trigger$|^nodes$|^from$|^to$|connector_id|variants?|twisted_with|active_chains)/.test(
       name,
     );
-  const ids = ref ? referenceOptions(project, labels, schema, name) : [];
+  const ids =
+    physicalOptions(props, draft) ?? (ref ? referenceOptions(project, labels, schema, name) : []);
   return (
     <div className="field" data-field={name}>
       <label htmlFor={uid} title={s.description ?? name}>
@@ -407,6 +457,7 @@ function ObjectFields({
         return (
           <Field
             key={k}
+            owner={value}
             {...{ project, root }}
             schema={
               field === 'default' && value.type === 'enum'
@@ -491,37 +542,39 @@ export function Fields({
   };
   const shared = { project, root, schema, value: draft.data, change: edit };
   return (
-    <ReferenceLabels.Provider value={labels}>
-      <ProtectedIDs.Provider value={ids}>
-        <ObjectFields
-          {...shared}
-          advanced={draft.create ? 'basic' : undefined}
-          locked={!draft.create && !draft.id.startsWith('@draft:')}
-        />
-        {draft.create && (
-          <details className="nested">
-            <summary>Advanced</summary>
-            <ObjectFields {...shared} advanced="advanced" />
-            <div className="field">
-              <label htmlFor="source">Destination YAML</label>
-              <input
-                id="source"
-                required
-                value={draft.file}
-                list="sources"
-                onChange={(e) => change({ ...draft, file: e.target.value })}
-              />
-              <datalist id="sources">
-                {project.files
-                  .filter((f) => f.startsWith(project.layers[draft.kind] + '/'))
-                  .map((f) => (
-                    <option value={f} key={f} />
-                  ))}
-              </datalist>
-            </div>
-          </details>
-        )}
-      </ProtectedIDs.Provider>
-    </ReferenceLabels.Provider>
+    <Editing.Provider value={draft.data}>
+      <ReferenceLabels.Provider value={labels}>
+        <ProtectedIDs.Provider value={ids}>
+          <ObjectFields
+            {...shared}
+            advanced={draft.create ? 'basic' : undefined}
+            locked={!draft.create && !draft.id.startsWith('@draft:')}
+          />
+          {draft.create && (
+            <details className="nested">
+              <summary>Advanced</summary>
+              <ObjectFields {...shared} advanced="advanced" />
+              <div className="field">
+                <label htmlFor="source">Destination YAML</label>
+                <input
+                  id="source"
+                  required
+                  value={draft.file}
+                  list="sources"
+                  onChange={(e) => change({ ...draft, file: e.target.value })}
+                />
+                <datalist id="sources">
+                  {project.files
+                    .filter((f) => f.startsWith(project.layers[draft.kind] + '/'))
+                    .map((f) => (
+                      <option value={f} key={f} />
+                    ))}
+                </datalist>
+              </div>
+            </details>
+          )}
+        </ProtectedIDs.Provider>
+      </ReferenceLabels.Provider>
+    </Editing.Provider>
   );
 }

@@ -2,10 +2,17 @@ import { ArrowDownRight, ArrowUpLeft, ChevronRight, GitBranch } from 'lucide-rea
 import { useMemo, useState } from 'react';
 import { traceEntityBidirectional } from '../lib/traceability';
 import type { TraceabilityIndex } from '../types/graph';
+import type { TraceIndex } from './Design';
 import { label, singular, type Row } from './model';
 import './traceability.css';
 
-type Props = { rows: Row[]; selected: string; pick: (id: string) => void };
+type Props = {
+  rows: Row[];
+  selected: string;
+  pick: (id: string) => void;
+  traceIndex?: TraceIndex;
+  nativeSchema?: boolean;
+};
 
 function nameOf(row: Row) {
   const name = row.data.title || row.data.name;
@@ -23,7 +30,7 @@ function list(value: unknown): any[] {
 
 // Build from editable rows so a missing field or an unresolved reference never
 // forces a fallback to an older compiled snapshot.
-function designLinks(rows: Row[]) {
+function designLinks(rows: Row[], nativeSchema = false) {
   const index: TraceabilityIndex = {
     forward: Object.create(null),
     backward: Object.create(null),
@@ -95,9 +102,12 @@ function designLinks(rows: Row[]) {
     if (kind === 'ethernet_links') {
       upstream(d.a?.ecu_ref);
       upstream(d.b?.ecu_ref);
-      downstream(d.harness_ref);
+      if (!nativeSchema) downstream(d.harness_ref);
     } else if (kind === 'software_allocations') {
       upstream(d.component_ref);
+      downstream(d.ecu_ref);
+    } else if (kind === 'io_allocations') {
+      upstream(component(d.port_ref));
       downstream(d.ecu_ref);
     } else if (kind === 'communication_bindings') {
       const binding = d.frame_binding ?? d.service_binding;
@@ -112,13 +122,13 @@ function designLinks(rows: Row[]) {
       downstream(d.gateway_ecu_ref);
       downstream(d.target_frame_ref);
       downstream(d.target_bus_ref);
-    } else if (kind === 'pinout_mappings') {
+    } else if (kind === 'pinout_mappings' && !nativeSchema) {
       upstream(d.ecu_ref);
       downstream(component(d.logical_ref));
     } else if (kind === 'ecus') {
       upstream(d.power_in?.source_ref);
       upstream(d.power_in_redundant?.source_ref);
-    } else if (kind === 'harnesses') {
+    } else if (kind === 'harnesses' && !nativeSchema) {
       for (const wire of list(d.wires)) {
         upstream(wire?.bus_ref);
         upstream(wire?.fuse_ref);
@@ -138,11 +148,11 @@ function component(ref: unknown) {
     : ref;
 }
 
-export function Traceability({ rows, selected, pick }: Props) {
+export function Traceability({ rows, selected, pick, traceIndex, nativeSchema }: Props) {
   const [direct, setDirect] = useState(false);
   const objects = useMemo(() => rows.filter((row) => row.kind !== 'project'), [rows]);
   const byId = useMemo(() => new Map(objects.map((row) => [row.id, row])), [objects]);
-  const { index, missing } = useMemo(() => designLinks(objects), [objects]);
+  const { index, missing } = useMemo(() => designLinks(objects, nativeSchema), [objects, nativeSchema]);
   const focus =
     byId.get(selected) ?? objects.find((row) => row.kind === 'requirements') ?? objects[0];
 
@@ -153,6 +163,7 @@ export function Traceability({ rows, selected, pick }: Props) {
   }
   const { upstreamIds, downstreamIds } = traceEntityBidirectional(index, focus.id);
   const unresolved = missing.get(focus.id);
+  const reqTrace = focus.kind === 'requirements' ? traceIndex?.[focus.id] : undefined;
 
   function results(title: string, ids: Set<string>, neighbors: string[] = []) {
     const linked = new Set(neighbors);
@@ -203,6 +214,41 @@ export function Traceability({ rows, selected, pick }: Props) {
       </label>
       {unresolved && (
         <p role="status">Missing or ambiguous references · {[...unresolved].join(', ')}</p>
+      )}
+      {reqTrace && (
+        <section className="requirementReferences" aria-label="Unified requirement traceability">
+          {(
+            [
+              ['Parent requirements', reqTrace.parents],
+              ['Child requirements', reqTrace.children],
+              ['Explicit references', reqTrace.direct],
+              ['Derived design links', reqTrace.derived],
+              ['Deployment impact', reqTrace.deployment],
+              ['Communication impact', reqTrace.communication],
+            ] as const
+          ).map(([title, entries]) =>
+            entries.length > 0 ? (
+              <div key={title}>
+                <h4>
+                  {title} ({entries.length})
+                </h4>
+                <ul>
+                  {entries.map((entry) => (
+                    <li key={`${title}:${entry.id}`}>
+                      <button type="button" onClick={() => pick(entry.id)}>
+                        <strong>{entry.id}</strong>
+                        <small>
+                          {entry.kind}
+                          {entry.file ? ` · ${entry.file}${entry.line != null ? ':' + entry.line : ''}` : ''}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null,
+          )}
+        </section>
       )}
       <div className="traceDirections">
         {results('Upstream', upstreamIds, index.backward[focus.id])}

@@ -73,21 +73,71 @@ type OverviewProps = CoverageProps & {
   project?: string;
   schema?: string;
   variant?: string;
+  architectureScope?: Record<string, string>;
   onNavigate?: (view: View) => void;
 };
 
-const domains: readonly { name: string; kinds: readonly string[]; view: View }[] = [
-  { name: 'Requirements', kinds: ['requirements'], view: 'Requirements' },
-  { name: 'Functional architecture', kinds: ['functions', 'functional_chains'], view: 'Functions' },
-  { name: 'Software deployment', kinds: ['software_allocations'], view: 'Deployment' },
+const domains: readonly {
+  name: string;
+  scopeKey?: string;
+  kinds: readonly string[];
+  view: View;
+}[] = [
+  { name: 'Requirements', scopeKey: 'requirements', kinds: ['requirements'], view: 'Requirements' },
+  {
+    name: 'Functional architecture',
+    scopeKey: 'functional_architecture',
+    kinds: ['functions', 'functional_chains'],
+    view: 'Functions',
+  },
+  {
+    name: 'Software deployment',
+    scopeKey: 'software_deployment',
+    kinds: ['software_allocations'],
+    view: 'Deployment',
+  },
   { name: 'ECU architecture', kinds: ['ecus'], view: 'Topology' },
-  { name: 'Logical networks', kinds: ['networks'], view: 'Network' },
-  { name: 'Physical networks', kinds: ['ethernet_links'], view: 'Topology' },
-  { name: 'Power architecture', kinds: ['power_domains'], view: 'Power' },
-  { name: 'Hardware I/O', kinds: ['hardware_channels', 'io_allocations'], view: 'Hardware I/O' },
+  {
+    name: 'Logical networks',
+    scopeKey: 'communication_architecture',
+    kinds: ['networks'],
+    view: 'Network',
+  },
+  {
+    name: 'Physical networks',
+    scopeKey: 'physical_network',
+    kinds: ['ethernet_links'],
+    view: 'Topology',
+  },
+  {
+    name: 'Power architecture',
+    scopeKey: 'power_architecture',
+    kinds: ['power_domains'],
+    view: 'Power',
+  },
+  {
+    name: 'Hardware I/O',
+    scopeKey: 'hardware_io',
+    kinds: ['hardware_channels', 'io_allocations'],
+    view: 'Hardware I/O',
+  },
 ];
 
-export function ArchitectureOverview({rows, project, schema, variant, onNavigate, ...validation}: OverviewProps) {
+const scopeLabels: Record<string, string> = {
+  required: 'Required',
+  optional: 'Optional',
+  not_applicable: 'Out of scope',
+};
+
+export function ArchitectureOverview({
+  rows,
+  project,
+  schema,
+  variant,
+  architectureScope,
+  onNavigate,
+  ...validation
+}: OverviewProps) {
   const counts = new Map<string, number>();
   for (const row of rows) {
     counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
@@ -96,10 +146,16 @@ export function ArchitectureOverview({rows, project, schema, variant, onNavigate
     }
   }
   const items = domains.map((domain) => ({
-    ...domain, count: domain.kinds.reduce((total, kind) => total + (counts.get(kind) ?? 0), 0),
+    ...domain,
+    applicability: domain.scopeKey ? architectureScope?.[domain.scopeKey] : undefined,
+    count: domain.kinds.reduce((total, kind) => total + (counts.get(kind) ?? 0), 0),
   }));
-  const next = items.slice(0, 3).find(({count}) => !count)
-    ?? (items[4]?.count && !items[5]?.count ? items[5] : undefined);
+  const next =
+    items.find(({ applicability, count }) => applicability === 'required' && !count) ??
+    items.slice(0, 3).find(({ applicability, count }) => applicability !== 'not_applicable' && !count) ??
+    (items[4]?.count && !items[5]?.count && items[5]?.applicability !== 'not_applicable'
+      ? items[5]
+      : undefined);
   const blockers = validation.release_blockers?.length;
   return (
     <div className="architectureOverview">
@@ -118,10 +174,13 @@ export function ArchitectureOverview({rows, project, schema, variant, onNavigate
       <section aria-label="Modeling progress">
         <h2>Modeling progress</h2>
         <ul className="overviewDomains">
-          {items.map(({name, view, count}) => (
+          {items.map(({ name, view, count, applicability }) => (
             <li key={name}>
               {onNavigate ? <button type="button" onClick={() => onNavigate(view)}>{name}</button> : <strong>{name}</strong>}
-              <span>{count ? count + (count === 1 ? ' object' : ' objects') : 'No objects'}</span>
+              <span>
+                {applicability && scopeLabels[applicability] ? `${scopeLabels[applicability]} · ` : ''}
+                {count ? count + (count === 1 ? ' object' : ' objects') : 'No objects'}
+              </span>
             </li>
           ))}
         </ul>

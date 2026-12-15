@@ -9,7 +9,7 @@ const terminal = (ecu: string, port: string) => JSON.stringify([ecu, port]);
 
 // Drafts may have no compiled graph. Walk individual ports so an ordinary
 // multi-homed ECU can never silently take the place of an embedded switch.
-function forwarding(rows: Row[], vlan?: number) {
+function forwarding(rows: Row[], vlan?: number, excluded: ReadonlySet<string> = new Set()) {
   const edges = new Map<string, Hop[]>();
   const owners = new Map<string, string>();
   const allows = (entry: Data) =>
@@ -37,12 +37,17 @@ function forwarding(rows: Row[], vlan?: number) {
     id,
     data: { a, b },
   } of records(rows, 'ethernet_links'))
-    if (a && b) join(terminal(a.ecu_ref, a.port), terminal(b.ecu_ref, b.port), id);
+    if (a && b && !excluded.has(id)) join(terminal(a.ecu_ref, a.port), terminal(b.ecu_ref, b.port), id);
   return { edges, owners };
 }
 
-export function physicalMembers(rows: Row[], members: string[], vlan?: number) {
-  const { edges, owners } = forwarding(rows, vlan);
+export function physicalMembers(
+  rows: Row[],
+  members: string[],
+  vlan?: number,
+  excluded: ReadonlySet<string> = new Set(),
+) {
+  const { edges, owners } = forwarding(rows, vlan, excluded);
   const target = new Set(members);
   const visited = new Set<string>();
   for (const [root, ecu] of owners) {
@@ -85,9 +90,14 @@ export function domains(rows: Row[]) {
   for (const { id, data } of records(rows, 'networks')) {
     const members = list(data.nodes).filter((v) => typeof v === 'string');
     const logical = new Set<string>([id, ...members]);
+    const standby = new Set<string>(
+      list(data.standby_link_refs).filter((v): v is string => typeof v === 'string'),
+    );
     const physical =
       data.bus_type === ethernet
-        ? physicalMembers(rows, members, data.vlan_id)
+        ? data.modeling_stage === 'logical'
+          ? null
+          : physicalMembers(rows, members, data.vlan_id, standby)
         : new Set([id, ...members]);
     for (const row of bindings) {
       const binding = row.data.frame_binding ?? row.data.service_binding;
@@ -112,6 +122,7 @@ export function domains(rows: Row[]) {
               rows,
               [binding.provider_ecu_ref, consumer],
               binding.vlan_id,
+              standby,
             );
             for (const hop of path ?? []) physical.add(hop);
           }

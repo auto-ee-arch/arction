@@ -86,11 +86,14 @@ function inferViewpointFromEntityId(entityId: string): ViewpointId | null {
   if (
     entityId.startsWith('alloc:') ||
     entityId.startsWith('comp:') ||
+    entityId.startsWith('fn:') ||
+    entityId.startsWith('req:') ||
     entityId.startsWith('fc:')
   ) {
     return 'functional';
   }
   if (
+    entityId.startsWith('link:') ||
     entityId.startsWith('pin:') ||
     entityId.startsWith('pinout:') ||
     entityId.startsWith('hrn:') ||
@@ -429,6 +432,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
           )
         }
         counts={payload?.meta.counts}
+        isSchema12={payload?.meta.project_schema_version === '1.2'}
       />
 
       {compareError && (

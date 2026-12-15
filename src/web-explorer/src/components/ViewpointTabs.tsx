@@ -5,6 +5,7 @@ interface ViewpointTabsProps {
   activeViewpoint: ViewpointId;
   onSelectViewpoint: (vp: ViewpointId) => void;
   counts?: SnapshotCounts;
+  isSchema12?: boolean;
 }
 
 interface TabDef {
@@ -14,7 +15,12 @@ interface TabDef {
   badge?: string;
 }
 
-export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: ViewpointTabsProps) {
+export function ViewpointTabs({
+  activeViewpoint,
+  onSelectViewpoint,
+  counts,
+  isSchema12 = false,
+}: ViewpointTabsProps) {
   const tabs: TabDef[] = [
     {
       id: 'functional',
@@ -30,13 +36,13 @@ export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: Vi
     },
     {
       id: 'physical',
-      label: 'Physical & Connectors',
+      label: isSchema12 ? 'Physical & Hardware I/O' : 'Physical & Connectors',
       icon: Cpu,
       badge: counts ? `${counts.ecus} ECU` : undefined,
     },
     {
       id: 'power',
-      label: 'Power & eFuse',
+      label: isSchema12 ? 'Power Architecture' : 'Power & eFuse',
       icon: Zap,
       badge: counts ? `${counts.fuse_channels} ch` : undefined,
     },

@@ -68,13 +68,14 @@ export function cableChanges(project: State, options: Cable) {
   }
   const ends = [end(a), end(b)] as const;
   const name = ends.map((e) => caption(rows.find((r) => r.id === e.ecu_ref)!)).join(' ↔ ');
+  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
   const link = newRow(project, 'ethernet_links', {
     id: uniqueId('ethernet_links', name, ids),
     name,
     a: ends[0],
     b: ends[1],
     speed_mbps: speed,
-    ...(harness ? { harness_ref: harness } : {}),
+    ...(!nativeSchema && harness ? { harness_ref: harness } : {}),
   });
   const nodes = [a.ecu, b.ecu];
   if (network)
@@ -86,6 +87,18 @@ export function cableChanges(project: State, options: Cable) {
         ...(enterPhysical ? { modeling_stage: "physical" } : {}),
       },
     });
+  else if (!domain && enterPhysical) {
+    for (const row of rows) {
+      if (
+        row.kind === 'networks' &&
+        row.data.bus_type === ethernet &&
+        row.data.modeling_stage !== 'physical' &&
+        list(row.data.nodes).some((node) => nodes.includes(node))
+      ) {
+        pending.push({ ...row, data: { ...row.data, modeling_stage: 'physical' } });
+      }
+    }
+  }
   if (domain === '+')
     pending.push(
       newRow(project, 'networks', {
@@ -113,6 +126,7 @@ export function CableEditor({
   apply: (rows: Draft[]) => void;
 }) {
   const valid = project.rows.filter((r) => !r.id.startsWith('@draft:'));
+  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
   const ecus = records(valid, 'ecus');
   const networks = records(valid, 'networks').filter((r) => r.data.bus_type === ethernet);
   const ecu = (id?: string) => ecus.find((e) => e.id === id);
@@ -267,20 +281,22 @@ export function CableEditor({
                     <option value="1000">1000BASE-T1</option>
                   </select>
                 </label>
-                <label>
-                  Harness
-                  <select
-                    value={values.harness}
-                    onChange={(e) => set({ ...values, harness: e.target.value })}
-                  >
-                    <option value="">Assign later</option>
-                    {records(valid, 'harnesses').map((r) => (
-                      <option value={r.id} key={r.id}>
-                        {caption(r)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {!nativeSchema && (
+                  <label>
+                    Harness
+                    <select
+                      value={values.harness}
+                      onChange={(e) => set({ ...values, harness: e.target.value })}
+                    >
+                      <option value="">Assign later</option>
+                      {records(valid, 'harnesses').map((r) => (
+                        <option value={r.id} key={r.id}>
+                          {caption(r)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Logical membership
                   <select
@@ -310,8 +326,14 @@ export function CableEditor({
                   </label>
                 )}
               </div>
-              {values.domain &&
-                networks.find((row) => row.id === values.domain)?.data.modeling_stage !== "physical" && (
+              {((values.domain &&
+                networks.find((row) => row.id === values.domain)?.data.modeling_stage !== 'physical') ||
+                (!values.domain &&
+                  networks.some(
+                    (row) =>
+                      row.data.modeling_stage !== 'physical' &&
+                      list(row.data.nodes).some((node) => node === values.a.ecu || node === values.b.ecu),
+                  ))) && (
                 <label>
                   <input
                     type="checkbox"

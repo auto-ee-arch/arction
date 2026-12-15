@@ -1,4 +1,5 @@
-import type { NetworkResult } from "../studio/NetworkAnalysis";
+import type { NetworkResult } from '../studio/NetworkAnalysis';
+import type { ArchitectureResourceReport } from '../studio/ResourceReports';
 
 export type AsilLevel = 'QM' | 'ASIL_A' | 'ASIL_B' | 'ASIL_C' | 'ASIL_D';
 
@@ -16,17 +17,21 @@ export type DiffStatus = 'added' | 'removed' | 'modified' | 'unchanged';
 
 export interface SnapshotCounts {
   requirements: number;
+  functions?: number;
   components: number;
   chains: number;
   signals: number;
   frames: number;
   services: number;
+  dids?: number;
+  dtcs?: number;
   ecus: number;
   ethernet_links?: number;
   buses: number;
   power_domains: number;
   fuse_channels: number;
   allocations: number;
+  io_allocations?: number;
   comm_bindings: number;
   routings: number;
   pinouts: number;
@@ -71,6 +76,9 @@ export interface PortalManifest {
 
 export interface GraphMeta {
   schema_version: string;
+  project_schema_version?: string;
+  design_scope?: string | null;
+  architecture_scope?: Record<string, string>;
   project_name: string;
   description: string;
   dataset: string;
@@ -425,6 +433,21 @@ export interface EthernetLink {
   tags: string[];
 }
 
+export interface HardwareChannelInfo {
+  name: string;
+  channel_type: string;
+  capacity: number;
+}
+
+export interface IoAllocationInfo {
+  id: string;
+  name: string;
+  port_ref: string;
+  ecu_ref: string;
+  channel: string;
+  channel_type: string;
+}
+
 export interface PhysicalEcu {
   id: string;
   name: string;
@@ -436,6 +459,14 @@ export interface PhysicalEcu {
   ip_address: string | null;
   power_in: PowerInInfo | null;
   power_in_redundant?: PowerInInfo | null;
+  power_consumption?: {
+    typical_w?: number | null;
+    peak_w?: number | null;
+    sleep_w?: number | null;
+    operating_modes?: Record<string, number>;
+  } | null;
+  power_redundant?: boolean;
+  hardware_channels?: HardwareChannelInfo[];
   req_refs: string[];
   allocated_components: string[];
   connectors: PhysicalConnector[];
@@ -497,6 +528,7 @@ export interface PhysicalViewpoint {
   ecus: PhysicalEcu[];
   buses: PhysicalBus[];
   ethernet_links?: EthernetLink[];
+  io_allocations?: IoAllocationInfo[];
   harnesses?: HarnessInfo[];
   nodes: PhysicalTopologyNode[];
   edges: PhysicalTopologyEdge[];
@@ -516,9 +548,9 @@ export interface FuseChannelInfo {
   derating_factor: number;
   derated_limit_a: number;
   total_load_a: number;
-  utilization_pct: number;
+  utilization_pct: number | null;
   status: 'ok' | 'warn' | 'error';
-  wire_gauge_mm2: number | null;
+  wire_gauge_mm2?: number | null;
   wake_capable: boolean;
   description: string;
   consumers: FuseConsumerInfo[];
@@ -799,6 +831,7 @@ export interface EntitySnapshot {
 }
 
 export interface GraphPayload {
+  architecture_resources?: ArchitectureResourceReport;
   network_analysis?: Record<string, NetworkResult>;
   meta: GraphMeta;
   viewpoints: {

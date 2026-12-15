@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { getDiffBadgeClasses, getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
+import { ResourceReports } from '../studio/ResourceReports';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
   ArchitectureCanvas,
@@ -144,6 +145,12 @@ export function PowerView({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
+          {payload.architecture_resources &&
+            Object.keys(payload.architecture_resources.power.modes).length > 0 && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+                <ResourceReports report={payload.architecture_resources} section="power" />
+              </div>
+            )}
           {vp.power_domains.map((domain) => {
             const domainDiff = diffResult?.statusById.get(domain.id);
             return (
@@ -220,7 +227,7 @@ export function PowerView({
                     <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
                       <span>Rated {ch.rated_current_a}A</span>
                       <span>Derate {Math.round(ch.derating_factor * 100)}%</span>
-                      {ch.wire_gauge_mm2 !== null && <span>{ch.wire_gauge_mm2} mm²</span>}
+                      {ch.wire_gauge_mm2 != null && <span>{ch.wire_gauge_mm2} mm²</span>}
                       {ch.wake_capable && (
                         <span className="rounded bg-indigo-500/15 px-1 py-0.5 text-indigo-600 dark:text-indigo-300">
                           Wake
@@ -231,7 +238,7 @@ export function PowerView({
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                       <div
                         className={`h-full rounded-full ${getHealthBarColor(ch.status)}`}
-                        style={{ width: `${Math.min(100, ch.utilization_pct)}%` }}
+                        style={{ width: `${Math.min(100, ch.utilization_pct ?? 0)}%` }}
                       />
                     </div>
 

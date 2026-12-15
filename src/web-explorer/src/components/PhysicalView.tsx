@@ -125,6 +125,8 @@ export function PhysicalView({
         <PinoutInspector
           ecus={vp.ecus}
           links={vp.ethernet_links}
+          ioAllocations={vp.io_allocations}
+          isSchema12={payload.meta.project_schema_version === '1.2'}
           harnesses={vp.harnesses ?? []}
           diffResult={diffResult}
           selectedEntityId={selectedEntityId}

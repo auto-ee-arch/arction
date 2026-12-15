@@ -1,4 +1,4 @@
-"""Network & communication Design Rule Checks (DRC-NET-001..004)."""
+"""Network & communication Design Rule Checks (DRC-NET-001..005)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal
 
 from arction.analysis.latency import compute_frame_tx_time_ms
+from arction.core.ethernet import has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
@@ -820,4 +821,59 @@ class EthernetSomeIpIsolationRule(BaseRule):
                     )
                 )
 
+        return findings
+
+
+class PhysicalNetworkRule(BaseRule):
+    """Report partial physical mappings without affecting legacy logical-only projects."""
+
+    rule_id: ClassVar[str] = "DRC-NET-005"
+    description: ClassVar[str] = "Ethernet port usage, harness mapping and service paths."
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        findings: list[Finding] = []
+
+        def report(owner: str, message: str, severity: Severity = Severity.WARNING) -> None:
+            findings.append(Finding(
+                rule_id=self.rule_id,
+                severity=severity,
+                entity_id=owner,
+                location=graph.location_of(owner),
+                message=message,
+            ))
+
+        occupied: set[tuple[str, str]] = set()
+        for link in graph.sorted_values(graph.ethernet_links):
+            occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
+            if link.harness_ref is None:
+                report(link.id, f"'{link.name}' has no harness assignment.")
+            elif (h := graph.harnesses.get(link.harness_ref)) is not None and not h.wires:
+                report(link.id, f"'{link.name}' has no harness wires yet.")
+        for ecu in graph.sorted_values(graph.ecus):
+            for port in ecu.ethernet_ports:
+                owner = f"{ecu.name} · {port.name}"
+                if (ecu.id, port.name) not in occupied:
+                    report(ecu.id, f"'{owner}' is unused.")
+                elif not port.pins:
+                    report(ecu.id, f"Map connector pins for '{owner}' when available.")
+
+        # A domain without a fixed VLAN can still carry VLAN-specific services.
+        for binding in graph.sorted_values(graph.comm_bindings):
+            service = binding.service_binding
+            if service is None:
+                continue
+            bus = graph.buses.get(service.bus_ref)
+            if bus is None or bus.vlan_id is not None:
+                continue
+            if not has_physical_members(graph, bus):
+                continue
+            for consumer in service.consumer_ecu_refs:
+                path = physical_path(graph, service.vlan_id, service.provider_ecu_ref, consumer)
+                if path is None:
+                    report(
+                        binding.id,
+                        f"No path from '{service.provider_ecu_ref}' to '{consumer}' on VLAN "
+                        f"{service.vlan_id}. Review switch and port VLAN filters.",
+                        Severity.ERROR,
+                    )
         return findings

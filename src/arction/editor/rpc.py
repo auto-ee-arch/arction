@@ -34,7 +34,7 @@ def main() -> None:
             elif method == "topology.preview":
                 if params.pop("version") != session.version:
                     raise ValueError("Reopen the topology wizard to refresh the design.")
-                result = generate_topology(existing=[row["id"] for row in session.rows], **params)
+                result = generate_topology(existing=session.reserved_ids(), **params)
             else:
                 result = session.call(method, params)
             message = json.dumps({"id": request["id"], "result": result}, allow_nan=False)

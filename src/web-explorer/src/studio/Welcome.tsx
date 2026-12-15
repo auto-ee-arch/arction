@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowRight, Check, Clock3, FileCode2, FolderOpen, Plus, X } from 'lucide-react';
+import { useEthernetSetup } from './EthernetSetup';
 import type { Data } from './model';
 import './welcome.css';
 
@@ -43,6 +44,11 @@ export function Welcome({ busy, error, open, logo }: Props) {
   const [central, setCentral] = useState(1);
   const [network, setNetwork] = useState('CAN_FD');
   const withCentral = ['zonal', 'domain'].includes(layout);
+  const ethernet = useEthernetSetup(
+    !!layout && network === 'AUTOMOTIVE_ETHERNET',
+    zones,
+    withCentral ? central : 0,
+  );
   const trims = variants.split(',').map((s) => s.trim());
   const invalidTrims =
     trims.includes('') || new Set(trims.map((s) => s.toLowerCase())).size !== trims.length;
@@ -142,7 +148,8 @@ export function Welcome({ busy, error, open, logo }: Props) {
                 architecture: layout || null,
                 zones,
                 central,
-                network,
+                network: layout ? network : 'CAN_FD',
+                ...ethernet.options,
               });
             }}
           >
@@ -269,7 +276,7 @@ export function Welcome({ busy, error, open, logo }: Props) {
                       )}
                     </div>
                     <label>
-                      Shared network
+                      Network
                       <select value={network} onChange={(e) => setNetwork(e.target.value)}>
                         <option>CAN</option>
                         <option value="CAN_FD">CAN FD</option>
@@ -277,6 +284,7 @@ export function Welcome({ busy, error, open, logo }: Props) {
                         <option value="AUTOMOTIVE_ETHERNET">Ethernet</option>
                       </select>
                     </label>
+                    {ethernet.fields}
                   </>
                 )}
               </>
@@ -300,11 +308,17 @@ export function Welcome({ busy, error, open, logo }: Props) {
                     {layout
                       ? layouts.find(([v]) => v === layout)?.[1] +
                         ' · ' +
-                        (zones + (withCentral ? central : 0)) +
+                        (zones + (withCentral ? central : 0) + ethernet.extra) +
                         ' ECUs · ' +
                         network.replaceAll('_', ' ')
                       : 'No ECUs or networks'}
                   </dd>
+                  {ethernet.summary && (
+                    <>
+                      <dt>Ethernet</dt>
+                      <dd>{ethernet.summary}</dd>
+                    </>
+                  )}
                 </dl>
                 <div className="start-help">
                   Studio opens Requirements next. You can save the project at any stage.
@@ -323,7 +337,7 @@ export function Welcome({ busy, error, open, logo }: Props) {
                   busy ||
                   (step === 0 && (!parent || !title || invalidTitle)) ||
                   (step === 1 && !designScope) ||
-                  (step === 2 && invalidTrims)
+                  (step === 2 && (invalidTrims || ethernet.invalid))
                 }
               >
                 {last ? 'Create' : 'Next'}

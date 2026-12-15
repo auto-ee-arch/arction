@@ -1,17 +1,95 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
-import type { DiffResult, HarnessInfo, PhysicalEcu } from '../types/graph';
+import type {
+  DiffResult,
+  EthernetEndpoint,
+  EthernetLink,
+  HarnessInfo,
+  PhysicalEcu,
+} from '../types/graph';
 
 interface PinoutInspectorProps {
   ecus: PhysicalEcu[];
+  links?: EthernetLink[];
   harnesses?: HarnessInfo[];
   diffResult?: DiffResult | null;
   selectedEntityId: string | null;
   onSelectEntity: (entityId: string) => void;
 }
 
+function vlans(ids: number[]) {
+  return ids.length ? 'VLAN ' + ids.join(', ') : 'All VLANs';
+}
+
+function EthernetDetails({
+  ecu,
+  links,
+  selectedEntityId,
+  onSelectEntity,
+  diffResult,
+}: Omit<PinoutInspectorProps, 'ecus' | 'harnesses'> & { ecu: PhysicalEcu }) {
+  if (!ecu.ethernet_ports?.length) return null;
+  const peers = new Map<string, { link: EthernetLink; peer: EthernetEndpoint }>();
+  for (const link of links ?? []) {
+    if (link.a.ecu_ref === ecu.id) peers.set(link.a.port, { link, peer: link.b });
+    if (link.b.ecu_ref === ecu.id) peers.set(link.b.port, { link, peer: link.a });
+  }
+  return (
+    <section className="divide-y divide-slate-200 rounded-lg border border-slate-200 text-xs dark:divide-slate-800 dark:border-slate-800">
+      <h3 className="bg-slate-100 px-2.5 py-1.5 font-semibold dark:bg-slate-800">
+        Ethernet ports ({ecu.ethernet_ports.length})
+      </h3>
+      {ecu.ethernet_switches?.map((sw) => (
+        <div key={sw.name} className="break-words px-2.5 py-2">
+          <strong>Embedded switch · {sw.name}</strong>
+          <div className="text-slate-500 dark:text-slate-400">
+            {sw.ports.join(', ')} · {vlans(sw.vlan_ids)}
+          </div>
+        </div>
+      ))}
+      {ecu.ethernet_ports.map((port) => {
+        const remote = peers.get(port.name);
+        const status = remote && diffResult?.statusById.get(remote.link.id);
+        return (
+          <div key={port.name} className="break-words px-2.5 py-2">
+            <strong>
+              {port.name} · {port.phy}
+            </strong>{' '}
+            · {vlans(port.vlan_ids)}
+            {port.connector_id && (
+              <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {[port.connector_id, ...port.pins].join(' · ')}
+              </div>
+            )}
+            {remote ? (
+              <button
+                type="button"
+                onClick={() => onSelectEntity(remote.link.id)}
+                className="mt-1 block text-left text-cyan-700 hover:underline aria-pressed:underline dark:text-cyan-400"
+                aria-pressed={remote.link.id === selectedEntityId}
+              >
+                {remote.link.speed_mbps} Mbps ↔ {remote.peer.ecu_ref} · {remote.peer.port}
+                {status && status !== 'unchanged' && (
+                  <span
+                    className={`ml-1 rounded border px-1 text-[10px] ${getDiffBadgeClasses(status)}`}
+                  >
+                    {status}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <div className="text-slate-500">Unconnected</div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function PinoutInspector({
   ecus,
+  links,
   harnesses = [],
   diffResult,
   selectedEntityId,
@@ -23,8 +101,11 @@ export function PinoutInspector({
   useEffect(() => {
     if (selectedEntityId && ecus.some((e) => e.id === selectedEntityId)) {
       setActiveEcuId(selectedEntityId);
+    } else {
+      const link = links?.find((item) => item.id === selectedEntityId);
+      if (link) setActiveEcuId((id) => (id === link.b.ecu_ref ? id : link.a.ecu_ref));
     }
-  }, [selectedEntityId, ecus]);
+  }, [selectedEntityId, ecus, links]);
 
   const filteredEcus = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -36,6 +117,8 @@ export function PinoutInspector({
         e.id.toLowerCase().includes(q) ||
         e.name.toLowerCase().includes(q) ||
         e.ecu_type.toLowerCase().includes(q) ||
+        e.ethernet_ports?.some((p) => p.name.includes(q) || p.phy.toLowerCase().includes(q)) ||
+        e.ethernet_switches?.some((sw) => sw.name.includes(q)) ||
         e.connectors.some(
           (c) =>
             c.id.toLowerCase().includes(q) ||
@@ -65,6 +148,7 @@ export function PinoutInspector({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          aria-label="Filter ECUs, ports, switches, connectors, pins and roles"
           placeholder="Filter ECUs, connectors, pins, roles..."
           className="mt-2 w-full rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-cyan-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
@@ -132,6 +216,13 @@ export function PinoutInspector({
               )}
             </div>
 
+            <EthernetDetails
+              ecu={activeEcu}
+              links={links}
+              selectedEntityId={selectedEntityId}
+              onSelectEntity={onSelectEntity}
+              diffResult={diffResult}
+            />
             {activeEcu.connectors.length === 0 ? (
               <div className="text-xs text-slate-500">No connectors declared for this ECU.</div>
             ) : (

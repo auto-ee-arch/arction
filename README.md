@@ -11,7 +11,7 @@
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
 2. **Text as SSOT, Compiled Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
 3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, and optional `safety/`), enforced by the loader and per-layer JSON Schemas.
-4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 16 automotive DRC rules run before any export or merge.
+4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 17 automotive DRC rules run before any export or merge.
 
 ## Quick Start (Docker)
 
@@ -27,7 +27,7 @@ docker compose run --rm dev arction init designs/vehicle --scope vehicle --varia
 # Stage 1-2: Validate schema, references, uniqueness, and variant expressions across all trims
 docker compose run --rm dev arction check examples/auto_headlight_poc --all-variants
 
-# Stage 3: Run all 16 automotive DRC rules (Network, Hardware/Harness, Power, Safety, Behavior/Timing)
+# Stage 3: Run all 17 automotive DRC rules (Network, Hardware/Harness, Power, Safety, Behavior/Timing)
 docker compose run --rm dev arction drc examples/auto_headlight_poc --strict --all-variants
 
 # Phase 3 MBSE & Digital Thread commands
@@ -72,6 +72,42 @@ To build and run the standalone packaged CLI image:
 docker compose build arction
 docker compose run --rm arction check examples/auto_headlight_poc --all-variants
 ```
+
+## Generate a physical network
+
+In Studio, open **New Architecture → Configuration** and choose an architecture, or select **Generate topology** in an existing project. Choose CAN, CAN FD or LIN for a shared bus with named controllers. Choose Ethernet to configure point-to-point links, embedded switches and optional local buses. Review the settings before creating the project. In an open project, **Preview** lists the proposed objects. **Apply changes** adds the whole group as one undoable edit.
+
+The CLI uses the same generator. Run `docker compose run --rm dev arction init` for interactive setup or supply the options directly. Add `--preview` to print the topology as JSON without creating any files.
+
+```bash
+# Preview a single cable between two ECUs
+docker compose run --rm dev arction init --preview \
+  --architecture distributed --zones 2 --network AUTOMOTIVE_ETHERNET --ethernet-layout direct
+
+# Create a star with four zone controllers and two spare switch ports
+docker compose run --rm dev arction init designs/star \
+  --architecture zonal --zones 4 --network AUTOMOTIVE_ETHERNET \
+  --ethernet-layout star --switch-ports 6 --speed-mbps 1000 --vlan 12
+
+# Create a cascade with one CAN FD and one LIN bus per zone
+docker compose run --rm dev arction init designs/mixed \
+  --architecture zonal --zones 4 --network AUTOMOTIVE_ETHERNET \
+  --ethernet-layout cascade --local-bus CAN_FD --local-bus LIN
+```
+
+| Studio setting | CLI option | Meaning |
+| --- | --- | --- |
+| Architecture | `--architecture` | Choose `distributed`, `centralized`, `domain` or `zonal`. Omit to start without a topology. |
+| Controllers | `--zones` | Generate 1–64 controllers. For `centralized`, this counts central computers. |
+| Central computers | `--central` | Add 1–16 central computers to domain or zonal designs. Defaults to one. |
+| Network | `--network` | Choose `CAN`, `CAN_FD` (default), `LIN` or `AUTOMOTIVE_ETHERNET`. |
+| Ethernet layout | `--ethernet-layout` | `direct` joins exactly two ECUs. `star` needs at least three, with the switch in the first ECU. `cascade` needs at least four, with a switch in every intermediate ECU. Automatic selection uses direct for two ECUs and star for larger groups. |
+| Link speed (Mbit/s) | `--speed-mbps` | Choose 100 (default) or 1000 for all links and matching T1 ports. |
+| VLAN | `--vlan` | Assign VLAN 1–4094 to the logical Ethernet domain, ports and switches. Defaults to 1. |
+| Switch ports | `--switch-ports` | Total ports per embedded switch, up to 128. Omit to create only connected ports. |
+| Local CAN, CAN FD, LIN | `--local-bus` | Repeat `CAN`, `CAN_FD` or `LIN` up to eight times each. Every controller gets that mix of local buses. Additional central computers in zonal and domain designs are excluded. |
+
+The mixed example creates five Ethernet ECUs, four cables, three embedded switches and eight local buses. Each local bus includes one editable sensor ECU. Review the generated connector pin pairs and peripheral assignments against your hardware. Harness references remain open for later design. Generated projects still require requirements and implementations before release.
 
 ## Phase 2–3 Exporters, MBSE Analysis, ALM & Release Bundles
 
@@ -119,6 +155,7 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-002` | Network | CAN / CAN-FD / LIN bus load (1.2x stuffing; WARN > 50%, ERROR > 70%) |
 | `DRC-NET-003` | Network | Orphan signals and unrouted cross-ECU signals |
 | `DRC-NET-004` | Network | Ethernet / SOME/IP VLAN, ECU IP, multicast, UDP/TCP port, and ISO/SAE 21434 `security_zone` cross-zone isolation |
+| `DRC-NET-005` | Network | Unused Ethernet ports, incomplete pin and harness mappings, and VLAN reachability for services on mapped domains |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
 | `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
 | `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |
@@ -163,7 +200,7 @@ arction/
 │   │   ├── analysis/                 # Davis (2007) ISO 11898-1 WCRT latency, FMEA/FTA MOCUS safety, ASPICE traceability
 │   │   ├── connectors/               # SysML v2 REST push client & ALM providers (Jira, Codebeamer, Polarion, file)
 │   │   ├── benchmarks/               # Lazy-loaded 52-ECU / 1,050+ signal scale generator
-│   │   ├── drc/                      # Pluggable DRC engine (16 rules: NET, HW, PWR, SAF, BEH, TIM)
+│   │   ├── drc/                      # Pluggable DRC engine (17 rules across NET, HW, PWR, SAF, BEH and TIM)
 │   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON v2.1, SysML v2, ECAD harness (CSV/KBL), bundles
 │   │   └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
 │   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)

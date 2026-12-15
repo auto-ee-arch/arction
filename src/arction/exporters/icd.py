@@ -154,6 +154,15 @@ _No requirements in scope._
 {% if not chain_rows and not component_rows and not routing_rows -%}
 _No functional chains, components, or gateway routings in scope._
 {% endif %}
+{% if cables %}
+## 9. Physical Ethernet links
+
+| Cable | Endpoint A | Endpoint B | Speed (Mbps) | Harness |
+| :--- | :--- | :--- | ---: | :--- |
+{% for cable in cables -%}
+| `{{ cable.id }}` | `{{ cable.a.ecu_ref }}.{{ cable.a.port }}` | `{{ cable.b.ecu_ref }}.{{ cable.b.port }}` | {{ cable.speed_mbps }} | {{ cable.harness_ref or 'Unassigned' }} |
+{% endfor -%}
+{% endif %}
 """
 
 
@@ -436,6 +445,7 @@ def render_icd_markdown(
         chain_rows=chain_rows,
         component_rows=component_rows,
         routing_rows=routing_rows,
+        cables=graph.sorted_values(graph.ethernet_links),
     )
     return rendered.rstrip() + "\n"
 

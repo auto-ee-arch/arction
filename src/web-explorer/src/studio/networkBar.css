@@ -1,0 +1,71 @@
+.network-bar {
+  padding: 6px 12px;
+  background: #101e2c;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: #b7c8da;
+}
+.network-bar .inline {
+  flex-wrap: wrap;
+}
+.network-bar select {
+  max-width: 175px;
+  padding: 4px 6px;
+  background: var(--bg);
+  border: 1px solid #344558;
+  border-radius: 5px;
+}
+.network-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--teal);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+.network-info {
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a526a transparent;
+  margin-top: 4px;
+}
+.network-info button {
+  margin: 0 3px;
+}
+.network-info select {
+  max-width: min(42%, 320px);
+  margin-left: 10px;
+  color: var(--teal);
+  text-overflow: ellipsis;
+}
+.network-bar .display-options {
+  margin-top: 6px;
+  gap: 15px;
+  font-size: 11px;
+}
+.display-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.display-options input {
+  accent-color: var(--teal);
+}
+.ethernet-editor fieldset {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #344558;
+  min-width: 0;
+}
+.ethernet-editor fieldset legend {
+  padding: 0 5px;
+  color: var(--teal);
+}
+.ethernet-editor section {
+  display: grid;
+  gap: 10px;
+}
+.ethernet-editor small {
+  color: var(--dim);
+}

@@ -9,6 +9,7 @@ from typing import TypeVar
 import networkx as nx
 
 from arction.core.design import validate_design
+from arction.core.ethernet import validate_physical_network
 from arction.core.loader import Diagnostic, LoadedProject
 from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_variant_spec
 from arction.schema.behavior import Sequence as BehaviorSequence
@@ -46,6 +47,7 @@ from arction.schema.safety import FmeaRating
 from arction.schema.topology import (
     ECU,
     Connector,
+    EthernetLink,
     FuseChannel,
     NetworkBus,
     Pin,
@@ -84,6 +86,7 @@ class ArchitectureGraph:
     dtcs: dict[str, DiagnosticDtc] = field(default_factory=dict)
     ecus: dict[str, ECU] = field(default_factory=dict)
     buses: dict[str, NetworkBus] = field(default_factory=dict)
+    ethernet_links: dict[str, EthernetLink] = field(default_factory=dict)
     power_domains: dict[str, PowerDomain] = field(default_factory=dict)
     fuse_channels: dict[str, FuseChannel] = field(default_factory=dict)
     harnesses: dict[str, Harness] = field(default_factory=dict)
@@ -416,6 +419,10 @@ def build_graph(
     for bus in project.networks:
         if register_entity(bus.id, "bus", bus.asil.value):
             graph.buses[bus.id] = bus
+
+    for link in project.ethernet_links:
+        if register_entity(link.id, "ethernet_link", link.asil.value):
+            graph.ethernet_links[link.id] = link
 
     for pdom in project.power_domains:
         if not register_entity(pdom.id, "power_domain", pdom.asil.value):
@@ -957,6 +964,10 @@ def build_graph(
 
     # 5. Validate Topology layer
     seen_pins_global: dict[tuple[str, str, str], str] = {}
+    for link in graph.sorted_values(graph.ethernet_links):
+        check_req_refs(link.id, link.req_refs)
+        check_variants(link.variants, link.id, graph.location_of(link.id))
+    errors.extend(validate_physical_network(graph, seen_pins_global, enforce_slot_uniqueness))
     for ecu in graph.sorted_values(graph.ecus):
         loc = graph.location_of(ecu.id)
         check_req_refs(ecu.id, ecu.req_refs)

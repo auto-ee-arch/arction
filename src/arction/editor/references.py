@@ -69,9 +69,9 @@ def references(rows: list[Record], old: str, new: str) -> list[Record]:
             value = node[key]
             name = str(key) if isinstance(node, dict) else field
             label = f"{path}.{key}"
-            if isinstance(node, dict) and field == "features" and key == old:
+            if isinstance(node, dict) and field in {"features", "controller_names"} and key == old:
                 if new in node and new != old:
-                    raise ValueError(f"Existing feature key: {new}")
+                    raise ValueError(f"Existing reference key: {new}")
                 if new != old:
                     node[new] = node.pop(old)
             elif isinstance(value, str):

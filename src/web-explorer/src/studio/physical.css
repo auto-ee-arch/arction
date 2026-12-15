@@ -1,0 +1,170 @@
+.physical .physical-card {
+  position: relative;
+  padding: 9px 14px;
+  background: #162536;
+  border-color: #3a526a;
+  border-radius: 11px;
+  color: #e6f0fa;
+  box-shadow: 0 4px 8px #030b1440;
+}
+.physical .physical-card.bus {
+  background: #182b3c;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.physical .physical-card.picked {
+  border-color: var(--accent);
+  outline: 3px solid #5ae6db33;
+}
+.physical .physical-card.error {
+  border-color: #ff8981;
+}
+.physical-heading {
+  height: 15px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--accent);
+}
+.physical-heading svg {
+  flex-shrink: 0;
+}
+.physical-heading svg[aria-label] {
+  margin-left: auto;
+  color: #ff8981;
+}
+.physical-heading b {
+  font-weight: 650;
+  letter-spacing: 0.7px;
+}
+.physical-heading span {
+  margin-left: auto;
+}
+.physical .physical-card > strong {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 22px;
+}
+.physical .physical-card > small {
+  line-height: 18px;
+}
+.physical .bus {
+  padding-block: 6px;
+}
+.physical .physical-card .react-flow__handle {
+  width: 14px;
+  height: 14px;
+  box-shadow: 0 0 0 1px #38506b;
+  top: 50%;
+}
+.physical .physical-card .react-flow__handle:hover {
+  background: white;
+  box-shadow: 0 0 0 4px #59ebc948;
+}
+.physical .physical-card .ethernet-socket {
+  border-radius: 3px;
+  border-width: 2px;
+  width: 11px;
+  height: 11px;
+  background: #5edacc;
+}
+.physical-switch,
+.physical-port {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.physical-switch {
+  margin: 2px -4px 0;
+  padding: 0 7px;
+  background: #224252;
+  border: 1px solid #365566;
+  color: #99e2e2;
+  border-radius: 5px;
+}
+.physical-switch b {
+  margin-left: auto;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.physical-port {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  border-top: 1px solid #304355;
+}
+.physical-port.right {
+  flex-direction: row-reverse;
+}
+.physical-port span {
+  font:
+    12px Consolas,
+    monospace;
+  color: #cdf6f0;
+}
+.physical-port small {
+  color: #9eb4c9;
+  font-size: 10px;
+}
+.physical-port small:not(.clip) {
+  white-space: nowrap;
+}
+.physical-controller {
+  position: absolute;
+  bottom: -5px;
+  transform: translateX(-50%);
+  text-align: center;
+  font:
+    12px Consolas,
+    monospace;
+}
+.physical-controller i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 4px auto 0;
+  border-radius: 50%;
+  border: 2px solid #0b141f;
+  background: currentColor;
+}
+.physical .dim:not(.picked) {
+  opacity: 0.28;
+}
+.physical-cables {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+  fill: none;
+}
+.physical-cables text {
+  font-size: 11px;
+}
+.physical .cable .wire-hit,
+.physical .trunk {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.physical .cable:hover path:nth-child(2) {
+  stroke-width: 4;
+}
+.physical .waypoint {
+  pointer-events: all;
+  cursor: grab;
+  fill: #112432;
+  stroke-width: 2;
+  stroke: #f0f8ff;
+}
+.physical .waypoint.locked {
+  cursor: default;
+  fill: #ffc687;
+}
+.physical .float {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding: 3px 6px 3px 12px;
+}
+.physical .float span {
+  min-width: 105px;
+}

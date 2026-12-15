@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
+from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph
 from arction.schema.common import parse_port_ref
 
@@ -86,7 +87,7 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
             lines.append(f'        {ecu_node}["{label}"]')
         lines.append("    end")
 
-    buses = graph.sorted_values(graph.buses)
+    buses = [b for b in graph.sorted_values(graph.buses) if not has_physical_members(graph, b)]
     if buses:
         lines.append('    subgraph BUSES["Communication Networks"]')
         for bus in buses:
@@ -117,10 +118,17 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
                 f"{dst_node}"
             )
 
+    for cable in graph.sorted_values(graph.ethernet_links):
+        label = f"{cable.a.port} / {cable.speed_mbps} Mbps / {cable.b.port}"
+        lines.append(
+            f'    {ids.get(cable.a.ecu_ref)} <-->|"{label}"| {ids.get(cable.b.ecu_ref)}'
+        )
     for bus in buses:
         bus_node = ids.get(bus.id)
         for ecu_id in sorted(set(bus.nodes)):
-            lines.append(f"    {ids.get(ecu_id)} <--> {bus_node}")
+            name = bus.controller_names.get(ecu_id)
+            suffix = f"|{name}|" if name else ""
+            lines.append(f"    {ids.get(ecu_id)} <-->{suffix} {bus_node}")
 
     return "\n".join(lines) + "\n"
 
@@ -338,7 +346,7 @@ def render_topology_d2(graph: ArchitectureGraph) -> str:
         lines.append("}")
         lines.append("")
 
-    buses = graph.sorted_values(graph.buses)
+    buses = [b for b in graph.sorted_values(graph.buses) if not has_physical_members(graph, b)]
     if buses:
         lines.append('buses: "Communication Networks" {')
         for bus in buses:
@@ -372,10 +380,17 @@ def render_topology_d2(graph: ArchitectureGraph) -> str:
                 f'"{ecu.power_in_redundant.max_current_a:g}A redundant" {{ style.stroke-dash: 3 }}'
             )
 
+    for cable in graph.sorted_values(graph.ethernet_links):
+        label = f"{cable.a.port} / {cable.speed_mbps} Mbps / {cable.b.port}"
+        lines.append(
+            f'ecus.{ids.get(cable.a.ecu_ref)} <-> ecus.{ids.get(cable.b.ecu_ref)}: "{label}"'
+        )
     for bus in buses:
         b_id = ids.get(bus.id)
         for ecu_id in sorted(set(bus.nodes)):
-            lines.append(f"ecus.{ids.get(ecu_id)} <-> buses.{b_id}")
+            name = bus.controller_names.get(ecu_id)
+            suffix = f': "{name}"' if name else ""
+            lines.append(f"ecus.{ids.get(ecu_id)} <-> buses.{b_id}{suffix}")
 
     return "\n".join(lines).rstrip() + "\n"
 

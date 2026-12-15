@@ -53,6 +53,9 @@ class ProjectSession:
         self.rows = _read_rows(self.sources)
         self.report = validate(self.root, self.sources, self.rows)
 
+    def reserved_ids(self) -> list[str]:
+        return [identity(row["data"]) for row in [*self.rows, *_nested(self.rows)]]
+
     def state(self) -> Record:
         return {
             "root": str(self.root),

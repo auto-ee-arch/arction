@@ -4,7 +4,7 @@ Studio creates and edits one local architecture at a time. Use **Open project fo
 
 ## Create a project
 
-Choose **New Architecture**, enter a project name and select its parent folder. Select a scope, enter one or more variant names and choose **Decide later** for a blank design. Alternatively, generate a controller group and one shared bus. Review the project before creating it. Studio lists the last five successfully opened projects in the local profile.
+Choose **New Architecture**, enter a project name and select its parent folder. Select a scope, enter one or more variant names and choose **Decide later** for a blank design. Alternatively, generate controllers with a shared bus or an Ethernet backbone and local buses. Review the project before creating it. Studio lists the last five successfully opened projects in the local profile.
 
 From the repository root, Docker users can start the interactive initializer with `docker compose run --rm dev arction init` or specify options directly.
 
@@ -23,8 +23,8 @@ You can visit any stage in any order. For each wizard, choose **Preview** and ex
 2. Save, reopen the project and click the missing implementation in **Issues**. With the leaf requirement selected, choose **Create or link function** and enter `Control lights`. You can also link an existing function.
 3. Choose **Add subfunction**. Enter `Sense light` and `Decide beam` on separate lines. Double-click a function to explore its children. The breadcrumb returns to its ancestors. Select each leaf and choose **Implement function** to create a component or select an existing one.
 4. In **Interfaces**, choose **Connect components**. Select the sensing and decision components as producer and consumer. Enter `Ambient light`, choose `uint16` and enter `lux`. This creates the signal, the two ports and the functional chain. No network is needed yet.
-5. In **Topology**, generate a distributed layout with two controllers on CAN FD. In **Deployment**, deploy each component to a different ECU.
-6. In **Network**, bind the ambient light signal to the bus. Choose the sensing ECU as sender and the decision ECU as receiver. The assistant generates an eight-byte frame and binding for CAN, CAN FD or LIN. Use the toolbox and property editor for custom packing and Ethernet services.
+5. In **Physical Topology**, generate a distributed layout with two controllers on CAN FD. In **Deployment**, deploy each component to a different ECU.
+6. In **Logical Network**, bind the ambient light signal to the bus. Choose the sensing ECU as sender and the decision ECU as receiver. The assistant generates an eight-byte frame and binding for CAN, CAN FD or LIN. Use the toolbox and property editor for custom packing and Ethernet services.
 7. In **Variants**, create a Premium trim. Use **Add feature** for a boolean option and choose the trims that enable it. Assign applicability carefully. Every referenced object must exist in the relevant trim.
 8. Select the vehicle requirement in **Traceability**. Inspect upstream and downstream links or limit the view to direct neighbors. These links come from the working copy and remain available while compilation fails.
 9. Choose **Validate**. Resolve errors and review warnings. Save and choose **Release**. Select the variants and parent directory. Studio builds each selected bundle under a new `release-*` directory. Each bundle contains `manifest.sha256`. Existing output folders are preserved.
@@ -44,23 +44,44 @@ You can visit any stage in any order. For each wizard, choose **Preview** and ex
 4. **Rename ID** previews structured references. **Rename child ID** handles connectors, fuses, splices, inline connectors and wires. Names in descriptions, arbitrary expressions such as state guards, external ALM records and artifacts are never rewritten. Disconnect incoming references before deletion.
 5. Press **Ctrl+S** and review the unified diff. Choose **Save files** to persist the working copy including any outstanding design errors.
 
+## Design a physical network
+
+Start in **Physical Topology**. Choose **Generate topology** for a new group or use **Connect Ethernet** with existing ECUs. Generation adds objects in one undoable operation. Review the proposed devices, ports and links before applying.
+
+- For a direct cable, generate two ECUs. For a star, use three or more ECUs. The first ECU hosts the switch. For a cascade, use four or more ECUs. Each intermediate ECU contains a switch. Reserve extra switch ports for later connections.
+- For a mixed example, choose **Zonal**, three controllers, one central computer, **Automotive Ethernet**, **Cascaded switches**, 1000 Mbit/s and VLAN 12. Set **Local CAN FD** and **Local LIN** to one each. Studio creates three Ethernet cables, two embedded switches and six local shared buses. Each local bus includes one editable sensor ECU. Review the generated T1 pin pairs against the actual connectors and assign the harness when known.
+- To wire existing devices, drag a square Ethernet socket to another ECU or choose **Connect Ethernet**. Select a free port or create one at each endpoint. Choose 100BASE-T1 or 1000BASE-T1. Under **Forwarding**, keep a host port, join an embedded switch or create a switch and include other local ports. Only switch ports forward traffic. Choose whether to keep the cable independent, join a logical network or create a VLAN. Review the preview and apply it.
+- Edit the ECU's **Ethernet Ports**, **Ethernet Switches** and **Connectors** to refine local names, PHYs, VLANs and pins. Each cable connects two named ports on different ECUs. A port accepts one cable per active variant. Use the same speed at both ends. An empty VLAN list admits all VLANs. Unsupported forwarding loops, mismatched rates, unreachable members and conflicting pin assignments block release. You can save the draft, reopen it and use **Issues** to repair it.
+
+### Read and adjust the drawing
+
+Shared CAN, CAN FD and LIN buses have a trunk with one drop per attached controller. Ethernet cables terminate at the named ECU sockets. Use the protocol and network filters to isolate a region or VLAN. **Port names**, **Speed** and **IDs** control the level of detail. Select a device to highlight its connections and inspect its related networks. Clear the selection by clicking the background.
+
+Drag a device to move it. The editor routes cables around devices, with rounded corners. Double-click a wire to insert a waypoint, drag the point to move it or double-click the point to remove it. Select a wire and choose **Lock route** to keep its waypoints during **Auto layout**. Unlock it and choose **Reset route** to remove its waypoints. Keep device cards apart so their sockets remain accessible. Manual placement can still cause overlapping wires.
+
+### Inspect a logical network
+
+Choose **Show logical** or open **Logical Network**. Dashed lines indicate membership. Arrows identify signal packing, sender and receiver roles, service providers and consumers, and gateway routes. Select a network or a related object, then use **Show physical** to inspect its wiring. **Locate cable** selects an individual hop. If several networks share a device, choose the network of interest first.
+
+An existing Ethernet domain without physical ports keeps its logical membership. Studio shows **No mapped physical path** until eligible ports, switches and links connect all members. Select the Ethernet protocol and **All networks** to inspect unassigned cables. A multi-port ECU forwards traffic only through an explicitly configured embedded switch. Verify each variant separately when multiple designs use the same ports.
+
 ## Canvas connections
 
 Drag the right handle of the source to the left handle of the target. Complete the proposed properties and choose **Apply**. To remove a connection, select the edge and press **Delete**. Edit ownership relationships such as component ports in the parent's properties.
 
 | View | Connect |
 | --- | --- |
-| Topology | ECU to a bus |
+| Physical Topology | Round ECU handle to shared bus, or Ethernet socket to another ECU |
 | Deployment | Component to ECU |
 | Functions | Parent to child function, or function to component |
 | Interfaces | Output to matching input, choosing a new or existing chain |
-| Network | Signal to frame, frame or service to bus, source bus to destination bus for gateway routing |
+| Logical Network | ECU to network for membership, signal to frame, frame or service to network, source network to destination for gateway routing |
 | Power | Fuse to ECU for primary or redundant feed |
 | Pinout | ECU pin to a bus or component port |
 | Harness | Two physical endpoints, choosing a new or existing harness |
 | States | Two states within a single state machine |
 
-Move nodes to adjust local layout. **Auto layout** resets the current view. Coordinates live in the Electron user profile, keyed by project, view and variant. They are never added to YAML.
+Move nodes to adjust local layout. **Auto layout** resets the current view. Coordinates, manual waypoints and route locks live in the Electron user profile, keyed by project, view and variant. They are never added to YAML.
 
 ## File integrity
 
@@ -82,7 +103,7 @@ docker compose run --rm web sh -c "cd ../desktop && npm ci && npm test && node -
 docker compose run --rm dev sh scripts/studio-smoke.sh
 ```
 
-The smoke test uses a virtual display and temporary project folders. It checks creation, local recovery, saving and reopening an incomplete design, blocked release, successful multi-variant delivery and editing a legacy project. Only the native folder picker is mocked. The Docker smoke test installs display libraries inside the disposable container.
+The smoke test uses a virtual display and temporary project folders. It checks creation, local recovery, saving and reopening an incomplete design, blocked release, successful multi-variant delivery and editing a legacy project. It also checks star and cascade generation, connecting a direct cable, route locking, cross-view navigation and reopening a draft with a speed mismatch. Only the native folder picker is mocked. The Docker smoke test installs display libraries inside the disposable container.
 
 ## Development
 

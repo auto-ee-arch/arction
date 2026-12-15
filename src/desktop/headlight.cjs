@@ -57,14 +57,14 @@ async function designHeadlight(page, temp) {
     'Data name': 'Ambient light',
     Unit: 'lux',
   });
-  await view('Topology');
+  await view('Physical Topology');
   await wizard('Generate topology', { Architecture: { value: 'distributed' } });
   await view('Deployment');
   await wizard('Deploy components', {
     'Sense light': { label: 'ECU 1' },
     'Decide beam': { label: 'ECU 2' },
   });
-  await view('Network');
+  await view('Logical Network');
   await wizard('Bind signal to bus', {
     Signal: { label: 'Ambient light' },
     Sender: { label: 'ECU 1' },

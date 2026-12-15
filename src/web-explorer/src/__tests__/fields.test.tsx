@@ -159,6 +159,45 @@ describe('Studio inspector', () => {
     expect(update.mock.lastCall?.[0].data.features).toEqual({ region: 'JP' });
   });
 
+  it('offers ports from the selected ECU while allowing incomplete endpoint edits', () => {
+    const endpoint = { ...object({ ecu_ref: string, port: string }), title: 'EthernetEndpoint' };
+    const state: State = {
+      ...project,
+      layers: { ethernet_links: 'topology' },
+      schemas: { topology: object({ ethernet_links: { items: object({ a: endpoint }) } }) },
+      rows: ['front', 'rear'].map((name) => ({
+        kind: 'ecus',
+        id: 'ecu:' + name,
+        file: 'topology/ecus.yaml',
+        data: { ethernet_ports: [{ name: name + '_port' }] },
+      })),
+    };
+    const draft: Draft = {
+      kind: 'ethernet_links',
+      id: 'link:one',
+      file: 'topology/cable.yaml',
+      data: { a: { ecu_ref: 'ecu:front', port: 'missing' } },
+    };
+    const update = vi.fn();
+    const { rerender } = render(<Fields project={state} draft={draft} change={update} />);
+    fireEvent.click(screen.getByText('Endpoint A'));
+    const ports = () =>
+      Array.from((screen.getByLabelText('Port') as HTMLInputElement).list!.options).map(
+        (o) => o.value,
+      );
+    expect(ports()).toEqual(['front_port']);
+    edit('Port', 'future_port');
+    expect(update.mock.lastCall?.[0].data.a.port).toBe('future_port');
+    rerender(
+      <Fields
+        project={state}
+        draft={{ ...draft, data: { a: { ecu_ref: 'ecu:rear', port: 'missing' } } }}
+        change={update}
+      />,
+    );
+    expect(ports()).toEqual(['rear_port']);
+  });
+
   it('retains the completeness policy when editing a scoped project', () => {
     const update = inspector({
       id: '@project',

@@ -20,6 +20,7 @@ export interface SnapshotCounts {
   frames: number;
   services: number;
   ecus: number;
+  ethernet_links?: number;
   buses: number;
   power_domains: number;
   fuse_channels: number;
@@ -388,6 +389,40 @@ export interface PowerInInfo {
   pin?: string | null;
 }
 
+export interface EthernetPort {
+  name: string;
+  phy: '100BASE-T1' | '1000BASE-T1';
+  speed_mbps: 100 | 1000;
+  vlan_ids: number[];
+  connector_id: string | null;
+  pins: string[];
+}
+
+export interface EthernetSwitch {
+  name: string;
+  ports: string[];
+  vlan_ids: number[];
+}
+
+export interface EthernetEndpoint {
+  ecu_ref: string;
+  port: string;
+}
+
+export interface EthernetLink {
+  id: string;
+  name: string;
+  a: EthernetEndpoint;
+  b: EthernetEndpoint;
+  speed_mbps: 100 | 1000;
+  harness_ref: string | null;
+  description: string;
+  asil: AsilLevel;
+  req_refs: string[];
+  variants: string | string[];
+  tags: string[];
+}
+
 export interface PhysicalEcu {
   id: string;
   name: string;
@@ -402,6 +437,8 @@ export interface PhysicalEcu {
   req_refs: string[];
   allocated_components: string[];
   connectors: PhysicalConnector[];
+  ethernet_ports?: EthernetPort[];
+  ethernet_switches?: EthernetSwitch[];
 }
 
 export interface HarnessWireInfo {
@@ -432,6 +469,7 @@ export interface PhysicalBus {
   vlan_id: number | null;
   wake_capable: boolean;
   nodes: string[];
+  controller_names?: Record<string, string>;
 }
 
 export interface PhysicalTopologyNode {
@@ -447,7 +485,7 @@ export interface PhysicalTopologyNode {
 
 export interface PhysicalTopologyEdge {
   id: string;
-  kind: 'bus_connection' | 'pin_connection';
+  kind: 'bus_connection' | 'pin_connection' | 'ethernet_link';
   source: string;
   target: string;
   label: string;
@@ -456,6 +494,7 @@ export interface PhysicalTopologyEdge {
 export interface PhysicalViewpoint {
   ecus: PhysicalEcu[];
   buses: PhysicalBus[];
+  ethernet_links?: EthernetLink[];
   harnesses?: HarnessInfo[];
   nodes: PhysicalTopologyNode[];
   edges: PhysicalTopologyEdge[];

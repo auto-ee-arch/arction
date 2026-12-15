@@ -77,3 +77,35 @@ it('configures a custom scope, controllers, and multiple variants', async () => 
     }),
   );
 });
+
+it('reviews the mixed physical design and sends the selected configuration', async () => {
+  const { open, user } = setup();
+  await user.click(screen.getByText('New Architecture'));
+  await user.type(screen.getByLabelText('Project name'), 'Vehicle');
+  await user.click(screen.getByLabelText('Choose location'));
+  await user.click(screen.getByText('Next'));
+  await user.click(screen.getByText('Next'));
+  await user.selectOptions(screen.getByLabelText('Architecture'), 'zonal');
+  await user.selectOptions(screen.getByLabelText('Network'), 'AUTOMOTIVE_ETHERNET');
+  await user.selectOptions(screen.getByLabelText('Ethernet layout'), 'direct');
+  expect(screen.getByText('Next')).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Ethernet layout'), 'cascade');
+  await user.selectOptions(screen.getByLabelText('Link speed (Mbit/s)'), '1000');
+  await user.type(screen.getByLabelText('Switch ports'), '6');
+  await user.type(screen.getByLabelText('VLAN'), '2');
+  await user.type(screen.getByLabelText('Local LIN'), '1');
+  await user.type(screen.getByLabelText('Local CAN FD'), '2');
+  await user.click(screen.getByText('Next'));
+  expect(screen.getByText(/Zonal · 17 ECUs/)).toBeVisible();
+  expect(screen.getByText(/Cascade · 3 embedded switches/)).toBeVisible();
+  await user.click(screen.getByText('Create'));
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ethernet_layout: 'cascade',
+      switch_ports: 6,
+      vlan: 12,
+      speed_mbps: 1000,
+      local_buses: ['CAN_FD', 'CAN_FD', 'LIN'],
+    }),
+  );
+});

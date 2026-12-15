@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from arction.core.design import function_requirements
+from arction.core.ethernet import has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject
 from arction.core.variant_expr import evaluate_variant_spec
@@ -230,7 +231,10 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         if not _is_active(b.variants, variant, features):
             continue
         pruned_nodes = [n for n in b.nodes if n in active_ecu_ids]
-        sliced_networks.append(b.model_copy(update={"nodes": pruned_nodes}))
+        controllers = {k: v for k, v in b.controller_names.items() if k in active_ecu_ids}
+        sliced_networks.append(
+            b.model_copy(update={"nodes": pruned_nodes, "controller_names": controllers})
+        )
     active_bus_ids = {b.id for b in sliced_networks}
 
     sliced_pdoms: list[PowerDomain] = []
@@ -293,6 +297,14 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             for w in active_wires
         ]
         sliced_harnesses.append(hrn.model_copy(update={"wires": cleaned_wires}))
+
+    sliced_links = [
+        link
+        for link in project.ethernet_links
+        if _is_active(link.variants, variant, features)
+        and link.a.ecu_ref in active_ecu_ids
+        and link.b.ecu_ref in active_ecu_ids
+    ]
 
     sliced_allocs = [
         a
@@ -379,6 +391,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             sliced_dtcs,
             sliced_ecus,
             sliced_networks,
+            sliced_links,
             sliced_allocs,
             sliced_bindings,
             sliced_routings,
@@ -408,6 +421,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         dtcs=sliced_dtcs,
         ecus=sliced_ecus,
         networks=sliced_networks,
+        ethernet_links=sliced_links,
         power_domains=sliced_pdoms,
         harnesses=sliced_harnesses,
         software_allocations=sliced_allocs,
@@ -594,15 +608,49 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             elif port.interface_ref.startswith("svc:"):
                 kept_service_ids.add(port.interface_ref)
 
+    # Export directly attached cables and transit hops for retained services.
+    # A peer's other ports, connector mappings and unrelated switches stay private.
+    cables = {
+        cable.id for cable in graph.ethernet_links.values()
+        if ecu_id in (cable.a.ecu_ref, cable.b.ecu_ref)
+    }
+    service_members: dict[str, set[str]] = {}
+    for binding in kept_bindings:
+        service = binding.service_binding
+        if service:
+            service_members.setdefault(service.bus_ref, set()).update(
+                (service.provider_ecu_ref, *service.consumer_ecu_refs)
+            )
+            for consumer in service.consumer_ecu_refs:
+                hops = physical_path(graph, service.vlan_id, service.provider_ecu_ref, consumer)
+                cables.update(hops or [])
+    peer_ports: dict[str, set[str]] = {}
+    for cable_id in sorted(cables):
+        cable = graph.ethernet_links[cable_id]
+        for end in (cable.a, cable.b):
+            if end.ecu_ref != ecu_id:
+                peer_ecu_ids.add(end.ecu_ref)
+                peer_ports.setdefault(end.ecu_ref, set()).add(end.port)
+
     # 3. Build minimal peer ECU stubs (no peer connectors, power_in, tags, variants, or req_refs)
     sliced_ecus: list[ECU] = [_strip_variant_expr(target_ecu)]
     for peer_id in sorted(peer_ecu_ids):
         peer = graph.ecus.get(peer_id)
         if peer is not None:
+            ports = peer_ports.get(peer_id, set())
             sliced_ecus.append(
                 peer.model_copy(
                     update={
                         "connectors": [],
+                        "ethernet_ports": [
+                            port.model_copy(update={"connector_id": None, "pins": []})
+                            for port in peer.ethernet_ports if port.name in ports
+                        ],
+                        "ethernet_switches": [
+                            switch.model_copy(update={"ports": subset})
+                            for switch in peer.ethernet_switches
+                            if len(subset := [p for p in switch.ports if p in ports]) >= 2
+                        ],
                         "power_in": None,
                         "power_in_redundant": None,
                         "req_refs": [],
@@ -620,10 +668,19 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
     for bus_id in sorted(kept_bus_ids):
         target_bus = graph.buses.get(bus_id)
         if target_bus is not None:
+            members = [n for n in target_bus.nodes if n in valid_ecu_ids]
+            if has_physical_members(graph, target_bus):
+                participants = service_members.get(bus_id, set())
+                members = [n for n in members if n == ecu_id or n in participants]
             sliced_buses.append(
                 _strip_variant_expr(
                     target_bus.model_copy(
-                        update={"nodes": [n for n in target_bus.nodes if n in valid_ecu_ids]}
+                        update={
+                            "nodes": members,
+                            "controller_names": {
+                                n: v for n, v in target_bus.controller_names.items() if n == ecu_id
+                            },
+                        }
                     )
                 )
             )
@@ -794,6 +851,18 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         if fn.id in kept_fn_ids
     ]
 
+    harnesses = {h.id for h in kept_harnesses}
+    kept_links = [
+        _strip_variant_expr(
+            cable.model_copy(
+                update={
+                    "harness_ref": cable.harness_ref if cable.harness_ref in harnesses else None
+                }
+            )
+        )
+        for cable in graph.sorted_values(graph.ethernet_links) if cable.id in cables
+    ]
+
     # 6. Retain only requirements referenced by surviving entities
     needed_req_ids: set[str] = set()
     for entity in (
@@ -807,6 +876,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         *kept_dtcs,
         *sliced_ecus,
         *sliced_buses,
+        *kept_links,
         *sliced_pdoms,
         *kept_harnesses,
         *kept_allocs,
@@ -847,6 +917,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             kept_dtcs,
             sliced_ecus,
             sliced_buses,
+            kept_links,
             kept_allocs,
             kept_bindings,
             kept_routings,
@@ -882,6 +953,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         dtcs=kept_dtcs,
         ecus=sliced_ecus,
         networks=sliced_buses,
+        ethernet_links=kept_links,
         power_domains=sliced_pdoms,
         harnesses=kept_harnesses,
         software_allocations=kept_allocs,

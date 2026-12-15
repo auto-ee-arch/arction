@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
@@ -13,6 +13,9 @@ from arction.schema.common import (
     BusId,
     ConnId,
     EcuId,
+    EthernetLinkId,
+    HarnessId,
+    Identifier,
     PowerId,
     ReqId,
     StrictModel,
@@ -72,6 +75,46 @@ class PowerInput(StrictModel):
         return self
 
 
+VlanId = Annotated[int, Field(ge=1, le=4094)]
+EthernetSpeed = Literal[100, 1000]
+
+
+class EthernetPort(StrictModel):
+    """ECU-local Ethernet PHY. An empty VLAN list passes all VLANs."""
+
+    name: Identifier
+    phy: Literal["100BASE-T1", "1000BASE-T1"]
+    speed_mbps: EthernetSpeed
+    vlan_ids: list[VlanId] = Field(default_factory=list)
+    connector_id: ConnId | None = None
+    pins: list[str] = Field(default_factory=list)
+
+
+class EthernetSwitch(StrictModel):
+    """An embedded switch bridges its named ports, subject to VLAN filters."""
+
+    name: Identifier
+    ports: list[Identifier] = Field(min_length=1)
+    vlan_ids: list[VlanId] = Field(default_factory=list)
+
+
+class EthernetEndpoint(StrictModel):
+    """A port is addressed within its owning ECU."""
+
+    ecu_ref: EcuId
+    port: Identifier
+
+
+class EthernetLink(BaseEntity):
+    """A point-to-point physical cable separate from logical domain membership."""
+
+    id: EthernetLinkId
+    a: EthernetEndpoint
+    b: EthernetEndpoint
+    speed_mbps: EthernetSpeed
+    harness_ref: HarnessId | None = None
+
+
 class ECU(BaseEntity):
     """Physical Electronic Control Unit, Zonal Controller, Sensor, or Actuator."""
 
@@ -84,6 +127,8 @@ class ECU(BaseEntity):
     power_in: PowerInput | None = None
     power_in_redundant: PowerInput | None = None
     connectors: list[Connector] = Field(default_factory=list)
+    ethernet_ports: list[EthernetPort] = Field(default_factory=list)
+    ethernet_switches: list[EthernetSwitch] = Field(default_factory=list)
 
     @field_validator("ip_address")
     @classmethod
@@ -126,7 +171,7 @@ class ECU(BaseEntity):
 
 
 class NetworkBus(BaseEntity):
-    """Physical communication bus or Automotive Ethernet segment."""
+    """Shared CAN/LIN bus or logical Automotive Ethernet domain."""
 
     id: BusId
     bus_type: Literal["CAN", "CAN_FD", "LIN", "AUTOMOTIVE_ETHERNET"]
@@ -138,6 +183,7 @@ class NetworkBus(BaseEntity):
     max_bus_load_warn: float | None = Field(default=None, gt=0.0, le=1.0)
     max_bus_load_error: float | None = Field(default=None, gt=0.0, le=1.0)
     nodes: list[EcuId] = Field(default_factory=list)
+    controller_names: dict[EcuId, Identifier] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_bus_constraints(self) -> NetworkBus:
@@ -198,5 +244,6 @@ class TopologyFile(StrictModel):
 
     ecus: list[ECU] = Field(default_factory=list)
     networks: list[NetworkBus] = Field(default_factory=list)
+    ethernet_links: list[EthernetLink] = Field(default_factory=list)
     power_domains: list[PowerDomain] = Field(default_factory=list)
     harnesses: list[Harness] = Field(default_factory=list)

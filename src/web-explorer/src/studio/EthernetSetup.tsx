@@ -1,0 +1,136 @@
+import { useState } from 'react';
+
+const localTypes = ['CAN', 'CAN_FD', 'LIN'] as const;
+
+// Both project creation and batch generation submit the same topology parameters.
+export function useEthernetSetup(enabled: boolean, controllers: number, central: number) {
+  const [layout, setLayout] = useState('');
+  const [speed, setSpeed] = useState(100);
+  const [vlan, setVlan] = useState('1');
+  const [ports, setPorts] = useState('');
+  const [local, setLocal] = useState({ CAN: '0', CAN_FD: '0', LIN: '0' });
+  if (!enabled) return { options: {}, fields: null, summary: '', extra: 0, invalid: false };
+
+  const count = controllers + central;
+  const mode = layout || (count === 2 ? 'direct' : 'star');
+  const minimum = mode === 'star' ? count - 1 : 2;
+  const invalid = mode === 'direct' ? count !== 2 : count < (mode === 'star' ? 3 : 4);
+  const buses = localTypes.flatMap((type) =>
+    Array.from({ length: Math.min(Number(local[type]), 8) }, () => type),
+  );
+  const extra = controllers * buses.length;
+  const options = {
+    ethernet_layout: mode,
+    speed_mbps: speed,
+    vlan: Number(vlan),
+    switch_ports: mode === 'direct' || !ports ? null : Number(ports),
+    local_buses: buses,
+  };
+  const labels = localTypes
+    .filter((type) => Number(local[type]) > 0)
+    .map((type) => local[type] + ' × ' + type.replace('_', ' '));
+  const summary = [
+    mode === 'direct'
+      ? 'Direct link'
+      : mode === 'star'
+        ? 'Star · 1 embedded switch'
+        : 'Cascade · ' + (count - 2) + ' embedded switches',
+    mode === 'direct' ? '' : (ports || minimum) + ' ports per switch',
+    speed + ' Mbit/s',
+    'VLAN ' + vlan,
+    labels.length ? labels.join(', ') + ' per controller' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const fields = (
+    <>
+      <div className="pair start-grid">
+        <label>
+          Ethernet layout
+          <select
+            value={mode}
+            onChange={(e) => {
+              setLayout(e.target.value);
+              setPorts('');
+            }}
+          >
+            <option value="direct">Direct link</option>
+            <option value="star">Star · embedded switch</option>
+            <option value="cascade">Cascaded switches</option>
+          </select>
+        </label>
+        <label>
+          Link speed (Mbit/s)
+          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            <option>100</option>
+            <option>1000</option>
+          </select>
+        </label>
+        <label>
+          VLAN
+          <input
+            type="number"
+            min={1}
+            max={4094}
+            required
+            value={vlan}
+            onChange={(e) => setVlan(e.target.value)}
+          />
+        </label>
+        {mode !== 'direct' && (
+          <label>
+            Switch ports
+            <input
+              type="number"
+              min={minimum}
+              max={128}
+              placeholder={'Automatic (' + minimum + ')'}
+              value={ports}
+              onChange={(e) => setPorts(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+      {invalid ? (
+        <div role="alert" className="warning">
+          {mode === 'direct'
+            ? 'A direct link needs exactly two ECUs.'
+            : mode === 'star'
+              ? 'A star needs at least three ECUs.'
+              : 'A cascade needs at least four ECUs.'}
+        </div>
+      ) : (
+        <div className="start-help">
+          {mode === 'star'
+            ? 'The first ECU hosts the switch. Specify extra ports for future connections.'
+            : mode === 'cascade'
+              ? 'Each intermediate ECU hosts a switch along the chain.'
+              : 'One cable joins the two ECUs.'}
+        </div>
+      )}
+      <fieldset>
+        <legend>Local buses per controller</legend>
+        <div
+          className="pair start-grid"
+          style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
+        >
+          {localTypes.map((type) => (
+            <label key={type}>
+              Local {type.replace('_', ' ')}
+              <input
+                type="number"
+                min={0}
+                max={8}
+                required
+                value={local[type]}
+                onChange={(e) => setLocal({ ...local, [type]: e.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <div className="start-help">Each local bus includes one editable sensor ECU.</div>
+      </fieldset>
+    </>
+  );
+  return { options, fields, summary, extra, invalid };
+}

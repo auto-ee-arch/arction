@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 from arction.editor.delivery import release, verify_release
-from arction.editor.documents import Record
 from arction.editor.migration import apply_migration, preview_migration
 from arction.editor.session import ProjectSession
 from arction.initialize import generate_topology, initialize_project
@@ -15,11 +14,21 @@ def main() -> None:
     session = None
     plan = None
     for line in sys.stdin.buffer:
-        request: Record = {}
+        request_id: int | str | None = None
         try:
             request = json.loads(line)
-            method = request["method"]
+            if not isinstance(request, dict):
+                raise ValueError("Request must be a JSON object.")
+            candidate_id = request.get("id")
+            if not isinstance(candidate_id, (int, str)) or isinstance(candidate_id, bool):
+                raise ValueError("Request id must be an integer or string.")
+            request_id = candidate_id
+            method = request.get("method")
+            if not isinstance(method, str) or not method:
+                raise ValueError("Request method must be a non-empty string.")
             params = request.get("params", {})
+            if not isinstance(params, dict):
+                raise ValueError("Request params must be a JSON object.")
             if method in {"project.open", "project.create"}:
                 path = (
                     initialize_project(**params)
@@ -66,9 +75,9 @@ def main() -> None:
                 )
             else:
                 result = session.call(method, params)
-            message = json.dumps({"id": request["id"], "result": result}, allow_nan=False)
+            message = json.dumps({"id": request_id, "result": result}, allow_nan=False)
         except Exception as exc:
-            message = json.dumps({"id": request.get("id"), "error": str(exc) or type(exc).__name__})
+            message = json.dumps({"id": request_id, "error": str(exc) or type(exc).__name__})
         sys.stdout.buffer.write(message.encode("utf-8") + b"\n")
         sys.stdout.buffer.flush()
 

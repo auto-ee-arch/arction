@@ -468,7 +468,7 @@ function ObjectFields({
             }
             name={field}
             required={s.required?.includes(field)}
-            locked={locked && (field === 'id' || field === 'failure_mode_id')}
+            locked={locked && (field === 'id' || field === 'failure_mode_id' || field === 'schema_version')}
             value={value[k]}
             change={(v) => {
               const next = { ...value, [k]: v };

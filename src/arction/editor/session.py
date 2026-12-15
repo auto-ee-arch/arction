@@ -8,6 +8,8 @@ from pathlib import Path
 
 from arction.editor.documents import (
     LAYERS,
+    NATIVE_LAYERS,
+    NATIVE_SCHEMAS,
     SCHEMAS,
     Record,
     entities,
@@ -18,6 +20,7 @@ from arction.editor.documents import (
 )
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
 from arction.editor.references import references
+from arction.editor.sync import merge_sources
 from arction.editor.validation import validate
 from arction.exporters.graph_json import build_graph_json_payload
 
@@ -50,6 +53,8 @@ class ProjectSession:
         self.undo: list[Sources] = []
         self.redo: list[Sources] = []
         self.version = 0
+        self.sync_disk: Sources | None = None
+        self.sync_revision = 0
         self.rows = _read_rows(self.sources)
         self.report = validate(self.root, self.sources, self.rows)
 
@@ -67,6 +72,11 @@ class ProjectSession:
             "undo": bool(self.undo),
             "redo": bool(self.redo),
             "issues": self.report.issues,
+            "coverage": self.report.coverage,
+            "network_analysis": self.report.network_analysis,
+            "release_blockers": self.report.release_blockers,
+            "resources": self.report.resources,
+            "trace_index": self.report.trace_index,
             "active": {v: list(items) for v, items in self.report.previews.items()},
         }
 
@@ -85,6 +95,8 @@ class ProjectSession:
             raise ValueError("Expected object properties.")
         if create:
             kind, name = p["kind"], p["file"]
+            if self.rows[0]["data"].get("schema_version") == "1.2" and kind not in NATIVE_LAYERS:
+                raise ValueError("This object type is not available in schema 1.2.")
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -105,6 +117,10 @@ class ProjectSession:
             and not data.get("design_scope")
         ):
             data = {**data, "design_scope": row["data"]["design_scope"]}
+        if row["kind"] == "project" and data.get("schema_version", "1.0") != row["data"].get(
+            "schema_version", "1.0",
+        ):
+            raise ValueError("Use Upgrade schema to change the project schema version.")
         merge(row["data"], data)
 
     def _edit(self, method: str, p: Record) -> Record:
@@ -178,11 +194,99 @@ class ProjectSession:
             self.redo.clear()
         return self.state()
 
+    def _external(self, method: str, p: Record) -> Record:
+        try:
+            disk = read_sources(self.root)
+        except (OSError, ValueError) as exc:
+            self.sync_disk = None
+            if method == "project.externalStatus":
+                return {"changed": True, "error": str(exc)}
+            raise
+        if disk != self.sync_disk:
+            self.sync_disk = disk
+            self.sync_revision += 1
+        paths = differences(self.base, disk)
+        if method == "project.externalStatus":
+            return {
+                "changed": bool(paths),
+                "revision": self.sync_revision,
+                "files": [
+                    {
+                        "path": path,
+                        "kind": (
+                            "added" if path not in self.base
+                            else "deleted" if path not in disk
+                            else "modified"
+                        ),
+                    }
+                    for path in paths
+                ],
+            }
+        if p.get("revision") != self.sync_revision:
+            raise ValueError("Disk changed again. Review the latest files before reloading.")
+        # Invalid disk YAML must not be hidden by choosing a Studio version of a file.
+        try:
+            _read_rows(disk)
+        except Exception as exc:
+            raise ValueError(f"Cannot reload invalid YAML: {exc}") from exc
+        sources, conflicts = merge_sources(self.base, self.sources, disk)
+        if method == "project.externalReview":
+            return {
+                "revision": self.sync_revision,
+                "files": [
+                    {
+                        "path": path,
+                        "base": self.base.get(path),
+                        "studio": self.sources.get(path),
+                        "disk": disk.get(path),
+                        "merged": sources.get(path),
+                        "conflict": path in conflicts,
+                    }
+                    for path in paths
+                ],
+            }
+        resolutions = p.get("resolutions", {})
+        if not isinstance(resolutions, dict) or set(resolutions) != set(conflicts):
+            raise ValueError("Resolve each conflicting file before reloading.")
+        for path in conflicts:
+            choice = resolutions[path]
+            if choice == "studio":
+                content = self.sources.get(path)
+            elif choice == "disk":
+                content = disk.get(path)
+            elif isinstance(choice, dict) and isinstance(choice.get("text"), str):
+                content = choice["text"]
+            else:
+                raise ValueError(f"Invalid conflict resolution for {path}")
+            if content is None:
+                sources.pop(path, None)
+            else:
+                sources[path] = content
+        rows = _read_rows(sources)
+        report = validate(self.root, sources, rows)
+        if read_sources(self.root) != disk:
+            raise ValueError("Disk changed again. Review the latest files before reloading.")
+        self.store.autosave(disk, sources)
+        self.base, self.sources, self.rows, self.report = disk, sources, rows, report
+        self.undo.clear()
+        if disk != sources:
+            self.undo.append(disk)
+        self.redo.clear()
+        self.version += 1
+        return self.state()
+
     def call(self, method: str, p: Record) -> Record:
+        if method == "project.externalStatus":
+            return self._external(method, p)
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
-            return {**self.state(), "schemas": SCHEMAS, "layers": LAYERS}
+            native = self.rows[0]["data"].get("schema_version") == "1.2"
+            return {
+                **self.state(),
+                "schemas": NATIVE_SCHEMAS if native else SCHEMAS,
+                "layers": NATIVE_LAYERS if native else LAYERS,
+            }
         if method == "project.discard":
             self._accept(self.base)
             self.undo.clear()
@@ -198,6 +302,8 @@ class ProjectSession:
             return self.state()
         if self.recovery:
             raise ValueError("Restore or discard the local recovery copy first.")
+        if method in {"project.externalReview", "project.externalApply"}:
+            return self._external(method, p)
         if method == "project.getGraph":
             variant = p["variant"]
             graph = self.report.graphs[variant]

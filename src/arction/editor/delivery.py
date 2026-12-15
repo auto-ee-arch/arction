@@ -4,7 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from arction.core.readiness import require_release_ready
 from arction.editor.documents import Record
+from arction.editor.integrity import verify_variant
 from arction.editor.persistence import read_sources
 from arction.editor.session import ProjectSession
 from arction.exporters.bundle import build_variant_bundle
@@ -27,6 +29,8 @@ def release(session: ProjectSession, params: Record) -> Record:
         raise ValueError("Select one or more validated variants.")
     if any(graph.config.drc.plugins for graph in report.graphs.values()):
         raise ValueError("This project requires external rules. Release with the trusted CLI.")
+    for variant in dict.fromkeys(chosen):
+        require_release_ready(report.graphs[variant], variant)
     parent = Path(params["out"]).resolve(strict=True)
     # The bundle writer clears its destination. Only give it fresh, private directories.
     destination = parent / f"release-{uuid4().hex[:12]}"
@@ -42,3 +46,15 @@ def release(session: ProjectSession, params: Record) -> Record:
         check_disk()
         staged.rename(destination)
     return {"path": str(destination), "variants": chosen}
+
+
+def verify_release(_session: ProjectSession, params: Record) -> Record:
+    """Verify explicitly requested output without rebuilding the bundle."""
+    variants = params.get("variants")
+    if not isinstance(variants, list) or not variants or any(
+        not isinstance(variant, str) for variant in variants
+    ):
+        raise ValueError("Expected the variants of a completed release.")
+    results = [verify_variant(Path(params["path"]), name) for name in variants]
+    status = "passed" if all(item["status"] == "passed" for item in results) else "failed"
+    return {"status": status, "variants": results}

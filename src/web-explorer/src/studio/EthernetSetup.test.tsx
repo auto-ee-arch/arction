@@ -22,7 +22,7 @@ it('adds physical links, embedded switches and networks in the same topology edi
   render(
     <Wizard project={project} launch={{ stage: 'Topology' }} cancel={vi.fn()} apply={apply} />,
   );
-  await user.selectOptions(screen.getByLabelText('Network'), 'AUTOMOTIVE_ETHERNET');
+  await user.selectOptions(screen.getByLabelText('Backbone network'), 'AUTOMOTIVE_ETHERNET');
   await user.type(screen.getByLabelText('Local CAN'), '1');
   await user.click(screen.getByText('Preview'));
   expect(request).toHaveBeenCalledWith(

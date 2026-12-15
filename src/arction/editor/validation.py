@@ -3,8 +3,11 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from arction.analysis.traceability import build_requirement_trace_index
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import Diagnostic, load_project
+from arction.core.readiness import assess_architecture, blocked_coverage
+from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
 from arction.drc import create_default_engine
 from arction.editor.documents import LAYERS, Record, identity
@@ -16,6 +19,54 @@ class Report:
     issues: list[Record] = field(default_factory=list)
     graphs: dict[str, ArchitectureGraph] = field(default_factory=dict)
     previews: dict[str, dict[str, Record]] = field(default_factory=dict)
+    coverage: list[Record] = field(default_factory=list)
+    release_blockers: list[Record] = field(default_factory=list)
+    resources: dict[str, Record] = field(default_factory=dict)
+    network_analysis: dict[str, Record] = field(default_factory=dict)
+    trace_index: dict[str, dict[str, Record]] = field(default_factory=dict)
+
+    def blocked(self, reason: str, *, schema: bool = True, variant: str = "") -> None:
+        self.coverage.extend(
+            item.as_record() for item in blocked_coverage(reason, schema=schema, variant=variant)
+        )
+        self.release_blockers.append({
+            "code": "RELEASE-BLOCKED",
+            "severity": "ERROR",
+            "message": reason,
+            "id": None,
+            "variant": variant,
+        })
+
+    def assess(self, graph: ArchitectureGraph, variant: str, drc_errors: tuple[str, ...]) -> None:
+        resources = build_resource_report(graph)
+        self.resources[variant] = resources
+        self.trace_index[variant] = {
+            req_id: row.model_dump(mode="json")
+            for req_id, row in build_requirement_trace_index(graph).items()
+        }
+        readiness = assess_architecture(graph, variant, findings=drc_errors, resources=resources)
+        self.coverage.extend(item.as_record() for item in readiness.coverage)
+        self.network_analysis[variant] = readiness.network_report()
+        self.release_blockers.extend({
+            "code": "RELEASE-" + item.key.upper().replace("_", "-"),
+            "severity": "ERROR",
+            "message": item.detail,
+            "id": item.refs[0] if item.refs else None,
+            "variant": variant,
+        } for item in readiness.blockers)
+        if graph.config.schema_version != "1.2":
+            return
+        for group in ("power", "hardware_io"):
+            for resource_issue in resources[group]["findings"]:
+                code = resource_issue["code"]
+                self.issues.append({
+                    "code": code,
+                    "severity": "WARNING" if code == "POWER-UNKNOWN" else "ERROR",
+                    "message": resource_issue["message"],
+                    "id": resource_issue["object_id"],
+                    "variant": variant,
+                    "drc": True,
+                })
 
     def errors(self, errors: list[Diagnostic], variant: str = "") -> None:
         for error in errors:
@@ -80,17 +131,25 @@ def _compile(root: Path, sources: Sources) -> Report:
         )
     if loaded.errors:
         report.errors(loaded.errors)
+        report.blocked(loaded.errors[0].message)
         return report
-    _, errors = build_graph(loaded, enforce_slot_uniqueness=not loaded.variants)
+    full_graph, errors = build_graph(loaded, enforce_slot_uniqueness=not loaded.variants)
     report.errors(errors)
     if errors:
+        report.blocked(errors[0].message, schema=False)
         return report
+    if loaded.variants:
+        report.trace_index[""] = {
+            req_id: row.model_dump(mode="json")
+            for req_id, row in build_requirement_trace_index(full_graph).items()
+        }
     engine = create_default_engine(loaded.config, plugins=False)
     for variant in [v.id for v in loaded.variants] or [""]:
         project = slice_project_variant(loaded, variant) if variant else loaded
         graph, errors = build_graph(project)
         report.errors(errors, variant)
         if errors:
+            report.blocked(errors[0].message, schema=False, variant=variant)
             continue
         report.graphs[variant] = graph
         report.previews[variant] = {
@@ -99,7 +158,11 @@ def _compile(root: Path, sources: Sources) -> Report:
             if key != "fmea_ratings"
             for item in getattr(project, key)
         }
-        for f in engine.run(graph):
+        findings = engine.run(graph)
+        report.assess(
+            graph, variant, tuple(f.rule_id for f in findings if f.severity.value == "ERROR")
+        )
+        for f in findings:
             report.issues.append(
                 {
                     "code": f.rule_id,
@@ -127,4 +190,5 @@ def validate(root: Path, sources: Sources, rows: list[Record] | None = None) -> 
         # Keep the draft recoverable even when an analysis cannot handle its inputs.
         report = Report()
         report.errors([Diagnostic("ANALYSIS", f"Validation failed: {exc}")])
+        report.blocked(f"Validation failed: {exc}", schema=False)
         return report

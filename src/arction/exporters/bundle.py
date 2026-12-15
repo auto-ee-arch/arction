@@ -91,7 +91,8 @@ def build_variant_bundle(
 
     export_safety_artifacts(graph, out_dir / "safety", variant=variant_id)
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
-    export_harness(graph, out_dir / "harness")
+    if graph.config.schema_version != "1.2":
+        export_harness(graph, out_dir / "harness")
     export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
 
     # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
@@ -128,9 +129,12 @@ def build_ecu_slice_bundle(
         export_wireshark(sliced, out_dir / "wireshark")
     scope = f"Tier-1 ECU Slice `{ecu_id}`" + (f" (Variant `{variant_id}`)" if variant_id else "")
     export_icd(sliced, out_dir / "icd.md", scope_label=scope)
-    harness_dir = out_dir / "harness"
-    harness_dir.mkdir(parents=True, exist_ok=True)
-    wire_res = derive_wires(sliced)
-    (harness_dir / "wire_list.csv").write_text(render_wire_list_csv(wire_res), encoding="utf-8")
+    if graph.config.schema_version != "1.2":
+        harness_dir = out_dir / "harness"
+        harness_dir.mkdir(parents=True, exist_ok=True)
+        wire_res = derive_wires(sliced)
+        (harness_dir / "wire_list.csv").write_text(
+            render_wire_list_csv(wire_res), encoding="utf-8",
+        )
     write_sha256_manifest(out_dir)
     return out_dir

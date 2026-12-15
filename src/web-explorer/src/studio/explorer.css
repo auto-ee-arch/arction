@@ -1,0 +1,15 @@
+.explorerControls { display: flex; padding: 0 8px 6px; gap: .35rem; }
+.studio .explorerControls button { font-size: 11px; color: #aec1d6; padding: 4px 5px; }
+.explorerTree ul { list-style: none; padding: 0; margin: 0; }
+.explorerTree li { min-width: 0; }
+.explorerTree li > ul { padding-inline-start: 10px; }
+.studio .explorerTree .explorerDisclosure {
+  display: flex; align-items: center; justify-content: flex-start; gap: 4px; width: 100%; padding: 6px 3px;
+  color: #aec1d6; font-size: 12px; text-align: left;
+}
+.explorerDisclosure > svg { flex: none; }
+.explorerDisclosure[aria-expanded='true'] > svg { transform: rotate(90deg); }
+.explorerDisclosure[data-level='domain'] { font-weight: 650; }
+.explorerDisclosure:focus-visible, .explorerItem:focus-visible { outline: 1px solid var(--teal); }
+.explorerDirty { color: var(--teal); flex: none; }
+.explorerEmpty { color: var(--dim); padding: 4px; font-size: 12px; }

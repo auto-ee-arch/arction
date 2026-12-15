@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useEthernetSetup } from './EthernetSetup';
 import { assistants, buildChanges, caption, list, records, type Assistant } from './authoring';
 import { label, type State, type Row, type Draft, type Data } from './model';
+import { topologySelection } from './topologySelection';
 
 export type Launch = { stage: Assistant; seed?: Data };
 type Props = {
@@ -58,6 +59,11 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
     };
   });
   const [preview, show] = useState<Draft[]>();
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const selection = stage === 'Topology'
+    ? topologySelection(preview ?? [], excluded)
+    : { included: preview ?? [], conflicts: [] };
+  const applyBlocked = Boolean(preview && (!selection.included.length || selection.conflicts.length));
   const [error, fail] = useState('');
   const [waiting, wait] = useState(false);
   const withCentral = ['zonal', 'domain'].includes(values.architecture);
@@ -171,6 +177,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
               req_refs: values.requirement ? [values.requirement] : [],
             })
           : undefined;
+      setExcluded(new Set());
       show(buildChanges(project, stage, { ...values, topology }));
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));
@@ -188,7 +195,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
         aria-label={assistants[stage]}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!waiting) preview ? apply(preview) : void generate();
+          if (!waiting && !applyBlocked) preview ? apply(selection.included) : void generate();
         }}
       >
         <h2>{assistants[stage]}</h2>
@@ -196,15 +203,43 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
           {preview ? (
             <>
               <p>Review {preview.length} changes. Apply them together and undo in one step.</p>
+              {stage === 'Topology' && (
+                <p>{selection.included.length} of {preview.length} changes selected.</p>
+              )}
               {ethernet.summary && <p>{ethernet.summary}</p>}
+              {selection.conflicts.length > 0 && (
+                <ul role="alert" className="warning">
+                  {selection.conflicts.map((conflict, index) => <li key={index}>{conflict}</li>)}
+                </ul>
+              )}
               {preview.map((r) => (
-                <details key={r.data.id}>
+                <div key={r.data.id}>
+                  {stage === 'Topology' && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!excluded.has(String(r.data.id))}
+                        onChange={(event) => {
+                          const include = event.target.checked;
+                          setExcluded((previous) => {
+                            const next = new Set(previous);
+                            if (include) next.delete(String(r.data.id));
+                            else next.add(String(r.data.id));
+                            return next;
+                          });
+                        }}
+                      />
+                      Include {caption(r) || r.data.id}
+                    </label>
+                  )}
+                  <details>
                   <summary>
                     {r.create ? 'Add' : 'Update'} · {label(r.kind)} · {caption(r) || r.data.id}
                   </summary>
                   <small>{r.file}</small>
                   <pre>{JSON.stringify(r.data, null, 2)}</pre>
-                </details>
+                  </details>
+                </div>
               ))}
             </>
           ) : (
@@ -297,7 +332,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
                       'zonal',
                       'centralized',
                     ])}
-                    {choice('network', 'Network', ['CAN', 'CAN_FD', 'LIN', 'AUTOMOTIVE_ETHERNET'])}
+                    {choice('network', 'Backbone network', ['CAN', 'CAN_FD', 'LIN', 'AUTOMOTIVE_ETHERNET'])}
                     {input('zones', 'Controllers', 'number', true)}
                     {withCentral && input('central', 'Central computers', 'number', true)}
                   </div>
@@ -427,7 +462,7 @@ export function Wizard({ project, launch: { stage, seed }, cancel, apply }: Prop
               Back
             </button>
           )}
-          <button className="primary" type="submit" disabled={waiting || ethernet.invalid}>
+          <button className="primary" type="submit" disabled={waiting || ethernet.invalid || applyBlocked}>
             {preview ? 'Apply changes' : 'Preview'}
           </button>
         </footer>

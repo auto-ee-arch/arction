@@ -64,7 +64,26 @@ async function smoke() {
       await page.screenshot({ path: process.env.STUDIO_CAPTURE });
     }
     await page.getByLabel('Search', { exact: true }).fill('SensorCluster_01');
-    await page.getByRole('button', { name: 'SensorCluster_01', exact: true }).first().click();
+    const explorer = page.getByRole('region', { name: 'Project sources' });
+    const category = explorer.getByRole('button', { name: 'Communication interfaces', exact: true });
+    const folder = explorer.getByRole('button', { name: 'pdus_frames', exact: true });
+    const file = explorer.getByRole('button', { name: 'body_can_fd.yaml', exact: true });
+    const item = explorer.getByRole('button', { name: 'SensorCluster_01', exact: true }).first();
+    const headerIcon = await page.locator('.tree h3 svg').first().boundingBox();
+    const leadingIcons = [];
+    for (const row of [category, folder, file]) {
+      assert.equal(await row.evaluate((node) => getComputedStyle(node).justifyContent), 'flex-start');
+      const rowBox = await row.boundingBox();
+      const iconBox = await row.locator('svg').boundingBox();
+      assert.ok(rowBox && iconBox && Math.abs(iconBox.x - rowBox.x) < 10, 'Disclosure icon starts at the left of its row');
+      leadingIcons.push(iconBox.x);
+    }
+    assert.ok(headerIcon && Math.abs(leadingIcons[0] - headerIcon.x) < 8, 'Category aligns with Explorer heading');
+    assert.ok(leadingIcons[0] < leadingIcons[1] && leadingIcons[1] < leadingIcons[2], 'Folder and file nesting is indented');
+    const itemBox = await item.boundingBox();
+    assert.ok(itemBox && itemBox.x > leadingIcons[2], 'Object remains indented under its file');
+    assert.equal(await item.evaluate((node) => getComputedStyle(node).textAlign), 'left');
+    await item.click();
     await page.getByLabel('Cycle Time Ms').fill('25');
     await page.keyboard.press('Control+s');
     await page.getByText('Save files', { exact: true }).click();

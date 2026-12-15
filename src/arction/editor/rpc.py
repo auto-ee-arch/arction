@@ -4,14 +4,16 @@ import json
 import sys
 from pathlib import Path
 
-from arction.editor.delivery import release
+from arction.editor.delivery import release, verify_release
 from arction.editor.documents import Record
+from arction.editor.migration import apply_migration, preview_migration
 from arction.editor.session import ProjectSession
 from arction.initialize import generate_topology, initialize_project
 
 
 def main() -> None:
     session = None
+    plan = None
     for line in sys.stdin.buffer:
         request: Record = {}
         try:
@@ -27,14 +29,41 @@ def main() -> None:
                 opened = ProjectSession(path)
                 result = opened.call("project.getTree", {"version": 0})
                 session = opened
+                plan = None
             elif session is None:
                 raise ValueError("Open a project first.")
             elif method == "project.release":
                 result = release(session, params)
+            elif method == "project.verifyRelease":
+                result = verify_release(session, params)
+            elif method in {"project.migrationPreview", "project.migrate"}:
+                state = session.call("project.getTree", params)
+                if state["dirty"] or state.get("recovery"):
+                    raise ValueError("Save your project and resolve recovery before upgrading.")
+                if method == "project.migrationPreview":
+                    plan = preview_migration(session.root)
+                    result = plan.report()
+                else:
+                    if (
+                        plan is None or plan.root != session.root
+                        or params.get("confirmed") is not True
+                    ):
+                        raise ValueError("Review and confirm the upgrade first.")
+                    backup = apply_migration(plan, confirmed=True)
+                    opened = ProjectSession(session.root)
+                    result = {"backup": str(backup), "state": opened.call(
+                        "project.getTree", {"version": 0},
+                    )}
+                    session = opened
+                    plan = None
             elif method == "topology.preview":
                 if params.pop("version") != session.version:
                     raise ValueError("Reopen the topology wizard to refresh the design.")
-                result = generate_topology(existing=session.reserved_ids(), **params)
+                schema = session.rows[0]["data"].get("schema_version", "1.0")
+                params.pop("schema_version", None)
+                result = generate_topology(
+                    existing=session.reserved_ids(), schema_version=schema, **params,
+                )
             else:
                 result = session.call(method, params)
             message = json.dumps({"id": request["id"], "result": result}, allow_nan=False)

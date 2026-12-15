@@ -12,6 +12,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 
+from arction.schema.architecture_resources import IOAllocation
 from arction.schema.behavior import Sequence, StateMachine, TimingConstraint
 from arction.schema.common import SourceLocation
 from arction.schema.deployment import (
@@ -108,6 +109,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
                 "communication_bindings",
                 "signal_routings",
                 "pinout_mappings",
+                "io_allocations",
             }
         ),
     ),
@@ -157,6 +159,7 @@ class LoadedProject:
     communication_bindings: list[CommunicationBinding] = field(default_factory=list)
     signal_routings: list[SignalRouting] = field(default_factory=list)
     pinout_mappings: list[PinoutMapping] = field(default_factory=list)
+    io_allocations: list[IOAllocation] = field(default_factory=list)
     features: list[FeatureFlag] = field(default_factory=list)
     variants: list[VehicleVariant] = field(default_factory=list)
     fmea_ratings: list[FmeaRating] = field(default_factory=list)
@@ -424,6 +427,8 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
                     project.errors.append(Diagnostic(code=code, message=msg, location=loc))
                 continue
 
+            if config.schema_version == "1.2":
+                _validate_architecture_fields(raw, rel_file, project)
             try:
                 parsed = spec.model.model_validate(raw)
             except ValidationError as exc:
@@ -499,6 +504,8 @@ def _merge_parsed_file(
         project.communication_bindings.extend(parsed.communication_bindings)
         project.signal_routings.extend(parsed.signal_routings)
         project.pinout_mappings.extend(parsed.pinout_mappings)
+        project.io_allocations.extend(parsed.io_allocations)
+        _record_list_locations(raw, "io_allocations", rel_file, project)
         _record_list_locations(raw, "software_allocations", rel_file, project)
         _record_list_locations(raw, "communication_bindings", rel_file, project)
         _record_list_locations(raw, "signal_routings", rel_file, project)
@@ -513,7 +520,35 @@ def _merge_parsed_file(
         _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
 
 
-def export_json_schemas(out_dir: Path) -> list[Path]:
+def schema_document(model: type[BaseModel], *, native: bool = False) -> dict[str, Any]:
+    """Preserve legacy parsers without exposing wiring fields to native authoring."""
+    schema = model.model_json_schema()
+    if not native:
+        return schema
+    definitions = schema.get("$defs", {})
+    removal = {
+        "TopologyFile": ("harnesses",),
+        "DeploymentFile": ("pinout_mappings",),
+        "ECU": ("connectors",),
+        "PowerInput": ("connector_id", "pin"),
+        "EthernetPort": ("connector_id", "pins"),
+        "EthernetLink": ("harness_ref",),
+        "FuseChannel": ("wire_gauge_mm2", "output_terminal"),
+    }
+    for name, fields in removal.items():
+        entry = schema if model.__name__ == name else definitions.get(name, {})
+        properties = entry.get("properties", {})
+        for field_name in fields:
+            properties.pop(field_name, None)
+    if model is ArctionConfig:
+        props = schema["properties"]["schema_version"]
+        props["enum"] = ["1.2"]
+        props["default"] = "1.2"
+        schema.setdefault("required", []).append("schema_version")
+    return schema
+
+
+def export_json_schemas(out_dir: Path, *, native: bool = True) -> list[Path]:
     """Export per-layer JSON Schemas (Draft 2020-12) for IDE autocomplete and validation."""
     out_dir.mkdir(parents=True, exist_ok=True)
     targets: list[tuple[str, type[BaseModel], str]] = [
@@ -526,9 +561,10 @@ def export_json_schemas(out_dir: Path) -> list[Path]:
 
     written: list[Path] = []
     for filename, model_cls, title in targets:
-        schema = model_cls.model_json_schema()
+        schema = schema_document(model_cls, native=native)
         schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-        schema["$id"] = f"https://arction.dev/schemas/v1/{filename}"
+        version = "1.2" if native else "1"
+        schema["$id"] = f"https://arction.dev/schemas/v{version}/{filename}"
         schema["title"] = title
         target_path = out_dir / filename
         target_path.write_text(
@@ -538,3 +574,48 @@ def export_json_schemas(out_dir: Path) -> list[Path]:
         written.append(target_path)
 
     return written
+
+
+def _validate_architecture_fields(
+    raw: dict[str, Any], rel_file: str, project: LoadedProject
+) -> None:
+    """Reject manufacturing data in native 1.2 while preserving legacy readability."""
+
+    def inspect(node: Any, path: tuple[int | str, ...], fields: tuple[str, ...]) -> None:
+        if not isinstance(node, dict):
+            return
+        for field_name in fields:
+            if field_name not in node:
+                continue
+            project.errors.append(
+                Diagnostic(
+                    "LOAD-LEGACY-ELECTRICAL",
+                    f"{'.'.join(map(str, (*path, field_name)))} is not part of schema 1.2; "
+                    "migrate and archive detailed wiring before editing.",
+                    _locate_error_path(raw, (*path, field_name), rel_file),
+                    node.get("id"),
+                )
+            )
+
+    def rows(node: dict[str, Any], key: str) -> list[Any]:
+        value = node.get(key)
+        return value if isinstance(value, list) else []
+
+    inspect(raw, (), ("harnesses", "pinout_mappings"))
+    for index, ecu in enumerate(rows(raw, "ecus")):
+        path: tuple[int | str, ...] = ("ecus", index)
+        inspect(ecu, path, ("connectors",))
+        if not isinstance(ecu, dict):
+            continue
+        for key in ("power_in", "power_in_redundant"):
+            inspect(ecu.get(key), (*path, key), ("connector_id", "pin"))
+        for idx, port in enumerate(rows(ecu, "ethernet_ports")):
+            inspect(port, (*path, "ethernet_ports", idx), ("connector_id", "pins"))
+    for index, link in enumerate(rows(raw, "ethernet_links")):
+        inspect(link, ("ethernet_links", index), ("harness_ref",))
+    for index, domain in enumerate(rows(raw, "power_domains")):
+        if not isinstance(domain, dict):
+            continue
+        for idx, channel in enumerate(rows(domain, "channels")):
+            inspect(channel, ("power_domains", index, "channels", idx),
+                    ("wire_gauge_mm2", "output_terminal"))

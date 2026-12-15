@@ -38,7 +38,7 @@ def test_no_release_on_empty_or_dirty_project(
 ) -> None:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     editor = ProjectSession(initialize_project(tmp_path / "new"))
-    with pytest.raises(ValueError, match="DESIGN-EMPTY"):
+    with pytest.raises(ValueError, match="No requirements authored"):
         release(editor, {"version": 0, "out": str(tmp_path)})
     editor.call(
         "entity.create",

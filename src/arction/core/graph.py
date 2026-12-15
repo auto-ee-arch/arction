@@ -12,6 +12,7 @@ from arction.core.design import validate_design
 from arction.core.ethernet import validate_physical_network
 from arction.core.loader import Diagnostic, LoadedProject
 from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_variant_spec
+from arction.schema.architecture_resources import IOAllocation
 from arction.schema.behavior import Sequence as BehaviorSequence
 from arction.schema.behavior import StateMachine, TimingConstraint
 from arction.schema.common import SourceLocation, VariantSpec, parse_port_ref, parse_state_ref
@@ -71,6 +72,7 @@ class ArchitectureGraph:
     config: ArctionConfig
     nx_graph: nx.MultiDiGraph = field(default_factory=nx.MultiDiGraph)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
+    design_findings: list[Diagnostic] = field(default_factory=list)
 
     requirements: dict[str, RequirementStub] = field(default_factory=dict)
     functions: dict[str, Function] = field(default_factory=dict)
@@ -97,6 +99,7 @@ class ArchitectureGraph:
     comm_bindings: dict[str, CommunicationBinding] = field(default_factory=dict)
     routings: dict[str, SignalRouting] = field(default_factory=dict)
     pinouts: dict[str, PinoutMapping] = field(default_factory=dict)
+    io_allocations: dict[str, IOAllocation] = field(default_factory=dict)
     features: dict[str, FeatureFlag] = field(default_factory=dict)
     variants: dict[str, VehicleVariant] = field(default_factory=dict)
     fmea_ratings: dict[str, FmeaRating] = field(default_factory=dict)
@@ -489,6 +492,10 @@ def build_graph(
     for route in project.signal_routings:
         if register_entity(route.id, "signal_routing", route.asil.value):
             graph.routings[route.id] = route
+
+    for allocation in project.io_allocations:
+        if register_entity(allocation.id, "io_allocation"):
+            graph.io_allocations[allocation.id] = allocation
 
     for pinout in project.pinout_mappings:
         if register_entity(pinout.id, "pinout_mapping", pinout.asil.value):
@@ -1100,6 +1107,23 @@ def build_graph(
                 seen_nodes.add(node_ecu)
                 graph.nx_graph.add_edge(node_ecu, bus.id, kind="CONNECTED_TO_BUS")
 
+    domain_dependencies = nx.DiGraph()
+    for domain in graph.sorted_values(graph.power_domains):
+        if domain.source_ref in graph.power_domains:
+            domain_dependencies.add_edge(domain.source_ref, domain.id)
+    try:
+        supply_cycle = nx.find_cycle(domain_dependencies)
+    except nx.NetworkXNoCycle:
+        supply_cycle = []
+    if supply_cycle:
+        domain_ids = [str(upstream) for upstream, _ in supply_cycle]
+        errors.append(Diagnostic(
+            code="GRAPH-POWER-CYCLE",
+            message=f"Power domains form a supply cycle: {', '.join(domain_ids)}",
+            location=graph.location_of(domain_ids[0]),
+            entity_id=domain_ids[0],
+        ))
+
     for pdom in graph.sorted_values(graph.power_domains):
         loc = graph.location_of(pdom.id)
         check_req_refs(pdom.id, pdom.req_refs)
@@ -1159,6 +1183,41 @@ def build_graph(
             graph.allocations_by_component.setdefault(alloc.component_ref, []).append(alloc)
             graph.allocations_by_ecu.setdefault(alloc.ecu_ref, []).append(alloc)
             graph.nx_graph.add_edge(alloc.component_ref, alloc.ecu_ref, kind="ALLOCATED_TO")
+
+    for io_alloc in graph.sorted_values(graph.io_allocations):
+        loc = graph.location_of(io_alloc.id)
+        check_req_refs(io_alloc.id, io_alloc.req_refs)
+        check_variants(io_alloc.variants, io_alloc.id, loc)
+        endpoint = _check_port_ref(
+            io_alloc.port_ref, io_alloc.id, loc, graph.components, errors,
+            expected_direction=io_alloc.channel_type.direction,
+        )
+        if endpoint is not None:
+            comp_id, direction, name = endpoint
+            comp = graph.components[comp_id]
+            ports = comp.inputs if direction == "in" else comp.outputs
+            port = next(p for p in ports if p.name == name)
+            if port.hardware_io != io_alloc.channel_type:
+                errors.append(Diagnostic(
+                    code="GRAPH-PORT-TYPE",
+                    message=(
+                        f"Port '{io_alloc.port_ref}' does not declare {io_alloc.channel_type} I/O"
+                    ),
+                    location=loc,
+                    entity_id=io_alloc.id,
+                ))
+            graph.nx_graph.add_edge(comp_id, io_alloc.id, kind="HAS_IO_ALLOCATION")
+        if io_alloc.ecu_ref not in graph.ecus:
+            errors.append(Diagnostic(
+                code="GRAPH-REF",
+                message=(
+                    f"I/O allocation '{io_alloc.id}' references unknown ECU '{io_alloc.ecu_ref}'"
+                ),
+                location=loc,
+                entity_id=io_alloc.id,
+            ))
+        else:
+            graph.nx_graph.add_edge(io_alloc.id, io_alloc.ecu_ref, kind="ALLOCATES_HARDWARE_IO")
 
     seen_can_ids: dict[tuple[str, int], str] = {}
     for bind in graph.sorted_values(graph.comm_bindings):
@@ -1977,5 +2036,9 @@ def build_graph(
                     )
                 )
 
-    errors.extend(validate_design(graph))
+    for issue in validate_design(graph):
+        if graph.config.schema_version == "1.2" and issue.code.startswith("DESIGN-"):
+            graph.design_findings.append(issue)
+        else:
+            errors.append(issue)
     return graph, errors

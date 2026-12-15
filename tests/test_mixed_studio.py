@@ -54,7 +54,9 @@ def studio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ProjectSession:
         local_buses=["CAN_FD", "LIN"],
     )
     editor = ProjectSession(root)
-    assert editor.report.issues[0]["code"] == "DESIGN-EMPTY"
+    assert all(issue["code"] != "DESIGN-EMPTY" for issue in editor.report.issues)
+    assert any(row["code"] == "RELEASE-REQUIREMENTS"
+               for row in editor.report.release_blockers)
     rows = [
         create("requirements", id="req:lights", title="Lighting"),
         create(
@@ -107,7 +109,7 @@ def test_preview_matches_both_released_networks(studio: ProjectSession, tmp_path
         first = next(ecu for ecu in physical["ecus"] if ecu["id"] == FIRST)
         assert first["ethernet_switches"][0]["ports"] == ["eth1", "eth2", "eth3"]
         assert first["ethernet_ports"][1]["phy"] == "1000BASE-T1"
-        assert len(first["ethernet_ports"][1]["pins"]) == 2
+        assert not first["ethernet_ports"][1].get("pins")
         expected = [f"link:ethernet_{i}" for i in range(1, count + 1)]
         assert [c["id"] for c in physical["ethernet_links"]] == expected
         assert physical["ethernet_links"][1]["a"] == {"ecu_ref": FIRST, "port": "eth2"}
@@ -165,10 +167,11 @@ def test_invalid_vlan_blocks_release_even_with_a_valid_base_preview(
     call(studio, "entity.update", id=LAST, data=last)
     call(studio, "project.save")
     reopened = ProjectSession(studio.root)
-    assert set(reopened.state()["active"]) == {"base"}
+    assert set(reopened.state()["active"]) == {"base", "premium"}
     assert any(
-        issue["code"] == "ETH-UNREACHABLE" and issue["variant"] == "premium"
-        for issue in reopened.report.issues
+        entry["key"] == "physical_network" and entry["status"] == "failed"
+        and entry["variant"] == "premium" and LAST in entry["refs"]
+        for entry in reopened.report.coverage
     )
     with pytest.raises(ValueError, match="ETH-UNREACHABLE"):
         release(reopened, {"version": reopened.version, "out": str(tmp_path)})

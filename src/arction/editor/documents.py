@@ -11,12 +11,16 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarint import HexCapsInt, HexInt
 
-from arction.core.loader import LAYER_SPECS
+from arction.core.loader import LAYER_SPECS, schema_document
 from arction.schema.project import ArctionConfig
 
 LAYERS = {key: spec.directory for spec in LAYER_SPECS for key in spec.allowed_keys}
 SCHEMAS = {spec.directory: spec.model.model_json_schema() for spec in LAYER_SPECS}
 SCHEMAS["project"] = ArctionConfig.model_json_schema()
+NATIVE_SCHEMAS = {s.directory: schema_document(s.model, native=True) for s in LAYER_SPECS}
+NATIVE_SCHEMAS["project"] = schema_document(ArctionConfig, native=True)
+NATIVE_LAYERS = {k: layer for k, layer in LAYERS.items()
+                 if k not in {"harnesses", "pinout_mappings"}}
 Record = dict[str, Any]
 
 

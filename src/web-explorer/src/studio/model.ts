@@ -1,4 +1,8 @@
 import type { GraphPayload } from '../types/graph';
+import type { CoverageEntry } from './ArchitectureOverview';
+import type { TraceIndex } from './Design';
+import type { NetworkResult } from './NetworkAnalysis';
+import type { ArchitectureResourceReport } from './ResourceReports';
 
 // Values are governed by the Python model's JSON Schema at run time.
 export type Data = Record<string, any>;
@@ -25,6 +29,11 @@ export type State = {
   undo: boolean;
   redo: boolean;
   issues: Issue[];
+  coverage?: CoverageEntry[];
+  network_analysis?: Record<string, Record<string, NetworkResult>>;
+  release_blockers?: Issue[];
+  resources?: Record<string, ArchitectureResourceReport>;
+  trace_index?: Record<string, TraceIndex>;
   layers: Record<string, string>;
   schemas: Record<string, Data>;
   active: Record<string, string[]>;
@@ -42,12 +51,14 @@ declare global {
       request(method: string, params: Data): Promise<any>;
       dirty(value: boolean): void;
       onClose(handler: () => void): () => void;
+      onExternalChange?(handler: () => void): () => void;
       exit(): void;
     };
   }
 }
 
 export const views = [
+  'Overview',
   'Requirements',
   'Functions',
   'Interfaces',
@@ -56,7 +67,9 @@ export const views = [
   'Variants',
   'Traceability',
   'Network',
+  'Network Analysis',
   'Power',
+  'Hardware I/O',
   'Pinout',
   'Harness',
   'States',
@@ -81,6 +94,7 @@ export const palettes: Partial<Record<View, string[]>> = {
     'signal_routings',
   ],
   Power: ['power_domains', 'ecus'],
+  'Hardware I/O': ['io_allocations', 'ecus', 'logical_components'],
   Pinout: ['ecus', 'logical_components', 'networks', 'pinout_mappings'],
   Harness: ['harnesses', 'ecus', 'power_domains'],
   States: ['state_machines'],
@@ -110,6 +124,7 @@ export const singular: Record<string, string> = {
   state_machines: 'State machine',
   signal_routings: 'Gateway route',
   pinout_mappings: 'Pin mapping',
+  io_allocations: 'I/O allocation',
   signals: 'Signal',
   frames: 'Frame',
   services: 'Service',

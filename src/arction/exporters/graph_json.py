@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from arction.analysis.traceability import build_trace_matrix
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
+from arction.core.network_analysis import analyze_ethernet_network
+from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
 from arction.drc import (
     Severity,
@@ -1860,6 +1863,11 @@ def build_graph_json_payload(
             "release": release,
             "variant": variant,
             "counts": counts,
+        },
+        "architecture_resources": build_resource_report(graph),
+        "network_analysis": {
+            bus.id: asdict(analyze_ethernet_network(graph, bus))
+            for bus in graph.sorted_values(graph.buses) if bus.bus_type == "AUTOMOTIVE_ETHERNET"
         },
         "viewpoints": {
             "functional": _build_functional_viewpoint(graph, chain_latencies),

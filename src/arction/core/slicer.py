@@ -428,6 +428,11 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         communication_bindings=sliced_bindings,
         signal_routings=sliced_routings,
         pinout_mappings=sliced_pinouts,
+        io_allocations=[
+            io for io in project.io_allocations
+            if _is_active(io.variants, variant, features) and io.ecu_ref in active_ecu_ids
+            and parse_port_ref(io.port_ref)[0] in active_comp_ids
+        ],
         features=list(project.features),
         variants=list(project.variants),
         fmea_ratings=list(project.fmea_ratings),

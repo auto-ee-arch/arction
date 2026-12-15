@@ -1,0 +1,28 @@
+.architectureOverview { padding: clamp(1rem, 3vw, 2rem); overflow: auto; }
+.studio .stage > .architectureOverview { box-sizing: border-box; height: 100%; min-height: 0; }
+.architectureOverview h1, .architectureOverview h2, .coveragePanel h2 { margin: 0 0 .75rem; }
+.architectureOverview dl, .overviewDomains, .coverageChecks, .coverageRefs {
+  display: grid;
+  gap: .65rem;
+  padding: 0;
+  list-style: none;
+}
+.architectureOverview dl, .overviewDomains { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.architectureOverview dl > div, .overviewDomains > li, .coverageChecks > li {
+  border: 1px solid var(--line); border-radius: .5rem; padding: .65rem .85rem;
+  background: var(--surface); overflow-wrap: anywhere;
+}
+.architectureOverview dt, .overviewDomains span, .coveragePanel small { color: var(--dim); }
+.architectureOverview dd { margin: .25rem 0 0; font-weight: 600; }
+.overviewDomains li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; }
+.architectureOverview button, .coveragePanel button { text-align: left; }
+.coveragePanel { margin-top: 1rem; }
+.coverageHeading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; }
+.coverageBadge { align-self: flex-start; border: 1px solid currentColor; border-radius: 99px; padding: .1rem .5rem; }
+.coverageBadge[data-status='passed'] { color: var(--teal); }
+.coverageChecks p { margin: .35rem 0; }
+.coverageRefs { display: flex; flex-wrap: wrap; margin-top: .5rem; }
+.coverageSource, .requirementReferences small { display: block; overflow-wrap: anywhere; }
+.requirementReferences h3, .requirementReferences h4 { margin: .75rem 0 .35rem; }
+.requirementReferences ul { list-style: none; padding: 0; }
+.requirementReferences button { text-align: left; }

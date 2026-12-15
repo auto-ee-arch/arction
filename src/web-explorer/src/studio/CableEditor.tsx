@@ -26,10 +26,13 @@ function used(rows: Row[], ecu: string, port: string) {
   );
 }
 
-type Cable = { a: Socket; b: Socket; speed: number; domain: string; vlan: string; harness: string };
+type Cable = {
+  a: Socket; b: Socket; speed: number; domain: string; vlan: string; harness: string;
+  enterPhysical?: boolean;
+};
 
 export function cableChanges(project: State, options: Cable) {
-  const { a, b, speed, domain, vlan, harness } = options;
+  const { a, b, speed, domain, vlan, harness, enterPhysical } = options;
   if (a.ecu === b.ecu) throw Error('Select two different ECUs.');
   const rows = project.rows;
   const ids = new Set(rows.map((r) => r.data.id || r.id));
@@ -77,7 +80,11 @@ export function cableChanges(project: State, options: Cable) {
   if (network)
     pending.push({
       ...network,
-      data: { ...network.data, nodes: [...new Set([...list(network.data.nodes), ...nodes])] },
+      data: {
+        ...network.data,
+        nodes: [...new Set([...list(network.data.nodes), ...nodes])],
+        ...(enterPhysical ? { modeling_stage: "physical" } : {}),
+      },
     });
   if (domain === '+')
     pending.push(
@@ -88,6 +95,7 @@ export function cableChanges(project: State, options: Cable) {
         bitrate_kbps: speed * 1000,
         vlan_id: number,
         nodes,
+        ...(enterPhysical ? { modeling_stage: "physical" } : {}),
       }),
     );
   return [link, ...pending];
@@ -277,7 +285,7 @@ export function CableEditor({
                   Logical membership
                   <select
                     value={values.domain}
-                    onChange={(e) => set({ ...values, domain: e.target.value })}
+                    onChange={(e) => set({ ...values, domain: e.target.value, enterPhysical: false })}
                   >
                     <option value="">Physical link only</option>
                     <option value="+">Create VLAN</option>
@@ -302,10 +310,18 @@ export function CableEditor({
                   </label>
                 )}
               </div>
-              <small>
-                Configure connector and pin assignments in ECU properties. Only ports on the same
-                embedded switch forward traffic.
-              </small>
+              {values.domain &&
+                networks.find((row) => row.id === values.domain)?.data.modeling_stage !== "physical" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(values.enterPhysical)}
+                    onChange={(e) => set({ ...values, enterPhysical: e.target.checked })}
+                  />
+                  Move this network to Physical and assess reachability
+                </label>
+              )}
+              <small>Only ports on the same embedded switch forward traffic.</small>
             </>
           )}
           {error && (

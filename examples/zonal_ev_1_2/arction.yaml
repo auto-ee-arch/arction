@@ -1,0 +1,14 @@
+project_name: Zonal EV Reference (Schema 1.2)
+schema_version: "1.2"
+project_version: "0.4.0"
+description: Canonical Arction 0.4 / Schema 1.2 reference project with FRER Ethernet, operating-mode power, and hardware I/O.
+design_scope: vehicle
+default_variant: base_ev
+architecture_scope:
+  requirements: required
+  functional_architecture: required
+  software_deployment: required
+  communication_architecture: required
+  physical_network: required
+  power_architecture: required
+  hardware_io: required

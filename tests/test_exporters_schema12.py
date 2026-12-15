@@ -156,3 +156,27 @@ def test_schema_1_2_exporters_enforce_adr_0013_and_emit_new_entities(tmp_path: P
     assert len(reimported.ethernet_links) == len(graph.ethernet_links)
     assert any(e.ethernet_ports for e in reimported.ecus)
     assert any(e.ethernet_switches for e in reimported.ecus)
+
+
+def test_canonical_zonal_ev_1_2_example_is_release_ready() -> None:
+    from arction.core.readiness import assess_architecture
+    from arction.core.resource_reports import build_resource_report
+    from arction.core.slicer import slice_project_variant
+    from arction.drc import Severity, create_default_engine
+
+    example_dir = Path(__file__).parents[1] / "examples" / "zonal_ev_1_2"
+    loaded = load_project(example_dir)
+    assert loaded.errors == []
+    sliced = slice_project_variant(loaded, "base_ev")
+    graph, diags = build_graph(sliced)
+    assert diags == []
+    findings = create_default_engine(graph.config, plugins=False).run(graph)
+    assert [f for f in findings if f.severity == Severity.ERROR] == []
+    resources = build_resource_report(graph)
+    assert resources["power"]["status"] == "passed"
+    assert resources["hardware_io"]["status"] == "passed"
+    readiness = assess_architecture(graph, "base_ev", resources=resources)
+    assert readiness.blockers == ()
+    payload = build_graph_json_payload(graph, variant="base_ev")
+    assert payload["meta"]["project_schema_version"] == "1.2"
+    assert payload["architecture_resources"]["power"]["status"] == "passed"

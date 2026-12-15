@@ -1,0 +1,50 @@
+functions:
+  - id: fn:brake_control
+    name: Redundant Brake Control
+    asil: ASIL_B
+    req_refs: [req:brake_redundancy]
+    component_refs: [comp:brake_planner, comp:brake_actuator]
+  - id: fn:thermal_monitor
+    name: Zone Thermal Monitoring
+    asil: QM
+    req_refs: [req:thermal_sensing]
+    component_refs: [comp:thermal_sampler]
+logical_components:
+  - id: comp:brake_planner
+    name: Brake Planner
+    asil: ASIL_B
+    period_ms: 10
+    wcet_ms: 2
+    req_refs: [req:brake_redundancy]
+    outputs:
+      - name: cmd_out
+        interface_ref: svc:brake_cmd
+  - id: comp:brake_actuator
+    name: Brake Actuator
+    asil: ASIL_B
+    period_ms: 10
+    wcet_ms: 2
+    req_refs: [req:brake_redundancy]
+    inputs:
+      - name: cmd_in
+        interface_ref: svc:brake_cmd
+  - id: comp:thermal_sampler
+    name: Thermal Sampler
+    asil: QM
+    period_ms: 50
+    wcet_ms: 1
+    req_refs: [req:thermal_sensing]
+    inputs:
+      - name: temp_adc
+        interface_ref: sig:thermal_adc
+        hardware_io: AI
+functional_chains:
+  - id: fc:brake_e2e
+    name: Brake Command Chain
+    asil: ASIL_B
+    e2e_latency_budget_ms: 30
+    req_refs: [req:brake_redundancy]
+    steps:
+      - from: comp:brake_planner.out.cmd_out
+        to: comp:brake_actuator.in.cmd_in
+        interface: svc:brake_cmd

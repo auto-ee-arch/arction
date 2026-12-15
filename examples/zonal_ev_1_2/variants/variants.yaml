@@ -1,0 +1,5 @@
+variants:
+  - id: base_ev
+    name: Base EV
+    description: Standard zonal EV platform
+    features: {}

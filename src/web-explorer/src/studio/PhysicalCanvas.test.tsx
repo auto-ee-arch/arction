@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Diagram, Link, Part } from './diagram';
+import { diagram, type Diagram, type Link, type Part } from './diagram';
 import { PhysicalCanvas } from './PhysicalCanvas';
 import { physicalLayout, portY } from './physicalLayout';
 import { insert, readRoutes, rounded, route, segments, through } from './physicalRouting';
@@ -47,6 +47,75 @@ function sample(): Diagram {
 }
 
 describe('Physical routing', () => {
+  it('keeps unattached bus labels visible in an unfinished design', () => {
+    const rows = ['CAN', 'LIN'].map((id) => ({
+      id,
+      file: 'buses.yaml',
+      kind: 'networks',
+      data: { bus_type: id },
+    }));
+    const layout = physicalLayout(diagram('Topology', rows), {}, {}, true, false, true);
+    expect(layout.trunks).toHaveLength(2);
+    expect(layout.byId.get('CAN')!.x).not.toBe(layout.byId.get('LIN')!.x);
+  });
+
+  it.each(['star', 'cascade'])('stacks local bus groups along a %s backbone', (mode) => {
+    const star = mode === 'star';
+    const central = star ? ecu('central', '1', '2', '3') : ecu('central', '1');
+    const rows: Part['owner'][] = [central.owner];
+    for (let i = 1; i <= 3; i++) {
+      const zone = ecu('zone' + i, 'in', ...(!star && i < 3 ? ['out'] : []));
+      rows.push(zone.owner, {
+        kind: 'ethernet_links',
+        id: 'ethernet' + i,
+        file: 'links.yaml',
+        data: {
+          a: {
+            ecu_ref: star || i === 1 ? central.id : 'zone' + (i - 1),
+            port: star || i === 1 ? String(i) : 'out',
+          },
+          b: { ecu_ref: zone.id, port: 'in' },
+          speed_mbps: 1000,
+        },
+      });
+      for (const bus_type of ['CAN_FD', 'LIN']) {
+        const peripheral = ecu(bus_type + i);
+        rows.push(peripheral.owner, {
+          kind: 'networks',
+          id: 'bus' + bus_type + i,
+          file: 'buses.yaml',
+          data: { bus_type, nodes: [zone.id, peripheral.id] },
+        });
+      }
+    }
+    const { nodes, byId, trunks, cables } = physicalLayout(
+      diagram('Topology', rows),
+      {},
+      {},
+      true,
+      false,
+      true,
+    );
+    const zones = [1, 2, 3].map((i) => byId.get('zone' + i)!);
+    expect(zones.every((n) => n.x === zones[0]!.x && n.x > byId.get('central')!.x)).toBe(true);
+    expect(zones[0]!.y).toBeLessThan(zones[1]!.y);
+    expect(zones[1]!.y).toBeLessThan(zones[2]!.y);
+    expect(Math.max(...nodes.map((n) => n.x + n.width))).toBeLessThan(1400);
+    expect(Math.max(...nodes.map((n) => n.y + n.height))).toBeLessThan(950);
+    expect(trunks).toHaveLength(6);
+    expect(cables).toHaveLength(15);
+    for (const c of cables) {
+      for (const [a, b] of segments(c.points)) {
+        expect(nodes.some((n) => through(a, b, n))).toBe(false);
+        expect(
+          trunks.some(
+            (t) => a.x > t.start.x && a.x < t.end.x && (a.y - t.start.y) * (b.y - t.start.y) < 0,
+          ),
+        ).toBe(false);
+      }
+    }
+  });
+
   it('detours around obstacles, with rounded orthogonal corners', () => {
     const boxes = [
       { x: 45, y: -30, width: 35, height: 110 },

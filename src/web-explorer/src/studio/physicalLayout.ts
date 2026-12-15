@@ -82,6 +82,68 @@ function shelf(group: Device[]) {
   };
 }
 
+type Shelf = ReturnType<typeof shelf>;
+
+/** Place local networks in rows along the Ethernet backbone. The port closest
+ * to the peripherals gets the shortest rail, keeping drops from crossing. */
+function mixedRows(shelves: Shelf[], component: number[], top: number) {
+  const hubs = component.filter((i) => !shelves[i]!.group.some(bus));
+  const rows = component.filter((i) => shelves[i]!.group.some(bus));
+  const first = hubs.find((i) =>
+    shelves[i]!.group.some((n) => n.part.value.ecu_type === 'CENTRAL_COMPUTE'),
+  );
+  const order = new Set([first ?? hubs[0] ?? rows[0]!]);
+  for (const i of order) for (const peer of shelves[i]!.neighbors) order.add(peer);
+  const left = Math.max(0, ...hubs.map((i) => shelves[i]!.width + 144));
+  const midpoints = new Map<number, number>();
+  let y = top;
+  for (const i of order) {
+    if (!rows.includes(i)) continue;
+    const group = shelves[i]!.group;
+    const ecus = group.filter((n) => !bus(n));
+    const controller = ecus.find((n) => n.ports.length) ?? ecus[0]!;
+    const priority = (n: Device) => controller.controllers.findIndex((e) => e.target === id(n));
+    const rails = group.filter(bus).sort((a, b) => priority(b) - priority(a) || compare(a, b));
+    const rank = (n: Device) =>
+      rails.findIndex((b) => n.controllers.some((e) => e.target === id(b)));
+    const peripherals = ecus
+      .filter((n) => n !== controller)
+      .sort((a, b) => rank(a) - rank(b) || compare(a, b));
+    const base = y + Math.max(...ecus.map((n) => n.height));
+    controller.x = left;
+    controller.y = base - controller.height;
+    midpoints.set(i, controller.y + controller.height / 2);
+    let x = left + controller.width + 36;
+    y = base + 10;
+    for (const rail of rails) {
+      rail.x = x;
+      rail.y = y;
+      y += rail.height + 8;
+    }
+    x += rails[0]!.width + 36;
+    for (const n of peripherals) {
+      n.x = x;
+      n.y = base - n.height;
+      x += n.width + 36;
+    }
+    y += 24;
+  }
+  // Align a single uplink with its first controller. Center a star on its leaves.
+  let previous = top;
+  for (const i of hubs) {
+    const hub = shelves[i]!.group[0]!;
+    const neighbors = [...shelves[i]!.neighbors]
+      .filter((j) => midpoints.has(j))
+      .map((j) => midpoints.get(j)!);
+    const centerY = neighbors.length
+      ? neighbors.reduce((a, b) => a + b) / neighbors.length
+      : previous;
+    hub.y = Math.max(previous, centerY - hub.height / 2);
+    previous = hub.y + hub.height + 36;
+  }
+  return Math.max(y, previous);
+}
+
 function arrange(nodes: Device[], edges: Link[]) {
   const byId = new Map(nodes.map((n) => [id(n), n]));
   const neighbors = new Map(nodes.map((n) => [n, new Set<Device>()]));
@@ -94,7 +156,7 @@ function arrange(nodes: Device[], edges: Link[]) {
     }
   }
   const index = new Map<string, number>();
-  const shelves: ReturnType<typeof shelf>[] = [];
+  const shelves: Shelf[] = [];
   for (const n of [...nodes].sort(compare)) {
     if (index.has(id(n))) continue;
     const set = new Set([n]);
@@ -138,6 +200,14 @@ function arrange(nodes: Device[], edges: Link[]) {
         if (next.length) layers.push(next);
       }
     }
+    const component = layers.flat();
+    if (
+      component.every((i) => shelves[i]!.group.some((n) => !bus(n))) &&
+      component.filter((i) => shelves[i]!.group.some(bus)).length > 1
+    ) {
+      top = mixedRows(shelves, component, top);
+      continue;
+    }
     const heights = layers.map((layer) =>
       layer.reduce((sum, i) => sum + shelves[i]!.height + 70, 0),
     );
@@ -160,6 +230,7 @@ function arrange(nodes: Device[], edges: Link[]) {
 }
 
 export function portSide(node: Device, neighbor?: Device) {
+  if (neighbor?.controllers.length && node.controllers.length && node.x === neighbor.x) return -1;
   return neighbor && center(neighbor) < center(node) ? -1 : 1;
 }
 

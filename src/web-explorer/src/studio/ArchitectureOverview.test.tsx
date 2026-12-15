@@ -54,7 +54,7 @@ describe('Requirement catalog', () => {
       row('functions', 'func:one', { safety_goal_ref: 'req:goal' }),
     ];
     render(<Catalog rows={rows} view="Requirements" selected="req:goal" scope="" enter={vi.fn()} pick={pick} />);
-    expect(screen.getByText('2 linked · 1 child · 1 safety')).toBeVisible();
+    expect(screen.getByText('2 direct · 1 child')).toBeVisible();
     const details = screen.getByRole('region', { name: 'Requirement relationships' });
     expect(within(details).getByText('Direct references (2)')).toBeVisible();
     expect(within(details).getByText('Child requirements (1)')).toBeVisible();

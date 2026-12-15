@@ -8,6 +8,8 @@ from pathlib import Path
 
 from arction.editor.documents import (
     LAYERS,
+    NATIVE_LAYERS,
+    NATIVE_SCHEMAS,
     SCHEMAS,
     Record,
     entities,
@@ -71,6 +73,7 @@ class ProjectSession:
             "redo": bool(self.redo),
             "issues": self.report.issues,
             "coverage": self.report.coverage,
+            "network_analysis": self.report.network_analysis,
             "release_blockers": self.report.release_blockers,
             "resources": self.report.resources,
             "trace_index": self.report.trace_index,
@@ -92,6 +95,8 @@ class ProjectSession:
             raise ValueError("Expected object properties.")
         if create:
             kind, name = p["kind"], p["file"]
+            if self.rows[0]["data"].get("schema_version") == "1.2" and kind not in NATIVE_LAYERS:
+                raise ValueError("This object type is not available in schema 1.2.")
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -276,7 +281,12 @@ class ProjectSession:
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
-            return {**self.state(), "schemas": SCHEMAS, "layers": LAYERS}
+            native = self.rows[0]["data"].get("schema_version") == "1.2"
+            return {
+                **self.state(),
+                "schemas": NATIVE_SCHEMAS if native else SCHEMAS,
+                "layers": NATIVE_LAYERS if native else LAYERS,
+            }
         if method == "project.discard":
             self._accept(self.base)
             self.undo.clear()

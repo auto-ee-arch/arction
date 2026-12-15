@@ -24,6 +24,7 @@ import { ResourceReports } from './ResourceReports';
 import { ReleaseIntegrity } from './ReleaseIntegrity';
 import { MigrationDetails } from './MigrationDetails';
 import { ConnectionMatrix } from './ConnectionMatrix';
+import { NetworkAnalysis } from './NetworkAnalysis';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
@@ -967,6 +968,9 @@ function Studio() {
               onNavigate={(next) => guarded(() => setView(next))}
               onSelect={pick}
             />
+          ) : view === 'Network Analysis' ? (
+            <NetworkAnalysis report={project.network_analysis?.[preview]}
+              onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') && resourceReport ? (
             <ResourceReports
               key={preview}

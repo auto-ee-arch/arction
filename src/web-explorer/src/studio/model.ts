@@ -1,6 +1,7 @@
 import type { GraphPayload } from '../types/graph';
 import type { CoverageEntry } from './ArchitectureOverview';
 import type { TraceIndex } from './Design';
+import type { NetworkResult } from './NetworkAnalysis';
 import type { ArchitectureResourceReport } from './ResourceReports';
 
 // Values are governed by the Python model's JSON Schema at run time.
@@ -29,6 +30,7 @@ export type State = {
   redo: boolean;
   issues: Issue[];
   coverage?: CoverageEntry[];
+  network_analysis?: Record<string, Record<string, NetworkResult>>;
   release_blockers?: Issue[];
   resources?: Record<string, ArchitectureResourceReport>;
   trace_index?: Record<string, TraceIndex>;
@@ -65,6 +67,7 @@ export const views = [
   'Variants',
   'Traceability',
   'Network',
+  'Network Analysis',
   'Power',
   'Hardware I/O',
   'Pinout',

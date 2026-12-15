@@ -7,6 +7,7 @@ import {
   type CanvasNodeInput,
 } from './ArchitectureCanvas';
 import { FrameBitMatrix } from './FrameBitMatrix';
+import { NetworkAnalysis } from '../studio/NetworkAnalysis';
 import { ServiceCatalog } from './ServiceCatalog';
 
 interface NetworkViewProps {
@@ -45,7 +46,7 @@ export function NetworkView({
   onSelectEntity,
 }: NetworkViewProps) {
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'frames' | 'services' | 'topology'>('frames');
+  const [activeSubTab, setActiveSubTab] = useState<'frames' | 'services' | 'topology' | 'analysis'>('frames');
 
   // Reset bus filter when switching snapshots/datasets
   useEffect(() => {
@@ -229,6 +230,8 @@ export function NetworkView({
       {/* Sub-navigation for Frame Matrix / SOA Services / Topology Canvas */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800">
         {[
+          ...(payload.network_analysis && Object.keys(payload.network_analysis).length
+            ? [{ id: 'analysis' as const, label: 'Ethernet Analysis' }] : []),
           { id: 'frames' as const, label: `Frame Bit-Layout (${vp.frames.length})` },
           { id: 'services' as const, label: `SOA Service Catalog (${vp.services.length})` },
           { id: 'topology' as const, label: `Network Topology Graph (${vp.nodes.length} nodes)` },
@@ -247,6 +250,10 @@ export function NetworkView({
           </button>
         ))}
       </div>
+
+      {activeSubTab === 'analysis' && (
+        <NetworkAnalysis report={payload.network_analysis} onTopology={onSelectEntity} />
+      )}
 
       {activeSubTab === 'frames' && (
         <FrameBitMatrix

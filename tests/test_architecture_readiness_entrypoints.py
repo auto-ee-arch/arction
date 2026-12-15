@@ -37,3 +37,18 @@ def test_invalid_sources_emit_blocked_coverage_not_success(tmp_path: Path) -> No
     assert not report.graphs
     assert {"failed", "blocked"} == {item["status"] for item in report.coverage}
     assert report.release_blockers[0]["severity"] == "ERROR"
+
+
+def test_native_authoring_does_not_expose_legacy_pinout_or_harness(tmp_path: Path) -> None:
+    from arction.editor.session import ProjectSession
+
+    project = tmp_path / "draft"
+    project.mkdir()
+    (project / "arction.yaml").write_text(
+        "project_name: Draft\nschema_version: '1.2'\n", encoding="utf-8",
+    )
+    session = ProjectSession(project)
+    tree = session.call("project.getTree", {"version": 0})
+    assert "pinout_mappings" not in tree["layers"]
+    assert "harnesses" not in tree["layers"]
+    assert "connectors" not in tree["schemas"]["topology"]["$defs"]["ECU"]["properties"]

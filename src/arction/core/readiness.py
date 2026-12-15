@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Literal
 
-from arction.core.network_analysis import analyze_ethernet_network
+from arction.core.network_analysis import EthernetAnalysis, analyze_ethernet_network
 from arction.schema.project import ArchitectureScope
 
 if TYPE_CHECKING:
@@ -31,6 +31,10 @@ class Coverage:
 class Readiness:
     coverage: tuple[Coverage, ...]
     blockers: tuple[Coverage, ...]
+    networks: dict[str, EthernetAnalysis]
+
+    def network_report(self) -> dict[str, dict[str, object]]:
+        return {key: asdict(value) for key, value in self.networks.items()}
 
 
 def blocked_coverage(reason: str, *, schema: bool = True, variant: str = "") -> list[Coverage]:
@@ -56,6 +60,7 @@ def assess_architecture(
     )
     rows: list[Coverage] = []
     blockers: list[Coverage] = []
+    networks: dict[str, EthernetAnalysis] = {}
     new_policy = graph.config.schema_version == "1.2"
 
     def record(
@@ -105,6 +110,7 @@ def assess_architecture(
             )
             continue
         result = analyze_ethernet_network(graph, bus)
+        networks[bus.id] = result
         if not result.assessed:
             record(
                 "physical_network", "not_assessed", bus.name,
@@ -177,7 +183,7 @@ def assess_architecture(
         f"{len(findings)} error finding(s)." if findings else "No error findings.",
         findings,
     )
-    return Readiness(tuple(rows), tuple(blockers))
+    return Readiness(tuple(rows), tuple(blockers), networks)
 
 
 def require_release_ready(graph: ArchitectureGraph, variant: str = "") -> None:

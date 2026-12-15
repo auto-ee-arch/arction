@@ -149,6 +149,7 @@ def architecture_report(
         reports.append({
             "variant": vid,
             "coverage": [item.as_record() for item in readiness.coverage],
+            "network_analysis": readiness.network_report(),
             "release_blockers": [item.as_record() for item in readiness.blockers],
             "resources": resources,
         })
@@ -629,10 +630,11 @@ def schema(
         Path,
         typer.Option("--out-dir", "-o", help="Directory to write per-layer JSON Schema files."),
     ] = Path("schema"),
+    legacy: Annotated[bool, typer.Option("--legacy", help="Export legacy wiring fields.")] = False,
 ) -> None:
     """Export per-layer JSON Schema files for IDE YAML autocomplete and validation."""
     try:
-        written = export_json_schemas(out_dir)
+        written = export_json_schemas(out_dir, native=not legacy)
     except OSError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc

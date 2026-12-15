@@ -1,3 +1,5 @@
+import type { NetworkResult } from "../studio/NetworkAnalysis";
+
 export type AsilLevel = 'QM' | 'ASIL_A' | 'ASIL_B' | 'ASIL_C' | 'ASIL_D';
 
 export type ViewpointId =
@@ -797,6 +799,7 @@ export interface EntitySnapshot {
 }
 
 export interface GraphPayload {
+  network_analysis?: Record<string, NetworkResult>;
   meta: GraphMeta;
   viewpoints: {
     functional: FunctionalViewpoint;

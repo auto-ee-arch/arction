@@ -22,6 +22,7 @@ class Report:
     coverage: list[Record] = field(default_factory=list)
     release_blockers: list[Record] = field(default_factory=list)
     resources: dict[str, Record] = field(default_factory=dict)
+    network_analysis: dict[str, Record] = field(default_factory=dict)
     trace_index: dict[str, dict[str, Record]] = field(default_factory=dict)
 
     def blocked(self, reason: str, *, schema: bool = True, variant: str = "") -> None:
@@ -45,6 +46,7 @@ class Report:
         }
         readiness = assess_architecture(graph, variant, findings=drc_errors, resources=resources)
         self.coverage.extend(item.as_record() for item in readiness.coverage)
+        self.network_analysis[variant] = readiness.network_report()
         self.release_blockers.extend({
             "code": "RELEASE-" + item.key.upper().replace("_", "-"),
             "severity": "ERROR",

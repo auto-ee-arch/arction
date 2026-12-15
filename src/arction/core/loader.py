@@ -520,7 +520,35 @@ def _merge_parsed_file(
         _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
 
 
-def export_json_schemas(out_dir: Path) -> list[Path]:
+def schema_document(model: type[BaseModel], *, native: bool = False) -> dict[str, Any]:
+    """Preserve legacy parsers without exposing wiring fields to native authoring."""
+    schema = model.model_json_schema()
+    if not native:
+        return schema
+    definitions = schema.get("$defs", {})
+    removal = {
+        "TopologyFile": ("harnesses",),
+        "DeploymentFile": ("pinout_mappings",),
+        "ECU": ("connectors",),
+        "PowerInput": ("connector_id", "pin"),
+        "EthernetPort": ("connector_id", "pins"),
+        "EthernetLink": ("harness_ref",),
+        "FuseChannel": ("wire_gauge_mm2", "output_terminal"),
+    }
+    for name, fields in removal.items():
+        entry = schema if model.__name__ == name else definitions.get(name, {})
+        properties = entry.get("properties", {})
+        for field_name in fields:
+            properties.pop(field_name, None)
+    if model is ArctionConfig:
+        props = schema["properties"]["schema_version"]
+        props["enum"] = ["1.2"]
+        props["default"] = "1.2"
+        schema.setdefault("required", []).append("schema_version")
+    return schema
+
+
+def export_json_schemas(out_dir: Path, *, native: bool = True) -> list[Path]:
     """Export per-layer JSON Schemas (Draft 2020-12) for IDE autocomplete and validation."""
     out_dir.mkdir(parents=True, exist_ok=True)
     targets: list[tuple[str, type[BaseModel], str]] = [
@@ -533,9 +561,10 @@ def export_json_schemas(out_dir: Path) -> list[Path]:
 
     written: list[Path] = []
     for filename, model_cls, title in targets:
-        schema = model_cls.model_json_schema()
+        schema = schema_document(model_cls, native=native)
         schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-        schema["$id"] = f"https://arction.dev/schemas/v1/{filename}"
+        version = "1.2" if native else "1"
+        schema["$id"] = f"https://arction.dev/schemas/v{version}/{filename}"
         schema["title"] = title
         target_path = out_dir / filename
         target_path.write_text(

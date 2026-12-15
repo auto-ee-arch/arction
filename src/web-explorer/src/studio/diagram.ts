@@ -21,9 +21,21 @@ function endpoint(data: Data = {}) {
       : (data.splice_ref ?? data.fuse_ref);
 }
 
-export function diagram(view: View, rows: Row[]): Diagram {
+function items(value: unknown): any[] {
+  return Array.isArray(value) ? value.filter((v) => v != null) : [];
+}
+
+export function diagram(view: View, rows: Row[], parent = ''): Diagram {
   const nodes: Part[] = [];
   const edges: Link[] = [];
+  const functions = rows.filter((r) => r.kind === 'functions');
+  const scope = functions.find((r) => r.id === parent);
+  const local = functions.filter((r) =>
+    scope ? r.data.parent_ref === scope.id : !functions.some((p) => p.id === r.data.parent_ref),
+  );
+  const visible = new Set(
+    [...local, ...(scope ? [scope] : [])].flatMap((r) => items(r.data.component_refs)),
+  );
   for (const owner of rows) {
     const { id, kind, data: d } = owner;
     function node(key = id, type = kind, title = d.name || id, value = d) {
@@ -43,16 +55,29 @@ export function diagram(view: View, rows: Row[]): Diagram {
     if (view === 'Topology') {
       if (kind === 'ecus' || kind === 'networks') node();
       if (kind === 'networks')
-        d.nodes?.forEach((ecu: string, i: number) => link(ecu, id, d.bus_type, 'nodes', i));
+        items(d.nodes).forEach((ecu: string, i: number) => link(ecu, id, d.bus_type, 'nodes', i));
     } else if (view === 'Deployment') {
       if (kind === 'ecus' || kind === 'logical_components') node();
-      if (kind === 'software_allocations') link(d.component_ref, d.ecu_ref, d.partition || 'Deployed');
-    } else if (view === 'Functions') {
+      if (kind === 'software_allocations')
+        link(d.component_ref, d.ecu_ref, d.partition || 'Deployed');
+    } else if (view === 'Functions' || view === 'Interfaces') {
+      if (
+        view === 'Functions' &&
+        kind === 'functions' &&
+        (local.includes(owner) || scope === owner)
+      ) {
+        node();
+        if (scope && owner !== scope) link(scope.id, id, 'Decomposes', 'parent_ref');
+        items(d.component_refs).forEach((ref, i) =>
+          link(id, ref, 'Implements', 'component_refs', i),
+        );
+      }
+      if (view === 'Functions' && functions.length && !visible.has(id)) continue;
       if (kind === 'logical_components') {
         node();
         for (const side of ['inputs', 'outputs']) {
           const input = side === 'inputs';
-          for (const p of d[side] ?? []) {
+          for (const p of items(d[side])) {
             const key = id + (input ? '.in.' : '.out.') + p.name;
             node(key, input ? 'input' : 'output', p.name, p);
             link(input ? key : id, input ? id : key, input ? 'in' : 'out', '');
@@ -60,13 +85,13 @@ export function diagram(view: View, rows: Row[]): Diagram {
         }
       }
       if (kind === 'functional_chains')
-        d.steps?.forEach((s: Data, i: number) =>
+        items(d.steps).forEach((s: Data, i: number) =>
           link(s.from ?? s.from_port, s.to ?? s.to_port, d.name, 'steps', i),
         );
     } else if (view === 'Network') {
       if (['signals', 'services', 'networks', 'frames'].includes(kind)) node();
       if (kind === 'frames')
-        d.signals?.forEach((s: Data, i: number) =>
+        items(d.signals).forEach((s: Data, i: number) =>
           link(s.signal_ref, id, 'Bit ' + s.start_bit, 'signals', i),
         );
       if (kind === 'communication_bindings') {
@@ -77,7 +102,7 @@ export function diagram(view: View, rows: Row[]): Diagram {
     } else if (view === 'Power' || view === 'Harness') {
       if (kind === 'power_domains') {
         if (view === 'Power') node();
-        for (const ch of d.channels ?? []) {
+        for (const ch of items(d.channels)) {
           node(ch.id, 'fuse', ch.name, { ...ch, kind: 'fuse', fuse_ref: ch.id });
           if (view === 'Power') link(id, ch.id, ch.rated_current_a + ' A', '');
         }
@@ -89,16 +114,16 @@ export function diagram(view: View, rows: Row[]): Diagram {
             link(d[field].source_ref, id, field === 'power_in' ? 'Primary' : 'Backup', field);
       }
       if (kind === 'harnesses' && view === 'Harness') {
-        for (const spl of d.splices ?? [])
+        for (const spl of items(d.splices))
           node(spl.id, 'splice', spl.name, { kind: 'splice', splice_ref: spl.id });
-        for (const conn of d.inline_connectors ?? [])
-          for (const cavity of conn.cavities ?? [])
+        for (const conn of items(d.inline_connectors))
+          for (const cavity of items(conn.cavities))
             node(conn.id + '/' + cavity, 'inline', conn.name + ' · ' + cavity, {
               kind: 'inline',
               inline_ref: conn.id,
               cavity,
             });
-        d.wires?.forEach((w: Data, i: number) =>
+        items(d.wires).forEach((w: Data, i: number) =>
           link(
             endpoint(w.from ?? w.from_end),
             endpoint(w.to ?? w.to_end),
@@ -111,8 +136,8 @@ export function diagram(view: View, rows: Row[]): Diagram {
     }
     if (view === 'Harness' || view === 'Pinout') {
       if (kind === 'ecus')
-        for (const c of d.connectors ?? [])
-          for (const p of c.pins ?? []) {
+        for (const c of items(d.connectors))
+          for (const p of items(c.pins)) {
             node(pin(id, c.id, p.pin), 'ecu_pin', (d.name || id) + ' · ' + p.pin, {
               kind: 'ecu_pin',
               ecu_ref: id,
@@ -125,15 +150,15 @@ export function diagram(view: View, rows: Row[]): Diagram {
         if (kind === 'networks') node();
         if (kind === 'logical_components')
           for (const side of ['inputs', 'outputs'])
-            for (const p of d[side] ?? [])
+            for (const p of items(d[side]))
               node(id + (side === 'inputs' ? '.in.' : '.out.') + p.name, 'port', p.name, p);
         if (kind === 'pinout_mappings')
           link(pin(d.ecu_ref, d.connector_id, d.pin), d.logical_ref, d.expected_role);
       }
     }
     if (view === 'States' && kind === 'state_machines') {
-      for (const s of d.states ?? []) node(id + '::' + s.name, 'state', s.name, s);
-      d.transitions?.forEach((t: Data, i: number) =>
+      for (const s of items(d.states)) node(id + '::' + s.name, 'state', s.name, s);
+      items(d.transitions).forEach((t: Data, i: number) =>
         link(
           id + '::' + (t.from ?? t.from_state),
           id + '::' + (t.to ?? t.to_state),
@@ -168,6 +193,8 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
   });
   const append = (owner: Row, k: string, item: any) =>
     update(owner, { [k]: [...(owner.data[k] ?? []), item] });
+  if (pair === 'functions>functions') return update(b.owner, { parent_ref: a.id });
+  if (pair === 'functions>logical_components') return append(a.owner, 'component_refs', b.id);
   if (pair === 'ecus>networks' || pair === 'networks>ecus') {
     const [ecu, bus] = a.kind === 'ecus' ? [a, b] : [b, a];
     if (bus.value.nodes?.includes(ecu.id)) throw Error('This ECU is already connected.');
@@ -179,7 +206,9 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
     if (a.value.interface_ref !== b.value.interface_ref)
       throw Error('Select ports with matching interfaces.');
     const step = { from: a.id, to: b.id, interface: a.value.interface_ref };
-    return container ? append(container, 'steps', step) : create('functional_chains', { steps: [step] });
+    return container
+      ? append(container, 'steps', step)
+      : create('functional_chains', { steps: [step] });
   }
   if (pair === 'signals>frames')
     return append(b.owner, 'signals', { signal_ref: a.id, start_bit: 0, byte_order: 'intel' });
@@ -198,11 +227,18 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
       },
     });
   if (pair === 'networks>networks' && view === 'Network')
-    return create('signal_routings', { source_bus_ref: a.id, target_bus_ref: b.id, signal_ref: '' });
+    return create('signal_routings', {
+      source_bus_ref: a.id,
+      target_bus_ref: b.id,
+      signal_ref: '',
+    });
   if (pair === 'fuse>ecus') {
     if (b.value.power_in_redundant) throw Error('Disconnect an existing power input first.');
     return update(b.owner, {
-      [b.value.power_in ? 'power_in_redundant' : 'power_in']: { source_ref: a.id, max_current_a: 1 },
+      [b.value.power_in ? 'power_in_redundant' : 'power_in']: {
+        source_ref: a.id,
+        max_current_a: 1,
+      },
     });
   }
   if (pair === 'ecu_pin>port' || pair === 'ecu_pin>networks') {
@@ -231,7 +267,8 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
 export const instructions: Partial<Record<View, string>> = {
   Topology: 'ECU → Bus',
   Deployment: 'Component → ECU',
-  Functions: 'Output → Input',
+  Functions: 'Double-click to explore · Function → Child or Component',
+  Interfaces: 'Output → Input',
   Network: 'Signal → Frame · Frame / Service → Bus · Bus → Bus',
   Power: 'Fuse → ECU',
   Pinout: 'Pin → Bus / Port',

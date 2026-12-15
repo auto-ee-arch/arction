@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections import Counter
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -90,21 +91,37 @@ def merge(old: Any, value: Any) -> Any:
 
 
 def identity(item: Record) -> str:
-    return str(item.get("id", item.get("failure_mode_id", "")))
+    value = item.get("id", item.get("failure_mode_id"))
+    return value if isinstance(value, str) else ""
 
 
 def entities(docs: dict[str, Record]) -> list[Record]:
-    rows = [
+    """Address incomplete rows by source position without adding keys to the YAML."""
+    rows: list[Record] = [
         {"kind": "project", "file": "arction.yaml", "id": "@project", "data": docs["arction.yaml"]}
     ]
     for name, doc in docs.items():
         if name == "arction.yaml":
             continue
         for kind, entries in doc.items():
+            # Keep malformed collections in the source. The compiler reports them
+            # while other collections remain editable.
             if kind not in LAYERS or not isinstance(entries, list):
-                raise ValueError(f"Invalid collection {kind} in {name}")
-            for item in entries:
-                if not isinstance(item, dict) or not identity(item):
-                    raise ValueError(f"Missing identifier in {name}: {kind}")
-                rows.append({"kind": kind, "file": name, "id": identity(item), "data": item})
+                continue
+            for index, item in enumerate(entries):
+                if isinstance(item, dict):
+                    rows.append(
+                        {
+                            "kind": kind,
+                            "file": name,
+                            "id": identity(item),
+                            "data": item,
+                            "index": index,
+                        }
+                    )
+    counts = Counter(row["id"] for row in rows)
+    for row in rows[1:]:
+        key = row["id"]
+        if not key or key.startswith("@") or counts[key] > 1:
+            row["id"] = f"@draft:{row['file']}:{row['kind']}:{row['index']}"
     return rows

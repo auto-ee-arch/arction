@@ -4,7 +4,7 @@
 
 ## Arction Studio for Windows
 
-[Arction Studio](src/desktop/README.md) opens a local project folder or `arction.yaml` for offline editing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
+[Arction Studio](src/desktop/README.md) creates new projects and opens existing local folders or `arction.yaml` for offline editing. Start with requirements, decompose functions and preview generated interfaces, topology, deployment and variants. Save incomplete designs and resolve errors before releasing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
 
 ## Core Principles
 
@@ -20,6 +20,9 @@ All dependencies and tooling run inside Docker (`python:3.12-slim`) with no loca
 ```bash
 # Build the development container
 docker compose build dev
+
+# Create an editable architecture and open designs/vehicle in Studio
+docker compose run --rm dev arction init designs/vehicle --scope vehicle --variant Base --variant Premium
 
 # Stage 1-2: Validate schema, references, uniqueness, and variant expressions across all trims
 docker compose run --rm dev arction check examples/auto_headlight_poc --all-variants

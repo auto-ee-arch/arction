@@ -64,6 +64,9 @@ class ArctionConfig(StrictModel):
     """Top-level arction.yaml project manifest."""
 
     project_name: str = Field(min_length=1)
+    design_scope: str | None = Field(default=None, min_length=1)
+    author: str = ""
+    project_version: str = ""
     schema_version: Literal["1.0", "1.1"] = "1.0"
     description: str = ""
     default_variant: Identifier | None = None

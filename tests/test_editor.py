@@ -75,24 +75,76 @@ def test_references_and_rollback(project: ProjectSession, monkeypatch: pytest.Mo
     assert not ProjectSession(project.root).report.issues
 
 
-def test_save_guards(project: ProjectSession) -> None:
+def test_design_errors_survive_save_but_external_changes_block(project: ProjectSession) -> None:
     row = rpc(project, "entity.get", id=FRAME)
     row["data"]["signals"][0]["signal_ref"] = "sig:missing"
     rpc(project, "entity.update", **row)
+    rpc(project, "project.save")
     with pytest.raises(ValueError, match="GRAPH"):
-        rpc(project, "project.save", allowDrc=True)
+        ProjectSession(project.root).report.check()
     rpc(project, "history.undo")
     row = rpc(project, "entity.get", id=FRAME)
     row["data"]["signals"][0]["start_bit"] = 15
     state = rpc(project, "entity.update", **row)
     assert any(i.get("drc") and i["severity"] == "ERROR" for i in state["issues"])
+    rpc(project, "project.save")
     with pytest.raises(ValueError, match="DRC"):
-        rpc(project, "project.save")
-    rpc(project, "project.save", allowDrc=True)
+        ProjectSession(project.root).report.check()
     rpc(project, "history.undo")
     (project.root / "arction.yaml").write_text("# changed", encoding="utf-8")
     with pytest.raises(ValueError, match="outside"):
         rpc(project, "project.save")
+
+
+def test_batch_rollback_and_undo_after_save(project: ProjectSession) -> None:
+    original = read_sources(project.root)
+    updated = rpc(project, "entity.get", id="@project")
+    updated["data"]["description"] = "New description"
+    created = {
+        "create": True,
+        "kind": "requirements",
+        "data": {"title": "In progress"},
+        "file": "requirements/draft.yaml",
+    }
+    with pytest.raises(ValueError, match="layer"):
+        rpc(project, "project.batch", rows=[updated, created, {**created, "file": "safety/x.yaml"}])
+    assert project.sources == original and project.version == 0
+    rpc(project, "project.batch", rows=[updated, created])
+    assert project.version == 1
+    assert len(rpc(project, "history.undo")["dirty"]) == 0
+    rpc(project, "history.redo")
+    rpc(project, "project.save")
+    assert (project.root / created["file"]).is_file()
+    assert len(rpc(project, "history.undo")["dirty"]) == 2
+    assert "-  - title: In progress" in rpc(project, "project.diff")["diff"]
+    rpc(project, "project.save")
+    assert read_sources(project.root) == original
+
+
+def test_repair_draft_ids_and_incomplete_objects(project: ProjectSession) -> None:
+    path = "requirements/draft.yaml"
+    entry = {"file": path, "kind": "requirements"}
+    for data in [
+        {},
+        {"id": "REQ-A", "title": "Original"},
+        {"id": "REQ-A", "title": "Duplicate"},
+    ]:
+        rpc(project, "entity.create", **entry, data=data)
+    rpc(project, "project.save")
+    assert "@draft:" not in (project.root / path).read_text()
+    opened = ProjectSession(project.root)
+    rows = [r for r in opened.rows if r["file"] == path]
+    assert len({r["id"] for r in rows}) == 3
+    assert {issue["field"] for issue in opened.report.issues} == {"id", "title"}
+    assert all(issue["id"] == rows[0]["id"] for issue in opened.report.issues)
+    rpc(opened, "entity.update", id=rows[0]["id"], data={"id": "REQ-B", "title": "New"})
+    assert any(
+        i["code"] == "GRAPH-DUP-ID" and i["id"] == rows[2]["id"] for i in opened.report.issues
+    )
+    rpc(opened, "entity.delete", id=rows[2]["id"])
+    assert rpc(opened, "entity.get", id="REQ-A")["data"]["title"] == "Original"
+    rpc(opened, "project.save")
+    assert not ProjectSession(project.root).report.issues
 
 
 def test_create_delete_paths_and_plugins(project: ProjectSession) -> None:
@@ -136,3 +188,40 @@ def test_nested_rename_and_feature_expression(project: ProjectSession) -> None:
     assert not project.report.issues
     assert "headlight_type" not in "".join(project.sources.values())
     rpc(project, "project.save")
+
+
+def test_local_draft_restore_and_discard(project: ProjectSession) -> None:
+    before = read_sources(project.root)
+    rpc(project, "entity.create", kind="requirements", file="requirements/draft.yaml", data={})
+    assert read_sources(project.root) == before
+    restarted = ProjectSession(project.root)
+    assert restarted.state()["recovery"] == "available"
+    with pytest.raises(ValueError, match="Restore or discard"):
+        rpc(restarted, "project.save")
+    restored = rpc(restarted, "project.restore")
+    assert restored["dirty"] == ["requirements/draft.yaml"]
+    assert restored["issues"] and restored["undo"]
+    rpc(restarted, "history.undo")
+    assert not restarted.store.snapshot.exists()
+    rpc(restarted, "history.redo")
+    rpc(restarted, "project.save")
+    assert not restarted.store.snapshot.exists()
+    rpc(restarted, "history.undo")
+    after = ProjectSession(project.root)
+    assert after.state()["recovery"] == "available"
+    assert not rpc(after, "project.discard")["dirty"]
+    assert not after.store.snapshot.exists()
+    assert after.report.issues
+
+
+def test_recovery_conflict_never_overwrites(project: ProjectSession) -> None:
+    rpc(project, "entity.create", kind="requirements", file="requirements/new.yaml", data={})
+    manifest = project.root / "arction.yaml"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    saved = read_sources(project.root)
+    restarted = ProjectSession(project.root)
+    assert restarted.state()["recovery"] == "conflict"
+    with pytest.raises(ValueError, match="conflict"):
+        rpc(restarted, "project.restore")
+    rpc(restarted, "project.discard")
+    assert read_sources(project.root) == saved

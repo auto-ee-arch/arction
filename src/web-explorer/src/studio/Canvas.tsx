@@ -35,9 +35,9 @@ function Card({ data, selected }: NodeProps<Node<{ part: Part }>>) {
       <div className="inline" style={{ color }}>
         <Icon size={15} />
         <strong>{singular[kind] ?? label(kind)}</strong>
-        <span className="clip">{value.asil ?? value.bus_type ?? value.role}</span>
+        <span className="clip">{String(value.asil ?? value.bus_type ?? value.role ?? '')}</span>
       </div>
-      <div className="clip">{title}</div>
+      <div className="clip">{String(title)}</div>
       <small className="clip">{id}</small>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -51,6 +51,7 @@ type Props = {
   storage: string;
   selected?: string;
   readOnly: boolean;
+  enter?: (id: string) => void;
   pick: (id: string, part: string) => void;
   link: (a: Part, b: Part) => void;
   edge: (edge: Link) => void;
@@ -67,7 +68,18 @@ export function localLayout(key: string): Positions {
 export function storePosition(key: string, id: string, position: XYPosition) {
   localStorage.setItem(key, JSON.stringify({ ...localLayout(key), [id]: position }));
 }
-function Scene({ diagram, view, storage, selected, readOnly, pick, link, edge, create }: Props) {
+function Scene({
+  diagram,
+  view,
+  storage,
+  selected,
+  readOnly,
+  enter,
+  pick,
+  link,
+  edge,
+  create,
+}: Props) {
   const flow = useReactFlow();
   const [positions, setPositions] = useState<Positions>({});
   const [layout, setLayout] = useState(0);
@@ -129,7 +141,8 @@ function Scene({ diagram, view, storage, selected, readOnly, pick, link, edge, c
       onDrop={(e) => {
         e.preventDefault();
         const kind = e.dataTransfer.getData('application/arction');
-        if (!readOnly && kind) create(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
+        if (!readOnly && kind)
+          create(kind, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       }}
     >
       <ReactFlow
@@ -141,6 +154,9 @@ function Scene({ diagram, view, storage, selected, readOnly, pick, link, edge, c
         nodesConnectable={!readOnly}
         deleteKeyCode={null}
         nodesDraggable
+        onNodeDoubleClick={(_, n) => {
+          if (n.data.part.kind === 'functions') enter?.(n.id);
+        }}
         onNodeClick={(_, n) => pick(n.data.part.owner.id, n.id)}
         onEdgeClick={(_, e) => {
           const entry = diagram.edges.find((a) => a.id === e.id);
@@ -149,7 +165,8 @@ function Scene({ diagram, view, storage, selected, readOnly, pick, link, edge, c
         onNodesChange={(changes) =>
           setPositions((prev) => {
             const next = { ...prev };
-            for (const c of changes) if (c.type === 'position' && c.position) next[c.id] = c.position;
+            for (const c of changes)
+              if (c.type === 'position' && c.position) next[c.id] = c.position;
             return next;
           })
         }

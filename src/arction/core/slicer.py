@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TypeVar
 
+from arction.core.design import function_requirements
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject
 from arction.core.variant_expr import evaluate_variant_spec
@@ -112,6 +113,16 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             comp.model_copy(update={"inputs": active_inputs, "outputs": active_outputs})
         )
     active_comp_ids = {c.id for c in sliced_components}
+
+    # A function can list alternative implementations for different trims.
+    # An active child still requires its parent in the current variant.
+    sliced_functions = [
+        fn.model_copy(
+            update={"component_refs": [c for c in fn.component_refs if c in active_comp_ids]}
+        )
+        for fn in project.functions
+        if _is_active(fn.variants, variant, features)
+    ]
 
     sliced_chains: list[FunctionalChain] = []
     for chain in project.functional_chains:
@@ -355,6 +366,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
     kept_ids = _collect_surviving_ids(
         entity_groups=(
             sliced_reqs,
+            sliced_functions,
             sliced_components,
             sliced_chains,
             sliced_state_machines,
@@ -383,6 +395,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         root=project.root,
         config=project.config,
         requirements=sliced_reqs,
+        functions=sliced_functions,
         logical_components=sliced_components,
         functional_chains=sliced_chains,
         state_machines=sliced_state_machines,
@@ -763,9 +776,28 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                 _strip_variant_expr(dtc.model_copy(update={"signal_refs": pruned_sigs}))
             )
 
+    # Do not expose functions for other ECUs or the full decomposition tree.
+    kept_fn_ids = {
+        fn.id for fn in graph.functions.values() if kept_comp_ids.intersection(fn.component_refs)
+    }
+    kept_functions = [
+        _strip_variant_expr(
+            fn.model_copy(
+                update={
+                    "component_refs": [c for c in fn.component_refs if c in kept_comp_ids],
+                    "parent_ref": fn.parent_ref if fn.parent_ref in kept_fn_ids else None,
+                    "req_refs": sorted(set(function_requirements(graph, fn.id))),
+                }
+            )
+        )
+        for fn in graph.sorted_values(graph.functions)
+        if fn.id in kept_fn_ids
+    ]
+
     # 6. Retain only requirements referenced by surviving entities
     needed_req_ids: set[str] = set()
     for entity in (
+        *kept_functions,
         *kept_comps,
         *kept_state_machines,
         *kept_signals,
@@ -788,7 +820,16 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             needed_req_ids.update(ch.req_refs)
 
     kept_reqs = [
-        graph.requirements[rid].model_copy(update={"variants": ["all"]})
+        graph.requirements[rid].model_copy(
+            update={
+                "variants": ["all"],
+                "parent_ref": (
+                    graph.requirements[rid].parent_ref
+                    if graph.requirements[rid].parent_ref in needed_req_ids
+                    else None
+                ),
+            }
+        )
         for rid in sorted(needed_req_ids)
         if rid in graph.requirements
     ]
@@ -796,6 +837,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
     kept_ids = _collect_surviving_ids(
         entity_groups=(
             kept_reqs,
+            kept_functions,
             kept_comps,
             kept_state_machines,
             kept_signals,
@@ -819,6 +861,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
     sliced_config = graph.config.model_copy(
         update={
             "default_variant": None,
+            "design_scope": None,
             "alm": AlmSettings(),
             "sysml": SysmlSettings(),
             "drc": clean_drc_cfg,
@@ -828,6 +871,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         root=Path("."),
         config=sliced_config,
         requirements=kept_reqs,
+        functions=kept_functions,
         logical_components=kept_comps,
         functional_chains=[],
         state_machines=kept_state_machines,

@@ -4,6 +4,8 @@ import type { GraphPayload } from '../types/graph';
 export type Data = Record<string, any>;
 export type Row = { id: string; kind: string; file: string; data: Data };
 export type Issue = {
+  field?: string;
+  hint?: string;
   code: string;
   message: string;
   severity: string;
@@ -14,6 +16,7 @@ export type Issue = {
   line?: number;
 };
 export type State = {
+  recovery?: 'available' | 'conflict' | null;
   root: string;
   rows: Row[];
   files: string[];
@@ -27,7 +30,11 @@ export type State = {
   active: Record<string, string[]>;
 };
 export type Snapshot = { graph: GraphPayload; preview: Record<string, Data> };
-export type Draft = Row & { create?: boolean; relation?: boolean; position?: { x: number; y: number } };
+export type Draft = Row & {
+  create?: boolean;
+  relation?: boolean;
+  position?: { x: number; y: number };
+};
 export type Reference = { id: string; file: string; path: string };
 declare global {
   interface Window {
@@ -41,9 +48,13 @@ declare global {
 }
 
 export const views = [
+  'Requirements',
+  'Functions',
+  'Interfaces',
   'Topology',
   'Deployment',
-  'Functions',
+  'Variants',
+  'Traceability',
   'Network',
   'Power',
   'Pinout',
@@ -55,10 +66,20 @@ export const views = [
 ] as const;
 export type View = (typeof views)[number];
 export const palettes: Partial<Record<View, string[]>> = {
+  Requirements: ['requirements'],
+  Interfaces: ['logical_components', 'functional_chains', 'signals', 'services'],
+  Variants: ['variants', 'features'],
   Topology: ['ecus', 'networks'],
   Deployment: ['logical_components', 'ecus', 'software_allocations'],
-  Functions: ['logical_components', 'functional_chains', 'signals', 'services'],
-  Network: ['signals', 'frames', 'services', 'networks', 'communication_bindings', 'signal_routings'],
+  Functions: ['functions', 'logical_components'],
+  Network: [
+    'signals',
+    'frames',
+    'services',
+    'networks',
+    'communication_bindings',
+    'signal_routings',
+  ],
   Power: ['power_domains', 'ecus'],
   Pinout: ['ecus', 'logical_components', 'networks', 'pinout_mappings'],
   Harness: ['harnesses', 'ecus', 'power_domains'],
@@ -68,11 +89,16 @@ export function label(name: string) {
   return name
     .replaceAll('_', ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
-    .replace(/\b(Id|Ecu|Ecus|Asil|Can|Drc|Crc|Fmea|Dlc|Ip|Vlan|Did|Dtc|Dids|Dtcs|Alm|E2e)\b/g, (s) =>
-      s.toUpperCase(),
+    .replace(
+      /\b(Id|Ecu|Ecus|Asil|Can|Drc|Crc|Fmea|Dlc|Ip|Vlan|Did|Dtc|Dids|Dtcs|Alm|E2e)\b/g,
+      (s) => s.toUpperCase(),
     );
 }
 export const singular: Record<string, string> = {
+  functions: 'Function',
+  requirements: 'Requirement',
+  variants: 'Variant',
+  features: 'Feature',
   ecus: 'ECU',
   networks: 'Bus',
   logical_components: 'Component',
@@ -111,9 +137,11 @@ export function initial(root: Data, schema: Data): any {
     return Object.fromEntries(
       (s.required ?? []).map((k: string) => [k, initial(root, s.properties[k])]),
     );
-  if (s.type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => initial(root, s.items));
+  if (s.type === 'array')
+    return Array.from({ length: s.minItems ?? 0 }, () => initial(root, s.items));
   if (s.type === 'boolean') return false;
-  if (s.type === 'integer' || s.type === 'number') return s.minimum ?? (s.exclusiveMinimum ?? 0) + 1;
+  if (s.type === 'integer' || s.type === 'number')
+    return s.minimum ?? (s.exclusiveMinimum ?? 0) + 1;
   return '';
 }
 export function newRow(project: State, kind: string, data: Data = {}): Draft {

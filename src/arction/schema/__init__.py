@@ -19,6 +19,7 @@ from arction.schema.deployment import (
     SoftwareAllocation,
 )
 from arction.schema.functional import (
+    Function,
     FunctionalChain,
     FunctionalChainStep,
     FunctionalFile,
@@ -89,6 +90,7 @@ __all__ = [
     "Frame",
     "FrameBinding",
     "FrameSignalMapping",
+    "Function",
     "FunctionalChain",
     "FunctionalChainStep",
     "FunctionalFile",

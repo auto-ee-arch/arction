@@ -14,6 +14,8 @@ class RequirementStub(StrictModel):
 
     id: ReqId
     title: str = Field(min_length=1)
+    kind: str | None = Field(default=None, min_length=1)
+    parent_ref: ReqId | None = None
     description: str = ""
     asil: ASIL = ASIL.QM
     source: str = "local"

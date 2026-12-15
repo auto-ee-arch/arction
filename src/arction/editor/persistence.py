@@ -71,12 +71,45 @@ def _replace(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def differences(base: Sources, docs: Sources) -> list[str]:
+    return [k for k in sorted(base.keys() | docs.keys()) if base.get(k) != docs.get(k)]
+
+
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
         home = Path(os.environ.get("LOCALAPPDATA", Path.home()))
         key = hashlib.sha256(os.fsencode(os.path.normcase(root))).hexdigest()
         self.journal = home / "ArctionStudio" / "recovery" / (key + ".json")
+        self.snapshot = self.journal.with_suffix(".draft")
+
+    def autosave(self, base: Sources, current: Sources) -> None:
+        if current == base:
+            self.snapshot.unlink(missing_ok=True)
+            return
+        _replace(self.snapshot, json.dumps({"base": base, "sources": current}))
+
+    def pending(self, base: Sources) -> tuple[str | None, Sources | None]:
+        if not self.snapshot.exists():
+            return None, None
+        try:
+            data = json.loads(self.snapshot.read_text(encoding="utf-8"))
+            sources = data["sources"]
+            if not isinstance(sources, dict) or "arction.yaml" not in sources:
+                raise ValueError("Invalid snapshot")
+            for name, text in sources.items():
+                target(self.root, name)
+                if not isinstance(text, str):
+                    raise ValueError("Invalid document")
+            if sources == base:
+                # The last commit completed before its draft could be removed.
+                self.snapshot.unlink()
+                return None, None
+            if data["base"] == base:
+                return "available", sources
+        except (KeyError, TypeError, ValueError):
+            pass
+        return "conflict", None
 
     def recover(self) -> None:
         if not self.journal.exists():
@@ -95,8 +128,8 @@ class Store:
                 _replace(path, before)
         self.journal.unlink()
 
-    def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], None]) -> None:
-        changes = {k: (base.get(k), v) for k, v in docs.items() if base.get(k) != v}
+    def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], object]) -> None:
+        changes = {k: (base.get(k), docs.get(k)) for k in differences(base, docs)}
         if read_sources(self.root) != base:
             raise ValueError(
                 "Files changed outside Studio. Review the diff and reopen the project."
@@ -111,7 +144,10 @@ class Store:
                 path = target(self.root, name)
                 if (path.read_bytes().decode("utf-8") if path.exists() else None) != before:
                     raise ValueError(f"Concurrent modification: {name}")
-                _replace(path, after)
+                if after is None:
+                    path.unlink()
+                else:
+                    _replace(path, after)
             saved = read_sources(self.root)
             if docs != saved:
                 raise ValueError("Saved files differ from the validated snapshot.")

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from jinja2 import Environment
 
+from arction.core.design import expand_design_traces
 from arction.core.graph import ArchitectureGraph
 from arction.drc.network import BusLoadResult, compute_bus_loads
 from arction.schema.deployment import SignalRouting
@@ -397,6 +398,7 @@ def render_icd_markdown(
         if data.get("kind") == "TRACES_TO_REQ" and v in req_links:
             req_links[v].add(u)
 
+    expand_design_traces(graph, req_links)
     req_rows = [
         _ReqRow(
             req_id=req.id,

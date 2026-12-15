@@ -38,10 +38,24 @@ async function smoke() {
       assert.equal(await logo.evaluate((image) => new URL(image.src).pathname.split('/').pop()), 'Arction_1.png');
     }
     await checkLogo();
-    await app.evaluate(({ dialog }, folder) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
-    }, root);
-    await page.getByText('Open project folder').click();
+    await app.evaluate(({ dialog }, [parent, folder]) => {
+      dialog.showOpenDialog = async (_window, options) => ({
+        canceled: false,
+        filePaths: [['Choose parent folder', 'Choose release folder'].includes(options.title) ? parent : folder],
+      });
+    }, [temp, root]);
+    await page.getByText('New Architecture').click();
+    await page.getByLabel('Project name').fill('Headlight');
+    await page.getByLabel('Choose location').click();
+    await page.getByText('Next', { exact: true }).click();
+    await page.getByLabel('Single feature').click();
+    await page.getByText('Next', { exact: true }).click();
+    await page.getByText('Next', { exact: true }).click();
+    await page.getByText('Create', { exact: true }).click();
+    await page.locator('.projectName').filter({ hasText: 'Headlight' }).waitFor();
+    assert.match(fs.readFileSync(path.join(temp, 'Headlight/arction.yaml'), 'utf8'), /design_scope: feature/);
+    await require('./headlight.cjs').designHeadlight(page, temp);
+    await page.getByTitle('Open project folder (Ctrl+O)').click();
     await page.locator('.part').first().waitFor();
     await checkLogo();
     await page.locator('.part[title="ecu:zonal_front"]').click();
@@ -69,6 +83,8 @@ async function smoke() {
     await page.getByLabel('Search', { exact: true }).fill('');
     await page.locator('nav').getByText('Topology').click();
     await page.locator('.tools').getByText('Bus', { exact: true }).click();
+    if (!(await page.locator('#source').isVisible()))
+      await page.locator('summary').filter({ hasText: 'Advanced' }).first().click();
     await page.locator('#source').fill('topology/bus-smoke.yaml');
     await page.getByLabel(/^ID /).first().fill('bus:smoke');
     await page

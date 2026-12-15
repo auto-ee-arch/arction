@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, useRef, type CSSProperties } from 'react';
 import {
   Background,
   ConnectionMode,
@@ -74,6 +74,11 @@ function DeviceCard({ data, selected }: NodeProps<Node<CardData>>) {
     width: n.width,
     height: n.height,
   } as CSSProperties;
+  const fullName = String(title);
+  const compact = fullName.replace(
+    /^(Zone|Domain) controller (\d+) (CAN(?: FD)?|LIN) (\d+)( peripheral)?$/,
+    '$1 $2 · $3 $4',
+  );
   const speed = [v.bitrate_kbps, v.data_bitrate_kbps].filter(Boolean).join(' / ');
   const classes = [
     'part',
@@ -95,7 +100,9 @@ function DeviceCard({ data, selected }: NodeProps<Node<CardData>>) {
         {bus && showSpeed && speed && <span className="clip">{speed} kb/s</span>}
         {error && <AlertCircle size={15} aria-label="Design error" />}
       </div>
-      <strong className="clip">{String(title)}</strong>
+      <strong className="clip" title={fullName}>
+        {compact}
+      </strong>
       {showIds && <small className="clip">{id}</small>}
       {n.switches.map((sw, i) => (
         <div
@@ -187,6 +194,7 @@ function Scene({
   highlight,
 }: Options) {
   const flow = useReactFlow();
+  const canvas = useRef<HTMLDivElement>(null);
   const key = 'physical-routes:' + storage;
   const [routes, setRoutes] = useState<Routes>(() => readRoutes(key));
   const [active, setActive] = useState('');
@@ -197,17 +205,48 @@ function Scene({
     () => physicalLayout(diagram, { ...positions, ...drag }, routes, showPorts, showIds, showSpeed),
     [diagram, positions, drag, routes, showPorts, showIds, showSpeed],
   );
-  const subject = cables.find((c) => c.link.id === active && c.link.owner.id === selected);
-  const wire = routes[active] ?? blank;
+  const subject = cables.find(
+    (c) => c.link.owner.id === selected && (c.link.id === active || c.link.id === selected),
+  );
+  const routeId = subject?.link.id ?? active;
+  const wire = routes[routeId] ?? blank;
   const highlighted = new Set(highlight);
   const dimmed = (id: string) => highlighted.size > 0 && !highlighted.has(id);
-  const fitKey = JSON.stringify([diagram.nodes.map((n) => n.id), showPorts, showIds, reset]);
+  const fitKey = JSON.stringify([
+    nodes.map((n) => [n.part.id, n.width, n.height]),
+    diagram.edges.map((e) => e.id),
+    reset,
+  ]);
   useEffect(() => {
     if (active && !subject) setActive('');
   }, [active, subject]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      void flow.fitView({ padding: 0.18, maxZoom: 1.15 });
+      // Newly added devices may not yet be measured by React Flow. Fit the
+      // complete computed layout instead of only the previously mounted nodes.
+      if (!canvas.current || !nodes.length) return;
+      const { clientWidth, clientHeight } = canvas.current;
+      let left = Math.min(...nodes.map((n) => n.x), ...trunks.map((t) => t.start.x));
+      let right = Math.max(...nodes.map((n) => n.x + n.width), ...trunks.map((t) => t.end.x));
+      let top = Math.min(...nodes.map((n) => n.y), ...trunks.map((t) => t.start.y));
+      let bottom = Math.max(...nodes.map((n) => n.y + n.height), ...trunks.map((t) => t.start.y));
+      for (const cable of cables) {
+        for (const point of cable.points) {
+          left = Math.min(left, point.x);
+          right = Math.max(right, point.x);
+          top = Math.min(top, point.y);
+          bottom = Math.max(bottom, point.y);
+        }
+      }
+      const zoom = Math.max(
+        0.05,
+        Math.min(1.15, (clientWidth - 80) / (right - left), (clientHeight - 110) / (bottom - top)),
+      );
+      void flow.setViewport({
+        x: (clientWidth - (left + right) * zoom) / 2,
+        y: (clientHeight - 36 - (top + bottom) * zoom) / 2,
+        zoom,
+      });
     });
     return () => cancelAnimationFrame(frame);
   }, [flow, fitKey]);
@@ -262,6 +301,7 @@ function Scene({
 
   return (
     <div
+      ref={canvas}
       className="canvas physical"
       onDragOver={(e) => {
         e.preventDefault();
@@ -388,7 +428,7 @@ function Scene({
                     return;
                   const p = pointer(event);
                   update(
-                    active,
+                    routeId,
                     { ...wire, points: wire.points.map((v, i) => (i === index ? p : v)) },
                     save,
                   );
@@ -406,7 +446,7 @@ function Scene({
                     onDoubleClick={(evt) => {
                       evt.stopPropagation();
                       if (!wire.locked)
-                        update(active, {
+                        update(routeId, {
                           ...wire,
                           points: wire.points.filter((_, i) => i !== index),
                         });
@@ -443,7 +483,7 @@ function Scene({
               onClick={() => {
                 const points =
                   wire.points.length || wire.locked ? wire.points : lockPoints(subject.points);
-                update(active, { locked: !wire.locked, points });
+                update(routeId, { locked: !wire.locked, points });
               }}
             >
               {wire.locked ? <Unlock size={13} /> : <Lock size={13} />}
@@ -452,7 +492,7 @@ function Scene({
             <button
               type="button"
               disabled={wire.locked || !wire.points.length}
-              onClick={() => update(active, blank)}
+              onClick={() => update(routeId, blank)}
             >
               <RotateCcw size={13} />
               Reset route

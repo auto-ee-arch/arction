@@ -22,6 +22,10 @@ import {
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
+import { CableEditor, type CableSeed } from './CableEditor';
+import { NetworkBar, displayDefaults } from './NetworkBar';
+import { PhysicalCanvas } from './PhysicalCanvas';
+import { allNetworks, domains, projectNetwork } from './networkViews';
 import { Canvas, storePosition } from './Canvas';
 import { connect, diagram, disconnect, type Link } from './diagram';
 import { Catalog, DesignBar, Release } from './Design';
@@ -66,6 +70,9 @@ function Logo() {
 function Studio() {
   const [launch, setLaunch] = useState<Launch>();
   const [delivery, setDelivery] = useState(false);
+  const [cable, setCable] = useState<CableSeed>();
+  const [filters, setFilters] = useState(allNetworks);
+  const [display, setDisplay] = useState(displayDefaults);
   const [scope, setScope] = useState('');
   const [project, setProject] = useState<State>();
   const [view, setView] = useState<View>('Topology');
@@ -119,7 +126,17 @@ function Studio() {
     });
   }, [project, snapshot, variant]);
   const activeScope = source.some((r) => r.kind === 'functions' && r.id === scope) ? scope : '';
-  const drawing = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
+  const complete = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
+  const physical = view === 'Topology';
+  const networkView = physical || view === 'Network';
+  const index = useMemo(() => domains(networkView ? source : []), [source, networkView]);
+  const focusNetwork = useMemo(
+    () => projectNetwork(complete, networkView ? source : [], physical, index, filters),
+    [complete, source, networkView, physical, index, filters],
+  );
+  const projection = useMemo(() => focusNetwork(selected), [focusNetwork, selected]);
+  const drawing = networkView ? projection.drawing : complete;
+  const Surface = physical ? PhysicalCanvas : Canvas;
   useEffect(() => {
     api.dirty(modified);
     document.title =
@@ -185,6 +202,8 @@ function Studio() {
     const state: State = { ...base, ...(await request(method, p, base)) };
     setProject(state);
     select(state.rows.some((r) => r.id === id) ? id : '');
+    if (filters.network && !state.rows.some((r) => r.id === filters.network))
+      setFilters(allNetworks);
     if (variant && !state.active[variant]) setVariant('');
     if (state.issues.length) {
       setExpanded(true);
@@ -286,6 +305,8 @@ function Studio() {
           setScope('');
           setLaunch(undefined);
           setDelivery(false);
+          setFilters(allNetworks);
+          setCable(undefined);
           setView(opened.rows[0]?.data.design_scope ? 'Requirements' : 'Topology');
           setContainer('');
           setExpanded(!!opened.issues.length);
@@ -377,9 +398,10 @@ function Studio() {
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (busy || project?.recovery) return;
-      if (delivery || launch) {
+      if (delivery || launch || cable) {
         if (e.key === 'Escape') {
           setDelivery(false);
+          setCable(undefined);
           setLaunch(undefined);
         }
         return;
@@ -572,6 +594,7 @@ function Studio() {
             guarded(() => {
               select('');
               setVariant(v);
+              setFilters(allNetworks);
             });
           }}
         >
@@ -687,6 +710,7 @@ function Studio() {
               key={v}
               onClick={() =>
                 guarded(() => {
+                  if (!['Topology', 'Network'].includes(v)) setFilters(allNetworks);
                   setView(v);
                   setChild('');
                   setEdge(undefined);
@@ -694,11 +718,44 @@ function Studio() {
                 })
               }
             >
-              {v}
+              {v === 'Topology' ? 'Physical Topology' : v === 'Network' ? 'Logical Network' : v}
             </button>
           ))}
         </nav>
         <DesignBar {...designProps} />
+        {networkView && (
+          <NetworkBar
+            {...{ physical, filters, display, setDisplay, projection, selected, pick }}
+            map={index}
+            setFilters={(next) =>
+              guarded(() => {
+                setFilters(next);
+                select(next.network);
+              })
+            }
+            connect={
+              physical && editingMode
+                ? () =>
+                    guarded(() =>
+                      setCable({ a: { ecu: editing?.kind === 'ecus' ? editing.id : '' } }),
+                    )
+                : undefined
+            }
+            jump={(row, link) =>
+              guarded(() => {
+                const keepEcu =
+                  editing?.kind === 'ecus' &&
+                  (!row || index.get(row.id)?.members.includes(selected));
+                const next = keepEcu
+                  ? selected
+                  : (row?.id ?? (projection.related.length ? selected : ''));
+                setFilters({ protocol: '', network: row?.id ?? '' });
+                select(link ?? next);
+                setView(physical ? 'Network' : 'Topology');
+              })
+            }
+          />
+        )}
         {editingMode && ['Interfaces', 'Harness'].includes(view) && (
           <div className="destination inline">
             Add connections to
@@ -716,8 +773,13 @@ function Studio() {
           ) : view === 'Traceability' ? (
             <Traceability rows={source} selected={selected} pick={pick} />
           ) : !graphView ? (
-            <Canvas
+            <Surface
               diagram={drawing}
+              {...display}
+              highlight={networkView ? projection.highlight : []}
+              errors={project.issues
+                .filter((i) => i.severity === 'ERROR' && i.id)
+                .map((i) => i.id!)}
               {...{ view, selected, storage, create, enter }}
               pick={(id, part) =>
                 guarded(() => {
@@ -742,6 +804,19 @@ function Studio() {
               link={(a, b) =>
                 guarded(() => {
                   try {
+                    if (physical && a.owner.kind === 'ecus' && b.owner.kind === 'ecus') {
+                      setCable({
+                        a: {
+                          ecu: a.owner.id,
+                          port: a.kind === 'ethernet_port' ? a.value.name : '',
+                        },
+                        b: {
+                          ecu: b.owner.id,
+                          port: b.kind === 'ethernet_port' ? b.value.name : '',
+                        },
+                      });
+                      return;
+                    }
                     const relation = connect(
                       project,
                       view,
@@ -966,6 +1041,20 @@ function Studio() {
         {drawing.nodes.length} nodes · {drawing.edges.length} connections{' '}
         <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
       </footer>
+      {cable && (
+        <CableEditor
+          project={project}
+          seed={cable}
+          cancel={() => setCable(undefined)}
+          apply={(rows) =>
+            void run(async () => {
+              await mutate('project.batch', { rows }, rows[0]?.data.id);
+              setFilters(allNetworks);
+              setCable(undefined);
+            })
+          }
+        />
+      )}
       {launch && (
         <Wizard
           project={project}
@@ -974,6 +1063,10 @@ function Studio() {
           apply={(rows) =>
             void run(async () => {
               const state = await mutate('project.batch', { rows }, rows[0]?.data.id);
+              if (launch.stage === 'Topology') {
+                select('');
+                setFilters(allNetworks);
+              }
               if (launch.stage === 'Functions') {
                 setView('Functions');
                 setScope(rows[0]?.data.parent_ref || '');

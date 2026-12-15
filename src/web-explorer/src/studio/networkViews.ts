@@ -102,7 +102,21 @@ export function domains(rows: Row[]) {
       ]) {
         if (typeof ref === 'string') logical.add(ref);
       }
-      if (binding.service_ref) logical.add(binding.service_ref);
+      if (binding.service_ref) {
+        logical.add(binding.service_ref);
+        // Domains without a fixed VLAN can carry several services over
+        // different port pairs. Include each mapped service's own VLAN.
+        if (physical && data.bus_type === ethernet && !data.vlan_id && binding.provider_ecu_ref) {
+          for (const consumer of list(binding.consumer_ecu_refs)) {
+            const path = physicalMembers(
+              rows,
+              [binding.provider_ecu_ref, consumer],
+              binding.vlan_id,
+            );
+            for (const hop of path ?? []) physical.add(hop);
+          }
+        }
+      }
       if (binding.frame_ref) {
         logical.add(binding.frame_ref);
         for (const item of list(frames.get(binding.frame_ref)?.data.signals))
@@ -172,13 +186,30 @@ export function projectNetwork(
   const scoped = filtered ? { nodes, edges } : drawing;
   // Selecting a wire should preserve the current viewport and node positions.
   return (selected: string) => {
+    const kind = rows.find((row) => row.id === selected)?.kind;
+    const cable = kind === 'ethernet_links';
+    const logicalOnly = [
+      'communication_bindings',
+      'signals',
+      'services',
+      'frames',
+      'signal_routings',
+    ].includes(kind ?? '');
+    const crossView = physical ? logicalOnly : cable;
     const related = matching.filter((r) => {
       const entry = index.get(r.id)!;
-      return r.id === selected || (physical ? entry.physical : entry.logical).has(selected);
+      const associations = cable || (physical && !logicalOnly) ? entry.physical : entry.logical;
+      return r.id === selected || associations.has(selected);
     });
     const focus = related.length ? index.get(selected) : undefined;
     const highlight = new Set<string>();
-    if (focus) {
+    if (crossView) {
+      for (const domain of related) {
+        if (active && domain.id !== active.id) continue;
+        const entry = index.get(domain.id)!;
+        for (const id of physical ? entry.physical : entry.logical) highlight.add(id);
+      }
+    } else if (focus) {
       for (const id of physical ? focus.physical : focus.logical) highlight.add(id);
     } else {
       for (const edge of edges) {

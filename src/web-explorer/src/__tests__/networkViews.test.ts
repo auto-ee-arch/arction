@@ -208,6 +208,42 @@ describe('Physical and logical network projections', () => {
     expect(ids(filtered.matching)).toEqual(new Set(['bus:lighting']));
   });
 
+  it('keeps network associations visible when switching tabs with a service or cable selected', () => {
+    const rows = vehicle();
+    const id = 'bus:lighting';
+    const filters = { protocol: '', network: '' };
+    const index = domains(rows);
+    const logical = projectNetwork(
+      diagram('Network', rows),
+      rows,
+      false,
+      index,
+      filters,
+    )('link:two');
+    const physical = projectNetwork(
+      diagram('Topology', rows),
+      rows,
+      true,
+      index,
+      filters,
+    )('svc:lamps');
+    expect(logical.highlight).toEqual(expect.arrayContaining([id, 'svc:lamps']));
+    expect(new Set(physical.highlight)).toEqual(new Set(route));
+    expect(physical.related.map((r) => r.id)).toEqual([id]);
+  });
+
+  it('shows the service cable on a domain that has parallel isolated host ports', () => {
+    const rows = vehicle();
+    const network = rows.find((r) => r.id === 'bus:lighting')!;
+    delete network.data.vlan_id;
+    for (const id of network.data.nodes) {
+      rows.find((r) => r.id === id)!.data.ethernet_ports.push({ ...port('aux'), vlan_ids: [8] });
+    }
+    rows.push(cable('link:aux', 'ecu:main', 'aux', 'ecu:rear', 'aux'));
+    rows.find((r) => r.id === 'bind:lighting')!.data.service_binding.vlan_id = 8;
+    expect(domains(rows).get(network.id)?.physical.has('link:aux')).toBe(true);
+  });
+
   it('reuses the filtered drawing across selection changes', () => {
     const rows = vehicle();
     const focus = projectNetwork(diagram('Network', rows), rows, false, domains(rows), {

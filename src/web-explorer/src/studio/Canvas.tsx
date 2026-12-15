@@ -29,15 +29,24 @@ const glyphs: Record<string, [typeof Box, string]> = {
 function Card({ data, selected }: NodeProps<Node<{ part: Part }>>) {
   const { id, title, kind, value } = data.part;
   const [Icon, color] = glyphs[kind] ?? [Box, '#77c5d5'];
+  const ethernet = kind === 'networks' && value.bus_type === 'AUTOMOTIVE_ETHERNET';
   return (
     <div className={'part ' + (selected ? 'picked' : '')} title={id}>
       <Handle type="target" position={Position.Left} />
       <div className="inline" style={{ color }}>
         <Icon size={15} />
-        <strong>{singular[kind] ?? label(kind)}</strong>
-        <span className="clip">{String(value.asil ?? value.bus_type ?? value.role ?? '')}</span>
+        <strong>{ethernet ? 'Ethernet' : (singular[kind] ?? label(kind))}</strong>
+        <span className="clip">
+          {ethernet
+            ? value.vlan_id
+              ? 'VLAN ' + value.vlan_id
+              : 'Logical'
+            : String(value.asil ?? value.bus_type ?? value.role ?? '')}
+        </span>
       </div>
-      <div className="clip">{String(title)}</div>
+      <div className="clip" title={String(title)}>
+        {String(ethernet ? value.name || id : title)}
+      </div>
       <small className="clip">{id}</small>
       <Handle type="source" position={Position.Right} />
     </div>
@@ -116,25 +125,34 @@ function Scene({
     measured: { width: 222, height: 89 },
     data: { part },
     selected: selected === part.owner.id,
-    style: {opacity: highlight.length && !highlight.includes(part.id) ? 0.26 : 1},
+    style: { opacity: highlight.length && !highlight.includes(part.id) ? 0.26 : 1 },
     position: positions[part.id] ?? { x: (i % 4) * 272, y: Math.floor(i / 4) * 142 },
   }));
-  const edges = diagram.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    label:
-      e.label === 'AUTOMOTIVE_ETHERNET'
-        ? 'Ethernet'
-        : e.label?.length > 12
-          ? e.label.slice(0, 10) + '…'
-          : e.label,
-    style: { stroke: selected === e.owner.id ? '#51e0c3' : '#6386a6', strokeWidth: 1.7,
-      opacity: highlight.length && !highlight.includes(e.owner.id) ? 0.15 : 1 },
-    labelStyle: { fill: '#c8d8e9', fontSize: 11 },
-    labelBgStyle: { fill: '#162433' },
-    markerEnd: { type: MarkerType.ArrowClosed, color: '#6386a6' },
-  }));
+  const edges = diagram.edges.map((e) => {
+    const membership = view === 'Network' && e.field === 'nodes';
+    const dim = highlight.length && !highlight.includes(e.owner.id);
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      label: membership
+        ? undefined
+        : e.label === 'AUTOMOTIVE_ETHERNET'
+          ? 'Ethernet'
+          : e.label?.length > 12
+            ? e.label.slice(0, 10) + '…'
+            : e.label,
+      style: {
+        stroke: selected === e.owner.id ? '#51e0c3' : '#6386a6',
+        strokeWidth: 1.7,
+        opacity: dim ? 0.15 : 1,
+        strokeDasharray: membership ? '6 4' : undefined,
+      },
+      labelStyle: { fill: '#c8d8e9', fontSize: 11, opacity: dim ? 0.2 : 1 },
+      labelBgStyle: { fill: '#162433', opacity: dim ? 0.2 : 1 },
+      markerEnd: membership ? undefined : { type: MarkerType.ArrowClosed, color: '#6386a6' },
+    };
+  });
   return (
     <div
       className="canvas"
@@ -161,7 +179,7 @@ function Scene({
         onNodeDoubleClick={(_, n) => {
           if (n.data.part.kind === 'functions') enter?.(n.id);
         }}
-        onPaneClick={()=>pick('','')}
+        onPaneClick={() => pick('', '')}
         onNodeClick={(_, n) => pick(n.data.part.owner.id, n.id)}
         onEdgeClick={(_, e) => {
           const entry = diagram.edges.find((a) => a.id === e.id);

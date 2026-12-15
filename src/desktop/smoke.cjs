@@ -76,12 +76,12 @@ async function smoke() {
     await page.getByLabel('Variant preview').selectOption('base_ev');
     await page.locator('.part').first().waitFor();
     await page.getByLabel('Variant preview').selectOption('');
-    for (const view of ['Deployment', 'Functions', 'Network', 'Power', 'Pinout', 'Harness', 'States']) {
+    for (const view of ['Deployment', 'Functions', 'Logical Network', 'Power', 'Pinout', 'Harness', 'States']) {
       await page.locator('nav').getByText(view, { exact: true }).click();
       await page.locator('.part').first().waitFor();
     }
     await page.getByLabel('Search', { exact: true }).fill('');
-    await page.locator('nav').getByText('Topology').click();
+    await page.locator('nav').getByText('Physical Topology').click();
     await page.locator('.tools').getByText('Bus', { exact: true }).click();
     if (!(await page.locator('#source').isVisible()))
       await page.locator('summary').filter({ hasText: 'Advanced' }).first().click();
@@ -106,6 +106,7 @@ async function smoke() {
     await page.getByText('Save files', { exact: true }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     assert.match(fs.readFileSync(path.join(root, 'topology/bus-smoke.yaml'), 'utf8'), /ecu:zonal_front/);
+    await require('./network-smoke.cjs').designNetwork(page);
   } catch (error) {
     failed = true;
     if (page && !page.isClosed()) {

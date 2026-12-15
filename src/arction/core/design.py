@@ -62,11 +62,13 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
                 graph.nx_graph.add_edge(cid, fn.id, kind="IMPLEMENTS")
                 implementing.add(cid)
 
-    # Existing catalogs and imports can contain only part of a vehicle.
-    if graph.config.design_scope is None:
+    # Older catalogs opt in via design_scope. In Schema 1.2 the shared
+    # release policy decides which design findings block a scoped release.
+    scoped_release = graph.config.schema_version == "1.2"
+    if not scoped_release and graph.config.design_scope is None:
         return errors
 
-    if not graph.requirements and graph.config.schema_version != "1.2":
+    if not graph.requirements and not scoped_release:
         errors.append(
             Diagnostic(
                 "DESIGN-EMPTY",
@@ -80,11 +82,17 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
         for obj in (*graph.functions.values(), *graph.components.values())
         for rid in obj.req_refs
     }
+    link_targets = "a function or component"
+    if scoped_release:
+        # A safety goal is not an explicit trace. Only req_refs count.
+        covered.update(rid for chain in graph.chains.values() for rid in chain.req_refs)
+        link_targets = "a function, functional chain, or component"
+
     for req in graph.sorted_values(graph.requirements):
         if req.id not in parents and req.id not in covered:
             issue(
                 "DESIGN-REQUIREMENT",
-                f"Link '{req.title}' to a function or component.",
+                f"Link '{req.title}' to {link_targets}.",
                 req.id,
             )
     for fn in graph.sorted_values(graph.functions):

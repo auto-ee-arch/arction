@@ -32,6 +32,8 @@ The report is an array of per-variant JSON results containing coverage, release 
 
 A coverage result distinguishes checks that passed or failed from checks that could not be assessed, were not applicable or were blocked by prerequisites. For example, a logical Ethernet network may pass logical consistency but still have unassessed physical reachability. Draft editing and saving are separate from releasing. Set a network to the physical stage and complete its topology and port relationships before release. Open Studio Validation for blockers and source details. Requirements trace JSON adds explicit source-linked relationships and separates them from derived deployment and communication impact.
 
+For Schema 1.2, a leaf requirement can be covered by an explicit `req_refs` link from a function, functional chain, or component. A functional chain's `safety_goal_ref` alone does not count. An explicit `architecture_scope` controls release completeness without requiring a legacy `design_scope`. Earlier schemas keep their existing coverage rules.
+
 When Studio reports that files changed externally, review the additions, removals and edits before applying a reload or merge. Preserve unsaved form edits and resolve conflict or recovery prompts before attempting a release. Studio remembers open/create locations and the last successful release parent for each project in its local profile, not in project YAML.
 
 ## Build and manually verify a release

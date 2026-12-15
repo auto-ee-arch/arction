@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
-from arction.editor import persistence
+from arction.core.graph import ArchitectureGraph
+from arction.core.loader import Diagnostic, LoadedProject
+from arction.editor import persistence, validation
 from arction.editor.documents import merge, parse, render
 from arction.editor.persistence import Store, read_sources
 from arction.editor.session import ProjectSession
@@ -24,6 +26,34 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ProjectSession:
 
 def rpc(s: ProjectSession, method: str, **kwargs: Any) -> Any:
     return json.loads(json.dumps(s.call(method, {"version": s.version, **kwargs})))
+
+
+def test_studio_graph_builds_match_variant_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[bool] = []
+    original = validation.build_graph
+
+    def count(
+        loaded: LoadedProject, *, enforce_slot_uniqueness: bool = True,
+    ) -> tuple[ArchitectureGraph, list[Diagnostic]]:
+        calls.append(enforce_slot_uniqueness)
+        return original(loaded, enforce_slot_uniqueness=enforce_slot_uniqueness)
+
+    monkeypatch.setattr(validation, "build_graph", count)
+    basic = validation.validate(tmp_path, {"arction.yaml": "project_name: Test\n"})
+    assert set(basic.graphs) == set(basic.previews) == {""}
+    assert not basic.issues
+    assert any(row["key"] == "schema" and row["status"] == "passed" for row in basic.coverage)
+
+    calls_without_variants = calls.copy()
+    calls.clear()
+    variants = validation.validate(EXAMPLE, read_sources(EXAMPLE))
+    assert variants.graphs and "" not in variants.graphs
+    assert variants.graphs.keys() == variants.previews.keys()
+    assert all(any(row["variant"] == key for row in variants.coverage) for key in variants.graphs)
+    assert calls == [False] + [True] * len(variants.graphs)
+    assert calls_without_variants == [True]
 
 
 def test_edit_save_reopen(project: ProjectSession) -> None:

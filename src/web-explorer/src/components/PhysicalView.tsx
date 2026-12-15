@@ -43,10 +43,7 @@ export function PhysicalView({
         name: n.name,
         subtitle: n.kind === 'ecu' ? n.ecu_type : n.bus_type,
         asil: n.asil,
-        metaLine: [
-          n.os_platform ?? null,
-          n.wake_capable ? 'Wake Capable' : null,
-        ]
+        metaLine: [n.os_platform ?? null, n.wake_capable ? 'Wake Capable' : null]
           .filter(Boolean)
           .join(' · '),
         diffStatus: diffResult?.statusById.get(n.id),
@@ -71,24 +68,27 @@ export function PhysicalView({
   }, [vp.nodes, basePayload, diffResult]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
+    const controllers = new Map(vp.buses.map((bus) => [bus.id, bus.controller_names]));
     const edges: CanvasEdgeInput[] = vp.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
-      label: e.label,
+      label: [controllers.get(e.target)?.[e.source], e.label].filter(Boolean).join(' · '),
       kind: e.kind,
       diffStatus:
-        diffResult?.statusById.get(e.source) === 'added' ||
+        diffResult?.statusById.get(e.id) ??
+        (diffResult?.statusById.get(e.source) === 'added' ||
         diffResult?.statusById.get(e.target) === 'added'
           ? 'added'
-          : undefined,
+          : undefined),
     }));
     if (basePayload && diffResult) {
       const existing = new Set(edges.map((e) => e.id));
       for (const be of basePayload.viewpoints.physical.edges) {
         if (
           !existing.has(be.id) &&
-          (diffResult.statusById.get(be.source) === 'removed' ||
+          (diffResult.statusById.get(be.id) === 'removed' ||
+            diffResult.statusById.get(be.source) === 'removed' ||
             diffResult.statusById.get(be.target) === 'removed')
         ) {
           edges.push({
@@ -103,7 +103,7 @@ export function PhysicalView({
       }
     }
     return edges;
-  }, [vp.edges, basePayload, diffResult]);
+  }, [vp.edges, vp.buses, basePayload, diffResult]);
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -124,6 +124,7 @@ export function PhysicalView({
       <aside className="h-80 w-full shrink-0 border-t border-slate-200 dark:border-slate-800 lg:h-full lg:w-96 lg:border-l lg:border-t-0">
         <PinoutInspector
           ecus={vp.ecus}
+          links={vp.ethernet_links}
           harnesses={vp.harnesses ?? []}
           diffResult={diffResult}
           selectedEntityId={selectedEntityId}

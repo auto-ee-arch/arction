@@ -116,7 +116,11 @@ def test_graph_report_budgets_declared_feed_and_lists_unallocated_io() -> None:
     assert result["power"]["status"] == "passed"
     normal = result["power"]["modes"]["peak"]["normal"]
     assert {
-        "kind": "channel", "id": fuse.id, "usage_w": 55, "capacity_w": 60,
+        "kind": "channel",
+        "id": fuse.id,
+        "usage_w": 55,
+        "capacity_w": 60,
+        "utilization": round(55 / 60, 4),
     } in normal["resources"]
     assert result["hardware_io"]["status"] == "not_assessed"
     assert result["hardware_io"]["unallocated_ports"] == ["comp:temp.in.sample"]

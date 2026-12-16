@@ -72,6 +72,11 @@ def trace_cmd(
 
     if strict:
         unlinked_reqs = list(matrix.coverage.unlinked_requirements)
+        traced_ids = {
+            eid
+            for row in matrix.requirements
+            for eid in row.elements
+        }
         untraced_entities = sorted(
             e.id
             for e in (
@@ -80,7 +85,7 @@ def trace_cmd(
                 *graph.signals.values(),
                 *graph.services.values(),
             )
-            if not e.req_refs
+            if not e.req_refs and e.id not in traced_ids
         )
         if unlinked_reqs or untraced_entities:
             if unlinked_reqs:

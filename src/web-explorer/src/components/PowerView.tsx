@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { getDiffBadgeClasses, getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
+import { ResourceReports } from '../studio/ResourceReports';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
   ArchitectureCanvas,
@@ -132,18 +133,28 @@ export function PowerView({
         />
       </div>
 
-      {/* Fuse Channel Current Budget Table */}
-      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[420px] lg:border-l lg:border-t-0">
+      {/* Fuse Channel Current Budget / Operating-Mode Power Budget */}
+      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[440px] lg:border-l lg:border-t-0">
         <div className="border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            eFuse Current Budget ({vp.power_domains.length} domains)
+            {payload.meta.project_schema_version === '1.2'
+              ? `Power Architecture (${vp.power_domains.length} domains)`
+              : `eFuse Current Budget (${vp.power_domains.length} domains)`}
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Derated limits vs. ECU peak current draw
+            {payload.meta.project_schema_version === '1.2'
+              ? 'Operating-mode wattage budgets, redundancy & supply feeds'
+              : 'Derated limits vs. ECU peak current draw'}
           </p>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
+          {payload.architecture_resources &&
+            Object.keys(payload.architecture_resources.power.modes).length > 0 && (
+              <div className="explorer-studio-panel rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <ResourceReports report={payload.architecture_resources} section="power" />
+              </div>
+            )}
           {vp.power_domains.map((domain) => {
             const domainDiff = diffResult?.statusById.get(domain.id);
             return (
@@ -220,7 +231,7 @@ export function PowerView({
                     <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
                       <span>Rated {ch.rated_current_a}A</span>
                       <span>Derate {Math.round(ch.derating_factor * 100)}%</span>
-                      {ch.wire_gauge_mm2 !== null && <span>{ch.wire_gauge_mm2} mm²</span>}
+                      {ch.wire_gauge_mm2 != null && <span>{ch.wire_gauge_mm2} mm²</span>}
                       {ch.wake_capable && (
                         <span className="rounded bg-indigo-500/15 px-1 py-0.5 text-indigo-600 dark:text-indigo-300">
                           Wake
@@ -231,7 +242,7 @@ export function PowerView({
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                       <div
                         className={`h-full rounded-full ${getHealthBarColor(ch.status)}`}
-                        style={{ width: `${Math.min(100, ch.utilization_pct)}%` }}
+                        style={{ width: `${Math.min(100, ch.utilization_pct ?? 0)}%` }}
                       />
                     </div>
 

@@ -38,7 +38,49 @@ export function FunctionalView({
   onSelectChain,
 }: FunctionalViewProps) {
   const [chainQuery, setChainQuery] = useState('');
+  const [sidebarTab, setSidebarTab] = useState<'chains' | 'functions'>('chains');
   const vp = payload.viewpoints.functional;
+  const functions = vp.functions ?? [];
+
+  const filteredFunctions = useMemo(() => {
+    const q = chainQuery.trim().toLowerCase();
+    if (!q) return functions;
+    return functions.filter(
+      (fn) =>
+        fn.id.toLowerCase().includes(q) ||
+        fn.name.toLowerCase().includes(q) ||
+        (fn.description ?? '').toLowerCase().includes(q) ||
+        (fn.component_refs ?? []).some((c) => c.toLowerCase().includes(q)),
+    );
+  }, [functions, chainQuery]);
+
+  const orderedFunctions = useMemo(() => {
+    const byId = new Map(filteredFunctions.map((fn) => [fn.id, fn]));
+    const childrenMap = new Map<string, typeof filteredFunctions>();
+    const roots: typeof filteredFunctions = [];
+    for (const fn of filteredFunctions) {
+      if (fn.parent_ref && byId.has(fn.parent_ref)) {
+        const list = childrenMap.get(fn.parent_ref) ?? [];
+        list.push(fn);
+        childrenMap.set(fn.parent_ref, list);
+      } else {
+        roots.push(fn);
+      }
+    }
+    const flat: Array<{ fn: (typeof filteredFunctions)[number]; depth: number }> = [];
+    const visited = new Set<string>();
+    const walk = (fn: (typeof filteredFunctions)[number], depth: number) => {
+      if (visited.has(fn.id)) return;
+      visited.add(fn.id);
+      flat.push({ fn, depth });
+      for (const child of childrenMap.get(fn.id) ?? []) {
+        walk(child, depth + 1);
+      }
+    };
+    for (const root of roots) walk(root, 0);
+    for (const fn of filteredFunctions) walk(fn, 0);
+    return flat;
+  }, [filteredFunctions]);
 
   const filteredChains = useMemo(() => {
     const q = chainQuery.trim().toLowerCase();
@@ -128,15 +170,46 @@ export function FunctionalView({
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      {/* Functional Chains Sidebar */}
+      {/* Functional Chains & Decomposition Sidebar */}
       <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:w-80 lg:border-b-0 lg:border-r">
+        {functions.length > 0 && (
+          <div className="flex border-b border-slate-200 px-2 pt-1.5 text-xs dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setSidebarTab('chains')}
+              className={`border-b-2 px-3 py-1.5 font-medium transition ${
+                sidebarTab === 'chains'
+                  ? 'border-cyan-500 text-cyan-600 dark:text-cyan-300'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Chains ({vp.chains.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('functions')}
+              className={`border-b-2 px-3 py-1.5 font-medium transition ${
+                sidebarTab === 'functions'
+                  ? 'border-cyan-500 text-cyan-600 dark:text-cyan-300'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Functions ({functions.length})
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <div>
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-              Functional Chains ({vp.chains.length})
+              {sidebarTab === 'functions' && functions.length > 0
+                ? `Functional Decomposition (${functions.length})`
+                : `Functional Chains (${vp.chains.length})`}
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Click a chain to isolate its E2E flow
+              {sidebarTab === 'functions' && functions.length > 0
+                ? 'Select a function or implementing component'
+                : 'Click a chain to isolate its E2E flow'}
             </p>
           </div>
           {activeChainId && (
@@ -156,13 +229,76 @@ export function FunctionalView({
             type="search"
             value={chainQuery}
             onChange={(e) => setChainQuery(e.target.value)}
-            placeholder="Filter chains..."
+            placeholder={
+              sidebarTab === 'functions' && functions.length > 0
+                ? 'Filter functions or components...'
+                : 'Filter chains...'
+            }
             className="w-full rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-cyan-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
-          {filteredChains.map((chain) => {
+          {sidebarTab === 'functions' && functions.length > 0 ? (
+            orderedFunctions.map(({ fn, depth }) => {
+              const isSelected = selectedEntityId === fn.id;
+              return (
+                <div
+                  key={fn.id}
+                  style={{ marginLeft: `${Math.min(depth, 3) * 12}px` }}
+                  className={`rounded-lg border p-2.5 transition ${
+                    isSelected
+                      ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500/40'
+                      : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectEntity(fn.id)}
+                    className="flex w-full items-start justify-between gap-2 text-left"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {fn.name}
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {fn.id}
+                      </div>
+                    </div>
+                    {fn.asil && (
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getAsilBadgeClasses(
+                          fn.asil,
+                        )}`}
+                      >
+                        {fn.asil}
+                      </span>
+                    )}
+                  </button>
+                  {fn.description && (
+                    <p className="mt-1 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      {fn.description}
+                    </p>
+                  )}
+                  {!!fn.component_refs?.length && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {fn.component_refs.map((cid) => (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => onSelectEntity(cid)}
+                          className="rounded bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-700 hover:underline dark:text-cyan-300"
+                        >
+                          {cid}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            filteredChains.map((chain) => {
             const isSelected = activeChainId === chain.id;
             const diffStatus = diffResult?.statusById.get(chain.id);
             const ratioPct =
@@ -302,7 +438,8 @@ export function FunctionalView({
                 )}
               </div>
             );
-          })}
+          })
+          )}
         </div>
       </aside>
 

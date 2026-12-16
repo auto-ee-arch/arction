@@ -1,0 +1,135 @@
+power_domains:
+  - id: pwr:primary_12v
+    name: Primary 12V Power Distribution
+    supply_voltage_v: 12.0
+    capacity_w: 300
+    source_capacity_w: 500
+    channels:
+      - id: pwr:ch_hpc_pri
+        name: HPC Primary Feed
+        rated_current_a: 20
+        derating_factor: 0.8
+      - id: pwr:ch_zone_pri
+        name: Front Zone Primary Feed
+        rated_current_a: 15
+        derating_factor: 0.8
+  - id: pwr:backup_12v
+    name: Backup 12V Power Distribution
+    supply_voltage_v: 12.0
+    capacity_w: 300
+    source_capacity_w: 500
+    channels:
+      - id: pwr:ch_hpc_bak
+        name: HPC Backup Feed
+        rated_current_a: 20
+        derating_factor: 0.8
+      - id: pwr:ch_zone_bak
+        name: Front Zone Backup Feed
+        rated_current_a: 15
+        derating_factor: 0.8
+ecus:
+  - id: ecu:hpc
+    name: Central Compute HPC
+    ecu_type: CENTRAL_COMPUTE
+    asil_capability: ASIL_D
+    os_platform: AUTOSAR_AP
+    ip_address: 10.20.0.1
+    power_in:
+      source_ref: pwr:ch_hpc_pri
+      nominal_voltage_v: 12.0
+      max_current_a: 10.0
+    power_in_redundant:
+      source_ref: pwr:ch_hpc_bak
+      nominal_voltage_v: 12.0
+      max_current_a: 10.0
+    power_redundant: true
+    power_consumption:
+      typical_w: 45
+      peak_w: 80
+      sleep_w: 2
+      operating_modes:
+        adas_cruise: 65
+    ethernet_ports:
+      - name: eth1
+        phy: 1000BASE-T1
+        speed_mbps: 1000
+        vlan_ids: [20]
+      - name: eth2
+        phy: 1000BASE-T1
+        speed_mbps: 1000
+        vlan_ids: [20]
+    ethernet_switches:
+      - name: sw_hpc
+        ports: [eth1, eth2]
+        vlan_ids: [20]
+  - id: ecu:zone_front
+    name: Front Zone Controller
+    ecu_type: ZONAL
+    asil_capability: ASIL_B
+    os_platform: AUTOSAR_CP
+    ip_address: 10.20.0.2
+    power_in:
+      source_ref: pwr:ch_zone_pri
+      nominal_voltage_v: 12.0
+      max_current_a: 8.0
+    power_in_redundant:
+      source_ref: pwr:ch_zone_bak
+      nominal_voltage_v: 12.0
+      max_current_a: 8.0
+    power_redundant: true
+    power_consumption:
+      typical_w: 25
+      peak_w: 45
+      sleep_w: 1
+      operating_modes:
+        adas_cruise: 35
+    hardware_channels:
+      - name: ai_temp_1
+        channel_type: AI
+        capacity: 1
+      - name: pwm_fan_1
+        channel_type: PWM
+        capacity: 1
+    ethernet_ports:
+      - name: eth1
+        phy: 1000BASE-T1
+        speed_mbps: 1000
+        vlan_ids: [20]
+      - name: eth2
+        phy: 1000BASE-T1
+        speed_mbps: 1000
+        vlan_ids: [20]
+    ethernet_switches:
+      - name: sw_front
+        ports: [eth1, eth2]
+        vlan_ids: [20]
+ethernet_links:
+  - id: link:backbone_a
+    name: Backbone Primary Path
+    speed_mbps: 1000
+    a: {ecu_ref: ecu:hpc, port: eth1}
+    b: {ecu_ref: ecu:zone_front, port: eth1}
+  - id: link:backbone_b
+    name: Backbone Secondary Path
+    speed_mbps: 1000
+    a: {ecu_ref: ecu:hpc, port: eth2}
+    b: {ecu_ref: ecu:zone_front, port: eth2}
+networks:
+  - id: bus:eth_backbone
+    name: Zonal Ethernet Backbone
+    bus_type: AUTOMOTIVE_ETHERNET
+    bitrate_kbps: 1000000
+    vlan_id: 20
+    modeling_stage: physical
+    redundancy_requirement: single_link_tolerant
+    nodes: [ecu:hpc, ecu:zone_front]
+    req_refs: [req:brake_redundancy]
+    frer_streams:
+      - name: brake_frer
+        source_ref: ecu:hpc
+        replication_ref: ecu:hpc
+        elimination_ref: ecu:zone_front
+        destination_ref: ecu:zone_front
+        paths:
+          - [link:backbone_a]
+          - [link:backbone_b]

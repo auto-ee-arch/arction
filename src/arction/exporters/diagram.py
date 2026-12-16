@@ -456,7 +456,7 @@ def render_state_machine_mermaid(graph: ArchitectureGraph, sm_id: str) -> str:
     sm = graph.state_machines[sm_id]
     lines: list[str] = [
         "stateDiagram-v2",
-        f"    %% {sm.id} ({sm.name}, kind={sm.kind})",
+        f"    %% {sm.id} ({_mmd_label(sm.name)}, kind={sm.kind})",
         f"    [*] --> {sm.initial_state}",
     ]
     for st in sm.states:
@@ -486,7 +486,7 @@ def render_sequence_mermaid(graph: ArchitectureGraph, seq_id: str) -> str:
     seq = graph.sequences[seq_id]
     lines: list[str] = [
         "sequenceDiagram",
-        f"    %% {seq.id} ({seq.name})",
+        f"    %% {seq.id} ({_mmd_label(seq.name)})",
     ]
     ids = _IdAllocator()
     participants: list[str] = []

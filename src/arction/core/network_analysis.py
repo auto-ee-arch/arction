@@ -62,36 +62,33 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
               for ref in sorted(standby.difference(relevant_links))]
     active = _fabric(graph, bus.vlan_id, standby)
     relevant_active = active.subgraph(relevant_nodes)
-    cycles = nx.cycle_basis(relevant_active)
-    loop_links = tuple(sorted({
-        active[a][b]["cable"]
-        for cycle in cycles
-        for a, b in pairwise([*cycle, cycle[0]])
-        if "cable" in active[a][b]
-    }))
 
-    def endpoints_share_component(source: str, target: str) -> bool:
-        for component in nx.connected_components(active):
+    def endpoints_share_component(fabric: nx.Graph, source: str, target: str) -> bool:
+        for component in nx.connected_components(fabric):
             ecus = {ecu for ecu, port in component if not port.startswith("@")}
             if source in ecus and target in ecus:
                 return True
         return False
 
+    internal = active.copy()
+    internal.remove_edges_from(
+        [(a, b) for a, b, data in active.edges(data=True) if "cable" in data]
+    )
+
+    frer_controlled_links: set[str] = set()
+    valid_frer_streams = []
     for stream in bus.frer_streams:
+        stream_errors: list[str] = []
         if stream.source_ref not in members or stream.destination_ref not in members:
-            errors.append(f"FRER stream '{stream.name}' must join network members.")
+            stream_errors.append(f"FRER stream '{stream.name}' must join network members.")
         if stream.replication_ref == stream.elimination_ref:
-            errors.append(
+            stream_errors.append(
                 f"FRER stream '{stream.name}' needs distinct replication and elimination."
             )
-        if not endpoints_share_component(stream.source_ref, stream.replication_ref):
-            errors.append(f"FRER stream '{stream.name}' cannot reach its replication ECU.")
-        if not endpoints_share_component(stream.elimination_ref, stream.destination_ref):
-            errors.append(f"FRER stream '{stream.name}' cannot reach its destination ECU.")
-        internal = active.copy()
-        internal.remove_edges_from(
-            [(a, b) for a, b, data in active.edges(data=True) if "cable" in data]
-        )
+        if not endpoints_share_component(active, stream.source_ref, stream.replication_ref):
+            stream_errors.append(f"FRER stream '{stream.name}' cannot reach its replication ECU.")
+        if not endpoints_share_component(active, stream.elimination_ref, stream.destination_ref):
+            stream_errors.append(f"FRER stream '{stream.name}' cannot reach its destination ECU.")
         used: set[str] = set()
         for path in stream.paths:
             starts = {
@@ -112,10 +109,28 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
                 starts = following
             if (not path or len(set(path)) != len(path)
                     or not any(node[0] == stream.elimination_ref for node in starts)):
-                errors.append(f"FRER stream '{stream.name}' has an invalid forwarding path.")
+                stream_errors.append(f"FRER stream '{stream.name}' has an invalid forwarding path.")
             if used.intersection(path):
-                errors.append(f"FRER stream '{stream.name}' shares a cable between paths.")
+                stream_errors.append(f"FRER stream '{stream.name}' shares a cable between paths.")
             used.update(path)
+        errors.extend(stream_errors)
+        if not stream_errors and len(stream.paths) >= 2:
+            frer_controlled_links.update(used)
+            valid_frer_streams.append(stream)
+
+    # Detect uncontrolled L2 forwarding cycles; cycles wholly controlled by validated
+    # FRER replication/elimination disjoint paths are intentional active-active redundancy.
+    cycles = nx.cycle_basis(relevant_active)
+    uncontrolled_loop_links: set[str] = set()
+    for cycle in cycles:
+        cycle_cables = {
+            active[a][b]["cable"]
+            for a, b in pairwise([*cycle, cycle[0]])
+            if "cable" in active[a][b]
+        }
+        if cycle_cables and not cycle_cables.issubset(frer_controlled_links):
+            uncontrolled_loop_links.update(cycle_cables)
+    loop_links = tuple(sorted(uncontrolled_loop_links))
 
     scenarios = [NetworkScenario(None, _members(active, members))]
     if bus.redundancy_requirement == "single_link_tolerant" and not loop_links:
@@ -129,7 +144,24 @@ def analyze_ethernet_network(graph: ArchitectureGraph, bus: NetworkBus) -> Ether
                 if not nx.has_path(forwarding, a, b):
                     forwarding.add_edge(a, b)
                     enabled.append(ref)
-            scenarios.append(NetworkScenario(fail, _members(forwarding, members), tuple(enabled)))
+            disconnected = set(_members(forwarding, members))
+            # Verify configured FRER streams survive single-link loss via >=1 intact path
+            # plus intact source->replication and elimination->destination segments.
+            for stream in valid_frer_streams:
+                surviving_paths = [p for p in stream.paths if fail not in p]
+                if (
+                    not surviving_paths
+                    or not endpoints_share_component(
+                        forwarding, stream.source_ref, stream.replication_ref
+                    )
+                    or not endpoints_share_component(
+                        forwarding, stream.elimination_ref, stream.destination_ref
+                    )
+                ):
+                    disconnected.add(stream.destination_ref)
+            scenarios.append(
+                NetworkScenario(fail, tuple(sorted(disconnected)), tuple(enabled))
+            )
 
     return EthernetAnalysis(
         bus.id, True, tuple(scenarios), loop_links, tuple(dict.fromkeys(errors))

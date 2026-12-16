@@ -554,6 +554,14 @@ def export_harness(
     out_dir: Path,
 ) -> tuple[list[Path], list[str]]:
     """Export deterministic `wire_list.csv` and `harness.kbl` into `out_dir`."""
+    if graph.config.schema_version == "1.2":
+        return (
+            [],
+            [
+                "Detailed electrical harness export (wire_list.csv / harness.kbl) is "
+                "disabled for Schema 1.2 projects (ADR 0013)."
+            ],
+        )
     out_dir.mkdir(parents=True, exist_ok=True)
     result = derive_wires(graph)
     csv_path = out_dir / "wire_list.csv"

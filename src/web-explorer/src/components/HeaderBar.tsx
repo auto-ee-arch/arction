@@ -21,6 +21,7 @@ interface HeaderBarProps {
   compareSnapshotId: string | null;
   drcSummary: DrcSummary | null;
   schemaVersion?: string;
+  projectSchemaVersion?: string;
   theme: 'dark' | 'light';
   onDatasetChange: (dataset: string) => void;
   onReleaseChange: (release: string) => void;
@@ -28,6 +29,7 @@ interface HeaderBarProps {
   onCompareChange: (snapshotId: string | null) => void;
   onOpenSearch: () => void;
   onOpenTraceability: () => void;
+  onOpenOverview?: () => void;
   onToggleTheme: () => void;
 }
 
@@ -40,6 +42,7 @@ export function HeaderBar({
   compareSnapshotId,
   drcSummary,
   schemaVersion,
+  projectSchemaVersion,
   theme,
   onDatasetChange,
   onReleaseChange,
@@ -47,6 +50,7 @@ export function HeaderBar({
   onCompareChange,
   onOpenSearch,
   onOpenTraceability,
+  onOpenOverview,
   onToggleTheme,
 }: HeaderBarProps) {
   const [drcOpen, setDrcOpen] = useState(false);
@@ -102,7 +106,9 @@ export function HeaderBar({
             Arction Architecture Explorer
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            ISO 42010 Static Portal &middot; Schema v{schemaVersion ?? '2.1'}
+            ISO 42010 Static Portal
+            {projectSchemaVersion ? ` · Project ${projectSchemaVersion}` : ''} &middot; Schema v
+            {schemaVersion ?? '2.1'}
           </p>
         </div>
       </div>
@@ -217,13 +223,27 @@ export function HeaderBar({
                 <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                   Automotive DRC Findings ({drcSummary?.findings.length ?? 0})
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setDrcOpen(false)}
-                  className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                >
-                  Close
-                </button>
+                <div className="flex items-center gap-2">
+                  {onOpenOverview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrcOpen(false);
+                        onOpenOverview();
+                      }}
+                      className="text-[11px] font-medium text-cyan-600 hover:underline dark:text-cyan-400"
+                    >
+                      Overview
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDrcOpen(false)}
+                    className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
               {!drcSummary || drcSummary.findings.length === 0 ? (
                 <p className="text-xs text-emerald-600 dark:text-emerald-400">

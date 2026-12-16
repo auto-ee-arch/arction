@@ -1,10 +1,20 @@
-import { Activity, Cpu, GitBranch, Network, ShieldAlert, Zap } from 'lucide-react';
+import {
+  Activity,
+  Cpu,
+  GitBranch,
+  LayoutDashboard,
+  Network,
+  ShieldAlert,
+  Zap,
+} from 'lucide-react';
 import type { SnapshotCounts, ViewpointId } from '../types/graph';
 
 interface ViewpointTabsProps {
   activeViewpoint: ViewpointId;
   onSelectViewpoint: (vp: ViewpointId) => void;
   counts?: SnapshotCounts;
+  isSchema12?: boolean;
+  blockerCount?: number;
 }
 
 interface TabDef {
@@ -14,8 +24,27 @@ interface TabDef {
   badge?: string;
 }
 
-export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: ViewpointTabsProps) {
+export function ViewpointTabs({
+  activeViewpoint,
+  onSelectViewpoint,
+  counts,
+  isSchema12 = false,
+  blockerCount,
+}: ViewpointTabsProps) {
   const tabs: TabDef[] = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      icon: LayoutDashboard,
+      badge:
+        blockerCount !== undefined
+          ? blockerCount === 0
+            ? 'Ready'
+            : `${blockerCount} blocker${blockerCount === 1 ? '' : 's'}`
+          : isSchema12
+            ? '1.2'
+            : undefined,
+    },
     {
       id: 'functional',
       label: 'Functional',
@@ -30,13 +59,13 @@ export function ViewpointTabs({ activeViewpoint, onSelectViewpoint, counts }: Vi
     },
     {
       id: 'physical',
-      label: 'Physical & Connectors',
+      label: isSchema12 ? 'Physical & Hardware I/O' : 'Physical & Connectors',
       icon: Cpu,
       badge: counts ? `${counts.ecus} ECU` : undefined,
     },
     {
       id: 'power',
-      label: 'Power & eFuse',
+      label: isSchema12 ? 'Power Architecture' : 'Power & eFuse',
       icon: Zap,
       badge: counts ? `${counts.fuse_channels} ch` : undefined,
     },

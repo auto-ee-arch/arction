@@ -19,7 +19,8 @@ def target(root: Path, name: str) -> Path:
         len(parts) < 2 or parts[0] not in LAYERS or not name.endswith((".yaml", ".yml"))
     ):
         raise ValueError(f"Invalid source path: {name}")
-    path = root
+    base = root.resolve()
+    path = base
     for part in parts:
         if (
             not part
@@ -36,19 +37,22 @@ def target(root: Path, name: str) -> Path:
 
 
 def read_sources(root: Path) -> Sources:
+    base = root.resolve()
     names = ["arction.yaml"]
     for layer in sorted(LAYERS):
-        folder = root / layer
+        folder = base / layer
         if folder.is_symlink() or folder.resolve() != folder:
             raise ValueError(f"Linked layers are not supported: {layer}")
+        if not folder.exists():
+            continue
         for path in sorted(folder.rglob("*")):
             if (
                 path.suffix in {".yaml", ".yml"}
                 and path.is_file()
                 and not any(p.startswith(".") for p in path.relative_to(folder).parts)
             ):
-                names.append(path.relative_to(root).as_posix())
-    return {key: target(root, key).read_bytes().decode("utf-8") for key in names}
+                names.append(path.relative_to(base).as_posix())
+    return {key: target(base, key).read_bytes().decode("utf-8") for key in names}
 
 
 def _replace(path: Path, text: str) -> None:
@@ -115,17 +119,25 @@ class Store:
         if not self.journal.exists():
             return
         changes = json.loads(self.journal.read_text("utf-8"))
+        conflicts: list[str] = []
+        remaining: dict[str, list[str | None]] = {}
         for name, (before, after) in changes.items():
             path = target(self.root, name)
             current = path.read_bytes().decode("utf-8") if path.exists() else None
             if current == before:
                 continue
             if current != after:
-                raise ValueError(f"Recovery conflict in {name}. Backup: {self.journal}")
+                conflicts.append(name)
+                remaining[name] = [before, after]
+                continue
             if before is None:
                 path.unlink()
             else:
                 _replace(path, before)
+        if conflicts:
+            _replace(self.journal, json.dumps(remaining))
+            joined = ", ".join(conflicts)
+            raise ValueError(f"Recovery conflict in {joined}. Backup: {self.journal}")
         self.journal.unlink()
 
     def commit(self, base: Sources, docs: Sources, verify: Callable[[Sources], object]) -> None:
@@ -139,6 +151,7 @@ class Store:
         if self.journal.exists():
             raise ValueError("Recovery required. Reopen this project.")
         _replace(self.journal, json.dumps(changes))
+        written: list[str] = []
         try:
             for name, (before, after) in changes.items():
                 path = target(self.root, name)
@@ -148,11 +161,19 @@ class Store:
                     path.unlink()
                 else:
                     _replace(path, after)
+                written.append(name)
             saved = read_sources(self.root)
             if docs != saved:
                 raise ValueError("Saved files differ from the validated snapshot.")
             verify(saved)
             self.journal.unlink()
         except BaseException:
-            self.recover()
+            # Restrict rollback to files written during this commit so an untouched
+            # concurrently modified file never aborts reverting earlier writes.
+            rollback_changes = {name: changes[name] for name in written}
+            if rollback_changes:
+                _replace(self.journal, json.dumps(rollback_changes))
+                self.recover()
+            else:
+                self.journal.unlink(missing_ok=True)
             raise

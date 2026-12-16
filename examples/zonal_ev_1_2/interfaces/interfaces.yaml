@@ -1,0 +1,22 @@
+signals:
+  - id: sig:thermal_adc
+    name: ThermalAdcRaw
+    datatype: uint16
+    bit_length: 12
+    unit: degC
+    asil: QM
+    req_refs: [req:thermal_sensing]
+services:
+  - id: svc:brake_cmd
+    name: BrakeCommandService
+    service_id: 0x1200
+    major_version: 1
+    asil: ASIL_B
+    req_refs: [req:brake_redundancy]
+    events:
+      - name: brake_target
+        event_id: 0x8001
+        eventgroup_id: 1
+        payload:
+          - name: torque_nm
+            type: int16

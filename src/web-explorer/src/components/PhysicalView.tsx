@@ -1,4 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { buildPhysicalDiagramFromPayload } from '../lib/studioAdapters';
+import { PhysicalCanvas } from '../studio/PhysicalCanvas';
+import { ResourceReports } from '../studio/ResourceReports';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
   ArchitectureCanvas,
@@ -20,6 +23,9 @@ interface PhysicalViewProps {
   onSelectEntity: (entityId: string) => void;
 }
 
+const noopLink = () => {};
+const noopCreate = () => {};
+
 export function PhysicalView({
   snapshotId,
   compareSnapshotId,
@@ -33,6 +39,43 @@ export function PhysicalView({
   onSelectEntity,
 }: PhysicalViewProps) {
   const vp = payload.viewpoints.physical;
+  const isSchema12 = payload.meta.project_schema_version === '1.2';
+  const hasHardwareIoReport = Boolean(
+    payload.architecture_resources &&
+      (isSchema12 ||
+        payload.architecture_resources.hardware_io.channels.length > 0 ||
+        (payload.architecture_resources.hardware_io.inventory?.length ?? 0) > 0 ||
+        payload.architecture_resources.hardware_io.unallocated_ports.length > 0),
+  );
+
+  // Use Studio's shared PhysicalCanvas in Live View; automatically switch to
+  // ArchitectureCanvas when Diff Mode is active so added/removed/modified overlays render.
+  const [canvasMode, setCanvasMode] = useState<'studio' | 'graph'>('studio');
+  const [showPorts, setShowPorts] = useState(true);
+  const [showSpeed, setShowSpeed] = useState(true);
+  const [showIds, setShowIds] = useState(false);
+  const [asideTab, setAsideTab] = useState<'inspector' | 'hardware_io'>('inspector');
+
+  useEffect(() => {
+    setAsideTab('inspector');
+  }, [snapshotId]);
+
+  const effectiveMode = diffResult ? 'graph' : canvasMode;
+
+  const studioDiagram = useMemo(() => buildPhysicalDiagramFromPayload(payload), [payload]);
+
+  const studioErrors = useMemo(
+    () =>
+      payload.drc_summary.findings
+        .filter((f) => f.severity.toUpperCase() === 'ERROR' && f.entity_id)
+        .map((f) => f.entity_id as string),
+    [payload.drc_summary.findings],
+  );
+
+  const studioHighlight = useMemo(() => {
+    if (!traceActive) return [];
+    return Array.from(new Set([...highlightedNodeIds, ...highlightedEdgeIds]));
+  }, [traceActive, highlightedNodeIds, highlightedEdgeIds]);
 
   const canvasNodes: CanvasNodeInput[] = useMemo(() => {
     const map = new Map<string, CanvasNodeInput>();
@@ -107,29 +150,153 @@ export function PhysicalView({
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <div className="min-h-[340px] flex-1">
-        <ArchitectureCanvas
-          snapshotId={snapshotId}
-          viewpoint="physical"
-          nodes={canvasNodes}
-          edges={canvasEdges}
-          selectedEntityId={selectedEntityId}
-          highlightedNodeIds={highlightedNodeIds}
-          highlightedEdgeIds={highlightedEdgeIds}
-          traceActive={traceActive}
-          cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
-          onSelectNode={onSelectEntity}
-        />
+      <div className="relative flex min-h-[340px] flex-1 flex-col overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900/80">
+          <div className="flex items-center gap-1" role="group" aria-label="Physical Canvas Mode">
+            <button
+              type="button"
+              disabled={Boolean(diffResult)}
+              onClick={() => setCanvasMode('studio')}
+              className={`rounded px-2 py-0.5 font-medium transition ${
+                effectiveMode === 'studio'
+                  ? 'bg-cyan-500/15 text-cyan-700 ring-1 ring-cyan-500/40 dark:text-cyan-300'
+                  : 'text-slate-600 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Studio Topology
+            </button>
+            <button
+              type="button"
+              onClick={() => setCanvasMode('graph')}
+              className={`rounded px-2 py-0.5 font-medium transition ${
+                effectiveMode === 'graph'
+                  ? 'bg-cyan-500/15 text-cyan-700 ring-1 ring-cyan-500/40 dark:text-cyan-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {diffResult ? 'Diff Graph' : 'Compact Graph'}
+            </button>
+          </div>
+
+          {effectiveMode === 'studio' && (
+            <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300">
+              <label className="flex cursor-pointer items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={showPorts}
+                  onChange={(e) => setShowPorts(e.target.checked)}
+                />
+                <span>Ports</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={showSpeed}
+                  onChange={(e) => setShowSpeed(e.target.checked)}
+                />
+                <span>Speed</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={showIds}
+                  onChange={(e) => setShowIds(e.target.checked)}
+                />
+                <span>IDs</span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className="min-h-0 flex-1">
+          {effectiveMode === 'studio' ? (
+            <div className="explorer-physical-host">
+              <PhysicalCanvas
+                diagram={studioDiagram}
+                view="Topology"
+                storage={`explorer:physical:${snapshotId}`}
+                selected={selectedEntityId ?? undefined}
+                readOnly
+                showPorts={showPorts}
+                showSpeed={showSpeed}
+                showIds={showIds}
+                highlight={studioHighlight}
+                errors={studioErrors}
+                pick={(id) => {
+                  if (id) onSelectEntity(id);
+                }}
+                edge={(e) => onSelectEntity(e.owner.id)}
+                link={noopLink}
+                create={noopCreate}
+              />
+            </div>
+          ) : (
+            <ArchitectureCanvas
+              snapshotId={snapshotId}
+              viewpoint="physical"
+              nodes={canvasNodes}
+              edges={canvasEdges}
+              selectedEntityId={selectedEntityId}
+              highlightedNodeIds={highlightedNodeIds}
+              highlightedEdgeIds={highlightedEdgeIds}
+              traceActive={traceActive}
+              cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
+              onSelectNode={onSelectEntity}
+            />
+          )}
+        </div>
       </div>
-      <aside className="h-80 w-full shrink-0 border-t border-slate-200 dark:border-slate-800 lg:h-full lg:w-96 lg:border-l lg:border-t-0">
-        <PinoutInspector
-          ecus={vp.ecus}
-          links={vp.ethernet_links}
-          harnesses={vp.harnesses ?? []}
-          diffResult={diffResult}
-          selectedEntityId={selectedEntityId}
-          onSelectEntity={onSelectEntity}
-        />
+
+      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[420px] lg:border-l lg:border-t-0">
+        {hasHardwareIoReport && (
+          <div className="flex border-b border-slate-200 px-2 pt-1.5 text-xs dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setAsideTab('inspector')}
+              className={`border-b-2 px-3 py-1.5 font-medium transition ${
+                asideTab === 'inspector'
+                  ? 'border-cyan-500 text-cyan-600 dark:text-cyan-300'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              ECU Inspector
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsideTab('hardware_io')}
+              className={`border-b-2 px-3 py-1.5 font-medium transition ${
+                asideTab === 'hardware_io'
+                  ? 'border-cyan-500 text-cyan-600 dark:text-cyan-300'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Hardware I/O Report
+            </button>
+          </div>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {asideTab === 'hardware_io' && payload.architecture_resources ? (
+            <div className="explorer-studio-panel h-full overflow-y-auto p-3">
+              <ResourceReports
+                report={payload.architecture_resources}
+                variant={payload.meta.variant ?? undefined}
+                section="hardware_io"
+              />
+            </div>
+          ) : (
+            <PinoutInspector
+              ecus={vp.ecus}
+              links={vp.ethernet_links}
+              ioAllocations={vp.io_allocations}
+              isSchema12={isSchema12}
+              harnesses={vp.harnesses ?? []}
+              diffResult={diffResult}
+              selectedEntityId={selectedEntityId}
+              onSelectEntity={onSelectEntity}
+            />
+          )}
+        </div>
       </aside>
     </div>
   );

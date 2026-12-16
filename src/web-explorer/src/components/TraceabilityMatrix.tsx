@@ -45,7 +45,10 @@ export function TraceabilityMatrix({
         return false;
       }
       if (q) {
-        const hay = `${r.req_id} ${r.title} ${r.elements.join(' ')} ${r.artifacts.join(' ')}`.toLowerCase();
+        const relIds = r.relations
+          ? Object.values(r.relations).flat().join(' ')
+          : '';
+        const hay = `${r.req_id} ${r.title} ${r.elements.join(' ')} ${relIds} ${r.artifacts.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) {
           return false;
         }
@@ -166,24 +169,64 @@ export function TraceabilityMatrix({
                         UNLINKED GAP
                       </span>
                     ) : (
-                      <div className="flex flex-wrap gap-1">
-                        {r.elements.slice(0, 8).map((eid) => (
-                          <button
-                            key={eid}
-                            type="button"
-                            onClick={() => {
-                              onJumpToEntity(eid);
-                              onClose();
-                            }}
-                            className="rounded bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-600 hover:underline dark:text-cyan-400"
-                          >
-                            {eid}
-                          </button>
-                        ))}
-                        {r.elements.length > 8 && (
-                          <span className="text-[10px] text-slate-500">
-                            +{r.elements.length - 8} more
-                          </span>
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {r.elements.slice(0, 8).map((eid) => (
+                            <button
+                              key={eid}
+                              type="button"
+                              onClick={() => {
+                                onJumpToEntity(eid);
+                                onClose();
+                              }}
+                              className="rounded bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-600 hover:underline dark:text-cyan-400"
+                            >
+                              {eid}
+                            </button>
+                          ))}
+                          {r.elements.length > 8 && (
+                            <span className="text-[10px] text-slate-500">
+                              +{r.elements.length - 8} more
+                            </span>
+                          )}
+                        </div>
+                        {r.relations && (
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {(
+                              [
+                                ['parents', 'Parent', 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'],
+                                ['children', 'Child', 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'],
+                                ['derived', 'Derived', 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'],
+                                ['deployment', 'Deploy', 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'],
+                                ['communication', 'Comm', 'bg-amber-500/15 text-amber-700 dark:text-amber-300'],
+                              ] as const
+                            ).map(([key, label, cls]) => {
+                              const ids = r.relations?.[key] ?? [];
+                              if (!ids.length) return null;
+                              return (
+                                <span
+                                  key={key}
+                                  className={`inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 ${cls}`}
+                                >
+                                  <span className="font-semibold">{label}:</span>
+                                  {ids.slice(0, 4).map((id) => (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      onClick={() => {
+                                        onJumpToEntity(id);
+                                        onClose();
+                                      }}
+                                      className="font-mono hover:underline"
+                                    >
+                                      {id}
+                                    </button>
+                                  ))}
+                                  {ids.length > 4 && <span>+{ids.length - 4}</span>}
+                                </span>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
                     )}

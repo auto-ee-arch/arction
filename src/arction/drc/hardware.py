@@ -205,17 +205,11 @@ class FuseAndPowerBudgetRule(BaseRule):
                     loads.setdefault(pwr.source_ref, []).append((ecu.id, pwr.max_current_a))
 
         default_derating = graph.config.drc.default_fuse_derating
-        ch_to_domain = {
-            ch.id: pdom
-            for pdom in graph.sorted_values(graph.power_domains)
-            for ch in pdom.channels
-        }
-
         for ecu in graph.sorted_values(graph.ecus):
             for pwr in (ecu.power_in, ecu.power_in_redundant):
                 if pwr is None:
                     continue
-                parent_dom = ch_to_domain.get(pwr.source_ref)
+                parent_dom = graph.power_domain_of_fuse(pwr.source_ref)
                 if (
                     parent_dom is not None
                     and abs(pwr.nominal_voltage_v - parent_dom.supply_voltage_v) > 1e-6
@@ -512,12 +506,7 @@ class HarnessConsistencyRule(BaseRule):
             return []
 
         findings: list[Finding] = []
-        bus_allowed_roles: dict[str, set[str]] = {
-            "CAN": {"CAN_H", "CAN_L"},
-            "CAN_FD": {"CAN_H", "CAN_L"},
-            "LIN": {"LIN"},
-            "AUTOMOTIVE_ETHERNET": {"ETH_100BASE_T1", "ETH_1000BASE_T1"},
-        }
+        bus_allowed_roles = _BUS_TYPE_ALLOWED_PIN_ROLES
         pin_wire_counts: dict[tuple[str, str, str], list[str]] = {}
 
         for hrn in graph.sorted_values(graph.harnesses):
@@ -537,7 +526,9 @@ class HarnessConsistencyRule(BaseRule):
                         continue
                     if w.bus_ref is not None and w.bus_ref in graph.buses:
                         bus = graph.buses[w.bus_ref]
-                        allowed = bus_allowed_roles.get(bus.bus_type, set())
+                        allowed: set[str] | frozenset[str] = bus_allowed_roles.get(
+                            bus.bus_type, frozenset()
+                        )
                         if allowed and pin_obj.role not in allowed:
                             findings.append(
                                 Finding(
@@ -630,4 +621,40 @@ class HarnessConsistencyRule(BaseRule):
                     )
                 )
 
+        return findings
+
+
+class ArchitectureResourcesRule(BaseRule):
+    """DRC-RES-001: Schema 1.2 operating-mode power architecture & hardware I/O resource checks."""
+
+    rule_id = "DRC-RES-001"
+    description = (
+        "Validate Schema 1.2 operating-mode power budgets, single-fault supply redundancy, "
+        "and variant-scoped hardware I/O allocations."
+    )
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        if graph.config.schema_version != "1.2":
+            return []
+        from arction.core.resource_reports import build_resource_report
+
+        report = build_resource_report(graph)
+        findings: list[Finding] = []
+        for group in ("power", "hardware_io"):
+            for item in report[group]["findings"]:
+                code = str(item["code"])
+                obj_id = str(item["object_id"])
+                mode = item.get("mode")
+                msg = str(item["message"])
+                if mode:
+                    msg = f"[{mode}] {msg}"
+                findings.append(
+                    Finding(
+                        rule_id=code,
+                        severity=Severity.WARNING if code == "POWER-UNKNOWN" else Severity.ERROR,
+                        entity_id=obj_id,
+                        location=graph.location_of(obj_id),
+                        message=msg,
+                    )
+                )
         return findings

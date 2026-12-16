@@ -1,0 +1,18 @@
+requirements:
+  - id: req:zonal_platform
+    title: Zonal EV Architecture Baseline
+    kind: system
+    asil: ASIL_B
+    status: approved
+  - id: req:brake_redundancy
+    title: Single-link tolerant Ethernet brake command path
+    kind: safety
+    parent_ref: req:zonal_platform
+    asil: ASIL_B
+    status: approved
+  - id: req:thermal_sensing
+    title: Analog thermal sensor hardware I/O acquisition
+    kind: functional
+    parent_ref: req:zonal_platform
+    asil: QM
+    status: approved

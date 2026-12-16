@@ -11,6 +11,7 @@ Supports:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from arction.schema.common import VariantSpec
@@ -326,6 +327,7 @@ class _Parser:
         )
 
 
+@lru_cache(maxsize=2048)
 def parse_variant_expr(expr: str) -> ExprNode:
     """Parse a variant expression string into a validated AST."""
     stripped = expr.strip()
@@ -538,17 +540,19 @@ def evaluate_variant_spec(
     spec: VariantSpec | None,
     variant: VehicleVariant,
     features: dict[str, FeatureFlag],
+    *,
+    env: dict[str, bool | str] | None = None,
 ) -> bool:
     """Evaluate whether an entity with `spec` is active for `variant`."""
     if spec is None:
         return True
-    env = resolve_feature_values(variant, features)
+    resolved_env = env if env is not None else resolve_feature_values(variant, features)
     if isinstance(spec, list):
         for token in spec:
             if token == "all" or token == variant.id:
                 return True
-            if token in env and env[token] is True:
+            if token in resolved_env and resolved_env[token] is True:
                 return True
         return False
     ast = parse_variant_expr(spec)
-    return bool(_eval_ast(ast, variant.id, env))
+    return bool(_eval_ast(ast, variant.id, resolved_env))

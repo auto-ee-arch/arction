@@ -39,6 +39,8 @@ def references(rows: list[Record], old: str, new: str) -> list[Record]:
                 return make_failure_mode_id(new, value[len(prefix) :])
         if key in {"from", "to"} and not old.startswith("comp:"):
             return value
+        if key == "paths" and old.startswith("link:") and value == old:
+            return new
         if key == "variants":
             if value == old:
                 return new

@@ -39,9 +39,13 @@ def create_alm_provider(
     if settings.provider == "file":
         if not settings.file_path:
             raise ValueError("ALM provider 'file' requires `alm.file_path` in arction.yaml")
-        fpath = Path(settings.file_path)
-        if not fpath.is_absolute():
-            fpath = (project_root / fpath).resolve()
+        root_resolved = project_root.resolve()
+        raw_path = Path(settings.file_path)
+        fpath = (raw_path if raw_path.is_absolute() else root_resolved / raw_path).resolve()
+        if not fpath.is_relative_to(root_resolved):
+            raise ValueError(
+                f"ALM file_path '{settings.file_path}' escapes project root '{root_resolved}'"
+            )
         return FileAlmProvider(fpath, push_out_dir=push_out_dir)
 
     if not settings.base_url:
@@ -163,19 +167,11 @@ def pull_alm_requirements(
     stubs: list[dict[str, object]] = []
     for rid in req_ids:
         local_req = graph.requirements[rid]
+        base_stub = local_req.model_dump(mode="json", exclude_none=True)
         alm_req = remote.get(rid)
         if alm_req is None:
             diffs.append(f"MISSING in ALM: {rid}")
-            stubs.append(
-                {
-                    "id": local_req.id,
-                    "title": local_req.title,
-                    "description": local_req.description,
-                    "asil": local_req.asil.value,
-                    "source": local_req.source,
-                    "status": local_req.status,
-                }
-            )
+            stubs.append(base_stub)
             continue
 
         mapped_status = _map_status(alm_req.status, graph.config.alm.approved_statuses)
@@ -192,7 +188,8 @@ def pull_alm_requirements(
         if changes:
             diffs.append(f"UPDATE {rid}: {'; '.join(changes)}")
 
-        stubs.append(
+        merged_stub = dict(base_stub)
+        merged_stub.update(
             {
                 "id": rid,
                 "title": new_title,
@@ -202,6 +199,7 @@ def pull_alm_requirements(
                 "status": mapped_status,
             }
         )
+        stubs.append(merged_stub)
 
     written_path: Path | None = None
     if write:

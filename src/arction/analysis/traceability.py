@@ -144,7 +144,13 @@ def build_requirement_trace_index(
             "BOUND_TO_BUS", "TX_FRAME", "PROVIDES_SERVICE",
         }
         impact = linked(seeds, out_edges, kinds)
-        impact.update(linked(seeds, in_edges, {"PACKS_SIGNAL", "RX_FRAME", "CONSUMES_SERVICE"}))
+        impact.update(
+            linked(
+                seeds,
+                in_edges,
+                {"PACKS_SIGNAL", "RX_FRAME", "CONSUMES_SERVICE", "CONSUMES_INTERFACE"},
+            )
+        )
         impact.update(linked(impact, out_edges, {"BOUND_TO_BUS"}))
         impact.update({
             target for seed in seeds | impact for target in associations.get(seed, set())
@@ -343,13 +349,16 @@ def compute_entity_artifacts(
     for tc in graph.sorted_values(graph.timing_constraints):
         mapping[tc.id] = _keep(["timing/latency.json", "sysmlv2/model.json"])
 
+    is_schema_1_2 = graph.config.schema_version == "1.2"
+    harness_artifacts = [] if is_schema_1_2 else ["harness/wire_list.csv", "harness/harness.kbl"]
+    harness_csv = [] if is_schema_1_2 else ["harness/wire_list.csv"]
+
     for ecu in graph.sorted_values(graph.ecus):
         mapping[ecu.id] = _keep(
             [
                 "icd/icd.md",
                 "sysmlv2/model.json",
-                "harness/wire_list.csv",
-                "harness/harness.kbl",
+                *harness_artifacts,
                 "safety/fmea.json",
                 *arxml_files,
             ]
@@ -359,23 +368,27 @@ def compute_entity_artifacts(
         mapping[cable.id] = _keep(["icd/icd.md", "sysmlv2/model.json", *arxml_files])
     for bus in graph.sorted_values(graph.buses):
         mapping[bus.id] = _keep(
-            [*_bus_artifacts(bus.id), "harness/wire_list.csv", "safety/fmea.json"]
+            [*_bus_artifacts(bus.id), *harness_csv, "safety/fmea.json"]
         )
 
     for pdom in graph.sorted_values(graph.power_domains):
         mapping[pdom.id] = _keep(
-            ["harness/wire_list.csv", "safety/fmea.json", "sysmlv2/model.json"]
+            [*harness_csv, "safety/fmea.json", "sysmlv2/model.json"]
         )
         for ch in pdom.channels:
             mapping[ch.id] = _keep(
-                ["harness/wire_list.csv", "safety/fmea.json", "sysmlv2/model.json"]
+                [*harness_csv, "safety/fmea.json", "sysmlv2/model.json"]
             )
 
-    for hrn in graph.sorted_values(graph.harnesses):
-        mapping[hrn.id] = _keep(["harness/wire_list.csv", "harness/harness.kbl"])
+    if not is_schema_1_2:
+        for hrn in graph.sorted_values(graph.harnesses):
+            mapping[hrn.id] = _keep(["harness/wire_list.csv", "harness/harness.kbl"])
 
     for alloc in graph.sorted_values(graph.allocations):
         mapping[alloc.id] = _keep(["sysmlv2/model.json", *arxml_files])
+
+    for io_alloc in graph.sorted_values(graph.io_allocations):
+        mapping[io_alloc.id] = _keep(["icd/icd.md", "sysmlv2/model.json"])
 
     for bind in graph.sorted_values(graph.comm_bindings):
         if bind.frame_binding is not None:
@@ -386,8 +399,9 @@ def compute_entity_artifacts(
     for route in graph.sorted_values(graph.routings):
         mapping[route.id] = _keep(["icd/icd.md", "safety/fmea.json", *arxml_files])
 
-    for pinout in graph.sorted_values(graph.pinouts):
-        mapping[pinout.id] = _keep(["harness/wire_list.csv", "harness/harness.kbl"])
+    if not is_schema_1_2:
+        for pinout in graph.sorted_values(graph.pinouts):
+            mapping[pinout.id] = _keep(["harness/wire_list.csv", "harness/harness.kbl"])
 
     return mapping
 
@@ -427,6 +441,8 @@ def build_trace_matrix(
         graph.signals,
         graph.frames,
         graph.services,
+        graph.dids,
+        graph.dtcs,
         graph.ecus,
         graph.ethernet_links,
         graph.buses,
@@ -434,6 +450,7 @@ def build_trace_matrix(
         graph.fuse_channels,
         graph.harnesses,
         graph.allocations,
+        graph.io_allocations,
         graph.comm_bindings,
         graph.routings,
         graph.pinouts,

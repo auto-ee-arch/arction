@@ -354,13 +354,21 @@ def diagram(
                 from arction.core.diff import _materialize_ref_or_path
                 from arction.core.graph import build_graph as _bg
                 from arction.core.loader import load_project as _lp
+                from arction.core.slicer import slice_project_variant as _spv
 
                 with (
                     _materialize_ref_or_path(diff_base, repo_dir=path) as b_dir,
                     _materialize_ref_or_path(diff_head, repo_dir=path) as h_dir,
                 ):
-                    b_g, _ = _bg(_lp(b_dir), enforce_slot_uniqueness=False)
-                    h_g, _ = _bg(_lp(h_dir), enforce_slot_uniqueness=False)
+                    b_loaded = _lp(b_dir)
+                    h_loaded = _lp(h_dir)
+                    if variant:
+                        if any(v.id == variant for v in b_loaded.variants):
+                            b_loaded = _spv(b_loaded, variant)
+                        if any(v.id == variant for v in h_loaded.variants):
+                            h_loaded = _spv(h_loaded, variant)
+                    b_g, _ = _bg(b_loaded, enforce_slot_uniqueness=False)
+                    h_g, _ = _bg(h_loaded, enforce_slot_uniqueness=False)
                 d2_text = render_diff_subgraph_d2(
                     h_g,
                     added_ids=set(report.added_entities),
@@ -611,12 +619,28 @@ def portal_data_cmd(
             help="Include synthetic 52-ECU / 1,050+ signal benchmark dataset.",
         ),
     ] = False,
+    extra: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--extra",
+            help="Additional Arction project directories to bundle into the static portal.",
+        ),
+    ] = None,
 ) -> None:
     """Export normalized Graph JSON v2.1 datasets and manifest.json for the Web Explorer."""
     graphs = _resolve_graphs(path, all_variants=True)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
+    for extra_path in extra or []:
+        extra_graphs = _resolve_graphs(extra_path, all_variants=True)
+        _run_drc_on_graphs(extra_graphs, strict=True, fail_on_warning=False)
     try:
-        export_portal_data(path, out, max_tags=max_tags, include_scale=include_scale)
+        export_portal_data(
+            path,
+            out,
+            max_tags=max_tags,
+            include_scale=include_scale,
+            extra_projects=extra,
+        )
     except (ValueError, OSError) as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc

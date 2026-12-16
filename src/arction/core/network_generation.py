@@ -118,16 +118,17 @@ def propose_ethernet_topology(
             if not any(endpoint.port in switch.ports for switch in ecu.ethernet_switches):
                 switch_ports[ecu.id].append(endpoint.port)
     bridges: dict[str, EthernetSwitch] = {}
-    for ecu_id, port_names in sorted(switch_ports.items()):
-        if len(port_names) < 2 or (template == "dual_star" and ecu_id not in members[:2]):
-            continue
-        number = 1
-        while f"generated_switch_{number}" in names[ecu_id]:
-            number += 1
-        bridges[ecu_id] = EthernetSwitch(
-            name=f"generated_switch_{number}", ports=port_names,
-            vlan_ids=[] if vlan_id is None else [vlan_id],
-        )
+    if template != "custom":
+        for ecu_id, port_names in sorted(switch_ports.items()):
+            if len(port_names) < 2 or (template == "dual_star" and ecu_id not in members[:2]):
+                continue
+            number = 1
+            while f"generated_switch_{number}" in names[ecu_id]:
+                number += 1
+            bridges[ecu_id] = EthernetSwitch(
+                name=f"generated_switch_{number}", ports=port_names,
+                vlan_ids=[] if vlan_id is None else [vlan_id],
+            )
     return EthernetProposal(
         tuple(result),
         {ecu: tuple(ports) for ecu, ports in sorted(proposed_ports.items())},

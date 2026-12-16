@@ -133,7 +133,9 @@ function Dictionary({ project, root, schema, name, value, change }: Props) {
                 ? 'Choose a feature'
                 : name === 'values'
                   ? 'Code'
-                  : 'Rule ID'
+                  : name === 'operating_modes'
+                    ? 'Operating mode'
+                    : 'Rule ID'
           }
           value={key}
           onChange={(event) => setKey(event.target.value)}
@@ -180,6 +182,13 @@ function physicalOptions(props: Props, draft: Data): string[] | undefined {
   if (name === 'port' && 'ecu_ref' in owner) {
     const ecu = project.rows.find((r) => r.kind === 'ecus' && r.id === owner.ecu_ref);
     result = list(ecu?.data.ethernet_ports).map((p) => p?.name);
+  } else if (name === 'channel' && 'ecu_ref' in owner && 'channel_type' in owner) {
+    const ecu = project.rows.find((r) => r.kind === 'ecus' && r.id === owner.ecu_ref);
+    result = list(ecu?.data.hardware_channels)
+      .filter((ch) => !owner.channel_type || ch?.channel_type === owner.channel_type)
+      .map((ch) => ch?.name);
+  } else if (name === 'paths' && ('replication_ref' in owner || Array.isArray(owner))) {
+    result = project.rows.filter((r) => r.kind === 'ethernet_links').map((r) => r.id);
   } else if (name === 'ports' && draft.ethernet_ports) {
     result = list(draft.ethernet_ports).map((p) => p?.name);
   } else if (name === 'connector_id' && 'phy' in owner) {
@@ -517,8 +526,12 @@ export function Fields({
 }) {
   const { root, schema } = schemaFor(project, draft.kind);
   const original = project.rows.find((r) => r.id === draft.id);
+  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
+  const nestedKeys = nativeSchema
+    ? ['channels']
+    : ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'];
   const ids = original
-    ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
+    ? nestedKeys.flatMap((key) =>
         list(original.data[key])
           .map((child) => child?.id)
           .filter(Boolean),
@@ -531,14 +544,13 @@ export function Fields({
     const before = caption(draft.data);
     const after = caption(data);
     const generated = (text: string) => uniqueId(draft.kind, text, new Set(reserved));
-    if (
+    const nextData =
       draft.create &&
       before !== after &&
       (!data.id || (typeof before === 'string' && data.id === generated(before)))
-    ) {
-      data.id = typeof after === 'string' && after.trim() ? generated(after) : '';
-    }
-    change({ ...draft, data });
+        ? { ...data, id: typeof after === 'string' && after.trim() ? generated(after) : '' }
+        : data;
+    change({ ...draft, data: nextData });
   };
   const shared = { project, root, schema, value: draft.data, change: edit };
   return (

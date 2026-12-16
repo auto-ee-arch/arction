@@ -321,7 +321,7 @@ export function Welcome({ busy, error, open, logo }: Props) {
                   )}
                 </dl>
                 <div className="start-help">
-                  Studio opens Requirements next. You can save the project at any stage.
+                  Studio opens Architecture Overview next. You can save the project at any stage.
                 </div>
               </>
             )}

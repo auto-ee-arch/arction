@@ -11,6 +11,7 @@ const namespaces: Record<string, string> = {
   ethernet_links: 'link',
   power_domains: 'pwr',
   software_allocations: 'alloc',
+  io_allocations: 'alloc',
   communication_bindings: 'bind',
   signal_routings: 'route',
   pinout_mappings: 'pinout',

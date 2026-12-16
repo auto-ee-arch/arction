@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from arction.schema.common import (
     AllocId,
@@ -86,7 +86,14 @@ class IOAllocation(BaseEntity):
     """Bind a logical hardware-facing port to one ECU resource."""
 
     id: AllocId
+    name: str = ""
     port_ref: PortRef
     ecu_ref: EcuId
     channel: Identifier
     channel_type: ChannelType
+
+    @model_validator(mode="after")
+    def _default_name(self) -> IOAllocation:
+        if not self.name.strip():
+            object.__setattr__(self, "name", f"{self.port_ref} -> {self.ecu_ref}.{self.channel}")
+        return self

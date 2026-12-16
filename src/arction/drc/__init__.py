@@ -9,6 +9,7 @@ from arction.drc.behavior import (
     TimingConstraintRule,
 )
 from arction.drc.hardware import (
+    ArchitectureResourcesRule,
     FuseAndPowerBudgetRule,
     HarnessConsistencyRule,
     PinCapabilityMatchRule,
@@ -49,6 +50,7 @@ def create_default_engine(
         WakeupPathConsistencyRule(),
         FuseAndPowerBudgetRule(),
         HarnessConsistencyRule(),
+        ArchitectureResourcesRule(),
         AsilCapabilityRule(),
         SafetySignalProtectionRule(),
         FreedomFromInterferenceRule(),
@@ -65,6 +67,7 @@ def create_default_engine(
 
 
 __all__ = [
+    "ArchitectureResourcesRule",
     "AsilCapabilityRule",
     "BaseRule",
     "BitOverlapAndBoundsRule",

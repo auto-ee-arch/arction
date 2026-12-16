@@ -63,7 +63,7 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
                 implementing.add(cid)
 
     # Existing catalogs and imports can contain only part of a vehicle.
-    if graph.config.design_scope is None:
+    if graph.config.design_scope is None and graph.config.architecture_scope is None:
         return errors
 
     if not graph.requirements and graph.config.schema_version != "1.2":
@@ -77,7 +77,11 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
     parents = {parent for _, parent in hierarchy.edges}
     covered = {
         rid
-        for obj in (*graph.functions.values(), *graph.components.values())
+        for obj in (
+            *graph.functions.values(),
+            *graph.components.values(),
+            *graph.chains.values(),
+        )
         for rid in obj.req_refs
     }
     for req in graph.sorted_values(graph.requirements):
@@ -105,14 +109,22 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
 
 
 def roll_up_requirements(graph: ArchitectureGraph, links: dict[str, set[str]]) -> None:
-    """Aggregate links from requirement leaves to roots on an acyclic graph."""
+    """Aggregate links from requirement leaves to roots, ignoring any cyclic nodes safely."""
     parents = nx.DiGraph()
     parents.add_edges_from(
-        (req.id, req.parent_ref) for req in graph.requirements.values() if req.parent_ref
+        (req.id, req.parent_ref)
+        for req in graph.requirements.values()
+        if req.parent_ref and req.parent_ref in graph.requirements
     )
+    cyclic: set[str] = set()
+    for comp in nx.strongly_connected_components(parents):
+        if len(comp) > 1 or any(parents.has_edge(n, n) for n in comp):
+            cyclic.update(comp)
+    if cyclic:
+        parents.remove_nodes_from(cyclic)
     for rid in nx.topological_sort(parents):
         parent = graph.requirements[rid].parent_ref
-        if parent:
+        if parent and parent not in cyclic:
             links[parent].update(links[rid])
 
 

@@ -21,6 +21,7 @@ interface NetworkViewProps {
   highlightedEdgeIds: Set<string>;
   traceActive: boolean;
   onSelectEntity: (entityId: string) => void;
+  onJumpToEntity?: (entityId: string) => void;
 }
 
 function formatBitrate(kbps: number, dataKbps: number | null): string {
@@ -44,6 +45,7 @@ export function NetworkView({
   highlightedEdgeIds,
   traceActive,
   onSelectEntity,
+  onJumpToEntity,
 }: NetworkViewProps) {
   const [selectedBusId, setSelectedBusId] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'frames' | 'services' | 'topology' | 'analysis'>('frames');
@@ -252,7 +254,12 @@ export function NetworkView({
       </div>
 
       {activeSubTab === 'analysis' && (
-        <NetworkAnalysis report={payload.network_analysis} onTopology={onSelectEntity} />
+        <div className="explorer-studio-panel rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <NetworkAnalysis
+            report={payload.network_analysis}
+            onTopology={onJumpToEntity ?? onSelectEntity}
+          />
+        </div>
       )}
 
       {activeSubTab === 'frames' && (

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-type Candidate = { ecu_ref: string; channel: string }
+type Candidate = { ecu_ref: string; channel: string; reason?: string }
 type Recommendation = {
   port_ref: string
   channel_type: string
@@ -30,9 +30,16 @@ export type ArchitectureResourceReport = {
     modes: Record<string, {
       normal: {
         unknown: string[]
-        resources: { id: string; kind: string; usage_w: number; capacity_w: number | null }[]
+        overloaded?: string[]
+        resources: {
+          id: string
+          kind: string
+          usage_w: number
+          capacity_w: number | null
+          utilization?: number | null
+        }[]
       }
-      failures: { failed: [string, string]; unsupplied: string[] }[]
+      failures: { failed: [string, string]; unsupplied: string[]; overloaded?: string[] }[]
     }>
   }
   hardware_io: {
@@ -40,7 +47,15 @@ export type ArchitectureResourceReport = {
     findings: Findings[]
     unallocated_ports: string[]
     recommendations?: Recommendation[]
-    channels: { ecu_ref: string; name: string; channel_type: string; used: number; capacity: number }[]
+    inventory?: { ecu_ref: string; channel_type: string; used: number; total: number; available: number }[]
+    channels: {
+      ecu_ref: string
+      name: string
+      channel_type: string
+      used: number
+      capacity: number
+      available?: number
+    }[]
   }
 }
 
@@ -63,6 +78,7 @@ type Props = {
   report: ArchitectureResourceReport
   variant?: string
   existingIds?: string[]
+  section?: 'all' | 'power' | 'hardware_io'
   onApply?: (rows: HardwareAllocationRow[]) => Promise<void>
 }
 
@@ -97,7 +113,7 @@ function AllocationPreview({ report, variant, existingIds, onApply }: Props) {
       kind: 'io_allocations', file: 'deployment/io_allocations.yaml', create: true,
       data: {
         id, name: `Hardware I/O: ${recommendation.port_ref}`, port_ref: recommendation.port_ref,
-        ...candidate, channel_type: recommendation.channel_type,
+        ecu_ref: candidate.ecu_ref, channel: candidate.channel, channel_type: recommendation.channel_type,
         variants: variant ? [variant] : ['all'],
       },
     })
@@ -113,22 +129,26 @@ function AllocationPreview({ report, variant, existingIds, onApply }: Props) {
     <h3>Suggest hardware allocations</h3>
     <p>Choose channels to preview. Existing allocations will not be changed.</p>
     <table>
-      <thead><tr><th>Logical port</th><th>Type</th><th>Proposed channel</th></tr></thead>
-      <tbody>{recommendations.map(row => <tr key={row.port_ref}>
-        <th scope="row">{row.port_ref}</th><td>{row.channel_type}</td>
-        <td>{row.candidates.length > 0 ?
-          <select aria-label={`Channel for ${row.port_ref}`} value={selected[row.port_ref] ?? ''}
-            disabled={!onApply || busy}
-            onChange={event => {
-              setSelected({ ...selected, [row.port_ref]: event.target.value })
-              setError('')
-            }}>
-            <option value="">Exclude from batch</option>
-            {row.candidates.map(item => <option key={channelKey(item)} value={channelKey(item)}>
-              {channelKey(item)}
-            </option>)}
-          </select> : 'No compatible channel on a deployed ECU'}</td>
-      </tr>)}</tbody>
+      <thead><tr><th>Logical port</th><th>Type</th><th>Proposed channel</th><th>Compatibility</th></tr></thead>
+      <tbody>{recommendations.map(row => {
+        const chosen = row.candidates.find(item => channelKey(item) === selected[row.port_ref])
+        return <tr key={row.port_ref}>
+          <th scope="row">{row.port_ref}</th><td>{row.channel_type}</td>
+          <td>{row.candidates.length > 0 ?
+            <select aria-label={`Channel for ${row.port_ref}`} value={selected[row.port_ref] ?? ''}
+              disabled={!onApply || busy}
+              onChange={event => {
+                setSelected({ ...selected, [row.port_ref]: event.target.value })
+                setError('')
+              }}>
+              <option value="">Exclude from batch</option>
+              {row.candidates.map(item => <option key={channelKey(item)} value={channelKey(item)}>
+                {channelKey(item)}
+              </option>)}
+            </select> : 'No compatible channel on a deployed ECU'}</td>
+          <td>{chosen?.reason ?? (row.candidates[0]?.reason ?? 'Requires matching type, direction, and free slot on deployed ECU')}</td>
+        </tr>
+      })}</tbody>
     </table>
     <p>{proposed.length} selected · {recommendations.length - proposed.length} unresolved or excluded</p>
     {issues.map(issue => <p role="alert" key={issue}>{issue}</p>)}
@@ -150,13 +170,15 @@ function AllocationPreview({ report, variant, existingIds, onApply }: Props) {
 }
 
 export function ResourceReports(props: Props) {
-  const { report, variant } = props
+  const { report, variant, section = 'all' } = props
   const [mode, setMode] = useState('typical')
   const modes = Object.keys(report.power.modes)
   const effectiveMode = modes.includes(mode) ? mode : modes[0]
   const power = effectiveMode ? report.power.modes[effectiveMode] : undefined
+  const showPower = section === 'all' || section === 'power'
+  const showIo = section === 'all' || section === 'hardware_io'
   return <div>
-    <section aria-label="Power architecture">
+    {showPower && <section aria-label="Power architecture">
       <h2>Power architecture</h2>
       <p>{statuses[report.power.status]}</p>
       {power && <><label>Operating mode <select value={effectiveMode}
@@ -165,25 +187,43 @@ export function ResourceReports(props: Props) {
       </select></label>
       <table>
         <caption>Normal supply budget (watts)</caption>
-        <thead><tr><th>Resource</th><th>Demand</th><th>Capacity</th></tr></thead>
-        <tbody>{power.normal.resources.map(row => <tr key={`${row.kind}:${row.id}`}>
-          <th scope="row">{row.kind}: {row.id}</th><td>{row.usage_w.toLocaleString()}</td>
-          <td>{row.capacity_w?.toLocaleString() ?? 'Not specified'}</td>
-        </tr>)}</tbody>
+        <thead><tr><th>Resource</th><th>Demand</th><th>Capacity</th><th>Utilization</th></tr></thead>
+        <tbody>{power.normal.resources.map(row => {
+          const util = row.utilization != null
+            ? `${(row.utilization * 100).toFixed(1)}%`
+            : row.capacity_w && row.capacity_w > 0
+              ? `${((row.usage_w / row.capacity_w) * 100).toFixed(1)}%`
+              : 'N/A'
+          return <tr key={`${row.kind}:${row.id}`}>
+            <th scope="row">{row.kind}: {row.id}</th><td>{row.usage_w.toLocaleString()}</td>
+            <td>{row.capacity_w?.toLocaleString() ?? 'Not specified'}</td>
+            <td>{util}</td>
+          </tr>
+        })}</tbody>
       </table>
+      {!!power.normal.overloaded?.length &&
+        <p role="alert">Overloaded demand: {power.normal.overloaded.join(', ')}</p>}
       {power.normal.unknown.length > 0 &&
         <p>Unknown demand: {power.normal.unknown.join(', ')}</p>}
       {power.failures.length > 0 && <ul aria-label="Single supply failures">
         {power.failures.map(row => <li key={row.failed.join(':')}>
-          {row.failed.join(': ')}: {row.unsupplied.length
-            ? `Not supplied: ${row.unsupplied.join(', ')}` : 'All modeled loads supplied'}
+          {row.failed.join(': ')}: {row.unsupplied.length || row.overloaded?.length
+            ? `Impaired: ${[...row.unsupplied, ...(row.overloaded ?? [])].join(', ')}` : 'All modeled loads supplied'}
         </li>)}
       </ul>}</>}
       <Diagnostics findings={report.power.findings.filter(row => !row.mode || row.mode === effectiveMode)} />
-    </section>
-    <section aria-label="Hardware I/O">
+    </section>}
+    {showIo && <section aria-label="Hardware I/O">
       <h2>Hardware I/O</h2>
       <p>{statuses[report.hardware_io.status]}</p>
+      {!!report.hardware_io.inventory?.length && <table>
+        <caption>Hardware I/O inventory by ECU and type</caption>
+        <thead><tr><th>ECU</th><th>Type</th><th>Used / total / available</th></tr></thead>
+        <tbody>{report.hardware_io.inventory.map(row => <tr key={`${row.ecu_ref}:${row.channel_type}`}>
+          <th scope="row">{row.ecu_ref}</th><td>{row.channel_type}</td>
+          <td>{row.used} / {row.total} / {row.available}</td>
+        </tr>)}</tbody>
+      </table>}
       {report.hardware_io.channels.length > 0 && <table>
         <caption>Hardware channel usage</caption>
         <thead><tr><th>ECU / channel</th><th>Type</th><th>Used / total</th></tr></thead>
@@ -196,6 +236,6 @@ export function ResourceReports(props: Props) {
         <p>Unallocated ports: {report.hardware_io.unallocated_ports.join(', ')}</p>}
       <Diagnostics findings={report.hardware_io.findings} />
       <AllocationPreview {...props} key={variant ?? ''} />
-    </section>
+    </section>}
   </div>
 }

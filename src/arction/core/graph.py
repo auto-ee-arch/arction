@@ -113,6 +113,9 @@ class ArchitectureGraph:
     pinouts_by_ecu: dict[str, list[PinoutMapping]] = field(default_factory=dict)
     fuse_to_domain: dict[str, str] = field(default_factory=dict)
     wire_to_harness: dict[str, str] = field(default_factory=dict)
+    frames_by_signal: dict[str, list[Frame]] = field(default_factory=dict)
+    _connectors_by_key: dict[tuple[str, str], Connector] = field(default_factory=dict, repr=False)
+    _pins_by_key: dict[tuple[str, str, str], Pin] = field(default_factory=dict, repr=False)
 
     def location_of(self, entity_id: str) -> SourceLocation | None:
         return self.locations.get(entity_id)
@@ -121,6 +124,9 @@ class ArchitectureGraph:
         return [mapping[k] for k in sorted(mapping)]
 
     def get_connector(self, ecu_id: str, connector_id: str) -> Connector | None:
+        cached = self._connectors_by_key.get((ecu_id, connector_id))
+        if cached is not None:
+            return cached
         ecu = self.ecus.get(ecu_id)
         if ecu is None:
             return None
@@ -130,6 +136,9 @@ class ArchitectureGraph:
         return None
 
     def get_pin(self, ecu_id: str, connector_id: str, pin_name: str) -> Pin | None:
+        cached = self._pins_by_key.get((ecu_id, connector_id, pin_name))
+        if cached is not None:
+            return cached
         conn = self.get_connector(ecu_id, connector_id)
         if conn is None:
             return None
@@ -418,6 +427,10 @@ def build_graph(
     for ecu in project.ecus:
         if register_entity(ecu.id, "ecu", ecu.asil_capability.value):
             graph.ecus[ecu.id] = ecu
+            for conn in ecu.connectors:
+                graph._connectors_by_key.setdefault((ecu.id, conn.id), conn)
+                for pin in conn.pins:
+                    graph._pins_by_key.setdefault((ecu.id, conn.id, pin.pin), pin)
 
     for bus in project.networks:
         if register_entity(bus.id, "bus", bus.asil.value):
@@ -494,7 +507,7 @@ def build_graph(
             graph.routings[route.id] = route
 
     for allocation in project.io_allocations:
-        if register_entity(allocation.id, "io_allocation"):
+        if register_entity(allocation.id, "io_allocation", allocation.asil.value):
             graph.io_allocations[allocation.id] = allocation
 
     for pinout in project.pinout_mappings:
@@ -790,21 +803,9 @@ def build_graph(
                         )
                     )
 
-    primitive_svc_types = {
-        "bool",
-        "int8",
-        "int16",
-        "int32",
-        "int64",
-        "uint8",
-        "uint16",
-        "uint32",
-        "uint64",
-        "float32",
-        "float64",
-        "string",
-        "bytes",
-    }
+    from arction.schema.interfaces import SERVICE_PRIMITIVE_TYPES
+
+    primitive_svc_types = SERVICE_PRIMITIVE_TYPES
     seen_services: dict[tuple[int, int], str] = {}
     for svc in graph.sorted_values(graph.services):
         loc = graph.location_of(svc.id)
@@ -837,7 +838,7 @@ def build_graph(
             context: str,
             s_id: str,
             s_loc: SourceLocation | None,
-            valid_types: set[str] = known_types,
+            valid_types: frozenset[str] = known_types,
         ) -> None:
             if type_name not in valid_types:
                 errors.append(
@@ -1106,6 +1107,53 @@ def build_graph(
             else:
                 seen_nodes.add(node_ecu)
                 graph.nx_graph.add_edge(node_ecu, bus.id, kind="CONNECTED_TO_BUS")
+        # Validate Ethernet standby and FRER references regardless of modeling_stage (ADR 0012).
+        for standby_ref in bus.standby_link_refs:
+            if standby_ref not in graph.ethernet_links:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-REF",
+                        message=(
+                            f"Bus '{bus.id}' standby_link_refs references unknown "
+                            f"EthernetLink '{standby_ref}'"
+                        ),
+                        location=loc,
+                        entity_id=bus.id,
+                    )
+                )
+        for stream in bus.frer_streams:
+            for role_name, ecu_ref in (
+                ("source_ref", stream.source_ref),
+                ("replication_ref", stream.replication_ref),
+                ("elimination_ref", stream.elimination_ref),
+                ("destination_ref", stream.destination_ref),
+            ):
+                if ecu_ref not in graph.ecus:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-REF",
+                            message=(
+                                f"Bus '{bus.id}' FRER stream '{stream.name}' {role_name} "
+                                f"references unknown ECU '{ecu_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=bus.id,
+                        )
+                    )
+            for path in stream.paths:
+                for link_ref in path:
+                    if link_ref not in graph.ethernet_links:
+                        errors.append(
+                            Diagnostic(
+                                code="GRAPH-REF",
+                                message=(
+                                    f"Bus '{bus.id}' FRER stream '{stream.name}' path "
+                                    f"references unknown EthernetLink '{link_ref}'"
+                                ),
+                                location=loc,
+                                entity_id=bus.id,
+                            )
+                        )
 
     domain_dependencies = nx.DiGraph()
     for domain in graph.sorted_values(graph.power_domains):

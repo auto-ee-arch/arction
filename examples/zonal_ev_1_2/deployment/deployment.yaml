@@ -1,0 +1,34 @@
+software_allocations:
+  - id: alloc:sw_brake_planner
+    component_ref: comp:brake_planner
+    ecu_ref: ecu:hpc
+    partition: BrakePlanPart
+    partition_asil: ASIL_B
+  - id: alloc:sw_brake_actuator
+    component_ref: comp:brake_actuator
+    ecu_ref: ecu:zone_front
+    partition: BrakeActPart
+    partition_asil: ASIL_B
+  - id: alloc:sw_thermal_sampler
+    component_ref: comp:thermal_sampler
+    ecu_ref: ecu:zone_front
+    partition: ThermalPart
+    partition_asil: QM
+communication_bindings:
+  - id: bind:svc_brake
+    service_binding:
+      service_ref: svc:brake_cmd
+      bus_ref: bus:eth_backbone
+      provider_ecu_ref: ecu:hpc
+      consumer_ecu_refs: [ecu:zone_front]
+      vlan_id: 20
+      protocol: UDP
+      port: 30501
+io_allocations:
+  - id: alloc:io_thermal_adc
+    name: Thermal ADC Channel Allocation
+    port_ref: comp:thermal_sampler.in.temp_adc
+    ecu_ref: ecu:zone_front
+    channel: ai_temp_1
+    channel_type: AI
+    req_refs: [req:thermal_sensing]

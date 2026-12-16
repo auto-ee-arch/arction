@@ -5,12 +5,15 @@ import type {
   EthernetEndpoint,
   EthernetLink,
   HarnessInfo,
+  IoAllocationInfo,
   PhysicalEcu,
 } from '../types/graph';
 
 interface PinoutInspectorProps {
   ecus: PhysicalEcu[];
   links?: EthernetLink[];
+  ioAllocations?: IoAllocationInfo[];
+  isSchema12?: boolean;
   harnesses?: HarnessInfo[];
   diffResult?: DiffResult | null;
   selectedEntityId: string | null;
@@ -90,6 +93,8 @@ function EthernetDetails({
 export function PinoutInspector({
   ecus,
   links,
+  ioAllocations = [],
+  isSchema12 = false,
   harnesses = [],
   diffResult,
   selectedEntityId,
@@ -142,7 +147,7 @@ export function PinoutInspector({
     <div className="flex h-full min-h-0 flex-col bg-white dark:bg-slate-900">
       <div className="border-b border-slate-200 p-3 dark:border-slate-800">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-          ECU Pinout Inspector ({ecus.length})
+          {isSchema12 ? `ECU Hardware Inspector (${ecus.length})` : `ECU Pinout Inspector (${ecus.length})`}
         </h2>
         <input
           type="search"
@@ -163,7 +168,9 @@ export function PinoutInspector({
         >
           {filteredEcus.map((ecu) => (
             <option key={ecu.id} value={ecu.id}>
-              {ecu.name} ({ecu.connectors.length} conn)
+              {isSchema12
+                ? `${ecu.name} (${ecu.hardware_channels?.length ?? 0} I/O)`
+                : `${ecu.name} (${ecu.connectors.length} conn)`}
             </option>
           ))}
         </select>
@@ -223,7 +230,48 @@ export function PinoutInspector({
               onSelectEntity={onSelectEntity}
               diffResult={diffResult}
             />
-            {activeEcu.connectors.length === 0 ? (
+            {isSchema12 ? (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800">
+                <div className="border-b border-slate-200 bg-slate-100 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-200">
+                  Hardware I/O Channels ({activeEcu.hardware_channels?.length ?? 0})
+                </div>
+                {!activeEcu.hardware_channels?.length ? (
+                  <div className="p-2.5 text-xs text-slate-500">
+                    No hardware I/O channels declared for this ECU.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activeEcu.hardware_channels.map((ch) => {
+                      const assigned = ioAllocations.filter(
+                        (a) => a.ecu_ref === activeEcu.id && a.channel === ch.name,
+                      );
+                      return (
+                        <div key={ch.name} className="px-2.5 py-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                              {ch.name} &middot; {ch.channel_type}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {assigned.length}/{ch.capacity}
+                            </span>
+                          </div>
+                          {assigned.map((a) => (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => onSelectEntity(a.id)}
+                              className="mt-1 block truncate font-mono text-[10px] text-cyan-600 hover:underline dark:text-cyan-400"
+                            >
+                              {a.port_ref}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : activeEcu.connectors.length === 0 ? (
               <div className="text-xs text-slate-500">No connectors declared for this ECU.</div>
             ) : (
               activeEcu.connectors.map((conn) => (

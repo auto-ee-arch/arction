@@ -18,6 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { ArchitectureOverview, ValidationCoverage } from './ArchitectureOverview';
+import {
+  ExternalChanges,
+  type ExternalReview,
+  type ExternalStatus,
+} from './ExternalSyncModal';
 import { ExplorerTree } from './ExplorerTree';
 import { ResourceReports } from './ResourceReports';
 import { ReleaseIntegrity } from './ReleaseIntegrity';
@@ -72,101 +77,6 @@ function Logo() {
     </div>
   );
 }
-type ExternalStatus = {
-  changed: boolean;
-  revision: number;
-  error?: string;
-  files?: { path: string; kind: string }[];
-};
-type ExternalFile = {
-  path: string;
-  base: string | null;
-  studio: string | null;
-  disk: string | null;
-  merged: string | null;
-  conflict: boolean;
-};
-type ExternalReview = { revision: number; files: ExternalFile[] };
-type Resolution = 'studio' | 'disk' | { text: string };
-
-function ExternalChanges({
-  review,
-  close,
-  merge,
-  busy,
-  error,
-}: {
-  review: ExternalReview;
-  close: () => void;
-  merge: (resolutions: Record<string, Resolution>) => void;
-  busy: boolean;
-  error: string;
-}) {
-  const [results, setResults] = useState<Record<string, Resolution>>({});
-  return (
-    <div className="shade">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="External project changes">
-        <h2>Review external project changes</h2>
-        {error && <p role="alert">{error}</p>}
-        <p>Reload applies disk changes, keeps nonconflicting Studio edits and never writes to disk.</p>
-        <section>
-          {review.files.map((file) => (
-            <details key={file.path} open={file.conflict || undefined}>
-              <summary>{file.path} · {file.conflict ? 'Conflict' : 'Ready to reload'}</summary>
-              {(['base', 'studio', 'disk', 'merged'] as const).map((side) => (
-                <details key={side} open={file.conflict && side !== 'merged' ? true : undefined}>
-                  <summary>{side}</summary>
-                  <pre>{file[side] ?? '(file absent)'}</pre>
-                </details>
-              ))}
-              {file.conflict && (
-                <>
-                  <label>
-                    Resolution
-                    <select
-                      value={typeof results[file.path] === 'object' ? 'manual' : String(results[file.path] ?? '')}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        const updated = { ...results };
-                        if (value === 'manual') updated[file.path] = { text: file.studio ?? '' };
-                        else if (value === 'studio' || value === 'disk') updated[file.path] = value;
-                        else delete updated[file.path];
-                        setResults(updated);
-                      }}
-                    >
-                      <option value="">Choose a resolution</option>
-                      <option value="studio">Keep Studio</option>
-                      <option value="disk">Keep disk</option>
-                      <option value="manual">Edit YAML manually</option>
-                    </select>
-                  </label>
-                  {typeof results[file.path] === 'object' && (
-                    <textarea
-                      aria-label={`Merged YAML for ${file.path}`}
-                      value={(results[file.path] as { text: string }).text}
-                      onChange={(event) =>
-                        setResults({ ...results, [file.path]: { text: event.target.value } })
-                      }
-                    />
-                  )}
-                </>
-              )}
-            </details>
-          ))}
-        </section>
-        <footer className="inline">
-          <button disabled={busy} onClick={close}>Later</button>
-          <button
-            disabled={busy || review.files.some((f) => f.conflict && !results[f.path])}
-            onClick={() => merge(results)}
-          >
-            Reload and keep edits
-          </button>
-        </footer>
-      </div>
-    </div>
-  );
-}
 
 function Studio() {
   const [external, setExternal] = useState<ExternalStatus>();
@@ -198,8 +108,12 @@ function Studio() {
   const form = useRef<HTMLFormElement>(null);
   const editing = project?.rows.find((r) => r.id === selected);
   const current: Draft | undefined = draft ?? editing;
+  const nativeSchemaEarly = project?.rows[0]?.data.schema_version === '1.2';
   const nestedIds: string[] = editing
-    ? ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'].flatMap((key) =>
+    ? (nativeSchemaEarly
+        ? ['channels']
+        : ['channels', 'connectors', 'wires', 'splices', 'inline_connectors']
+      ).flatMap((key) =>
         (Array.isArray(editing.data[key]) ? editing.data[key] : [])
           .map((child: Data) => child?.id)
           .filter(Boolean),
@@ -527,55 +441,58 @@ function Studio() {
       }
     });
   }
-  useEffect(() =>
-    api.onClose(() => {
-      if (!busy) leave(api.exit);
-    }),
-  );
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if (busy || project?.recovery) return;
-      if (delivery || launch || cable) {
-        if (e.key === 'Escape') {
-          setDelivery(false);
-          setCable(undefined);
-          setLaunch(undefined);
-        }
-        return;
+  const closeHandlerRef = useRef<() => void>(() => {});
+  closeHandlerRef.current = () => {
+    if (!busy) leave(api.exit);
+  };
+  useEffect(() => api.onClose(() => closeHandlerRef.current()), []);
+
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (busy || project?.recovery) return;
+    if (delivery || launch || cable) {
+      if (e.key === 'Escape') {
+        setDelivery(false);
+        setCable(undefined);
+        setLaunch(undefined);
       }
-      if (externalReview) {
-        if (e.key === 'Escape' && !busy) setExternalReview(undefined);
-        return;
-      }
-      if (dialog) {
-        if (e.key === 'Escape') setDialog(undefined);
-        return;
-      }
-      const key = e.key.toLowerCase();
-      const typing = (e.target as HTMLElement)?.matches('input,textarea,select');
-      if (e.ctrlKey || e.metaKey) {
-        if (key === 's' && project) {
-          e.preventDefault();
-          review();
-        }
-        if (key === 'o') {
-          e.preventDefault();
-          open(true);
-        }
-        if (!typing && key === 'z' && project?.undo) {
-          e.preventDefault();
-          history('undo');
-        }
-        if (!typing && key === 'y' && project?.redo) {
-          e.preventDefault();
-          history('redo');
-        }
-      }
-      if (!typing && key === 'delete') remove();
+      return;
     }
-    window.addEventListener('keydown', keys);
-    return () => window.removeEventListener('keydown', keys);
-  });
+    if (externalReview) {
+      if (e.key === 'Escape' && !busy) setExternalReview(undefined);
+      return;
+    }
+    if (dialog) {
+      if (e.key === 'Escape') setDialog(undefined);
+      return;
+    }
+    const key = e.key.toLowerCase();
+    const typing = (e.target as HTMLElement)?.matches('input,textarea,select');
+    if (e.ctrlKey || e.metaKey) {
+      if (key === 's' && project) {
+        e.preventDefault();
+        review();
+      }
+      if (key === 'o') {
+        e.preventDefault();
+        open(true);
+      }
+      if (!typing && key === 'z' && project?.undo) {
+        e.preventDefault();
+        history('undo');
+      }
+      if (!typing && key === 'y' && project?.redo) {
+        e.preventDefault();
+        history('redo');
+      }
+    }
+    if (!typing && key === 'delete') remove();
+  };
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keyHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
   const modal = dialog && (
     <div className="shade">
       <div role="dialog" aria-modal="true" className="modal">
@@ -686,6 +603,7 @@ function Studio() {
           title="Start page"
           onClick={() =>
             leave(() => {
+              void api.request('project.close', {}).catch(() => {});
               select('');
               setProject(undefined);
             })
@@ -698,13 +616,36 @@ function Studio() {
             role="status"
             disabled={busy || Boolean(project.recovery)}
             title={external.error ?? external.files?.map((file) => file.kind + ': ' + file.path).join(', ')}
-            onClick={() => void run(async () => {
-              if (external.error) throw new Error(external.error);
-              const state = await apply();
-              if (!state) return;
-              const review = await request('project.externalReview', { revision: external.revision }, state);
-              setExternalReview(review);
-            })}
+            onClick={() => {
+              const openExternalReview = (applyDraftFirst: boolean) =>
+                void run(async () => {
+                  if (external.error) throw new Error(external.error);
+                  const state = applyDraftFirst ? await apply() : project;
+                  if (!state) return;
+                  const review = await request(
+                    'project.externalReview',
+                    { revision: external.revision },
+                    state,
+                  );
+                  setExternalReview(review);
+                });
+              if (draft) {
+                setDialog({
+                  title: 'Un-applied form edits',
+                  body:
+                    'You have un-applied changes in the property editor. Review external changes ' +
+                    'without overwriting your form draft, or discard the form draft first.',
+                  accept: 'Review without applying draft',
+                  action: () => openExternalReview(false),
+                  discard: () => {
+                    setDraft(undefined);
+                    openExternalReview(false);
+                  },
+                });
+                return;
+              }
+              openExternalReview(false);
+            }}
           >
             External changes · Review{external.files ? ` (${external.files.length})` : ''}
           </button>
@@ -929,6 +870,7 @@ function Studio() {
               project={project.rows[0]?.data.project_name}
               schema={project.rows[0]?.data.schema_version}
               variant={preview}
+              architectureScope={project.rows[0]?.data.architecture_scope}
               coverage={project.coverage}
               release_blockers={project.release_blockers}
               onNavigate={(next) => guarded(() => setView(next))}
@@ -937,20 +879,34 @@ function Studio() {
           ) : view === 'Network Analysis' ? (
             <NetworkAnalysis report={project.network_analysis?.[preview]}
               onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
-          ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') && resourceReport ? (
-            <ResourceReports
-              key={preview}
-              report={resourceReport}
-              variant={preview}
-              existingIds={project.rows.map((row) => row.id)}
-              onApply={draft || external ? undefined : async (rows) => {
-                await mutate('project.batch', { rows }, rows[0]?.data.id);
-              }}
-            />
+          ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') ? (
+            resourceReport ? (
+              <ResourceReports
+                key={`${preview}:${view}`}
+                report={resourceReport}
+                variant={preview}
+                section={view === 'Power' ? 'power' : 'hardware_io'}
+                existingIds={project.rows.map((row) => row.id)}
+                onApply={draft || external ? undefined : async (rows) => {
+                  await mutate('project.batch', { rows }, rows[0]?.data.id);
+                }}
+              />
+            ) : (
+              <div className="architectureOverview">
+                <h2>{view === 'Power' ? 'Power architecture' : 'Hardware I/O'}</h2>
+                <p>Resource analysis is blocked until project validation errors are resolved.</p>
+              </div>
+            )
           ) : view === 'Requirements' || view === 'Variants' ? (
             <Catalog {...designProps} />
           ) : view === 'Traceability' ? (
-            <Traceability rows={source} selected={selected} pick={pick} />
+            <Traceability
+              rows={source}
+              selected={selected}
+              pick={pick}
+              traceIndex={project.trace_index?.[preview] ?? project.trace_index?.['']}
+              nativeSchema={nativeSchema}
+            />
           ) : !graphView ? (
             <Surface
               diagram={drawing}

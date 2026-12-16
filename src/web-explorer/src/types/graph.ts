@@ -1,9 +1,12 @@
+import type { CoverageEntry } from '../studio/ArchitectureOverview';
+import type { Issue } from '../studio/model';
 import type { NetworkResult } from '../studio/NetworkAnalysis';
 import type { ArchitectureResourceReport } from '../studio/ResourceReports';
 
 export type AsilLevel = 'QM' | 'ASIL_A' | 'ASIL_B' | 'ASIL_C' | 'ASIL_D';
 
 export type ViewpointId =
+  | 'overview'
   | 'functional'
   | 'network'
   | 'physical'
@@ -158,10 +161,22 @@ export interface FunctionalChain {
   steps: ChainStep[];
 }
 
+export interface FunctionalFunctionInfo {
+  id: string;
+  name: string;
+  description?: string;
+  parent_ref?: string | null;
+  asil?: AsilLevel;
+  component_refs?: string[];
+  req_refs?: string[];
+  tags?: string[];
+}
+
 export interface FunctionalViewpoint {
   nodes: FunctionalNode[];
   edges: FunctionalEdge[];
   chains: FunctionalChain[];
+  functions?: FunctionalFunctionInfo[];
 }
 
 export interface BusMetric {
@@ -768,6 +783,15 @@ export interface SafetyViewpoint {
   single_point_faults: SinglePointFaultInfo[];
 }
 
+export interface RequirementTraceRelations {
+  parents?: string[];
+  children?: string[];
+  direct?: string[];
+  derived?: string[];
+  deployment?: string[];
+  communication?: string[];
+}
+
 export interface RequirementTraceMatrixRow {
   req_id: string;
   title: string;
@@ -777,6 +801,7 @@ export interface RequirementTraceMatrixRow {
   elements: string[];
   artifacts: string[];
   fmea_rows: string[];
+  relations?: RequirementTraceRelations;
 }
 
 export interface TraceCoverageInfo {
@@ -830,7 +855,13 @@ export interface EntitySnapshot {
   summary: Record<string, unknown>;
 }
 
+export interface ReadinessSummary {
+  coverage: CoverageEntry[];
+  release_blockers: Issue[];
+}
+
 export interface GraphPayload {
+  readiness?: ReadinessSummary;
   architecture_resources?: ArchitectureResourceReport;
   network_analysis?: Record<string, NetworkResult>;
   meta: GraphMeta;

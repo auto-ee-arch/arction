@@ -13,6 +13,7 @@ import { FunctionalView } from './components/FunctionalView';
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { NetworkView } from './components/NetworkView';
+import { OverviewView } from './components/OverviewView';
 import { PhysicalView } from './components/PhysicalView';
 import { PowerView } from './components/PowerView';
 import { SafetyView } from './components/SafetyView';
@@ -34,6 +35,7 @@ import type {
 } from './types/graph';
 
 const VALID_VIEWPOINTS = new Set<ViewpointId>([
+  'overview',
   'functional',
   'network',
   'physical',
@@ -411,6 +413,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         compareSnapshotId={compareSnapshot?.id ?? null}
         drcSummary={payload?.drc_summary ?? null}
         schemaVersion={payload?.meta.schema_version ?? manifest.schema_version}
+        projectSchemaVersion={payload?.meta.project_schema_version}
         theme={theme}
         onDatasetChange={handleDatasetChange}
         onReleaseChange={handleReleaseChange}
@@ -418,6 +421,14 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         onCompareChange={handleCompareChange}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenTraceability={() => setTraceMatrixOpen(true)}
+        onOpenOverview={() =>
+          navigateToSnapshot(
+            currentSnapshot.dataset,
+            currentSnapshot.release,
+            currentSnapshot.variant,
+            'overview',
+          )
+        }
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
@@ -433,6 +444,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         }
         counts={payload?.meta.counts}
         isSchema12={payload?.meta.project_schema_version === '1.2'}
+        blockerCount={payload?.readiness?.release_blockers.length}
       />
 
       {compareError && (
@@ -475,6 +487,21 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         ) : (
           <>
             <div className="min-w-0 flex-1 overflow-hidden">
+              {activeViewpoint === 'overview' && (
+                <OverviewView
+                  payload={payload}
+                  onNavigateViewpoint={(vp) =>
+                    navigateToSnapshot(
+                      currentSnapshot.dataset,
+                      currentSnapshot.release,
+                      currentSnapshot.variant,
+                      vp,
+                    )
+                  }
+                  onOpenTraceability={() => setTraceMatrixOpen(true)}
+                  onJumpToEntity={handleJumpToEntity}
+                />
+              )}
               {activeViewpoint === 'functional' && (
                 <FunctionalView
                   snapshotId={currentSnapshot.id}
@@ -503,6 +530,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   highlightedEdgeIds={highlightedEdgeIds}
                   traceActive={traceActive}
                   onSelectEntity={handleSelectEntity}
+                  onJumpToEntity={handleJumpToEntity}
                 />
               )}
               {activeViewpoint === 'physical' && (

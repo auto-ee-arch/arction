@@ -133,21 +133,25 @@ export function PowerView({
         />
       </div>
 
-      {/* Fuse Channel Current Budget Table */}
-      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[420px] lg:border-l lg:border-t-0">
+      {/* Fuse Channel Current Budget / Operating-Mode Power Budget */}
+      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[440px] lg:border-l lg:border-t-0">
         <div className="border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            eFuse Current Budget ({vp.power_domains.length} domains)
+            {payload.meta.project_schema_version === '1.2'
+              ? `Power Architecture (${vp.power_domains.length} domains)`
+              : `eFuse Current Budget (${vp.power_domains.length} domains)`}
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Derated limits vs. ECU peak current draw
+            {payload.meta.project_schema_version === '1.2'
+              ? 'Operating-mode wattage budgets, redundancy & supply feeds'
+              : 'Derated limits vs. ECU peak current draw'}
           </p>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
           {payload.architecture_resources &&
             Object.keys(payload.architecture_resources.power.modes).length > 0 && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="explorer-studio-panel rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
                 <ResourceReports report={payload.architecture_resources} section="power" />
               </div>
             )}

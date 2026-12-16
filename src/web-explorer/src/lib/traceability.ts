@@ -175,8 +175,13 @@ export function extractViewpointTraceHighlight(
       }
     }
     for (const edge of vp.edges) {
-      if (highlightedNodeIds.has(edge.source) && highlightedNodeIds.has(edge.target)) {
+      if (
+        traceIds.has(edge.id) ||
+        (highlightedNodeIds.has(edge.source) && highlightedNodeIds.has(edge.target))
+      ) {
         highlightedEdgeIds.add(edge.id);
+        highlightedNodeIds.add(edge.source);
+        highlightedNodeIds.add(edge.target);
       }
     }
     return { highlightedNodeIds, highlightedEdgeIds };

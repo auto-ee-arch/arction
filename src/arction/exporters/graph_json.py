@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,7 @@ from arction.analysis.traceability import build_trace_matrix
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
-from arction.core.network_analysis import analyze_ethernet_network
+from arction.core.readiness import Coverage, assess_architecture
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
 from arction.drc import (
@@ -2002,6 +2001,44 @@ def build_graph_json_payload(
         "single_point_faults": len(safety_rep.single_point_faults),
     }
 
+    resources_report = build_resource_report(graph)
+    drc_error_refs = tuple(
+        f.entity_id or f.rule_id for f in findings if f.severity == Severity.ERROR
+    )
+    readiness = assess_architecture(
+        graph,
+        variant or "",
+        findings=drc_error_refs,
+        resources=resources_report,
+    )
+
+    def _serialize_coverage(entry: Coverage) -> dict[str, Any]:
+        rec: dict[str, Any] = {
+            "key": entry.key,
+            "status": entry.status,
+            "scope": entry.scope,
+            "detail": entry.detail,
+        }
+        if entry.variant:
+            rec["variant"] = entry.variant
+        if entry.refs:
+            rec["refs"] = list(entry.refs[:20])
+        return rec
+
+    readiness_payload: dict[str, Any] = {
+        "coverage": [_serialize_coverage(item) for item in readiness.coverage],
+        "release_blockers": [
+            {
+                "code": "RELEASE-" + item.key.upper().replace("_", "-"),
+                "severity": "ERROR",
+                "message": item.detail,
+                "id": item.refs[0] if item.refs else None,
+                **({"variant": item.variant} if item.variant else {}),
+            }
+            for item in readiness.blockers
+        ],
+    }
+
     return {
         "meta": {
             "schema_version": SCHEMA_VERSION,
@@ -2019,11 +2056,9 @@ def build_graph_json_payload(
             "variant": variant,
             "counts": counts,
         },
-        "architecture_resources": build_resource_report(graph),
-        "network_analysis": {
-            bus.id: asdict(analyze_ethernet_network(graph, bus))
-            for bus in graph.sorted_values(graph.buses) if bus.bus_type == "AUTOMOTIVE_ETHERNET"
-        },
+        "readiness": readiness_payload,
+        "architecture_resources": resources_report,
+        "network_analysis": readiness.network_report(),
         "viewpoints": {
             "functional": _build_functional_viewpoint(graph, chain_latencies),
             "network": _build_network_viewpoint(graph),
@@ -2218,43 +2253,44 @@ def _export_loaded_project_snapshots(
     return snapshots
 
 
-def export_portal_data(
+def _export_project_with_tags(
     project_path: Path,
     out_dir: Path,
     *,
-    max_tags: int = 5,
-    include_scale: bool = True,
-) -> Path:
-    """Export normalized JSON snapshots + manifest.json for the static Web Explorer portal."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+    max_tags: int,
+    is_primary: bool,
+    datasets_meta: dict[str, dict[str, Any]],
+    all_snapshots: list[dict[str, Any]],
+) -> LoadedProject:
     loaded = load_project(project_path)
     if loaded.errors:
         msg = "; ".join(e.format() for e in loaded.errors[:5])
         raise ValueError(f"Failed to load project '{project_path}': {msg}")
 
-    primary_dataset = _slugify(loaded.config.project_name)
-    primary_label = loaded.config.project_name
+    dataset_id = _slugify(loaded.config.project_name)
+    if dataset_id in datasets_meta:
+        suffix = 2
+        while f"{dataset_id}_{suffix}" in datasets_meta:
+            suffix += 1
+        dataset_id = f"{dataset_id}_{suffix}"
+    dataset_label = loaded.config.project_name
 
-    all_snapshots: list[dict[str, Any]] = []
-    datasets_meta: dict[str, dict[str, Any]] = {
-        primary_dataset: {
-            "id": primary_dataset,
-            "label": primary_label,
-            "description": loaded.config.description,
-            "releases": ["main"],
-            "variants": sorted(v.id for v in loaded.variants) or ["default"],
-        }
+    datasets_meta[dataset_id] = {
+        "id": dataset_id,
+        "label": dataset_label,
+        "description": loaded.config.description,
+        "releases": ["main"],
+        "variants": sorted(v.id for v in loaded.variants) or ["default"],
     }
 
     all_snapshots.extend(
         _export_loaded_project_snapshots(
             loaded,
-            dataset=primary_dataset,
-            dataset_label=primary_label,
+            dataset=dataset_id,
+            dataset_label=dataset_label,
             release="main",
             out_dir=out_dir,
-            is_primary_release=True,
+            is_primary_release=is_primary,
         )
     )
 
@@ -2283,8 +2319,8 @@ def export_portal_data(
                 try:
                     tag_snaps = _export_loaded_project_snapshots(
                         tag_loaded,
-                        dataset=primary_dataset,
-                        dataset_label=primary_label,
+                        dataset=dataset_id,
+                        dataset_label=dataset_label,
                         release=tag,
                         out_dir=out_dir,
                         is_primary_release=False,
@@ -2292,12 +2328,47 @@ def export_portal_data(
                 except ValueError:
                     continue
                 all_snapshots.extend(tag_snaps)
-                if tag not in datasets_meta[primary_dataset]["releases"]:
-                    datasets_meta[primary_dataset]["releases"].append(tag)
+                if tag not in datasets_meta[dataset_id]["releases"]:
+                    datasets_meta[dataset_id]["releases"].append(tag)
                 for snap in tag_snaps:
-                    if snap["variant"] not in datasets_meta[primary_dataset]["variants"]:
-                        datasets_meta[primary_dataset]["variants"].append(snap["variant"])
-                datasets_meta[primary_dataset]["variants"].sort()
+                    if snap["variant"] not in datasets_meta[dataset_id]["variants"]:
+                        datasets_meta[dataset_id]["variants"].append(snap["variant"])
+                datasets_meta[dataset_id]["variants"].sort()
+    return loaded
+
+
+def export_portal_data(
+    project_path: Path,
+    out_dir: Path,
+    *,
+    max_tags: int = 5,
+    include_scale: bool = True,
+    extra_projects: list[Path] | None = None,
+) -> Path:
+    """Export normalized JSON snapshots + manifest.json for the static Web Explorer portal."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    all_snapshots: list[dict[str, Any]] = []
+    datasets_meta: dict[str, dict[str, Any]] = {}
+
+    loaded = _export_project_with_tags(
+        project_path,
+        out_dir,
+        max_tags=max_tags,
+        is_primary=True,
+        datasets_meta=datasets_meta,
+        all_snapshots=all_snapshots,
+    )
+
+    for extra_path in extra_projects or ():
+        _export_project_with_tags(
+            extra_path,
+            out_dir,
+            max_tags=max_tags,
+            is_primary=False,
+            datasets_meta=datasets_meta,
+            all_snapshots=all_snapshots,
+        )
 
     if include_scale:
         from arction.benchmarks.scale_gen import build_scale_vehicle_loaded_project

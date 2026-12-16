@@ -180,3 +180,60 @@ def test_canonical_zonal_ev_1_2_example_is_release_ready() -> None:
     payload = build_graph_json_payload(graph, variant="base_ev")
     assert payload["meta"]["project_schema_version"] == "1.2"
     assert payload["architecture_resources"]["power"]["status"] == "passed"
+    assert "readiness" in payload
+    assert payload["readiness"]["release_blockers"] == []
+    keys = {row["key"] for row in payload["readiness"]["coverage"]}
+    expected_keys = {
+        "schema",
+        "requirements",
+        "functional_architecture",
+        "physical_network",
+        "power_architecture",
+        "hardware_io",
+    }
+    assert expected_keys.issubset(keys)
+
+
+def test_portal_data_bundles_extra_projects_with_primary_default(
+    example_poc_dir: Path, tmp_path: Path
+) -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from arction.cli import app
+    from arction.exporters.graph_json import export_portal_data
+
+    zonal_dir = Path(__file__).resolve().parents[1] / "examples" / "zonal_ev_1_2"
+    out_dir = tmp_path / "portal"
+    export_portal_data(
+        zonal_dir,
+        out_dir,
+        max_tags=0,
+        include_scale=False,
+        extra_projects=[example_poc_dir],
+    )
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    dataset_ids = {ds["id"] for ds in manifest["datasets"]}
+    assert "zonal_ev_reference_schema_1_2" in dataset_ids
+    assert "auto_headlight_poc" in dataset_ids
+    assert manifest["default_snapshot_id"].startswith("zonal_ev_reference_schema_1_2:main:")
+
+    cli_out = tmp_path / "portal_cli"
+    res = CliRunner().invoke(
+        app,
+        [
+            "portal-data",
+            str(zonal_dir),
+            "--extra",
+            str(example_poc_dir),
+            "--out",
+            str(cli_out),
+            "--max-tags",
+            "0",
+            "--no-include-scale",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    cli_manifest = json.loads((cli_out / "manifest.json").read_text(encoding="utf-8"))
+    assert {ds["id"] for ds in cli_manifest["datasets"]} == dataset_ids

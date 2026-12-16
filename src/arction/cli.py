@@ -619,12 +619,28 @@ def portal_data_cmd(
             help="Include synthetic 52-ECU / 1,050+ signal benchmark dataset.",
         ),
     ] = False,
+    extra: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--extra",
+            help="Additional Arction project directories to bundle into the static portal.",
+        ),
+    ] = None,
 ) -> None:
     """Export normalized Graph JSON v2.1 datasets and manifest.json for the Web Explorer."""
     graphs = _resolve_graphs(path, all_variants=True)
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
+    for extra_path in extra or []:
+        extra_graphs = _resolve_graphs(extra_path, all_variants=True)
+        _run_drc_on_graphs(extra_graphs, strict=True, fail_on_warning=False)
     try:
-        export_portal_data(path, out, max_tags=max_tags, include_scale=include_scale)
+        export_portal_data(
+            path,
+            out,
+            max_tags=max_tags,
+            include_scale=include_scale,
+            extra_projects=extra,
+        )
     except (ValueError, OSError) as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc

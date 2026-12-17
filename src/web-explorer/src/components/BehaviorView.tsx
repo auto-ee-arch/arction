@@ -81,6 +81,14 @@ const POWER_CLASS_COLORS: Record<string, { border: string; bg: string; badge: st
   },
 };
 
+function transitionText(tr: StateMachineInfo['transitions'][number]) {
+  return [
+    tr.trigger,
+    tr.guard && `[${tr.guard}]`,
+    tr.max_duration_ms != null && `≤ ${tr.max_duration_ms} ms`,
+  ].filter(Boolean).join(' ');
+}
+
 function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
   const { fitView } = useReactFlow();
   useEffect(() => {
@@ -347,23 +355,13 @@ export function BehaviorView({
             },
           };
         });
-        const edges: Edge[] = activeSm.transitions.map((tr, i) => {
-          const lblParts = [
-            tr.trigger ? tr.trigger.replace(/^(sig|svc):/, '') : '',
-            tr.guard ? `[${tr.guard}]` : '',
-            tr.max_duration_ms ? `<= ${tr.max_duration_ms}ms` : '',
-          ].filter(Boolean);
-          return {
-            id: `tr-${i}-${tr.from}-${tr.to}`,
-            source: tr.from,
-            target: tr.to,
-            label: lblParts.join(' '),
-            markerEnd: { type: MarkerType.ArrowClosed },
-            style: { stroke: '#06b6d4', strokeWidth: 1.5 },
-            labelStyle: { fontSize: 10, fill: 'var(--arction-text)' },
-            labelBgStyle: { fill: 'var(--arction-surface)', fillOpacity: 0.85 },
-          };
-        });
+        // Opposite edges share a midpoint. Show their conditions below the canvas.
+        const edges: Edge[] = activeSm.transitions.map((tr, i) => ({
+          ...layoutEdges[i]!,
+          ariaLabel: `${tr.from} → ${tr.to} ${transitionText(tr)}`,
+          markerEnd: { type: MarkerType.ArrowClosed },
+          style: { stroke: '#06b6d4', strokeWidth: 1.5 },
+        }));
         setRfNodes(nodes);
         setRfEdges(edges);
         setLayoutSeq(`${snapshotId}::${activeSm.id}::${nodes.length}`);
@@ -565,6 +563,21 @@ export function BehaviorView({
                 </div>
               )}
             </div>
+            {activeSm.transitions.length > 0 && (
+              <ul
+                aria-label="State transitions"
+                className="grid gap-2 text-[11px] [overflow-wrap:anywhere] lg:col-span-3 lg:grid-cols-2"
+              >
+                {activeSm.transitions.map((tr, i) => (
+                  <li key={i}>
+                    <strong className="mr-2 text-cyan-700 dark:text-cyan-400">
+                      {tr.from} → {tr.to}
+                    </strong>
+                    {transitionText(tr)}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </section>

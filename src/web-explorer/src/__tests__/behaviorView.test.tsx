@@ -51,6 +51,10 @@ describe('BehaviorView (Phase 3)', () => {
     );
 
     expect(screen.getByText(/State Machines/i)).toBeInTheDocument();
+    const transitions = screen.getByRole('list', { name: 'State transitions' });
+    expect(transitions).toHaveTextContent('sleep → standby');
+    expect(transitions).toHaveTextContent('svc:lighting.set_rear_tail_state [wake_request == true] ≤ 150 ms');
+    expect(transitions).toHaveTextContent('drive → standby');
     expect(screen.getAllByText(/sm:vehicle\.power_mode/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('img', { name: /AutoHeadlightControlSequence/i })).toBeInTheDocument();
     expect(screen.getAllByText('fc:lighting.auto_headlight').length).toBeGreaterThanOrEqual(1);

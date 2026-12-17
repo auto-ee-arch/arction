@@ -1,20 +1,21 @@
-"""Plan and explicitly apply a recoverable, in-place legacy schema upgrade."""
+"""Preview and apply a recoverable legacy upgrade or Schema 1.2 wiring repair."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import shutil
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from arction.core.loader import load_project
+from arction.core.loader import legacy_electrical_fields, load_project
 from arction.editor.documents import Record, parse, render
 from arction.editor.persistence import Sources, Store, differences, read_sources
 from arction.exporters.bundle import write_sha256_manifest
-from arction.schema.architecture_resources import ChannelType
+from arction.schema.architecture_resources import ChannelType, IOAllocation
 from arction.schema.common import parse_port_ref
 
 ROLES = {
@@ -36,6 +37,8 @@ class MigrationPlan:
     removed: dict[str, list[str]]
     warnings: list[str]
     replacements: list[Record] = field(default_factory=list)
+    archive_groups: list[Record] = field(default_factory=list)
+    blockers: list[str] = field(default_factory=list)
 
     @property
     def changed_files(self) -> list[str]:
@@ -47,8 +50,10 @@ class MigrationPlan:
             "to_version": "1.2",
             "changed_files": self.changed_files,
             "removed": self.removed,
+            "archive_groups": self.archive_groups,
             "replacements": self.replacements,
             "warnings": self.warnings,
+            "blockers": self.blockers,
         }
 
 
@@ -66,30 +71,48 @@ def _rows(node: Record, field: str) -> list[tuple[int, Record]]:
     return [(index, row) for index, row in enumerate(value) if isinstance(row, dict)]
 
 
-def _strip(doc: Record) -> list[str]:
-    removed: list[str] = []
+def _describe(value: object) -> str:
+    """Keep the review compact while identifying archived components and their pins."""
+    if not isinstance(value, list):
+        return str(value)
+    descriptions = []
+    for row in value:
+        if not isinstance(row, dict):
+            descriptions.append(str(row))
+            continue
+        parts = [str(row.get("id", "(unnamed)"))]
+        for key in ("pins", "wires", "splices", "inline_connectors"):
+            members = _rows(row, key)
+            if members:
+                names = [str(x.get("pin" if key == "pins" else "id", "?")) for _, x in members]
+                parts.append(f"{key} ({', '.join(names)})")
+        descriptions.append(" ".join(parts))
+    return " · ".join(descriptions) or "(empty list)"
 
-    def remove(row: object, prefix: str, *fields: str) -> None:
-        if isinstance(row, dict):
-            for attr in fields:
-                if attr in row:
-                    removed.append(prefix + attr)
-                    del row[attr]
 
-    remove(doc, "", "harnesses", "pinout_mappings")
-    for i, ecu in _rows(doc, "ecus"):
-        scope = f"ecus.{i}."
-        remove(ecu, scope, "connectors")
-        for power_field in ("power_in", "power_in_redundant"):
-            remove(ecu.get(power_field), scope + power_field + ".", "connector_id", "pin")
-        for j, port in _rows(ecu, "ethernet_ports"):
-            remove(port, scope + f"ethernet_ports.{j}.", "connector_id", "pins")
-    for i, link in _rows(doc, "ethernet_links"):
-        remove(link, f"ethernet_links.{i}.", "harness_ref")
-    for i, domain in _rows(doc, "power_domains"):
-        for j, channel in _rows(domain, "channels"):
-            remove(channel, f"power_domains.{i}.channels.{j}.", "wire_gauge_mm2", "output_terminal")
-    return removed
+def _archive_fields(documents: dict[str, Record]) -> tuple[dict[str, list[str]], list[Record]]:
+    removed: dict[str, list[str]] = {}
+    groups: dict[str, list[Record]] = {}
+    for name, doc in documents.items():
+        fields = legacy_electrical_fields(doc, name)
+        if not fields:
+            continue
+        removed[name] = [item.path for item in fields]
+        for item in fields:
+            group = ".".join(part for part in item.path.split(".") if not part.isdigit())
+            groups.setdefault(group, []).append(
+                {
+                    "file": name,
+                    "line": item.location.line,
+                    "path": item.path,
+                    "id": item.entity_id,
+                    "detail": _describe(item.node[item.key]),
+                }
+            )
+        # A YAML alias can refer to the same mapping at more than one location.
+        for item in fields:
+            item.node.pop(item.key, None)
+    return removed, [{"field": key, "items": groups[key]} for key in sorted(groups)]
 
 
 def _stage(documents: dict[str, Record]) -> list[Record]:
@@ -142,6 +165,19 @@ def _stage(documents: dict[str, Record]) -> list[Record]:
     return replacements
 
 
+def _unique(matches: list[Record], description: str) -> Record:
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one {description}, found {len(matches)}.")
+    return matches[0]
+
+
+def _required_text(mapping: Record, key: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"Missing or invalid {key}.")
+    return value
+
+
 def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
     warnings: list[str] = []
     replacements: list[Record] = []
@@ -155,6 +191,10 @@ def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
         for _, m in _rows(doc, "pinout_mappings")
     ]
     occupied = [alloc for doc in items for _, alloc in _rows(doc, "io_allocations")]
+    references = Counter(str(m.get("logical_ref")) for _, _, m in mappings)
+    pinouts = Counter(str(m.get("id")) for _, _, m in mappings)
+    # Native channel names are local to an ECU, even across different connectors.
+    channels = Counter((str(m.get("ecu_ref")), str(m.get("pin"))) for _, _, m in mappings)
     all_ids = {
         row["id"]
         for doc in items
@@ -164,62 +204,78 @@ def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
     }
     for file_name, doc, mapping in mappings:
         try:
-            identifier, ref, ecu_ref = (mapping[k] for k in ("id", "logical_ref", "ecu_ref"))
-            component_id, direction, port_name = parse_port_ref(ref)
+            identifier = _required_text(mapping, "id")
+            ref = _required_text(mapping, "logical_ref")
+            ecu_ref = _required_text(mapping, "ecu_ref")
+            pin_name = _required_text(mapping, "pin")
+            connector_id = _required_text(mapping, "connector_id")
+            if not identifier.startswith("pinout:") or pinouts[identifier] != 1:
+                raise ValueError("Invalid or duplicate pinout ID.")
             role = mapping.get("expected_role")
-            if not isinstance(role, str):
-                raise ValueError
+            if not isinstance(role, str) or role not in ROLES:
+                raise ValueError(f"Pin role {role!r} has no hardware I/O equivalent.")
+            component_id, direction, port_name = parse_port_ref(ref)
             kind = ROLES[role]
-            if kind.direction != direction or not _is_universal_variants(mapping.get("variants")):
-                raise ValueError
-            (ecu,) = [row for row in ecus if row.get("id") == ecu_ref]
-            (component,) = [row for row in components if row.get("id") == component_id]
-            (port,) = [
-                p for _, p in _rows(component, "inputs" if direction == "in" else "outputs")
-                if p.get("name") == port_name and p.get("hardware_io") == kind
-            ]
+            if kind.direction != direction:
+                raise ValueError("Pin direction conflicts with the logical port.")
+            if references[ref] != 1 or channels[(ecu_ref, pin_name)] != 1:
+                raise ValueError("Multiple pinouts target the same port or ECU channel.")
+            ecu = _unique([row for row in ecus if row.get("id") == ecu_ref], "matching ECU")
+            component = _unique(
+                [row for row in components if row.get("id") == component_id], "logical component"
+            )
+            port = _unique(
+                [
+                    p
+                    for _, p in _rows(component, "inputs" if direction == "in" else "outputs")
+                    if p.get("name") == port_name
+                ],
+                "matching port",
+            )
+            deployment = _unique(
+                [row for row in software if row.get("component_ref") == component_id],
+                "software deployment",
+            )
+            if deployment.get("ecu_ref") != ecu_ref:
+                raise ValueError("Software is deployed to a different ECU.")
+            if any(
+                not _is_universal_variants(item.get("variants"))
+                for item in (mapping, port, component, ecu, deployment)
+            ):
+                raise ValueError("Variant-specific assignments need manual review.")
+            connector = _unique(
+                [row for _, row in _rows(ecu, "connectors") if row.get("id") == connector_id],
+                "matching connector",
+            )
+            pin = _unique(
+                [row for _, row in _rows(connector, "pins") if row.get("pin") == pin_name],
+                "matching pin",
+            )
+            channel = _unique(
+                [row for _, row in _rows(ecu, "hardware_channels") if row.get("name") == pin_name],
+                "matching hardware channel",
+            )
             if (
-                not _is_universal_variants(port.get("variants"))
-                or not _is_universal_variants(component.get("variants"))
-                or not _is_universal_variants(ecu.get("variants"))
+                pin.get("role") != role
+                or port.get("hardware_io") != kind
+                or (channel.get("channel_type") != kind)
             ):
-                raise ValueError
-            (allocation,) = [row for row in software if row.get("component_ref") == component_id]
-            if allocation.get("ecu_ref") != ecu_ref or not _is_universal_variants(
-                allocation.get("variants")
-            ):
-                raise ValueError
-            (connector,) = [
-                row for _, row in _rows(ecu, "connectors")
-                if row.get("id") == mapping.get("connector_id")
-            ]
-            (pin,) = [
-                row for _, row in _rows(connector, "pins")
-                if row.get("pin") == mapping.get("pin")
-                and row.get("role") == mapping["expected_role"]
-            ]
-            (channel,) = [
-                row for _, row in _rows(ecu, "hardware_channels")
-                if row.get("channel_type") == kind and row.get("name") == pin.get("pin")
-            ]
-            if sum(
-                1 for _, _, candidate in mappings
-                if candidate.get("logical_ref") == ref
-                or all(
-                    candidate.get(k) == mapping.get(k) for k in ("ecu_ref", "connector_id", "pin")
-                )
-            ) != 1:
-                raise ValueError
+                raise ValueError("Pin role, port and channel types do not match.")
             if any(
                 alloc.get("port_ref") == ref
                 or (alloc.get("ecu_ref") == ecu_ref and alloc.get("channel") == channel["name"])
                 for alloc in occupied
             ):
-                raise ValueError
+                raise ValueError("The logical port or ECU channel is already allocated.")
             new_id = "alloc:" + identifier.split(":", 1)[1]
             if new_id in all_ids:
-                raise ValueError
-            allocation = {
+                raise ValueError(f"Allocation ID {new_id} is already in use.")
+            allocation: Record = {
+                **{
+                    k: mapping[k]
+                    for k in ("asil", "description", "tags", "req_refs", "variants")
+                    if k in mapping
+                },
                 "id": new_id,
                 "name": mapping.get("name") or f"{ref} -> {ecu_ref}.{channel['name']}",
                 "ecu_ref": ecu_ref,
@@ -227,6 +283,9 @@ def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
                 "channel_type": kind.value,
                 "channel": channel["name"],
             }
+            IOAllocation.model_validate(allocation)
+            if not isinstance(doc.get("io_allocations", []), list):
+                raise ValueError("The destination I/O allocation list is invalid.")
             doc.setdefault("io_allocations", []).append(allocation)
             occupied.append(allocation)
             all_ids.add(new_id)
@@ -237,41 +296,51 @@ def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
                     "from_id": identifier,
                     "id": new_id,
                     "ecu_ref": ecu_ref,
+                    "port_ref": ref,
                     "channel": channel["name"],
+                    "channel_type": kind.value,
                 }
             )
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        except ValueError as exc:
             warnings.append(
-                f"Archived pinout {mapping.get('id', '(unnamed)')} "
-                "without inferring an I/O allocation."
+                f"{file_name} · {mapping.get('id', '(unnamed)')} will be archived "
+                f"without an I/O allocation. {exc}"
             )
     return warnings, replacements
 
 
-def preview_migration(root: Path) -> MigrationPlan:
+def preview_migration(root: Path, *, expected_sources: Sources | None = None) -> MigrationPlan:
     root = root.resolve(strict=True)
     if root.is_file() and root.name == "arction.yaml":
         root = root.parent
     original = read_sources(root)
+    if expected_sources is not None and original != expected_sources:
+        raise ValueError("Files changed outside Studio. Review external changes before migration.")
     documents = {name: parse(text) for name, text in original.items()}
     config = documents["arction.yaml"]
     version = config.get("schema_version", "1.0")
-    if version not in ("1.0", "1.1"):
-        raise ValueError(f"Cannot migrate schema {version!r}; expected 1.0 or 1.1.")
+    if version not in ("1.0", "1.1", "1.2"):
+        raise ValueError(
+            f"Cannot migrate schema {version!r}. "
+            "Upgrade expected 1.0 or 1.1. Wiring repair requires 1.2."
+        )
     before = {name: render(doc, original[name]) for name, doc in documents.items()}
-    config["schema_version"] = "1.2"
-    warnings, io_replacements = _convert_io(documents)
-    removed = {}
-    for name, doc in documents.items():
-        fields = _strip(doc)
-        if fields:
-            removed[name] = fields
-            warnings.append(f"Archived legacy electrical data from {name}.")
-    stage_replacements = _stage(documents)
+    warnings, replacements = _convert_io(documents)
+    removed, groups = _archive_fields(
+        {
+            name: doc
+            for name, doc in documents.items()
+            if name.startswith(("topology/", "deployment/"))
+        }
+    )
+    if version != "1.2":
+        config["schema_version"] = "1.2"
+        replacements.extend(_stage(documents))
     proposed = {}
     for name, doc in documents.items():
         result = render(doc, original[name])
         proposed[name] = original[name] if before[name] == result else result
+    blockers = [error.format() for error in load_project(root, sources=proposed).errors]
     return MigrationPlan(
         root,
         version,
@@ -279,7 +348,9 @@ def preview_migration(root: Path) -> MigrationPlan:
         proposed,
         removed,
         warnings,
-        [*io_replacements, *stage_replacements],
+        replacements,
+        groups,
+        blockers,
     )
 
 
@@ -303,6 +374,10 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
         raise ValueError("Confirm the migration preview before changing the project.")
     if read_sources(plan.root) != plan.original:
         raise ValueError("Project changed after preview; preview the migration again.")
+    if plan.blockers:
+        raise ValueError(f"Resolve migration errors before applying changes. {plan.blockers[0]}")
+    if not plan.changed_files:
+        raise ValueError("No legacy wiring fields to repair.")
     store = Store(plan.root)
     if store.journal.exists() or store.snapshot.exists():
         raise ValueError(
@@ -312,7 +387,8 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
     if backup_root.is_symlink() or backup_root.resolve() != backup_root:
         raise ValueError("Linked backup locations are not supported.")
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    backup = backup_root / f"pre-schema-1.2-{timestamp}-{uuid4().hex[:8]}"
+    prefix = "pre-wiring-repair" if plan.from_version == "1.2" else "pre-schema-1.2"
+    backup = backup_root / f"{prefix}-{timestamp}-{uuid4().hex[:8]}"
     backup.mkdir(mode=0o700, parents=True)
     original_dir = backup / "original-project"
     archive_dir = backup / "electrical-data"
@@ -355,15 +431,12 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
             raise ValueError(f"Backup manifest verification failed: checksum mismatch for {rel}")
 
     def verify(sources: Sources) -> None:
-        documents = {name: parse(text) for name, text in sources.items()}
-        if documents["arction.yaml"].get("schema_version") != "1.2":
-            raise ValueError("Migrated source did not declare schema 1.2.")
-        if any(_strip(doc) for doc in documents.values()):
-            raise ValueError("Migrated source retained detailed electrical data.")
         reloaded = load_project(plan.root, sources=sources)
         if reloaded.errors:
             first = reloaded.errors[0].format()
             raise ValueError(f"Migrated project failed Schema 1.2 validation: {first}")
+        if reloaded.config.schema_version != "1.2":
+            raise ValueError("Migrated source did not declare schema 1.2.")
 
     store.commit(plan.original, plan.proposed, verify)
     return backup

@@ -33,15 +33,22 @@ You can visit any stage in any order. For each wizard, choose **Preview** and ex
 
 - A scoped project needs a requirement. Leaf requirements need a function or component link. Functions can inherit requirements. Leaf functions need a component. Components need a requirement or implementing function and an ECU allocation.
 - Save accepts design errors, including invalid properties, missing or duplicate IDs, broken references and DRC errors. Reopening recomputes findings. Select an issue to inspect the object and, where available, the field. Earlier errors can prevent later checks from running until repaired.
-- Release checks saved inputs, the whole graph, concrete variants and built-in DRC. Errors block publication. Warnings are advisory. A stale snapshot cannot be published. Studio does not execute external Python rules or synchronize with ALM. Use a trusted CLI environment for projects configured with rule plugins.
+- **Overview** reports rule errors, distinct unassessed networks and release blockers per variant. Check **Validation** for coverage. **Issues** also shows blockers when the design has zero findings. Click a source location to inspect the object. For a hardware input warning, use **I/O allocation** to inspect the mapped channel.
+- **Timing** shows the over-budget count and the smallest finite margin for the selected or default variant. **View WCRT** jumps to the worst-case response times. Check incomplete and unbounded results separately.
+- **Release** rechecks saved inputs, the whole graph, selected variants and built-in DRC. Equivalent findings list all affected variants. Global errors and selected variants' errors or blockers prevent publication. Warnings are advisory. A stale snapshot cannot be published. Studio does not execute external Python rules or synchronize with ALM. Use a trusted CLI environment for projects configured with rule plugins.
+- A new delivery starts as **Not verified**. Choose **Verify integrity** for a manual SHA-256 comparison of the listed files. Review any missing, mismatched or invalid entries. **Verify again** clears the previous result and rechecks the saved bundles.
 - To verify the same design outside Studio, run `docker compose run --rm dev arction check designs/lighting --all-variants` and `docker compose run --rm dev arction build designs/lighting --all-variants --out dist/lighting`. Use a dedicated output folder for CLI builds, which replace existing bundle contents.
+
+## Open older wiring data
+
+For Schema 1.0 or 1.1, choose **Upgrade schema** to preview a full upgrade. For a Schema 1.2 project with older topology or deployment files, choose **Repair legacy wiring**. Expand the affected field groups, proposed I/O allocations and warnings. **Cancel** leaves the project unchanged. **Back up and repair** verifies a sibling backup before moving wiring details out of the active model. Review ambiguous assignments manually. The [migration guide](../../docs/arction-0.4.md#repair-a-12-project-containing-legacy-wiring) covers archive contents and the CLI.
 
 ## Editing
 
 1. Choose **All variants · Edit source**. Select a node, edge or object in Explorer. Use the toolbox to click or drag a new object onto a diagram. **Add any object** also covers requirements, feature flags, diagnostic records, sequences, timing constraints and FMEA ratings.
-2. Enter a name or title to propose an ID. Expand **Advanced** to review the ID and project-relative destination file. Existing objects stay in their original file. Expand nested sections to edit connectors, channels, ports and other lists. Use **Add entry** to edit dictionary fields.
+2. Enter a name or title to propose an ID. Expand **Advanced** to review the ID and project-relative destination file. Existing objects stay in their original file. Expand nested sections to edit channels, ports and other lists. Use **Add entry** to edit dictionary fields.
 3. Choose **Apply** to update the working copy. Review the affected variants and findings. Undo and redo operate on applied commands. Changes are shared across variants according to the source expressions. Select a variant for read-only inspection. Matrix, Timing and Safety use the selected or default variant.
-4. **Rename ID** previews structured references. **Rename child ID** handles connectors, fuses, splices, inline connectors and wires. Names in descriptions, arbitrary expressions such as state guards, external ALM records and artifacts are never rewritten. Disconnect incoming references before deletion.
+4. **Rename ID** previews structured references. **Rename child ID** handles fuse channels and, in legacy projects, connectors, splices, inline connectors and wires. Names in descriptions, arbitrary expressions such as state guards, external ALM records and artifacts are never rewritten. Disconnect incoming references before deletion.
 5. Press **Ctrl+S** and review the unified diff. Choose **Save files** to persist the working copy including any outstanding design errors.
 
 ## Design a physical network
@@ -49,9 +56,10 @@ You can visit any stage in any order. For each wizard, choose **Preview** and ex
 Start in **Physical Topology**. Choose **Generate topology** for a new group or use **Connect Ethernet** with existing ECUs. Generation adds objects in one undoable operation. Review the proposed devices, ports and links before applying.
 
 - For a direct cable, generate two ECUs. For a star, use three or more ECUs. The first ECU hosts the switch. For a cascade, use four or more ECUs. Each intermediate ECU contains a switch. Reserve extra switch ports for later connections.
-- For a mixed example, choose **Zonal**, three controllers, one central computer, **Automotive Ethernet**, **Cascaded switches**, 1000 Mbit/s and VLAN 12. Set **Local CAN FD** and **Local LIN** to one each. Studio creates three Ethernet cables, two embedded switches and six local shared buses. Each local bus includes one editable sensor ECU. Review the generated T1 pin pairs against the actual connectors and assign the harness when known.
+- For a mixed example, choose **Zonal**, three controllers, one central computer, **Automotive Ethernet**, **Cascaded switches**, 1000 Mbit/s and VLAN 12. Set **Local CAN FD** and **Local LIN** to one each. Studio creates three Ethernet cables, two embedded switches and six local shared buses. Each local bus includes one editable sensor ECU.
 - To wire existing devices, drag a square Ethernet socket to another ECU or choose **Connect Ethernet**. Select a free port or create one at each endpoint. Choose 100BASE-T1 or 1000BASE-T1. Under **Forwarding**, keep a host port, join an embedded switch or create a switch and include other local ports. Only switch ports forward traffic. Choose whether to keep the cable independent, join a logical network or create a VLAN. Review the preview and apply it.
-- Edit the ECU's **Ethernet Ports**, **Ethernet Switches** and **Connectors** to refine local names, PHYs, VLANs and pins. Each cable connects two named ports on different ECUs. A port accepts one cable per active variant. Use the same speed at both ends. An empty VLAN list admits all VLANs. Unsupported forwarding loops, mismatched rates, unreachable members and conflicting pin assignments block release. You can save the draft, reopen it and use **Issues** to repair it.
+- Edit the ECU's **Ethernet Ports** and **Ethernet Switches** to refine local names, PHYs and VLANs. Each cable connects two named ports on different ECUs. A port accepts one cable per active variant. Use the same speed at both ends. An empty VLAN list admits all VLANs. Unsupported forwarding loops, mismatched rates and unreachable members can block release. You can save the draft, reopen it and use **Issues** to repair it.
+- In Schema 1.2, an omitted network stage means logical, even when cables exist. To assess reachability choose **All variants · Edit source**, open **Overview** or **Network Analysis**, then choose **Edit network stages**. Select **Physical** and the networks to change. **Preview** lists the source, stage change and affected variants. **Apply changes** updates the working copy in one undoable step. Check **Network Analysis** for each variant and save.
 
 ### Read and adjust the drawing
 
@@ -77,8 +85,8 @@ Drag the right handle of the source to the left handle of the target. Complete t
 | Interfaces | Output to matching input, choosing a new or existing chain |
 | Logical Network | ECU to network for membership, signal to frame, frame or service to network, source network to destination for gateway routing |
 | Power | Fuse to ECU for primary or redundant feed |
-| Pinout | ECU pin to a bus or component port |
-| Harness | Two physical endpoints, choosing a new or existing harness |
+| Pinout (legacy) | ECU pin to a bus or component port |
+| Harness (legacy) | Two physical endpoints, choosing a new or existing harness |
 | States | Two states within a single state machine |
 
 Move nodes to adjust local layout. **Auto layout** resets the current view. Coordinates, manual waypoints and route locks live in the Electron user profile, keyed by project, view and variant. They are never added to YAML.
@@ -103,7 +111,7 @@ docker compose run --rm web sh -c "cd ../desktop && npm ci && npm test && node -
 docker compose run --rm dev sh scripts/studio-smoke.sh
 ```
 
-The smoke test uses a virtual display and temporary project folders. It checks creation, local recovery, saving and reopening an incomplete design, blocked release, successful multi-variant delivery and editing a legacy project. It also checks star and cascade generation, connecting a direct cable, route locking, cross-view navigation and reopening a draft with a speed mismatch. Only the native folder picker is mocked. The Docker smoke test installs display libraries inside the disposable container.
+The smoke test uses a virtual display and temporary project folders. It checks creation, local recovery, saving and reopening an incomplete design, blocked release, successful multi-variant delivery and editing a legacy project. It also checks star and cascade generation, connecting a direct cable, route locking, cross-view navigation and reopening a draft with a speed mismatch. A modified copy of `zonal_ev_1_2` exercises wiring repair and backup, grouped diagnostics, stage preview and undo/redo, Timing navigation, signal and allocation links, manual verification and a deliberate file mismatch. Only the native folder picker is mocked. The Docker smoke test installs display libraries inside the disposable container.
 
 ## Development
 

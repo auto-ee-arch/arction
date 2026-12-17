@@ -9,6 +9,7 @@ from typing import ClassVar, Literal
 from arction.analysis.latency import compute_frame_tx_time_ms
 from arction.core.ethernet import ethernet_design_findings, has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
+from arction.core.resource_reports import assess_graph_io
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
 from arction.schema.interfaces import Frame
@@ -282,7 +283,7 @@ class OrphanOrUnroutedSignalRule(BaseRule):
     rule_id: ClassVar[str] = "DRC-NET-003"
     description: ClassVar[str] = (
         "Warn if a signal produced by a LogicalComponent has no consumer, or a consumer "
-        "requires a signal with no deployed producer or bus/gateway routing path."
+        "requires a signal with no deployed producer, valid hardware input or routing path."
     )
     default_severity: ClassVar[Severity] = Severity.WARNING
 
@@ -300,11 +301,25 @@ class OrphanOrUnroutedSignalRule(BaseRule):
 
         producers: dict[str, list[str]] = {}
         consumers: dict[str, list[str]] = {}
+        # A local hardware input supplies only its own port. It cannot source the
+        # same signal for a second software input or bridge a network route.
+        hardware_inputs = {}
+        if graph.config.schema_version == "1.2" and graph.io_allocations:
+            hardware_inputs = {
+                alloc.port_ref: alloc.channel_type
+                for alloc in assess_graph_io(graph).valid_allocations
+                if alloc.channel_type.direction == "in"
+            }
         for comp in graph.sorted_values(graph.components):
             for port in comp.outputs:
                 if port.interface_ref.startswith("sig:"):
                     producers.setdefault(port.interface_ref, []).append(comp.id)
             for port in comp.inputs:
+                if (
+                    port.hardware_io is not None
+                    and hardware_inputs.get(f"{comp.id}.in.{port.name}") == port.hardware_io
+                ):
+                    continue
                 if port.interface_ref.startswith("sig:"):
                     consumers.setdefault(port.interface_ref, []).append(comp.id)
 

@@ -11,6 +11,7 @@ import {
 import { label, type Row, type View, type State, type Data } from './model';
 import './overview.css';
 import type { Launch } from './Wizard';
+import { Diagnostics, inScope, type NavigateIssue } from './diagnostics';
 
 type Props = {
   rows: Row[];
@@ -238,58 +239,58 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
 }
 
 export function Release({
-  project,
-  close,
-  publish,
+  project, close, publish, onIssue,
 }: {
-  project: State;
+  project: Pick<State, 'active' | 'issues' | 'release_blockers'>;
   close: () => void;
   publish: (variants: string[]) => void;
+  onIssue: NavigateIssue;
 }) {
-  const keys = Object.keys(project.active);
+  // A variant with graph errors has diagnostics but may lack a compiled preview.
+  const keys = [...new Set([
+    ...Object.keys(project.active),
+    ...project.issues.flatMap(issue => issue.variant ? [issue.variant] : []),
+  ])];
   const [chosen, choose] = useState(keys);
-  const errors = project.issues.filter((i) => i.severity === 'ERROR');
-  const blockers = (project.release_blockers ?? []).filter((i) => !i.variant || chosen.includes(i.variant));
-  const plugins = project.issues.some((i) => i.code === 'PLUGIN');
+  const findings = inScope(project.issues, chosen);
+  const errors = findings.filter(issue => issue.severity === 'ERROR');
+  const warnings = findings.filter(issue => issue.severity === 'WARNING');
+  const blockers = inScope(project.release_blockers ?? [], chosen);
+  const plugins = findings.some(issue => issue.code === 'PLUGIN');
+  const navigate: NavigateIssue = issue => {
+    close();
+    onIssue(issue);
+  };
   return (
     <div className="shade">
-      <div role="dialog" aria-modal="true" className="modal assistant">
+      <div role="dialog" aria-modal="true" aria-label="Release architecture" className="modal assistant releaseDialog">
         <h2>Release architecture</h2>
         <section>
-          {errors.length ? (
-            <p className="warning">Resolve {errors.length} errors in Issues before release.</p>
-          ) : (
-            <p>
-              Studio will recheck all variants and create a new folder with checksummed bundles.
-            </p>
-          )}
-          {blockers.length > 0 && (
-            <ul aria-label="Release blockers">{blockers.map((item, i) => (
-              <li key={i}>{item.variant ? item.variant + ': ' : ''}{item.message}</li>
-            ))}</ul>
-          )}
-          {plugins && (
-            <p className="warning">
-              External rules are configured. Release this project with the trusted CLI.
-            </p>
-          )}
-          {keys.map((key) => (
-            <label className="inline" key={key}>
-              <input
-                type="checkbox"
-                checked={chosen.includes(key)}
-                onChange={(e) =>
-                  choose(e.target.checked ? [...chosen, key] : chosen.filter((k) => k !== key))
-                }
-              />
-              {key || 'Full architecture'}
-            </label>
-          ))}
-          {project.issues.map((f, i) => (
-            <p key={i}>
-              {f.severity} · {f.message}
-            </p>
-          ))}
+          <p>Choose the variants to recheck and save in a new release folder.</p>
+          <div className="releaseChoices">
+            {keys.map(key => (
+              <label className="inline" key={key}>
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(key)}
+                  onChange={e =>
+                    choose(e.target.checked ? [...chosen, key] : chosen.filter(k => k !== key))
+                  }
+                />
+                {key || 'Full architecture'}
+              </label>
+            ))}
+          </div>
+          {plugins && <p className="warning">
+            External rules are configured. Release this project with the trusted CLI.
+          </p>}
+          <p role="status">
+            {!chosen.length && !errors.length ? 'Select at least one variant.' :
+              [countLabel(errors.length, 'error'), countLabel(warnings.length, 'warning'),
+                countLabel(blockers.length, 'release blocker')].join(' · ')}
+          </p>
+          <Diagnostics items={blockers} blockers onIssue={navigate} />
+          <Diagnostics items={findings} onIssue={navigate} />
         </section>
         <footer className="inline">
           <button onClick={close}>Cancel</button>
@@ -305,4 +306,8 @@ export function Release({
       </div>
     </div>
   );
+}
+
+function countLabel(count: number, label: string) {
+  return `${count} ${label}${count === 1 ? '' : 's'}`;
 }

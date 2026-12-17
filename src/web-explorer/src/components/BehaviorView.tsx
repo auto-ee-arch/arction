@@ -1,5 +1,5 @@
-import { Clock, GitBranch, MessageSquare } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowDown, Clock, GitBranch, MessageSquare } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -14,6 +14,7 @@ import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
 import { computeElkLayout } from '../lib/elkLayout';
 import type {
   BehaviorViewpoint,
+  ChainLatencyInfo,
   DiffResult,
   GraphPayload,
   SequenceInfo,
@@ -26,6 +27,40 @@ interface BehaviorViewProps {
   selectedEntityId?: string | null;
   diffResult?: DiffResult | null;
   onJumpToEntity: (entityId: string) => void;
+}
+
+function summarizeTiming(chains: ChainLatencyInfo[]) {
+  let minimumSlack: number | null = null;
+  let overBudget = 0;
+  let unbounded = 0;
+  let unschedulable = 0;
+  let missing = 0;
+  const rows = [];
+  for (const chain of chains) {
+    const wcrt = chain.wcrt_ms;
+    const hasFrameFailure = Boolean(chain.unschedulable_frames?.length);
+    if (hasFrameFailure) unschedulable++;
+    // Historical snapshots may omit slack. Never coerce an unbounded WCRT to zero.
+    let slack = null;
+    if (wcrt === null) {
+      unbounded++;
+    } else if (Number.isFinite(wcrt) && Number.isFinite(chain.budget_ms)) {
+      slack =
+        chain.slack_ms !== null && Number.isFinite(chain.slack_ms)
+          ? chain.slack_ms
+          : chain.budget_ms - wcrt;
+      minimumSlack = minimumSlack === null ? slack : Math.min(minimumSlack, slack);
+      // The engine compares before rounding slack. A frame failure can also
+      // set within_budget to false, without a numeric overrun.
+      if (slack < 0 || (slack === 0 && !hasFrameFailure && chain.within_budget === false)) {
+        overBudget++;
+      }
+    } else {
+      missing++;
+    }
+    rows.push({ chain, slack });
+  }
+  return { rows, minimumSlack, overBudget, unbounded, unschedulable, missing };
 }
 
 const POWER_CLASS_COLORS: Record<string, { border: string; bg: string; badge: string }> = {
@@ -45,6 +80,14 @@ const POWER_CLASS_COLORS: Record<string, { border: string; bg: string; badge: st
     badge: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
   },
 };
+
+function transitionText(tr: StateMachineInfo['transitions'][number]) {
+  return [
+    tr.trigger,
+    tr.guard && `[${tr.guard}]`,
+    tr.max_duration_ms != null && `≤ ${tr.max_duration_ms} ms`,
+  ].filter(Boolean).join(' ');
+}
 
 function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
   const { fitView } = useReactFlow();
@@ -213,6 +256,8 @@ export function BehaviorView({
     [behavior?.timing_constraints],
   );
   const timingChains = useMemo(() => timing?.chains ?? [], [timing?.chains]);
+  const summary = useMemo(() => summarizeTiming(timingChains), [timingChains]);
+  const wcrtHeading = useRef<HTMLHeadingElement>(null);
   const canRta = useMemo(() => timing?.can_rta ?? [], [timing?.can_rta]);
 
   const [activeSmId, setActiveSmId] = useState<string>(stateMachines[0]?.id ?? '');
@@ -310,23 +355,13 @@ export function BehaviorView({
             },
           };
         });
-        const edges: Edge[] = activeSm.transitions.map((tr, i) => {
-          const lblParts = [
-            tr.trigger ? tr.trigger.replace(/^(sig|svc):/, '') : '',
-            tr.guard ? `[${tr.guard}]` : '',
-            tr.max_duration_ms ? `<= ${tr.max_duration_ms}ms` : '',
-          ].filter(Boolean);
-          return {
-            id: `tr-${i}-${tr.from}-${tr.to}`,
-            source: tr.from,
-            target: tr.to,
-            label: lblParts.join(' '),
-            markerEnd: { type: MarkerType.ArrowClosed },
-            style: { stroke: '#06b6d4', strokeWidth: 1.5 },
-            labelStyle: { fontSize: 10, fill: 'var(--arction-text)' },
-            labelBgStyle: { fill: 'var(--arction-surface)', fillOpacity: 0.85 },
-          };
-        });
+        // Opposite edges share a midpoint. Show their conditions below the canvas.
+        const edges: Edge[] = activeSm.transitions.map((tr, i) => ({
+          ...layoutEdges[i]!,
+          ariaLabel: `${tr.from} → ${tr.to} ${transitionText(tr)}`,
+          markerEnd: { type: MarkerType.ArrowClosed },
+          style: { stroke: '#06b6d4', strokeWidth: 1.5 },
+        }));
         setRfNodes(nodes);
         setRfEdges(edges);
         setLayoutSeq(`${snapshotId}::${activeSm.id}::${nodes.length}`);
@@ -344,7 +379,62 @@ export function BehaviorView({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      {/* Top Row: State Machine Diagram */}
+      <section
+        aria-label="Timing summary"
+        className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+      >
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          <Clock className="h-4 w-4 text-cyan-500" />
+          Timing
+        </h2>
+        {summary.rows.length === 0 ? (
+          <span className="text-slate-500 dark:text-slate-400">
+            No chain timing results in this snapshot.
+          </span>
+        ) : (
+          <>
+            <span
+              className={summary.overBudget ? 'font-semibold text-rose-700 dark:text-rose-300' : ''}
+            >
+              {summary.overBudget} of {summary.rows.length} over budget
+            </span>
+            <span>
+              Minimum slack{' '}
+              <strong className="font-mono">
+                {summary.minimumSlack === null
+                  ? 'unavailable'
+                  : `${summary.minimumSlack.toFixed(3)} ms`}
+              </strong>
+            </span>
+            {summary.unbounded > 0 && (
+              <span className="text-rose-700 dark:text-rose-300">{summary.unbounded} unbounded</span>
+            )}
+            {summary.unschedulable > 0 && (
+              <span className="text-rose-700 dark:text-rose-300">
+                {summary.unschedulable} with unschedulable frames
+              </span>
+            )}
+            {summary.missing > 0 && (
+              <span className="text-amber-700 dark:text-amber-300">{summary.missing} incomplete</span>
+            )}
+          </>
+        )}
+        {(summary.rows.length > 0 || canRta.length > 0) && (
+          <button
+            type="button"
+            className="ml-auto inline-flex items-center gap-1 rounded px-2 py-1 text-cyan-700 hover:underline dark:text-cyan-400"
+            onClick={() => {
+              wcrtHeading.current?.focus({ preventScroll: true });
+              wcrtHeading.current?.scrollIntoView({ block: 'start' });
+            }}
+          >
+            View WCRT
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </section>
+
+      {/* State Machine Diagram */}
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -473,6 +563,21 @@ export function BehaviorView({
                 </div>
               )}
             </div>
+            {activeSm.transitions.length > 0 && (
+              <ul
+                aria-label="State transitions"
+                className="grid gap-2 text-[11px] [overflow-wrap:anywhere] lg:col-span-3 lg:grid-cols-2"
+              >
+                {activeSm.transitions.map((tr, i) => (
+                  <li key={i}>
+                    <strong className="mr-2 text-cyan-700 dark:text-cyan-400">
+                      {tr.from} → {tr.to}
+                    </strong>
+                    {transitionText(tr)}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </section>
@@ -521,7 +626,7 @@ export function BehaviorView({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-cyan-500" />
-              <h2 className="text-sm font-semibold">
+              <h2 ref={wcrtHeading} tabIndex={-1} className="scroll-mt-4 text-sm font-semibold">
                 WCRT End-to-End Latency &amp; CAN RTA ({timing?.latency_model ?? 'wcrt'})
               </h2>
             </div>
@@ -539,17 +644,18 @@ export function BehaviorView({
                   <th className="py-1.5 pr-3 text-right">Budget</th>
                   <th className="py-1.5 pr-3 text-right">WCRT</th>
                   <th className="py-1.5 pr-3 text-right">Jitter</th>
-                  <th className="py-1.5 pr-3">Headroom</th>
+                  <th className="py-1.5 pr-3 text-right">Slack</th>
                   <th className="py-1.5">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                {timingChains.map((c) => {
-                  const pct =
-                    c.wcrt_ms !== null && c.budget_ms > 0
-                      ? Math.min(100, Math.round((c.wcrt_ms / c.budget_ms) * 100))
-                      : 100;
+                {summary.rows.map(({ chain: c, slack }) => {
                   const chainDiff = diffResult?.statusById.get(c.chain_id);
+                  const pct =
+                    slack !== null && c.budget_ms > 0
+                      ? Math.round((1 - slack / c.budget_ms) * 100)
+                      : null;
+                  const incomplete = slack === null && c.wcrt_ms !== null;
                   return (
                     <tr key={c.chain_id}>
                       <td className="py-1.5 pr-3 font-mono">
@@ -591,36 +697,48 @@ export function BehaviorView({
                           {c.asil}
                         </span>
                       </td>
-                      <td className="py-1.5 pr-3 text-right font-mono">{c.budget_ms}ms</td>
                       <td className="py-1.5 pr-3 text-right font-mono">
-                        {c.wcrt_ms !== null ? `${c.wcrt_ms.toFixed(2)}ms` : 'UNBOUNDED'}
+                        {Number.isFinite(c.budget_ms) ? `${c.budget_ms}ms` : '—'}
                       </td>
                       <td className="py-1.5 pr-3 text-right font-mono">
-                        {c.jitter_ms !== null ? `${c.jitter_ms.toFixed(2)}ms` : '-'}
+                        {c.wcrt_ms === null
+                          ? 'UNBOUNDED'
+                          : Number.isFinite(c.wcrt_ms)
+                            ? `${c.wcrt_ms.toFixed(3)}ms`
+                            : '—'}
                       </td>
-                      <td className="py-1.5 pr-3">
-                        <div className="h-2 w-28 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <td className="py-1.5 pr-3 text-right font-mono">
+                        {c.jitter_ms != null ? `${c.jitter_ms.toFixed(3)}ms` : '-'}
+                      </td>
+                      <td className="py-1.5 pr-3 text-right font-mono">
+                        {slack === null ? '—' : `${slack.toFixed(3)}ms`}
+                        {pct !== null && (
                           <div
-                            className={`h-full ${
-                              !c.within_budget
-                                ? 'bg-rose-500'
-                                : pct > 85
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
+                            title={`${pct}% of budget used`}
+                            className="ml-auto mt-1 h-1 w-16 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+                          >
+                            <div
+                              className={`h-full ${
+                                !c.within_budget
+                                  ? 'bg-rose-500'
+                                  : pct > 85 ? 'bg-amber-500' : 'bg-emerald-500'
+                              }`}
+                              style={{ width: `${Math.min(100, pct)}%` }}
+                            />
+                          </div>
+                        )}
                       </td>
                       <td className="py-1.5">
                         <span
                           className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            c.within_budget
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            incomplete
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : c.within_budget
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                           }`}
                         >
-                          {c.within_budget ? 'PASS' : 'FAIL'}
+                          {incomplete ? 'INCOMPLETE' : c.within_budget ? 'PASS' : 'FAIL'}
                         </span>
                       </td>
                     </tr>

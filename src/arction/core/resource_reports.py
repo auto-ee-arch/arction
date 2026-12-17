@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING, Any
 
 from arction.analysis.architecture_resources import (
     Finding,
+    IOAssessment,
     PowerScenario,
-    analyze_io,
     analyze_power,
+    assess_io,
     recommend_channels,
 )
 from arction.schema.architecture_resources import PowerFeed
@@ -47,6 +48,21 @@ def _format_scenario(scenario: PowerScenario) -> dict[str, Any]:
     }
 
 
+def assess_graph_io(graph: ArchitectureGraph) -> IOAssessment:
+    """Use the same sliced deployment and hardware inventory for DRC and reporting."""
+    return assess_io(
+        {
+            ecu.id: ecu.hardware_channels for ecu in graph.sorted_values(graph.ecus)
+            if ecu.hardware_channels
+        },
+        graph.sorted_values(graph.io_allocations),
+        deployed_ecus={
+            comp_id: frozenset(a.ecu_ref for a in allocs)
+            for comp_id, allocs in graph.allocations_by_component.items()
+        },
+    )
+
+
 def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
     """Return one deterministic JSON-serializable contract for CLI, Studio, and exports."""
     power_findings: list[Finding] = []
@@ -58,10 +74,6 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
     feeds = []
     modes = {"typical", "peak", "sleep"}
     redundant: set[str] = set()
-    channels = {
-        ecu.id: ecu.hardware_channels for ecu in graph.sorted_values(graph.ecus)
-        if ecu.hardware_channels
-    }
     for ecu in graph.sorted_values(graph.ecus):
         if ecu.power_consumption is not None:
             loads[ecu.id] = ecu.power_consumption
@@ -132,13 +144,9 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
     all_power_findings.extend(
         dict(item, mode=mode) for mode, row in per_mode.items() for item in row["findings"]
     )
-    allocations = graph.sorted_values(graph.io_allocations)
+    io = assess_graph_io(graph)
+    channels, allocations = io.channels, io.allocations
     counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
-    deployed_ecus = {
-        comp_id: frozenset(a.ecu_ref for a in allocs)
-        for comp_id, allocs in graph.allocations_by_component.items()
-    }
-    io_findings = analyze_io(channels, allocations, deployed_ecus=deployed_ecus)
     hardware_ports = sorted(
         (
             f"{comp.id}.{direction}.{port.name}", comp.id, port.hardware_io
@@ -212,11 +220,11 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
         },
         "hardware_io": {
             "status": (
-                "failed" if io_findings
+                "failed" if io.findings
                 else "not_assessed" if unallocated_ports or (io_required and not hardware_ports)
                 else "passed" if channels or allocations else "not_applicable"
             ),
-            "findings": [asdict(item) for item in io_findings],
+            "findings": [asdict(item) for item in io.findings],
             "unallocated_ports": unallocated_ports,
             "recommendations": recommendations,
             "channels": channel_rows,

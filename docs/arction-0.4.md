@@ -21,6 +21,14 @@ In Studio, choose **Upgrade schema**, review the changes, and select **Back up a
 
 The migration handles Schema 1.0 and 1.1. It creates a sibling <project>-backups directory before changing the project. Its timestamped upgrade folder contains the original project, source files with archived electrical data, the migration report and a SHA-256 manifest. The report lists relationships that could not be translated reliably; review these before release. If recovery is required, retain the journal and backup directory rather than rerunning with --yes. Migration is separate from making the design release-ready.
 
+## Repair a 1.2 project containing legacy wiring
+
+When a 1.2 manifest points to older topology or deployment files, open **Repair legacy wiring**. The preview groups fields across this one project by kind. Expand the groups to review source paths, connectors, pins, terminals, harnesses and other data leaving the active model. Check proposed I/O allocations and warnings. **Cancel** leaves the files untouched.
+
+Choose **Back up and repair** to verify an external backup before applying the reviewed changes. Studio reopens the project and recomputes findings. Existing allocations and network stages are preserved, including omitted stages. Only unambiguous pin assignments with a matching port, deployment, ECU and hardware channel can become new I/O allocations. Resolve the remaining assignments manually using the archive. A changed source snapshot, pending recovery or remaining schema errors prevent application.
+
+The CLI uses the same planner. Run `arction migrate designs/vehicle` to preview and add `--apply` to confirm at the prompt. A clean project needs no changes. The sibling directory `<project>-backups/pre-wiring-repair-*` contains `original-project/` (excluding Git metadata), `electrical-data/` with the original affected files, `migration-report.json` and `manifest.sha256`. Keep this backup for recovery and wiring reference.
+
 ## Read the report before release
 
 ```bash
@@ -34,13 +42,30 @@ A coverage result distinguishes checks that passed or failed from checks that co
 
 When Studio reports that files changed externally, review the additions, removals and edits before applying a reload or merge. Preserve unsaved form edits and resolve conflict or recovery prompts before attempting a release. Studio remembers open/create locations and the last successful release parent for each project in its local profile, not in project YAML.
 
+### Resolve Ethernet blockers across variants
+
+**Overview** separates rule errors, distinct unassessed networks and release blockers per variant. Three required Ethernet networks shared by two variants can show **0** errors, **3** unassessed networks and **6** blockers. A project requirement for physical networking sets the release policy. Each Schema 1.2 network needs its own explicit `modeling_stage: physical` to enable reachability checks.
+
+1. Select **All variants · Edit source** and choose **Edit network stages** in **Overview** or **Network Analysis**.
+2. Select the networks and target stage. Choose **Preview** to check each source file, old and new stage and affected variants. **Back** revises the selection. **Cancel** discards it.
+3. Choose **Apply changes** to update the working copy. Ports, links and memberships stay intact. Review normal operation and failure scenarios in **Network Analysis** for each variant. Physical checks can reveal disconnected members or configuration errors.
+4. Undo or redo the whole batch in one step. Review the diff and save before release.
+
+### Review hardware inputs and timing
+
+In `examples/zonal_ev_1_2`, the thermal sampler reads `sig:thermal_adc` through `alloc:io_thermal_adc` on channel `ai_temp_1`. A valid local input supplies that port in that variant. Other consumers still need a software source and route where applicable. A missing channel produces a hardware error. Follow a **DRC-NET-003** finding to the signal or use **I/O allocation** to inspect the channel.
+
+Studio **Timing** and Web Explorer **Behavior & Timing** show the active snapshot's over-budget count and minimum finite slack before the diagrams. Negative slack means a chain exceeds its budget. The summary flags unbounded results, incomplete data and unschedulable frames separately. Choose **View WCRT** to inspect worst-case response times.
+
 ## Build and manually verify a release
 
 ```bash
 docker compose run --rm dev arction build designs/vehicle --out dist/release
 ```
 
-In Studio, save the project, resolve release blockers, and choose a destination in **Release**. On the completion screen select **Verify integrity** to compare each listed file with the existing variant SHA-256 manifest. An output is **not verified** until this action is requested. Missing files, mismatches and invalid entries are failures. This verifies consistency against the bundle's own manifest, not authenticity, source traceability, release policy compliance or correct vehicle behavior.
+In Studio, save the project and open **Release**. Select the variants to deliver. The dialog keeps project-wide problems visible and groups equivalent findings with their affected variants. Select a finding to inspect its source object. Resolve blocking issues and choose a destination.
+
+The completion screen starts at **Not verified**. Select **Verify integrity** to compare each listed file with its variant's SHA-256 manifest. Failed variants expand with missing, mismatched or invalid entries first. Expand **Show digests** for a mismatch. **Verify again** starts a fresh check and clears the previous result. This check covers file integrity only. Authentication, release policy and vehicle behavior require separate checks.
 
 ## Analysis boundaries and follow-up
 

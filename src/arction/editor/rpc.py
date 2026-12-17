@@ -103,9 +103,10 @@ def main() -> None:
             elif method in {"project.migrationPreview", "project.migrate"}:
                 state = session.call("project.getTree", params)
                 if state["dirty"] or state.get("recovery"):
-                    raise ValueError("Save your project and resolve recovery before upgrading.")
+                    raise ValueError("Save your project and resolve recovery before migration.")
                 if method == "project.migrationPreview":
-                    plan = preview_migration(session.root)
+                    plan = None
+                    plan = preview_migration(session.root, expected_sources=session.base)
                     result = plan.report()
                 else:
                     if (
@@ -113,7 +114,7 @@ def main() -> None:
                         or plan.root != session.root
                         or params.get("confirmed") is not True
                     ):
-                        raise ValueError("Review and confirm the upgrade first.")
+                        raise ValueError("Review and confirm the migration first.")
                     backup = apply_migration(plan, confirmed=True)
                     opened = ProjectSession(session.root)
                     result = {

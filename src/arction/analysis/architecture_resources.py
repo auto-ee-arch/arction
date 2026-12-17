@@ -183,21 +183,35 @@ def analyze_power(
     return PowerReport(mode, normal, failures, tuple(findings))
 
 
-def analyze_io(
+@dataclass(frozen=True)
+class IOAssessment:
+    """Keep the usable subset alongside all declarations for partial designs."""
+
+    channels: Mapping[str, Sequence[HardwareChannel]]
+    allocations: Sequence[IOAllocation]
+    valid_allocations: tuple[IOAllocation, ...]
+    findings: tuple[Finding, ...]
+
+
+def assess_io(
     channels: Mapping[str, Sequence[HardwareChannel]],
     allocations: Sequence[IOAllocation],
     deployed_ecus: Mapping[str, Collection[str]] | None = None,
-) -> tuple[Finding, ...]:
+) -> IOAssessment:
     """Check allocations after variant slicing, with strict direction, type, and deployment ECU."""
     lookup = {(ecu, ch.name): ch for ecu, items in channels.items() for ch in items}
     counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
     ports = Counter(alloc.port_ref for alloc in allocations)
     findings: list[Finding] = []
+    ambiguous_channels: set[Resource] = set()
+    valid: list[IOAllocation] = []
     for ecu, items in sorted(channels.items()):
         for name, count in Counter(item.name for item in items).items():
             if count > 1:
+                ambiguous_channels.add((ecu, name))
                 findings.append(Finding("IO-DUPLICATE-CHANNEL", ecu, f"Duplicate channel {name}"))
     for alloc in allocations:
+        before = len(findings)
         key = (alloc.ecu_ref, alloc.channel)
         channel = lookup.get(key)
         comp_id, direction, _ = parse_port_ref(alloc.port_ref)
@@ -220,7 +234,18 @@ def analyze_io(
             findings.append(Finding("IO-CAPACITY", alloc.id, "Channel capacity exceeded"))
         if alloc.channel_type != channel.channel_type:
             findings.append(Finding("IO-TYPE", alloc.id, "Hardware channel type mismatch"))
-    return tuple(findings)
+        if len(findings) == before and key not in ambiguous_channels:
+            valid.append(alloc)
+    return IOAssessment(channels, allocations, tuple(valid), tuple(findings))
+
+
+def analyze_io(
+    channels: Mapping[str, Sequence[HardwareChannel]],
+    allocations: Sequence[IOAllocation],
+    deployed_ecus: Mapping[str, Collection[str]] | None = None,
+) -> tuple[Finding, ...]:
+    """Return diagnostics for allocation previews and standalone callers."""
+    return assess_io(channels, allocations, deployed_ecus).findings
 
 
 def recommend_channels(

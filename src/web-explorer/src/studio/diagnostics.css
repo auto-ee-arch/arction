@@ -1,0 +1,66 @@
+.diagnosticList {
+  list-style: none;
+  padding: 0;
+  margin: .5rem 0;
+  overflow-wrap: anywhere;
+}
+.diagnosticList li {
+  border-top: 1px solid var(--line);
+  padding: .6rem .25rem;
+}
+.diagnosticMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem 1rem;
+  justify-content: space-between;
+  margin-bottom: .2rem;
+}
+.diagnosticMeta strong { color: #ffce80; }
+.diagnosticMeta span, .diagnosticHint { color: var(--dim); }
+.diagnosticTarget, .diagnosticHint { display: block; margin-top: .2rem; }
+.diagnosticTarget { color: var(--teal); }
+.studio .diagnosticList li button[type='button'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: .25rem .4rem;
+  margin: .15rem .5rem 0 -.4rem;
+  text-align: left;
+  color: var(--teal);
+  width: auto;
+  max-width: 100%;
+}
+.studio .diagnosticList li button.diagnosticSource {
+  display: block;
+  width: 100%;
+  margin: 0;
+  color: inherit;
+}
+.studio .releaseDialog { width: min(760px, 85vw); }
+.studio .releaseChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  margin: .5rem 0;
+}
+.studio .releaseChoices label { margin: 0; }
+.studio .releaseChoices input { margin-top: 0; }
+.studio .bottom .inline:first-child { flex-wrap: wrap; gap: .2rem; }
+.studio .bottom .inline:first-child button { padding: .25rem .4rem; }
+.studio .blockerLink { color: #ffb29c; }
+.studio .releaseResult {
+  display: grid;
+  gap: .75rem;
+}
+.studio .integrityStatus {
+  padding: .85rem;
+  background: #31291e;
+  color: #ffce80;
+  border-radius: .4rem;
+  border-left: 3px solid currentColor;
+}
+.studio .integrityStatus[data-state='failed'] { background: #39212b; color: #ffb29c; }
+.studio .integrityStatus[data-state='passed'] { background: #16332f; color: var(--teal); }
+.studio .releaseResult button { justify-self: start; }
+.studio .releaseResult table { text-align: left; width: 100%; }
+.studio .releaseResult td { padding: .25rem; border-top: 1px solid var(--line); }
+.studio .releaseResult summary { cursor: pointer; }

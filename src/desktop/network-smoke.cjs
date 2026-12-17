@@ -127,6 +127,14 @@ async function designNetwork(page) {
   await number('VLAN ID', 42);
   await apply();
   await network.selectOption('bus:ethernet_42');
+  assert.match(await details.innerText(), /Physical reachability not assessed/);
+  assert.equal(await links.count(), 0);
+  await button('Overview', page.locator('nav')).click();
+  await click('Edit network stages');
+  await dialog.getByText('Ethernet 42', { exact: true }).waitFor();
+  await apply();
+  await button('Physical Topology', page.locator('nav')).click();
+  await network.selectOption('bus:ethernet_42');
   assert.equal(await links.count(), 1);
   assert.equal(await switches.count(), 0);
   await page.keyboard.press('Control+s');

@@ -126,6 +126,7 @@ async function smoke() {
     await page.getByText('Saved', { exact: true }).waitFor();
     assert.match(fs.readFileSync(path.join(root, 'topology/bus-smoke.yaml'), 'utf8'), /ecu:zonal_front/);
     await require('./network-smoke.cjs').designNetwork(page);
+    await require('./readiness-smoke.cjs').reviewReadiness(app, page, temp);
   } catch (error) {
     failed = true;
     if (page && !page.isClosed()) {

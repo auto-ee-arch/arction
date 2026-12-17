@@ -38,3 +38,22 @@ FROM node:22-slim AS web
 WORKDIR /workspace/src/web-explorer
 
 CMD ["bash"]
+
+FROM node:22-slim AS web-builder
+
+WORKDIR /build/web-explorer
+
+COPY src/web-explorer/package.json src/web-explorer/package-lock.json ./
+RUN npm ci
+
+COPY src/web-explorer ./
+ENV VITE_BASE_PATH=./
+RUN npm run build && test -s dist/index.html
+
+FROM runtime AS pages
+
+COPY --from=web-builder /build/web-explorer/dist /opt/arction/web-explorer-dist
+COPY scripts/build-pages-site.sh /usr/local/bin/arction-build-pages
+RUN chmod +x /usr/local/bin/arction-build-pages
+
+ENTRYPOINT ["arction-build-pages"]

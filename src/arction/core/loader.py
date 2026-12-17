@@ -647,24 +647,37 @@ def export_json_schemas(out_dir: Path, *, native: bool = True) -> list[Path]:
     return written
 
 
-def _validate_architecture_fields(
-    raw: dict[str, Any], rel_file: str, project: LoadedProject
-) -> None:
-    """Reject manufacturing data in native 1.2 while preserving legacy readability."""
+@dataclass(frozen=True)
+class LegacyElectricalField:
+    """A source field shared by native validation and the migration preview."""
 
-    def inspect(node: Any, path: tuple[int | str, ...], fields: tuple[str, ...]) -> None:
+    node: dict[str, Any]
+    key: str
+    path: str
+    location: SourceLocation
+    entity_id: str | None
+
+
+def legacy_electrical_fields(raw: dict[str, Any], rel_file: str) -> list[LegacyElectricalField]:
+    """Find legacy fields in the same model positions excluded from native JSON Schema."""
+    fields: list[LegacyElectricalField] = []
+
+    def inspect(
+        node: Any, path: tuple[int | str, ...], model: str, owner: object = None
+    ) -> None:
         if not isinstance(node, dict):
             return
-        for field_name in fields:
+        entity_id = node.get("id", owner)
+        for field_name in LEGACY_ELECTRICAL_FIELDS[model]:
             if field_name not in node:
                 continue
-            project.errors.append(
-                Diagnostic(
-                    "LOAD-LEGACY-ELECTRICAL",
-                    f"{'.'.join(map(str, (*path, field_name)))} is not part of schema 1.2; "
-                    "migrate and archive detailed wiring before editing.",
+            fields.append(
+                LegacyElectricalField(
+                    node,
+                    field_name,
+                    ".".join(map(str, (*path, field_name))),
                     _locate_error_path(raw, (*path, field_name), rel_file),
-                    node.get("id"),
+                    entity_id if isinstance(entity_id, str) else None,
                 )
             )
 
@@ -672,21 +685,39 @@ def _validate_architecture_fields(
         value = node.get(key)
         return value if isinstance(value, list) else []
 
-    inspect(raw, (), ("harnesses", "pinout_mappings"))
+    inspect(raw, (), "TopologyFile")
+    inspect(raw, (), "DeploymentFile")
     for index, ecu in enumerate(rows(raw, "ecus")):
         path: tuple[int | str, ...] = ("ecus", index)
-        inspect(ecu, path, ("connectors",))
+        inspect(ecu, path, "ECU")
         if not isinstance(ecu, dict):
             continue
         for key in ("power_in", "power_in_redundant"):
-            inspect(ecu.get(key), (*path, key), ("connector_id", "pin"))
+            inspect(ecu.get(key), (*path, key), "PowerInput", ecu.get("id"))
         for idx, port in enumerate(rows(ecu, "ethernet_ports")):
-            inspect(port, (*path, "ethernet_ports", idx), ("connector_id", "pins"))
+            inspect(port, (*path, "ethernet_ports", idx), "EthernetPort", ecu.get("id"))
     for index, link in enumerate(rows(raw, "ethernet_links")):
-        inspect(link, ("ethernet_links", index), ("harness_ref",))
+        inspect(link, ("ethernet_links", index), "EthernetLink")
     for index, domain in enumerate(rows(raw, "power_domains")):
         if not isinstance(domain, dict):
             continue
         for idx, channel in enumerate(rows(domain, "channels")):
-            inspect(channel, ("power_domains", index, "channels", idx),
-                    ("wire_gauge_mm2", "output_terminal"))
+            inspect(channel, ("power_domains", index, "channels", idx), "FuseChannel",
+                    domain.get("id"))
+    return fields
+
+
+def _validate_architecture_fields(
+    raw: dict[str, Any], rel_file: str, project: LoadedProject
+) -> None:
+    """Reject manufacturing data in native 1.2 while preserving legacy readability."""
+    for item in legacy_electrical_fields(raw, rel_file):
+        project.errors.append(
+            Diagnostic(
+                "LOAD-LEGACY-ELECTRICAL",
+                f"{item.path} is not part of schema 1.2. "
+                "Preview legacy wiring repair in Studio or run 'arction migrate'.",
+                item.location,
+                item.entity_id,
+            )
+        )

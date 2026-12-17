@@ -1,0 +1,40 @@
+.migrationDetails {
+  display: grid;
+  gap: 12px;
+  padding-right: 6px;
+}
+.migrationDetails h3 {
+  font-weight: 600;
+  color: var(--teal);
+}
+.migrationDetails h3 + p,
+.migrationDetails code {
+  color: var(--dim);
+}
+.migrationDetails details {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--bg);
+}
+.migrationDetails summary {
+  cursor: pointer;
+  list-style: disclosure-closed inside;
+}
+.migrationDetails details[open] summary {
+  list-style-type: disclosure-open;
+}
+.migrationDetails summary:focus-visible {
+  outline: 2px solid var(--teal);
+}
+.migrationDetails li {
+  border-top: 1px solid var(--line);
+  padding: 7px 0;
+  margin-top: 4px;
+}
+.migrationDetails .migrationWarnings summary {
+  color: #ffcf82;
+}
+.migrationDetails [role='alert'] {
+  color: #ffaaa7;
+}

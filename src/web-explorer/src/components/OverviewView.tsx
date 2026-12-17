@@ -124,6 +124,7 @@ export function OverviewView({
             schema={payload.meta.project_schema_version ?? payload.meta.schema_version}
             variant={payload.meta.variant ?? 'All variants'}
             architectureScope={payload.meta.architecture_scope}
+            errorCount={payload.drc_summary?.error_count}
             coverage={payload.readiness?.coverage}
             release_blockers={payload.readiness?.release_blockers}
             onNavigate={handleStudioNavigate}

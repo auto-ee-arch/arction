@@ -32,6 +32,20 @@ def test_reference_input_in_cli_studio_and_export() -> None:
     assert payload["drc_summary"]["findings"] == []
 
 
+def test_missing_channel_links_warning_to_source_and_allocation() -> None:
+    sources = read_sources(EXAMPLE)
+    topology = "topology/architecture.yaml"
+    sources[topology] = sources[topology].replace("name: ai_temp_1", "name: other")
+    report = validate(EXAMPLE, sources)
+    warning, = [item for item in report.issues if item["code"] == RULE]
+    assert warning["variant"] == "base_ev"
+    assert warning["id"] == SIGNAL
+    assert warning["file"] == "interfaces/interfaces.yaml"
+    assert warning["line"] == 2
+    assert warning["allocations"] == ["alloc:io_thermal_adc"]
+    assert any("ECU channel not found" in issue["message"] for issue in report.issues)
+
+
 @pytest.mark.parametrize("kind", ["AI", "DI", "frequency", "capture"])
 def test_only_active_allocation_supplies_its_hardware_port(kind: str) -> None:
     sources = read_sources(EXAMPLE)

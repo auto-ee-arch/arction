@@ -120,9 +120,9 @@ export function NetworkBar({
                   </select>
                 )}
               </>
-            ) : (
-              ' · No mapped physical path'
-            ))}
+            ) : scope.physicalStage
+              ? ' · No mapped physical path'
+              : ' · Physical reachability not assessed')}
         </div>
       ) : (
         related.length > 1 && (

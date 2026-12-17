@@ -29,6 +29,8 @@ import { ReleaseIntegrity } from './ReleaseIntegrity';
 import { MigrationDetails } from './MigrationDetails';
 import { ConnectionMatrix } from './ConnectionMatrix';
 import { NetworkAnalysis } from './NetworkAnalysis';
+import { NetworkStageEditor } from './NetworkStageEditor';
+import { Diagnostics, inScope, type NavigateIssue } from './diagnostics';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
@@ -83,6 +85,7 @@ function Studio() {
   const [externalReview, setExternalReview] = useState<ExternalReview>();
   const [launch, setLaunch] = useState<Launch>();
   const [delivery, setDelivery] = useState(false);
+  const [editStages, setEditStages] = useState(false);
   const [cable, setCable] = useState<CableSeed>();
   const [filters, setFilters] = useState(allNetworks);
   const [display, setDisplay] = useState(displayDefaults);
@@ -107,6 +110,7 @@ function Studio() {
   const [status, setStatus] = useState('Ready');
   const form = useRef<HTMLFormElement>(null);
   const editing = project?.rows.find((r) => r.id === selected);
+  const archivedKind = editing && editing.kind !== 'project' && !project?.layers[editing.kind];
   const current: Draft | undefined = draft ?? editing;
   const nativeSchemaEarly = project?.rows[0]?.data.schema_version === '1.2';
   const nestedIds: string[] = editing
@@ -146,7 +150,8 @@ function Studio() {
   const complete = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
   const physical = view === 'Topology';
   const networkView = physical || view === 'Network';
-  const index = useMemo(() => domains(networkView ? source : []), [source, networkView]);
+  const index = useMemo(() => domains(networkView ? source : [], nativeSchemaEarly),
+    [source, networkView, nativeSchemaEarly]);
   const focusNetwork = useMemo(
     () => projectNetwork(complete, networkView ? source : [], physical, index, filters),
     [complete, source, networkView, physical, index, filters],
@@ -256,17 +261,11 @@ function Studio() {
     if (filters.network && !state.rows.some((r) => r.id === filters.network))
       setFilters(allNetworks);
     if (variant && !state.active[variant]) setVariant('');
-    if (state.issues.length) {
+    if (state.issues.length || state.release_blockers?.length) {
       setExpanded(true);
       setPanel('Issues');
     }
-    setStatus(
-      method === 'project.save'
-        ? 'Saved'
-        : state.issues.length
-          ? state.issues.length + ' findings'
-          : 'Validation passed',
-    );
+    setStatus(method === 'project.save' ? 'Saved' : 'Validation complete');
     return state;
   }
   async function apply(): Promise<State | undefined> {
@@ -360,7 +359,7 @@ function Studio() {
           setCable(undefined);
           setView(opened.rows[0]?.data.schema_version === '1.2' ? 'Overview' : 'Topology');
           setContainer('');
-          setExpanded(!!opened.issues.length);
+          setExpanded(!!(opened.issues.length || opened.release_blockers?.length));
           setPanel('Issues');
           setStatus('Project opened');
         }),
@@ -375,7 +374,7 @@ function Studio() {
     );
   }
   function remove() {
-    if (!project || !editing || selected === '@project' || variant || draft) return;
+    if (!project || !editing || archivedKind || selected === '@project' || variant || draft) return;
     if (child) {
       setError('Remove this item in the parent properties.');
       return;
@@ -450,9 +449,10 @@ function Studio() {
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
     if (busy || project?.recovery) return;
-    if (delivery || launch || cable) {
+    if (delivery || launch || cable || editStages) {
       if (e.key === 'Escape') {
         setDelivery(false);
+        setEditStages(false);
         setCable(undefined);
         setLaunch(undefined);
       }
@@ -567,6 +567,41 @@ function Studio() {
   const analysis = snapshot?.graph;
   const nativeSchema = project?.rows[0]?.data.schema_version === '1.2';
   const legacySchema = ['1.0', '1.1'].includes(project?.rows[0]?.data.schema_version ?? '1.0');
+  const repair = nativeSchema && project.issues.some(f => f.code === 'LOAD-LEGACY-ELECTRICAL');
+  const scopeVariants = variant ? [variant] : undefined;
+  const issues = inScope(project.issues, scopeVariants);
+  const coverage = project.coverage && inScope(project.coverage, scopeVariants);
+  const blockers = project.release_blockers && inScope(project.release_blockers, scopeVariants);
+  const editNetworkStages = nativeSchema && !variant
+    ? () => guarded(() => setEditStages(true)) : undefined;
+  const navigateIssue: NavigateIssue = issue => guarded(() => {
+    const row = project.rows.find(r => r.id === issue.id) ??
+      project.rows.find(r => r.file === issue.file);
+    if (!row) {
+      setError(issue.code === 'LOAD-LEGACY-ELECTRICAL'
+        ? 'Choose Repair legacy wiring to review archived fields.'
+        : 'Open the source file to review this finding.');
+      return;
+    }
+    if (variant && !project.active[variant]?.includes(row.id)) setVariant('');
+    select(row.id);
+    requestAnimationFrame(() => {
+      const field = issue.field && form.current?.querySelector<HTMLElement>(
+        '[data-field="' + CSS.escape(issue.field) + '"]',
+      );
+      if (!field) {
+        form.current?.querySelector('.fields')?.scrollTo(0, 0);
+        return;
+      }
+      let details = field.closest('details');
+      while (details) {
+        details.open = true;
+        details = details.parentElement?.closest('details') ?? null;
+      }
+      field.scrollIntoView({ block: 'center' });
+      field.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+    });
+  });
   const resourceReport = project?.resources?.[preview];
   const editingMode = !variant;
   function enter(id: string) {
@@ -678,27 +713,34 @@ function Studio() {
           <Activity size={16} />
           Validate
         </button>
-        {legacySchema && (
+        {(legacySchema || repair) && (
           <button
             disabled={modified || !!external || !!project.recovery}
             onClick={() => void run(async () => {
               const plan = await request('project.migrationPreview');
               setDialog({
-                title: 'Review schema upgrade',
+                title: repair ? 'Review legacy wiring repair' : 'Review schema upgrade',
                 body: <MigrationDetails plan={plan} />,
-                accept: 'Back up and upgrade',
+                accept: plan.changed_files.length && !plan.blockers?.length
+                  ? repair ? 'Back up and repair' : 'Back up and upgrade'
+                  : undefined,
                 action: () => void run(async () => {
                   const result = await request('project.migrate', { confirmed: true });
                   setProject(result.state);
                   setVariant('');
+                  setExternal(undefined);
+                  setFilters(allNetworks);
+                  setExpanded(!!(result.state.issues.length || result.state.release_blockers?.length));
+                  setPanel('Issues');
+                  setStatus(repair ? 'Legacy wiring repaired' : 'Schema upgraded');
                   select('@project');
                   setView('Overview');
-                  setDialog({ title: 'Schema 1.2 upgrade complete', closeLabel: 'Done',
+                  setDialog({ title: repair ? 'Legacy wiring repair complete' : 'Schema 1.2 upgrade complete', closeLabel: 'Done',
                     body: 'Original project and electrical archive saved in ' + result.backup });
                 }),
               });
             })}
-          >Upgrade schema</button>
+          >{repair ? 'Repair legacy wiring' : 'Upgrade schema'}</button>
         )}
         <button
           disabled={!!external}
@@ -869,15 +911,19 @@ function Studio() {
               rows={source}
               project={project.rows[0]?.data.project_name}
               schema={project.rows[0]?.data.schema_version}
-              variant={preview}
+              variant={variant || undefined}
               architectureScope={project.rows[0]?.data.architecture_scope}
-              coverage={project.coverage}
-              release_blockers={project.release_blockers}
+              coverage={coverage}
+              release_blockers={blockers}
+              errorCount={issues.filter(issue => issue.severity === 'ERROR').length}
+              onIssue={navigateIssue}
+              onEditStages={editNetworkStages}
               onNavigate={(next) => guarded(() => setView(next))}
               onSelect={pick}
             />
           ) : view === 'Network Analysis' ? (
             <NetworkAnalysis report={project.network_analysis?.[preview]}
+              variant={preview} onEditStages={editNetworkStages}
               onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') ? (
             resourceReport ? (
@@ -1023,7 +1069,7 @@ function Studio() {
                   setPanel(name);
                 }}
               >
-                {name} {[project.issues.length, project.dirty.length, ''][i]}
+                {name} {[issues.length, project.dirty.length, '', ''][i]}
               </button>
             ))}
             <span />
@@ -1035,46 +1081,16 @@ function Studio() {
           {expanded && (
             <div className="results">
               {panel === 'Validation' ? (
-                <ValidationCoverage coverage={project.coverage}
-                  release_blockers={project.release_blockers} onSelect={pick} />
+                <ValidationCoverage coverage={coverage}
+                  release_blockers={blockers} onSelect={pick} onIssue={navigateIssue} />
               ) : panel === 'Issues'
-                ? project.issues.length
-                  ? project.issues.map((f, i) => (
-                      <button
-                        key={i}
-                        title={[f.file, f.line].filter(Boolean).join(':')}
-                        onClick={() =>
-                          guarded(() => {
-                            const row =
-                              project.rows.find((r) => r.id === f.id) ??
-                              project.rows.find((r) => r.file === f.file);
-                            if (!row) return;
-                            select(row.id);
-                            requestAnimationFrame(() => {
-                              const field = form.current?.querySelector<HTMLElement>(
-                                '[data-field="' + CSS.escape(f.field ?? '') + '"]',
-                              );
-                              if (!field) return;
-                              let details = field.closest('details');
-                              while (details) {
-                                details.open = true;
-                                details = details.parentElement?.closest('details') ?? null;
-                              }
-                              field.scrollIntoView({ block: 'center' });
-                              field
-                                .querySelector<HTMLElement>('input, select, textarea, button')
-                                ?.focus();
-                            });
-                          })
-                        }
-                      >
-                        <b className={f.severity === 'ERROR' ? 'warning' : ''}>
-                          {f.severity} · {f.code}
-                        </b>{' '}
-                        {f.variant} {f.message} {f.hint}
-                      </button>
-                    ))
-                  : 'No findings'
+                ? (
+                  <>
+                    {!!blockers?.length && <Diagnostics items={blockers} blockers onIssue={navigateIssue} />}
+                    <Diagnostics items={issues} onIssue={navigateIssue} />
+                    {!issues.length && !blockers?.length && 'No findings'}
+                  </>
+                )
                 : panel === 'Changes'
                   ? project.dirty.join(' · ') || 'No changes'
                   : refs.length
@@ -1092,7 +1108,7 @@ function Studio() {
         <h3 className="inline">
           {draft?.create ? 'New object' : draft?.relation ? 'Connect' : 'Properties'}
           <span />
-          {editingMode && editing && selected !== '@project' && !child && !draft && (
+          {editingMode && editing && !archivedKind && selected !== '@project' && !child && !draft && (
             <>
               {!selected.startsWith('@draft:') && (
                 <button title="Rename ID" onClick={() => showReferences(true)}>
@@ -1105,7 +1121,13 @@ function Studio() {
             </>
           )}
         </h3>
-        {current ? (
+        {archivedKind && editing ? (
+          <div className="summary">
+            <b>{editing.id}</b>
+            <small>{editing.file}</small>
+            <p>This source contains legacy wiring. Choose Repair legacy wiring to review the archive before changing files.</p>
+          </div>
+        ) : current ? (
           <form
             noValidate
             ref={form}
@@ -1179,9 +1201,30 @@ function Studio() {
       </aside>
       <footer className="status inline">
         <span>{status}</span>
+        {!!blockers?.length && (
+          <button className="blockerLink" onClick={() => { setPanel('Issues'); setExpanded(true); }}>
+            {blockers.length} release {blockers.length === 1 ? 'blocker' : 'blockers'}
+          </button>
+        )}
         {drawing.nodes.length} nodes · {drawing.edges.length} connections{' '}
         <b>{variant ? 'PREVIEW' : 'SOURCE'}</b>
       </footer>
+      {editStages && (
+        <NetworkStageEditor
+          project={project}
+          blocked={!!external || !!draft || busy}
+          cancel={() => setEditStages(false)}
+          apply={rows => void run(async () => {
+            const disk = await request('project.externalStatus');
+            if (disk.changed) {
+              setExternal(disk);
+              return;
+            }
+            await mutate('project.batch', { rows }, rows[0]?.id);
+            setEditStages(false);
+          })}
+        />
+      )}
       {cable && (
         <CableEditor
           project={project}
@@ -1213,7 +1256,7 @@ function Studio() {
                 setScope(rows[0]?.data.parent_ref || '');
               }
               setLaunch(undefined);
-              if (!state.issues.length) setExpanded(false);
+              if (!state.issues.length && !state.release_blockers?.length) setExpanded(false);
             })
           }
         />
@@ -1235,6 +1278,7 @@ function Studio() {
       {delivery && (
         <Release
           project={project}
+          onIssue={navigateIssue}
           close={() => setDelivery(false)}
           publish={(variants) =>
             void run(async () => {

@@ -48,13 +48,27 @@ class Report:
         readiness = assess_architecture(graph, variant, findings=drc_errors, resources=resources)
         self.coverage.extend(item.as_record() for item in readiness.coverage)
         self.network_analysis[variant] = readiness.network_report()
-        self.release_blockers.extend({
-            "code": "RELEASE-" + item.key.upper().replace("_", "-"),
-            "severity": "ERROR",
-            "message": item.detail,
-            "id": item.refs[0] if item.refs else None,
-            "variant": variant,
-        } for item in readiness.blockers)
+        for item in readiness.blockers:
+            ref = item.refs[0] if item.refs else None
+            blocker: Record = {
+                "code": "RELEASE-" + item.key.upper().replace("_", "-"),
+                "severity": "ERROR",
+                "message": item.detail,
+                "id": ref,
+                "variant": variant,
+            }
+            if ref and item.key == "physical_network":
+                blocker["message"] = f"{item.scope} ({ref}) — {item.detail}"
+                location = graph.location_of(ref)
+                if location:
+                    blocker.update(file=location.file, line=location.line)
+                if item.status == "not_assessed" and ref in readiness.networks:
+                    blocker.update(
+                        field="modeling_stage",
+                        hint="Review the ports and links, then set Modeling Stage to Physical "
+                        "and validate reachability.",
+                    )
+            self.release_blockers.append(blocker)
 
     def errors(self, errors: list[Diagnostic], variant: str = "") -> None:
         for error in errors:
@@ -163,6 +177,16 @@ def _compile(root: Path, sources: Sources) -> Report:
                 if f.severity.value == "ERROR"
             ),
         )
+        # Preserve the sliced port-to-allocation links for diagnostic navigation.
+        allocations: dict[str, list[str]] = {}
+        if any(f.rule_id == "DRC-NET-003" for f in findings):
+            by_port = {
+                f"{component.id}.in.{port.name}": port.interface_ref
+                for component in graph.components.values() for port in component.inputs
+            }
+            for allocation in graph.sorted_values(graph.io_allocations):
+                if signal := by_port.get(allocation.port_ref):
+                    allocations.setdefault(signal, []).append(allocation.id)
         for f in findings:
             report.issues.append(
                 {
@@ -175,6 +199,8 @@ def _compile(root: Path, sources: Sources) -> Report:
                     "hint": f.hint,
                     "file": f.location.file if f.location else "",
                     "line": f.location.line if f.location else None,
+                    **({"allocations": allocations[f.entity_id]}
+                       if f.rule_id == "DRC-NET-003" and f.entity_id in allocations else {}),
                 }
             )
     return report

@@ -1,4 +1,6 @@
 import type { Issue, Row, View } from './model';
+import { Diagnostics } from './diagnostics';
+import { ethernet } from './networkViews';
 import './overview.css';
 
 export type CoverageEntry = {
@@ -14,6 +16,7 @@ type CoverageProps = {
   coverage?: readonly CoverageEntry[];
   release_blockers?: readonly Issue[];
   onSelect?: (id: string) => void;
+  onIssue?: (issue: Issue) => void;
 };
 
 const statuses: Record<CoverageEntry['status'], string> = {
@@ -25,10 +28,27 @@ function ObjectRef({ id, onSelect }: { id: string; onSelect?: (id: string) => vo
   return onSelect ? <button type="button" onClick={() => onSelect(id)}>{id}</button> : <code>{id}</code>;
 }
 
-export function ValidationCoverage({ coverage, release_blockers, onSelect }: CoverageProps) {
+export function ValidationCoverage({ coverage, release_blockers, onSelect, onIssue }: CoverageProps) {
   return (
     <section className="coveragePanel" aria-label="Validation coverage">
       <h2>Validation coverage</h2>
+      <h3>Release blockers</h3>
+      {release_blockers === undefined ? <p>Release readiness has not been evaluated.</p> :
+        release_blockers.length === 0 ? <p>No blockers reported.</p> :
+        onIssue ? <Diagnostics items={release_blockers} blockers onIssue={onIssue} /> : (
+          <ul className="coverageChecks">
+            {release_blockers.map((issue, i) => (
+              <li key={JSON.stringify([issue.code, issue.id, issue.variant, i])}>
+                <strong>{issue.code}</strong>
+                <p>{issue.message}</p>
+                {issue.variant && <small>Variant: {issue.variant} </small>}
+                {issue.id && <ObjectRef id={issue.id} onSelect={onSelect} />}
+                {issue.file && <small className="coverageSource">{issue.file}{issue.line != null ? ':' + issue.line : ''}</small>}
+                {issue.hint && <p>{issue.hint}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
       {!coverage?.length ? (
         <p>Coverage is not available. Validate the current project to review which checks ran.</p>
       ) : (
@@ -48,33 +68,19 @@ export function ValidationCoverage({ coverage, release_blockers, onSelect }: Cov
           ))}
         </ul>
       )}
-      <h3>Release blockers</h3>
-      {release_blockers === undefined ? <p>Release readiness has not been evaluated.</p> :
-        release_blockers.length === 0 ? <p>No blockers reported.</p> : (
-          <ul className="coverageChecks">
-            {release_blockers.map((issue, i) => (
-              <li key={JSON.stringify([issue.code, issue.id, issue.variant, i])}>
-                <strong>{issue.code}</strong>
-                <p>{issue.message}</p>
-                {issue.variant && <small>Variant: {issue.variant} </small>}
-                {issue.id && <ObjectRef id={issue.id} onSelect={onSelect} />}
-                {issue.file && <small className="coverageSource">{issue.file}{issue.line != null ? ':' + issue.line : ''}</small>}
-                {issue.hint && <p>{issue.hint}</p>}
-              </li>
-            ))}
-          </ul>
-        )}
     </section>
   );
 }
 
 type OverviewProps = CoverageProps & {
   rows: readonly Row[];
+  errorCount?: number;
   project?: string;
   schema?: string;
   variant?: string;
   architectureScope?: Record<string, string>;
   onNavigate?: (view: View) => void;
+  onEditStages?: () => void;
 };
 
 const domains: readonly {
@@ -131,11 +137,13 @@ const scopeLabels: Record<string, string> = {
 
 export function ArchitectureOverview({
   rows,
+  errorCount: errors,
   project,
   schema,
   variant,
   architectureScope,
   onNavigate,
+  onEditStages,
   ...validation
 }: OverviewProps) {
   const counts = new Map<string, number>();
@@ -157,19 +165,42 @@ export function ArchitectureOverview({
       ? items[5]
       : undefined);
   const blockers = validation.release_blockers?.length;
+  const checks = validation.coverage?.filter((row) => row.key === 'physical_network');
+  // One source network can have a separate release blocker in every variant.
+  const unassessed = new Set(checks?.flatMap((row) =>
+    row.status === 'not_assessed' && row.refs?.[0] ? [row.refs[0]] : [],
+  )).size;
+  const hasEthernet = rows.some((row) => row.kind === 'networks' && row.data.bus_type === ethernet);
   return (
     <div className="architectureOverview">
       <header>
         <h1>Architecture Overview</h1>
-        <dl>
+        <dl className="overviewIdentity">
           <div><dt>Project</dt><dd>{project ?? 'Current project'}</dd></div>
           <div><dt>Schema</dt><dd>{schema ?? 'Unknown'}</dd></div>
-          <div><dt>Variant</dt><dd>{variant ?? 'All variants'}</dd></div>
-          <div><dt>Release readiness</dt><dd>
+          <div><dt>Variant</dt><dd>{variant || 'All variants'}</dd></div>
+        </dl>
+        <dl className="overviewMetrics" aria-label="Validation summary">
+          {errors !== undefined && <div>
+            <dt>Rule errors</dt><dd data-alert={errors > 0}>{errors}</dd>
+          </div>}
+          <div>
+            <dt>Unassessed networks</dt>
+            <dd data-alert={unassessed > 0}>{checks?.length ? unassessed : 'Unavailable'}</dd>
+          </div>
+          <div><dt>Release readiness</dt><dd data-alert={!!blockers}>
             {blockers === undefined ? 'Not assessed' : blockers === 0 ? 'No blockers reported'
               : blockers + (blockers === 1 ? ' blocker' : ' blockers')}
           </dd></div>
         </dl>
+        {hasEthernet && onEditStages && (
+          <div className="stageAction">
+            <p>{unassessed > 0
+              ? 'Set Ethernet networks to Physical to check reachability across their variants.'
+              : 'Review Ethernet modeling stages across variants.'}</p>
+            <button type="button" onClick={onEditStages}>Edit network stages</button>
+          </div>
+        )}
       </header>
       <section aria-label="Modeling progress">
         <h2>Modeling progress</h2>

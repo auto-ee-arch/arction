@@ -16,6 +16,7 @@ export type Issue = {
   id?: string;
   variant?: string;
   drc?: boolean;
+  allocations?: string[];
   file?: string;
   line?: number;
 };

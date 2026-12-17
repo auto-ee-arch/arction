@@ -4,7 +4,13 @@ import type { Diagram } from './diagram';
 
 export const ethernet = 'AUTOMOTIVE_ETHERNET';
 type Hop = { next: string; link?: string };
-type Domain = { members: string[]; physical: Set<string>; logical: Set<string>; mapped: boolean };
+type Domain = {
+  members: string[];
+  physical: Set<string>;
+  logical: Set<string>;
+  mapped: boolean;
+  physicalStage: boolean;
+};
 const terminal = (ecu: string, port: string) => JSON.stringify([ecu, port]);
 
 // Drafts may have no compiled graph. Walk individual ports so an ordinary
@@ -83,7 +89,7 @@ export function physicalMembers(
   return null;
 }
 
-export function domains(rows: Row[]) {
+export function domains(rows: Row[], nativeSchema = rows[0]?.data.schema_version === '1.2') {
   const result = new Map<string, Domain>();
   const bindings = records(rows, 'communication_bindings');
   const frames = new Map(records(rows, 'frames').map((row) => [row.id, row]));
@@ -93,11 +99,12 @@ export function domains(rows: Row[]) {
     const standby = new Set<string>(
       list(data.standby_link_refs).filter((v): v is string => typeof v === 'string'),
     );
+    // Schema 1.2 requires an explicit physical stage, even when cables already exist.
+    const physicalStage = data.modeling_stage === 'physical' ||
+      (!nativeSchema && data.modeling_stage == null);
     const physical =
       data.bus_type === ethernet
-        ? data.modeling_stage === 'logical'
-          ? null
-          : physicalMembers(rows, members, data.vlan_id, standby)
+        ? physicalStage ? physicalMembers(rows, members, data.vlan_id, standby) : null
         : new Set([id, ...members]);
     for (const row of bindings) {
       const binding = row.data.frame_binding ?? row.data.service_binding;
@@ -149,6 +156,7 @@ export function domains(rows: Row[]) {
       members,
       physical: physical ?? new Set(members),
       mapped: !!physical,
+      physicalStage,
       logical,
     });
   }

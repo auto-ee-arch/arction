@@ -17,20 +17,34 @@ export type NetworkResult = {
 export function NetworkAnalysis({
   report,
   onTopology,
+  onEditStages,
+  variant,
 }: {
   report: Record<string, NetworkResult> | undefined;
   onTopology: (ref: string) => void;
+  onEditStages?: () => void;
+  variant?: string;
 }) {
   const networks = Object.values(report ?? {});
   return (
     <section className="architectureOverview" aria-label="Ethernet network analysis">
-      <h2>Ethernet network analysis</h2>
+      <div className="stageAction">
+        <h2>Ethernet network analysis</h2>
+        {onEditStages && <button type="button" onClick={onEditStages}>Edit network stages</button>}
+      </div>
+      {variant && <p>Variant · {variant}</p>}
       <p>Static reachability and single-link failure analysis. No timing or failover guarantee.</p>
-      {!networks.length && <p>No Ethernet networks were assessed in this preview.</p>}
+      {!report ? <p>Network analysis is unavailable. Check validation results.</p>
+        : !networks.length && <p>No Ethernet networks in this preview.</p>}
       {networks.map((network) => (
         <article key={network.network_id}>
           <h3>{network.network_id}</h3>
-          {!network.assessed && <p>Not assessed in the logical stage.</p>}
+          {!network.assessed && (
+            <>
+              <p>Not assessed in the logical stage.</p>
+              {onEditStages && <p>Review ports and links, then set the network stage to Physical.</p>}
+            </>
+          )}
           {network.configuration_errors.map((error, idx) =>
             <p key={idx} className="warning">{error}</p>)}
           {!!network.loop_links.length && <>

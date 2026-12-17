@@ -14,6 +14,64 @@
 }
 .architectureOverview dt, .overviewDomains span, .coveragePanel small { color: var(--dim, #64748b); }
 .architectureOverview dd { margin: .25rem 0 0; font-weight: 600; }
+.architectureOverview .overviewIdentity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem 1.15rem;
+  margin-bottom: .85rem;
+}
+.overviewIdentity > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem; min-width: 0; }
+.architectureOverview .overviewIdentity > div { padding: 0; border: 0; background: transparent; }
+.architectureOverview .overviewIdentity dd { margin: 0; }
+.architectureOverview .overviewMetrics { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none; }
+.overviewMetrics > div { display: flex; flex-direction: column; justify-content: space-between; }
+.overviewMetrics dd { font-size: 1.05rem; }
+.studio .architectureOverview header { padding: 0 0 1rem; margin-bottom: 1rem; background: transparent; }
+.studio .architectureOverview h1 { font-size: 1.2rem; font-weight: 600; }
+.studio .architectureOverview h2, .studio .coveragePanel h2 { font-size: 1rem; font-weight: 600; }
+.studio .overviewMetrics [data-alert='true'] { color: #ffba89; }
+.stageAction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-top: .75rem;
+}
+.stageAction p { flex: 1 1 12rem; color: var(--dim); }
+.studio .stageAction button {
+  border-radius: 6px;
+  border: 1px solid #295051;
+  padding: 5px 10px;
+  color: var(--teal);
+  background: #193438;
+}
+.studio .architectureOverview article { margin-top: 1rem; padding: .8rem; border: 1px solid var(--line); }
+.studio .architectureOverview article h3 { font-weight: 600; color: var(--teal); margin-bottom: .35rem; }
+.studio .architectureOverview article table, .studio .networkStages table {
+  width: 100%;
+  margin: .6rem 0;
+  text-align: left;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.studio .architectureOverview article :is(th, td), .studio .networkStages :is(th, td) {
+  padding: .45rem;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.studio .networkStages { width: min(840px, 85vw); }
+.studio .networkStages th { position: sticky; top: 0; background: var(--bg); color: var(--dim); }
+.studio .networkStages th:first-child { width: 42%; }
+.studio .networkStages label.inline { margin: 0; color: inherit; }
+.studio .networkStages label input[type='checkbox'] { margin: 0; flex: none; }
+.studio .networkStages td > strong { color: var(--teal); }
+.studio .networkStages td:nth-child(2) { white-space: normal; }
+.studio .networkStages td:nth-child(2) strong { white-space: nowrap; }
+.studio .networkStages td label.inline { white-space: normal; overflow-wrap: anywhere; }
+.studio .networkStages td label.inline strong { min-width: 0; }
+.studio .networkStages th:nth-child(2) { width: 31%; }
+.studio .networkStages small { color: var(--dim); font-size: 12px; }
 .overviewDomains li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; }
 .architectureOverview button, .coveragePanel button { text-align: left; }
 .coveragePanel { margin-top: 1rem; }

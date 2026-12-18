@@ -173,10 +173,34 @@
   max-width: 260px;
 }
 @media (max-width: 1280px) {
-  .workspace > header.inline { gap: 3px; padding-inline: 8px; }
-  .studio.workspace > header button { padding-inline: 6px; }
-  .workspace > header .brand { font-size: 15px; }
-  .workspace > header .projectName { margin-left: 4px; padding-left: 8px; }
+  .workspace > header.inline {
+    gap: 2px;
+    padding-inline: 6px;
+  }
+  .studio.workspace > header button {
+    padding-inline: 5px;
+    font-size: 12px;
+    gap: 3px;
+  }
+  .workspace > header select {
+    max-width: 128px;
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .workspace > header .brand {
+    font-size: 14px;
+    gap: 2px;
+  }
+  .workspace > header .brand > img {
+    width: 22px;
+    height: 22px;
+    margin-right: 4px;
+  }
+  .workspace > header .projectName {
+    margin-left: 4px;
+    padding-left: 6px;
+    min-width: 0;
+  }
 }
 .workspace aside,
 .center,

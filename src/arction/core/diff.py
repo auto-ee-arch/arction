@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from arction.analysis.safety import SafetyScopeComparison, compare_safety_reports
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_project_variant
@@ -86,6 +87,7 @@ class DiffReport(BaseModel):
     bus_load_deltas: list[BusLoadDelta] = Field(default_factory=list)
     latency_deltas: list[LatencyDelta] = Field(default_factory=list)
     new_single_point_faults: list[str] = Field(default_factory=list)
+    safety_comparison: dict[str, SafetyScopeComparison] = Field(default_factory=dict)
     affected_ecus: list[str] = Field(default_factory=list)
     affected_buses: list[str] = Field(default_factory=list)
     affected_chains: list[str] = Field(default_factory=list)
@@ -885,6 +887,7 @@ def diff_projects(
     bus_load_deltas: list[BusLoadDelta] = []
     latency_deltas: list[LatencyDelta] = []
     new_spfs: set[str] = set()
+    safety_comparisons: dict[str, SafetyScopeComparison] = {}
     affected_ecus: set[str] = set()
     affected_buses: set[str] = set()
     affected_chains: set[str] = set()
@@ -1016,23 +1019,27 @@ def diff_projects(
                 )
 
         if h_graph is not None and (local_added or local_modified or local_removed):
-            b_spf_set = (
-                {
-                    f"{s.chain_id}::{s.failure_mode_id}"
-                    for s in analyze_safety(
-                        b_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
-                    ).single_point_faults
-                }
+            b_safety = (
+                analyze_safety(
+                    b_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
+                )
                 if b_graph is not None
+                else None
+            )
+            h_safety = analyze_safety(
+                h_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
+            )
+            b_spf_set = (
+                {f"{s.chain_id}::{s.failure_mode_id}" for s in b_safety.single_point_faults}
+                if b_safety is not None
                 else set()
             )
             h_spf_set = {
-                f"{s.chain_id}::{s.failure_mode_id}"
-                for s in analyze_safety(
-                    h_graph, variant=var_name, include_unaffected=False, fta_safety_only=True
-                ).single_point_faults
+                f"{s.chain_id}::{s.failure_mode_id}" for s in h_safety.single_point_faults
             }
             new_spfs.update(h_spf_set - b_spf_set)
+            if b_safety is not None:
+                safety_comparisons[var_name] = compare_safety_reports(b_safety, h_safety)
 
     if target_variants:
         for vid in target_variants:
@@ -1086,6 +1093,7 @@ def diff_projects(
         bus_load_deltas=bus_load_deltas,
         latency_deltas=latency_deltas,
         new_single_point_faults=sorted(new_spfs),
+        safety_comparison=safety_comparisons,
         affected_ecus=sorted(affected_ecus),
         affected_buses=sorted(affected_buses),
         affected_chains=sorted(affected_chains),
@@ -1191,6 +1199,28 @@ def render_diff_markdown(report: DiffReport) -> str:
             d_s = f"{ld.delta_ms:+.3f}ms" if ld.delta_ms is not None else "-"
             lines.append(
                 f"| `{ld.variant}` | `{ld.chain_id}` | {ld.budget_ms:g} | {b_s} | {h_s} | {d_s} |"
+            )
+        lines.append("")
+
+    if report.safety_comparison:
+        lines.append("### Structural Single-Point Fault Comparison (Scope-Aware)")
+        lines.append(
+            "_Note: Structural single-point record deltas only; never interpret as quantitative "
+            "ISO 26262 Diagnostic Coverage (DC), SPFM, LFM, or PMHF._"
+        )
+        lines.append(
+            "| Variant | Scope | Base (ASIL B-D) | Head (ASIL B-D) | Same-Scope Delta "
+            "| Added Chains SPF | Unique Failure Modes |"
+        )
+        lines.append("| :--- | :--- | ---: | ---: | ---: | ---: | :--- |")
+        for vid, comp in sorted(report.safety_comparison.items()):
+            bd = comp.asil_b_to_d
+            lines.append(
+                f"| `{vid}` | {len(comp.same_scope_chains)} shared / "
+                f"+{len(comp.added_scope_chains)} added | {bd.base_total} | {bd.head_total} "
+                f"| {bd.same_scope_base} -> {bd.same_scope_head} ({bd.same_scope_delta:+d}) "
+                f"| +{bd.added_scope_count} | {comp.unique_failure_modes_base} -> "
+                f"{comp.unique_failure_modes_head} ({comp.unique_failure_modes_delta:+d}) |"
             )
         lines.append("")
 

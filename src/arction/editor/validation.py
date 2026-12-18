@@ -10,7 +10,7 @@ from pathlib import Path
 from arction.analysis.traceability import build_requirement_trace_index
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import Diagnostic, load_project
-from arction.core.readiness import assess_architecture, blocked_coverage
+from arction.core.readiness import assess_architecture, blocked_coverage, blocked_health_summary
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
 from arction.drc import create_default_engine
@@ -181,6 +181,7 @@ class Report:
     resources: dict[str, Record] = field(default_factory=dict)
     network_analysis: dict[str, Record] = field(default_factory=dict)
     trace_index: dict[str, dict[str, Record]] = field(default_factory=dict)
+    health_summary: dict[str, Record] = field(default_factory=dict)
     analyzed_revision: int = 0
     incremental: bool = False
     future_schema_version: str | None = None
@@ -208,19 +209,48 @@ class Report:
         }
         self.release_blockers.append(blocker)
         self._variant_blockers.setdefault(variant, []).append(blocker)
+        affected = [
+            str(i["id"]) for i in self.issues if isinstance(i.get("id"), str) and i.get("id")
+        ]
+        self.health_summary[variant] = blocked_health_summary(
+            reason,
+            schema=schema,
+            variant=variant,
+            analyzed_revision=self.analyzed_revision,
+            affected_ids=affected,
+        ).as_record()
 
-    def assess(self, graph: ArchitectureGraph, variant: str, drc_errors: tuple[str, ...]) -> None:
+    def assess(
+        self,
+        graph: ArchitectureGraph,
+        variant: str,
+        drc_errors: tuple[str, ...],
+        drc_warnings: int = 0,
+    ) -> None:
         resources = build_resource_report(graph)
         self.resources[variant] = resources
         self.trace_index[variant] = {
             req_id: row.model_dump(mode="json")
             for req_id, row in build_requirement_trace_index(graph).items()
         }
-        readiness = assess_architecture(graph, variant, findings=drc_errors, resources=resources)
+        readiness = assess_architecture(
+            graph,
+            variant,
+            findings=drc_errors,
+            warning_count=drc_warnings,
+            resources=resources,
+            analyzed_revision=self.analyzed_revision,
+        )
+        if readiness.health_summary is not None:
+            self.health_summary[variant] = readiness.health_summary.as_record()
         cov = [item.as_record() for item in readiness.coverage]
         self.coverage.extend(cov)
         self._variant_coverage[variant] = cov
         self.network_analysis[variant] = readiness.network_report()
+        for wdiag in readiness.waiver_diagnostics:
+            rec = dict(wdiag)
+            self.issues.append(rec)
+            self._variant_issues.setdefault(variant, []).append(rec)
         v_blockers: list[Record] = []
         for item in readiness.blockers:
             ref = item.refs[0] if item.refs else None
@@ -241,6 +271,14 @@ class Report:
                         field="modeling_stage",
                         hint="Review the ports and links, then set Modeling Stage to Physical "
                         "and validate reachability.",
+                        quick_fixes=[
+                            {
+                                "fix_id": "set_network_physical",
+                                "label": "Set Modeling Stage to physical",
+                                "summary": f"Switch '{ref}' modeling_stage to 'physical'.",
+                                "safe": True,
+                            }
+                        ],
                     )
             self.release_blockers.append(blocker)
             v_blockers.append(blocker)
@@ -261,8 +299,9 @@ class Report:
             self._variant_issues.setdefault(variant, []).append(rec)
 
     def locate(self, rows: list[Record]) -> None:
-        """Map schema paths and duplicate IDs back to individual form controls."""
+        """Map schema paths, GRAPH-REF fields, duplicate IDs, and deterministic issue_keys."""
         by_position = {(row["file"], row["kind"], row.get("index")): row for row in rows}
+        by_id = {row["id"]: row for row in rows}
         candidates: dict[tuple[str, str], list[Record]] = {}
         for row in rows:
             key = identity(row["data"])
@@ -283,13 +322,30 @@ class Report:
                     if located is not None:
                         issue["id"] = located["id"]
                         if len(path) > 2:
-                            issue["field"] = path[2]
+                            issue["field"] = ".".join(p for p in path[2:] if not p.isdigit())
+                            if not issue["field"]:
+                                issue["field"] = path[2]
             elif matches := candidates.get((str(name), str(issue.get("id")))):
                 line = issue.get("line")
                 owner = next((r for r in matches if r["data"].lc.line + 1 == line), matches[-1])
                 issue["id"] = owner["id"]
                 if issue["code"] == "GRAPH-DUP-ID":
                     issue["field"] = "failure_mode_id" if owner["kind"] == "fmea_ratings" else "id"
+            elif issue["code"] in {"GRAPH-REF", "GRAPH-REF-REQ"} and not issue.get("field"):
+                ref_owner = by_id.get(str(issue.get("id")))
+                if ref_owner is not None:
+                    ref_field, missing_ref = _locate_graph_ref_field(
+                        ref_owner["data"], str(issue.get("message", ""))
+                    )
+                    if ref_field:
+                        issue["field"] = ref_field
+                    if missing_ref and not issue.get("dependency_chain"):
+                        issue["dependency_chain"] = [
+                            {"role": "referencing_entity", "id": str(ref_owner["id"])},
+                            {"role": "missing_target", "id": missing_ref},
+                        ]
+        _assign_issue_keys(self.issues)
+        _assign_issue_keys(self.release_blockers)
 
     def check(self, allow_drc: bool = False, variants: Collection[str] | None = None) -> None:
         allowed = set(variants) | {""} if variants is not None else None
@@ -325,25 +381,76 @@ def _findings_to_issues(
                 allocations.setdefault(signal, []).append(allocation.id)
     out: list[Record] = []
     for f in findings:
-        out.append(
-            {
-                "code": f.rule_id,
-                "severity": f.severity.value,
-                "message": f.message,
-                "id": f.entity_id,
-                "variant": variant,
-                "drc": True,
-                "hint": f.hint,
-                "file": f.location.file if f.location else "",
-                "line": f.location.line if f.location else None,
-                **(
-                    {"allocations": allocations[f.entity_id]}
-                    if f.rule_id == "DRC-NET-003" and f.entity_id in allocations
-                    else {}
-                ),
-            }
-        )
+        rec: Record = {
+            "code": f.rule_id,
+            "severity": f.severity.value,
+            "message": f.message,
+            "id": f.entity_id,
+            "variant": variant,
+            "drc": True,
+            "hint": f.hint,
+            "file": f.location.file if f.location else "",
+            "line": f.location.line if f.location else None,
+        }
+        if f.field:
+            rec["field"] = f.field
+        if f.actual_value is not None:
+            rec["actual_value"] = f.actual_value
+        if f.threshold is not None:
+            rec["threshold"] = f.threshold
+        if f.dependency_chain:
+            rec["dependency_chain"] = list(f.dependency_chain)
+        if f.quick_fixes:
+            rec["quick_fixes"] = list(f.quick_fixes)
+        if f.rule_id == "DRC-NET-003" and f.entity_id in allocations:
+            rec["allocations"] = allocations[f.entity_id]
+        out.append(rec)
     return out
+
+
+def _find_value_path(node: object, needle: str, prefix: str = "") -> str | None:
+    if isinstance(node, str):
+        if node == needle:
+            return prefix
+        return None
+    if isinstance(node, dict):
+        for key, value in node.items():
+            nxt = f"{prefix}.{key}" if prefix else str(key)
+            found = _find_value_path(value, needle, nxt)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for item in node:
+            found = _find_value_path(item, needle, prefix)
+            if found:
+                return found
+    return None
+
+
+def _locate_graph_ref_field(data: Record, message: str) -> tuple[str | None, str | None]:
+    """Find the field path inside `data` holding the broken reference cited in `message`."""
+    import re
+
+    quoted = re.findall(r"'([^']+)'", message)
+    # Try quoted tokens in reverse order (typically the missing target is quoted last)
+    for token in reversed(quoted):
+        path = _find_value_path(data, token)
+        if path and path != "id":
+            return path, token
+    return None, quoted[-1] if quoted else None
+
+
+def _assign_issue_keys(issues: list[Record]) -> None:
+    seen: dict[str, int] = {}
+    for issue in issues:
+        code = str(issue.get("code") or "ISSUE")
+        variant = str(issue.get("variant") or "global")
+        entity_id = str(issue.get("id") or "")
+        field_name = str(issue.get("field") or "")
+        base = f"{code}:{variant}:{entity_id}:{field_name}"
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        issue["issue_key"] = base if count == 0 else f"{base}:{count}"
 
 
 def _compile(
@@ -422,6 +529,10 @@ def _compile(
             report.resources[variant] = prev_report.resources[variant]
             report.network_analysis[variant] = prev_report.network_analysis[variant]
             report.trace_index[variant] = prev_report.trace_index[variant]
+            if variant in prev_report.health_summary:
+                hs = dict(prev_report.health_summary[variant])
+                hs["analyzed_revision"] = revision
+                report.health_summary[variant] = hs
             report._variant_rule_findings[variant] = prev_report._variant_rule_findings[variant]
             cov = list(prev_report._variant_coverage.get(variant, []))
             blockers = list(prev_report._variant_blockers.get(variant, []))
@@ -487,6 +598,7 @@ def _compile(
             graph,
             variant,
             tuple(f.entity_id or f.rule_id for f in findings if f.severity.value == "ERROR"),
+            drc_warnings=sum(1 for f in findings if f.severity.value == "WARNING"),
         )
         v_issues = _findings_to_issues(graph, variant, findings)
         report._variant_issues[variant] = v_issues

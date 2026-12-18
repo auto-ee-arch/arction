@@ -11,6 +11,8 @@ from arction.analysis.latency import analyze_latency, render_latency_markdown
 from arction.analysis.safety import analyze_safety, export_safety_artifacts
 from arction.analysis.traceability import export_traceability
 from arction.core.graph import ArchitectureGraph
+from arction.core.readiness import assess_architecture
+from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_ecu_graph
 from arction.exporters.arxml import export_arxml
 from arction.exporters.c_headers import export_c_headers
@@ -97,6 +99,18 @@ def build_variant_bundle(
     if graph.config.schema_version != "1.2":
         export_harness(graph, out_dir / "harness")
     export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
+
+    # Record maturity policy, active waivers, approvers, and not-assessed scopes in bundle metadata
+    readiness = assess_architecture(
+        graph,
+        variant_id or "",
+        resources=build_resource_report(graph),
+        safety_report=safety_rep,
+    )
+    (out_dir / "release_metadata.json").write_text(
+        json.dumps(readiness.release_metadata(variant_id or ""), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
     # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
     write_sha256_manifest(out_dir)

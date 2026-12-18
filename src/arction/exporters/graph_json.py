@@ -1103,11 +1103,13 @@ def _build_safety_viewpoint(safety_rep: SafetyAnalysisReport) -> dict[str, Any]:
 
     fault_trees_out = [ft.model_dump(mode="json") for ft in safety_rep.fault_trees]
     spfs_out = [spf.model_dump(mode="json") for spf in safety_rep.single_point_faults]
+    summary_out = safety_rep.summary.model_dump(mode="json")
 
     return {
         "fmea": fmea_out,
         "fault_trees": fault_trees_out,
         "single_point_faults": spfs_out,
+        "summary": summary_out,
     }
 
 
@@ -2005,11 +2007,14 @@ def build_graph_json_payload(
     drc_error_refs = tuple(
         f.entity_id or f.rule_id for f in findings if f.severity == Severity.ERROR
     )
+    drc_warning_count = sum(1 for f in findings if f.severity == Severity.WARNING)
     readiness = assess_architecture(
         graph,
         variant or "",
         findings=drc_error_refs,
+        warning_count=drc_warning_count,
         resources=resources_report,
+        safety_report=safety_rep,
     )
 
     def _serialize_coverage(entry: Coverage) -> dict[str, Any]:
@@ -2057,6 +2062,9 @@ def build_graph_json_payload(
             "counts": counts,
         },
         "readiness": readiness_payload,
+        "health_summary": (
+            readiness.health_summary.as_record() if readiness.health_summary is not None else None
+        ),
         "architecture_resources": resources_report,
         "network_analysis": readiness.network_report(),
         "viewpoints": {

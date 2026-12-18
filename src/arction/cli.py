@@ -142,15 +142,27 @@ def architecture_report(
         findings = create_default_engine(graph.config).run(graph)
         resources = build_resource_report(graph)
         readiness = assess_architecture(
-            graph, vid or "",
+            graph,
+            vid or "",
             findings=tuple(f.rule_id for f in findings if f.severity.value == "ERROR"),
+            warning_count=sum(1 for f in findings if f.severity.value == "WARNING"),
             resources=resources,
         )
         reports.append({
             "variant": vid,
+            "maturity_stage": readiness.maturity_stage,
+            "policy_version": readiness.policy_version,
             "coverage": [item.as_record() for item in readiness.coverage],
             "network_analysis": readiness.network_report(),
             "release_blockers": [item.as_record() for item in readiness.blockers],
+            "waived_blockers": [item.as_record() for item in readiness.waived_blockers],
+            "active_waivers": list(readiness.active_waivers),
+            "waiver_diagnostics": list(readiness.waiver_diagnostics),
+            "health_summary": (
+                readiness.health_summary.as_record()
+                if readiness.health_summary is not None
+                else None
+            ),
             "resources": resources,
         })
     typer.echo(json.dumps(reports, indent=2, sort_keys=True))

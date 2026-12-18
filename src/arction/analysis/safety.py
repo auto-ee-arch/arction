@@ -110,6 +110,106 @@ class SinglePointFault(BaseModel):
     failure_mode: str
 
 
+class SafetySpfRecord(BaseModel):
+    """Order-1 minimal cut set occurrence across safety-relevant chains (all ASIL levels)."""
+
+    chain_id: str
+    chain_name: str
+    asil: str
+    safety_goal_ref: str | None = None
+    failure_mode_id: str
+    element_id: str
+    element_name: str
+    element_type: str
+    failure_mode: str
+
+
+class SafetyBreakdownItem(BaseModel):
+    """Grouped SPF breakdown entry for click-to-drill-down inspection."""
+
+    key: str
+    label: str
+    record_count: int
+    unique_failure_modes: int
+    asil_b_to_d_count: int
+    chain_ids: list[str] = Field(default_factory=list)
+    failure_mode_ids: list[str] = Field(default_factory=list)
+
+
+class SafetySummary(BaseModel):
+    """Explicitly scoped and deduplicated safety summary shared by CLI, Studio, and Web Explorer."""
+
+    scope_note: str = (
+        "Structural single-point fault (order-1 minimal cut set) counts across safety-relevant "
+        "functional chains (ASIL A-D or linked safety goal). Multi-point cut sets (order >= 2) "
+        "are reported separately. Structural SPF counts are not quantitative ISO 26262 "
+        "Diagnostic Coverage (DC), SPFM, LFM, or PMHF."
+    )
+    total_fault_trees: int = 0
+    evaluated_chains_by_asil: dict[str, int] = Field(default_factory=dict)
+    all_asil_spf_records: int = 0
+    asil_b_to_d_spf_records: int = 0
+    unique_failure_mode_count: int = 0
+    unique_asil_b_to_d_count: int = 0
+    multi_point_cut_set_count: int = 0
+    qm_chain_spf_records: int = 0
+    unreviewed_fmea_count: int = 0
+    all_asil_records: list[SafetySpfRecord] = Field(default_factory=list)
+    by_asil: list[SafetyBreakdownItem] = Field(default_factory=list)
+    by_chain: list[SafetyBreakdownItem] = Field(default_factory=list)
+    by_element: list[SafetyBreakdownItem] = Field(default_factory=list)
+    by_failure_mode: list[SafetyBreakdownItem] = Field(default_factory=list)
+    shared_dependencies: list[SafetyBreakdownItem] = Field(default_factory=list)
+
+
+class SafetyScopeMetrics(BaseModel):
+    """Scope-partitioned SPF record counts between two architecture baselines."""
+
+    base_total: int = 0
+    head_total: int = 0
+    same_scope_base: int = 0
+    same_scope_head: int = 0
+    same_scope_delta: int = 0
+    same_scope_reduction_pct: float = 0.0
+    added_scope_count: int = 0
+    removed_scope_count: int = 0
+
+
+class SafetyChainDelta(BaseModel):
+    """Per-chain structural SPF delta between base and head snapshots."""
+
+    chain_id: str
+    chain_name: str
+    asil: str
+    scope: Literal["same_scope", "added_scope", "removed_scope"]
+    base_spf_count: int
+    head_spf_count: int
+    delta: int
+
+
+class SafetyScopeComparison(BaseModel):
+    """Scope-aware safety baseline comparison separating same_scope from added/removed chains."""
+
+    metric_disclaimer: str = (
+        "Structural single-point fault record delta only; never interpret structural record "
+        "reductions as quantitative ISO 26262 Diagnostic Coverage (DC), SPFM, LFM, or PMHF."
+    )
+    same_scope_chains: list[str] = Field(default_factory=list)
+    added_scope_chains: list[str] = Field(default_factory=list)
+    removed_scope_chains: list[str] = Field(default_factory=list)
+    asil_b_to_d: SafetyScopeMetrics = Field(default_factory=SafetyScopeMetrics)
+    all_asil: SafetyScopeMetrics = Field(default_factory=SafetyScopeMetrics)
+    unique_failure_modes_base: int = 0
+    unique_failure_modes_head: int = 0
+    unique_failure_modes_delta: int = 0
+    unique_asil_b_to_d_base: int = 0
+    unique_asil_b_to_d_head: int = 0
+    unique_asil_b_to_d_delta: int = 0
+    retired_failure_modes: list[str] = Field(default_factory=list)
+    added_failure_modes: list[str] = Field(default_factory=list)
+    chain_deltas: list[SafetyChainDelta] = Field(default_factory=list)
+
+
 class SafetyAnalysisReport(BaseModel):
     """Full FMEA + FTA + Single-Point-Fault report (zero wall-clock timestamps)."""
 
@@ -119,6 +219,7 @@ class SafetyAnalysisReport(BaseModel):
     fault_trees: list[FaultTree] = Field(default_factory=list)
     single_point_faults: list[SinglePointFault] = Field(default_factory=list)
     unmatched_rating_ids: list[str] = Field(default_factory=list)
+    summary: SafetySummary = Field(default_factory=SafetySummary)
 
 
 @dataclass
@@ -900,6 +1001,8 @@ def analyze_safety(
         fm_id for fm_id in graph.fmea_ratings if fm_id not in catalog_by_id
     )
 
+    summary = _build_safety_summary(fault_trees, fmea_rows, catalog_by_id)
+
     return SafetyAnalysisReport(
         project_name=graph.config.project_name,
         variant=variant,
@@ -907,6 +1010,236 @@ def analyze_safety(
         fault_trees=fault_trees,
         single_point_faults=spfs,
         unmatched_rating_ids=unmatched_ratings,
+        summary=summary,
+    )
+
+
+def _is_safety_tree(ft: FaultTree) -> bool:
+    return ft.asil != ASIL.QM.value or ft.safety_goal_ref is not None
+
+
+def _is_asil_b_or_higher(asil_str: str) -> bool:
+    try:
+        return ASIL(asil_str) >= ASIL.ASIL_B
+    except ValueError:
+        return False
+
+
+def _build_breakdown(
+    records: list[SafetySpfRecord],
+    key_fn: object,
+) -> list[SafetyBreakdownItem]:
+    from collections.abc import Callable
+
+    extract: Callable[[SafetySpfRecord], tuple[str, str]] = key_fn  # type: ignore[assignment]
+    buckets: dict[str, tuple[str, list[SafetySpfRecord]]] = {}
+    for rec in records:
+        key, label = extract(rec)
+        if key not in buckets:
+            buckets[key] = (label, [])
+        buckets[key][1].append(rec)
+    items: list[SafetyBreakdownItem] = []
+    for key, (label, group) in buckets.items():
+        fms = sorted({r.failure_mode_id for r in group})
+        chains = sorted({r.chain_id for r in group})
+        b_d = sum(1 for r in group if _is_asil_b_or_higher(r.asil))
+        items.append(
+            SafetyBreakdownItem(
+                key=key,
+                label=label,
+                record_count=len(group),
+                unique_failure_modes=len(fms),
+                asil_b_to_d_count=b_d,
+                chain_ids=chains,
+                failure_mode_ids=fms,
+            )
+        )
+    items.sort(key=lambda it: (-it.record_count, it.key))
+    return items
+
+
+def _build_safety_summary(
+    fault_trees: list[FaultTree],
+    fmea_rows: list[FmeaRow],
+    catalog_by_id: dict[str, tuple[str, str, str, str, str, str, list[str], str]],
+) -> SafetySummary:
+    safety_trees = [ft for ft in fault_trees if _is_safety_tree(ft)]
+    qm_trees = [ft for ft in fault_trees if not _is_safety_tree(ft)]
+
+    evaluated_by_asil: dict[str, int] = {}
+    all_records: list[SafetySpfRecord] = []
+    multi_point_count = 0
+
+    for ft in safety_trees:
+        evaluated_by_asil[ft.asil] = evaluated_by_asil.get(ft.asil, 0) + 1
+        multi_point_count += sum(1 for cs in ft.minimal_cut_sets if len(cs) >= 2)
+        for fm_id in ft.single_point_faults:
+            meta = catalog_by_id.get(fm_id)
+            all_records.append(
+                SafetySpfRecord(
+                    chain_id=ft.chain_id,
+                    chain_name=ft.chain_name,
+                    asil=ft.asil,
+                    safety_goal_ref=ft.safety_goal_ref,
+                    failure_mode_id=fm_id,
+                    element_id=meta[1] if meta else fm_id,
+                    element_name=meta[2] if meta else fm_id,
+                    element_type=meta[3] if meta else "Unknown",
+                    failure_mode=meta[4] if meta else "unknown",
+                )
+            )
+
+    qm_spf_count = sum(len(ft.single_point_faults) for ft in qm_trees)
+    b_d_records = [r for r in all_records if _is_asil_b_or_higher(r.asil)]
+    unique_all = {r.failure_mode_id for r in all_records}
+    unique_bd = {r.failure_mode_id for r in b_d_records}
+    unreviewed = sum(1 for row in fmea_rows if row.affected_chains and row.status == "unreviewed")
+
+    by_asil = _build_breakdown(all_records, lambda r: (r.asil, r.asil))
+    by_chain = _build_breakdown(all_records, lambda r: (r.chain_id, r.chain_name))
+    by_element = _build_breakdown(
+        all_records, lambda r: (r.element_id, f"{r.element_name} ({r.element_type})")
+    )
+    by_fm = _build_breakdown(
+        all_records,
+        lambda r: (r.failure_mode_id, f"{r.element_name}: {r.failure_mode}"),
+    )
+    shared = [item for item in by_fm if len(item.chain_ids) >= 2]
+
+    return SafetySummary(
+        total_fault_trees=len(safety_trees),
+        evaluated_chains_by_asil=dict(sorted(evaluated_by_asil.items())),
+        all_asil_spf_records=len(all_records),
+        asil_b_to_d_spf_records=len(b_d_records),
+        unique_failure_mode_count=len(unique_all),
+        unique_asil_b_to_d_count=len(unique_bd),
+        multi_point_cut_set_count=multi_point_count,
+        qm_chain_spf_records=qm_spf_count,
+        unreviewed_fmea_count=unreviewed,
+        all_asil_records=all_records,
+        by_asil=by_asil,
+        by_chain=by_chain,
+        by_element=by_element,
+        by_failure_mode=by_fm,
+        shared_dependencies=shared,
+    )
+
+
+def compare_safety_reports(
+    base: SafetyAnalysisReport,
+    head: SafetyAnalysisReport,
+) -> SafetyScopeComparison:
+    """Compare two SafetyAnalysisReports partitioning same_scope vs added/removed chains."""
+    base_trees = {ft.chain_id: ft for ft in base.fault_trees if _is_safety_tree(ft)}
+    head_trees = {ft.chain_id: ft for ft in head.fault_trees if _is_safety_tree(ft)}
+
+    same_ids = sorted(base_trees.keys() & head_trees.keys())
+    added_ids = sorted(head_trees.keys() - base_trees.keys())
+    removed_ids = sorted(base_trees.keys() - head_trees.keys())
+
+    def _scope_metrics(only_b_to_d: bool) -> SafetyScopeMetrics:
+        def _count(trees: dict[str, FaultTree], cids: list[str]) -> int:
+            total = 0
+            for cid in cids:
+                ft = trees[cid]
+                if only_b_to_d and not _is_asil_b_or_higher(ft.asil):
+                    continue
+                total += len(ft.single_point_faults)
+            return total
+
+        same_base = _count(base_trees, same_ids)
+        same_head = _count(head_trees, same_ids)
+        added = _count(head_trees, added_ids)
+        removed = _count(base_trees, removed_ids)
+        base_total = same_base + removed
+        head_total = same_head + added
+        delta = same_head - same_base
+        reduction_pct = (
+            round(((same_base - same_head) / same_base) * 100.0, 1) if same_base > 0 else 0.0
+        )
+        return SafetyScopeMetrics(
+            base_total=base_total,
+            head_total=head_total,
+            same_scope_base=same_base,
+            same_scope_head=same_head,
+            same_scope_delta=delta,
+            same_scope_reduction_pct=reduction_pct,
+            added_scope_count=added,
+            removed_scope_count=removed,
+        )
+
+    chain_deltas: list[SafetyChainDelta] = []
+    for cid in same_ids:
+        b_ft = base_trees[cid]
+        h_ft = head_trees[cid]
+        chain_deltas.append(
+            SafetyChainDelta(
+                chain_id=cid,
+                chain_name=h_ft.chain_name,
+                asil=h_ft.asil,
+                scope="same_scope",
+                base_spf_count=len(b_ft.single_point_faults),
+                head_spf_count=len(h_ft.single_point_faults),
+                delta=len(h_ft.single_point_faults) - len(b_ft.single_point_faults),
+            )
+        )
+    for cid in added_ids:
+        h_ft = head_trees[cid]
+        chain_deltas.append(
+            SafetyChainDelta(
+                chain_id=cid,
+                chain_name=h_ft.chain_name,
+                asil=h_ft.asil,
+                scope="added_scope",
+                base_spf_count=0,
+                head_spf_count=len(h_ft.single_point_faults),
+                delta=len(h_ft.single_point_faults),
+            )
+        )
+    for cid in removed_ids:
+        b_ft = base_trees[cid]
+        chain_deltas.append(
+            SafetyChainDelta(
+                chain_id=cid,
+                chain_name=b_ft.chain_name,
+                asil=b_ft.asil,
+                scope="removed_scope",
+                base_spf_count=len(b_ft.single_point_faults),
+                head_spf_count=0,
+                delta=-len(b_ft.single_point_faults),
+            )
+        )
+
+    base_fms = {fm for ft in base_trees.values() for fm in ft.single_point_faults}
+    head_fms = {fm for ft in head_trees.values() for fm in ft.single_point_faults}
+    base_bd_fms = {
+        fm
+        for ft in base_trees.values()
+        if _is_asil_b_or_higher(ft.asil)
+        for fm in ft.single_point_faults
+    }
+    head_bd_fms = {
+        fm
+        for ft in head_trees.values()
+        if _is_asil_b_or_higher(ft.asil)
+        for fm in ft.single_point_faults
+    }
+
+    return SafetyScopeComparison(
+        same_scope_chains=same_ids,
+        added_scope_chains=added_ids,
+        removed_scope_chains=removed_ids,
+        asil_b_to_d=_scope_metrics(only_b_to_d=True),
+        all_asil=_scope_metrics(only_b_to_d=False),
+        unique_failure_modes_base=len(base_fms),
+        unique_failure_modes_head=len(head_fms),
+        unique_failure_modes_delta=len(head_fms) - len(base_fms),
+        unique_asil_b_to_d_base=len(base_bd_fms),
+        unique_asil_b_to_d_head=len(head_bd_fms),
+        unique_asil_b_to_d_delta=len(head_bd_fms) - len(base_bd_fms),
+        retired_failure_modes=sorted(base_fms - head_fms),
+        added_failure_modes=sorted(head_fms - base_fms),
+        chain_deltas=chain_deltas,
     )
 
 

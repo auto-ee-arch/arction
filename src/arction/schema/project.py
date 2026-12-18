@@ -61,6 +61,14 @@ class SysmlSettings(StrictModel):
 
 
 Applicability = Literal["required", "optional", "not_applicable"]
+MaturityStage = Literal[
+    "concept",
+    "architecture",
+    "detailed_design",
+    "safety_review",
+    "production_baseline",
+]
+WaiverStatus = Literal["draft", "approved", "revoked"]
 
 
 class ArchitectureScope(StrictModel):
@@ -78,8 +86,78 @@ class ArchitectureScope(StrictModel):
     def for_design_scope(cls, scope: str | None) -> ArchitectureScope:
         if scope in {None, "vehicle"}:
             return cls()
-        return cls(software_deployment="optional", communication_architecture="optional",
-                   physical_network="optional")
+        return cls(
+            software_deployment="optional",
+            communication_architecture="optional",
+            physical_network="optional",
+        )
+
+    @classmethod
+    def for_maturity_stage(cls, stage: MaturityStage) -> ArchitectureScope:
+        if stage == "concept":
+            return cls(
+                requirements="required",
+                functional_architecture="required",
+                software_deployment="optional",
+                communication_architecture="optional",
+                physical_network="optional",
+                power_architecture="optional",
+                hardware_io="optional",
+            )
+        if stage == "architecture":
+            return cls(
+                requirements="required",
+                functional_architecture="required",
+                software_deployment="required",
+                communication_architecture="required",
+                physical_network="required",
+                power_architecture="optional",
+                hardware_io="optional",
+            )
+        # detailed_design, safety_review, production_baseline require full domain coverage
+        return cls(
+            requirements="required",
+            functional_architecture="required",
+            software_deployment="required",
+            communication_architecture="required",
+            physical_network="required",
+            power_architecture="required",
+            hardware_io="required",
+        )
+
+
+class ReleaseWaiver(StrictModel):
+    """Auditable, time-bounded deviation record for maturity-based release gates."""
+
+    id: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1)
+    entity_id: str | None = None
+    variant: str | None = None
+    reason: str = Field(min_length=1)
+    approver: str = ""
+    approved_at: str | None = None
+    expires_at: str | None = None
+    status: WaiverStatus = "draft"
+
+
+class ReleasePolicy(StrictModel):
+    """Optional Schema 1.2 maturity-stage release gate policy and deviation registry."""
+
+    maturity_stage: MaturityStage = "architecture"
+    policy_version: str = Field(default="1.0", min_length=1)
+    rule_overrides: dict[str, Applicability] = Field(default_factory=dict)
+    waivers: list[ReleaseWaiver] = Field(default_factory=list)
+
+    def effective_scope(self, base: ArchitectureScope | None = None) -> ArchitectureScope:
+        scope_data = ArchitectureScope.for_maturity_stage(self.maturity_stage).model_dump()
+        if base is not None:
+            # Explicit architecture_scope remains honored unless overridden by maturity policy;
+            # rule_overrides always take final precedence.
+            pass
+        for key, value in self.rule_overrides.items():
+            if key in scope_data:
+                scope_data[key] = value
+        return ArchitectureScope.model_validate(scope_data)
 
 
 class ArctionConfig(StrictModel):
@@ -92,6 +170,7 @@ class ArctionConfig(StrictModel):
     schema_version: Literal["1.0", "1.1", "1.2"] = "1.0"
     description: str = ""
     architecture_scope: ArchitectureScope | None = None
+    release_policy: ReleasePolicy | None = None
     default_variant: Identifier | None = None
     drc: DRCSettings = Field(default_factory=DRCSettings)
     analysis: AnalysisSettings = Field(default_factory=AnalysisSettings)

@@ -24,6 +24,7 @@ from arction.editor.documents import (
     render,
 )
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
+from arction.editor.quickfix import apply_fix, preview_fix
 from arction.editor.references import references
 from arction.editor.sync import merge_sources
 from arction.editor.validation import Report, validate
@@ -299,6 +300,7 @@ class ProjectSession:
                 "release_blockers": self.report.release_blockers,
                 "resources": self.report.resources,
                 "trace_index": self.report.trace_index,
+                "health_summary": self.report.health_summary,
                 "active": {v: list(items) for v, items in self.report.previews.items()},
             }
 
@@ -666,6 +668,18 @@ class ProjectSession:
                     )
                 )
             }
+        if method == "diagnostic.previewFix":
+            issue_key = p.get("issue_key")
+            fix_id = p.get("fix_id")
+            if not isinstance(issue_key, str) or not isinstance(fix_id, str):
+                raise ValueError("issue_key and fix_id are required.")
+            return preview_fix(self, issue_key, fix_id)
+        if method == "diagnostic.applyFix":
+            issue_key = p.get("issue_key")
+            fix_id = p.get("fix_id")
+            if not isinstance(issue_key, str) or not isinstance(fix_id, str):
+                raise ValueError("issue_key and fix_id are required.")
+            return apply_fix(self, issue_key, fix_id)
         if method in {"project.validate", "validation.forceFull"}:
             self._cancel_validation()
             report = validate(

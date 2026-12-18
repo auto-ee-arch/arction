@@ -7,7 +7,9 @@ import importlib.metadata
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection
 from enum import StrEnum
-from typing import ClassVar
+from typing import Any, ClassVar
+
+from pydantic import Field
 
 from arction.core.graph import ArchitectureGraph
 from arction.schema.common import SourceLocation, StrictModel
@@ -41,6 +43,11 @@ class Finding(StrictModel):
     entity_id: str | None = None
     location: SourceLocation | None = None
     hint: str | None = None
+    field: str | None = None
+    actual_value: str | int | float | None = None
+    threshold: str | int | float | None = None
+    dependency_chain: list[dict[str, str]] = Field(default_factory=list)
+    quick_fixes: list[dict[str, Any]] = Field(default_factory=list)
 
     def format(self) -> str:
         loc = f"{self.location.format()}: " if self.location else ""

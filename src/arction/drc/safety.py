@@ -152,6 +152,21 @@ class SafetySignalProtectionRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=sig.id,
                             location=graph.location_of(sig.id),
+                            field="e2e_profile",
+                            actual_value=sig.e2e_profile.value,
+                            threshold="PROFILE_01",
+                            dependency_chain=[
+                                {"role": "signal", "id": sig.id},
+                                {"role": "frame", "id": frame.id},
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "set_signal_e2e_profile",
+                                    "label": "Assign E2E Profile 01",
+                                    "summary": f"Set e2e_profile=PROFILE_01 on '{sig.id}'.",
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"Safety signal '{sig.id}' ({sig.asil.value}) packed in frame "
                                 f"'{frame.id}' has e2e_profile=NONE"
@@ -170,6 +185,24 @@ class SafetySignalProtectionRule(BaseRule):
                                 severity=Severity.ERROR,
                                 entity_id=frame.id,
                                 location=frame_loc,
+                                field="e2e_protection",
+                                actual_value="none",
+                                threshold=sig.e2e_profile.value,
+                                dependency_chain=[
+                                    {"role": "frame", "id": frame.id},
+                                    {"role": "signal", "id": sig.id},
+                                ],
+                                quick_fixes=[
+                                    {
+                                        "fix_id": "add_frame_e2e_protection",
+                                        "label": "Scaffold E2E CRC & Counter",
+                                        "summary": (
+                                            f"Add CRC/Counter signals and e2e_protection "
+                                            f"({sig.e2e_profile.value}) to '{frame.id}'."
+                                        ),
+                                        "safe": True,
+                                    }
+                                ],
                                 message=(
                                     f"Frame '{frame.id}' carries safety signal '{sig.id}' "
                                     f"({sig.asil.value}, {sig.e2e_profile.value}) but lacks an "
@@ -186,6 +219,13 @@ class SafetySignalProtectionRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=frame.id,
                             location=frame_loc,
+                            field="e2e_protection.profile",
+                            actual_value=frame.e2e_protection.profile.value,
+                            threshold=sig.e2e_profile.value,
+                            dependency_chain=[
+                                {"role": "frame", "id": frame.id},
+                                {"role": "signal", "id": sig.id},
+                            ],
                             message=(
                                 f"Frame '{frame.id}' e2e_protection.profile="
                                 f"{frame.e2e_protection.profile.value} does not match safety "
@@ -208,6 +248,27 @@ class SafetySignalProtectionRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=frame.id,
                             location=frame_loc,
+                            field="signals",
+                            actual_value="unpacked_e2e_helpers",
+                            threshold="crc_and_counter_packed",
+                            dependency_chain=[
+                                {"role": "frame", "id": frame.id},
+                                {"role": "crc_signal", "id": frame.e2e_protection.crc_signal_ref},
+                                {
+                                    "role": "counter_signal",
+                                    "id": frame.e2e_protection.counter_signal_ref,
+                                },
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "pack_frame_e2e_signals",
+                                    "label": "Pack missing E2E CRC/Counter signals",
+                                    "summary": (
+                                        f"Pack CRC/Counter helper signals into '{frame.id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"Frame '{frame.id}' e2e_protection CRC/Counter signals must both "
                                 f"be packed in frame.signals"
@@ -316,6 +377,25 @@ class FreedomFromInterferenceRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=alloc.id,
                             location=graph.location_of(alloc.id),
+                            field="partition",
+                            actual_value="",
+                            threshold=f"segregated_{asil.value.lower()}_partition",
+                            dependency_chain=[
+                                {"role": "allocation", "id": alloc.id},
+                                {"role": "component", "id": alloc.component_ref},
+                                {"role": "ecu", "id": ecu_id},
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "assign_asil_partition",
+                                    "label": f"Assign segregated {asil.value} partition",
+                                    "summary": (
+                                        f"Assign partition='part_{asil.value.lower()}' and "
+                                        f"partition_asil='{asil.value}' on '{alloc.id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"Mixed-ASIL ECU '{ecu_id}' hosts '{alloc.component_ref}' "
                                 f"({asil.value}) without an explicit partition for FFI isolation"
@@ -337,6 +417,27 @@ class FreedomFromInterferenceRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=first_alloc_id,
                             location=graph.location_of(first_alloc_id) or graph.location_of(ecu_id),
+                            field="partition",
+                            actual_value=part,
+                            threshold="distinct_partition_per_asil",
+                            dependency_chain=[
+                                {"role": "ecu", "id": ecu_id},
+                                *[
+                                    {"role": "allocation", "id": aid}
+                                    for aid in sorted(part_allocs[part])
+                                ],
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "segregate_ecu_partitions",
+                                    "label": "Segregate mixed-ASIL partitions on ECU",
+                                    "summary": (
+                                        f"Assign distinct ASIL-specific partitions to conflicting "
+                                        f"allocations sharing '{part}' on '{ecu_id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"Mixed-ASIL ECU '{ecu_id}' shares partition '{part}' across "
                                 f"differing ASIL levels ({levels}), violating FFI"
@@ -400,6 +501,16 @@ class LatencyBudgetRule(BaseRule):
                         severity=Severity.ERROR,
                         entity_id=chain.id,
                         location=loc,
+                        field="e2e_latency_budget_ms",
+                        actual_value="unbounded",
+                        threshold=chain.e2e_latency_budget_ms,
+                        dependency_chain=[
+                            {"role": "chain", "id": chain.id},
+                            *[
+                                {"role": "frame", "id": fid}
+                                for fid in res.unschedulable_frames
+                            ],
+                        ],
                         message=(
                             f"FunctionalChain '{chain.id}' has unschedulable CAN/CAN-FD frame(s): "
                             f"{', '.join(res.unschedulable_frames) or 'unbounded WCRT'}"
@@ -428,6 +539,17 @@ class LatencyBudgetRule(BaseRule):
                         severity=Severity.ERROR,
                         entity_id=chain.id,
                         location=loc,
+                        field="e2e_latency_budget_ms",
+                        actual_value=round(res.wcrt_ms, 3),
+                        threshold=chain.e2e_latency_budget_ms,
+                        dependency_chain=[
+                            {"role": "chain", "id": chain.id},
+                            *[
+                                {"role": h.kind, "id": h.entity_id}
+                                for h in res.critical_path
+                                if h.entity_id
+                            ],
+                        ],
                         message=(
                             f"FunctionalChain '{chain.id}' worst-case E2E latency "
                             f"({res.model}) {res.wcrt_ms:g}ms exceeds budget "
@@ -447,6 +569,14 @@ class LatencyBudgetRule(BaseRule):
                         severity=Severity.INFO,
                         entity_id=chain.id,
                         location=loc,
+                        field="e2e_latency_budget_ms",
+                        dependency_chain=[
+                            {"role": "chain", "id": chain.id},
+                            *[
+                                {"role": "component", "id": cid}
+                                for cid in res.assumed_wcet_components
+                            ],
+                        ],
                         message=(
                             f"FunctionalChain '{chain.id}' defaulted wcet_ms=period_ms for "
                             f"{', '.join(res.assumed_wcet_components)}"

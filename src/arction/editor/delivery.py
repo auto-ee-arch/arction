@@ -8,21 +8,42 @@ from arction.core.readiness import require_release_ready
 from arction.editor.documents import Record
 from arction.editor.integrity import verify_variant
 from arction.editor.persistence import read_sources
-from arction.editor.session import ProjectSession
+from arction.editor.session import ProjectSession, _read_rows
+from arction.editor.validation import validate
 from arction.exporters.bundle import build_variant_bundle
 
 
 def release(session: ProjectSession, params: Record) -> Record:
-    state = session.call("project.validate", params)
+    if session.read_only:
+        raise ValueError(
+            "LOAD-FUTURE-SCHEMA: Cannot release a project opened in protected read-only mode."
+        )
+    if params.get("version") != session.version:
+        raise ValueError("This edit is stale. Refresh the selection.")
+    if session.validation_status != "fresh" or session.analyzed_revision != session.version:
+        raise ValueError(
+            "Validation is in progress or stale. Wait for validation to complete before releasing."
+        )
+    state = session.state()
     if state["dirty"] or state.get("recovery"):
         raise ValueError("Resolve recovery and save all changes before releasing.")
 
-    def check_disk() -> None:
-        if read_sources(session.root) != session.sources:
+    def check_disk() -> dict[str, str]:
+        disk = read_sources(session.root)
+        if disk != session.sources:
             raise ValueError("Project changed on disk. Reopen it before releasing.")
+        return disk
 
-    check_disk()
-    report = session.report
+    frozen_disk = check_disk()
+    # Mandatory full non-incremental validation against the frozen disk snapshot before release.
+    report = validate(
+        session.root,
+        frozen_disk,
+        _read_rows(frozen_disk),
+        incremental=False,
+        revision=session.version,
+    )
+    session.apply_validation_result(session.version, frozen_disk, report)
     requested = params.get("variants")
     if requested is not None:
         if not isinstance(requested, list) or not requested:

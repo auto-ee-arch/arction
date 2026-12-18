@@ -12,5 +12,10 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on('studio:external-change', listener);
     return () => ipcRenderer.removeListener('studio:external-change', listener);
   },
+  onEvent: (handler) => {
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('studio:event', listener);
+    return () => ipcRenderer.removeListener('studio:event', listener);
+  },
   exit: () => ipcRenderer.send('studio:exit'),
 });

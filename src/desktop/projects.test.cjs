@@ -140,3 +140,31 @@ test('bridge tolerates stray non-JSON stdout and enforces request timeout', asyn
     engine.stop();
   }
 });
+
+test('bridge dispatches server-push validation events without disturbing requests', async () => {
+  const { startEngine } = require('./bridge.cjs');
+  const script = [
+    "const rl = require('node:readline').createInterface({ input: process.stdin });",
+    'rl.on("line", (line) => {',
+    '  const req = JSON.parse(line);',
+    '  process.stdout.write(JSON.stringify({ event: "validation.progress", params: { version: 1, stage: "drc", percent: 50 } }) + "\\n");',
+    '  process.stdout.write(JSON.stringify({ id: req.id, result: { ok: true } }) + "\\n");',
+    '  process.stdout.write(JSON.stringify({ event: "validation.updated", params: { version: 1, state: { validation_status: "fresh" } } }) + "\\n");',
+    '});',
+  ].join('\n');
+  const events = [];
+  const engine = startEngine(process.execPath, ['-e', script], {
+    timeoutMs: 1000,
+    onEvent: (event, params) => events.push({ event, params }),
+  });
+  try {
+    const res = await engine.request('entity.update', { version: 0 });
+    assert.deepEqual(res, { ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(events.length, 2);
+    assert.equal(events[0].event, 'validation.progress');
+    assert.equal(events[1].event, 'validation.updated');
+  } finally {
+    engine.stop();
+  }
+});

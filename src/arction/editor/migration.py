@@ -11,7 +11,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from arction.core.loader import legacy_electrical_fields, load_project
+from arction.core.loader import (
+    MAX_SUPPORTED_SCHEMA_VERSION,
+    is_future_schema_version,
+    legacy_electrical_fields,
+    load_project,
+)
 from arction.editor.documents import Record, parse, render
 from arction.editor.persistence import Sources, Store, differences, read_sources
 from arction.exporters.bundle import write_sha256_manifest
@@ -319,6 +324,12 @@ def preview_migration(root: Path, *, expected_sources: Sources | None = None) ->
     documents = {name: parse(text) for name, text in original.items()}
     config = documents["arction.yaml"]
     version = config.get("schema_version", "1.0")
+    if is_future_schema_version(version):
+        raise ValueError(
+            f"LOAD-FUTURE-SCHEMA: Cannot migrate schema {version!r} "
+            f"(newer than supported maximum {MAX_SUPPORTED_SCHEMA_VERSION!r}). "
+            "Upgrade expected 1.0 or 1.1. Wiring repair requires 1.2."
+        )
     if version not in ("1.0", "1.1", "1.2"):
         raise ValueError(
             f"Cannot migrate schema {version!r}. "

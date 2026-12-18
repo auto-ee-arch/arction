@@ -5,11 +5,16 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Collection
 from enum import StrEnum
 from typing import ClassVar
 
 from arction.core.graph import ArchitectureGraph
 from arction.schema.common import SourceLocation, StrictModel
+
+
+class ValidationCancelledError(Exception):
+    """Raised cooperatively when an in-flight validation run is cancelled."""
 
 
 class Severity(StrEnum):
@@ -104,11 +109,38 @@ class DRCEngine:
     def rules(self) -> tuple[BaseRule, ...]:
         return tuple(self._rules_by_id[k] for k in sorted(self._rules_by_id))
 
-    def run(self, graph: ArchitectureGraph) -> list[Finding]:
+    @staticmethod
+    def sort_findings(findings: list[Finding]) -> list[Finding]:
+        return sorted(
+            findings,
+            key=lambda f: (
+                _SEVERITY_RANK[f.severity],
+                f.rule_id,
+                f.location.file if f.location else "",
+                f.location.line if f.location else 0,
+                f.entity_id or "",
+                f.message,
+            ),
+        )
+
+    def run_grouped(
+        self,
+        graph: ArchitectureGraph,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+        rule_ids: Collection[str] | None = None,
+    ) -> dict[str, list[Finding]]:
         overrides = graph.config.drc.severity_overrides
-        findings: list[Finding] = []
+        grouped: dict[str, list[Finding]] = {}
+        allowed = set(rule_ids) if rule_ids is not None else None
         for rule in self.rules:
+            if cancel_check is not None and cancel_check():
+                raise ValidationCancelledError("DRC validation cancelled.")
+            if allowed is not None and rule.rule_id not in allowed:
+                continue
             raw_findings = rule.check(graph)
+            if cancel_check is not None and cancel_check():
+                raise ValidationCancelledError("DRC validation cancelled.")
             rule_override = overrides.get(rule.rule_id)
             adjusted: list[Finding] = []
             for f in raw_findings:
@@ -119,16 +151,16 @@ class DRCEngine:
                     adjusted.append(f.model_copy(update={"severity": Severity(rule_override)}))
                 else:
                     adjusted.append(f)
-            findings.extend(adjusted)
+            grouped[rule.rule_id] = adjusted
+        return grouped
 
-        findings.sort(
-            key=lambda f: (
-                _SEVERITY_RANK[f.severity],
-                f.rule_id,
-                f.location.file if f.location else "",
-                f.location.line if f.location else 0,
-                f.entity_id or "",
-                f.message,
-            )
-        )
-        return findings
+    def run(
+        self,
+        graph: ArchitectureGraph,
+        *,
+        cancel_check: Callable[[], bool] | None = None,
+        rule_ids: Collection[str] | None = None,
+    ) -> list[Finding]:
+        grouped = self.run_grouped(graph, cancel_check=cancel_check, rule_ids=rule_ids)
+        findings = [f for items in grouped.values() for f in items]
+        return self.sort_findings(findings)

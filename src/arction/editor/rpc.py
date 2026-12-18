@@ -1,7 +1,11 @@
 """Private, newline-delimited UTF-8 protocol on the child process pipes."""
 
+from __future__ import annotations
+
+import contextlib
 import json
 import sys
+import threading
 from pathlib import Path
 
 from arction.editor.delivery import release, verify_release
@@ -58,8 +62,21 @@ def _filter_params(params: Record, allowed: frozenset[str], method: str) -> Reco
 
 
 def main() -> None:
-    session = None
+    session: ProjectSession | None = None
     plan = None
+    write_lock = threading.Lock()
+
+    def write_frame(payload: Record) -> None:
+        encoded = json.dumps(payload, allow_nan=False).encode("utf-8") + b"\n"
+        with write_lock:
+            sys.stdout.buffer.write(encoded)
+            sys.stdout.buffer.flush()
+
+    def emit_event(event: str, event_params: Record) -> None:
+        with contextlib.suppress(Exception):
+            # Never crash a background validation thread on a closed stdout pipe.
+            write_frame({"event": event, "params": event_params})
+
     for line in sys.stdin.buffer:
         req_id: object = None
         try:
@@ -78,10 +95,14 @@ def main() -> None:
                 raise ValueError("Request params must be a JSON object.")
             params: Record = dict(raw_params)
             if method == "project.close":
+                if session is not None:
+                    session.close()
                 session = None
                 plan = None
                 result: object = {"closed": True}
             elif method in {"project.open", "project.create"}:
+                if session is not None:
+                    session.close()
                 if method == "project.create":
                     safe_create = _filter_params(params, _CREATE_PARAMS, method)
                     path = initialize_project(**safe_create)
@@ -90,7 +111,7 @@ def main() -> None:
                     if not isinstance(raw_path, str) or not raw_path.strip():
                         raise ValueError("Project path is required.")
                     path = Path(raw_path)
-                opened = ProjectSession(path)
+                opened = ProjectSession(path, async_validation=True, on_event=emit_event)
                 result = opened.call("project.getTree", {"version": 0})
                 session = opened
                 plan = None
@@ -101,6 +122,11 @@ def main() -> None:
             elif method == "project.verifyRelease":
                 result = verify_release(session, params)
             elif method in {"project.migrationPreview", "project.migrate"}:
+                if session.read_only:
+                    raise ValueError(
+                        "LOAD-FUTURE-SCHEMA: Project is open in protected read-only mode "
+                        "and cannot be migrated."
+                    )
                 state = session.call("project.getTree", params)
                 if state["dirty"] or state.get("recovery"):
                     raise ValueError("Save your project and resolve recovery before migration.")
@@ -116,7 +142,10 @@ def main() -> None:
                     ):
                         raise ValueError("Review and confirm the migration first.")
                     backup = apply_migration(plan, confirmed=True)
-                    opened = ProjectSession(session.root)
+                    session.close()
+                    opened = ProjectSession(
+                        session.root, async_validation=True, on_event=emit_event
+                    )
                     result = {
                         "backup": str(backup),
                         "state": opened.call("project.getTree", {"version": 0}),
@@ -134,11 +163,12 @@ def main() -> None:
                 )
             else:
                 result = session.call(method, params)
-            message = json.dumps({"id": req_id, "result": result}, allow_nan=False)
+            write_frame({"id": req_id, "result": result})
         except Exception as exc:
-            message = json.dumps({"id": req_id, "error": str(exc) or type(exc).__name__})
-        sys.stdout.buffer.write(message.encode("utf-8") + b"\n")
-        sys.stdout.buffer.flush()
+            write_frame({"id": req_id, "error": str(exc) or type(exc).__name__})
+
+    if session is not None:
+        session.close()
 
 
 if __name__ == "__main__":

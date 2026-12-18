@@ -23,6 +23,7 @@ from arction.schema.deployment import (
     SoftwareAllocation,
 )
 from arction.schema.functional import (
+    Function,
     FunctionalChain,
     FunctionalChainStep,
     FunctionalFile,
@@ -3955,4 +3956,341 @@ def generate_scale_vehicle_project(out_dir: Path) -> Path:
             VariantsFile(variants=[var]),
         )
 
+    return out_dir
+
+
+@dataclass(frozen=True)
+class TierSpec:
+    """Fixed deterministic scale profile for PERF01 benchmarks."""
+
+    name: str
+    ecu_count: int
+    signal_count: int
+    function_count: int
+    bus_count: int
+    chain_count: int
+
+
+PERF_TIER_SPECS: dict[str, TierSpec] = {
+    "small": TierSpec(
+        "small", ecu_count=20, signal_count=200, function_count=50, bus_count=4, chain_count=10
+    ),
+    "medium": TierSpec(
+        "medium", ecu_count=80, signal_count=3000, function_count=500, bus_count=10, chain_count=25
+    ),
+    "large": TierSpec(
+        "large", ecu_count=150, signal_count=15000, function_count=200, bus_count=16, chain_count=20
+    ),
+    "enterprise": TierSpec(
+        "enterprise",
+        ecu_count=300,
+        signal_count=50000,
+        function_count=5000,
+        bus_count=24,
+        chain_count=40,
+    ),
+}
+
+
+def build_tier_loaded_project(tier: str) -> LoadedProject:
+    """Build a deterministic Schema 1.2 project for PERF01 tiers (small/medium/large/enterprise)."""
+    key = tier.lower().strip()
+    if key not in PERF_TIER_SPECS:
+        valid = ", ".join(sorted(PERF_TIER_SPECS))
+        raise ValueError(f"Unknown benchmark tier {tier!r}; expected one of: {valid}")
+    spec = PERF_TIER_SPECS[key]
+
+    config = ArctionConfig(
+        project_name=f"Arction PERF01 {spec.name.title()} Benchmark",
+        design_scope="vehicle",
+        schema_version="1.2",
+        default_variant="default",
+        drc=DRCSettings(default_bus_load_warn=0.70, default_bus_load_error=0.90),
+    )
+
+    requirements = [
+        RequirementStub(
+            id=f"REQ-PERF-{i:04d}",
+            title=f"Vehicle requirement {i:04d}",
+            asil=ASIL.ASIL_B if i % 5 == 0 else ASIL.QM,
+        )
+        for i in range(1, max(10, min(spec.function_count, 200)) + 1)
+    ]
+
+    power_domains = [
+        PowerDomain(
+            id="pwr:main_12v",
+            name="Main12V",
+            supply_voltage_v=12.0,
+            channels=[
+                FuseChannel(
+                    id=f"pwr:main_12v.ch_{i:02d}",
+                    name=f"MainCh{i:02d}",
+                    rated_current_a=40.0,
+                    wake_capable=True,
+                )
+                for i in range(1, max(4, (spec.ecu_count + 9) // 10) + 1)
+            ],
+        )
+    ]
+    fuse_ids = [ch.id for ch in power_domains[0].channels]
+
+    ecus: list[ECU] = []
+    ecu_ids: list[str] = []
+    for i in range(spec.ecu_count):
+        eid = f"ecu:node_{i:03d}"
+        ecu_ids.append(eid)
+        ecus.append(
+            ECU(
+                id=eid,
+                name=f"ECU_{i:03d}",
+                ecu_type="CENTRAL_COMPUTE" if i == 0 else ("ZONAL" if i < 6 else "DOMAIN"),
+                asil_capability=ASIL.ASIL_D if i < 10 else ASIL.ASIL_B,
+                os_platform="AUTOSAR_CP",
+                power_in=PowerInput(
+                    source_ref=fuse_ids[i % len(fuse_ids)],
+                    nominal_voltage_v=12.0,
+                    max_current_a=2.0,
+                ),
+            )
+        )
+
+    networks: list[NetworkBus] = []
+    bus_nodes: dict[str, list[str]] = {}
+    for b in range(spec.bus_count):
+        bid = f"bus:canfd_{b:02d}"
+        members = [ecu_ids[0]] + [
+            ecu_ids[i] for i in range(1, spec.ecu_count) if (i - 1) % spec.bus_count == b
+        ]
+        if len(members) < 2 and spec.ecu_count >= 2:
+            members.append(ecu_ids[1])
+        bus_nodes[bid] = members
+        networks.append(
+            NetworkBus(
+                id=bid,
+                name=f"CANFD_{b:02d}",
+                bus_type="CAN_FD",
+                bitrate_kbps=500,
+                data_bitrate_kbps=2000,
+                modeling_stage="physical",
+                nodes=members,
+            )
+        )
+
+    # Functions and logical components
+    functions: list[Function] = []
+    logical_components: list[LogicalComponent] = []
+    software_allocations: list[SoftwareAllocation] = []
+
+    comp_count = max(spec.ecu_count, min(spec.function_count, 500))
+    signals: list[Signal] = []
+    frames: list[Frame] = []
+    comm_bindings: list[CommunicationBinding] = []
+
+    # Generate exact signal_count signals packed into 64-byte CAN FD frames (16 x 16-bit)
+    sigs_per_frame = 16
+    for s in range(spec.signal_count):
+        sid = f"sig:perf.s_{s:05d}"
+        signals.append(
+            Signal(
+                id=sid,
+                name=f"PerfSig_{s:05d}",
+                datatype="uint16",
+                bit_length=16,
+                unit="raw",
+                asil=ASIL.QM,
+                e2e_profile=E2EProfile.NONE,
+            )
+        )
+
+    frame_count = (spec.signal_count + sigs_per_frame - 1) // sigs_per_frame
+    for f_idx in range(frame_count):
+        b_idx = f_idx % spec.bus_count
+        bid = networks[b_idx].id
+        members = bus_nodes[bid]
+        tx_ecu = members[f_idx % len(members)]
+        rx_ecu = members[(f_idx + 1) % len(members)]
+        start_sig = f_idx * sigs_per_frame
+        end_sig = min(spec.signal_count, start_sig + sigs_per_frame)
+        mappings = [
+            FrameSignalMapping(
+                signal_ref=signals[s].id,
+                start_bit=(s - start_sig) * 16,
+            )
+            for s in range(start_sig, end_sig)
+        ]
+        fid = f"frm:b{b_idx:02d}.f_{f_idx:04d}"
+        frames.append(
+            Frame(
+                id=fid,
+                name=f"PerfFrame_{f_idx:04d}",
+                bus_type="CAN_FD",
+                can_id=0x100 + (f_idx % 0x6FF),
+                dlc=64,
+                send_type="cyclic",
+                cycle_time_ms=100.0,
+                signals=mappings,
+            )
+        )
+        comm_bindings.append(
+            CommunicationBinding(
+                id=f"bind:f_{f_idx:04d}",
+                frame_binding=FrameBinding(
+                    frame_ref=fid,
+                    bus_ref=bid,
+                    tx_ecu_ref=tx_ecu,
+                    rx_ecu_refs=[rx_ecu],
+                ),
+            )
+        )
+
+    # Create logical components with producer/consumer ports so chains resolve cleanly
+    for c in range(comp_count):
+        cid = f"comp:c_{c:04d}"
+        out_sig = signals[c % len(signals)].id
+        in_sig = signals[(c - 1) % len(signals)].id
+        logical_components.append(
+            LogicalComponent(
+                id=cid,
+                name=f"Component_{c:04d}",
+                asil=ASIL.ASIL_B if c % 10 == 0 else ASIL.QM,
+                inputs=[Port(name="in_sig", interface_ref=in_sig)],
+                outputs=[Port(name="out_sig", interface_ref=out_sig)],
+                req_refs=[requirements[c % len(requirements)].id],
+            )
+        )
+        target_ecu = ecu_ids[c % len(ecu_ids)]
+        software_allocations.append(
+            SoftwareAllocation(
+                id=f"alloc:c_{c:04d}",
+                component_ref=cid,
+                ecu_ref=target_ecu,
+                partition="safety_part" if c % 10 == 0 else "qm_part",
+                partition_asil=ASIL.ASIL_B if c % 10 == 0 else ASIL.QM,
+                core=f"core_{c % 4}",
+            )
+        )
+
+    for fn in range(spec.function_count):
+        functions.append(
+            Function(
+                id=f"fn:f_{fn:04d}",
+                name=f"Function_{fn:04d}",
+                asil=ASIL.ASIL_B if fn % 10 == 0 else ASIL.QM,
+                req_refs=[requirements[fn % len(requirements)].id],
+                component_refs=[logical_components[fn % len(logical_components)].id],
+            )
+        )
+
+    functional_chains: list[FunctionalChain] = []
+    for ch in range(min(spec.chain_count, comp_count - 1)):
+        src_c = logical_components[ch]
+        dst_c = logical_components[(ch + 1) % comp_count]
+        sig_id = src_c.outputs[0].interface_ref
+        functional_chains.append(
+            FunctionalChain(
+                id=f"fc:chain_{ch:03d}",
+                name=f"PerfChain_{ch:03d}",
+                asil=ASIL.ASIL_B if ch % 2 == 0 else ASIL.QM,
+                e2e_latency_budget_ms=250.0,
+                steps=[
+                    FunctionalChainStep.model_validate(
+                        {
+                            "from": f"{src_c.id}.out.out_sig",
+                            "to": f"{dst_c.id}.in.in_sig",
+                            "interface": sig_id,
+                        }
+                    )
+                ],
+            )
+        )
+
+    variants = [
+        VehicleVariant(id="default", name="Default", features={}),
+    ]
+
+    return LoadedProject(
+        root=Path("."),
+        config=config,
+        requirements=requirements,
+        functions=functions,
+        logical_components=logical_components,
+        functional_chains=functional_chains,
+        signals=signals,
+        frames=frames,
+        ecus=ecus,
+        networks=networks,
+        power_domains=power_domains,
+        software_allocations=software_allocations,
+        communication_bindings=comm_bindings,
+        variants=variants,
+        errors=[],
+    )
+
+
+def _dump_yaml_native(path: Path, model: BaseModel) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    yaml: Any = YAML(typ="safe")
+    yaml.default_flow_style = False
+    yaml.sort_base_mapping_type_on_output = False
+    data = model.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if isinstance(data, dict):
+        for legacy_top in ("harnesses", "pinout_mappings"):
+            if data.get(legacy_top) == []:
+                data.pop(legacy_top, None)
+        for ecu in data.get("ecus", []):
+            if isinstance(ecu, dict) and ecu.get("connectors") == []:
+                ecu.pop("connectors", None)
+    with path.open("w", encoding="utf-8") as fh:
+        yaml.dump(data, fh)
+
+
+def generate_tier_project(tier: str, out_dir: Path) -> Path:
+    """Write a deterministic PERF01 tier project (small/medium/large/enterprise) to disk."""
+    project = build_tier_loaded_project(tier)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _dump_yaml_native(out_dir / "arction.yaml", project.config)
+    _dump_yaml_native(
+        out_dir / "requirements" / "reqs.yaml",
+        RequirementsFile(requirements=project.requirements),
+    )
+    _dump_yaml_native(
+        out_dir / "functional" / "functions.yaml",
+        FunctionalFile(
+            functions=project.functions,
+            logical_components=project.logical_components,
+            functional_chains=project.functional_chains,
+        ),
+    )
+    # Chunk signals/frames across files for realistic multi-file layout
+    chunk = 2000
+    for idx in range(0, len(project.signals), chunk):
+        _dump_yaml_native(
+            out_dir / "interfaces" / f"signals_{idx // chunk:02d}.yaml",
+            InterfacesFile(signals=project.signals[idx : idx + chunk]),
+        )
+    for idx in range(0, len(project.frames), chunk):
+        _dump_yaml_native(
+            out_dir / "interfaces" / f"frames_{idx // chunk:02d}.yaml",
+            InterfacesFile(frames=project.frames[idx : idx + chunk]),
+        )
+    _dump_yaml_native(
+        out_dir / "topology" / "topology.yaml",
+        TopologyFile(
+            ecus=project.ecus,
+            networks=project.networks,
+            power_domains=project.power_domains,
+        ),
+    )
+    _dump_yaml_native(
+        out_dir / "deployment" / "deployment.yaml",
+        DeploymentFile(
+            software_allocations=project.software_allocations,
+            communication_bindings=project.communication_bindings,
+        ),
+    )
+    _dump_yaml_native(
+        out_dir / "variants" / "variants.yaml",
+        VariantsFile(variants=project.variants),
+    )
     return out_dir

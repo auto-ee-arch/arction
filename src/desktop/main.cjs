@@ -85,6 +85,11 @@ else
     win.once('closed', () => {
       stopObservingProject();
     });
+    engine.onEvent((event, params) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('studio:event', { event, params });
+      }
+    });
     const request = projectRequests(engine, async (options) => {
       const result = await dialog.showOpenDialog(win, options);
       return result.canceled ? null : result.filePaths[0];

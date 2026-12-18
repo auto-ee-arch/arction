@@ -17,6 +17,8 @@ import type {
   FaultTreeInfo,
   FmeaRowInfo,
   GraphPayload,
+  SafetyBreakdownItemInfo,
+  SafetySummaryInfo,
   SafetyViewpoint,
 } from '../types/graph';
 
@@ -63,9 +65,85 @@ export function SafetyView({
   const [page, setPage] = useState(1);
   const [selectedFmId, setSelectedFmId] = useState<string | null>(null);
   const [selectedFtChain, setSelectedFtChain] = useState<string>(faultTrees[0]?.chain_id ?? '');
+  const [spfScope, setSpfScope] = useState<'all_asil' | 'asil_b_to_d'>('asil_b_to_d');
+  const [breakdownMode, setBreakdownMode] = useState<'by_chain' | 'by_element' | 'by_failure_mode' | 'shared'>('by_chain');
   const [ftNodes, setFtNodes] = useState<Node[]>([]);
   const [ftEdges, setFtEdges] = useState<Edge[]>([]);
   const [ftLayoutKey, setFtLayoutKey] = useState<string>('');
+
+  // Fallback SafetySummary computation for older graph.json files lacking viewpoints.safety.summary (ADR 0032)
+  const summary: SafetySummaryInfo = useMemo(() => {
+    if (safety?.summary) return safety.summary;
+    const allRecs = faultTrees.flatMap((ft) =>
+      ft.single_point_faults.map((fmId) => ({
+        chain_id: ft.chain_id,
+        chain_name: ft.chain_name,
+        asil: ft.asil,
+        safety_goal_ref: ft.safety_goal_ref,
+        failure_mode_id: fmId,
+        element_id: fmId,
+        element_name: fmId,
+        element_type: 'Unknown',
+        failure_mode: 'unknown',
+      })),
+    );
+    const uniqAll = new Set(allRecs.map((r) => r.failure_mode_id));
+    const uniqBd = new Set(spfs.map((s) => s.failure_mode_id));
+    const multiCount = faultTrees.reduce(
+      (sum, ft) => sum + ft.minimal_cut_sets.filter((cs) => cs.length >= 2).length,
+      0,
+    );
+    const byChain: SafetyBreakdownItemInfo[] = faultTrees
+      .map((ft) => ({
+        key: ft.chain_id,
+        label: ft.chain_name,
+        record_count: ft.single_point_faults.length,
+        unique_failure_modes: new Set(ft.single_point_faults).size,
+        asil_b_to_d_count: ['ASIL_B', 'ASIL_C', 'ASIL_D'].includes(ft.asil)
+          ? ft.single_point_faults.length
+          : 0,
+        chain_ids: [ft.chain_id],
+        failure_mode_ids: ft.single_point_faults,
+      }))
+      .sort((a, b) => b.record_count - a.record_count || a.key.localeCompare(b.key));
+    return {
+      scope_note:
+        'Computed fallback summary (legacy graph.json). Structural single-point counts only; not quantitative ISO 26262 Diagnostic Coverage (DC).',
+      total_fault_trees: faultTrees.length,
+      evaluated_chains_by_asil: {},
+      all_asil_spf_records: allRecs.length,
+      asil_b_to_d_spf_records: spfs.length,
+      unique_failure_mode_count: uniqAll.size,
+      unique_asil_b_to_d_count: uniqBd.size,
+      multi_point_cut_set_count: multiCount,
+      all_asil_records: allRecs,
+      by_chain: byChain,
+      by_element: [],
+      by_failure_mode: [],
+      shared_dependencies: [],
+    };
+  }, [safety?.summary, faultTrees, spfs]);
+
+  const activeBreakdown: SafetyBreakdownItemInfo[] = useMemo(() => {
+    if (breakdownMode === 'by_element') return summary.by_element ?? [];
+    if (breakdownMode === 'by_failure_mode') return summary.by_failure_mode ?? [];
+    if (breakdownMode === 'shared') return summary.shared_dependencies ?? [];
+    return summary.by_chain ?? [];
+  }, [summary, breakdownMode]);
+
+  function drillDownItem(item: SafetyBreakdownItemInfo) {
+    if (item.chain_ids[0] && faultTrees.some((ft) => ft.chain_id === item.chain_ids[0])) {
+      setSelectedFtChain(item.chain_ids[0]);
+    }
+    if (item.failure_mode_ids.length === 1) {
+      setSelectedFmId(item.failure_mode_ids[0]!);
+      setQuery(item.failure_mode_ids[0]!);
+      setPage(1);
+    } else {
+      setQuery(item.key);
+      setPage(1);
+    }
+  }
 
   useEffect(() => {
     setPage(1);
@@ -212,28 +290,151 @@ export function SafetyView({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      {/* KPI summary */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+      {/* SAF04: Explicit Scope & Deduplication KPI Cards (ADR 0032) */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-label="Safety SPF summary cards">
+        <button
+          type="button"
+          onClick={() => {
+            setSpfScope('all_asil');
+            setAsilFilter('ALL');
+            setQuery('');
+          }}
+          className={`rounded-lg border p-3 text-left transition ${
+            spfScope === 'all_asil'
+              ? 'border-cyan-500 bg-cyan-500/10'
+              : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+          }`}
+        >
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Affected Failure Modes (FMEA)
+            All-ASIL SPF Records
           </div>
-          <div className="mt-1 font-mono text-xl font-bold">{fmeaRows.length}</div>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="mt-1 font-mono text-xl font-bold">{summary.all_asil_spf_records}</div>
+          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Order-1 cut sets ({summary.total_fault_trees} safety trees)
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSpfScope('asil_b_to_d');
+            setQuery('');
+          }}
+          className={`rounded-lg border p-3 text-left transition ${
+            spfScope === 'asil_b_to_d'
+              ? 'border-rose-500 bg-rose-500/10'
+              : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+          }`}
+        >
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
             Single-Point Faults (ASIL ≥ B)
           </div>
           <div className="mt-1 flex items-center gap-2 font-mono text-xl font-bold text-rose-500">
             <AlertOctagon className="h-5 w-5" />
-            <span>{spfs.length}</span>
+            <span>{summary.asil_b_to_d_spf_records}</span>
+          </div>
+          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            {summary.unique_asil_b_to_d_count} unique ASIL B–D modes
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setBreakdownMode('by_failure_mode')}
+          className="rounded-lg border border-slate-200 bg-white p-3 text-left transition hover:border-cyan-500 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            Unique Failure Modes (Dedup)
+          </div>
+          <div className="mt-1 font-mono text-xl font-bold text-amber-500">
+            {summary.unique_failure_mode_count}
+          </div>
+          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Deduplicated by failure_mode_id
+          </div>
+        </button>
+
+        <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            Multi-Point Cut Sets (Order ≥ 2)
+          </div>
+          <div className="mt-1 font-mono text-xl font-bold text-emerald-500">
+            {summary.multi_point_cut_set_count}
+          </div>
+          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Combination faults (excluded from SPF)
           </div>
         </div>
+
         <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Safety Fault Trees</div>
-          <div className="mt-1 font-mono text-xl font-bold">{faultTrees.length}</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            Affected Failure Modes (FMEA)
+          </div>
+          <div className="mt-1 font-mono text-xl font-bold">{fmeaRows.length}</div>
+          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            {faultTrees.length} Safety Fault Trees
+          </div>
         </div>
       </div>
+
+      {/* Explicit non-DC scope disclosure + Grouped SPF Drill-Down (SAF04-AC4) */}
+      <section
+        className="rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+        aria-label="SPF Breakdown and Scope Disclosure"
+      >
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold">SPF Breakdown:</span>
+            {(
+              [
+                ['by_chain', 'By Chain'],
+                ['by_element', 'By Element'],
+                ['by_failure_mode', 'By Failure Mode'],
+                ['shared', `Shared Dependencies (${summary.shared_dependencies?.length ?? 0})`],
+              ] as const
+            ).map(([mode, lbl]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setBreakdownMode(mode)}
+                className={`rounded border px-2 py-0.5 text-[11px] transition ${
+                  breakdownMode === mode
+                    ? 'border-cyan-500 bg-cyan-500/10 font-semibold text-cyan-700 dark:text-cyan-300'
+                    : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+            Structural SPF counts only — not quantitative ISO 26262 Diagnostic Coverage (DC)
+          </span>
+        </div>
+
+        {activeBreakdown.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {activeBreakdown.slice(0, 14).map((item) => {
+              const shownCount =
+                spfScope === 'asil_b_to_d' ? item.asil_b_to_d_count : item.record_count;
+              if (shownCount === 0 && spfScope === 'asil_b_to_d') return null;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => drillDownItem(item)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] transition hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <span className="max-w-[180px] truncate font-medium">{item.label}</span>
+                  <span className="rounded bg-rose-500/15 px-1.5 font-mono text-[10px] font-semibold text-rose-500">
+                    {shownCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Paginated FMEA Table + Selected Impact Inspector */}
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">

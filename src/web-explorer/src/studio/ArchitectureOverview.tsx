@@ -1,11 +1,12 @@
+import type { HealthSummaryInfo } from '../types/graph';
 import type { Issue, Row, View } from './model';
-import { Diagnostics } from './diagnostics';
+import { Diagnostics, type PreviewFixHandler } from './diagnostics';
 import { ethernet } from './networkViews';
 import './overview.css';
 
 export type CoverageEntry = {
   key: string;
-  status: 'passed' | 'failed' | 'not_assessed' | 'not_applicable' | 'blocked';
+  status: 'passed' | 'warning' | 'failed' | 'not_assessed' | 'not_applicable' | 'blocked';
   scope: string;
   detail: string;
   refs?: string[];
@@ -15,27 +16,39 @@ export type CoverageEntry = {
 type CoverageProps = {
   coverage?: readonly CoverageEntry[];
   release_blockers?: readonly Issue[];
+  healthSummary?: HealthSummaryInfo | null;
   onSelect?: (id: string) => void;
   onIssue?: (issue: Issue) => void;
+  onPreviewFix?: PreviewFixHandler;
 };
 
 const statuses: Record<CoverageEntry['status'], string> = {
-  passed: 'Passed', failed: 'Failed', not_assessed: 'Not assessed',
-  not_applicable: 'Not applicable', blocked: 'Blocked',
+  passed: 'Passed',
+  warning: 'Warning',
+  failed: 'Failed',
+  not_assessed: 'Not assessed',
+  not_applicable: 'Not applicable',
+  blocked: 'Blocked',
 };
 
 function ObjectRef({ id, onSelect }: { id: string; onSelect?: (id: string) => void }) {
   return onSelect ? <button type="button" onClick={() => onSelect(id)}>{id}</button> : <code>{id}</code>;
 }
 
-export function ValidationCoverage({ coverage, release_blockers, onSelect, onIssue }: CoverageProps) {
+export function ValidationCoverage({
+  coverage,
+  release_blockers,
+  onSelect,
+  onIssue,
+  onPreviewFix,
+}: CoverageProps) {
   return (
     <section className="coveragePanel" aria-label="Validation coverage">
       <h2>Validation coverage</h2>
       <h3>Release blockers</h3>
       {release_blockers === undefined ? <p>Release readiness has not been evaluated.</p> :
         release_blockers.length === 0 ? <p>No blockers reported.</p> :
-        onIssue ? <Diagnostics items={release_blockers} blockers onIssue={onIssue} /> : (
+        onIssue ? <Diagnostics items={release_blockers} blockers onIssue={onIssue} onPreviewFix={onPreviewFix} /> : (
           <ul className="coverageChecks">
             {release_blockers.map((issue, i) => (
               <li key={JSON.stringify([issue.code, issue.id, issue.variant, i])}>
@@ -81,7 +94,24 @@ type OverviewProps = CoverageProps & {
   architectureScope?: Record<string, string>;
   onNavigate?: (view: View) => void;
   onEditStages?: () => void;
+  onMaturityChange?: (stage: string) => void;
 };
+
+const MATURITY_STAGES = [
+  ['concept', 'Concept'],
+  ['architecture', 'Architecture'],
+  ['detailed_design', 'Detailed Design'],
+  ['safety_review', 'Safety Review'],
+  ['production_baseline', 'Production Baseline'],
+] as const;
+
+const DIMENSION_ORDER = [
+  'model_validity',
+  'design_completeness',
+  'engineering_rules',
+  'safety_review',
+  'release_readiness',
+] as const;
 
 const domains: readonly {
   name: string;
@@ -144,6 +174,8 @@ export function ArchitectureOverview({
   architectureScope,
   onNavigate,
   onEditStages,
+  onMaturityChange,
+  healthSummary,
   ...validation
 }: OverviewProps) {
   const counts = new Map<string, number>();
@@ -202,6 +234,135 @@ export function ArchitectureOverview({
           </div>
         )}
       </header>
+      {healthSummary && (
+        <section className="healthSummaryPanel" aria-label="Five-dimension architecture health">
+          <div className="healthHeader inline">
+            <h2>Five-Dimension Health</h2>
+            <span className="healthMetaBadge">
+              Stage: <strong>{healthSummary.maturity_stage}</strong> · Policy v
+              {healthSummary.policy_version} · Analyzed rev v{healthSummary.analyzed_revision}
+            </span>
+            <span />
+            {onMaturityChange && (
+              <label className="maturitySelector inline">
+                Maturity gate
+                <select
+                  aria-label="Maturity stage release policy"
+                  value={healthSummary.maturity_stage}
+                  onChange={(e) => onMaturityChange(e.target.value)}
+                >
+                  {MATURITY_STAGES.map(([value, lbl]) => (
+                    <option key={value} value={value}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="healthGrid">
+            {DIMENSION_ORDER.map((dimKey) => {
+              const dim = healthSummary.dimensions[dimKey];
+              if (!dim) return null;
+              const directReq = dim.metrics?.direct_requirement_links as
+                | { display?: string; affected_ids?: string[] }
+                | undefined;
+              const e2eReq = dim.metrics?.full_e2e_requirement_trace as
+                | { display?: string; affected_ids?: string[] }
+                | undefined;
+              const compDep = dim.metrics?.component_deployment as
+                | { display?: string; affected_ids?: string[] }
+                | undefined;
+              const sigBind = dim.metrics?.signal_binding as
+                | { display?: string; affected_ids?: string[] }
+                | undefined;
+              return (
+                <article
+                  key={dim.key}
+                  className="healthCard"
+                  data-status={dim.status}
+                  aria-label={dim.label}
+                >
+                  <div className="coverageHeading">
+                    <strong>{dim.label}</strong>
+                    <span className="coverageBadge" data-status={dim.status}>
+                      {statuses[dim.status] ?? dim.status}
+                    </span>
+                  </div>
+                  <div className="healthValue">{dim.display}</div>
+                  <p className="healthDetail">{dim.detail}</p>
+                  {dim.key === 'design_completeness' && directReq && e2eReq && (
+                    <dl className="healthSubMetrics">
+                      <div>
+                        <dt>Direct req links</dt>
+                        <dd>{directReq.display ?? 'N/A'}</dd>
+                      </div>
+                      <div>
+                        <dt>Full E2E trace</dt>
+                        <dd>{e2eReq.display ?? 'N/A'}</dd>
+                      </div>
+                      {compDep && (
+                        <div>
+                          <dt>Component deployment</dt>
+                          <dd>{compDep.display ?? 'N/A'}</dd>
+                        </div>
+                      )}
+                      {sigBind && (
+                        <div>
+                          <dt>Signal binding</dt>
+                          <dd>{sigBind.display ?? 'N/A'}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  )}
+                  {(dim.not_assessed > 0 || dim.waived > 0) && (
+                    <small className="healthFootMeta">
+                      {dim.not_assessed > 0 ? `Not assessed: ${dim.not_assessed}` : ''}
+                      {dim.not_assessed > 0 && dim.waived > 0 ? ' · ' : ''}
+                      {dim.waived > 0 ? `Waived: ${dim.waived}` : ''}
+                    </small>
+                  )}
+                  {dim.affected_ids.length > 0 && (
+                    <ul className="coverageRefs" aria-label={`${dim.label} gaps`}>
+                      {dim.affected_ids.slice(0, 8).map((id) => (
+                        <li key={id}>
+                          <ObjectRef id={id} onSelect={validation.onSelect} />
+                        </li>
+                      ))}
+                      {dim.affected_ids.length > 8 && (
+                        <li>
+                          <small>+{dim.affected_ids.length - 8} more</small>
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {(healthSummary.active_waivers.length > 0 || healthSummary.waiver_diagnostics.length > 0) && (
+            <div className="waiverSummary">
+              {healthSummary.active_waivers.length > 0 && (
+                <p>
+                  <strong>Active waivers ({healthSummary.active_waivers.length}):</strong>{' '}
+                  {healthSummary.active_waivers
+                    .map(
+                      (w) =>
+                        `${String(w.id ?? '')} (${String(w.rule_id ?? '')}, approver: ${String(w.approver ?? '')}, expires: ${String(w.expires_at ?? '')})`,
+                    )
+                    .join('; ')}
+                </p>
+              )}
+              {healthSummary.waiver_diagnostics.length > 0 && (
+                <p className="warning">
+                  {healthSummary.waiver_diagnostics.length} invalid/expired/unapproved waiver(s) do
+                  not unblock release.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
       <section aria-label="Modeling progress">
         <h2>Modeling progress</h2>
         <ul className="overviewDomains">

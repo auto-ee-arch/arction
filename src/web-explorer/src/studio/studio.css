@@ -929,3 +929,291 @@
   background: #0c141f;
   color: #e4eef7;
 }
+
+
+/* --- Arction v0.5 Phase D: Engineering Matrices, TSV Import, Five-Dimension Health & Quick-Fix --- */
+.matricesView {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #0c1520;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.matricesHeader,
+.matricesToolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.matrixKindTabs button.active {
+  background: #1b363a;
+  color: var(--teal);
+  font-weight: 600;
+}
+.batchFillBar {
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #142231;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.batchFillBar input,
+.batchFillBar select {
+  font-size: 12px;
+  padding: 3px 6px;
+}
+.matrixNotice {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #352712;
+  border: 1px solid #8a6424;
+  color: #fde68a;
+  font-size: 12px;
+  gap: 6px;
+}
+.matrixErrorBanner {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #3a191e;
+  border: 1px solid #8c2d3b;
+  color: #fecaca;
+  font-size: 12px;
+}
+.matrixTableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #0e1824;
+}
+.matrixTable {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.matrixTable th,
+.matrixTable td {
+  padding: 4px 7px;
+  border-bottom: 1px solid #1d2d3e;
+  border-right: 1px solid #172535;
+  text-align: left;
+  white-space: nowrap;
+}
+.matrixTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #132131;
+  color: #b7ccdf;
+}
+.matrixTable .stickyCol {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #111d2b;
+}
+.matrixTable thead .stickyCol {
+  z-index: 3;
+  background: #152538;
+}
+.matrixTable .sticky-0 {
+  left: 34px;
+}
+.matrixTable .sticky-1 {
+  left: 204px;
+}
+.matrixTable .checkCol {
+  width: 34px;
+  min-width: 34px;
+  text-align: center;
+}
+.matrixTable input,
+.matrixTable select {
+  width: 100%;
+  min-width: 60px;
+  padding: 3px 5px;
+  font-size: 12px;
+  background: #0c141f;
+  border: 1px solid #25384c;
+  color: #e2edf8;
+}
+.matrixTable tr.stagedRow td {
+  background: #132c31;
+}
+.matrixTable tr.conflictRow td {
+  background: #33191e;
+}
+.matrixTable tr.ffiPendingRow td {
+  background: #2b2414;
+}
+.matrixTable td.cellInvalid input,
+.matrixTable td.cellInvalid select {
+  border-color: #f87171;
+  background: #3a191e;
+}
+.matrixIdLink {
+  font-family: Consolas, monospace;
+  color: var(--teal);
+  font-size: 11px;
+  padding: 2px 4px !important;
+}
+.sortHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  padding: 2px 0 !important;
+  background: transparent !important;
+}
+.matrixEmpty {
+  text-align: center !important;
+  color: var(--dim);
+  padding: 24px !important;
+}
+.tsvModal {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tsvControls {
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.tsvControls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tsvTextarea {
+  width: 100%;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  min-height: 110px;
+}
+.tsvMapGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.tsvMapGrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+.tsvSummaryBar {
+  gap: 12px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.tsvErrors {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  list-style: none;
+  border-radius: 6px;
+  background: #3a191e;
+  border: 1px solid #8c2d3b;
+  color: #fecaca;
+  font-size: 12px;
+  max-height: 130px;
+  overflow-y: auto;
+}
+.tsvActionList {
+  max-height: 150px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.tsvActionRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 0;
+}
+.healthSummaryPanel {
+  margin: 14px 0;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #101c2a;
+}
+.healthHeader {
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.healthMetaBadge {
+  font-size: 11px;
+  color: #9cb4ca;
+}
+.healthGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.healthCard {
+  padding: 10px;
+  border-radius: 7px;
+  border: 1px solid #24374b;
+  background: #142231;
+}
+.healthValue {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 4px 0;
+  color: #e6f2ff;
+}
+.healthDetail {
+  font-size: 11px;
+  color: #a5bdd0;
+  margin: 4px 0;
+}
+.healthSubMetrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  margin: 6px 0;
+  font-size: 11px;
+}
+.healthSubMetrics dt {
+  color: #88a4bc;
+}
+.healthSubMetrics dd {
+  margin: 0;
+  font-family: Consolas, monospace;
+  color: var(--teal);
+}
+.waiverSummary {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.diagnosticMetric,
+.diagnosticChain {
+  display: block;
+  font-size: 11px;
+  color: #9ab5cc;
+}
+.diagnosticQuickFixes {
+  margin-top: 4px;
+  gap: 6px;
+}
+.quickFixBtn {
+  width: auto !important;
+  display: inline-flex !important;
+  padding: 3px 8px !important;
+  font-size: 11px !important;
+  background: #1b363a !important;
+  color: var(--teal) !important;
+  border: 1px solid #2e5d5e !important;
+}

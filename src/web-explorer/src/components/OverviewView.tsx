@@ -127,6 +127,7 @@ export function OverviewView({
             errorCount={payload.drc_summary?.error_count}
             coverage={payload.readiness?.coverage}
             release_blockers={payload.readiness?.release_blockers}
+            healthSummary={payload.health_summary}
             onNavigate={handleStudioNavigate}
             onSelect={onJumpToEntity}
           />

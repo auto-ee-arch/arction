@@ -30,7 +30,7 @@ import { MigrationDetails } from './MigrationDetails';
 import { ConnectionMatrix } from './ConnectionMatrix';
 import { NetworkAnalysis } from './NetworkAnalysis';
 import { NetworkStageEditor } from './NetworkStageEditor';
-import { Diagnostics, inScope, type NavigateIssue } from './diagnostics';
+import { Diagnostics, inScope, type NavigateIssue, type PreviewFixHandler } from './diagnostics';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
@@ -47,6 +47,7 @@ import { Welcome } from './Welcome';
 import { Fields } from './Fields';
 import { CategorizedInspector, type InspectorTab } from './CategorizedInspector';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { EngineeringMatrices } from './EngineeringMatrices';
 import { DEFAULT_SHORTCUTS, type ShortcutBinding, matchShortcutAction } from './shortcuts';
 import { uniqueId } from './ids';
 import {
@@ -889,6 +890,80 @@ function Studio() {
   });
   const resourceReport = project?.resources?.[preview];
   const editingMode = !variant && !project.read_only;
+  const activeHealthSummary =
+    project.health_summary?.[preview] ??
+    project.health_summary?.[''] ??
+    Object.values(project.health_summary ?? {})[0] ??
+    null;
+
+  const previewQuickFix: PreviewFixHandler = (issue, fixId) => {
+    if (!issue.issue_key || project.read_only) return;
+    void run(async () => {
+      const previewRes = await request('diagnostic.previewFix', {
+        issue_key: issue.issue_key,
+        fix_id: fixId,
+      });
+      setDialog({
+        title: `Preview Quick Fix · ${issue.code}`,
+        accept: 'Apply Fix',
+        body: (
+          <>
+            <p>{previewRes.summary}</p>
+            {Array.isArray(previewRes.warnings) &&
+              previewRes.warnings.map((w: string, idx: number) => (
+                <p key={idx} className="warning">
+                  {w}
+                </p>
+              ))}
+            <p>
+              <small>Affected objects: {(previewRes.affected_ids ?? []).join(', ')}</small>
+            </p>
+            <pre>
+              {String(previewRes.diff || '')
+                .split('\n')
+                .map((line: string, i: number) => (
+                  <div
+                    key={i}
+                    className={line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : ''}
+                  >
+                    {line}
+                  </div>
+                ))}
+            </pre>
+          </>
+        ),
+        action: () =>
+          void run(async () => {
+            const applied = await request('diagnostic.applyFix', {
+              issue_key: issue.issue_key,
+              fix_id: fixId,
+            });
+            if (applied?.state) {
+              setProject((prev) => (prev ? { ...prev, ...applied.state } : prev));
+              setStatus(`Quick Fix applied (${fixId}) · v${applied.state.version}`);
+            }
+          }),
+      });
+    });
+  };
+
+  function changeMaturityStage(stage: string) {
+    if (!project || project.read_only) return;
+    const manifestRow = project.rows.find((r) => r.kind === 'project');
+    if (!manifestRow) return;
+    const nextPolicy = {
+      ...(manifestRow.data.release_policy ?? { policy_version: '1.0' }),
+      maturity_stage: stage,
+    };
+    const nextRow = {
+      ...manifestRow,
+      data: { ...manifestRow.data, release_policy: nextPolicy },
+    };
+    void run(async () => {
+      await mutate('entity.update', nextRow, selected);
+      setStatus(`Maturity policy set to ${stage}`);
+    });
+  }
   const paletteCommands: PaletteCommand[] = [
     {
       id: 'validate-full',
@@ -1300,11 +1375,23 @@ function Studio() {
               architectureScope={project.rows[0]?.data.architecture_scope}
               coverage={coverage}
               release_blockers={blockers}
+              healthSummary={activeHealthSummary}
               errorCount={issues.filter(issue => issue.severity === 'ERROR').length}
               onIssue={navigateIssue}
+              onPreviewFix={editingMode ? previewQuickFix : undefined}
+              onMaturityChange={editingMode ? changeMaturityStage : undefined}
               onEditStages={editNetworkStages}
               onNavigate={(next) => guarded(() => setView(next))}
               onSelect={pick}
+            />
+          ) : view === 'Matrices' ? (
+            <EngineeringMatrices
+              project={project}
+              readOnly={!editingMode}
+              onSelect={pick}
+              onCommitBatch={async (rows) => {
+                await mutate('project.batch', { rows }, selected);
+              }}
             />
           ) : view === 'Network Analysis' ? (
             <NetworkAnalysis report={project.network_analysis?.[preview]}
@@ -1466,13 +1553,29 @@ function Studio() {
           {expanded && (
             <div className="results">
               {panel === 'Validation' ? (
-                <ValidationCoverage coverage={coverage}
-                  release_blockers={blockers} onSelect={pick} onIssue={navigateIssue} />
+                <ValidationCoverage
+                  coverage={coverage}
+                  release_blockers={blockers}
+                  onSelect={pick}
+                  onIssue={navigateIssue}
+                  onPreviewFix={editingMode ? previewQuickFix : undefined}
+                />
               ) : panel === 'Issues'
                 ? (
                   <>
-                    {!!blockers?.length && <Diagnostics items={blockers} blockers onIssue={navigateIssue} />}
-                    <Diagnostics items={issues} onIssue={navigateIssue} />
+                    {!!blockers?.length && (
+                      <Diagnostics
+                        items={blockers}
+                        blockers
+                        onIssue={navigateIssue}
+                        onPreviewFix={editingMode ? previewQuickFix : undefined}
+                      />
+                    )}
+                    <Diagnostics
+                      items={issues}
+                      onIssue={navigateIssue}
+                      onPreviewFix={editingMode ? previewQuickFix : undefined}
+                    />
                     {!issues.length && !blockers?.length && 'No findings'}
                   </>
                 )

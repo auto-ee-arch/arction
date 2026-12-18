@@ -210,12 +210,118 @@ body,
 
 .explorer-studio-panel .coverageRefs li {
   display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 0.375rem;
   padding: 0.1rem 0.45rem;
   background: var(--surface-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.6875rem;
+}
+
+.explorer-studio-panel .coverageRefs li button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-studio-panel .healthSummaryPanel {
+  margin: 0.9rem 0;
+  padding: 0.9rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.explorer-studio-panel .healthHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  margin-bottom: 0.75rem;
+}
+
+.explorer-studio-panel .healthHeader h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.explorer-studio-panel .healthMetaBadge {
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+
+.explorer-studio-panel .healthGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+  gap: 0.75rem;
+}
+
+.explorer-studio-panel .healthCard {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.explorer-studio-panel .coverageHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.explorer-studio-panel .healthValue {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0.35rem 0 0.2rem;
+  color: var(--text);
+}
+
+.explorer-studio-panel .healthDetail {
+  font-size: 0.75rem;
+  color: var(--dim);
+  margin: 0.2rem 0 0.45rem;
+}
+
+.explorer-studio-panel .healthSubMetrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.3rem 0.5rem;
+  margin: 0.45rem 0;
+  font-size: 0.6875rem;
+}
+
+.explorer-studio-panel .healthSubMetrics dt {
+  color: var(--dim);
+}
+
+.explorer-studio-panel .healthSubMetrics dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--teal);
+}
+
+.explorer-studio-panel .coverageRefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explorer-studio-panel .coverageBadge[data-status='passed'],
+.explorer-studio-panel .coverageBadge[data-status='ready'] {
+  color: var(--teal);
+}
+
+.explorer-studio-panel .coverageBadge[data-status='warning'] {
+  color: var(--amber);
 }
 
 /* Host styles required by Studio's shared PhysicalCanvas inside Web Explorer */

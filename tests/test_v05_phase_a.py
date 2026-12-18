@@ -174,7 +174,7 @@ def test_rpc_emits_server_push_validation_notifications(
         "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "arction.editor.rpc"],
+        [sys.executable, "-m", "arction.editor.rpc", "--async-events"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

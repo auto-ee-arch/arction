@@ -210,7 +210,16 @@ export function CategorizedInspector({
     if (targetTab !== activeTab) {
       onTabChange(targetTab);
     }
-  }, [focusField]);
+    const timer = window.setTimeout(() => {
+      const container = document.querySelector(`.categorizedInspector [data-field="${rootField}"]`);
+      const control = container?.querySelector<HTMLElement>('input, select, textarea');
+      if (control) {
+        control.focus();
+        control.scrollIntoView?.({ block: 'nearest' });
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [focusField, primary?.id]);
 
   const schemaBundle = useMemo(() => {
     if (!primary || (isMulti && !sameKind)) return null;

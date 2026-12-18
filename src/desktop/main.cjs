@@ -16,8 +16,10 @@ else
     const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
     const engine =
       app.isPackaged || fs.existsSync(exe)
-        ? startEngine(exe, [])
-        : startEngine(pythonCmd, ['-m', 'arction.editor.rpc'], { cwd: path.join(__dirname, '..') });
+        ? startEngine(exe, ['--async-events'])
+        : startEngine(pythonCmd, ['-m', 'arction.editor.rpc', '--async-events'], {
+            cwd: path.join(__dirname, '..'),
+          });
     Menu.setApplicationMenu(null);
     const win = new BrowserWindow({
       icon: path.join(__dirname, 'Arction_1.png'),

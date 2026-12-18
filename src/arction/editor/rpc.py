@@ -61,7 +61,9 @@ def _filter_params(params: Record, allowed: frozenset[str], method: str) -> Reco
     return dict(params)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    args = sys.argv[1:] if argv is None else argv
+    default_async = "--async-events" in args
     session: ProjectSession | None = None
     plan = None
     write_lock = threading.Lock()
@@ -103,6 +105,7 @@ def main() -> None:
             elif method in {"project.open", "project.create"}:
                 if session is not None:
                     session.close()
+                async_mode = bool(params.pop("async_validation", default_async))
                 if method == "project.create":
                     safe_create = _filter_params(params, _CREATE_PARAMS, method)
                     path = initialize_project(**safe_create)
@@ -111,7 +114,11 @@ def main() -> None:
                     if not isinstance(raw_path, str) or not raw_path.strip():
                         raise ValueError("Project path is required.")
                     path = Path(raw_path)
-                opened = ProjectSession(path, async_validation=True, on_event=emit_event)
+                opened = ProjectSession(
+                    path,
+                    async_validation=async_mode,
+                    on_event=emit_event if async_mode else None,
+                )
                 result = opened.call("project.getTree", {"version": 0})
                 session = opened
                 plan = None
@@ -142,9 +149,12 @@ def main() -> None:
                     ):
                         raise ValueError("Review and confirm the migration first.")
                     backup = apply_migration(plan, confirmed=True)
+                    was_async = session._async_validation
                     session.close()
                     opened = ProjectSession(
-                        session.root, async_validation=True, on_event=emit_event
+                        session.root,
+                        async_validation=was_async,
+                        on_event=emit_event if was_async else None,
                     )
                     result = {
                         "backup": str(backup),

@@ -1103,7 +1103,46 @@ def _build_safety_viewpoint(safety_rep: SafetyAnalysisReport) -> dict[str, Any]:
 
     fault_trees_out = [ft.model_dump(mode="json") for ft in safety_rep.fault_trees]
     spfs_out = [spf.model_dump(mode="json") for spf in safety_rep.single_point_faults]
-    summary_out = safety_rep.summary.model_dump(mode="json")
+    s = safety_rep.summary
+
+    def _compact_breakdown(
+        items: list[Any],
+        limit: int = 14,
+        *,
+        include_refs: bool = True,
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for it in items[:limit]:
+            out.append(
+                {
+                    "key": it.key,
+                    "label": it.label,
+                    "record_count": it.record_count,
+                    "unique_failure_modes": it.unique_failure_modes,
+                    "asil_b_to_d_count": it.asil_b_to_d_count,
+                    "chain_ids": list(it.chain_ids[:1]) if include_refs else [],
+                    "failure_mode_ids": list(it.failure_mode_ids[:2]) if include_refs else [],
+                }
+            )
+        return out
+
+    summary_out: dict[str, Any] = {
+        "scope_note": s.scope_note,
+        "total_fault_trees": s.total_fault_trees,
+        "evaluated_chains_by_asil": s.evaluated_chains_by_asil,
+        "all_asil_spf_records": s.all_asil_spf_records,
+        "asil_b_to_d_spf_records": s.asil_b_to_d_spf_records,
+        "unique_failure_mode_count": s.unique_failure_mode_count,
+        "unique_asil_b_to_d_count": s.unique_asil_b_to_d_count,
+        "multi_point_cut_set_count": s.multi_point_cut_set_count,
+        "qm_chain_spf_records": s.qm_chain_spf_records,
+        "unreviewed_fmea_count": s.unreviewed_fmea_count,
+        "by_asil": _compact_breakdown(s.by_asil, limit=6, include_refs=False),
+        "by_chain": _compact_breakdown(s.by_chain, limit=14),
+        "by_element": _compact_breakdown(s.by_element, limit=14),
+        "by_failure_mode": _compact_breakdown(s.by_failure_mode, limit=14),
+        "shared_dependencies": _compact_breakdown(s.shared_dependencies, limit=14),
+    }
 
     return {
         "fmea": fmea_out,

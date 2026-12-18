@@ -447,33 +447,69 @@ function Studio() {
     return state;
   }
 
-  async function autoCommitRow(row: Row, expectedVersion: number) {
+  const pendingCommitRef = useRef<Promise<State | undefined> | null>(null);
+  const projectRef = useRef<State | undefined>(project);
+  projectRef.current = project;
+
+  async function autoCommitRow(row: Row, expectedVersion: number): Promise<void> {
     if (!project || project.read_only) return;
     if (expectedVersion !== project.version) return;
-    const state: State = {
-      ...project,
-      ...(await api.request('entity.update', { ...row, version: expectedVersion })),
-    };
-    setProject(state);
-    setStatus(
-      state.validation_status === 'pending'
-        ? `Auto-applied v${state.version} · validating…`
-        : `Auto-applied · v${state.version}`,
-    );
+    const commitPromise = (async () => {
+      const state: State = {
+        ...project,
+        ...(await api.request('entity.update', { ...row, version: expectedVersion })),
+      };
+      projectRef.current = state;
+      setProject(state);
+      setStatus(
+        state.validation_status === 'pending'
+          ? `Auto-applied v${state.version} · validating…`
+          : `Auto-applied · v${state.version}`,
+      );
+      return state;
+    })();
+    pendingCommitRef.current = commitPromise;
+    try {
+      await commitPromise;
+    } finally {
+      if (pendingCommitRef.current === commitPromise) {
+        pendingCommitRef.current = null;
+      }
+    }
   }
 
   async function batchCommitRows(rowsToUpdate: Row[], expectedVersion: number) {
     if (!project || project.read_only) return;
     if (expectedVersion !== project.version) return;
-    const state: State = {
-      ...project,
-      ...(await api.request('project.batch', { rows: rowsToUpdate, version: expectedVersion })),
-    };
-    setProject(state);
-    setStatus(`Updated ${rowsToUpdate.length} objects · v${state.version}`);
+    const commitPromise = (async () => {
+      const state: State = {
+        ...project,
+        ...(await api.request('project.batch', { rows: rowsToUpdate, version: expectedVersion })),
+      };
+      projectRef.current = state;
+      setProject(state);
+      setStatus(`Updated ${rowsToUpdate.length} objects · v${state.version}`);
+      return state;
+    })();
+    pendingCommitRef.current = commitPromise;
+    try {
+      await commitPromise;
+    } finally {
+      if (pendingCommitRef.current === commitPromise) {
+        pendingCommitRef.current = null;
+      }
+    }
   }
   async function apply(): Promise<State | undefined> {
-    if (!draft) return project;
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.closest?.('.categorizedInspector') && activeEl.matches('input,textarea')) {
+      activeEl.blur();
+      await new Promise((resolve) => window.setTimeout(resolve, 10));
+    }
+    if (pendingCommitRef.current) {
+      await pendingCommitRef.current;
+    }
+    if (!draft) return projectRef.current;
     const id = draft.data.id ?? draft.data.failure_mode_id ?? draft.id;
     const operation = draft.create
       ? 'entity.create'

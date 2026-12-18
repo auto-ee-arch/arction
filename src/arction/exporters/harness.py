@@ -14,6 +14,7 @@ from lxml import etree
 from pydantic import BaseModel, Field
 
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.schema.harness import (
     ISO_6722_AMPACITY,
     EcuPinEndpoint,
@@ -554,12 +555,12 @@ def export_harness(
     out_dir: Path,
 ) -> tuple[list[Path], list[str]]:
     """Export deterministic `wire_list.csv` and `harness.kbl` into `out_dir`."""
-    if graph.config.schema_version == "1.2":
+    if is_native_architecture_schema(graph.config.schema_version):
         return (
             [],
             [
                 "Detailed electrical harness export (wire_list.csv / harness.kbl) is "
-                "disabled for Schema 1.2 projects (ADR 0013)."
+                "disabled for Schema 1.2+ projects (ADR 0013)."
             ],
         )
     out_dir.mkdir(parents=True, exist_ok=True)

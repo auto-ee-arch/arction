@@ -6,6 +6,7 @@ from arction.schema.architecture_resources import (
     IOAllocation,
     PowerConsumption,
     PowerFeed,
+    PowerModeBreakdown,
 )
 from arction.schema.behavior import (
     Sequence,
@@ -66,6 +67,7 @@ from arction.schema.requirements import RequirementsFile, RequirementStub
 from arction.schema.safety import FmeaRating, SafetyFile
 from arction.schema.topology import (
     ECU,
+    BusInterface,
     Connector,
     EthernetEndpoint,
     EthernetLink,
@@ -73,6 +75,8 @@ from arction.schema.topology import (
     EthernetSwitch,
     FrerStream,
     FuseChannel,
+    LinScheduleSlot,
+    LinScheduleTable,
     NetworkBus,
     Pin,
     PowerDomain,
@@ -89,6 +93,7 @@ __all__ = [
     "ArchitectureScope",
     "ArctionConfig",
     "BaseEntity",
+    "BusInterface",
     "ChannelType",
     "CommunicationBinding",
     "Connector",
@@ -122,6 +127,8 @@ __all__ = [
     "InlineConnector",
     "InlineEndpoint",
     "InterfacesFile",
+    "LinScheduleSlot",
+    "LinScheduleTable",
     "LogicalComponent",
     "NetworkBus",
     "Pin",
@@ -131,6 +138,7 @@ __all__ = [
     "PowerDomain",
     "PowerFeed",
     "PowerInput",
+    "PowerModeBreakdown",
     "RequirementStub",
     "RequirementsFile",
     "SafetyFile",

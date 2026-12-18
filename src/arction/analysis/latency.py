@@ -41,8 +41,10 @@ class BusRtaResult(BaseModel):
     bus_id: str
     bus_name: str
     bus_type: str
-    bitrate_kbps: int
-    data_bitrate_kbps: int | None = None
+    bitrate_kbps: int | float
+    data_bitrate_kbps: int | float | None = None
+    bitrate_bps: int | None = None
+    data_bitrate_bps: int | None = None
     utilization: float
     all_schedulable: bool
     frames: list[CanFrameRtaResult] = Field(default_factory=list)
@@ -108,15 +110,15 @@ def compute_frame_tx_time_ms(
       (`27` bits for `s_m <= 16` [17-bit CRC + 4-bit stuff count + 6 fixed stuff bits], `32` bits
       for `s_m > 16` [21-bit CRC + 4-bit stuff count + 7 fixed stuff bits]).
     """
-    tau_arb = 1.0 / float(bus.bitrate_kbps)
+    tau_arb = 1000.0 / float(bus.effective_bitrate_bps)
 
     if bus.bus_type == "LIN":
         base_bits = 44 + 10 * frame.dlc
         return (base_bits * tau_arb, base_bits * 1.4 * tau_arb)
 
     if bus.bus_type == "CAN_FD" and frame.is_fd:
-        data_kbps = float(bus.data_bitrate_kbps or bus.bitrate_kbps)
-        tau_data = 1.0 / data_kbps
+        data_bps = float(bus.effective_data_bitrate_bps or bus.effective_bitrate_bps)
+        tau_data = 1000.0 / data_bps
         s_m = frame.dlc
         n_arb = 49 if frame.is_extended else 30
         n_arb_stuffed = 35 if frame.is_extended else 16
@@ -203,7 +205,7 @@ def analyze_bus_rta(
         bus_frames.append(graph.frames[fid])
 
     bus_frames.sort(key=_can_priority_key)
-    tau_arb = 1.0 / float(bus.bitrate_kbps)
+    tau_arb = 1000.0 / float(bus.effective_bitrate_bps)
 
     tx_times: dict[str, tuple[float, float]] = {
         frm.id: compute_frame_tx_time_ms(frm, bus, can_stuffing=stuffing) for frm in bus_frames
@@ -442,8 +444,10 @@ def analyze_bus_rta(
         bus_id=bus.id,
         bus_name=bus.name,
         bus_type=bus.bus_type,
-        bitrate_kbps=bus.bitrate_kbps,
-        data_bitrate_kbps=bus.data_bitrate_kbps,
+        bitrate_kbps=bus.effective_bitrate_kbps,
+        data_bitrate_kbps=bus.effective_data_bitrate_kbps,
+        bitrate_bps=bus.effective_bitrate_bps,
+        data_bitrate_bps=bus.effective_data_bitrate_bps,
         utilization=round(total_util, 6),
         all_schedulable=all_sched,
         frames=results,
@@ -924,9 +928,9 @@ def render_latency_markdown(report: LatencyAnalysisReport) -> str:
         lines.extend(["", "## CAN / CAN-FD / LIN Bus Response-Time Analysis (RTA)", ""])
         for b in report.buses:
             rate = (
-                f"{b.bitrate_kbps}/{b.data_bitrate_kbps} kbps"
+                f"{b.bitrate_kbps:g}/{b.data_bitrate_kbps:g} kbps"
                 if b.data_bitrate_kbps
-                else f"{b.bitrate_kbps} kbps"
+                else f"{b.bitrate_kbps:g} kbps"
             )
             lines.append(
                 f"### `{b.bus_id}` ({b.bus_name} — {b.bus_type}, {rate}, "

@@ -9,6 +9,7 @@ from typing import ClassVar, Literal
 from arction.analysis.latency import compute_frame_tx_time_ms
 from arction.core.ethernet import ethernet_design_findings, has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.core.resource_reports import assess_graph_io
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
@@ -321,7 +322,7 @@ class OrphanOrUnroutedSignalRule(BaseRule):
         # A local hardware input supplies only its own port. It cannot source the
         # same signal for a second software input or bridge a network route.
         hardware_inputs = {}
-        if graph.config.schema_version == "1.2" and graph.io_allocations:
+        if is_native_architecture_schema(graph.config.schema_version) and graph.io_allocations:
             hardware_inputs = {
                 alloc.port_ref: alloc.channel_type
                 for alloc in assess_graph_io(graph).valid_allocations
@@ -952,13 +953,14 @@ class PhysicalNetworkRule(BaseRule):
             ))
 
         occupied: set[tuple[str, str]] = set()
-        if graph.config.schema_version == "1.2":
+        is_native = is_native_architecture_schema(graph.config.schema_version)
+        if is_native:
             for finding in ethernet_design_findings(graph):
                 message = f"{finding.code}: {finding.message}"
                 report(finding.entity_id or "", message, Severity.ERROR)
         for link in graph.sorted_values(graph.ethernet_links):
             occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
-            if graph.config.schema_version == "1.2":
+            if is_native:
                 continue
             if link.harness_ref is None:
                 report(link.id, f"'{link.name}' has no harness assignment.")
@@ -969,7 +971,7 @@ class PhysicalNetworkRule(BaseRule):
                 owner = f"{ecu.name} · {port.name}"
                 if (ecu.id, port.name) not in occupied:
                     report(ecu.id, f"'{owner}' is unused.")
-                elif not port.pins and graph.config.schema_version != "1.2":
+                elif not port.pins and not is_native:
                     report(ecu.id, f"Map connector pins for '{owner}' when available.")
 
         # A domain without a fixed VLAN can still carry VLAN-specific services.

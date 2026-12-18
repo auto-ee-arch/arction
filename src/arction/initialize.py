@@ -6,11 +6,15 @@ import re
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ruamel.yaml import YAML
 
-from arction.core.loader import LAYER_SPECS
+from arction.core.loader import (
+    DEFAULT_SCHEMA_VERSION,
+    LAYER_SPECS,
+    is_native_architecture_schema,
+)
 from arction.schema.project import ArctionConfig
 from arction.schema.topology import TopologyFile
 from arction.schema.variants import VehicleVariant
@@ -58,7 +62,7 @@ def _ethernet(
     if layout == "cascade" and count < 4:
         raise ValueError("A cascade needs at least four ECUs for two embedded switches.")
     if layout in {"ring", "dual_star", "custom"} and not architecture_only:
-        raise ValueError("Advanced topology layouts require Schema 1.2.")
+        raise ValueError("Advanced topology layouts require Schema 1.2 or newer.")
     if layout in {"ring", "dual_star"} and count < 3:
         raise ValueError("Ring and dual star each need at least three ECUs.")
     if speed not in {100, 1000} or not 1 <= vlan <= 4094:
@@ -213,23 +217,31 @@ def generate_topology(
             "id": _unique("bus:" + name.lower().replace(" ", "_"), used),
             "name": name,
             "bus_type": kind,
-            "bitrate_kbps": BITRATES[kind],
             "nodes": nodes,
             "req_refs": req_refs or [],
         }
-        if kind == "CAN_FD":
-            record["data_bitrate_kbps"] = 2000
+        if is_native_architecture_schema(schema_version) and schema_version != "1.2":
+            record["bitrate_bps"] = BITRATES[kind] * 1000
+            if kind == "CAN_FD":
+                record["data_bitrate_bps"] = 2_000_000
+        else:
+            record["bitrate_kbps"] = BITRATES[kind]
+            if kind == "CAN_FD":
+                record["data_bitrate_kbps"] = 2000
         networks.append(record)
         return record
 
     backbone = bus(network, network.replace("_", " "), [ecu["id"] for ecu in ecus])
     if network == "AUTOMOTIVE_ETHERNET":
-        backbone.update(bitrate_kbps=speed_mbps * 1000, vlan_id=vlan)
+        if is_native_architecture_schema(schema_version) and schema_version != "1.2":
+            backbone.update(bitrate_bps=speed_mbps * 1_000_000, vlan_id=vlan)
+        else:
+            backbone.update(bitrate_kbps=speed_mbps * 1000, vlan_id=vlan)
         topology["ethernet_links"] = _ethernet(
             ecus, used, ethernet_layout, speed_mbps, vlan, switch_ports,
-            schema_version == "1.2", custom_edges,
+            is_native_architecture_schema(schema_version), custom_edges,
         )
-        if schema_version == "1.2":
+        if is_native_architecture_schema(schema_version):
             backbone["modeling_stage"] = "physical"
             if ethernet_layout == "ring":
                 backbone["standby_link_refs"] = [topology["ethernet_links"][-1]["id"]]
@@ -312,13 +324,14 @@ def initialize_project(
     local_buses: list[str] | None = None,
     custom_edges: list[tuple[int, int]] | None = None,
     additional_buses: list[str] | None = None,
+    schema_version: Literal["1.2", "1.3"] = DEFAULT_SCHEMA_VERSION,
 ) -> Path:
     """Create an architecture in a new or empty directory and return its absolute path."""
     root = Path(path).expanduser().absolute()
     trims = _variants(variants or ["Default"])
     config = ArctionConfig(
         project_name=(root.name if name is None else name).strip(),
-        schema_version="1.2",
+        schema_version=schema_version,
         description=description,
         author=author,
         project_version=project_version,

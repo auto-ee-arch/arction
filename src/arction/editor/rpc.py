@@ -139,7 +139,13 @@ def main(argv: list[str] | None = None) -> None:
                     raise ValueError("Save your project and resolve recovery before migration.")
                 if method == "project.migrationPreview":
                     plan = None
-                    plan = preview_migration(session.root, expected_sources=session.base)
+                    raw_target = params.get("target_version")
+                    target_ver = (
+                        str(raw_target) if isinstance(raw_target, str) and raw_target else None
+                    )
+                    plan = preview_migration(
+                        session.root, expected_sources=session.base, target_version=target_ver
+                    )
                     result = plan.report()
                 else:
                     if (

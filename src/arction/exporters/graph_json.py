@@ -18,7 +18,7 @@ from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
 from arction.analysis.traceability import build_trace_matrix
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
-from arction.core.loader import LoadedProject, load_project
+from arction.core.loader import LoadedProject, is_native_architecture_schema, load_project
 from arction.core.readiness import Coverage, assess_architecture
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
@@ -222,8 +222,14 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "name": bus.name,
                 "description": bus.description,
                 "bus_type": bus.bus_type,
-                "bitrate_kbps": bus.bitrate_kbps,
-                "data_bitrate_kbps": bus.data_bitrate_kbps,
+                "bitrate_kbps": bus.effective_bitrate_kbps,
+                "data_bitrate_kbps": bus.effective_data_bitrate_kbps,
+                "bitrate_bps": bus.effective_bitrate_bps,
+                **(
+                    {"data_bitrate_bps": bus.effective_data_bitrate_bps}
+                    if bus.effective_data_bitrate_bps is not None
+                    else {}
+                ),
                 "vlan_id": bus.vlan_id,
                 "security_zone": bus.security_zone,
                 "wake_capable": bus.wake_capable,
@@ -320,7 +326,15 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "asil": frm.asil.value,
                 "req_refs": sorted(frm.req_refs),
                 "e2e_protection": (
-                    frm.e2e_protection.model_dump(mode="json") if frm.e2e_protection else None
+                    frm.e2e_protection.model_dump(mode="json", exclude_defaults=True)
+                    | {
+                        "profile": frm.e2e_protection.profile.value,
+                        "data_id": frm.e2e_protection.data_id,
+                        "crc_signal_ref": frm.e2e_protection.crc_signal_ref,
+                        "counter_signal_ref": frm.e2e_protection.counter_signal_ref,
+                    }
+                    if frm.e2e_protection
+                    else None
                 ),
                 "bindings": bindings_for_frame,
                 "bit_layout": {
@@ -522,7 +536,7 @@ def _endpoint_label(end: Endpoint) -> str:
 
 
 def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     pinout_by_key = (
         {}
         if is_schema_1_2
@@ -580,6 +594,7 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     ecu.power_in.model_dump(
                         mode="json",
                         exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                        exclude_none=True,
                     )
                     if ecu.power_in
                     else None
@@ -588,12 +603,17 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     ecu.power_in_redundant.model_dump(
                         mode="json",
                         exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                        exclude_none=True,
                     )
                     if ecu.power_in_redundant
                     else None
                 ),
                 **(
-                    {"power_consumption": ecu.power_consumption.model_dump(mode="json")}
+                    {
+                        "power_consumption": ecu.power_consumption.model_dump(
+                            mode="json", exclude_none=True
+                        )
+                    }
                     if ecu.power_consumption is not None
                     else {}
                 ),
@@ -601,10 +621,21 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 **(
                     {
                         "hardware_channels": [
-                            ch.model_dump(mode="json") for ch in ecu.hardware_channels
+                            ch.model_dump(mode="json", exclude_none=True)
+                            for ch in ecu.hardware_channels
                         ]
                     }
                     if ecu.hardware_channels
+                    else {}
+                ),
+                **(
+                    {
+                        "bus_interfaces": [
+                            iface.model_dump(mode="json", exclude_none=True)
+                            for iface in ecu.bus_interfaces
+                        ]
+                    }
+                    if ecu.bus_interfaces
                     else {}
                 ),
                 "req_refs": sorted(ecu.req_refs),
@@ -642,8 +673,14 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "id": bus.id,
             "name": bus.name,
             "bus_type": bus.bus_type,
-            "bitrate_kbps": bus.bitrate_kbps,
-            "data_bitrate_kbps": bus.data_bitrate_kbps,
+            "bitrate_kbps": bus.effective_bitrate_kbps,
+            "data_bitrate_kbps": bus.effective_data_bitrate_kbps,
+            "bitrate_bps": bus.effective_bitrate_bps,
+            **(
+                {"data_bitrate_bps": bus.effective_data_bitrate_bps}
+                if bus.effective_data_bitrate_bps is not None
+                else {}
+            ),
             "vlan_id": bus.vlan_id,
             "wake_capable": bus.wake_capable,
             "nodes": sorted(set(bus.nodes)),
@@ -780,7 +817,7 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
         **(
             {
                 "io_allocations": [
-                    io.model_dump(mode="json")
+                    io.model_dump(mode="json", exclude_none=True)
                     for io in graph.sorted_values(graph.io_allocations)
                 ]
             }
@@ -870,7 +907,7 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "status": status,
                     **(
                         {"wire_gauge_mm2": ch.wire_gauge_mm2}
-                        if graph.config.schema_version != "1.2"
+                        if not is_native_architecture_schema(graph.config.schema_version)
                         else {}
                     ),
                     "wake_capable": ch.wake_capable,
@@ -1296,7 +1333,7 @@ def _build_traceability(
             link(route.gateway_ecu_ref, route.target_frame_ref)
             link(route.id, route.target_frame_ref)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     if not is_schema_1_2:
         for pinout in graph.pinouts.values():
             link(pinout.ecu_ref, pinout.id)
@@ -1521,7 +1558,7 @@ def _build_search_index(
                 "id": bus.id,
                 "kind": "bus",
                 "name": bus.name,
-                "subtitle": f"{bus.bus_type} {bus.bitrate_kbps} kbps",
+                "subtitle": f"{bus.bus_type} {bus.effective_bitrate_kbps:g} kbps",
                 "asil": bus.asil.value,
                 "viewpoint": "network",
                 "req_refs": sorted(bus.req_refs),
@@ -1770,7 +1807,8 @@ def _build_entities_index(
             "hash": _canonical_hash(dump),
             "summary": {
                 "bus_type": bus.bus_type,
-                "bitrate_kbps": bus.bitrate_kbps,
+                "bitrate_kbps": bus.effective_bitrate_kbps,
+                "bitrate_bps": bus.effective_bitrate_bps,
                 "vlan_id": bus.vlan_id,
                 "node_count": len(bus.nodes),
             },
@@ -1846,7 +1884,7 @@ def _build_entities_index(
                 "latency_ms": route.latency_ms,
             },
         }
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     if not is_schema_1_2:
         for pinout in graph.sorted_values(graph.pinouts):
             dump = pinout.model_dump(mode="json")
@@ -2012,7 +2050,7 @@ def build_graph_json_payload(
     )
     entities = _build_entities_index(graph, safety_rep)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     counts = {
         "requirements": len(graph.requirements),
         "functions": len(graph.functions),

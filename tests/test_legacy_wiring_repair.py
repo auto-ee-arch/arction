@@ -22,7 +22,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "profile"))
     root = tmp_path / "Mixed wiring"
     (root / "topology").mkdir(parents=True)
-    (root / "arction.yaml").write_bytes(b"schema_version: '1.2'\r\nproject_name: Mixed\r\n")
+    (root / "arction.yaml").write_bytes(b"schema_version: '1.3'\r\nproject_name: Mixed\r\n")
     (root / "topology/ecu.yaml").write_text(
         """ecus:
   - id: ecu:front
@@ -62,11 +62,11 @@ def test_repair_groups_185_fields_and_preserves_native_model(project: Path) -> N
   - id: bus:auto
     name: Automatic
     bus_type: AUTOMOTIVE_ETHERNET
-    bitrate_kbps: 100000
+    bitrate_bps: 100000000
   - id: bus:explicit
     name: Explicit
     bus_type: AUTOMOTIVE_ETHERNET
-    bitrate_kbps: 100000
+    bitrate_bps: 100000000
     modeling_stage: logical
 """
     topology.write_bytes(content.replace("\n", "\r\n").encode("utf-8-sig"))

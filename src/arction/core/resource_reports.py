@@ -194,7 +194,7 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             channel_rows.append(
                 {
                     "ecu_ref": ecu_id,
-                    **channel.model_dump(mode="json"),
+                    **channel.model_dump(mode="json", exclude_none=True),
                     "used": used,
                     "available": available,
                 }
@@ -229,6 +229,8 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             "recommendations": recommendations,
             "channels": channel_rows,
             "inventory": inventory,
-            "allocations": [allocation.model_dump(mode="json") for allocation in allocations],
+            "allocations": [
+                allocation.model_dump(mode="json", exclude_none=True) for allocation in allocations
+            ],
         },
     }

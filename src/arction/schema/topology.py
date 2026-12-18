@@ -15,6 +15,7 @@ from arction.schema.common import (
     ConnId,
     EcuId,
     EthernetLinkId,
+    FrameId,
     HarnessId,
     Identifier,
     PowerId,
@@ -65,6 +66,9 @@ class PowerInput(StrictModel):
     max_current_a: float = Field(gt=0.0)
     connector_id: ConnId | None = None
     pin: str | None = Field(default=None, min_length=1)
+    return_path_ref: PowerId | None = None
+    switchover_time_ms: float | None = Field(default=None, ge=0.0)
+    backup_runtime_min: float | None = Field(default=None, gt=0.0)
 
     @model_validator(mode="after")
     def _validate_pin_pair(self) -> PowerInput:
@@ -73,6 +77,39 @@ class PowerInput(StrictModel):
                 f"PowerInput for '{self.source_ref}' must specify both 'connector_id' and 'pin' "
                 "or neither"
             )
+        return self
+
+
+class BusInterface(StrictModel):
+    """Architecture-level ECU communication controller / transceiver port resource (ADR 0035)."""
+
+    id: Identifier
+    protocol: Literal["CAN", "CAN_FD", "LIN", "AUTOMOTIVE_ETHERNET"]
+    controller: str = ""
+    transceiver: str = ""
+    max_bitrate_bps: int | None = Field(default=None, gt=0)
+    max_data_bitrate_bps: int | None = Field(default=None, gt=0)
+    connector_label: str | None = None
+    pin_label: str | None = None
+    shared_group: Identifier | None = None
+    reserved: bool = False
+    assigned_bus_ref: BusId | None = None
+
+    @model_validator(mode="after")
+    def _validate_interface_rates(self) -> BusInterface:
+        if self.max_data_bitrate_bps is not None:
+            if self.protocol != "CAN_FD":
+                raise ValueError(
+                    f"BusInterface '{self.id}' max_data_bitrate_bps is only valid for CAN_FD"
+                )
+            if (
+                self.max_bitrate_bps is not None
+                and self.max_data_bitrate_bps < self.max_bitrate_bps
+            ):
+                raise ValueError(
+                    f"BusInterface '{self.id}' max_data_bitrate_bps ({self.max_data_bitrate_bps}) "
+                    f"must be >= max_bitrate_bps ({self.max_bitrate_bps})"
+                )
         return self
 
 
@@ -130,6 +167,7 @@ class ECU(BaseEntity):
     power_consumption: PowerConsumption | None = None
     power_redundant: bool = False
     hardware_channels: list[HardwareChannel] = Field(default_factory=list)
+    bus_interfaces: list[BusInterface] = Field(default_factory=list)
     connectors: list[Connector] = Field(default_factory=list)
     ethernet_ports: list[EthernetPort] = Field(default_factory=list)
     ethernet_switches: list[EthernetSwitch] = Field(default_factory=list)
@@ -171,7 +209,35 @@ class ECU(BaseEntity):
                     f"ECU '{self.id}' power_in and power_in_redundant cannot share pin "
                     f"({self.power_in.connector_id}, {self.power_in.pin})"
                 )
+        seen_if: set[str] = set()
+        for iface in self.bus_interfaces:
+            if iface.id in seen_if:
+                raise ValueError(
+                    f"ECU '{self.id}' declares duplicate bus_interface id '{iface.id}'"
+                )
+            seen_if.add(iface.id)
         return self
+
+
+class LinScheduleSlot(StrictModel):
+    """Ordered slot entry in a LIN schedule table (ADR 0036)."""
+
+    frame_ref: FrameId | None = None
+    slot_type: Literal["unconditional", "event_triggered", "sporadic", "diagnostic"] = (
+        "unconditional"
+    )
+    delay_ms: float = Field(gt=0.0)
+    jitter_ms: float = Field(default=0.0, ge=0.0)
+    description: str = ""
+
+
+class LinScheduleTable(StrictModel):
+    """Named LIN schedule table for a specific operating mode (ADR 0036)."""
+
+    id: Identifier
+    name: str = Field(min_length=1)
+    operating_mode: Identifier = "normal"
+    slots: list[LinScheduleSlot] = Field(default_factory=list)
 
 
 class FrerStream(StrictModel):
@@ -190,8 +256,10 @@ class NetworkBus(BaseEntity):
 
     id: BusId
     bus_type: Literal["CAN", "CAN_FD", "LIN", "AUTOMOTIVE_ETHERNET"]
-    bitrate_kbps: int = Field(gt=0)
+    bitrate_kbps: int | None = Field(default=None, gt=0)
     data_bitrate_kbps: int | None = Field(default=None, gt=0)
+    bitrate_bps: int | None = Field(default=None, gt=0)
+    data_bitrate_bps: int | None = Field(default=None, gt=0)
     vlan_id: int | None = Field(default=None, ge=1, le=4094)
     security_zone: str | None = Field(default=None, min_length=1)
     wake_capable: bool = False
@@ -203,9 +271,42 @@ class NetworkBus(BaseEntity):
     redundancy_requirement: Literal["none", "single_link_tolerant"] = "none"
     standby_link_refs: list[EthernetLinkId] = Field(default_factory=list)
     frer_streams: list[FrerStream] = Field(default_factory=list)
+    lin_master_ref: EcuId | None = None
+    lin_schedule_tables: list[LinScheduleTable] = Field(default_factory=list)
+
+    @property
+    def effective_bitrate_bps(self) -> int:
+        if self.bitrate_bps is not None:
+            return self.bitrate_bps
+        assert self.bitrate_kbps is not None
+        return self.bitrate_kbps * 1000
+
+    @property
+    def effective_data_bitrate_bps(self) -> int | None:
+        if self.data_bitrate_bps is not None:
+            return self.data_bitrate_bps
+        if self.data_bitrate_kbps is not None:
+            return self.data_bitrate_kbps * 1000
+        return None
+
+    @property
+    def effective_bitrate_kbps(self) -> int | float:
+        bps = self.effective_bitrate_bps
+        return bps // 1000 if bps % 1000 == 0 else bps / 1000.0
+
+    @property
+    def effective_data_bitrate_kbps(self) -> int | float | None:
+        data_bps = self.effective_data_bitrate_bps
+        if data_bps is None:
+            return None
+        return data_bps // 1000 if data_bps % 1000 == 0 else data_bps / 1000.0
 
     @model_validator(mode="after")
     def _validate_bus_constraints(self) -> NetworkBus:
+        if self.bitrate_bps is None and self.bitrate_kbps is None:
+            raise ValueError(
+                f"NetworkBus '{self.id}' must specify 'bitrate_bps' or 'bitrate_kbps'"
+            )
         if (
             self.max_bus_load_warn is not None
             and self.max_bus_load_error is not None
@@ -223,15 +324,30 @@ class NetworkBus(BaseEntity):
             self.standby_link_refs or self.frer_streams or self.redundancy_requirement != "none"
         ):
             raise ValueError("Ethernet forwarding configuration requires an Ethernet network")
-        if self.data_bitrate_kbps is not None:
+        if self.bus_type != "LIN" and (
+            self.lin_master_ref is not None or self.lin_schedule_tables
+        ):
+            raise ValueError(
+                f"NetworkBus '{self.id}' LIN master/schedule configuration requires bus_type='LIN'"
+            )
+        seen_tables: set[str] = set()
+        for table in self.lin_schedule_tables:
+            if table.id in seen_tables:
+                raise ValueError(
+                    f"NetworkBus '{self.id}' declares duplicate lin_schedule_table id '{table.id}'"
+                )
+            seen_tables.add(table.id)
+        if self.data_bitrate_kbps is not None or self.data_bitrate_bps is not None:
             if self.bus_type != "CAN_FD":
                 raise ValueError(
-                    f"NetworkBus '{self.id}' data_bitrate_kbps is only valid for CAN_FD buses"
+                    f"NetworkBus '{self.id}' data bitrate is only valid for CAN_FD buses"
                 )
-            if self.data_bitrate_kbps < self.bitrate_kbps:
+            eff_arb = self.effective_bitrate_bps
+            eff_data = self.effective_data_bitrate_bps
+            if eff_data is not None and eff_data < eff_arb:
                 raise ValueError(
-                    f"NetworkBus '{self.id}' data_bitrate_kbps ({self.data_bitrate_kbps}) "
-                    f"must be >= bitrate_kbps ({self.bitrate_kbps})"
+                    f"NetworkBus '{self.id}' data bitrate ({eff_data} bit/s) "
+                    f"must be >= arbitration bitrate ({eff_arb} bit/s)"
                 )
         return self
 
@@ -262,6 +378,9 @@ class PowerDomain(BaseEntity):
     capacity_w: float | None = Field(default=None, gt=0.0)
     source_capacity_w: float | None = Field(default=None, gt=0.0)
     host_ecu_ref: EcuId | None = None
+    return_path_ref: PowerId | None = None
+    switchover_time_ms: float | None = Field(default=None, ge=0.0)
+    backup_runtime_min: float | None = Field(default=None, gt=0.0)
     channels: list[FuseChannel] = Field(default_factory=list)
 
 

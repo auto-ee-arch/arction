@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from arction.core.loader import is_future_schema_version
+from arction.core.loader import is_future_schema_version, is_native_architecture_schema
 from arction.drc.base import ValidationCancelledError
 from arction.editor.documents import (
     LAYERS,
@@ -353,8 +353,9 @@ class ProjectSession:
             raise ValueError("Expected object properties.")
         if create:
             kind, name = p["kind"], p["file"]
-            if self.rows[0]["data"].get("schema_version") == "1.2" and kind not in NATIVE_LAYERS:
-                raise ValueError("This object type is not available in schema 1.2.")
+            schema_ver = self.rows[0]["data"].get("schema_version")
+            if is_native_architecture_schema(schema_ver) and kind not in NATIVE_LAYERS:
+                raise ValueError(f"This object type is not available in schema {schema_ver}.")
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -603,7 +604,7 @@ class ProjectSession:
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
-            native = self.rows[0]["data"].get("schema_version") == "1.2"
+            native = is_native_architecture_schema(self.rows[0]["data"].get("schema_version"))
             return {
                 **self.state(),
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,

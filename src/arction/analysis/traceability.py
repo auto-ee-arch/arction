@@ -16,6 +16,7 @@ from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
 
 if TYPE_CHECKING:
     from arction.core.graph import ArchitectureGraph
+from arction.schema.project import is_native_architecture_schema
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]")
 
@@ -349,7 +350,7 @@ def compute_entity_artifacts(
     for tc in graph.sorted_values(graph.timing_constraints):
         mapping[tc.id] = _keep(["timing/latency.json", "sysmlv2/model.json"])
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     harness_artifacts = [] if is_schema_1_2 else ["harness/wire_list.csv", "harness/harness.kbl"]
     harness_csv = [] if is_schema_1_2 else ["harness/wire_list.csv"]
 

@@ -2,11 +2,50 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 from arction.schema.common import Identifier, StrictModel
+
+SUPPORTED_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1", "1.2", "1.3")
+MAX_SUPPORTED_SCHEMA_VERSION: Literal["1.3"] = "1.3"
+DEFAULT_SCHEMA_VERSION: Literal["1.3"] = "1.3"
+_SEMVER_RE = re.compile(r"^\d+(?:\.\d+)+$")
+
+
+def parse_schema_version(raw: object) -> tuple[int, ...] | None:
+    """Parse a dotted numeric schema version like '1.2', '1.3', or '2.0'."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not _SEMVER_RE.fullmatch(text):
+        return None
+    return tuple(int(part) for part in text.split("."))
+
+
+def is_native_architecture_schema(raw: object) -> bool:
+    """Return True for Schema 1.2+ native architecture versions (ADR 0012-0034)."""
+    parsed = parse_schema_version(raw)
+    if parsed is None:
+        return False
+    width = max(len(parsed), 2)
+    lhs = parsed + (0,) * (width - len(parsed))
+    rhs = (1, 2) + (0,) * (width - 2)
+    return lhs >= rhs
+
+
+def is_future_schema_version(raw: object) -> bool:
+    """Return True if raw is a valid semantic version strictly newer than supported maximum."""
+    parsed = parse_schema_version(raw)
+    ceiling = parse_schema_version(MAX_SUPPORTED_SCHEMA_VERSION)
+    if parsed is None or ceiling is None:
+        return False
+    width = max(len(parsed), len(ceiling))
+    lhs = parsed + (0,) * (width - len(parsed))
+    rhs = ceiling + (0,) * (width - len(ceiling))
+    return lhs > rhs
 
 
 class DRCSettings(StrictModel):
@@ -167,7 +206,7 @@ class ArctionConfig(StrictModel):
     design_scope: str | None = Field(default=None, min_length=1)
     author: str = ""
     project_version: str = ""
-    schema_version: Literal["1.0", "1.1", "1.2"] = "1.0"
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3"] = "1.0"
     description: str = ""
     architecture_scope: ArchitectureScope | None = None
     release_policy: ReleasePolicy | None = None

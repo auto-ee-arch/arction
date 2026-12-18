@@ -20,6 +20,7 @@ from arction.schema.project import (
 
 if TYPE_CHECKING:
     from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 
 Status = Literal["passed", "warning", "failed", "not_assessed", "not_applicable", "blocked"]
 
@@ -738,7 +739,7 @@ def assess_architecture(
     rows: list[Coverage] = []
     raw_blockers: list[Coverage] = []
     networks: dict[str, EthernetAnalysis] = {}
-    new_policy = graph.config.schema_version == "1.2" or policy is not None
+    new_policy = is_native_architecture_schema(graph.config.schema_version) or policy is not None
 
     def record(
         key: str,
@@ -978,7 +979,10 @@ def require_release_ready(
     check_date: date | None = None,
 ) -> Readiness | None:
     """Apply the same policy after structural validation and DRC at either entry point."""
-    if graph.config.schema_version != "1.2" and graph.config.release_policy is None:
+    if (
+        not is_native_architecture_schema(graph.config.schema_version)
+        and graph.config.release_policy is None
+    ):
         return None
     from arction.core.resource_reports import build_resource_report
 

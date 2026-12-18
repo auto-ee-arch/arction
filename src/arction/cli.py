@@ -31,7 +31,7 @@ from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
 from arction.core.diff import diff_architectures, render_diff_markdown
-from arction.core.loader import export_json_schemas
+from arction.core.loader import export_json_schemas, is_native_architecture_schema
 from arction.core.readiness import assess_architecture, require_release_ready
 from arction.core.resource_reports import build_resource_report
 from arction.drc import create_default_engine
@@ -118,7 +118,7 @@ def check(
             f"{len(graph.chains)} chains, {len(graph.signals)} signals, "
             f"{len(graph.frames)} frames, {len(graph.ecus)} ECUs, {len(graph.buses)} buses."
         )
-        if graph.config.schema_version == "1.2":
+        if is_native_architecture_schema(graph.config.schema_version):
             console.print(
                 "Schema and references checked. See architecture-report for release readiness."
             )

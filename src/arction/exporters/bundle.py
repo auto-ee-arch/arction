@@ -11,6 +11,7 @@ from arction.analysis.latency import analyze_latency, render_latency_markdown
 from arction.analysis.safety import analyze_safety, export_safety_artifacts
 from arction.analysis.traceability import export_traceability
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.core.readiness import assess_architecture
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_ecu_graph
@@ -96,7 +97,7 @@ def build_variant_bundle(
         graph, out_dir / "safety", variant=variant_id, report=safety_rep
     )
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
-    if graph.config.schema_version != "1.2":
+    if not is_native_architecture_schema(graph.config.schema_version):
         export_harness(graph, out_dir / "harness")
     export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
 
@@ -145,7 +146,7 @@ def build_ecu_slice_bundle(
         export_wireshark(sliced, out_dir / "wireshark")
     scope = f"Tier-1 ECU Slice `{ecu_id}`" + (f" (Variant `{variant_id}`)" if variant_id else "")
     export_icd(sliced, out_dir / "icd.md", scope_label=scope)
-    if graph.config.schema_version != "1.2":
+    if not is_native_architecture_schema(graph.config.schema_version):
         harness_dir = out_dir / "harness"
         harness_dir.mkdir(parents=True, exist_ok=True)
         wire_res = derive_wires(sliced)

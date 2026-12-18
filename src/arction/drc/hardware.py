@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import parse_port_ref
 from arction.schema.harness import EcuPinEndpoint, FuseEndpoint, max_ampacity_a
@@ -73,7 +74,7 @@ class PinCapabilityMatchRule(BaseRule):
                                 ),
                             )
                         )
-                    if pin.role == "ETH_100BASE_T1" and bus.bitrate_kbps > 100_000:
+                    if pin.role == "ETH_100BASE_T1" and bus.effective_bitrate_bps > 100_000_000:
                         findings.append(
                             Finding(
                                 rule_id=self.rule_id,
@@ -81,8 +82,9 @@ class PinCapabilityMatchRule(BaseRule):
                                 entity_id=pinout.id,
                                 location=loc,
                                 message=(
-                                    f"PinoutMapping '{pinout.id}' binds {bus.bitrate_kbps} kbps "
-                                    f"Ethernet bus '{bus.id}' to 100 Mbps pin role 'ETH_100BASE_T1'"
+                                    f"PinoutMapping '{pinout.id}' binds "
+                                    f"{bus.effective_bitrate_kbps:g} kbps Ethernet bus '{bus.id}' "
+                                    "to 100 Mbps pin role 'ETH_100BASE_T1'"
                                 ),
                             )
                         )
@@ -634,7 +636,7 @@ class ArchitectureResourcesRule(BaseRule):
     )
 
     def check(self, graph: ArchitectureGraph) -> list[Finding]:
-        if graph.config.schema_version != "1.2":
+        if not is_native_architecture_schema(graph.config.schema_version):
             return []
         from arction.core.resource_reports import build_resource_report
 

@@ -131,7 +131,7 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
     master_name = ecu_names[master_ecu_id] if master_ecu_id is not None else "LIN_Master"
     slave_names = sorted(name for eid, name in ecu_names.items() if eid != master_ecu_id)
 
-    speed_kbps = bus.bitrate_kbps
+    speed_kbps = bus.effective_bitrate_bps / 1000.0
     lines: list[str] = [
         "LIN_description_file;",
         'LIN_protocol_version = "2.1";',

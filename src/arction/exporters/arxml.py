@@ -10,6 +10,7 @@ from typing import cast
 from lxml import etree
 
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.schema.deployment import CommunicationBinding
 from arction.schema.interfaces import (
     Frame,
@@ -640,7 +641,7 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
         _add_sdg(ecu_ad, "Arction:ECU", ecu_meta)
         # Preserve physical wiring in named metadata groups. Ethernet clusters
         # and service endpoints continue to describe the logical networks.
-        is_schema_1_2 = graph.config.schema_version == "1.2"
+        is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
         for eth in sorted(ecu.ethernet_ports, key=lambda p: p.name):
             eth_json = eth.model_dump_json(
                 exclude={"connector_id", "pins"} if is_schema_1_2 else set()
@@ -790,12 +791,14 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
             bus_meta: list[tuple[str, str]] = [
                 ("arction_id", bus.id),
                 ("bus_type", bus.bus_type),
-                ("bitrate_kbps", str(bus.bitrate_kbps)),
+                ("bitrate_kbps", f"{bus.effective_bitrate_kbps:g}"),
+                ("bitrate_bps", str(bus.effective_bitrate_bps)),
                 ("asil", bus.asil.value),
                 ("wake_capable", str(bus.wake_capable).lower()),
             ]
-            if bus.data_bitrate_kbps is not None:
-                bus_meta.append(("data_bitrate_kbps", str(bus.data_bitrate_kbps)))
+            if bus.effective_data_bitrate_bps is not None:
+                bus_meta.append(("data_bitrate_kbps", f"{bus.effective_data_bitrate_kbps:g}"))
+                bus_meta.append(("data_bitrate_bps", str(bus.effective_data_bitrate_bps)))
             _add_sdg(c_ad, "Arction:Bus", bus_meta)
             for member, controller in sorted(bus.controller_names.items()):
                 _add_sdg(
@@ -805,17 +808,17 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
             if bus.bus_type == "LIN":
                 vars_el = _sub(cluster, "LIN-CLUSTER-VARIANTS")
                 cond_el = _sub(vars_el, "LIN-CLUSTER-CONDITIONAL")
-                _sub(cond_el, "BAUDRATE", str(bus.bitrate_kbps * 1000))
+                _sub(cond_el, "BAUDRATE", str(bus.effective_bitrate_bps))
                 _sub(cond_el, "PROTOCOL-NAME", "LIN")
                 pchs = _sub(cond_el, "PHYSICAL-CHANNELS")
                 pch = _sub(pchs, "LIN-PHYSICAL-CHANNEL")
             else:
                 vars_el = _sub(cluster, "CAN-CLUSTER-VARIANTS")
                 cond_el = _sub(vars_el, "CAN-CLUSTER-CONDITIONAL")
-                _sub(cond_el, "BAUDRATE", str(bus.bitrate_kbps * 1000))
+                _sub(cond_el, "BAUDRATE", str(bus.effective_bitrate_bps))
                 if bus.bus_type == "CAN_FD":
-                    fd_kbps = bus.data_bitrate_kbps or bus.bitrate_kbps
-                    _sub(cond_el, "CAN-FD-BAUDRATE", str(fd_kbps * 1000))
+                    fd_bps = bus.effective_data_bitrate_bps or bus.effective_bitrate_bps
+                    _sub(cond_el, "CAN-FD-BAUDRATE", str(fd_bps))
                 _sub(cond_el, "PROTOCOL-NAME", "CAN")
                 _sub(cond_el, "PROTOCOL-VERSION", "FD" if bus.bus_type == "CAN_FD" else "2.0")
                 pchs = _sub(cond_el, "PHYSICAL-CHANNELS")
@@ -916,7 +919,8 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
             eth_meta: list[tuple[str, str]] = [
                 ("arction_id", bus.id),
                 ("bus_type", bus.bus_type),
-                ("bitrate_kbps", str(bus.bitrate_kbps)),
+                ("bitrate_kbps", f"{bus.effective_bitrate_kbps:g}"),
+                ("bitrate_bps", str(bus.effective_bitrate_bps)),
                 ("asil", bus.asil.value),
                 ("wake_capable", str(bus.wake_capable).lower()),
             ]

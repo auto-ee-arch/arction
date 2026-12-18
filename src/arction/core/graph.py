@@ -10,7 +10,7 @@ import networkx as nx
 
 from arction.core.design import validate_design
 from arction.core.ethernet import validate_physical_network
-from arction.core.loader import Diagnostic, LoadedProject
+from arction.core.loader import Diagnostic, LoadedProject, is_native_architecture_schema
 from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_variant_spec
 from arction.schema.architecture_resources import IOAllocation
 from arction.schema.behavior import Sequence as BehaviorSequence
@@ -1051,6 +1051,19 @@ def build_graph(
             _validate_power_input(ecu.power_in, "power_in", ecu, loc)
         if ecu.power_in_redundant is not None:
             _validate_power_input(ecu.power_in_redundant, "power_in_redundant", ecu, loc)
+        for iface in ecu.bus_interfaces:
+            if iface.assigned_bus_ref is not None and iface.assigned_bus_ref not in graph.buses:
+                errors.append(
+                    Diagnostic(
+                        code="GRAPH-REF",
+                        message=(
+                            f"ECU '{ecu.id}' bus_interface '{iface.id}' assigned_bus_ref "
+                            f"references unknown bus '{iface.assigned_bus_ref}'"
+                        ),
+                        location=loc,
+                        entity_id=ecu.id,
+                    )
+                )
 
         seen_conns: set[str] = set()
         for conn in ecu.connectors:
@@ -1154,6 +1167,32 @@ def build_graph(
                                 entity_id=bus.id,
                             )
                         )
+        if bus.lin_master_ref is not None and bus.lin_master_ref not in graph.ecus:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-REF",
+                    message=(
+                        f"Bus '{bus.id}' lin_master_ref references unknown ECU "
+                        f"'{bus.lin_master_ref}'"
+                    ),
+                    location=loc,
+                    entity_id=bus.id,
+                )
+            )
+        for sched in bus.lin_schedule_tables:
+            for slot_idx, slot in enumerate(sched.slots):
+                if slot.frame_ref is not None and slot.frame_ref not in graph.frames:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-REF",
+                            message=(
+                                f"Bus '{bus.id}' LIN schedule '{sched.id}' slot {slot_idx} "
+                                f"references unknown frame '{slot.frame_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=bus.id,
+                        )
+                    )
 
     domain_dependencies = nx.DiGraph()
     for domain in graph.sorted_values(graph.power_domains):
@@ -2085,7 +2124,9 @@ def build_graph(
                 )
 
     for issue in validate_design(graph):
-        if graph.config.schema_version == "1.2" and issue.code.startswith("DESIGN-"):
+        if is_native_architecture_schema(graph.config.schema_version) and issue.code.startswith(
+            "DESIGN-"
+        ):
             graph.design_findings.append(issue)
         else:
             errors.append(issue)

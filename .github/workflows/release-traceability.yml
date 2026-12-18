@@ -39,11 +39,11 @@ jobs:
 
       - name: Validate & compile full Phase 3 release bundles (--all-variants)
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
             check examples/auto_headlight_poc --all-variants
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
             drc examples/auto_headlight_poc --strict --all-variants
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
             build examples/auto_headlight_poc --all-variants --out dist/release
 
       - name: Generate Stage 4 Tier-1 supplier ECU slices across all variants
@@ -52,10 +52,10 @@ jobs:
             [ -n "$ecu_id" ] || continue
             slug="${ecu_id#ecu:}"
             if [ -n "$variant" ]; then
-              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
                 slice examples/auto_headlight_poc --ecu "$ecu_id" --variant "$variant" --out "dist/release/slices/${variant}/${slug}"
             else
-              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
                 slice examples/auto_headlight_poc --ecu "$ecu_id" --out "dist/release/slices/${slug}"
             fi
           done < <(python3 - <<'PY'
@@ -80,6 +80,8 @@ jobs:
       - name: Verify ALM requirements (offline file provider or configured ALM)
         run: |
           docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
             -e ARCTION_ALM_USER="${ALM_USER}" \
             -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
@@ -90,13 +92,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -c "import os, shutil; tag = os.environ['GITHUB_REF_NAME']; shutil.make_archive(f'dist/arction-{tag}', 'zip', 'dist/release')"
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" \
               "dist/arction-${GITHUB_REF_NAME}.zip" \
+              --repo "${GITHUB_REPOSITORY}" \
               --clobber
           else
             gh release create "${GITHUB_REF_NAME}" \
               "dist/arction-${GITHUB_REF_NAME}.zip" \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "Arction ${GITHUB_REF_NAME}" \
               --generate-notes
           fi
@@ -105,6 +109,8 @@ jobs:
         if: env.ALM_TOKEN != ''
         run: |
           docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -e GITHUB_SHA="${GITHUB_SHA}" \
             -e ARCTION_ALM_TOKEN="${ALM_TOKEN}" \
             -e ARCTION_ALM_USER="${ALM_USER}" \
@@ -119,6 +125,8 @@ jobs:
         run: |
           if grep -Eq '^[[:space:]]*provider:[[:space:]]*file([[:space:]]|$)' examples/auto_headlight_poc/arction.yaml; then
             docker run --rm \
+              -u "$(id -u):$(id -g)" \
+              -e HOME=/tmp \
               -e GITHUB_SHA="${GITHUB_SHA}" \
               -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:release \
               alm push examples/auto_headlight_poc \

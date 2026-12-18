@@ -48,7 +48,7 @@ jobs:
 
       - name: Compile Web Explorer portal data (Schema 1.2 + legacy examples + release tags + scale)
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:pages \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace arction-runtime:pages \
             portal-data examples/zonal_ev_1_2 --extra examples/auto_headlight_poc --out src/web-explorer/public/data --max-tags 5 --include-scale
 
       - name: Set up Node.js 22

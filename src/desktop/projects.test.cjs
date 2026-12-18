@@ -168,3 +168,12 @@ test('bridge dispatches server-push validation events without disturbing request
     engine.stop();
   }
 });
+
+test('clampBoundsToDisplays recovers pop-out window after disconnecting external monitor', () => {
+  const { clampBoundsToDisplays } = require('./windowBounds.cjs');
+  const primaryOnly = [{ workArea: { x: 0, y: 0, width: 1366, height: 768 } }];
+  // Window previously lived on a disconnected secondary monitor at x=2600
+  const recovered = clampBoundsToDisplays({ x: 2600, y: 120, width: 460, height: 700 }, primaryOnly);
+  assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= 1366);
+  assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= 768);
+});

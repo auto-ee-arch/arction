@@ -777,10 +777,52 @@ export interface SinglePointFaultInfo {
   failure_mode: string;
 }
 
+export interface SafetySpfRecordInfo {
+  chain_id: string;
+  chain_name: string;
+  asil: string;
+  safety_goal_ref: string | null;
+  failure_mode_id: string;
+  element_id: string;
+  element_name: string;
+  element_type: string;
+  failure_mode: string;
+}
+
+export interface SafetyBreakdownItemInfo {
+  key: string;
+  label: string;
+  record_count: number;
+  unique_failure_modes: number;
+  asil_b_to_d_count: number;
+  chain_ids: string[];
+  failure_mode_ids: string[];
+}
+
+export interface SafetySummaryInfo {
+  scope_note: string;
+  total_fault_trees: number;
+  evaluated_chains_by_asil: Record<string, number>;
+  all_asil_spf_records: number;
+  asil_b_to_d_spf_records: number;
+  unique_failure_mode_count: number;
+  unique_asil_b_to_d_count: number;
+  multi_point_cut_set_count: number;
+  qm_chain_spf_records?: number;
+  unreviewed_fmea_count?: number;
+  all_asil_records?: SafetySpfRecordInfo[];
+  by_asil?: SafetyBreakdownItemInfo[];
+  by_chain?: SafetyBreakdownItemInfo[];
+  by_element?: SafetyBreakdownItemInfo[];
+  by_failure_mode?: SafetyBreakdownItemInfo[];
+  shared_dependencies?: SafetyBreakdownItemInfo[];
+}
+
 export interface SafetyViewpoint {
   fmea: FmeaRowInfo[];
   fault_trees: FaultTreeInfo[];
   single_point_faults: SinglePointFaultInfo[];
+  summary?: SafetySummaryInfo;
 }
 
 export interface RequirementTraceRelations {
@@ -855,6 +897,31 @@ export interface EntitySnapshot {
   summary: Record<string, unknown>;
 }
 
+export interface HealthDimensionInfo {
+  key: string;
+  label: string;
+  status: 'passed' | 'warning' | 'failed' | 'not_assessed' | 'not_applicable' | 'blocked';
+  numerator: number | null;
+  denominator: number | null;
+  display: string;
+  detail: string;
+  not_assessed: number;
+  waived: number;
+  affected_ids: string[];
+  metrics: Record<string, Record<string, unknown>>;
+}
+
+export interface HealthSummaryInfo {
+  analyzed_revision: number;
+  maturity_stage: string;
+  policy_version: string;
+  variant: string;
+  dimensions: Record<string, HealthDimensionInfo>;
+  active_waivers: Record<string, unknown>[];
+  waiver_diagnostics: Record<string, unknown>[];
+  not_assessed_scopes: string[];
+}
+
 export interface ReadinessSummary {
   coverage: CoverageEntry[];
   release_blockers: Issue[];
@@ -862,6 +929,7 @@ export interface ReadinessSummary {
 
 export interface GraphPayload {
   readiness?: ReadinessSummary;
+  health_summary?: HealthSummaryInfo | null;
   architecture_resources?: ArchitectureResourceReport;
   network_analysis?: Record<string, NetworkResult>;
   meta: GraphMeta;

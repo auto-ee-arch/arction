@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { startEngine } = require('./bridge.cjs');
 const { projectRequests } = require('./projects.cjs');
+const { clampBoundsToDisplays } = require('./windowBounds.cjs');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else
@@ -47,7 +48,87 @@ else
         win.webContents.send('studio:close');
       }
     });
+    let popoutWin = null;
+    const boundsFile = path.join(app.getPath('userData'), 'inspector-window-bounds.json');
+
+    function readPopoutBounds() {
+      try {
+        return JSON.parse(fs.readFileSync(boundsFile, 'utf8'));
+      } catch {
+        return { width: 460, height: 760 };
+      }
+    }
+
+    function savePopoutBounds(b) {
+      try {
+        fs.writeFileSync(boundsFile, JSON.stringify(b), { mode: 0o600 });
+      } catch {
+        // Ignore persistence errors on read-only profiles.
+      }
+    }
+
+    function clampOpenWindows() {
+      const displays = screen.getAllDisplays();
+      for (const targetWin of [win, popoutWin]) {
+        if (!targetWin || targetWin.isDestroyed()) continue;
+        const next = clampBoundsToDisplays(targetWin.getBounds(), displays);
+        targetWin.setBounds(next);
+      }
+    }
+
+    screen.on('display-removed', clampOpenWindows);
+    screen.on('display-metrics-changed', clampOpenWindows);
+
+    ipcMain.handle('studio:popout-open', (event) => {
+      if (event.senderFrame !== win.webContents.mainFrame) throw Error('Invalid sender');
+      if (popoutWin && !popoutWin.isDestroyed()) {
+        clampOpenWindows();
+        popoutWin.focus();
+        return { open: true };
+      }
+      const clamped = clampBoundsToDisplays(readPopoutBounds(), screen.getAllDisplays());
+      popoutWin = new BrowserWindow({
+        ...clamped,
+        minWidth: 360,
+        minHeight: 420,
+        title: 'Properties — Arction Studio',
+        backgroundColor: '#0c141f',
+        webPreferences: {
+          preload: path.join(__dirname, 'preload.cjs'),
+          sandbox: true,
+          nodeIntegration: false,
+          contextIsolation: true,
+        },
+      });
+      popoutWin.on('moved', () => {
+        if (popoutWin && !popoutWin.isDestroyed()) savePopoutBounds(popoutWin.getBounds());
+      });
+      popoutWin.on('resized', () => {
+        if (popoutWin && !popoutWin.isDestroyed()) savePopoutBounds(popoutWin.getBounds());
+      });
+      popoutWin.once('closed', () => {
+        popoutWin = null;
+      });
+      popoutWin.loadFile(path.join(__dirname, 'build/ui/studio.html'), {
+        query: { popout: 'inspector' },
+      });
+      return { open: true };
+    });
+
+    ipcMain.on('studio:popout-sync', (event, payload) => {
+      if (event.senderFrame === win.webContents.mainFrame && popoutWin && !popoutWin.isDestroyed()) {
+        popoutWin.webContents.send('studio:popout-state', payload);
+      }
+    });
+
+    ipcMain.on('studio:popout-commit', (event, payload) => {
+      if (popoutWin && !popoutWin.isDestroyed() && event.senderFrame === popoutWin.webContents.mainFrame) {
+        if (!win.isDestroyed()) win.webContents.send('studio:popout-commit', payload);
+      }
+    });
+
     win.once('closed', () => {
+      if (popoutWin && !popoutWin.isDestroyed()) popoutWin.close();
       engine.stop();
       app.quit();
     });

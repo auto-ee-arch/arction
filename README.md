@@ -6,6 +6,10 @@
 
 [Arction Studio](src/desktop/README.md) creates new projects and opens existing local folders or `arction.yaml` for offline editing. Start with requirements, decompose functions and preview generated interfaces, topology, deployment and variants. Save incomplete designs and resolve errors before releasing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
 
+## Arction 0.8
+
+The [Schema 1.5 workflow and verification guide](docs/arction-0.8.md) covers isolated architecture alternatives and 8-dimension trade-off comparison, PDUs & NM states, multi-instance SOA endpoints, Ethernet VLAN/QoS/TSN analysis, strictly offline UDS diagnostics, ISO/SAE 21434 cybersecurity & IDPS (8th layer `security/`), and cross-view Function Scope Filtering in Studio and Web Explorer 2.5.0.
+
 ## Arction 0.7
 
 The [Schema 1.4 workflow and verification guide](docs/arction-0.7.md) covers safety evidence, hierarchical function wiring, cross-view focus, requirement review and multi-variant checks in Studio and Web Explorer 2.4.0.
@@ -18,8 +22,8 @@ See the [Schema 1.2 migration, release and validation guide](docs/arction-0.4.md
 
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
 2. **Text as SSOT, Compiled Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
-3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, and optional `safety/`), enforced by the loader and per-layer JSON Schemas.
-4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 28 built-in DRC rules run before any export or merge.
+3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, `safety/`, and `security/`), enforced by the loader and per-layer JSON Schemas.
+4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 33 built-in DRC rules run before any export or merge.
 
 ## Quick Start (Docker)
 
@@ -201,6 +205,11 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-006` | Network | Controller and transceiver port compatibility, capacity and shared groups |
 | `DRC-NET-007` | Network | LIN membership, schedule, load and polling |
 | `DRC-NET-008` | Network | Routing reachability, loops, conversions and duplicate senders |
+| `DRC-NET-009` | Network | Per-mode PDU bus load, event debounce burst, short `rx_timeout_ms`, and Sleep-mode active frame leaks |
+| `DRC-NET-010` | Network | SOA multi-instance version alignment, colliding `(service_id, instance_id)`, and missing eventgroups |
+| `DRC-NET-011` | Network | Ethernet cross-VLAN forwarding breakpoints, OTA burst queue overloads, and unassessed time-sync/TSN inputs |
+| `DRC-DIAG-001` | Diagnostics | Strictly offline UDS missing return paths, address conflicts, missing sessions, and unauthorized DTC clear (`0x14`) |
+| `DRC-SEC-001` | Security | ISO/SAE 21434 unpolicied cross-zone flows, conflicting access rules, IDPS receiver/upload gaps, and E2E != auth |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
 | `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
 | `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |

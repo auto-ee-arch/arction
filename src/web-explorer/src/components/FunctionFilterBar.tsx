@@ -76,7 +76,7 @@ export function FunctionFilterBar({
 
   return (
     <div
-      className={`fn-filter-bar ${variant}`}
+      className={`fn-filter-bar fn-filter-${variant}`}
       role="region"
       aria-label="Function scope filter"
       data-testid="function-filter-bar"

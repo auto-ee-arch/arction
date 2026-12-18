@@ -4,6 +4,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px 12px;
   padding: 6px 12px;
   background: #13212f;
@@ -12,13 +13,13 @@
   font-size: 12px;
 }
 
-.fn-filter-bar.explorer {
+.fn-filter-bar.fn-filter-explorer {
   background: rgba(15, 23, 42, 0.04);
   border-bottom: 1px solid rgba(148, 163, 184, 0.25);
   color: inherit;
 }
 
-.dark .fn-filter-bar.explorer {
+.dark .fn-filter-bar.fn-filter-explorer {
   background: rgba(15, 23, 42, 0.65);
   border-bottom-color: #1e293b;
 }
@@ -55,15 +56,15 @@
   font-size: 12px;
 }
 
-.fn-filter-bar.explorer .fn-filter-search,
-.fn-filter-bar.explorer .fn-filter-select {
+.fn-filter-bar.fn-filter-explorer .fn-filter-search,
+.fn-filter-bar.fn-filter-explorer .fn-filter-select {
   background: #ffffff;
   color: #0f172a;
   border-color: #cbd5e1;
 }
 
-.dark .fn-filter-bar.explorer .fn-filter-search,
-.dark .fn-filter-bar.explorer .fn-filter-select {
+.dark .fn-filter-bar.fn-filter-explorer .fn-filter-search,
+.dark .fn-filter-bar.fn-filter-explorer .fn-filter-select {
   background: #0f172a;
   color: #e2e8f0;
   border-color: #334155;

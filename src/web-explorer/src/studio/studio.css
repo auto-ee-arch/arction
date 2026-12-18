@@ -1269,3 +1269,65 @@
   color: var(--teal) !important;
   border: 1px solid #2e5d5e !important;
 }
+
+/* --- Arction v0.6 Phase D: Scrollable ResourceReports & High-Contrast Controls --- */
+.resourceReportsPane {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 32px;
+  box-sizing: border-box;
+}
+.resourceReportsPane section {
+  display: grid;
+  gap: 10px;
+}
+.resourceReportsPane h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.resourceReportsPane select {
+  background: #0c141f;
+  color: #e4eef7;
+  border: 1px solid #2b4157;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.resourceReportsPane button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.resourceReportsPane table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.resourceReportsPane caption {
+  text-align: left;
+  font-weight: 600;
+  color: #9ab3c9;
+  padding-bottom: 6px;
+}
+.resourceReportsPane th,
+.resourceReportsPane td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.resourceReportsPane ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.resourceReportsPane .warning {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 12px;
+  margin: 0;
+}

@@ -259,7 +259,19 @@ export function BehaviorView({
   const summary = useMemo(() => summarizeTiming(timingChains), [timingChains]);
   const wcrtHeading = useRef<HTMLHeadingElement>(null);
   const canRta = useMemo(() => timing?.can_rta ?? [], [timing?.can_rta]);
-  const linSchedules = useMemo(() => timing?.lin_schedules ?? [], [timing?.lin_schedules]);
+  const linSchedules = useMemo(() => {
+    if (timing?.lin_schedules && timing.lin_schedules.length > 0) {
+      return timing.lin_schedules;
+    }
+    return canRta.flatMap((b) =>
+      (b.lin_schedules ?? []).map((s) => ({
+        ...s,
+        bus_id: s.bus_id ?? b.bus_id,
+        bus_name: s.bus_name ?? b.bus_name,
+        bitrate_bps: s.bitrate_bps ?? Math.round((b.bitrate_kbps ?? 19.2) * 1000),
+      })),
+    );
+  }, [timing?.lin_schedules, canRta]);
   const [expandedChainId, setExpandedChainId] = useState<string | null>(null);
 
   const [activeSmId, setActiveSmId] = useState<string>(stateMachines[0]?.id ?? '');
@@ -673,7 +685,13 @@ export function BehaviorView({
                       ? Math.round((1 - slack / c.budget_ms) * 100)
                       : null;
                   const incomplete = slack === null && c.wcrt_ms !== null;
-                  const hops = c.hops ?? [];
+                  const hops =
+                    c.hops && c.hops.length > 0
+                      ? c.hops
+                      : (c.critical_path ?? []).filter(
+                          (item): item is Exclude<typeof item, string> =>
+                            typeof item === 'object' && item !== null,
+                        );
                   const isExpanded = expandedChainId === c.chain_id;
                   return [
                     <tr key={c.chain_id}>
@@ -797,8 +815,9 @@ export function BehaviorView({
                               aria-label={`Timing breakdown bar for ${c.chain_id}`}
                             >
                               {hops.map((hop, hIdx) => {
+                                const hopMs = hop.total_ms ?? hop.latency_ms ?? 0;
                                 const denom = Math.max(c.wcrt_ms ?? 0, c.budget_ms || 1, 0.001);
-                                const widthPct = Math.max(2, (hop.total_ms / denom) * 100);
+                                const widthPct = Math.max(2, (hopMs / denom) * 100);
                                 const barColor =
                                   hop.kind === 'component'
                                     ? 'bg-cyan-500'
@@ -811,7 +830,7 @@ export function BehaviorView({
                                   <div
                                     key={`${hop.entity_id}-${hIdx}`}
                                     style={{ width: `${Math.min(100, widthPct)}%` }}
-                                    title={`${hop.label}: ${hop.total_ms.toFixed(3)} ms (${hop.source_kind ?? 'model_default'})`}
+                                    title={`${hop.label}: ${hopMs.toFixed(3)} ms (${hop.source_kind ?? 'model_default'})`}
                                     className={`${barColor} border-r border-white/40`}
                                   />
                                 );
@@ -869,7 +888,7 @@ export function BehaviorView({
                                           : ''}
                                       </td>
                                       <td className="py-1 pr-2 text-right font-semibold">
-                                        {hop.total_ms.toFixed(3)}ms
+                                        {(hop.total_ms ?? hop.latency_ms ?? 0).toFixed(3)}ms
                                       </td>
                                       <td className="py-1 pr-2">
                                         <span className={`rounded px-1 py-0.5 text-[9px] font-semibold ${srcClass}`}>
@@ -993,41 +1012,55 @@ export function BehaviorView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {linSchedules.map((sch) => (
-                    <tr key={`${sch.bus_id}:${sch.table_id}`}>
-                      <td className="py-1.5 pr-3 font-mono">
-                        <button
-                          type="button"
-                          onClick={() => onJumpToEntity(sch.bus_id)}
-                          className="text-cyan-700 hover:underline dark:text-cyan-400"
-                        >
-                          {sch.bus_name}
-                        </button>{' '}
-                        / {sch.table_name}
-                      </td>
-                      <td className="py-1.5 pr-3 font-mono text-[11px]">{sch.operating_mode}</td>
-                      <td className="py-1.5 pr-3 text-right font-mono">
-                        {(sch.bitrate_bps / 1000).toFixed(1)} kbps ({sch.bitrate_bps} bit/s)
-                      </td>
-                      <td className="py-1.5 pr-3 text-right font-mono">
-                        {sch.total_cycle_ms.toFixed(1)}ms ({sch.slots.length} slots)
-                      </td>
-                      <td className="py-1.5 pr-3 text-right font-mono">
-                        {sch.utilization_pct.toFixed(1)}%
-                      </td>
-                      <td className="py-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            sch.slot_overruns === 0
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          }`}
-                        >
-                          {sch.slot_overruns === 0 ? 'OK' : `${sch.slot_overruns} OVERRUN`}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {linSchedules.map((sch) => {
+                    const bps = sch.bitrate_bps ?? 19200;
+                    const cycleMs = sch.cycle_time_ms ?? sch.total_cycle_ms ?? 0;
+                    const utilPct =
+                      sch.utilization_pct != null
+                        ? sch.utilization_pct
+                        : sch.utilization_worst != null
+                          ? sch.utilization_worst * 100
+                          : 0;
+                    const overrunCount =
+                      sch.overrun_slots != null
+                        ? sch.overrun_slots.length
+                        : (sch.slot_overruns ?? 0);
+                    return (
+                      <tr key={`${sch.bus_id}:${sch.table_id}`}>
+                        <td className="py-1.5 pr-3 font-mono">
+                          <button
+                            type="button"
+                            onClick={() => onJumpToEntity(sch.bus_id)}
+                            className="text-cyan-700 hover:underline dark:text-cyan-400"
+                          >
+                            {sch.bus_name}
+                          </button>{' '}
+                          / {sch.table_name}
+                        </td>
+                        <td className="py-1.5 pr-3 font-mono text-[11px]">{sch.operating_mode}</td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {(bps / 1000).toFixed(1)} kbps ({bps} bit/s)
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {cycleMs.toFixed(1)}ms ({sch.slots?.length ?? 0} slots)
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {utilPct.toFixed(1)}%
+                        </td>
+                        <td className="py-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              overrunCount === 0
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {overrunCount === 0 ? 'OK' : `${overrunCount} OVERRUN`}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

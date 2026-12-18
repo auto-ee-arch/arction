@@ -1500,16 +1500,18 @@ function Studio() {
               onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') ? (
             resourceReport ? (
-              <ResourceReports
-                key={`${preview}:${view}`}
-                report={resourceReport}
-                variant={preview}
-                section={view === 'Power' ? 'power' : 'hardware_io'}
-                existingIds={project.rows.map((row) => row.id)}
-                onApply={draft || external ? undefined : async (rows) => {
-                  await mutate('project.batch', { rows }, rows[0]?.data.id);
-                }}
-              />
+              <div className="analysis resourceReportsPane">
+                <ResourceReports
+                  key={`${preview}:${view}`}
+                  report={resourceReport}
+                  variant={preview}
+                  section={view === 'Power' ? 'power' : 'hardware_io'}
+                  existingIds={project.rows.map((row) => row.id)}
+                  onApply={draft || external ? undefined : async (rows) => {
+                    await mutate('project.batch', { rows }, rows[0]?.data.id);
+                  }}
+                />
+              </div>
             ) : (
               <div className="architectureOverview">
                 <h2>{view === 'Power' ? 'Power architecture' : 'Hardware I/O'}</h2>

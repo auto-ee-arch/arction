@@ -25,10 +25,10 @@ export function BatchE2EModal({
       : frames.slice(0, 1).map((f) => f.id),
   );
   const [profile, setProfile] = useState<'PROFILE_01' | 'PROFILE_04' | 'PROFILE_05' | 'PROFILE_11'>('PROFILE_01');
-  const [scope, setScope] = useState<'bus' | 'project'>('bus');
+  const [scope, setScope] = useState<'bus' | 'global' | 'frame_group'>('bus');
   const [startDataId, setStartDataId] = useState('1');
-  const [receiverPolicy, setReceiverPolicy] = useState('use_safe_default');
-  const [forwardingMode, setForwardingMode] = useState<'pass_through' | 're_protect'>('re_protect');
+  const [receiverPolicy, setReceiverPolicy] = useState<'strict' | 'monitor' | 'pass_through'>('strict');
+  const [forwardingMode, setForwardingMode] = useState<'terminate' | 'pass_through'>('terminate');
   const [includeGatewayTargets, setIncludeGatewayTargets] = useState(true);
   const [preview, setPreview] = useState<Data | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function BatchE2EModal({
     frame_ids: selectedFrames,
     profile,
     data_id_scope: scope,
-    start_data_id: Math.max(0, Number(startDataId) || 1),
+    data_id_start: Math.max(0, Number(startDataId) || 1),
     receiver_policy: receiverPolicy,
     forwarding_mode: forwardingMode,
     include_gateway_targets: includeGatewayTargets,
@@ -121,7 +121,8 @@ export function BatchE2EModal({
                 }}
               >
                 <option value="bus">Per Bus (bus)</option>
-                <option value="project">Project-Wide (project)</option>
+                <option value="global">Global (global)</option>
+                <option value="frame_group">Frame / PDU Group (frame_group)</option>
               </select>
             </label>
             <label>
@@ -140,11 +141,11 @@ export function BatchE2EModal({
               Receiver Policy
               <select
                 value={receiverPolicy}
-                onChange={(e) => setReceiverPolicy(e.target.value)}
+                onChange={(e) => setReceiverPolicy(e.target.value as typeof receiverPolicy)}
               >
-                <option value="use_safe_default">Use safe default</option>
-                <option value="hold_last_value">Hold last value</option>
-                <option value="enter_safe_state">Enter safe state</option>
+                <option value="strict">Strict (reject invalid CRC/Counter)</option>
+                <option value="monitor">Monitor (log &amp; continue)</option>
+                <option value="pass_through">Pass-through</option>
               </select>
             </label>
             <label>
@@ -153,15 +154,16 @@ export function BatchE2EModal({
                 value={forwardingMode}
                 onChange={(e) => setForwardingMode(e.target.value as typeof forwardingMode)}
               >
-                <option value="re_protect">Re-protect on target bus</option>
+                <option value="terminate">Terminate &amp; re-protect on target bus</option>
                 <option value="pass_through">Pass-through</option>
               </select>
             </label>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
             <input
               type="checkbox"
+              style={{ width: 'auto', flexShrink: 0, margin: 0 }}
               checked={includeGatewayTargets}
               onChange={(e) => {
                 setIncludeGatewayTargets(e.target.checked);
@@ -177,19 +179,23 @@ export function BatchE2EModal({
               style={{
                 maxHeight: 150,
                 overflowY: 'auto',
-                border: '1px solid #cbd5e1',
+                border: '1px solid #334155',
                 borderRadius: 6,
                 padding: 8,
                 marginTop: 4,
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
                 gap: 6,
               }}
             >
               {frames.map((frm) => (
-                <label key={frm.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <label
+                  key={frm.id}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, textAlign: 'left' }}
+                >
                   <input
                     type="checkbox"
+                    style={{ width: 'auto', flexShrink: 0, margin: 0 }}
                     checked={selectedFrames.includes(frm.id)}
                     onChange={() => {
                       setSelectedFrames((prev) =>
@@ -208,51 +214,71 @@ export function BatchE2EModal({
 
           {error && <p role="alert" className="warning">{error}</p>}
 
-          {preview && (
-            <div
-              style={{
-                border: '1px solid #94a3b8',
-                borderRadius: 6,
-                padding: 10,
-                fontSize: 12,
-                maxHeight: 220,
-                overflowY: 'auto',
-              }}
-            >
-              <strong>
-                Batch E2E Preview ({preview.profile} · {preview.items?.length ?? 0} frame(s)):
-              </strong>
-              {Array.isArray(preview.collisions) && preview.collisions.length > 0 && (
-                <p role="alert" className="warning">
-                  Data ID collisions detected: {preview.collisions.join('; ')}
-                </p>
-              )}
-              {Array.isArray(preview.items) && preview.items.length > 0 && (
-                <table style={{ width: '100%', marginTop: 6, fontSize: 11 }}>
-                  <thead>
-                    <tr>
-                      <th>Frame</th>
-                      <th>Data ID</th>
-                      <th>CRC Signal</th>
-                      <th>Counter Signal</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.items.map((item: Data) => (
-                      <tr key={item.frame_id}>
-                        <td><code>{item.frame_id}</code></td>
-                        <td>{item.data_id}</td>
-                        <td><code>{item.crc_signal_ref}</code> (@{item.crc_start_bit})</td>
-                        <td><code>{item.counter_signal_ref}</code> (@{item.counter_start_bit})</td>
-                        <td>{item.reused ? 'Idempotent reuse' : 'Create / update'}</td>
+          {preview && (() => {
+            const items: Data[] = Array.isArray(preview.frames)
+              ? preview.frames
+              : Array.isArray(preview.frame_plans)
+                ? preview.frame_plans
+                : Array.isArray(preview.items)
+                  ? preview.items
+                  : [];
+            const collisions: string[] = Array.isArray(preview.conflicts)
+              ? preview.conflicts
+              : Array.isArray(preview.collisions)
+                ? preview.collisions
+                : [];
+            return (
+              <div
+                style={{
+                  border: '1px solid #94a3b8',
+                  borderRadius: 6,
+                  padding: 10,
+                  fontSize: 12,
+                  maxHeight: 220,
+                  overflowY: 'auto',
+                }}
+              >
+                <strong>
+                  Batch E2E Preview ({preview.profile} · {items.length} frame(s)):
+                </strong>
+                {collisions.length > 0 && (
+                  <p role="alert" className="warning">
+                    Data ID collisions detected: {collisions.join('; ')}
+                  </p>
+                )}
+                {items.length > 0 && (
+                  <table style={{ width: '100%', marginTop: 6, fontSize: 11 }}>
+                    <thead>
+                      <tr>
+                        <th>Frame</th>
+                        <th>Data ID</th>
+                        <th>CRC Signal</th>
+                        <th>Counter Signal</th>
+                        <th>Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
+                    </thead>
+                    <tbody>
+                      {items.map((item: Data) => (
+                        <tr key={item.frame_id}>
+                          <td><code>{item.frame_id}</code></td>
+                          <td>{item.data_id}</td>
+                          <td><code>{item.crc_signal_ref}</code></td>
+                          <td><code>{item.counter_signal_ref}</code></td>
+                          <td>
+                            {(item.reused_crc && item.reused_counter && !item.changed) ||
+                            item.idempotent_noop ||
+                            item.reused
+                              ? 'Idempotent reuse'
+                              : 'Create / update'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <footer className="inline" style={{ marginTop: 14 }}>
@@ -273,7 +299,10 @@ export function BatchE2EModal({
             disabled={
               busy ||
               selectedFrames.length === 0 ||
-              Boolean(preview?.collisions && preview.collisions.length > 0)
+              Boolean(
+                (preview?.conflicts && preview.conflicts.length > 0) ||
+                (preview?.collisions && preview.collisions.length > 0),
+              )
             }
             onClick={() => void runApply()}
           >

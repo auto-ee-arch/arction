@@ -53,7 +53,12 @@ export function LinSchedulePanel({
   );
   const bindings = useMemo(() => records(project.rows, 'communication_bindings'), [project.rows]);
 
-  const [selectedBusId, setSelectedBusId] = useState(linBuses[0]?.id ?? '');
+  const [selectedBusId, setSelectedBusId] = useState(
+    () =>
+      linBuses.find((b) => list(b.data.lin_schedule_tables).length > 0)?.id ??
+      linBuses[0]?.id ??
+      '',
+  );
   const activeBus = linBuses.find((b) => b.id === selectedBusId) ?? linBuses[0];
 
   const tables: LinTable[] = useMemo(() => {
@@ -162,7 +167,12 @@ export function LinSchedulePanel({
             Master: {activeBus.data.lin_master_ref ?? 'Auto-elected'} · Cycle:{' '}
             {totalCycleMs.toFixed(1)} ms · Utilization:{' '}
             <strong className={utilizationPct > 80 ? 'text-rose-600' : 'text-emerald-600'}>
-              {(backendMetric?.utilization_pct ?? utilizationPct).toFixed(1)}%
+              {(
+                backendMetric?.utilization_pct ??
+                (backendMetric?.utilization_worst != null
+                  ? backendMetric.utilization_worst * 100
+                  : utilizationPct)
+              ).toFixed(1)}%
             </strong>
           </p>
         </div>

@@ -248,33 +248,45 @@ export function GatewayRoutingMatrix({
         </div>
       )}
 
-      {offlineResult && (
-        <div
-          aria-label="Gateway offline simulation results"
-          className="rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs space-y-1.5"
-        >
-          <div className="flex items-center justify-between">
-            <strong>
-              Gateway Offline Query ({offlineResult.gateway_ecu_id}):{' '}
-              {offlineResult.direct_chains?.length ?? 0} direct chain(s) survive ·{' '}
-              {offlineResult.severed_chains?.length ?? 0} chain(s) severed
-            </strong>
-            <button type="button" onClick={() => setOfflineResult(null)} className="text-[11px] underline">
-              Clear
-            </button>
+      {offlineResult && (() => {
+        const directList: string[] = Array.isArray(offlineResult.direct_unaffected)
+          ? offlineResult.direct_unaffected.map((item: Data) => String(item.chain_id ?? item))
+          : Array.isArray(offlineResult.direct_chains)
+            ? offlineResult.direct_chains
+            : [];
+        const severedList: string[] = Array.isArray(offlineResult.gateway_dependent)
+          ? offlineResult.gateway_dependent.map((item: Data) => String(item.chain_id ?? item))
+          : Array.isArray(offlineResult.severed_chains)
+            ? offlineResult.severed_chains
+            : [];
+        return (
+          <div
+            aria-label="Gateway offline simulation results"
+            className="rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-xs space-y-1.5"
+          >
+            <div className="flex items-center justify-between">
+              <strong>
+                Gateway Offline Query ({offlineResult.gateway_ecu_id}):{' '}
+                {directList.length} direct chain(s) survive ·{' '}
+                {severedList.length} chain(s) severed
+              </strong>
+              <button type="button" onClick={() => setOfflineResult(null)} className="text-[11px] underline">
+                Clear
+              </button>
+            </div>
+            {directList.length > 0 && (
+              <div className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                Direct (surviving without gateway): {directList.join(', ')}
+              </div>
+            )}
+            {severedList.length > 0 && (
+              <div className="font-mono text-[11px] text-rose-700 dark:text-rose-300">
+                Severed (gateway-dependent): {severedList.join(', ')}
+              </div>
+            )}
           </div>
-          {Array.isArray(offlineResult.direct_chains) && offlineResult.direct_chains.length > 0 && (
-            <div className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
-              Direct (surviving without gateway): {offlineResult.direct_chains.join(', ')}
-            </div>
-          )}
-          {Array.isArray(offlineResult.severed_chains) && offlineResult.severed_chains.length > 0 && (
-            <div className="font-mono text-[11px] text-rose-700 dark:text-rose-300">
-              Severed (gateway-dependent): {offlineResult.severed_chains.join(', ')}
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
     </section>
   );
 }

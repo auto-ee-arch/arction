@@ -283,9 +283,10 @@ export function NetworkTopologyActionsModal({
               }}
             >
               {ecus.map((ecu) => (
-                <label key={ecu.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <label key={ecu.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, textAlign: 'left' }}>
                   <input
                     type="checkbox"
+                    style={{ width: 'auto', flexShrink: 0, margin: 0 }}
                     checked={selectedEcus.includes(ecu.id)}
                     onChange={() => toggleEcu(ecu.id)}
                   />

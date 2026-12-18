@@ -255,11 +255,11 @@ export interface FrameBinding {
 export interface E2EProtectionInfo {
   profile: string;
   data_id: number;
-  data_id_scope?: 'bus' | 'project';
+  data_id_scope?: 'global' | 'bus' | 'frame_group';
   crc_signal_ref: string;
   counter_signal_ref: string;
-  receiver_policy?: string;
-  forwarding_mode?: string;
+  receiver_policy?: 'strict' | 'monitor' | 'pass_through' | string;
+  forwarding_mode?: 'terminate' | 'pass_through' | string;
 }
 
 export interface FrameBitLayout {
@@ -711,7 +711,8 @@ export interface TimingHopDecomposition {
   tx_ms?: number | null;
   jitter_ms?: number | null;
   gateway_ms?: number | null;
-  total_ms: number;
+  total_ms?: number;
+  latency_ms?: number;
   budget_share_ms?: number | null;
   slack_ms?: number | null;
   source_kind?: 'measured' | 'estimated' | 'model_default' | string;
@@ -724,18 +725,24 @@ export interface LinScheduleMetricsInfo {
   table_id: string;
   table_name: string;
   operating_mode: string;
-  bitrate_bps: number;
-  total_cycle_ms: number;
-  total_tx_ms: number;
-  utilization_pct: number;
-  slot_overruns: number;
+  bitrate_bps?: number;
+  cycle_time_ms?: number;
+  total_cycle_ms?: number;
+  airtime_worst_ms?: number;
+  total_tx_ms?: number;
+  utilization_worst?: number;
+  utilization_nominal?: number;
+  utilization_pct?: number;
+  overrun_slots?: number[];
+  slot_overruns?: number;
   slots: Array<{
-    index: number;
+    index?: number;
     frame_ref?: string | null;
     slot_type: string;
     delay_ms: number;
-    tx_ms: number;
-    overrun: boolean;
+    tx_ms?: number;
+    airtime_worst_ms?: number;
+    overrun?: boolean;
   }>;
 }
 
@@ -752,7 +759,7 @@ export interface ChainLatencyInfo {
   within_budget: boolean;
   assumed_wcet_components?: string[];
   unschedulable_frames?: string[];
-  critical_path?: string[];
+  critical_path?: Array<string | TimingHopDecomposition>;
   hops?: TimingHopDecomposition[];
   ftti_verified?: string;
   ftti_notice?: string;
@@ -770,6 +777,7 @@ export interface CanBusRtaInfo {
   all_schedulable: boolean;
   frame_count: number;
   worst_frame_wcrt_ms: number;
+  lin_schedules?: LinScheduleMetricsInfo[];
 }
 
 export interface BehaviorViewpoint {

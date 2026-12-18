@@ -93,9 +93,10 @@ export function BaselineCompareModal({ request, onClose }: BaselineCompareModalP
         {result && (
           <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
             <div style={{ fontSize: 12 }}>
-              <strong>Object Deltas:</strong> +{result.diff?.entities?.added?.length ?? 0} added · ~
-              {result.diff?.entities?.modified?.length ?? 0} modified · -
-              {result.diff?.entities?.removed?.length ?? 0} removed
+              <strong>Object Deltas:</strong> +
+              {(result.diff?.objects ?? result.diff?.entities)?.added?.length ?? 0} added · ~
+              {(result.diff?.objects ?? result.diff?.entities)?.modified?.length ?? 0} modified · -
+              {(result.diff?.objects ?? result.diff?.entities)?.removed?.length ?? 0} removed
             </div>
             <pre
               aria-label="Baseline diff markdown report"

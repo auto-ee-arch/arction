@@ -259,6 +259,20 @@ export function BehaviorView({
   const summary = useMemo(() => summarizeTiming(timingChains), [timingChains]);
   const wcrtHeading = useRef<HTMLHeadingElement>(null);
   const canRta = useMemo(() => timing?.can_rta ?? [], [timing?.can_rta]);
+  const linSchedules = useMemo(() => {
+    if (timing?.lin_schedules && timing.lin_schedules.length > 0) {
+      return timing.lin_schedules;
+    }
+    return canRta.flatMap((b) =>
+      (b.lin_schedules ?? []).map((s) => ({
+        ...s,
+        bus_id: s.bus_id ?? b.bus_id,
+        bus_name: s.bus_name ?? b.bus_name,
+        bitrate_bps: s.bitrate_bps ?? Math.round((b.bitrate_kbps ?? 19.2) * 1000),
+      })),
+    );
+  }, [timing?.lin_schedules, canRta]);
+  const [expandedChainId, setExpandedChainId] = useState<string | null>(null);
 
   const [activeSmId, setActiveSmId] = useState<string>(stateMachines[0]?.id ?? '');
   const [activeSeqId, setActiveSeqId] = useState<string>(sequences[0]?.id ?? '');
@@ -624,16 +638,31 @@ export function BehaviorView({
       <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-5">
         <div>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Clock className="h-4 w-4 text-cyan-500" />
               <h2 ref={wcrtHeading} tabIndex={-1} className="scroll-mt-4 text-sm font-semibold">
                 WCRT End-to-End Latency &amp; CAN RTA ({timing?.latency_model ?? 'wcrt'})
               </h2>
+              <span
+                className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                title={
+                  timing?.ftti_notice ??
+                  'Communication timing budget only. ISO 26262 FTTI is not evaluated here.'
+                }
+              >
+                Communication Budget Only · FTTI Not Evaluated
+              </span>
             </div>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
               {constraints.length} TimingConstraint(s) · {canRta.length} Bus(es)
+              {linSchedules.length > 0 ? ` · ${linSchedules.length} LIN Schedule(s)` : ''}
             </span>
           </div>
+          {timing?.ftti_notice && (
+            <p className="mb-3 rounded border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+              {timing.ftti_notice}
+            </p>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -656,10 +685,30 @@ export function BehaviorView({
                       ? Math.round((1 - slack / c.budget_ms) * 100)
                       : null;
                   const incomplete = slack === null && c.wcrt_ms !== null;
-                  return (
+                  const hops =
+                    c.hops && c.hops.length > 0
+                      ? c.hops
+                      : (c.critical_path ?? []).filter(
+                          (item): item is Exclude<typeof item, string> =>
+                            typeof item === 'object' && item !== null,
+                        );
+                  const isExpanded = expandedChainId === c.chain_id;
+                  return [
                     <tr key={c.chain_id}>
                       <td className="py-1.5 pr-3 font-mono">
                         <div className="flex items-center gap-1.5">
+                          {hops.length > 0 && (
+                            <button
+                              type="button"
+                              aria-label={`Toggle hop breakdown for ${c.chain_id}`}
+                              onClick={() =>
+                                setExpandedChainId(isExpanded ? null : c.chain_id)
+                              }
+                              className="rounded border border-slate-300 px-1 text-[10px] text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              {isExpanded ? '▾' : '▸'} {hops.length}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onJumpToEntity(c.chain_id)}
@@ -729,20 +778,136 @@ export function BehaviorView({
                         )}
                       </td>
                       <td className="py-1.5">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                            incomplete
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : c.within_budget
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          }`}
-                        >
-                          {incomplete ? 'INCOMPLETE' : c.within_budget ? 'PASS' : 'FAIL'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              incomplete
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : c.within_budget
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {incomplete ? 'INCOMPLETE' : c.within_budget ? 'PASS' : 'FAIL'}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[9px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                            FTTI: N/E
+                          </span>
+                        </div>
                       </td>
-                    </tr>
-                  );
+                    </tr>,
+                    isExpanded && hops.length > 0 ? (
+                      <tr key={`${c.chain_id}-hops`} className="bg-slate-50/70 dark:bg-slate-950/60">
+                        <td colSpan={7} className="px-3 py-2.5">
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                Hop-by-Hop Timing Decomposition ({hops.length} hops)
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">
+                                Budget: {c.budget_ms}ms · WCRT:{' '}
+                                {c.wcrt_ms != null ? `${c.wcrt_ms.toFixed(3)}ms` : 'UNBOUNDED'}
+                              </span>
+                            </div>
+                            {/* Stacked timing contribution bar */}
+                            <div
+                              className="flex h-3 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-800"
+                              aria-label={`Timing breakdown bar for ${c.chain_id}`}
+                            >
+                              {hops.map((hop, hIdx) => {
+                                const hopMs = hop.total_ms ?? hop.latency_ms ?? 0;
+                                const denom = Math.max(c.wcrt_ms ?? 0, c.budget_ms || 1, 0.001);
+                                const widthPct = Math.max(2, (hopMs / denom) * 100);
+                                const barColor =
+                                  hop.kind === 'component'
+                                    ? 'bg-cyan-500'
+                                    : hop.kind === 'frame'
+                                      ? 'bg-indigo-500'
+                                      : hop.kind === 'routing'
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-500';
+                                return (
+                                  <div
+                                    key={`${hop.entity_id}-${hIdx}`}
+                                    style={{ width: `${Math.min(100, widthPct)}%` }}
+                                    title={`${hop.label}: ${hopMs.toFixed(3)} ms (${hop.source_kind ?? 'model_default'})`}
+                                    className={`${barColor} border-r border-white/40`}
+                                  />
+                                );
+                              })}
+                            </div>
+                            <table className="w-full text-left font-mono text-[10px]">
+                              <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                                <tr>
+                                  <th className="py-1 pr-2">Hop</th>
+                                  <th className="py-1 pr-2">Kind</th>
+                                  <th className="py-1 pr-2 text-right">Period</th>
+                                  <th className="py-1 pr-2 text-right">WCET/BCET</th>
+                                  <th className="py-1 pr-2 text-right">Queue/TX/GW</th>
+                                  <th className="py-1 pr-2 text-right">Total</th>
+                                  <th className="py-1 pr-2">Source</th>
+                                  <th className="py-1">Assumptions</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
+                                {hops.map((hop, hIdx) => {
+                                  const src = hop.source_kind ?? 'model_default';
+                                  const srcClass =
+                                    src === 'measured'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : src === 'estimated'
+                                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+                                  return (
+                                    <tr key={`${hop.entity_id}-${hIdx}`}>
+                                      <td className="py-1 pr-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => onJumpToEntity(hop.entity_id)}
+                                          className="text-cyan-700 hover:underline dark:text-cyan-400"
+                                        >
+                                          {hop.label}
+                                        </button>
+                                      </td>
+                                      <td className="py-1 pr-2">{hop.kind}</td>
+                                      <td className="py-1 pr-2 text-right">
+                                        {hop.period_ms != null ? `${hop.period_ms}ms` : '—'}
+                                      </td>
+                                      <td className="py-1 pr-2 text-right">
+                                        {hop.wcet_ms != null ? `${hop.wcet_ms}ms` : '—'}
+                                        {hop.bcet_ms != null ? ` / ${hop.bcet_ms}ms` : ''}
+                                      </td>
+                                      <td className="py-1 pr-2 text-right">
+                                        {hop.queuing_ms != null ? `Q:${hop.queuing_ms.toFixed(2)}` : ''}
+                                        {hop.tx_ms != null ? ` TX:${hop.tx_ms.toFixed(2)}` : ''}
+                                        {hop.gateway_ms != null ? ` GW:${hop.gateway_ms.toFixed(2)}` : ''}
+                                        {hop.queuing_ms == null &&
+                                        hop.tx_ms == null &&
+                                        hop.gateway_ms == null
+                                          ? '—'
+                                          : ''}
+                                      </td>
+                                      <td className="py-1 pr-2 text-right font-semibold">
+                                        {(hop.total_ms ?? hop.latency_ms ?? 0).toFixed(3)}ms
+                                      </td>
+                                      <td className="py-1 pr-2">
+                                        <span className={`rounded px-1 py-0.5 text-[9px] font-semibold ${srcClass}`}>
+                                          {src}
+                                        </span>
+                                      </td>
+                                      <td className="py-1 text-slate-600 dark:text-slate-400">
+                                        {hop.assumptions?.length ? hop.assumptions.join('; ') : '—'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null,
+                  ];
                 })}
               </tbody>
             </table>
@@ -817,6 +982,80 @@ export function BehaviorView({
                             }`}
                           >
                             {bus.all_schedulable ? 'SCHEDULABLE' : 'UNSCHEDULABLE'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* LIN Schedule Timing Table (NET06) */}
+        {linSchedules.length > 0 && (
+          <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+              LIN Schedule Tables ({linSchedules.length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th className="py-1.5 pr-3">Bus / Schedule</th>
+                    <th className="py-1.5 pr-3">Mode</th>
+                    <th className="py-1.5 pr-3 text-right">Bitrate</th>
+                    <th className="py-1.5 pr-3 text-right">Cycle</th>
+                    <th className="py-1.5 pr-3 text-right">Utilization</th>
+                    <th className="py-1.5">Overruns</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                  {linSchedules.map((sch) => {
+                    const bps = sch.bitrate_bps ?? 19200;
+                    const cycleMs = sch.cycle_time_ms ?? sch.total_cycle_ms ?? 0;
+                    const utilPct =
+                      sch.utilization_pct != null
+                        ? sch.utilization_pct
+                        : sch.utilization_worst != null
+                          ? sch.utilization_worst * 100
+                          : 0;
+                    const overrunCount =
+                      sch.overrun_slots != null
+                        ? sch.overrun_slots.length
+                        : (sch.slot_overruns ?? 0);
+                    return (
+                      <tr key={`${sch.bus_id}:${sch.table_id}`}>
+                        <td className="py-1.5 pr-3 font-mono">
+                          <button
+                            type="button"
+                            onClick={() => onJumpToEntity(sch.bus_id)}
+                            className="text-cyan-700 hover:underline dark:text-cyan-400"
+                          >
+                            {sch.bus_name}
+                          </button>{' '}
+                          / {sch.table_name}
+                        </td>
+                        <td className="py-1.5 pr-3 font-mono text-[11px]">{sch.operating_mode}</td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {(bps / 1000).toFixed(1)} kbps ({bps} bit/s)
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {cycleMs.toFixed(1)}ms ({sch.slots?.length ?? 0} slots)
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono">
+                          {utilPct.toFixed(1)}%
+                        </td>
+                        <td className="py-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              overrunCount === 0
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            {overrunCount === 0 ? 'OK' : `${overrunCount} OVERRUN`}
                           </span>
                         </td>
                       </tr>

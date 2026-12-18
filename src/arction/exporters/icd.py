@@ -12,6 +12,7 @@ from jinja2 import Environment
 
 from arction.core.design import expand_design_traces
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.drc.network import BusLoadResult, compute_bus_loads
 from arction.schema.deployment import SignalRouting
 from arction.schema.functional import FunctionalChain, LogicalComponent
@@ -54,7 +55,7 @@ _No CAN/CAN-FD/LIN buses in scope._
 
 {% if bus_sections -%}
 {% for sec in bus_sections -%}
-### Bus `{{ sec.bus.id }}` ({{ sec.bus.name | md_escape }} — {{ sec.bus.bus_type }}, {{ sec.bus.bitrate_kbps }} kbps{% if sec.bus.data_bitrate_kbps %} / {{ sec.bus.data_bitrate_kbps }} kbps data{% endif %})
+### Bus `{{ sec.bus.id }}` ({{ sec.bus.name | md_escape }} — {{ sec.bus.bus_type }}, {{ "%g"|format(sec.bus.effective_bitrate_kbps) }} kbps{% if sec.bus.effective_data_bitrate_kbps %} / {{ "%g"|format(sec.bus.effective_data_bitrate_kbps) }} kbps data{% endif %})
 
 {% for row in sec.frames -%}
 #### `{{ row.frame.id }}` — {{ row.frame.name | md_escape }} (`0x{{ "%X"|format(row.frame.can_id) }}`, DLC {{ row.frame.dlc }}, {{ row.frame.send_type }} {{ "%g"|format(row.frame.effective_period_ms()) }} ms)
@@ -444,7 +445,7 @@ def render_icd_markdown(
     component_rows: list[LogicalComponent] = graph.sorted_values(graph.components)
     routing_rows: list[SignalRouting] = graph.sorted_values(graph.routings)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     io_allocation_rows = graph.sorted_values(graph.io_allocations)
     rendered = template.render(
         project_name=graph.config.project_name,

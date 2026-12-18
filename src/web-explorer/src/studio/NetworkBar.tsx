@@ -16,6 +16,7 @@ export function NetworkBar({
   map,
   jump,
   connect,
+  manageNodes,
   pick,
 }: {
   physical: boolean;
@@ -28,6 +29,7 @@ export function NetworkBar({
   map: ReturnType<typeof domains>;
   jump: (domain?: Row, link?: string) => void;
   connect?: () => void;
+  manageNodes?: () => void;
   pick: (id: string) => void;
 }) {
   const { active, related, matching } = projection;
@@ -68,6 +70,11 @@ export function NetworkBar({
           <button onClick={connect}>
             <Cable size={14} />
             Connect Ethernet
+          </button>
+        )}
+        {manageNodes && (
+          <button type="button" onClick={manageNodes}>
+            Manage Bus Nodes
           </button>
         )}
         <button onClick={() => jump(domain)}>

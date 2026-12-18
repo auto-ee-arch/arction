@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from arction.core.loader import is_future_schema_version
+from arction.core.loader import is_future_schema_version, is_native_architecture_schema
 from arction.drc.base import ValidationCancelledError
 from arction.editor.documents import (
     LAYERS,
@@ -23,9 +23,27 @@ from arction.editor.documents import (
     parse,
     render,
 )
+from arction.editor.e2e_wizard import apply_batch_e2e, preview_batch_e2e
+from arction.editor.exchange_ops import (
+    apply_exchange_import,
+    export_exchange,
+    get_exchange_matrix,
+    preview_exchange_import,
+)
+from arction.editor.network_ops import (
+    attach_nodes_to_network,
+    create_network_from_selection,
+    migrate_nodes_between_networks,
+)
+from arction.editor.packing import auto_pack_frame
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
 from arction.editor.quickfix import apply_fix, preview_fix
 from arction.editor.references import references
+from arction.editor.routing_ops import (
+    batch_io_allocate,
+    query_without_gateway,
+    suggest_routing_paths,
+)
 from arction.editor.sync import merge_sources
 from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
@@ -353,8 +371,9 @@ class ProjectSession:
             raise ValueError("Expected object properties.")
         if create:
             kind, name = p["kind"], p["file"]
-            if self.rows[0]["data"].get("schema_version") == "1.2" and kind not in NATIVE_LAYERS:
-                raise ValueError("This object type is not available in schema 1.2.")
+            schema_ver = self.rows[0]["data"].get("schema_version")
+            if is_native_architecture_schema(schema_ver) and kind not in NATIVE_LAYERS:
+                raise ValueError(f"This object type is not available in schema {schema_ver}.")
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -584,6 +603,8 @@ class ProjectSession:
     def call(self, method: str, p: Record) -> Record:
         if method == "project.externalStatus":
             return self._external(method, p)
+        if method == "exchange.matrix":
+            return get_exchange_matrix()
         if method == "validation.cancel":
             cancelled = self._cancel_validation()
             with self._lock:
@@ -603,7 +624,7 @@ class ProjectSession:
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
-            native = self.rows[0]["data"].get("schema_version") == "1.2"
+            native = is_native_architecture_schema(self.rows[0]["data"].get("schema_version"))
             return {
                 **self.state(),
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,
@@ -680,6 +701,42 @@ class ProjectSession:
             if not isinstance(issue_key, str) or not isinstance(fix_id, str):
                 raise ValueError("issue_key and fix_id are required.")
             return apply_fix(self, issue_key, fix_id)
+        if method == "network.createFromSelection":
+            return create_network_from_selection(self, p)
+        if method == "network.attachNodes":
+            return attach_nodes_to_network(self, p)
+        if method == "network.migrateNodes":
+            return migrate_nodes_between_networks(self, p)
+        if method == "frame.autoPack":
+            return auto_pack_frame(self, p)
+        if method == "e2e.previewBatch":
+            return preview_batch_e2e(self, p)
+        if method == "e2e.applyBatch":
+            return apply_batch_e2e(self, p)
+        if method == "routing.suggestPaths":
+            return suggest_routing_paths(self, p)
+        if method == "routing.queryWithoutGateway":
+            gw_id = p.get("gateway_ecu_id")
+            if not isinstance(gw_id, str) or not gw_id:
+                raise ValueError("gateway_ecu_id is required.")
+            variant = str(p.get("variant") or "")
+            with self._lock:
+                graph = self.report.graphs.get(variant)
+                if graph is None and self.report.graphs:
+                    graph = next(iter(self.report.graphs.values()))
+            if graph is None:
+                raise ValueError("Project graph is unavailable; resolve schema errors first.")
+            return query_without_gateway(graph, gw_id)
+        if method in {"io.previewBatch", "io.applyBatch"}:
+            return batch_io_allocate(self, {**p, "apply": method == "io.applyBatch"})
+        if method == "exchange.matrix":
+            return get_exchange_matrix()
+        if method == "exchange.previewImport":
+            return preview_exchange_import(self, p)
+        if method == "exchange.applyImport":
+            return apply_exchange_import(self, p)
+        if method == "exchange.export":
+            return export_exchange(self, p)
         if method in {"project.validate", "validation.forceFull"}:
             self._cancel_validation()
             report = validate(

@@ -62,6 +62,11 @@ def release(session: ProjectSession, params: Record) -> Record:
     parent = Path(params["out"]).resolve(strict=True)
     if not parent.is_dir():
         raise ValueError("Select an existing directory for release output.")
+    parent_baseline = (
+        str(params["parent_baseline"])
+        if isinstance(params.get("parent_baseline"), str) and params["parent_baseline"].strip()
+        else None
+    )
     # The bundle writer clears its destination. Only give it fresh, private directories.
     destination = parent / f"release-{uuid4().hex[:12]}"
     with TemporaryDirectory(dir=parent) as tmp:
@@ -72,6 +77,7 @@ def release(session: ProjectSession, params: Record) -> Record:
                 staged / (variant or "full"),
                 variant_id=variant or None,
                 plugins=False,
+                parent_baseline=parent_baseline,
             )
         check_disk()
         staged.rename(destination)

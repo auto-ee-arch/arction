@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { getDiffBadgeClasses, getHealthBarColor, getHealthTextColor } from '../lib/badgeStyles';
+import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { ResourceReports } from '../studio/ResourceReports';
 import type { DiffResult, GraphPayload } from '../types/graph';
 import {
@@ -137,12 +138,12 @@ export function PowerView({
       <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[440px] lg:border-l lg:border-t-0">
         <div className="border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            {payload.meta.project_schema_version === '1.2'
+            {isNativeArchitectureSchema(payload.meta.project_schema_version)
               ? `Power Architecture (${vp.power_domains.length} domains)`
               : `eFuse Current Budget (${vp.power_domains.length} domains)`}
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {payload.meta.project_schema_version === '1.2'
+            {isNativeArchitectureSchema(payload.meta.project_schema_version)
               ? 'Operating-mode wattage budgets, redundancy & supply feeds'
               : 'Derated limits vs. ECU peak current draw'}
           </p>

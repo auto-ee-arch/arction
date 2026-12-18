@@ -232,8 +232,28 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             continue
         pruned_nodes = [n for n in b.nodes if n in active_ecu_ids]
         controllers = {k: v for k, v in b.controller_names.items() if k in active_ecu_ids}
+        lin_master = b.lin_master_ref if b.lin_master_ref in active_ecu_ids else None
+        lin_tables = [
+            tbl.model_copy(
+                update={
+                    "slots": [
+                        sl
+                        for sl in tbl.slots
+                        if sl.frame_ref is None or sl.frame_ref in active_frame_ids
+                    ]
+                }
+            )
+            for tbl in b.lin_schedule_tables
+        ]
         sliced_networks.append(
-            b.model_copy(update={"nodes": pruned_nodes, "controller_names": controllers})
+            b.model_copy(
+                update={
+                    "nodes": pruned_nodes,
+                    "controller_names": controllers,
+                    "lin_master_ref": lin_master,
+                    "lin_schedule_tables": lin_tables,
+                }
+            )
         )
     active_bus_ids = {b.id for b in sliced_networks}
 
@@ -283,6 +303,17 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             updates["power_in"] = power_in
         if power_in_redundant is not ecu.power_in_redundant:
             updates["power_in_redundant"] = power_in_redundant
+        if ecu.bus_interfaces:
+            pruned_ifaces = [
+                iface.model_copy(update={"assigned_bus_ref": None})
+                if (
+                    iface.assigned_bus_ref is not None
+                    and iface.assigned_bus_ref not in active_bus_ids
+                )
+                else iface
+                for iface in ecu.bus_interfaces
+            ]
+            updates["bus_interfaces"] = pruned_ifaces
         sliced_ecus.append(ecu.model_copy(update=updates) if updates else ecu)
 
     def _endpoint_active(ep: Endpoint) -> bool:
@@ -727,6 +758,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                         "power_consumption": None,
                         "power_redundant": False,
                         "hardware_channels": [],
+                        "bus_interfaces": [],
                         "req_refs": [],
                         "tags": [],
                         "variants": ["all"],
@@ -756,6 +788,24 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                             },
                             "standby_link_refs": [
                                 ref for ref in target_bus.standby_link_refs if ref in cables
+                            ],
+                            "lin_master_ref": (
+                                target_bus.lin_master_ref
+                                if target_bus.lin_master_ref in valid_ecu_ids
+                                else None
+                            ),
+                            "lin_schedule_tables": [
+                                tbl.model_copy(
+                                    update={
+                                        "slots": [
+                                            sl
+                                            for sl in tbl.slots
+                                            if sl.frame_ref is None
+                                            or sl.frame_ref in kept_frame_ids
+                                        ]
+                                    }
+                                )
+                                for tbl in target_bus.lin_schedule_tables
                             ],
                             "frer_streams": [
                                 s

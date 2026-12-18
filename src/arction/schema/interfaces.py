@@ -166,6 +166,9 @@ class E2EProtection(StrictModel):
     data_id: int = Field(ge=0)
     crc_signal_ref: SignalId
     counter_signal_ref: SignalId
+    data_id_scope: Literal["global", "bus", "frame_group"] = "bus"
+    receiver_policy: Literal["strict", "monitor", "pass_through"] = "strict"
+    forwarding_mode: Literal["terminate", "pass_through"] = "terminate"
 
     @model_validator(mode="after")
     def _validate_profile(self) -> E2EProtection:
@@ -187,6 +190,19 @@ class FrameSignalMapping(StrictModel):
     start_bit: int = Field(ge=0)
     byte_order: Literal["intel", "motorola"] = "motorola"
     variants: VariantSpec | None = None
+    locked: bool = False
+    pdu_id: Identifier | None = None
+    is_multiplexer: bool = False
+    mux_switch_value: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_multiplexing(self) -> FrameSignalMapping:
+        if self.is_multiplexer and self.mux_switch_value is not None:
+            raise ValueError(
+                f"Signal mapping '{self.signal_ref}' cannot be both a multiplexer selector "
+                "and a multiplexed branch value"
+            )
+        return self
 
 
 class Frame(BaseEntity):

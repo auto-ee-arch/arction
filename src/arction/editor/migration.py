@@ -13,9 +13,11 @@ from uuid import uuid4
 
 from arction.core.loader import (
     MAX_SUPPORTED_SCHEMA_VERSION,
+    SUPPORTED_SCHEMA_VERSIONS,
     is_future_schema_version,
     legacy_electrical_fields,
     load_project,
+    parse_schema_version,
 )
 from arction.editor.documents import Record, parse, render
 from arction.editor.persistence import Sources, Store, differences, read_sources
@@ -44,6 +46,7 @@ class MigrationPlan:
     replacements: list[Record] = field(default_factory=list)
     archive_groups: list[Record] = field(default_factory=list)
     blockers: list[str] = field(default_factory=list)
+    to_version: str = MAX_SUPPORTED_SCHEMA_VERSION
 
     @property
     def changed_files(self) -> list[str]:
@@ -52,7 +55,7 @@ class MigrationPlan:
     def report(self) -> Record:
         return {
             "from_version": self.from_version,
-            "to_version": "1.2",
+            "to_version": self.to_version,
             "changed_files": self.changed_files,
             "removed": self.removed,
             "archive_groups": self.archive_groups,
@@ -314,7 +317,53 @@ def _convert_io(documents: dict[str, Record]) -> tuple[list[str], list[Record]]:
     return warnings, replacements
 
 
-def preview_migration(root: Path, *, expected_sources: Sources | None = None) -> MigrationPlan:
+def _convert_bitrates_to_bps(documents: dict[str, Record]) -> list[Record]:
+    """Convert NetworkBus bitrate_kbps / data_bitrate_kbps to exact integer bit/s (ADR 0034)."""
+    replacements: list[Record] = []
+    for name, doc in sorted(documents.items()):
+        if not name.startswith("topology/"):
+            continue
+        for _, network in _rows(doc, "networks"):
+            bus_id = network.get("id")
+            if "bitrate_kbps" in network and "bitrate_bps" not in network:
+                kbps = network.get("bitrate_kbps")
+                if isinstance(kbps, (int, float)) and not isinstance(kbps, bool) and kbps > 0:
+                    bps = round(kbps * 1000)
+                    network["bitrate_bps"] = bps
+                    network.pop("bitrate_kbps", None)
+                    replacements.append(
+                        {
+                            "kind": "bitrate_bps",
+                            "file": name,
+                            "id": bus_id,
+                            "from_bitrate_kbps": kbps,
+                            "bitrate_bps": bps,
+                        }
+                    )
+            if "data_bitrate_kbps" in network and "data_bitrate_bps" not in network:
+                dkbps = network.get("data_bitrate_kbps")
+                if isinstance(dkbps, (int, float)) and not isinstance(dkbps, bool) and dkbps > 0:
+                    dbps = round(dkbps * 1000)
+                    network["data_bitrate_bps"] = dbps
+                    network.pop("data_bitrate_kbps", None)
+                    replacements.append(
+                        {
+                            "kind": "data_bitrate_bps",
+                            "file": name,
+                            "id": bus_id,
+                            "from_data_bitrate_kbps": dkbps,
+                            "data_bitrate_bps": dbps,
+                        }
+                    )
+    return replacements
+
+
+def preview_migration(
+    root: Path,
+    *,
+    expected_sources: Sources | None = None,
+    target_version: str | None = None,
+) -> MigrationPlan:
     root = root.resolve(strict=True)
     if root.is_file() and root.name == "arction.yaml":
         root = root.parent
@@ -323,18 +372,28 @@ def preview_migration(root: Path, *, expected_sources: Sources | None = None) ->
         raise ValueError("Files changed outside Studio. Review external changes before migration.")
     documents = {name: parse(text) for name, text in original.items()}
     config = documents["arction.yaml"]
-    version = config.get("schema_version", "1.0")
+    version = str(config.get("schema_version", "1.0"))
     if is_future_schema_version(version):
         raise ValueError(
             f"LOAD-FUTURE-SCHEMA: Cannot migrate schema {version!r} "
             f"(newer than supported maximum {MAX_SUPPORTED_SCHEMA_VERSION!r}). "
-            "Upgrade expected 1.0 or 1.1. Wiring repair requires 1.2."
+            "Upgrade expected 1.0, 1.1 or 1.2. Wiring repair requires 1.2 or 1.3."
         )
-    if version not in ("1.0", "1.1", "1.2"):
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(
             f"Cannot migrate schema {version!r}. "
-            "Upgrade expected 1.0 or 1.1. Wiring repair requires 1.2."
+            "Upgrade expected 1.0, 1.1 or 1.2. Wiring repair requires 1.2 or 1.3."
         )
+    to_version = target_version or MAX_SUPPORTED_SCHEMA_VERSION
+    if to_version not in ("1.2", "1.3"):
+        raise ValueError(
+            f"Unsupported migration target_version {to_version!r}; use '1.2' or '1.3'."
+        )
+    from_tuple = parse_schema_version(version)
+    to_tuple = parse_schema_version(to_version)
+    if from_tuple is not None and to_tuple is not None and to_tuple < from_tuple:
+        raise ValueError(f"Cannot downgrade schema from {version!r} to {to_version!r}.")
+
     before = {name: render(doc, original[name]) for name, doc in documents.items()}
     warnings, replacements = _convert_io(documents)
     removed, groups = _archive_fields(
@@ -344,9 +403,12 @@ def preview_migration(root: Path, *, expected_sources: Sources | None = None) ->
             if name.startswith(("topology/", "deployment/"))
         }
     )
-    if version != "1.2":
-        config["schema_version"] = "1.2"
+    if version in ("1.0", "1.1"):
         replacements.extend(_stage(documents))
+    if to_version == "1.3":
+        replacements.extend(_convert_bitrates_to_bps(documents))
+    if version != to_version:
+        config["schema_version"] = to_version
     proposed = {}
     for name, doc in documents.items():
         result = render(doc, original[name])
@@ -362,6 +424,7 @@ def preview_migration(root: Path, *, expected_sources: Sources | None = None) ->
         replacements,
         groups,
         blockers,
+        to_version=to_version,
     )
 
 
@@ -388,7 +451,9 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
     if plan.blockers:
         raise ValueError(f"Resolve migration errors before applying changes. {plan.blockers[0]}")
     if not plan.changed_files:
-        raise ValueError("No legacy wiring fields to repair.")
+        if plan.from_version == plan.to_version:
+            raise ValueError("No legacy wiring fields to repair.")
+        raise ValueError(f"Project is already at Schema {plan.to_version}; no changes to apply.")
     store = Store(plan.root)
     if store.journal.exists() or store.snapshot.exists():
         raise ValueError(
@@ -398,7 +463,11 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
     if backup_root.is_symlink() or backup_root.resolve() != backup_root:
         raise ValueError("Linked backup locations are not supported.")
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    prefix = "pre-wiring-repair" if plan.from_version == "1.2" else "pre-schema-1.2"
+    prefix = (
+        "pre-wiring-repair"
+        if plan.from_version == plan.to_version
+        else f"pre-schema-{plan.to_version}"
+    )
     backup = backup_root / f"{prefix}-{timestamp}-{uuid4().hex[:8]}"
     backup.mkdir(mode=0o700, parents=True)
     original_dir = backup / "original-project"
@@ -445,9 +514,11 @@ def apply_migration(plan: MigrationPlan, *, confirmed: bool = False) -> Path:
         reloaded = load_project(plan.root, sources=sources)
         if reloaded.errors:
             first = reloaded.errors[0].format()
-            raise ValueError(f"Migrated project failed Schema 1.2 validation: {first}")
-        if reloaded.config.schema_version != "1.2":
-            raise ValueError("Migrated source did not declare schema 1.2.")
+            raise ValueError(
+                f"Migrated project failed Schema {plan.to_version} validation: {first}"
+            )
+        if reloaded.config.schema_version != plan.to_version:
+            raise ValueError(f"Migrated source did not declare schema {plan.to_version}.")
 
     store.commit(plan.original, plan.proposed, verify)
     return backup

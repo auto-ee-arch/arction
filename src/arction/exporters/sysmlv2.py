@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.schema.common import parse_port_ref
 
 # Stable namespace UUID for deterministic SysML v2 element @ids
@@ -482,7 +483,7 @@ def build_sysmlv2_elements(
             extra={"definition": [{"@id": edef_uid}]},
         )
         ecu_usage_ids[ecu.id] = euse_uid
-        is_schema_1_2 = graph.config.schema_version == "1.2"
+        is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
         for eth in ecu.ethernet_ports:
             exclude_fields = {"name", "connector_id", "pins"} if is_schema_1_2 else {"name"}
             _add(
@@ -536,7 +537,7 @@ def build_sysmlv2_elements(
         _add_metadata(ecu.id, euse_uid, asil=ecu.asil.value, variants=ecu.variants, tags=ecu.tags)
         _add_satisfies(ecu.id, euse_uid, ecu.req_refs)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     for cable in graph.sorted_values(graph.ethernet_links):
         a = sysml_uuid(proj, f"{cable.a.ecu_ref}::ethernet::{cable.a.port}")
         b = sysml_uuid(proj, f"{cable.b.ecu_ref}::ethernet::{cable.b.port}")
@@ -559,8 +560,10 @@ def build_sysmlv2_elements(
     for bus in graph.sorted_values(graph.buses):
         bus_extra: dict[str, Any] = {
             "bus_type": bus.bus_type,
-            "bitrate_kbps": bus.bitrate_kbps,
-            "data_bitrate_kbps": bus.data_bitrate_kbps,
+            "bitrate_kbps": bus.effective_bitrate_kbps,
+            "data_bitrate_kbps": bus.effective_data_bitrate_kbps,
+            "bitrate_bps": bus.effective_bitrate_bps,
+            "data_bitrate_bps": bus.effective_data_bitrate_bps,
             **({"controller_names": bus.controller_names} if bus.controller_names else {}),
         }
         if bus.modeling_stage is not None:
@@ -867,7 +870,8 @@ def render_sysmlv2_textual(
         bname = _sysml_ident(bus.name)
         lines.append(f"    connection def {bname} {{")
         lines.append(f'      attribute bus_type : String = "{bus.bus_type}";')
-        lines.append(f"      attribute bitrate_kbps : Real = {bus.bitrate_kbps:g};")
+        lines.append(f"      attribute bitrate_kbps : Real = {bus.effective_bitrate_kbps:g};")
+        lines.append(f"      attribute bitrate_bps : Integer = {bus.effective_bitrate_bps};")
         lines.append("    }")
     for pdom in graph.sorted_values(graph.power_domains):
         pname = _sysml_ident(pdom.name)

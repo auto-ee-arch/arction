@@ -93,9 +93,9 @@ def render_topology_mermaid(graph: ArchitectureGraph) -> str:
         for bus in buses:
             bus_node = ids.get(bus.id)
             speed = (
-                f"{bus.bitrate_kbps}/{bus.data_bitrate_kbps} kbps"
-                if bus.data_bitrate_kbps
-                else f"{bus.bitrate_kbps} kbps"
+                f"{bus.effective_bitrate_kbps:g}/{bus.effective_data_bitrate_kbps:g} kbps"
+                if bus.effective_data_bitrate_kbps
+                else f"{bus.effective_bitrate_kbps:g} kbps"
             )
             label = f"{_mmd_label(bus.name)}<br/>{bus.bus_type} ({speed})"
             lines.append(f'        {bus_node}(["{label}"])')
@@ -352,9 +352,9 @@ def render_topology_d2(graph: ArchitectureGraph) -> str:
         for bus in buses:
             b_id = ids.get(bus.id)
             speed = (
-                f"{bus.bitrate_kbps}/{bus.data_bitrate_kbps} kbps"
-                if bus.data_bitrate_kbps
-                else f"{bus.bitrate_kbps} kbps"
+                f"{bus.effective_bitrate_kbps:g}/{bus.effective_data_bitrate_kbps:g} kbps"
+                if bus.effective_data_bitrate_kbps
+                else f"{bus.effective_bitrate_kbps:g} kbps"
             )
             lines.append(
                 f'  {b_id}: "{_d2_label(f"{bus.name} | {bus.bus_type} ({speed})")}" {{'

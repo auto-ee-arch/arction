@@ -185,7 +185,22 @@ export interface BusMetric {
   description: string;
   bus_type: string;
   bitrate_kbps: number;
+  bitrate_bps?: number;
   data_bitrate_kbps: number | null;
+  data_bitrate_bps?: number | null;
+  lin_master_ref?: string | null;
+  lin_schedule_tables?: Array<{
+    id: string;
+    name: string;
+    operating_mode: string;
+    slots: Array<{
+      frame_ref?: string | null;
+      slot_type: string;
+      delay_ms: number;
+      jitter_ms?: number;
+      description?: string;
+    }>;
+  }>;
   vlan_id: number | null;
   security_zone?: string | null;
   wake_capable: boolean;
@@ -216,6 +231,10 @@ export interface BitSignalInfo {
   byte_cells: ByteCell[];
   is_e2e_crc: boolean;
   is_e2e_counter: boolean;
+  locked?: boolean;
+  pdu_id?: string | null;
+  is_multiplexer?: boolean;
+  mux_switch_value?: number | null;
   asil: AsilLevel;
   e2e_profile: string;
   scale: number;
@@ -236,8 +255,11 @@ export interface FrameBinding {
 export interface E2EProtectionInfo {
   profile: string;
   data_id: number;
+  data_id_scope?: 'global' | 'bus' | 'frame_group';
   crc_signal_ref: string;
   counter_signal_ref: string;
+  receiver_policy?: 'strict' | 'monitor' | 'pass_through' | string;
+  forwarding_mode?: 'terminate' | 'pass_through' | string;
 }
 
 export interface FrameBitLayout {
@@ -343,6 +365,11 @@ export interface RoutingRule {
   frame_ref: string | null;
   target_frame_ref: string | null;
   latency_ms: number;
+  gateway_delay_ms?: number | null;
+  target_cycle_time_ms?: number | null;
+  conversion?: string | null;
+  timeout_ms?: number | null;
+  e2e_mode?: string | null;
   asil: AsilLevel;
 }
 
@@ -673,6 +700,52 @@ export interface TimingConstraintInfo {
   req_refs: string[];
 }
 
+export interface TimingHopDecomposition {
+  entity_id: string;
+  label: string;
+  kind: 'component' | 'frame' | 'routing' | 'rpc';
+  period_ms?: number | null;
+  wcet_ms?: number | null;
+  bcet_ms?: number | null;
+  queuing_ms?: number | null;
+  tx_ms?: number | null;
+  jitter_ms?: number | null;
+  gateway_ms?: number | null;
+  total_ms?: number;
+  latency_ms?: number;
+  budget_share_ms?: number | null;
+  slack_ms?: number | null;
+  source_kind?: 'measured' | 'estimated' | 'model_default' | string;
+  assumptions?: string[];
+}
+
+export interface LinScheduleMetricsInfo {
+  bus_id: string;
+  bus_name: string;
+  table_id: string;
+  table_name: string;
+  operating_mode: string;
+  bitrate_bps?: number;
+  cycle_time_ms?: number;
+  total_cycle_ms?: number;
+  airtime_worst_ms?: number;
+  total_tx_ms?: number;
+  utilization_worst?: number;
+  utilization_nominal?: number;
+  utilization_pct?: number;
+  overrun_slots?: number[];
+  slot_overruns?: number;
+  slots: Array<{
+    index?: number;
+    frame_ref?: string | null;
+    slot_type: string;
+    delay_ms: number;
+    tx_ms?: number;
+    airtime_worst_ms?: number;
+    overrun?: boolean;
+  }>;
+}
+
 export interface ChainLatencyInfo {
   chain_id: string;
   chain_name: string;
@@ -686,7 +759,10 @@ export interface ChainLatencyInfo {
   within_budget: boolean;
   assumed_wcet_components?: string[];
   unschedulable_frames?: string[];
-  critical_path?: string[];
+  critical_path?: Array<string | TimingHopDecomposition>;
+  hops?: TimingHopDecomposition[];
+  ftti_verified?: string;
+  ftti_notice?: string;
 }
 
 export interface CanBusRtaInfo {
@@ -694,11 +770,14 @@ export interface CanBusRtaInfo {
   bus_name: string;
   bus_type: string;
   bitrate_kbps: number;
+  bitrate_bps?: number;
   data_bitrate_kbps: number | null;
+  data_bitrate_bps?: number | null;
   utilization_pct: number;
   all_schedulable: boolean;
   frame_count: number;
   worst_frame_wcrt_ms: number;
+  lin_schedules?: LinScheduleMetricsInfo[];
 }
 
 export interface BehaviorViewpoint {
@@ -708,8 +787,11 @@ export interface BehaviorViewpoint {
   timing: {
     latency_model: 'wcrt' | 'summation';
     can_stuffing: string;
+    ftti_verified?: string;
+    ftti_notice?: string;
     chains: ChainLatencyInfo[];
     can_rta: CanBusRtaInfo[];
+    lin_schedules?: LinScheduleMetricsInfo[];
   };
 }
 

@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useMemo, useState } from 'react';
 import { ChevronUp, Plus, X } from 'lucide-react';
 import { type Data, type Draft, type State, initial, resolve, schemaFor, label } from './model';
 import { uniqueId } from './ids';
+import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { list } from './authoring';
 
 const ReferenceLabels = createContext(new Map<string, string>());
@@ -526,7 +527,7 @@ export function Fields({
 }) {
   const { root, schema } = schemaFor(project, draft.kind);
   const original = project.rows.find((r) => r.id === draft.id);
-  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
+  const nativeSchema = isNativeArchitectureSchema(project.rows[0]?.data.schema_version);
   const nestedKeys = nativeSchema
     ? ['channels']
     : ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'];

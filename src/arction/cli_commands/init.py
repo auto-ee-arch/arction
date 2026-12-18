@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from arction.core.loader import DEFAULT_SCHEMA_VERSION
 from arction.initialize import generate_topology, initialize_project
 
 
@@ -122,7 +123,7 @@ def init_cmd(
                 vlan=vlan,
                 switch_ports=switch_ports,
                 local_buses=local_bus,
-                schema_version="1.2",
+                schema_version=DEFAULT_SCHEMA_VERSION,
                 custom_edges=custom_edges,
                 additional_buses=additional_bus,
             )

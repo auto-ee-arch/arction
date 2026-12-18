@@ -10,7 +10,23 @@ from typing import Any
 import cantools
 from ruamel.yaml import YAML
 
+from arction.importers.exchange import ExchangeIssue, ExchangeReport
 from arction.schema.interfaces import VALID_CAN_FD_DLCS
+from arction.schema.project import DEFAULT_SCHEMA_VERSION
+
+_KNOWN_DBC_BA_ATTRS = frozenset(
+    {
+        "BusType",
+        "VFrameFormat",
+        "GenMsgSendType",
+        "GenMsgCycleTime",
+        "GenSigStartValue",
+    }
+)
+_UNSUPPORTED_DBC_LINE_RE = re.compile(
+    r"^\s*(EV_|EV_DATA_|ENVVAR_DATA_|SG_MUL_VAL_|SIG_GROUP_|BO_TX_BU_|CAT_|FILTER)\b"
+)
+_BA_ATTR_LINE_RE = re.compile(r'^\s*BA_\s+"([^"]+)"')
 
 _NON_SNAKE_RE = re.compile(r"[^a-z0-9_]+")
 _CAMEL_RE_1 = re.compile(r"(.)([A-Z][a-z]+)")
@@ -88,6 +104,46 @@ class DbcImportReport:
     signal_count: int = 0
     written_files: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    exchange: ExchangeReport = field(
+        default_factory=lambda: ExchangeReport(
+            format="dbc", version="CAN", direction="import"
+        )
+    )
+
+
+def _scan_unsupported_dbc_constructs(
+    raw_text: str, source_name: str
+) -> list[ExchangeIssue]:
+    """Explicitly report DBC constructs not mapped to Arction YAML (NET11-AC3)."""
+    issues: list[ExchangeIssue] = []
+    seen_custom_ba: set[str] = set()
+    for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
+        m_unsup = _UNSUPPORTED_DBC_LINE_RE.match(raw_line)
+        if m_unsup:
+            token = m_unsup.group(1)
+            issues.append(
+                ExchangeIssue(
+                    source_path=f"{source_name}:L{line_no}",
+                    field=token,
+                    reason=f"DBC construct '{token}' is not mapped to Arction Schema 1.3.",
+                    value_preview=raw_line.strip()[:120],
+                )
+            )
+            continue
+        m_ba = _BA_ATTR_LINE_RE.match(raw_line)
+        if m_ba:
+            attr_name = m_ba.group(1)
+            if attr_name not in _KNOWN_DBC_BA_ATTRS and attr_name not in seen_custom_ba:
+                seen_custom_ba.add(attr_name)
+                issues.append(
+                    ExchangeIssue(
+                        source_path=f"{source_name}:L{line_no}",
+                        field=f'BA_ "{attr_name}"',
+                        reason="Custom DBC attribute is not mapped to Arction Schema 1.3.",
+                        value_preview=raw_line.strip()[:120],
+                    )
+                )
+    return issues
 
 
 def _dump_yaml(path: Path, data: dict[str, Any]) -> Path:
@@ -123,6 +179,11 @@ def import_dbc(
     # Determine bus type from messages (CAN_FD if any message is FD)
     is_fd_bus = any(getattr(m, "is_fd", False) for m in db.messages)
     bus_type = "CAN_FD" if is_fd_bus else "CAN"
+    report.exchange.version = bus_type
+    raw_text = dbc_path.read_text(encoding="utf-8", errors="replace")
+    report.exchange.unsupported_fields.extend(
+        _scan_unsupported_dbc_constructs(raw_text, dbc_path.name)
+    )
 
     # Collect ECU nodes
     raw_node_names: set[str] = {n.name for n in db.nodes}
@@ -206,16 +267,6 @@ def import_dbc(
         frame_signals: list[dict[str, Any]] = []
         rx_ecus: set[str] = set()
 
-        has_mux = any(
-            getattr(s, "is_multiplexer", False) or getattr(s, "multiplexer_ids", None)
-            for s in msg.signals
-        )
-        if has_mux:
-            report.warnings.append(
-                f"Frame '{frm_id}' contains multiplexed DBC signals; imported flat—review "
-                "DRC-NET-001 bit layout or split into variant/multiplexed frames."
-            )
-
         for sig in sorted(msg.signals, key=lambda s: (s.start, s.name)):
             sig_slug = _to_snake_ident(sig.name)
             base_sig_id = f"sig:{bus_ns}.{sig_slug}"
@@ -232,11 +283,25 @@ def import_dbc(
                 report.warnings.append(
                     f"Clamped signal '{candidate_sig_id}' bit_length {sig.length} -> {bit_length}"
                 )
+                report.exchange.lossy_conversions.append(
+                    ExchangeIssue(
+                        source_path=f"{dbc_path.name}:{msg.name}.{sig.name}",
+                        field="bit_length",
+                        reason=f"Clamped signal bit_length from {sig.length} to {bit_length}.",
+                    )
+                )
             scale = float(sig.scale)
             if scale == 0.0:
                 scale = 1.0
                 report.warnings.append(
                     f"Signal '{candidate_sig_id}' had scale=0 in DBC; defaulted to 1.0"
+                )
+                report.exchange.lossy_conversions.append(
+                    ExchangeIssue(
+                        source_path=f"{dbc_path.name}:{msg.name}.{sig.name}",
+                        field="scale",
+                        reason="DBC scale=0 defaulted to 1.0.",
+                    )
                 )
             dtype = _infer_signal_datatype(sig, bit_length)
             sig_entry: dict[str, Any] = {
@@ -281,13 +346,29 @@ def import_dbc(
             signals_yaml.append(sig_entry)
 
             byte_order = "intel" if sig.byte_order == "little_endian" else "motorola"
-            frame_signals.append(
-                {
-                    "signal_ref": candidate_sig_id,
-                    "start_bit": int(sig.start),
-                    "byte_order": byte_order,
-                }
-            )
+            mapping_entry: dict[str, Any] = {
+                "signal_ref": candidate_sig_id,
+                "start_bit": int(sig.start),
+                "byte_order": byte_order,
+            }
+            if bool(getattr(sig, "is_multiplexer", False)):
+                mapping_entry["is_multiplexer"] = True
+            mux_ids = getattr(sig, "multiplexer_ids", None)
+            if mux_ids:
+                mapping_entry["mux_switch_value"] = int(mux_ids[0])
+                if len(mux_ids) > 1:
+                    report.exchange.unsupported_fields.append(
+                        ExchangeIssue(
+                            source_path=f"{dbc_path.name}:{msg.name}.{sig.name}",
+                            field="multiplexer_ids",
+                            reason=(
+                                "Multiple multiplexer switch IDs on a single signal are "
+                                "not supported; preserved first switch value."
+                            ),
+                            value_preview=str(list(mux_ids)),
+                        )
+                    )
+            frame_signals.append(mapping_entry)
             for rx in sig.receivers:
                 if rx in node_name_to_id:
                     rx_ecus.add(node_name_to_id[rx])
@@ -297,6 +378,13 @@ def import_dbc(
         if dlc != raw_dlc:
             report.warnings.append(
                 f"Adjusted frame '{frm_id}' DLC {raw_dlc} -> {dlc} for {frm_bus_type}"
+            )
+            report.exchange.lossy_conversions.append(
+                ExchangeIssue(
+                    source_path=f"{dbc_path.name}:{msg.name}",
+                    field="dlc",
+                    reason=f"Adjusted frame DLC from {raw_dlc} to {dlc} for {frm_bus_type}.",
+                )
             )
 
         frm_entry: dict[str, Any] = {
@@ -355,7 +443,7 @@ def import_dbc(
                 "name": bus_ns.upper(),
                 "description": f"Imported from {dbc_path.name}",
                 "bus_type": bus_type,
-                "bitrate_kbps": bitrate_kbps,
+                "bitrate_bps": bitrate_kbps * 1000,
                 "nodes": sorted(node_name_to_id.values()),
             }
         ]
@@ -368,7 +456,7 @@ def import_dbc(
                 manifest_path,
                 {
                     "project_name": f"{bus_ns}-imported",
-                    "schema_version": "1.0",
+                    "schema_version": DEFAULT_SCHEMA_VERSION,
                     "description": f"Scaffolded by `arction import dbc` from {dbc_path.name}",
                 },
             )
@@ -399,4 +487,13 @@ def import_dbc(
         )
     )
 
+    report.exchange.mapped_entities = {
+        "buses": 1,
+        "ecus": report.ecu_count,
+        "frames": report.frame_count,
+        "signals": report.signal_count,
+        "bindings": len(bindings_yaml),
+    }
+    report.exchange.warnings.extend(report.warnings)
+    report.exchange.written_files = [str(p) for p in report.written_files]
     return report

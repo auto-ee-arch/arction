@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import networkx as nx
 
-from arction.core.loader import Diagnostic
+from arction.core.loader import Diagnostic, is_native_architecture_schema
 from arction.schema.common import SourceLocation
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ def validate_design(graph: ArchitectureGraph) -> list[Diagnostic]:
     if graph.config.design_scope is None and graph.config.architecture_scope is None:
         return errors
 
-    if not graph.requirements and graph.config.schema_version != "1.2":
+    if not graph.requirements and not is_native_architecture_schema(graph.config.schema_version):
         errors.append(
             Diagnostic(
                 "DESIGN-EMPTY",

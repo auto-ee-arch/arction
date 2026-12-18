@@ -27,6 +27,7 @@ def _make_schema_1_2_project(tmp_path: Path) -> Path:
         ethernet_layout="star",
         speed_mbps=100,
         vlan=10,
+        schema_version="1.2",
     )
     (root / "requirements" / "reqs.yaml").write_text(
         "requirements:\n"

@@ -12,7 +12,30 @@ import cantools
 from lxml import etree
 from ruamel.yaml import YAML
 
+from arction.importers.exchange import ExchangeIssue, ExchangeReport
 from arction.schema.interfaces import VALID_CAN_FD_DLCS
+from arction.schema.project import DEFAULT_SCHEMA_VERSION
+
+_XSD_TO_AUTOSAR_VERSION: dict[str, str] = {
+    "AUTOSAR_00049.xsd": "r20-11",
+    "AUTOSAR_00050.xsd": "r21-11",
+    "AUTOSAR_00051.xsd": "r22-11",
+    "AUTOSAR_00052.xsd": "r23-11",
+    "AUTOSAR_00053.xsd": "r24-11",
+    "AUTOSAR_00054.xsd": "r25-11",
+    "AUTOSAR_00055.xsd": "r26-11",
+}
+_UNSUPPORTED_ARXML_TAGS: dict[str, str] = {
+    "FLEXRAY-CLUSTER": "FlexRay clusters are not supported in Arction Schema 1.3.",
+    "J1939-CLUSTER": "J1939 clusters are not natively modeled in Arction Schema 1.3.",
+    "SECOC-CRYPTO-SERVICE-MAPPING": "SecOC crypto service mappings are not imported.",
+    "SECURED-I-PDU": "SecOC Secured-I-PDU authentication metadata is not imported.",
+    "CONTAINED-I-PDU-PROPS": "Dynamic AUTOSAR container PDU properties are not imported.",
+    "MULTIPLEXED-I-PDU": "AUTOSAR Multiplexed-I-PDU selectors are not automatically imported.",
+    "TIMING-EXTENSION": "AUTOSAR TIMEX timing extensions are not imported.",
+    "DIAGNOSTIC-CONTRIBUTION-SET": "Diagnostic contribution sets (DCM/DEM) are not imported.",
+    "E2E-PROFILE-CONFIGURATION-SET": "Vendor E2E profile configuration sets are not imported.",
+}
 
 _NON_SNAKE_RE = re.compile(r"[^a-z0-9_]+")
 _CAMEL_RE_1 = re.compile(r"(.)([A-Z][a-z]+)")
@@ -297,8 +320,45 @@ class ArxmlImportReport:
     signal_count: int = 0
     service_count: int = 0
     component_count: int = 0
+    autosar_version: str = "r22-11"
     written_files: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    exchange: ExchangeReport = field(
+        default_factory=lambda: ExchangeReport(
+            format="arxml", version="r22-11", direction="import"
+        )
+    )
+
+
+def _detect_autosar_version(root: etree._Element) -> str:
+    for key, val in root.attrib.items():
+        if isinstance(key, str) and key.endswith("schemaLocation") and isinstance(val, str):
+            for xsd_name, ver in _XSD_TO_AUTOSAR_VERSION.items():
+                if xsd_name in val:
+                    return ver
+    return "r22-11"
+
+
+def _scan_unsupported_arxml_elements(
+    root: etree._Element,
+    elem_to_path: dict[etree._Element, str],
+    source_name: str,
+) -> list[ExchangeIssue]:
+    issues: list[ExchangeIssue] = []
+    for elem in root.iter():
+        tag = _local_name(elem)
+        reason = _UNSUPPORTED_ARXML_TAGS.get(tag)
+        if reason is None:
+            continue
+        ar_path = elem_to_path.get(elem) or _child_text(elem, "SHORT-NAME") or tag
+        issues.append(
+            ExchangeIssue(
+                source_path=f"{source_name}:{ar_path}",
+                field=tag,
+                reason=reason,
+            )
+        )
+    return issues
 
 
 def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
@@ -308,7 +368,16 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
     root = tree.getroot()
     path_to_elem, elem_to_path = _build_path_index(root)
 
-    report = ArxmlImportReport()
+    detected_version = _detect_autosar_version(root)
+    report = ArxmlImportReport(
+        autosar_version=detected_version,
+        exchange=ExchangeReport(
+            format="arxml", version=detected_version, direction="import"
+        ),
+    )
+    report.exchange.unsupported_fields.extend(
+        _scan_unsupported_arxml_elements(root, elem_to_path, arxml_path.name)
+    )
     used_ids: set[str] = set()
 
     def alloc_id(
@@ -1940,7 +2009,7 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
                 manifest_path,
                 {
                     "project_name": project_name,
-                    "schema_version": "1.0",
+                    "schema_version": DEFAULT_SCHEMA_VERSION,
                     "description": project_desc,
                 },
             )
@@ -2030,4 +2099,16 @@ def import_arxml(arxml_path: Path, out_dir: Path) -> ArxmlImportReport:
             )
         )
 
+    report.exchange.mapped_entities = {
+        "buses": report.bus_count,
+        "ecus": report.ecu_count,
+        "frames": report.frame_count,
+        "signals": report.signal_count,
+        "services": report.service_count,
+        "components": report.component_count,
+        "bindings": len(bindings_list),
+        "allocations": len(allocations_list),
+    }
+    report.exchange.warnings.extend(report.warnings)
+    report.exchange.written_files = [str(p) for p in report.written_files]
     return report

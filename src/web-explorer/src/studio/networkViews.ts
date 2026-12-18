@@ -1,3 +1,4 @@
+import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { list, records } from './authoring';
 import type { Data, Row } from './model';
 import type { Diagram } from './diagram';
@@ -89,7 +90,10 @@ export function physicalMembers(
   return null;
 }
 
-export function domains(rows: Row[], nativeSchema = rows[0]?.data.schema_version === '1.2') {
+export function domains(
+  rows: Row[],
+  nativeSchema = isNativeArchitectureSchema(rows[0]?.data.schema_version),
+) {
   const result = new Map<string, Domain>();
   const bindings = records(rows, 'communication_bindings');
   const frames = new Map(records(rows, 'frames').map((row) => [row.id, row]));

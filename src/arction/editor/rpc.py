@@ -8,8 +8,10 @@ import sys
 import threading
 from pathlib import Path
 
+from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.editor.delivery import release, verify_release
 from arction.editor.documents import Record
+from arction.editor.exchange_ops import get_exchange_matrix
 from arction.editor.migration import apply_migration, preview_migration
 from arction.editor.session import ProjectSession
 from arction.initialize import generate_topology, initialize_project
@@ -122,6 +124,20 @@ def main(argv: list[str] | None = None) -> None:
                 result = opened.call("project.getTree", {"version": 0})
                 session = opened
                 plan = None
+            elif method == "baseline.compare":
+                raw_a = params.get("baseline_a")
+                raw_b = params.get("baseline_b")
+                if not isinstance(raw_a, str) or not isinstance(raw_b, str):
+                    raise ValueError("baseline_a and baseline_b directory paths are required.")
+                raw_var = params.get("variant")
+                var_arg = str(raw_var) if isinstance(raw_var, str) and raw_var else None
+                diff_obj = compare_baselines(Path(raw_a), Path(raw_b), variant=var_arg)
+                result = {
+                    "diff": diff_obj,
+                    "markdown": render_baseline_diff_markdown(diff_obj),
+                }
+            elif method == "exchange.matrix":
+                result = get_exchange_matrix()
             elif session is None:
                 raise ValueError("Open a project first.")
             elif method == "project.release":
@@ -139,7 +155,13 @@ def main(argv: list[str] | None = None) -> None:
                     raise ValueError("Save your project and resolve recovery before migration.")
                 if method == "project.migrationPreview":
                     plan = None
-                    plan = preview_migration(session.root, expected_sources=session.base)
+                    raw_target = params.get("target_version")
+                    target_ver = (
+                        str(raw_target) if isinstance(raw_target, str) and raw_target else None
+                    )
+                    plan = preview_migration(
+                        session.root, expected_sources=session.base, target_version=target_ver
+                    )
                     result = plan.report()
                 else:
                     if (

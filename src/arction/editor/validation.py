@@ -37,11 +37,14 @@ ALL_LAYERS: frozenset[str] = frozenset(
 )
 
 RULE_LAYER_DEPS: dict[str, frozenset[str]] = {
-    "DRC-NET-001": frozenset({"interfaces"}),
+    "DRC-NET-001": frozenset({"interfaces", "topology", "deployment"}),
     "DRC-NET-002": frozenset({"interfaces", "topology", "deployment", "project"}),
     "DRC-NET-003": frozenset({"functional", "interfaces", "topology", "deployment"}),
     "DRC-NET-004": frozenset({"interfaces", "topology", "deployment"}),
     "DRC-NET-005": frozenset({"topology"}),
+    "DRC-NET-006": frozenset({"topology"}),
+    "DRC-NET-007": frozenset({"interfaces", "topology", "deployment", "project"}),
+    "DRC-NET-008": frozenset({"interfaces", "topology", "deployment"}),
     "DRC-HW-001": frozenset({"functional", "topology", "deployment"}),
     "DRC-PWR-001": frozenset({"topology", "project"}),
     "DRC-HW-002": frozenset({"functional", "interfaces", "topology", "deployment"}),

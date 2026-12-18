@@ -6,14 +6,21 @@ import ipaddress
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
-from arction.analysis.latency import compute_frame_tx_time_ms
+import networkx as nx
+
+from arction.analysis.latency import (
+    active_lin_schedule_metrics,
+    compute_frame_tx_time_ms,
+    compute_lin_schedule_metrics,
+)
 from arction.core.ethernet import ethernet_design_findings, has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph
+from arction.core.loader import is_native_architecture_schema
 from arction.core.resource_reports import assess_graph_io
 from arction.drc.base import BaseRule, Finding, Severity
 from arction.schema.common import ASIL
-from arction.schema.interfaces import Frame
-from arction.schema.topology import NetworkBus
+from arction.schema.interfaces import VALID_CAN_FD_DLCS, Frame, FrameSignalMapping
+from arction.schema.topology import BusInterface, NetworkBus
 
 
 def occupied_bits(
@@ -117,6 +124,7 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
             else graph.config.drc.default_bus_load_error
         )
         bindings = graph.frame_bindings_by_bus.get(bus.id, [])
+        stuffing = graph.config.analysis.can_stuffing
         worst_ratio = 0.0
         nominal_ratio = 0.0
         count = 0
@@ -127,8 +135,10 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
             frame = graph.frames.get(fb.frame_ref)
             if frame is None:
                 continue
+            count += 1
+            if bus.bus_type == "LIN" and bus.lin_schedule_tables:
+                continue
             period = frame.effective_period_ms()
-            stuffing = graph.config.analysis.can_stuffing
             worst_ratio += (
                 _frame_airtime_ms(frame, bus, worst_case=True, can_stuffing=stuffing) / period
             )
@@ -137,7 +147,12 @@ def compute_bus_loads(graph: ArchitectureGraph) -> dict[str, BusLoadResult]:
                 * _nominal_frame_duty_factor(frame)
                 / period
             )
-            count += 1
+        if bus.bus_type == "LIN" and bus.lin_schedule_tables:
+            scheds = compute_lin_schedule_metrics(graph, bus, can_stuffing=stuffing)
+            active = active_lin_schedule_metrics(scheds)
+            if active is not None:
+                worst_ratio = active.utilization_worst
+                nominal_ratio = active.utilization_nominal
         results[bus.id] = BusLoadResult(
             bus_id=bus.id,
             bus_name=bus.name,
@@ -166,8 +181,76 @@ class BitOverlapAndBoundsRule(BaseRule):
 
         for frame in graph.sorted_values(graph.frames):
             frame_loc = graph.location_of(frame.id)
+            if frame.bus_type == "CAN_FD" and frame.dlc not in VALID_CAN_FD_DLCS:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=self.default_severity,
+                        entity_id=frame.id,
+                        location=frame_loc,
+                        field="dlc",
+                        actual_value=frame.dlc,
+                        threshold="valid_can_fd_dlc",
+                        message=(
+                            f"CAN-FD frame '{frame.id}' has illegal DLC {frame.dlc} "
+                            f"(allowed: {sorted(VALID_CAN_FD_DLCS)})"
+                        ),
+                        hint="Set dlc to a valid ISO 11898-1 CAN-FD length (0..8, 12..64).",
+                    )
+                )
+            elif frame.bus_type in {"CAN", "LIN"} and frame.dlc > 8:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=self.default_severity,
+                        entity_id=frame.id,
+                        location=frame_loc,
+                        field="dlc",
+                        actual_value=frame.dlc,
+                        threshold=8,
+                        message=(
+                            f"{frame.bus_type} frame '{frame.id}' DLC {frame.dlc} exceeds 8 bytes"
+                        ),
+                        hint="Reduce dlc to <= 8 or switch the frame to CAN_FD.",
+                    )
+                )
+
+            mux_selectors = [m for m in frame.signals if m.is_multiplexer]
+            has_mux_values = any(m.mux_switch_value is not None for m in frame.signals)
+            if len(mux_selectors) > 1:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=self.default_severity,
+                        entity_id=frame.id,
+                        location=frame_loc,
+                        field="signals",
+                        message=(
+                            f"Frame '{frame.id}' declares multiple multiplexer selectors: "
+                            f"{[m.signal_ref for m in mux_selectors]}"
+                        ),
+                        hint="Keep at most one signal with is_multiplexer=true per frame.",
+                    )
+                )
+            if has_mux_values and not mux_selectors:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=self.default_severity,
+                        entity_id=frame.id,
+                        location=frame_loc,
+                        field="signals",
+                        message=(
+                            f"Frame '{frame.id}' declares multiplexed signal(s) with "
+                            "mux_switch_value but has no is_multiplexer selector signal"
+                        ),
+                        hint="Mark one selector signal with is_multiplexer=true.",
+                    )
+                )
+            valid_mux = len(mux_selectors) == 1
+
             max_bits = frame.dlc * 8
-            bit_owners: dict[int, list[str]] = {}
+            bit_owners: dict[int, list[FrameSignalMapping]] = {}
 
             for mapping in frame.signals:
                 sig = graph.signals.get(mapping.signal_ref)
@@ -183,6 +266,9 @@ class BitOverlapAndBoundsRule(BaseRule):
                             severity=self.default_severity,
                             entity_id=frame.id,
                             location=frame_loc,
+                            field="signals",
+                            actual_value=max(out_of_bounds),
+                            threshold=max_bits - 1,
                             message=(
                                 f"Signal '{sig.id}' ({mapping.byte_order}, start_bit="
                                 f"{mapping.start_bit}, length={sig.bit_length}) exceeds frame "
@@ -197,17 +283,27 @@ class BitOverlapAndBoundsRule(BaseRule):
                     )
 
                 for bit in bits:
-                    bit_owners.setdefault(bit, []).append(sig.id)
+                    bit_owners.setdefault(bit, []).append(mapping)
 
             pair_bits: dict[tuple[str, str], list[int]] = {}
             for bit, owners in sorted(bit_owners.items()):
                 if len(owners) < 2:
                     continue
-                unique_owners = sorted(set(owners))
-                for i in range(len(unique_owners)):
-                    for j in range(i + 1, len(unique_owners)):
-                        pair = (unique_owners[i], unique_owners[j])
-                        pair_bits.setdefault(pair, []).append(bit)
+                for i in range(len(owners)):
+                    for j in range(i + 1, len(owners)):
+                        ma, mb = owners[i], owners[j]
+                        if ma.signal_ref == mb.signal_ref:
+                            continue
+                        # Allow bit reuse strictly across mutually exclusive multiplexer branches
+                        if (
+                            valid_mux
+                            and ma.mux_switch_value is not None
+                            and mb.mux_switch_value is not None
+                            and ma.mux_switch_value != mb.mux_switch_value
+                        ):
+                            continue
+                        a_id, b_id = sorted((ma.signal_ref, mb.signal_ref))
+                        pair_bits.setdefault((a_id, b_id), []).append(bit)
 
             for (sig_a, sig_b), colliding in sorted(pair_bits.items()):
                 findings.append(
@@ -216,13 +312,57 @@ class BitOverlapAndBoundsRule(BaseRule):
                         severity=self.default_severity,
                         entity_id=frame.id,
                         location=frame_loc,
+                        field="signals",
                         message=(
                             f"Frame '{frame.id}' has overlapping signals '{sig_a}' and '{sig_b}' "
-                            f"on bit(s) {sorted(colliding)}"
+                            f"on bit(s) {sorted(set(colliding))}"
                         ),
-                        hint="Adjust start_bit or byte_order so each bit has at most one signal.",
+                        hint=(
+                            "Adjust start_bit/byte_order or place signals in distinct "
+                            "mux_switch_value branches."
+                        ),
                     )
                 )
+
+        # Bus-level CAN/LIN arbitration ID collision checks (NET03-AC2)
+        for bus in graph.sorted_values(graph.buses):
+            if bus.bus_type not in {"CAN", "CAN_FD", "LIN"}:
+                continue
+            seen_can_ids: dict[tuple[int, bool], str] = {}
+            for bind in graph.frame_bindings_by_bus.get(bus.id, []):
+                fb = bind.frame_binding
+                if fb is None:
+                    continue
+                frm = graph.frames.get(fb.frame_ref)
+                if frm is None:
+                    continue
+                key = (frm.can_id, frm.is_extended)
+                prev = seen_can_ids.get(key)
+                if prev is not None and prev != frm.id:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=self.default_severity,
+                            entity_id=frm.id,
+                            location=graph.location_of(frm.id),
+                            field="can_id",
+                            actual_value=f"0x{frm.can_id:X}",
+                            threshold="unique_can_id_per_bus",
+                            dependency_chain=[
+                                {"role": "bus", "id": bus.id},
+                                {"role": "frame", "id": prev},
+                                {"role": "conflicting_frame", "id": frm.id},
+                            ],
+                            message=(
+                                f"Frame '{frm.id}' collides on ID 0x{frm.can_id:X} "
+                                f"({'ext' if frm.is_extended else 'std'}) with '{prev}' "
+                                f"on bus '{bus.id}'"
+                            ),
+                            hint="Assign distinct arbitration IDs to frames on the same bus.",
+                        )
+                    )
+                else:
+                    seen_can_ids[key] = frm.id
 
         return findings
 
@@ -318,17 +458,31 @@ class OrphanOrUnroutedSignalRule(BaseRule):
 
         producers: dict[str, list[str]] = {}
         consumers: dict[str, list[str]] = {}
-        # A local hardware input supplies only its own port. It cannot source the
-        # same signal for a second software input or bridge a network route.
+        # A local hardware input supplies only its own port; a valid physical output
+        # allocation with physical_endpoint terminates its own output port (HW02-AC3).
         hardware_inputs = {}
-        if graph.config.schema_version == "1.2" and graph.io_allocations:
+        hardware_outputs = {}
+        if is_native_architecture_schema(graph.config.schema_version) and graph.io_allocations:
+            valid_io = assess_graph_io(graph).valid_allocations
             hardware_inputs = {
                 alloc.port_ref: alloc.channel_type
-                for alloc in assess_graph_io(graph).valid_allocations
+                for alloc in valid_io
                 if alloc.channel_type.direction == "in"
+            }
+            hardware_outputs = {
+                alloc.port_ref: alloc.channel_type
+                for alloc in valid_io
+                if alloc.channel_type.direction == "out"
+                and alloc.physical_endpoint is not None
+                and bool(alloc.physical_endpoint.strip())
             }
         for comp in graph.sorted_values(graph.components):
             for port in comp.outputs:
+                if (
+                    port.hardware_io is not None
+                    and hardware_outputs.get(f"{comp.id}.out.{port.name}") == port.hardware_io
+                ):
+                    continue
                 if port.interface_ref.startswith("sig:"):
                     producers.setdefault(port.interface_ref, []).append(comp.id)
             for port in comp.inputs:
@@ -952,13 +1106,14 @@ class PhysicalNetworkRule(BaseRule):
             ))
 
         occupied: set[tuple[str, str]] = set()
-        if graph.config.schema_version == "1.2":
+        is_native = is_native_architecture_schema(graph.config.schema_version)
+        if is_native:
             for finding in ethernet_design_findings(graph):
                 message = f"{finding.code}: {finding.message}"
                 report(finding.entity_id or "", message, Severity.ERROR)
         for link in graph.sorted_values(graph.ethernet_links):
             occupied.update((end.ecu_ref, end.port) for end in (link.a, link.b))
-            if graph.config.schema_version == "1.2":
+            if is_native:
                 continue
             if link.harness_ref is None:
                 report(link.id, f"'{link.name}' has no harness assignment.")
@@ -969,7 +1124,7 @@ class PhysicalNetworkRule(BaseRule):
                 owner = f"{ecu.name} · {port.name}"
                 if (ecu.id, port.name) not in occupied:
                     report(ecu.id, f"'{owner}' is unused.")
-                elif not port.pins and graph.config.schema_version != "1.2":
+                elif not port.pins and not is_native:
                     report(ecu.id, f"Map connector pins for '{owner}' when available.")
 
         # A domain without a fixed VLAN can still carry VLAN-specific services.
@@ -994,4 +1149,669 @@ class PhysicalNetworkRule(BaseRule):
                         f"{service.vlan_id}. Review switch and port VLAN filters.",
                         Severity.ERROR,
                     )
+        return findings
+
+
+_CLASSICAL_CAN_TRANSCEIVERS: frozenset[str] = frozenset(
+    {"classical_can", "can_2_0", "can20", "high_speed_can", "can_hs", "tja1050", "tja1051"}
+)
+
+
+def interface_compatible_with_bus(iface: BusInterface, bus: NetworkBus) -> tuple[bool, str]:
+    """Check protocol, transceiver, bitrate, and reservation compatibility (SSOT for NET02)."""
+    if iface.reserved:
+        return False, f"interface '{iface.id}' is marked reserved"
+
+    if bus.bus_type == "CAN_FD":
+        if iface.protocol != "CAN_FD":
+            return (
+                False,
+                f"interface '{iface.id}' protocol '{iface.protocol}' does not support CAN_FD",
+            )
+        xcvr = iface.transceiver.strip().lower()
+        if xcvr in _CLASSICAL_CAN_TRANSCEIVERS or (
+            "classical" in xcvr and "fd" not in xcvr
+        ):
+            return (
+                False,
+                f"transceiver '{iface.transceiver}' on '{iface.id}' is classical CAN "
+                "and incompatible with CAN_FD data phase",
+            )
+        if iface.max_bitrate_bps is not None and bus.effective_bitrate_bps > iface.max_bitrate_bps:
+            return (
+                False,
+                f"bus arbitration rate {bus.effective_bitrate_bps} bit/s exceeds "
+                f"'{iface.id}' max_bitrate_bps {iface.max_bitrate_bps}",
+            )
+        data_bps = bus.effective_data_bitrate_bps or bus.effective_bitrate_bps
+        if iface.max_data_bitrate_bps is not None and data_bps > iface.max_data_bitrate_bps:
+            return (
+                False,
+                f"bus data rate {data_bps} bit/s exceeds "
+                f"'{iface.id}' max_data_bitrate_bps {iface.max_data_bitrate_bps}",
+            )
+        return True, ""
+
+    if bus.bus_type == "CAN":
+        if iface.protocol not in {"CAN", "CAN_FD"}:
+            return (
+                False,
+                f"interface '{iface.id}' protocol '{iface.protocol}' is incompatible with CAN",
+            )
+    elif iface.protocol != bus.bus_type:
+        return (
+            False,
+            f"interface '{iface.id}' protocol '{iface.protocol}' is incompatible with "
+            f"{bus.bus_type}",
+        )
+
+    if iface.max_bitrate_bps is not None and bus.effective_bitrate_bps > iface.max_bitrate_bps:
+        return (
+            False,
+            f"bus bitrate {bus.effective_bitrate_bps} bit/s exceeds "
+            f"'{iface.id}' max_bitrate_bps {iface.max_bitrate_bps}",
+        )
+    return True, ""
+
+
+class EcuBusInterfaceRule(BaseRule):
+    """DRC-NET-006: Validate ECU controller/transceiver port limits and shared groups (NET02)."""
+
+    rule_id: ClassVar[str] = "DRC-NET-006"
+    description: ClassVar[str] = (
+        "Verify ECUs declaring bus_interfaces have compatible, non-reserved, non-exhausted "
+        "controller/transceiver ports and respect shared_group mutual exclusion."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        buses_by_ecu: dict[str, list[NetworkBus]] = {}
+        for bus in graph.sorted_values(graph.buses):
+            for ecu_id in sorted(set(bus.nodes)):
+                buses_by_ecu.setdefault(ecu_id, []).append(bus)
+
+        for ecu in graph.sorted_values(graph.ecus):
+            if not ecu.bus_interfaces:
+                continue
+            loc = graph.location_of(ecu.id)
+            connected = buses_by_ecu.get(ecu.id, [])
+            connected_by_id = {b.id: b for b in connected}
+
+            assigned: dict[str, BusInterface] = {}
+            used_ifaces: dict[str, str] = {}
+            used_shared_groups: dict[str, tuple[str, str]] = {}
+
+            # 1. Validate explicit assigned_bus_ref bindings first
+            for iface in ecu.bus_interfaces:
+                if iface.assigned_bus_ref is None:
+                    continue
+                assigned_bus = graph.buses.get(iface.assigned_bus_ref)
+                if assigned_bus is None:
+                    continue
+                ok, reason = interface_compatible_with_bus(iface, assigned_bus)
+                if not ok:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=ecu.id,
+                            location=loc,
+                            field="bus_interfaces",
+                            dependency_chain=[
+                                {"role": "ecu", "id": ecu.id},
+                                {"role": "bus", "id": assigned_bus.id},
+                            ],
+                            message=(
+                                f"ECU '{ecu.id}' bus_interface '{iface.id}' cannot serve "
+                                f"bus '{assigned_bus.id}': {reason}"
+                            ),
+                            hint="Assign a compatible controller/transceiver or adjust bus rate.",
+                        )
+                    )
+                if iface.shared_group is not None:
+                    prev_group = used_shared_groups.get(iface.shared_group)
+                    if prev_group is not None and prev_group[0] != iface.id:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=ecu.id,
+                                location=loc,
+                                field="bus_interfaces",
+                                message=(
+                                    f"ECU '{ecu.id}' bus_interfaces '{prev_group[0]}' "
+                                    f"(bus '{prev_group[1]}') and '{iface.id}' "
+                                    f"(bus '{assigned_bus.id}') conflict on mutually exclusive "
+                                    f"shared_group '{iface.shared_group}'"
+                                ),
+                                hint=(
+                                    "Use a non-conflicting interface outside the shared_group."
+                                ),
+                            )
+                        )
+                    else:
+                        used_shared_groups[iface.shared_group] = (iface.id, assigned_bus.id)
+                assigned[assigned_bus.id] = iface
+                used_ifaces[iface.id] = assigned_bus.id
+
+            # 2. Match remaining connected buses to free compatible interfaces
+            for bus in connected:
+                if bus.id in assigned:
+                    continue
+                # Prefer exact protocol match over fallback (e.g., CAN on CAN before CAN on CAN_FD)
+                free_candidates = [
+                    iface
+                    for iface in ecu.bus_interfaces
+                    if iface.id not in used_ifaces and iface.assigned_bus_ref is None
+                ]
+                compatible = []
+                incompat_reasons: list[str] = []
+                for iface in free_candidates:
+                    ok, reason = interface_compatible_with_bus(iface, bus)
+                    if ok:
+                        if (
+                            iface.shared_group is not None
+                            and iface.shared_group in used_shared_groups
+                        ):
+                            prev_if, prev_bus = used_shared_groups[iface.shared_group]
+                            incompat_reasons.append(
+                                f"{iface.id}: shared_group '{iface.shared_group}' occupied by "
+                                f"{prev_if} ({prev_bus})"
+                            )
+                        else:
+                            compatible.append(iface)
+                    else:
+                        incompat_reasons.append(f"{iface.id}: {reason}")
+
+                if compatible:
+                    compatible.sort(key=lambda x: (0 if x.protocol == bus.bus_type else 1, x.id))
+                    chosen = compatible[0]
+                    assigned[bus.id] = chosen
+                    used_ifaces[chosen.id] = bus.id
+                    if chosen.shared_group is not None:
+                        used_shared_groups[chosen.shared_group] = (chosen.id, bus.id)
+                    continue
+
+                occupancies = [
+                    f"{if_id} -> {bid}" for if_id, bid in sorted(used_ifaces.items())
+                ]
+                occ_str = ", ".join(occupancies) if occupancies else "none"
+                detail = (
+                    f" Incompatible free ports: {'; '.join(incompat_reasons)}."
+                    if incompat_reasons
+                    else ""
+                )
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=ecu.id,
+                        location=loc,
+                        field="bus_interfaces",
+                        actual_value=len(used_ifaces) + 1,
+                        threshold=len(ecu.bus_interfaces),
+                        dependency_chain=[
+                            {"role": "ecu", "id": ecu.id},
+                            {"role": "bus", "id": bus.id},
+                            *[
+                                {"role": "occupied_bus", "id": bid}
+                                for bid in sorted(set(used_ifaces.values()))
+                                if bid in connected_by_id
+                            ],
+                        ],
+                        message=(
+                            f"ECU '{ecu.id}' has no available compatible bus_interface for "
+                            f"{bus.bus_type} bus '{bus.id}' "
+                            f"({bus.effective_bitrate_kbps:g} kbps). "
+                            f"Current occupancy: [{occ_str}].{detail}"
+                        ),
+                        hint=(
+                            "Add a compatible BusInterface, migrate an existing bus, or adjust "
+                            "transceiver/bitrate specifications."
+                        ),
+                    )
+                )
+        return findings
+
+
+class LinScheduleConsistencyRule(BaseRule):
+    """DRC-NET-007: Validate LIN master membership, schedule overruns, load, and polling (NET06)."""
+
+    rule_id: ClassVar[str] = "DRC-NET-007"
+    description: ClassVar[str] = (
+        "Validate LIN master node assignment, schedule table slot timing against worst-case "
+        "airtime, schedule bus utilization, and frame polling periods."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        stuffing = graph.config.analysis.can_stuffing
+
+        for bus in graph.sorted_values(graph.buses):
+            if bus.bus_type != "LIN":
+                continue
+            if bus.lin_master_ref is None and not bus.lin_schedule_tables:
+                continue
+            loc = graph.location_of(bus.id)
+            bound_frames = {
+                b.frame_binding.frame_ref
+                for b in graph.frame_bindings_by_bus.get(bus.id, [])
+                if b.frame_binding is not None
+            }
+
+            if bus.lin_master_ref is None:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=bus.id,
+                        location=loc,
+                        field="lin_master_ref",
+                        message=(
+                            f"LIN bus '{bus.id}' declares schedule table(s) without "
+                            "lin_master_ref"
+                        ),
+                        hint="Set lin_master_ref to the LIN master ECU connected to this bus.",
+                    )
+                )
+            elif bus.lin_master_ref not in bus.nodes:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=bus.id,
+                        location=loc,
+                        field="lin_master_ref",
+                        dependency_chain=[
+                            {"role": "bus", "id": bus.id},
+                            {"role": "master_ecu", "id": bus.lin_master_ref},
+                        ],
+                        message=(
+                            f"LIN bus '{bus.id}' lin_master_ref '{bus.lin_master_ref}' is not a "
+                            "member of bus.nodes"
+                        ),
+                        hint="Add the master ECU to bus.nodes or select an attached master ECU.",
+                    )
+                )
+
+            warn_t = (
+                bus.max_bus_load_warn
+                if bus.max_bus_load_warn is not None
+                else graph.config.drc.default_bus_load_warn
+            )
+            err_t = (
+                bus.max_bus_load_error
+                if bus.max_bus_load_error is not None
+                else graph.config.drc.default_bus_load_error
+            )
+
+            metrics_list = compute_lin_schedule_metrics(graph, bus, can_stuffing=stuffing)
+            for tbl, metrics in zip(bus.lin_schedule_tables, metrics_list, strict=True):
+                if not tbl.slots:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.WARNING,
+                            entity_id=bus.id,
+                            location=loc,
+                            field="lin_schedule_tables",
+                            message=(
+                                f"LIN bus '{bus.id}' schedule table '{tbl.id}' has no slots"
+                            ),
+                        )
+                    )
+                    continue
+
+                for slot_m, slot in zip(metrics.slots, tbl.slots, strict=True):
+                    if slot.slot_type != "diagnostic" and slot.frame_ref is None:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=bus.id,
+                                location=loc,
+                                field="lin_schedule_tables",
+                                message=(
+                                    f"LIN bus '{bus.id}' schedule '{tbl.id}' slot {slot_m.index} "
+                                    f"({slot.slot_type}) is missing frame_ref"
+                                ),
+                            )
+                        )
+                    elif slot.frame_ref is not None and slot.frame_ref not in bound_frames:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=bus.id,
+                                location=loc,
+                                field="lin_schedule_tables",
+                                dependency_chain=[
+                                    {"role": "bus", "id": bus.id},
+                                    {"role": "frame", "id": slot.frame_ref},
+                                ],
+                                message=(
+                                    f"LIN bus '{bus.id}' schedule '{tbl.id}' slot {slot_m.index} "
+                                    f"references frame '{slot.frame_ref}' not bound to '{bus.id}'"
+                                ),
+                            )
+                        )
+                    if slot_m.overrun:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=bus.id,
+                                location=loc,
+                                field="lin_schedule_tables",
+                                actual_value=slot_m.delay_ms,
+                                threshold=round(slot_m.c_worst_ms, 3),
+                                message=(
+                                    f"LIN bus '{bus.id}' schedule '{tbl.id}' slot {slot_m.index} "
+                                    f"delay_ms={slot_m.delay_ms:g} ms is shorter than worst-case "
+                                    f"frame airtime {slot_m.c_worst_ms:.3f} ms"
+                                ),
+                                hint="Increase slot delay_ms above worst-case frame airtime.",
+                            )
+                        )
+
+                if metrics.utilization_worst > err_t:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=bus.id,
+                            location=loc,
+                            field="lin_schedule_tables",
+                            actual_value=round(metrics.utilization_worst * 100.0, 2),
+                            threshold=round(err_t * 100.0, 2),
+                            message=(
+                                f"LIN bus '{bus.id}' schedule '{tbl.id}' worst-case utilization "
+                                f"{metrics.utilization_worst * 100:.1f}% exceeds error threshold "
+                                f"{err_t * 100:.1f}%"
+                            ),
+                            hint="Increase slot delays or move frames to a lower-rate table.",
+                        )
+                    )
+                elif metrics.utilization_worst > warn_t:
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.WARNING,
+                            entity_id=bus.id,
+                            location=loc,
+                            field="lin_schedule_tables",
+                            actual_value=round(metrics.utilization_worst * 100.0, 2),
+                            threshold=round(warn_t * 100.0, 2),
+                            message=(
+                                f"LIN bus '{bus.id}' schedule '{tbl.id}' worst-case utilization "
+                                f"{metrics.utilization_worst * 100:.1f}% exceeds warning threshold "
+                                f"{warn_t * 100:.1f}%"
+                            ),
+                        )
+                    )
+
+                for fid, polling_ms in sorted(metrics.frame_polling_ms.items()):
+                    frm = graph.frames.get(fid)
+                    if frm is None or frm.cycle_time_ms is None:
+                        continue
+                    if polling_ms > frm.cycle_time_ms + 1e-6:
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=bus.id,
+                                location=loc,
+                                field="lin_schedule_tables",
+                                actual_value=round(polling_ms, 3),
+                                threshold=round(frm.cycle_time_ms, 3),
+                                dependency_chain=[
+                                    {"role": "bus", "id": bus.id},
+                                    {"role": "frame", "id": fid},
+                                ],
+                                message=(
+                                    f"LIN bus '{bus.id}' schedule '{tbl.id}' polls frame '{fid}' "
+                                    f"every {polling_ms:g} ms, exceeding frame target cycle_time_ms"
+                                    f" ({frm.cycle_time_ms:g} ms)"
+                                ),
+                                hint=(
+                                    "Insert additional slot occurrences for this frame or relax "
+                                    "its cycle_time_ms."
+                                ),
+                            )
+                        )
+        return findings
+
+
+class GatewayRoutingIntegrityRule(BaseRule):
+    """DRC-NET-008: Validate gateway reachability, loops, duplicate senders, and conversions."""
+
+    rule_id: ClassVar[str] = "DRC-NET-008"
+    description: ClassVar[str] = (
+        "Detect gateway routing loops, unreachable source/target buses, duplicate senders on "
+        "the target bus, and undefined conversion rules when signal representations differ."
+    )
+    default_severity: ClassVar[Severity] = Severity.ERROR
+
+    def check(self, graph: ArchitectureGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        if not graph.routings:
+            return findings
+
+        # Map (bus_id, signal_id) -> list of non-gateway TX frame binding IDs
+        tx_by_bus_sig: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        for bind in graph.sorted_values(graph.comm_bindings):
+            fb = bind.frame_binding
+            if fb is None:
+                continue
+            frm = graph.frames.get(fb.frame_ref)
+            if frm is None:
+                continue
+            for m in frm.signals:
+                tx_by_bus_sig.setdefault((fb.bus_ref, m.signal_ref), []).append(
+                    (fb.tx_ecu_ref, bind.id)
+                )
+
+        # Build per-signal directed routing graphs to detect cycles (loops)
+        route_graphs: dict[str, nx.DiGraph[str]] = {}
+        routes_by_target: dict[tuple[str, str], list[str]] = {}
+
+        for route in graph.sorted_values(graph.routings):
+            loc = graph.location_of(route.id)
+            src_bus = graph.buses.get(route.source_bus_ref)
+            tgt_bus = graph.buses.get(route.target_bus_ref)
+            gw_id = route.gateway_ecu_ref
+
+            if src_bus is not None and gw_id not in src_bus.nodes:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=route.id,
+                        location=loc,
+                        field="source_bus_ref",
+                        dependency_chain=[
+                            {"role": "routing", "id": route.id},
+                            {"role": "gateway_ecu", "id": gw_id},
+                            {"role": "source_bus", "id": src_bus.id},
+                        ],
+                        message=(
+                            f"SignalRouting '{route.id}' gateway ECU '{gw_id}' is not connected "
+                            f"to source bus '{src_bus.id}'"
+                        ),
+                    )
+                )
+            if tgt_bus is not None and gw_id not in tgt_bus.nodes:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=route.id,
+                        location=loc,
+                        field="target_bus_ref",
+                        dependency_chain=[
+                            {"role": "routing", "id": route.id},
+                            {"role": "gateway_ecu", "id": gw_id},
+                            {"role": "target_bus", "id": tgt_bus.id},
+                        ],
+                        message=(
+                            f"SignalRouting '{route.id}' gateway ECU '{gw_id}' cannot reach "
+                            f"target bus '{tgt_bus.id}' (gateway not attached)"
+                        ),
+                    )
+                )
+
+            sig_keys: list[str] = []
+            if route.signal_ref is not None:
+                sig_keys.append(route.signal_ref)
+            elif route.frame_ref is not None and route.frame_ref in graph.frames:
+                sig_keys.extend(m.signal_ref for m in graph.frames[route.frame_ref].signals)
+
+            for sig_id in sig_keys:
+                dg = route_graphs.setdefault(sig_id, nx.DiGraph())
+                dg.add_edge(route.source_bus_ref, route.target_bus_ref, route_id=route.id)
+                routes_by_target.setdefault((route.target_bus_ref, sig_id), []).append(route.id)
+
+                # Check duplicate sender on target bus: non-gateway TX ECU already sending sig_id
+                existing_tx = [
+                    (tx_ecu, bid)
+                    for tx_ecu, bid in tx_by_bus_sig.get((route.target_bus_ref, sig_id), [])
+                    if tx_ecu != gw_id
+                ]
+                if existing_tx:
+                    other_ecu, other_bind = existing_tx[0]
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=route.id,
+                            location=loc,
+                            field="target_bus_ref",
+                            dependency_chain=[
+                                {"role": "routing", "id": route.id},
+                                {"role": "conflicting_binding", "id": other_bind},
+                                {"role": "target_bus", "id": route.target_bus_ref},
+                            ],
+                            message=(
+                                f"SignalRouting '{route.id}' duplicates signal '{sig_id}' on "
+                                f"target bus '{route.target_bus_ref}' (already transmitted by "
+                                f"ECU '{other_ecu}' via '{other_bind}')"
+                            ),
+                            hint="Remove duplicate sender or route to a distinct target bus.",
+                        )
+                    )
+
+            # Check undefined conversion when target frame transforms signal or crosses DLC bounds
+            if not (route.conversion and route.conversion.strip()):
+                src_frm = graph.frames.get(route.frame_ref) if route.frame_ref else None
+                tgt_frm = (
+                    graph.frames.get(route.target_frame_ref) if route.target_frame_ref else None
+                )
+                if (
+                    route.signal_ref is not None
+                    and tgt_frm is not None
+                    and tgt_frm.signals
+                    and all(m.signal_ref != route.signal_ref for m in tgt_frm.signals)
+                ):
+                    src_sig = graph.signals.get(route.signal_ref)
+                    tgt_sigs = [
+                        graph.signals[m.signal_ref]
+                        for m in tgt_frm.signals
+                        if m.signal_ref in graph.signals
+                    ]
+                    if src_sig is not None and any(
+                        ts.datatype != src_sig.datatype
+                        or ts.scale != src_sig.scale
+                        or ts.offset != src_sig.offset
+                        or ts.bit_length != src_sig.bit_length
+                        for ts in tgt_sigs
+                    ):
+                        findings.append(
+                            Finding(
+                                rule_id=self.rule_id,
+                                severity=Severity.ERROR,
+                                entity_id=route.id,
+                                location=loc,
+                                field="conversion",
+                                message=(
+                                    f"SignalRouting '{route.id}' forwards '{route.signal_ref}' "
+                                    f"into '{tgt_frm.id}' with differing signal representation "
+                                    "but omits 'conversion'"
+                                ),
+                                hint=(
+                                    "Specify a conversion descriptor (e.g., scale/offset/enum "
+                                    "mapping) on the SignalRouting."
+                                ),
+                            )
+                        )
+                elif (
+                    src_frm is not None
+                    and tgt_frm is not None
+                    and src_frm.dlc > tgt_frm.dlc
+                ):
+                    findings.append(
+                        Finding(
+                            rule_id=self.rule_id,
+                            severity=Severity.ERROR,
+                            entity_id=route.id,
+                            location=loc,
+                            field="conversion",
+                            message=(
+                                f"SignalRouting '{route.id}' maps '{src_frm.id}' "
+                                f"(dlc={src_frm.dlc}) to smaller '{tgt_frm.id}' "
+                                f"(dlc={tgt_frm.dlc}) without an explicit 'conversion' rule"
+                            ),
+                            hint="Define a conversion/truncation mapping on SignalRouting.",
+                        )
+                    )
+
+        # Duplicate routes targeting the same (target_bus_ref, signal_id)
+        for (tgt_bus_id, sig_id), rids in sorted(routes_by_target.items()):
+            if len(rids) > 1:
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=rids[1],
+                        location=graph.location_of(rids[1]),
+                        field="target_bus_ref",
+                        dependency_chain=[
+                            {"role": "routing", "id": rid} for rid in rids
+                        ],
+                        message=(
+                            f"Duplicate gateway routes {rids} forward signal '{sig_id}' onto "
+                            f"target bus '{tgt_bus_id}'"
+                        ),
+                        hint="Keep at most one active gateway sender per signal on a target bus.",
+                    )
+                )
+
+        # Routing loops per signal
+        for sig_id, dg in sorted(route_graphs.items()):
+            for cycle in sorted(nx.simple_cycles(dg)):
+                cycle_edges = [
+                    dg[cycle[i]][cycle[(i + 1) % len(cycle)]]["route_id"]
+                    for i in range(len(cycle))
+                ]
+                first_route = sorted(cycle_edges)[0]
+                loop_path = " -> ".join([*cycle, cycle[0]])
+                findings.append(
+                    Finding(
+                        rule_id=self.rule_id,
+                        severity=Severity.ERROR,
+                        entity_id=first_route,
+                        location=graph.location_of(first_route),
+                        field="target_bus_ref",
+                        dependency_chain=[
+                            {"role": "routing", "id": rid} for rid in sorted(cycle_edges)
+                        ],
+                        message=(
+                            f"Gateway routing loop detected for signal '{sig_id}': {loop_path} "
+                            f"(routes: {', '.join(sorted(cycle_edges))})"
+                        ),
+                        hint="Break the forwarding cycle so messages cannot loop across buses.",
+                    )
+                )
+
         return findings

@@ -33,7 +33,17 @@ import { NetworkStageEditor } from './NetworkStageEditor';
 import { Diagnostics, inScope, type NavigateIssue, type PreviewFixHandler } from './diagnostics';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
-import { FrameBitMatrix } from '../components/FrameBitMatrix';
+import { FrameBitMatrix, type FrameSignalEditPatch } from '../components/FrameBitMatrix';
+import {
+  MAX_SUPPORTED_SCHEMA_VERSION,
+  isNativeArchitectureSchema,
+} from '../lib/schemaVersion';
+import { NetworkTopologyActionsModal } from './NetworkTopologyActionsModal';
+import { BatchE2EModal } from './BatchE2EModal';
+import { LinSchedulePanel } from './LinSchedulePanel';
+import { GatewayRoutingMatrix } from './GatewayRoutingMatrix';
+import { ExchangeModal } from './ExchangeModal';
+import { BaselineCompareModal } from './BaselineCompareModal';
 import { CableEditor, type CableSeed } from './CableEditor';
 import { NetworkBar, displayDefaults } from './NetworkBar';
 import { PhysicalCanvas } from './PhysicalCanvas';
@@ -92,6 +102,10 @@ function Studio() {
   const [launch, setLaunch] = useState<Launch>();
   const [delivery, setDelivery] = useState(false);
   const [editStages, setEditStages] = useState(false);
+  const [topoOpsOpen, setTopoOpsOpen] = useState(false);
+  const [batchE2EFrames, setBatchE2EFrames] = useState<string[] | null>(null);
+  const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [compareBaselinesOpen, setCompareBaselinesOpen] = useState(false);
   const [cable, setCable] = useState<CableSeed>();
   const [filters, setFilters] = useState(allNetworks);
   const [display, setDisplay] = useState(displayDefaults);
@@ -225,7 +239,7 @@ function Studio() {
       }
     });
   }, []);
-  const nativeSchemaEarly = project?.rows[0]?.data.schema_version === '1.2';
+  const nativeSchemaEarly = isNativeArchitectureSchema(project?.rows[0]?.data.schema_version);
   const modified = !!(draft || project?.dirty.length);
   const graphView = ['Matrix', 'Timing', 'Safety'].includes(view);
   const preview =
@@ -597,7 +611,7 @@ function Studio() {
           setDelivery(false);
           setFilters(allNetworks);
           setCable(undefined);
-          setView(opened.rows[0]?.data.schema_version === '1.2' ? 'Overview' : 'Topology');
+          setView(isNativeArchitectureSchema(opened.rows[0]?.data.schema_version) ? 'Overview' : 'Topology');
           setContainer('');
           setExpanded(!!(opened.issues.length || opened.release_blockers?.length));
           setPanel('Issues');
@@ -877,8 +891,10 @@ function Studio() {
       : view === 'Harness' && r.kind === 'harnesses',
   );
   const analysis = snapshot?.graph;
-  const nativeSchema = project?.rows[0]?.data.schema_version === '1.2';
-  const legacySchema = ['1.0', '1.1'].includes(project?.rows[0]?.data.schema_version ?? '1.0');
+  const schemaVersion = String(project?.rows[0]?.data.schema_version ?? '1.0');
+  const nativeSchema = isNativeArchitectureSchema(schemaVersion);
+  const legacySchema = ['1.0', '1.1'].includes(schemaVersion);
+  const canUpgradeTo13 = schemaVersion === '1.2';
   const repair = nativeSchema && project.issues.some(f => f.code === 'LOAD-LEGACY-ELECTRICAL');
   const scopeVariants = variant ? [variant] : undefined;
   const issues = inScope(project.issues, scopeVariants);
@@ -1019,6 +1035,30 @@ function Studio() {
       category: 'Navigation',
       label: 'Open Engineering Matrices',
       run: () => setView('Matrices'),
+    },
+    {
+      id: 'network-topo-ops',
+      category: 'Network',
+      label: 'Create / Attach / Migrate Bus Nodes',
+      run: () => { if (!project.read_only) setTopoOpsOpen(true); },
+    },
+    {
+      id: 'batch-e2e',
+      category: 'Network',
+      label: 'Open Batch E2E Protection Wizard',
+      run: () => { if (!project.read_only) setBatchE2EFrames([]); },
+    },
+    {
+      id: 'format-exchange',
+      category: 'Exchange',
+      label: 'Format Exchange (DBC / LDF / ARXML)',
+      run: () => setExchangeOpen(true),
+    },
+    {
+      id: 'compare-baselines',
+      category: 'Release',
+      label: 'Compare Immutable Baselines',
+      run: () => setCompareBaselinesOpen(true),
     },
     {
       id: 'duplicate-obj',
@@ -1194,13 +1234,20 @@ function Studio() {
             Validating {validationProgress.percent}% · Cancel
           </button>
         )}
-        {(legacySchema || repair) && (
+        {(legacySchema || repair || canUpgradeTo13) && (
           <button
             disabled={modified || !!external || !!project.recovery}
             onClick={() => void run(async () => {
-              const plan = await request('project.migrationPreview');
+              const plan = await request(
+                'project.migrationPreview',
+                canUpgradeTo13 ? { target_version: '1.3' } : {},
+              );
               setDialog({
-                title: repair ? 'Review legacy wiring repair' : 'Review schema upgrade',
+                title: repair
+                  ? 'Review legacy wiring repair'
+                  : canUpgradeTo13
+                    ? 'Review Schema 1.2 → 1.3 upgrade'
+                    : 'Review schema upgrade',
                 body: <MigrationDetails plan={plan} />,
                 accept: plan.changed_files.length && !plan.blockers?.length
                   ? repair ? 'Back up and repair' : 'Back up and upgrade'
@@ -1216,13 +1263,30 @@ function Studio() {
                   setStatus(repair ? 'Legacy wiring repaired' : 'Schema upgraded');
                   select('@project');
                   setView('Overview');
-                  setDialog({ title: repair ? 'Legacy wiring repair complete' : 'Schema 1.2 upgrade complete', closeLabel: 'Done',
-                    body: 'Original project and electrical archive saved in ' + result.backup });
+                  setDialog({
+                    title: repair ? 'Legacy wiring repair complete' : 'Schema upgrade complete',
+                    closeLabel: 'Done',
+                    body: 'Original project and backup saved in ' + result.backup,
+                  });
                 }),
               });
             })}
-          >{repair ? 'Repair legacy wiring' : 'Upgrade schema'}</button>
+          >{repair ? 'Repair legacy wiring' : canUpgradeTo13 ? 'Upgrade to 1.3' : 'Upgrade schema'}</button>
         )}
+        <button
+          type="button"
+          title="Import / Export DBC, LDF, ARXML with Loss Report"
+          onClick={() => setExchangeOpen(true)}
+        >
+          Exchange
+        </button>
+        <button
+          type="button"
+          title="Compare two immutable release directories"
+          onClick={() => setCompareBaselinesOpen(true)}
+        >
+          Compare
+        </button>
         <button
           disabled={!!external || project.read_only || project.validation_status === 'pending'}
           title={
@@ -1277,7 +1341,7 @@ function Studio() {
       {project.read_only && (
         <div className="readOnlyBanner" role="alert">
           Protected Read-Only Mode ({project.future_schema_version
-            ? `Schema ${project.future_schema_version} > supported 1.2`
+            ? `Schema ${project.future_schema_version} > supported ${MAX_SUPPORTED_SCHEMA_VERSION}`
             : project.read_only_reason}
           ): all edits, saves, autosaves, and migrations are blocked so original files remain untouched.
         </div>
@@ -1375,6 +1439,7 @@ function Studio() {
                     )
                 : undefined
             }
+            manageNodes={editingMode ? () => guarded(() => setTopoOpsOpen(true)) : undefined}
             jump={(row, link) =>
               guarded(() => {
                 const keepEcu =
@@ -1435,16 +1500,18 @@ function Studio() {
               onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') ? (
             resourceReport ? (
-              <ResourceReports
-                key={`${preview}:${view}`}
-                report={resourceReport}
-                variant={preview}
-                section={view === 'Power' ? 'power' : 'hardware_io'}
-                existingIds={project.rows.map((row) => row.id)}
-                onApply={draft || external ? undefined : async (rows) => {
-                  await mutate('project.batch', { rows }, rows[0]?.data.id);
-                }}
-              />
+              <div className="analysis resourceReportsPane">
+                <ResourceReports
+                  key={`${preview}:${view}`}
+                  report={resourceReport}
+                  variant={preview}
+                  section={view === 'Power' ? 'power' : 'hardware_io'}
+                  existingIds={project.rows.map((row) => row.id)}
+                  onApply={draft || external ? undefined : async (rows) => {
+                    await mutate('project.batch', { rows }, rows[0]?.data.id);
+                  }}
+                />
+              </div>
             ) : (
               <div className="architectureOverview">
                 <h2>{view === 'Power' ? 'Power architecture' : 'Hardware I/O'}</h2>
@@ -1536,21 +1603,101 @@ function Studio() {
             <div className="analysis">
               <p>Analysis · {preview || 'Full architecture'}</p>
               {view === 'Matrix' ? (
-                <>
-                <ConnectionMatrix rows={source} />
-                <FrameBitMatrix
-                  frames={analysis.viewpoints.network.frames}
-                  selectedEntityId={selected}
-                  selectedBusId={null}
-                  onSelectEntity={pick}
-                />
-                </>
+                <div className="space-y-4">
+                  <ConnectionMatrix rows={source} />
+                  <FrameBitMatrix
+                    frames={analysis.viewpoints.network.frames}
+                    selectedEntityId={selected}
+                    selectedBusId={null}
+                    onSelectEntity={pick}
+                    interactive={editingMode}
+                    onEditSignal={async (frameId: string, patch: FrameSignalEditPatch) => {
+                      const frmRow = project.rows.find(
+                        (r) => r.kind === 'frames' && r.id === frameId,
+                      );
+                      if (!frmRow) return;
+                      const sigs = Array.isArray(frmRow.data.signals)
+                        ? frmRow.data.signals.map((m: Data) =>
+                            m.signal_ref === patch.signal_ref ? { ...m, ...patch } : m,
+                          )
+                        : [];
+                      await run(async () => {
+                        await mutate(
+                          'entity.update',
+                          { ...frmRow, data: { ...frmRow.data, signals: sigs } },
+                          frameId,
+                        );
+                      });
+                    }}
+                    onChangeDlc={async (frameId: string, nextDlc: number) => {
+                      const frmRow = project.rows.find(
+                        (r) => r.kind === 'frames' && r.id === frameId,
+                      );
+                      if (!frmRow) return;
+                      await run(async () => {
+                        await mutate(
+                          'entity.update',
+                          { ...frmRow, data: { ...frmRow.data, dlc: nextDlc } },
+                          frameId,
+                        );
+                      });
+                    }}
+                    onAutoPack={async (frameId: string) => {
+                      await run(async () => {
+                        const res = await request('frame.autoPack', {
+                          frame_id: frameId,
+                          apply: true,
+                        });
+                        if (res?.state) setProject(res.state);
+                      });
+                    }}
+                    onOpenBatchE2E={(frameId: string) => setBatchE2EFrames([frameId])}
+                  />
+                  <LinSchedulePanel
+                    project={project}
+                    readOnly={!editingMode}
+                    linSchedules={analysis.viewpoints.behavior?.timing?.lin_schedules}
+                    chains={analysis.viewpoints.behavior?.timing?.chains}
+                    onSelectEntity={pick}
+                    onCommitBus={async (busRow, nextData) => {
+                      await run(async () => {
+                        await mutate('entity.update', { ...busRow, data: nextData }, busRow.id);
+                      });
+                    }}
+                  />
+                  <GatewayRoutingMatrix
+                    project={project}
+                    variant={preview}
+                    readOnly={!editingMode}
+                    request={request}
+                    onSelectEntity={pick}
+                    onCommitBatch={async (rows) => {
+                      await run(async () => {
+                        await mutate('project.batch', { rows }, selected);
+                      });
+                    }}
+                  />
+                </div>
               ) : view === 'Timing' ? (
-                <BehaviorView
-                  snapshotId={storage + project.version}
-                  payload={analysis}
-                  onJumpToEntity={pick}
-                />
+                <div className="space-y-4">
+                  <LinSchedulePanel
+                    project={project}
+                    readOnly={!editingMode}
+                    linSchedules={analysis.viewpoints.behavior?.timing?.lin_schedules}
+                    chains={analysis.viewpoints.behavior?.timing?.chains}
+                    onSelectEntity={pick}
+                    onCommitBus={async (busRow, nextData) => {
+                      await run(async () => {
+                        await mutate('entity.update', { ...busRow, data: nextData }, busRow.id);
+                      });
+                    }}
+                  />
+                  <BehaviorView
+                    snapshotId={storage + project.version}
+                    payload={analysis}
+                    onJumpToEntity={pick}
+                  />
+                </div>
               ) : (
                 <SafetyView
                   snapshotId={storage + project.version}
@@ -1881,6 +2028,48 @@ function Studio() {
             setPaletteMode(null);
             lastFocusedBeforeModal.current?.focus();
           }}
+        />
+      )}
+      {topoOpsOpen && (
+        <NetworkTopologyActionsModal
+          project={project}
+          initialSelectedEcuIds={selectedRows.filter((r) => r.kind === 'ecus').map((r) => r.id)}
+          request={request}
+          onApplied={(nextState, focusId) => {
+            setProject(nextState);
+            if (focusId) select(focusId);
+            setStatus('Network topology updated');
+          }}
+          onClose={() => setTopoOpsOpen(false)}
+        />
+      )}
+      {batchE2EFrames !== null && (
+        <BatchE2EModal
+          project={project}
+          initialFrameIds={batchE2EFrames}
+          request={request}
+          onApplied={(nextState) => {
+            setProject(nextState);
+            setStatus('Batch E2E protection applied');
+          }}
+          onClose={() => setBatchE2EFrames(null)}
+        />
+      )}
+      {exchangeOpen && (
+        <ExchangeModal
+          readOnly={!editingMode}
+          request={request}
+          onApplied={(nextState) => {
+            setProject(nextState);
+            setStatus('Format exchange import applied');
+          }}
+          onClose={() => setExchangeOpen(false)}
+        />
+      )}
+      {compareBaselinesOpen && (
+        <BaselineCompareModal
+          request={(method, params) => api.request(method, params ?? {})}
+          onClose={() => setCompareBaselinesOpen(false)}
         />
       )}
       {notice}

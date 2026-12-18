@@ -18,7 +18,7 @@ from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
 from arction.analysis.traceability import build_trace_matrix
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
-from arction.core.loader import LoadedProject, load_project
+from arction.core.loader import LoadedProject, is_native_architecture_schema, load_project
 from arction.core.readiness import Coverage, assess_architecture
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_project_variant
@@ -222,8 +222,14 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "name": bus.name,
                 "description": bus.description,
                 "bus_type": bus.bus_type,
-                "bitrate_kbps": bus.bitrate_kbps,
-                "data_bitrate_kbps": bus.data_bitrate_kbps,
+                "bitrate_kbps": bus.effective_bitrate_kbps,
+                "data_bitrate_kbps": bus.effective_data_bitrate_kbps,
+                "bitrate_bps": bus.effective_bitrate_bps,
+                **(
+                    {"data_bitrate_bps": bus.effective_data_bitrate_bps}
+                    if bus.effective_data_bitrate_bps is not None
+                    else {}
+                ),
                 "vlan_id": bus.vlan_id,
                 "security_zone": bus.security_zone,
                 "wake_capable": bus.wake_capable,
@@ -252,6 +258,21 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 **(
                     {"frer_streams": [s.model_dump(mode="json") for s in bus.frer_streams]}
                     if bus.frer_streams
+                    else {}
+                ),
+                **(
+                    {"lin_master_ref": bus.lin_master_ref}
+                    if bus.lin_master_ref is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "lin_schedule_tables": [
+                            t.model_dump(mode="json", exclude_none=True)
+                            for t in bus.lin_schedule_tables
+                        ]
+                    }
+                    if bus.lin_schedule_tables
                     else {}
                 ),
             }
@@ -288,6 +309,14 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "max": sig.max,
                     "unit": sig.unit,
                     "values": {str(k): v for k, v in sorted(sig.values.items())},
+                    **({"locked": True} if mapping.locked else {}),
+                    **({"pdu_id": mapping.pdu_id} if mapping.pdu_id is not None else {}),
+                    **({"is_multiplexer": True} if mapping.is_multiplexer else {}),
+                    **(
+                        {"mux_switch_value": mapping.mux_switch_value}
+                        if mapping.mux_switch_value is not None
+                        else {}
+                    ),
                 }
             )
 
@@ -320,7 +349,15 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 "asil": frm.asil.value,
                 "req_refs": sorted(frm.req_refs),
                 "e2e_protection": (
-                    frm.e2e_protection.model_dump(mode="json") if frm.e2e_protection else None
+                    frm.e2e_protection.model_dump(mode="json", exclude_defaults=True)
+                    | {
+                        "profile": frm.e2e_protection.profile.value,
+                        "data_id": frm.e2e_protection.data_id,
+                        "crc_signal_ref": frm.e2e_protection.crc_signal_ref,
+                        "counter_signal_ref": frm.e2e_protection.counter_signal_ref,
+                    }
+                    if frm.e2e_protection
+                    else None
                 ),
                 "bindings": bindings_for_frame,
                 "bit_layout": {
@@ -382,6 +419,19 @@ def _build_network_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "frame_ref": r.frame_ref,
             "target_frame_ref": r.target_frame_ref,
             "latency_ms": r.latency_ms,
+            **(
+                {"target_cycle_time_ms": r.target_cycle_time_ms}
+                if r.target_cycle_time_ms is not None
+                else {}
+            ),
+            **({"conversion": r.conversion} if r.conversion is not None else {}),
+            **({"timeout_ms": r.timeout_ms} if r.timeout_ms is not None else {}),
+            **({"e2e_mode": r.e2e_mode} if r.e2e_mode != "terminate" else {}),
+            **(
+                {"gateway_delay_ms": r.gateway_delay_ms}
+                if r.gateway_delay_ms is not None
+                else {}
+            ),
             "asil": r.asil.value,
         }
         for r in graph.sorted_values(graph.routings)
@@ -522,7 +572,7 @@ def _endpoint_label(end: Endpoint) -> str:
 
 
 def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     pinout_by_key = (
         {}
         if is_schema_1_2
@@ -580,6 +630,7 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     ecu.power_in.model_dump(
                         mode="json",
                         exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                        exclude_none=True,
                     )
                     if ecu.power_in
                     else None
@@ -588,12 +639,17 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     ecu.power_in_redundant.model_dump(
                         mode="json",
                         exclude={"connector_id", "pin"} if is_schema_1_2 else set(),
+                        exclude_none=True,
                     )
                     if ecu.power_in_redundant
                     else None
                 ),
                 **(
-                    {"power_consumption": ecu.power_consumption.model_dump(mode="json")}
+                    {
+                        "power_consumption": ecu.power_consumption.model_dump(
+                            mode="json", exclude_none=True
+                        )
+                    }
                     if ecu.power_consumption is not None
                     else {}
                 ),
@@ -601,10 +657,21 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                 **(
                     {
                         "hardware_channels": [
-                            ch.model_dump(mode="json") for ch in ecu.hardware_channels
+                            ch.model_dump(mode="json", exclude_none=True)
+                            for ch in ecu.hardware_channels
                         ]
                     }
                     if ecu.hardware_channels
+                    else {}
+                ),
+                **(
+                    {
+                        "bus_interfaces": [
+                            iface.model_dump(mode="json", exclude_none=True)
+                            for iface in ecu.bus_interfaces
+                        ]
+                    }
+                    if ecu.bus_interfaces
                     else {}
                 ),
                 "req_refs": sorted(ecu.req_refs),
@@ -642,8 +709,14 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
             "id": bus.id,
             "name": bus.name,
             "bus_type": bus.bus_type,
-            "bitrate_kbps": bus.bitrate_kbps,
-            "data_bitrate_kbps": bus.data_bitrate_kbps,
+            "bitrate_kbps": bus.effective_bitrate_kbps,
+            "data_bitrate_kbps": bus.effective_data_bitrate_kbps,
+            "bitrate_bps": bus.effective_bitrate_bps,
+            **(
+                {"data_bitrate_bps": bus.effective_data_bitrate_bps}
+                if bus.effective_data_bitrate_bps is not None
+                else {}
+            ),
             "vlan_id": bus.vlan_id,
             "wake_capable": bus.wake_capable,
             "nodes": sorted(set(bus.nodes)),
@@ -780,7 +853,7 @@ def _build_physical_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
         **(
             {
                 "io_allocations": [
-                    io.model_dump(mode="json")
+                    io.model_dump(mode="json", exclude_none=True)
                     for io in graph.sorted_values(graph.io_allocations)
                 ]
             }
@@ -870,7 +943,7 @@ def _build_power_viewpoint(graph: ArchitectureGraph) -> dict[str, Any]:
                     "status": status,
                     **(
                         {"wire_gauge_mm2": ch.wire_gauge_mm2}
-                        if graph.config.schema_version != "1.2"
+                        if not is_native_architecture_schema(graph.config.schema_version)
                         else {}
                     ),
                     "wake_capable": ch.wake_capable,
@@ -1048,7 +1121,48 @@ def _build_behavior_viewpoint(
         "timing": {
             "latency_model": latency_rep.latency_model,
             "can_stuffing": latency_rep.can_stuffing,
-            "chains": [c.model_dump(mode="json") for c in latency_rep.chains],
+            "ftti_verified": "not_evaluated",
+            "ftti_notice": "Communication timing budget only; ISO 26262 FTTI is not evaluated.",
+            "chains": [
+                {
+                    **c.model_dump(
+                        mode="json", exclude={"critical_path", "ftti_notice"}, exclude_none=True
+                    ),
+                    "critical_path": [
+                        {
+                            "kind": h.kind,
+                            "entity_id": h.entity_id,
+                            "label": h.label,
+                            "period_ms": h.period_ms,
+                            "response_ms": h.response_ms,
+                            "best_case_ms": h.best_case_ms,
+                            "latency_ms": h.latency_ms,
+                            **(
+                                {"source_kind": h.source_kind}
+                                if h.source_kind != "estimated"
+                                else {}
+                            ),
+                            **({"wcet_ms": h.wcet_ms} if h.wcet_ms else {}),
+                            **({"bcet_ms": h.bcet_ms} if h.bcet_ms else {}),
+                            **({"queuing_ms": h.queuing_ms} if h.queuing_ms else {}),
+                            **({"tx_ms": h.tx_ms} if h.tx_ms else {}),
+                            **({"jitter_ms": h.jitter_ms} if h.jitter_ms else {}),
+                            **({"gateway_ms": h.gateway_ms} if h.gateway_ms else {}),
+                            **(
+                                {"budget_share_ms": h.budget_share_ms}
+                                if h.budget_share_ms is not None
+                                else {}
+                            ),
+                            **({"slack_ms": h.slack_ms} if h.slack_ms is not None else {}),
+                            **({"assumptions": h.assumptions} if h.assumptions else {}),
+                            **({"assumed_wcet": True} if h.assumed_wcet else {}),
+                            **({"unschedulable": True} if h.unschedulable else {}),
+                        }
+                        for h in c.critical_path
+                    ],
+                }
+                for c in latency_rep.chains
+            ],
             "can_rta": [
                 {
                     "bus_id": b.bus_id,
@@ -1061,6 +1175,16 @@ def _build_behavior_viewpoint(
                     "frame_count": len(b.frames),
                     "worst_frame_wcrt_ms": max(
                         (fr.wcrt_ms for fr in b.frames if fr.wcrt_ms is not None), default=0.0
+                    ),
+                    **(
+                        {
+                            "lin_schedules": [
+                                s.model_dump(mode="json", exclude_none=True)
+                                for s in b.lin_schedules
+                            ]
+                        }
+                        if b.lin_schedules
+                        else {}
                     ),
                 }
                 for b in latency_rep.buses
@@ -1296,7 +1420,7 @@ def _build_traceability(
             link(route.gateway_ecu_ref, route.target_frame_ref)
             link(route.id, route.target_frame_ref)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     if not is_schema_1_2:
         for pinout in graph.pinouts.values():
             link(pinout.ecu_ref, pinout.id)
@@ -1521,7 +1645,7 @@ def _build_search_index(
                 "id": bus.id,
                 "kind": "bus",
                 "name": bus.name,
-                "subtitle": f"{bus.bus_type} {bus.bitrate_kbps} kbps",
+                "subtitle": f"{bus.bus_type} {bus.effective_bitrate_kbps:g} kbps",
                 "asil": bus.asil.value,
                 "viewpoint": "network",
                 "req_refs": sorted(bus.req_refs),
@@ -1770,7 +1894,8 @@ def _build_entities_index(
             "hash": _canonical_hash(dump),
             "summary": {
                 "bus_type": bus.bus_type,
-                "bitrate_kbps": bus.bitrate_kbps,
+                "bitrate_kbps": bus.effective_bitrate_kbps,
+                "bitrate_bps": bus.effective_bitrate_bps,
                 "vlan_id": bus.vlan_id,
                 "node_count": len(bus.nodes),
             },
@@ -1846,7 +1971,7 @@ def _build_entities_index(
                 "latency_ms": route.latency_ms,
             },
         }
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     if not is_schema_1_2:
         for pinout in graph.sorted_values(graph.pinouts):
             dump = pinout.model_dump(mode="json")
@@ -2012,7 +2137,7 @@ def build_graph_json_payload(
     )
     entities = _build_entities_index(graph, safety_rep)
 
-    is_schema_1_2 = graph.config.schema_version == "1.2"
+    is_schema_1_2 = is_native_architecture_schema(graph.config.schema_version)
     counts = {
         "requirements": len(graph.requirements),
         "functions": len(graph.functions),
@@ -2083,6 +2208,16 @@ def build_graph_json_payload(
         ],
     }
 
+    compact_resources = {
+        **resources_report,
+        "power": {
+            **resources_report["power"],
+            "modes": {
+                m: {k: v for k, v in mdata.items() if k != "findings"}
+                for m, mdata in resources_report["power"]["modes"].items()
+            },
+        },
+    }
     return {
         "meta": {
             "schema_version": SCHEMA_VERSION,
@@ -2104,7 +2239,7 @@ def build_graph_json_payload(
         "health_summary": (
             readiness.health_summary.as_record() if readiness.health_summary is not None else None
         ),
-        "architecture_resources": resources_report,
+        "architecture_resources": compact_resources,
         "network_analysis": readiness.network_report(),
         "viewpoints": {
             "functional": _build_functional_viewpoint(graph, chain_latencies),

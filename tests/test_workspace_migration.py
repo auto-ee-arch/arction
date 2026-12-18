@@ -45,7 +45,7 @@ def test_migration_backs_up_original_and_archives(project: Path) -> None:
     for filename in plan.removed:
         assert (backup / "electrical-data" / filename).read_bytes() == original[filename].encode()
     assert "migration-report.json" in (backup / "manifest.sha256").read_text(encoding="utf-8")
-    assert parse(read_sources(project)["arction.yaml"])["schema_version"] == "1.2"
+    assert parse(read_sources(project)["arction.yaml"])["schema_version"] == "1.3"
 
 
 def test_reject_stale_preview_and_future_schema(project: Path) -> None:
@@ -54,7 +54,7 @@ def test_reject_stale_preview_and_future_schema(project: Path) -> None:
     config.write_text('schema_version: "2.0"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="changed after preview"):
         apply_migration(plan, confirmed=True)
-    with pytest.raises(ValueError, match=r"expected 1\.0 or 1\.1"):
+    with pytest.raises(ValueError, match=r"LOAD-FUTURE-SCHEMA"):
         preview_migration(project)
 
 

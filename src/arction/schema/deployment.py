@@ -121,6 +121,15 @@ class SignalRouting(BaseEntity):
     frame_ref: FrameId | None = None
     target_frame_ref: FrameId | None = None
     latency_ms: float = Field(default=2.0, ge=0.0)
+    target_cycle_time_ms: float | None = Field(default=None, gt=0.0)
+    conversion: str | None = None
+    timeout_ms: float | None = Field(default=None, gt=0.0)
+    e2e_mode: Literal["terminate", "pass_through", "none"] = "terminate"
+    gateway_delay_ms: float | None = Field(default=None, ge=0.0)
+
+    @property
+    def effective_gateway_delay_ms(self) -> float:
+        return self.gateway_delay_ms if self.gateway_delay_ms is not None else self.latency_ms
 
     @model_validator(mode="after")
     def _validate_routing(self) -> SignalRouting:

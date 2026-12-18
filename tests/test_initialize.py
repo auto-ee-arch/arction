@@ -67,7 +67,8 @@ def test_cli_init(tmp_path: Path) -> None:
     assert [v.id for v in project.variants] == ["base_ev", "base_ev_2", "variant_2027"]
     assert len(project.ecus) == 5
     assert project.networks[0].nodes == [ecu.id for ecu in project.ecus]
-    assert project.networks[0].bitrate_kbps == 100_000
+    assert project.networks[0].effective_bitrate_bps == 100_000_000
+    assert project.networks[0].effective_bitrate_kbps == 100_000
 
 
 def test_interactive_and_cancel(tmp_path: Path) -> None:
@@ -162,7 +163,7 @@ def test_mixed_ethernet_cli(
     assert len(graph.ethernet_links) == zones
     assert len(graph.buses) == 1 + zones * 4
     domain = project.networks[0]
-    assert domain.vlan_id == 12 and domain.bitrate_kbps == 1_000_000
+    assert domain.vlan_id == 12 and domain.effective_bitrate_kbps == 1_000_000
     assert len(domain.nodes) == zones + 1
     assert len(physical_path(graph, 12, domain.nodes[0], domain.nodes[-1]) or []) == hops
     assert physical_path(graph, 1, domain.nodes[0], domain.nodes[-1]) is None
@@ -226,7 +227,7 @@ def test_schema_12_topology_has_no_detailed_wiring(tmp_path: Path, layout: str) 
         local_buses=["CAN_FD", "LIN"],
     )
     project = load_project(root)
-    assert project.config.schema_version == "1.2"
+    assert project.config.schema_version == "1.3"
     assert not project.errors
     graph, errors = build_graph(project)
     assert not any(error.code.startswith("ETH-") for error in errors)

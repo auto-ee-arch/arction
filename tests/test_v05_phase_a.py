@@ -238,11 +238,11 @@ def test_rpc_emits_server_push_validation_notifications(
 def test_col06_future_schema_protected_readonly_and_zero_disk_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """COL06-AC4 & REG-014: Future schema (1.3 / 2.0) opens read-only and blocks all writes."""
+    """COL06-AC4 & REG-014: Future schema (1.4 / 2.0) opens read-only and blocks all writes."""
     root = _copy_example(tmp_path, monkeypatch, "future_proj")
     manifest = root / "arction.yaml"
     updated_manifest = manifest.read_text(encoding="utf-8").replace(
-        'schema_version: "1.1"', 'schema_version: "1.3"'
+        'schema_version: "1.1"', 'schema_version: "1.4"'
     )
     manifest.write_text(updated_manifest, encoding="utf-8")
     before_bytes = {
@@ -252,14 +252,14 @@ def test_col06_future_schema_protected_readonly_and_zero_disk_changes(
     }
 
     loaded = load_project(root)
-    assert loaded.future_schema_version == "1.3"
+    assert loaded.future_schema_version == "1.4"
     assert any(e.code == "LOAD-FUTURE-SCHEMA" for e in loaded.errors)
 
     session = ProjectSession(root)
     state = session.state()
     assert state["read_only"] is True
     assert state["read_only_reason"] == "future_schema_version"
-    assert state["future_schema_version"] == "1.3"
+    assert state["future_schema_version"] == "1.4"
     assert any(i["code"] == "LOAD-FUTURE-SCHEMA" for i in state["issues"])
 
     # Every mutating command must be hard-blocked

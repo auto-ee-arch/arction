@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field, model_validator
 
 from arction.schema.architecture_resources import ChannelType
@@ -80,6 +82,8 @@ class FunctionalChainStep(StrictModel):
     interface: InterfaceRef
     redundancy_group: Identifier | None = None
     variants: VariantSpec | None = None
+    budget_share_ms: float | None = Field(default=None, gt=0.0)
+    wcet_source: Literal["model_default", "estimated", "measured"] | None = None
 
 
 class FunctionalChain(BaseEntity):

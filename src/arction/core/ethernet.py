@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import networkx as nx
 
-from arction.core.loader import Diagnostic
+from arction.core.loader import Diagnostic, is_native_architecture_schema
 from arction.schema.harness import EcuPinEndpoint, Harness
 from arction.schema.topology import EthernetLink, EthernetPort, EthernetSwitch, NetworkBus
 
@@ -23,7 +23,9 @@ def has_physical_members(graph: ArchitectureGraph, bus: NetworkBus) -> bool:
     """Distinguish mapped Ethernet domains from legacy logical-only records."""
     if bus.bus_type != "AUTOMOTIVE_ETHERNET":
         return False
-    if bus.modeling_stage is not None or graph.config.schema_version == "1.2":
+    if bus.modeling_stage is not None or is_native_architecture_schema(
+        graph.config.schema_version
+    ):
         return bus.modeling_stage == "physical"
     return any(
         graph.ecus[e].ethernet_ports for e in bus.nodes if e in graph.ecus
@@ -107,7 +109,7 @@ def ethernet_design_findings(graph: ArchitectureGraph) -> list[Diagnostic]:
     from arction.core.network_analysis import analyze_ethernet_network
 
     physical = _fabric(graph, None)
-    legacy_only = graph.config.schema_version != "1.2" and not any(
+    legacy_only = not is_native_architecture_schema(graph.config.schema_version) and not any(
         bus.modeling_stage is not None or bus.standby_link_refs or bus.frer_streams
         for bus in graph.buses.values()
     )
@@ -280,7 +282,7 @@ def validate_physical_network(
 
     any_physical_network = any(has_physical_members(graph, bus) for bus in graph.buses.values())
     if (
-        graph.config.schema_version != "1.2"
+        not is_native_architecture_schema(graph.config.schema_version)
         and enforce_slots
         and not errors
         and (ports or any_physical_network)

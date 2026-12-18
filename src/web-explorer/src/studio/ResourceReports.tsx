@@ -23,10 +23,53 @@ export type HardwareAllocationRow = {
 type Findings = { code: string; object_id: string; message: string; mode?: string }
 type Status = 'passed' | 'failed' | 'not_assessed' | 'not_applicable' | 'blocked'
 
+export type PowerContributor = {
+  ecu_id: string
+  usage_w: number
+  control_w?: number
+  actuation_w?: number
+}
+
+export type PowerDistributionNode = {
+  id: string
+  name?: string
+  kind: string
+  nominal_voltage_v?: number | null
+  capacity_w?: number | null
+  switchover_time_ms?: number | null
+  backup_runtime_min?: number | null
+  channels?: {
+    id: string
+    name?: string
+    max_current_a?: number
+    derating_factor?: number
+    capacity_w?: number | null
+    ecus?: string[]
+  }[]
+  direct_ecus?: string[]
+}
+
+export type BusInterfaceOccupancy = {
+  ecu_ref: string
+  status: 'assessed' | 'not_assessed'
+  interfaces: {
+    name: string
+    bus_type: string
+    can_fd_capable?: boolean
+    shared_group?: string | null
+    used_by: string[]
+    capacity: number
+    overloaded?: boolean
+  }[]
+}
+
 export type ArchitectureResourceReport = {
   power: {
     status: Status
     findings: Findings[]
+    continuity_status?: 'verified' | 'unverified' | 'not_applicable'
+    continuity_note?: string
+    distribution_tree?: PowerDistributionNode[]
     modes: Record<string, {
       normal: {
         unknown: string[]
@@ -37,9 +80,17 @@ export type ArchitectureResourceReport = {
           usage_w: number
           capacity_w: number | null
           utilization?: number | null
+          control_w?: number | null
+          actuation_w?: number | null
         }[]
+        contributors?: Record<string, PowerContributor[]>
       }
-      failures: { failed: [string, string]; unsupplied: string[]; overloaded?: string[] }[]
+      failures: {
+        failed: [string, string]
+        unsupplied: string[]
+        overloaded?: string[]
+        contributors?: Record<string, PowerContributor[]>
+      }[]
     }>
   }
   hardware_io: {
@@ -48,6 +99,7 @@ export type ArchitectureResourceReport = {
     unallocated_ports: string[]
     recommendations?: Recommendation[]
     inventory?: { ecu_ref: string; channel_type: string; used: number; total: number; available: number }[]
+    bus_interfaces?: BusInterfaceOccupancy[]
     channels: {
       ecu_ref: string
       name: string
@@ -55,6 +107,12 @@ export type ArchitectureResourceReport = {
       used: number
       capacity: number
       available?: number
+      voltage_v?: number | null
+      max_current_a?: number | null
+      pwm_freq_hz?: number | null
+      shared_group?: string | null
+      pin_label?: string | null
+      harness_zone?: string | null
     }[]
   }
 }
@@ -172,50 +230,210 @@ function AllocationPreview({ report, variant, existingIds, onApply }: Props) {
 export function ResourceReports(props: Props) {
   const { report, variant, section = 'all' } = props
   const [mode, setMode] = useState('typical')
+  const [compareModes, setCompareModes] = useState(false)
+  const [drillResourceKey, setDrillResourceKey] = useState<string | null>(null)
   const modes = Object.keys(report.power.modes)
   const effectiveMode = modes.includes(mode) ? mode : modes[0]
   const power = effectiveMode ? report.power.modes[effectiveMode] : undefined
   const showPower = section === 'all' || section === 'power'
   const showIo = section === 'all' || section === 'hardware_io'
+  const hasControlSplit = Boolean(
+    power?.normal.resources.some(r => r.control_w != null || r.actuation_w != null)
+  )
+  const tree = report.power.distribution_tree ?? []
+  const busInterfaces = report.hardware_io.bus_interfaces ?? []
+  const hasElectricalAttrs = report.hardware_io.channels.some(
+    ch => ch.voltage_v != null || ch.max_current_a != null || ch.pwm_freq_hz != null || ch.shared_group || ch.pin_label
+  )
+
+  // Collect all unique resource keys across modes for side-by-side comparison
+  const allResourceKeys = Array.from(
+    new Set(
+      modes.flatMap(m => (report.power.modes[m]?.normal.resources ?? []).map(r => `${r.kind}:${r.id}`))
+    )
+  )
+
   return <div>
     {showPower && <section aria-label="Power architecture">
       <h2>Power architecture</h2>
       <p>{statuses[report.power.status]}</p>
-      {power && <><label>Operating mode <select value={effectiveMode}
-        onChange={event => setMode(event.target.value)}>
-        {modes.map(name => <option key={name}>{name}</option>)}
-      </select></label>
-      <table>
-        <caption>Normal supply budget (watts)</caption>
-        <thead><tr><th>Resource</th><th>Demand</th><th>Capacity</th><th>Utilization</th></tr></thead>
-        <tbody>{power.normal.resources.map(row => {
-          const util = row.utilization != null
-            ? `${(row.utilization * 100).toFixed(1)}%`
-            : row.capacity_w && row.capacity_w > 0
-              ? `${((row.usage_w / row.capacity_w) * 100).toFixed(1)}%`
-              : 'N/A'
-          return <tr key={`${row.kind}:${row.id}`}>
-            <th scope="row">{row.kind}: {row.id}</th><td>{row.usage_w.toLocaleString()}</td>
-            <td>{row.capacity_w?.toLocaleString() ?? 'Not specified'}</td>
-            <td>{util}</td>
-          </tr>
-        })}</tbody>
-      </table>
-      {!!power.normal.overloaded?.length &&
-        <p role="alert">Overloaded demand: {power.normal.overloaded.join(', ')}</p>}
-      {power.normal.unknown.length > 0 &&
-        <p>Unknown demand: {power.normal.unknown.join(', ')}</p>}
-      {power.failures.length > 0 && <ul aria-label="Single supply failures">
-        {power.failures.map(row => <li key={row.failed.join(':')}>
-          {row.failed.join(': ')}: {row.unsupplied.length || row.overloaded?.length
-            ? `Impaired: ${[...row.unsupplied, ...(row.overloaded ?? [])].join(', ')}` : 'All modeled loads supplied'}
-        </li>)}
-      </ul>}</>}
+      {report.power.continuity_status === 'unverified' && (
+        <p role="status" className="warning">
+          Power continuity unverified: {report.power.continuity_note ??
+            'Dual-feed power domains are missing switchover_time_ms or backup_runtime_min; uninterrupted supply is not claimed.'}
+        </p>
+      )}
+      {power && <>
+        <div className="inline">
+          <label>Operating mode <select value={effectiveMode}
+            onChange={event => setMode(event.target.value)}>
+            {modes.map(name => <option key={name}>{name}</option>)}
+          </select></label>
+          {modes.length > 1 && (
+            <button type="button" onClick={() => setCompareModes(prev => !prev)}>
+              {compareModes ? 'Single mode view' : 'Compare modes side-by-side'}
+            </button>
+          )}
+        </div>
+        {compareModes && modes.length > 1 ? (
+          <table>
+            <caption>Power budget comparison across operating modes (watts)</caption>
+            <thead>
+              <tr>
+                <th>Resource</th>
+                {modes.map(m => <th key={m}>{m}</th>)}
+                <th>Capacity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {allResourceKeys.map(resKey => {
+                const sample = modes
+                  .map(m => report.power.modes[m]?.normal.resources.find(r => `${r.kind}:${r.id}` === resKey))
+                  .find(Boolean)
+                return (
+                  <tr key={resKey}>
+                    <th scope="row">{resKey.replace(':', ': ')}</th>
+                    {modes.map(m => {
+                      const entry = report.power.modes[m]?.normal.resources.find(r => `${r.kind}:${r.id}` === resKey)
+                      return <td key={m}>{entry ? `${entry.usage_w.toLocaleString()} W` : '—'}</td>
+                    })}
+                    <td>{sample?.capacity_w != null ? `${sample.capacity_w.toLocaleString()} W` : 'Not specified'}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <table>
+            <caption>Normal supply budget (watts)</caption>
+            <thead>
+              <tr>
+                <th>Resource</th>
+                <th>Demand</th>
+                {hasControlSplit && <th>Control / Actuation</th>}
+                <th>Capacity</th>
+                <th>Utilization</th>
+              </tr>
+            </thead>
+            <tbody>{power.normal.resources.map(row => {
+              const resKey = `${row.kind}:${row.id}`
+              const contribs = power.normal.contributors?.[resKey] ?? []
+              const util = row.utilization != null
+                ? `${(row.utilization * 100).toFixed(1)}%`
+                : row.capacity_w && row.capacity_w > 0
+                  ? `${((row.usage_w / row.capacity_w) * 100).toFixed(1)}%`
+                  : 'N/A'
+              const isDrilled = drillResourceKey === resKey
+              return [
+                <tr key={resKey}>
+                  <th scope="row">
+                    {contribs.length > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={`Inspect contributors for ${row.id}`}
+                        onClick={() => setDrillResourceKey(isDrilled ? null : resKey)}
+                      >
+                        {isDrilled ? '▾' : '▸'} {row.kind}: {row.id}
+                      </button>
+                    ) : (
+                      `${row.kind}: ${row.id}`
+                    )}
+                  </th>
+                  <td>{row.usage_w.toLocaleString()}</td>
+                  {hasControlSplit && (
+                    <td>
+                      {row.control_w != null || row.actuation_w != null
+                        ? `${(row.control_w ?? 0).toLocaleString()} W / ${(row.actuation_w ?? 0).toLocaleString()} W`
+                        : '—'}
+                    </td>
+                  )}
+                  <td>{row.capacity_w?.toLocaleString() ?? 'Not specified'}</td>
+                  <td>{util}</td>
+                </tr>,
+                isDrilled && contribs.length > 0 ? (
+                  <tr key={`${resKey}:drill`}>
+                    <td colSpan={hasControlSplit ? 5 : 4}>
+                      <ul aria-label={`Contributors for ${row.id}`}>
+                        {contribs.map(c => (
+                          <li key={c.ecu_id}>
+                            <code>{c.ecu_id}</code>: {c.usage_w.toLocaleString()} W
+                            {(c.control_w != null || c.actuation_w != null) &&
+                              ` (control ${c.control_w ?? 0} W, actuation ${c.actuation_w ?? 0} W)`}
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                ) : null,
+              ]
+            })}</tbody>
+          </table>
+        )}
+        {!!power.normal.overloaded?.length &&
+          <p role="alert">Overloaded demand: {power.normal.overloaded.join(', ')}</p>}
+        {power.normal.unknown.length > 0 &&
+          <p>Unknown demand: {power.normal.unknown.join(', ')}</p>}
+        {tree.length > 0 && (
+          <details>
+            <summary>Power distribution tree ({tree.length} domain(s))</summary>
+            <ul aria-label="Power distribution tree">
+              {tree.map(node => (
+                <li key={node.id}>
+                  <strong>{node.name ?? node.id}</strong> ({node.id})
+                  {node.nominal_voltage_v != null ? ` · ${node.nominal_voltage_v} V` : ''}
+                  {node.capacity_w != null ? ` · ${node.capacity_w} W` : ''}
+                  {node.channels && node.channels.length > 0 && (
+                    <ul>
+                      {node.channels.map(ch => (
+                        <li key={ch.id}>
+                          <code>{ch.id}</code>
+                          {ch.capacity_w != null ? ` (${ch.capacity_w} W)` : ''}
+                          {ch.ecus?.length ? ` → ${ch.ecus.join(', ')}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {power.failures.length > 0 && <ul aria-label="Single supply failures">
+          {power.failures.map(row => <li key={row.failed.join(':')}>
+            {row.failed.join(': ')}: {row.unsupplied.length || row.overloaded?.length
+              ? `Impaired (${row.unsupplied.length} unsupplied${row.overloaded?.length ? `, ${row.overloaded.length} overloaded` : ''}): ${[...row.unsupplied, ...(row.overloaded ?? [])].join(', ')}`
+              : 'All modeled loads supplied'}
+          </li>)}
+        </ul>}
+      </>}
       <Diagnostics findings={report.power.findings.filter(row => !row.mode || row.mode === effectiveMode)} />
     </section>}
     {showIo && <section aria-label="Hardware I/O">
       <h2>Hardware I/O</h2>
       <p>{statuses[report.hardware_io.status]}</p>
+      {busInterfaces.length > 0 && (
+        <table>
+          <caption>ECU bus interface port occupancy</caption>
+          <thead><tr><th>ECU</th><th>Assessment</th><th>Interfaces / Occupancy</th></tr></thead>
+          <tbody>{busInterfaces.map(item => (
+            <tr key={item.ecu_ref}>
+              <th scope="row">{item.ecu_ref}</th>
+              <td>{item.status === 'not_assessed' ? 'Not assessed (no template)' : 'Assessed'}</td>
+              <td>
+                {item.interfaces.length > 0
+                  ? item.interfaces.map(iface => (
+                      <div key={iface.name}>
+                        <code>{iface.name}</code> ({iface.bus_type}
+                        {iface.can_fd_capable ? ', FD' : ''}): {iface.used_by.length}/{iface.capacity}
+                        {iface.overloaded ? ' · OVERLOADED' : ''}
+                      </div>
+                    ))
+                  : 'No bus_interfaces declared'}
+              </td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
       {!!report.hardware_io.inventory?.length && <table>
         <caption>Hardware I/O inventory by ECU and type</caption>
         <thead><tr><th>ECU</th><th>Type</th><th>Used / total / available</th></tr></thead>
@@ -226,10 +444,29 @@ export function ResourceReports(props: Props) {
       </table>}
       {report.hardware_io.channels.length > 0 && <table>
         <caption>Hardware channel usage</caption>
-        <thead><tr><th>ECU / channel</th><th>Type</th><th>Used / total</th></tr></thead>
+        <thead>
+          <tr>
+            <th>ECU / channel</th>
+            <th>Type</th>
+            <th>Used / total</th>
+            {hasElectricalAttrs && <th>Electrical / Location</th>}
+          </tr>
+        </thead>
         <tbody>{report.hardware_io.channels.map(row => <tr key={`${row.ecu_ref}:${row.name}`}>
           <th scope="row">{row.ecu_ref} / {row.name}</th><td>{row.channel_type}</td>
           <td>{row.used} / {row.capacity}</td>
+          {hasElectricalAttrs && (
+            <td>
+              {[
+                row.voltage_v != null ? `${row.voltage_v} V` : null,
+                row.max_current_a != null ? `${row.max_current_a} A` : null,
+                row.pwm_freq_hz != null ? `${row.pwm_freq_hz} Hz` : null,
+                row.shared_group ? `grp:${row.shared_group}` : null,
+                row.pin_label ? `pin:${row.pin_label}` : null,
+                row.harness_zone ? `zone:${row.harness_zone}` : null,
+              ].filter(Boolean).join(' · ') || '—'}
+            </td>
+          )}
         </tr>)}</tbody>
       </table>}
       {report.hardware_io.unallocated_ports.length > 0 &&

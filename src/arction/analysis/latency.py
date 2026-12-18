@@ -35,21 +35,52 @@ class CanFrameRtaResult(BaseModel):
     reason: str = ""
 
 
+class LinScheduleSlotMetrics(BaseModel):
+    """Per-slot airtime and overrun diagnostics for a LIN schedule table."""
+
+    index: int
+    frame_ref: str | None = None
+    slot_type: str
+    delay_ms: float
+    c_best_ms: float = 0.0
+    c_worst_ms: float = 0.0
+    overrun: bool = False
+
+
+class LinScheduleTableMetrics(BaseModel):
+    """Computed cycle time, utilization, and per-frame polling waits for a LIN schedule table."""
+
+    table_id: str
+    name: str
+    operating_mode: str
+    cycle_time_ms: float
+    airtime_best_ms: float
+    airtime_worst_ms: float
+    utilization_nominal: float
+    utilization_worst: float
+    overrun_slots: list[int] = Field(default_factory=list)
+    frame_polling_ms: dict[str, float] = Field(default_factory=dict)
+    slots: list[LinScheduleSlotMetrics] = Field(default_factory=list)
+
+
 class BusRtaResult(BaseModel):
     """Per-bus response-time analysis summary."""
 
     bus_id: str
     bus_name: str
     bus_type: str
-    bitrate_kbps: int
-    data_bitrate_kbps: int | None = None
+    bitrate_kbps: int | float
+    data_bitrate_kbps: int | float | None = None
+    bitrate_bps: int | None = None
+    data_bitrate_bps: int | None = None
     utilization: float
     all_schedulable: bool
     frames: list[CanFrameRtaResult] = Field(default_factory=list)
+    lin_schedules: list[LinScheduleTableMetrics] = Field(default_factory=list)
 
 
 class HopLatency(BaseModel):
-    """Single hop along a FunctionalChain critical path."""
+    """Single hop along a FunctionalChain critical path (ARC05 decomposed breakdown)."""
 
     kind: Literal["component", "frame", "routing", "rpc"]
     entity_id: str
@@ -58,6 +89,16 @@ class HopLatency(BaseModel):
     response_ms: float = 0.0
     best_case_ms: float = 0.0
     latency_ms: float = 0.0
+    wcet_ms: float = 0.0
+    bcet_ms: float = 0.0
+    queuing_ms: float = 0.0
+    tx_ms: float = 0.0
+    jitter_ms: float = 0.0
+    gateway_ms: float = 0.0
+    budget_share_ms: float | None = None
+    slack_ms: float | None = None
+    source_kind: Literal["model_default", "estimated", "measured"] = "estimated"
+    assumptions: list[str] = Field(default_factory=list)
     assumed_wcet: bool = False
     unschedulable: bool = False
 
@@ -75,6 +116,8 @@ class ChainLatencyResult(BaseModel):
     jitter_ms: float | None
     slack_ms: float | None
     within_budget: bool
+    ftti_verified: Literal["not_evaluated"] = "not_evaluated"
+    ftti_notice: str = "Communication timing budget only; ISO 26262 FTTI is not evaluated."
     assumed_wcet_components: list[str] = Field(default_factory=list)
     unschedulable_frames: list[str] = Field(default_factory=list)
     critical_path: list[HopLatency] = Field(default_factory=list)
@@ -108,15 +151,15 @@ def compute_frame_tx_time_ms(
       (`27` bits for `s_m <= 16` [17-bit CRC + 4-bit stuff count + 6 fixed stuff bits], `32` bits
       for `s_m > 16` [21-bit CRC + 4-bit stuff count + 7 fixed stuff bits]).
     """
-    tau_arb = 1.0 / float(bus.bitrate_kbps)
+    tau_arb = 1000.0 / float(bus.effective_bitrate_bps)
 
     if bus.bus_type == "LIN":
         base_bits = 44 + 10 * frame.dlc
         return (base_bits * tau_arb, base_bits * 1.4 * tau_arb)
 
     if bus.bus_type == "CAN_FD" and frame.is_fd:
-        data_kbps = float(bus.data_bitrate_kbps or bus.bitrate_kbps)
-        tau_data = 1.0 / data_kbps
+        data_bps = float(bus.effective_data_bitrate_bps or bus.effective_bitrate_bps)
+        tau_data = 1000.0 / data_bps
         s_m = frame.dlc
         n_arb = 49 if frame.is_extended else 30
         n_arb_stuffed = 35 if frame.is_extended else 16
@@ -182,6 +225,105 @@ def _effective_frame_period(frame: Frame) -> float | None:
     return cyc if cyc is not None else deb
 
 
+def compute_lin_schedule_metrics(
+    graph: ArchitectureGraph,
+    bus: NetworkBus,
+    *,
+    can_stuffing: Literal["iso_11898_1", "factor_1_2"] = "iso_11898_1",
+) -> list[LinScheduleTableMetrics]:
+    """Compute exact schedule cycle time, utilization, overruns, and polling waits for LIN."""
+    if bus.bus_type != "LIN" or not bus.lin_schedule_tables:
+        return []
+    tau_arb = 1000.0 / float(bus.effective_bitrate_bps)
+    # Standard 8-byte LIN diagnostic frame worst-case airtime (MasterReq / SlaveResp)
+    diag_best = (44 + 10 * 8) * tau_arb
+    diag_worst = diag_best * 1.4
+
+    out: list[LinScheduleTableMetrics] = []
+    for tbl in bus.lin_schedule_tables:
+        slot_rows: list[LinScheduleSlotMetrics] = []
+        overruns: list[int] = []
+        cycle_ms = 0.0
+        air_best = 0.0
+        air_worst = 0.0
+        slot_starts: list[float] = []
+        for idx, slot in enumerate(tbl.slots):
+            slot_starts.append(cycle_ms)
+            c_best = 0.0
+            c_worst = 0.0
+            if slot.frame_ref is not None and slot.frame_ref in graph.frames:
+                c_best, c_worst = compute_frame_tx_time_ms(
+                    graph.frames[slot.frame_ref], bus, can_stuffing=can_stuffing
+                )
+            elif slot.slot_type == "diagnostic":
+                c_best, c_worst = diag_best, diag_worst
+            is_overrun = c_worst > slot.delay_ms + 1e-9
+            if is_overrun:
+                overruns.append(idx)
+            slot_rows.append(
+                LinScheduleSlotMetrics(
+                    index=idx,
+                    frame_ref=slot.frame_ref,
+                    slot_type=slot.slot_type,
+                    delay_ms=round(slot.delay_ms, 6),
+                    c_best_ms=round(c_best, 6),
+                    c_worst_ms=round(c_worst, 6),
+                    overrun=is_overrun,
+                )
+            )
+            cycle_ms += slot.delay_ms
+            air_best += c_best
+            air_worst += c_worst
+
+        # Compute worst-case inter-occurrence polling interval per frame in the cyclic table
+        occ_by_frame: dict[str, list[float]] = {}
+        for idx, slot in enumerate(tbl.slots):
+            if slot.frame_ref is not None:
+                occ_by_frame.setdefault(slot.frame_ref, []).append(slot_starts[idx])
+
+        frame_polling: dict[str, float] = {}
+        for fid, starts in occ_by_frame.items():
+            if len(starts) == 1:
+                frame_polling[fid] = round(cycle_ms, 6)
+            else:
+                gaps = [starts[i + 1] - starts[i] for i in range(len(starts) - 1)]
+                gaps.append((cycle_ms - starts[-1]) + starts[0])
+                frame_polling[fid] = round(max(gaps), 6)
+
+        util_worst = (air_worst / cycle_ms) if cycle_ms > 0.0 else 0.0
+        util_nom = (
+            ((air_best + 0.25 * (air_worst - air_best)) / cycle_ms) if cycle_ms > 0.0 else 0.0
+        )
+        out.append(
+            LinScheduleTableMetrics(
+                table_id=tbl.id,
+                name=tbl.name,
+                operating_mode=tbl.operating_mode,
+                cycle_time_ms=round(cycle_ms, 6),
+                airtime_best_ms=round(air_best, 6),
+                airtime_worst_ms=round(air_worst, 6),
+                utilization_nominal=round(util_nom, 6),
+                utilization_worst=round(util_worst, 6),
+                overrun_slots=overruns,
+                frame_polling_ms=frame_polling,
+                slots=slot_rows,
+            )
+        )
+    return out
+
+
+def active_lin_schedule_metrics(
+    schedules: list[LinScheduleTableMetrics],
+) -> LinScheduleTableMetrics | None:
+    """Select the primary 'normal' operating-mode schedule table (or first table)."""
+    if not schedules:
+        return None
+    for sched in schedules:
+        if sched.operating_mode == "normal":
+            return sched
+    return schedules[0]
+
+
 def analyze_bus_rta(
     graph: ArchitectureGraph,
     bus: NetworkBus,
@@ -203,18 +345,33 @@ def analyze_bus_rta(
         bus_frames.append(graph.frames[fid])
 
     bus_frames.sort(key=_can_priority_key)
-    tau_arb = 1.0 / float(bus.bitrate_kbps)
+    tau_arb = 1000.0 / float(bus.effective_bitrate_bps)
 
     tx_times: dict[str, tuple[float, float]] = {
         frm.id: compute_frame_tx_time_ms(frm, bus, can_stuffing=stuffing) for frm in bus_frames
     }
-    periods: dict[str, float | None] = {frm.id: _effective_frame_period(frm) for frm in bus_frames}
-
-    total_util = 0.0
+    lin_schedules = (
+        compute_lin_schedule_metrics(graph, bus, can_stuffing=stuffing)
+        if bus.bus_type == "LIN"
+        else []
+    )
+    active_sched = active_lin_schedule_metrics(lin_schedules)
+    periods: dict[str, float | None] = {}
     for frm in bus_frames:
-        t_m = periods[frm.id]
-        if t_m is not None:
-            total_util += tx_times[frm.id][1] / t_m
+        base_period = _effective_frame_period(frm)
+        if active_sched is not None and frm.id in active_sched.frame_polling_ms:
+            periods[frm.id] = active_sched.frame_polling_ms[frm.id]
+        else:
+            periods[frm.id] = base_period
+
+    if active_sched is not None:
+        total_util = active_sched.utilization_worst
+    else:
+        total_util = 0.0
+        for frm in bus_frames:
+            t_m = periods[frm.id]
+            if t_m is not None:
+                total_util += tx_times[frm.id][1] / t_m
 
     results: list[CanFrameRtaResult] = []
     all_sched = True
@@ -229,9 +386,14 @@ def analyze_bus_rta(
         hp_frames = bus_frames[:idx]
 
         if bus.bus_type == "LIN":
-            # LIN uses deterministic schedule table; worst-case wait <= period + C_m
+            # LIN uses deterministic schedule table; worst-case wait <= polling_period + C_m
             wcrt = c_worst
-            sched = t_m is None or wcrt <= t_m
+            sched = (t_m is None or wcrt <= t_m) and (
+                active_sched is None
+                or not any(
+                    s.frame_ref == frm.id and s.overrun for s in active_sched.slots
+                )
+            )
             if not sched:
                 all_sched = False
             results.append(
@@ -248,6 +410,7 @@ def analyze_bus_rta(
                     blocking_ms=0.0,
                     wcrt_ms=round(wcrt, 6),
                     schedulable=sched,
+                    reason="" if sched else "LIN schedule slot overrun or frame exceeds period",
                 )
             )
             continue
@@ -442,11 +605,14 @@ def analyze_bus_rta(
         bus_id=bus.id,
         bus_name=bus.name,
         bus_type=bus.bus_type,
-        bitrate_kbps=bus.bitrate_kbps,
-        data_bitrate_kbps=bus.data_bitrate_kbps,
+        bitrate_kbps=bus.effective_bitrate_kbps,
+        data_bitrate_kbps=bus.effective_data_bitrate_kbps,
+        bitrate_bps=bus.effective_bitrate_bps,
+        data_bitrate_bps=bus.effective_data_bitrate_bps,
         utilization=round(total_util, 6),
         all_schedulable=all_sched,
         frames=results,
+        lin_schedules=lin_schedules,
     )
 
 
@@ -477,6 +643,15 @@ def analyze_chain_latency(
     # Evaluate each chain step's transport cost (worst & best case)
     step_costs: list[tuple[str, str, float, float, list[HopLatency]]] = []
     seen_step_routes: set[tuple[str, str, str]] = set()
+
+    # Collect step-level budget shares and WCET source overrides
+    comp_wcet_source: dict[str, Literal["model_default", "estimated", "measured"]] = {}
+    for step in chain.steps:
+        if step.wcet_source is not None:
+            sc, _, _ = parse_port_ref(step.from_port)
+            dc, _, _ = parse_port_ref(step.to_port)
+            comp_wcet_source.setdefault(sc, step.wcet_source)
+            comp_wcet_source.setdefault(dc, step.wcet_source)
 
     for step in chain.steps:
         src_comp, _, _ = parse_port_ref(step.from_port)
@@ -524,8 +699,13 @@ def analyze_chain_latency(
 
                 for fid in bus_fids:
                     frm = graph.frames[fid]
-                    t_f = _effective_frame_period(frm) or 0.0
                     rta = frame_rta.get(fid)
+                    # If LIN schedule table overrides polling period, rta.period_ms holds it
+                    t_f = (
+                        rta.period_ms
+                        if (rta is not None and rta.period_ms is not None)
+                        else (_effective_frame_period(frm) or 0.0)
+                    )
 
                     if model == "summation":
                         if t_f <= 0.0:
@@ -538,6 +718,8 @@ def analyze_chain_latency(
                             response_ms=0.0,
                             best_case_ms=0.0,
                             latency_ms=round(t_f, 3),
+                            jitter_ms=round(t_f, 3),
+                            source_kind=step.wcet_source or "estimated",
                         )
                         w_val = t_f
                     else:
@@ -551,11 +733,18 @@ def analyze_chain_latency(
                                     response_ms=math.inf,
                                     best_case_ms=round(rta.c_best_ms, 6),
                                     latency_ms=math.inf,
+                                    tx_ms=round(rta.c_worst_ms, 6),
+                                    source_kind=step.wcet_source or "estimated",
+                                    assumptions=(
+                                        [rta.reason] if rta.reason else ["Unschedulable frame"]
+                                    ),
                                     unschedulable=True,
                                 )
                                 w_val = math.inf
                             else:
                                 w_val = t_f + rta.wcrt_ms
+                                q_ms = max(0.0, rta.wcrt_ms - rta.c_worst_ms)
+                                jit_ms = max(0.0, w_val - rta.c_best_ms)
                                 hop = HopLatency(
                                     kind="frame",
                                     entity_id=fid,
@@ -564,6 +753,10 @@ def analyze_chain_latency(
                                     response_ms=round(rta.wcrt_ms, 6),
                                     best_case_ms=round(rta.c_best_ms, 6),
                                     latency_ms=round(w_val, 6),
+                                    queuing_ms=round(q_ms, 6),
+                                    tx_ms=round(rta.c_worst_ms, 6),
+                                    jitter_ms=round(jit_ms, 6),
+                                    source_kind=step.wcet_source or "estimated",
                                     unschedulable=not rta.schedulable,
                                 )
                         elif t_f > 0.0:
@@ -575,6 +768,11 @@ def analyze_chain_latency(
                                 response_ms=0.0,
                                 best_case_ms=0.0,
                                 latency_ms=round(t_f, 3),
+                                jitter_ms=round(t_f, 3),
+                                source_kind="model_default",
+                                assumptions=[
+                                    "Frame unbound; transmission airtime defaulted to 0 ms"
+                                ],
                             )
                             w_val = t_f
                         else:
@@ -613,15 +811,28 @@ def analyze_chain_latency(
                 )
                 if touches_step:
                     seen_step_routes.add((src_comp, dst_comp, route.id))
-                    step_worst += route.latency_ms
+                    gw_ms = route.effective_gateway_delay_ms
+                    used_default_gw = route.gateway_delay_ms is None and route.latency_ms == 2.0
+                    step_worst += gw_ms
                     hops.append(
                         HopLatency(
                             kind="routing",
                             entity_id=route.id,
                             label=route.id,
-                            response_ms=round(route.latency_ms, 3),
+                            response_ms=round(gw_ms, 3),
                             best_case_ms=0.0,
-                            latency_ms=round(route.latency_ms, 3),
+                            latency_ms=round(gw_ms, 3),
+                            gateway_ms=round(gw_ms, 3),
+                            jitter_ms=round(gw_ms, 3),
+                            source_kind=(
+                                step.wcet_source
+                                or ("model_default" if used_default_gw else "estimated")
+                            ),
+                            assumptions=(
+                                ["Gateway forwarding delay uses model default (2.0 ms)"]
+                                if used_default_gw
+                                else []
+                            ),
                         )
                     )
 
@@ -652,8 +863,28 @@ def analyze_chain_latency(
                             response_ms=round(max_rpc, 3),
                             best_case_ms=0.0,
                             latency_ms=round(max_rpc, 3),
+                            tx_ms=round(max_rpc, 3),
+                            jitter_ms=round(max_rpc, 3),
+                            source_kind=step.wcet_source or "estimated",
                         )
                     )
+
+        # Attach step-level budget_share_ms and slack_ms to transport hops when configured
+        if step.budget_share_ms is not None and hops:
+            share_per_hop = step.budget_share_ms / len(hops)
+            hops = [
+                h.model_copy(
+                    update={
+                        "budget_share_ms": round(share_per_hop, 3),
+                        "slack_ms": (
+                            round(share_per_hop - h.latency_ms, 3)
+                            if math.isfinite(h.latency_ms)
+                            else None
+                        ),
+                    }
+                )
+                for h in hops
+            ]
 
         step_costs.append((src_comp, dst_comp, step_worst, step_best, hops))
 
@@ -702,15 +933,21 @@ def analyze_chain_latency(
                 ],
             )
         # WCRT model: Davare T_i + R_i with non-spurious jitter fallback
+        assumptions: list[str] = []
         if comp.wcet_ms is not None:
             r_i = comp.wcet_ms
             r_min = comp.bcet_ms if comp.bcet_ms is not None else comp.wcet_ms
             assumed = False
+            if comp.bcet_ms is None:
+                assumptions.append("bcet_ms not specified; defaulted to wcet_ms")
+            src_kind = comp_wcet_source.get(cid, "estimated")
         else:
             r_i = t_i
             # Keep best-case execution equal to defaulted R_i so jitter reflects only T_i
             r_min = t_i
             assumed = True
+            assumptions.append("wcet_ms omitted; conservatively defaulted to period_ms")
+            src_kind = "model_default"
         w_i = t_i + r_i
         return (
             w_i,
@@ -724,6 +961,11 @@ def analyze_chain_latency(
                     response_ms=round(r_i, 3),
                     best_case_ms=round(r_min, 3),
                     latency_ms=round(w_i, 3),
+                    wcet_ms=round(r_i, 3),
+                    bcet_ms=round(r_min, 3),
+                    jitter_ms=round(max(0.0, w_i - r_min), 3),
+                    source_kind=src_kind,
+                    assumptions=assumptions,
                     assumed_wcet=assumed,
                 )
             ],
@@ -864,6 +1106,16 @@ def chain_latency_as_legacy_items(
             "period_ms": h.period_ms,
             "response_ms": h.response_ms,
             "latency_ms": h.latency_ms,
+            "wcet_ms": h.wcet_ms,
+            "bcet_ms": h.bcet_ms,
+            "queuing_ms": h.queuing_ms,
+            "tx_ms": h.tx_ms,
+            "jitter_ms": h.jitter_ms,
+            "gateway_ms": h.gateway_ms,
+            "source_kind": h.source_kind,
+            **({"budget_share_ms": h.budget_share_ms} if h.budget_share_ms is not None else {}),
+            **({"slack_ms": h.slack_ms} if h.slack_ms is not None else {}),
+            **({"assumptions": h.assumptions} if h.assumptions else {}),
             "assumed_wcet": h.assumed_wcet,
             "unschedulable": h.unschedulable,
         }
@@ -881,14 +1133,18 @@ def render_latency_markdown(report: LatencyAnalysisReport) -> str:
         f"- **Scope:** {scope}",
         f"- **Latency Model:** `{report.latency_model}`",
         f"- **CAN Stuffing Model:** `{report.can_stuffing}`",
+        (
+            "- **FTTI Scope Notice:** Communication timing budget evaluation only; "
+            "ISO 26262 FTTI is **not evaluated** (`ftti_verified: not_evaluated`)."
+        ),
         "",
         "## Functional Chain E2E WCRT",
         "",
         (
             "| Chain | ASIL | Budget (ms) | WCRT (ms) | Best (ms) | Jitter (ms) "
-            "| Slack (ms) | Status |"
+            "| Slack (ms) | Budget Check | FTTI |"
         ),
-        "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |",
+        "| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- | :--- |",
     ]
     for c in report.chains:
         wcrt_s = f"{c.wcrt_ms:.3f}" if c.wcrt_ms is not None else "UNBOUNDED"
@@ -897,16 +1153,19 @@ def render_latency_markdown(report: LatencyAnalysisReport) -> str:
         status = "PASS" if c.within_budget else "FAIL"
         lines.append(
             f"| `{c.chain_id}` | {c.asil} | {c.budget_ms:g} | {wcrt_s} | "
-            f"{c.best_case_ms:.3f} | {jit_s} | {slack_s} | {status} |"
+            f"{c.best_case_ms:.3f} | {jit_s} | {slack_s} | {status} | {c.ftti_verified} |"
         )
 
     for c in report.chains:
         lines.extend(["", f"### Critical Path: `{c.chain_id}` ({c.chain_name})", ""])
-        lines.append("| Hop | Kind | Period T (ms) | Response R (ms) | Total (ms) | Notes |")
-        lines.append("| :--- | :--- | ---: | ---: | ---: | :--- |")
+        lines.append(
+            "| Hop | Kind | Period (ms) | WCET/BCET (ms) | Queue (ms) | TX (ms) | "
+            "GW (ms) | Total (ms) | Source | Notes |"
+        )
+        lines.append("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- | :--- |")
         for h in c.critical_path:
-            notes: list[str] = []
-            if h.assumed_wcet:
+            notes: list[str] = list(h.assumptions)
+            if h.assumed_wcet and not any("wcet" in n.lower() for n in notes):
                 notes.append("wcet_ms defaulted to period_ms")
             if h.unschedulable:
                 notes.append("UNSCHEDULABLE")
@@ -915,18 +1174,20 @@ def render_latency_markdown(report: LatencyAnalysisReport) -> str:
                 if h.unschedulable and h.latency_ms == 0.0
                 else f"{h.latency_ms:.3f}"
             )
+            wcet_bcet = f"{h.wcet_ms:.3f}/{h.bcet_ms:.3f}" if h.kind == "component" else "-"
             lines.append(
-                f"| `{h.label}` | {h.kind} | {h.period_ms:.3f} | {h.response_ms:.3f} | "
-                f"{tot_s} | {', '.join(notes) or '-'} |"
+                f"| `{h.label}` | {h.kind} | {h.period_ms:.3f} | {wcet_bcet} | "
+                f"{h.queuing_ms:.3f} | {h.tx_ms:.3f} | {h.gateway_ms:.3f} | {tot_s} | "
+                f"`{h.source_kind}` | {'; '.join(notes) or '-'} |"
             )
 
     if report.buses:
         lines.extend(["", "## CAN / CAN-FD / LIN Bus Response-Time Analysis (RTA)", ""])
         for b in report.buses:
             rate = (
-                f"{b.bitrate_kbps}/{b.data_bitrate_kbps} kbps"
+                f"{b.bitrate_kbps:g}/{b.data_bitrate_kbps:g} kbps"
                 if b.data_bitrate_kbps
-                else f"{b.bitrate_kbps} kbps"
+                else f"{b.bitrate_kbps:g} kbps"
             )
             lines.append(
                 f"### `{b.bus_id}` ({b.bus_name} — {b.bus_type}, {rate}, "

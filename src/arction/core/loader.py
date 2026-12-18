@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
@@ -33,37 +32,31 @@ from arction.schema.interfaces import (
     ServiceInterface,
     Signal,
 )
-from arction.schema.project import ArctionConfig
+from arction.schema.project import (
+    DEFAULT_SCHEMA_VERSION as DEFAULT_SCHEMA_VERSION,
+)
+from arction.schema.project import (
+    MAX_SUPPORTED_SCHEMA_VERSION as MAX_SUPPORTED_SCHEMA_VERSION,
+)
+from arction.schema.project import (
+    SUPPORTED_SCHEMA_VERSIONS as SUPPORTED_SCHEMA_VERSIONS,
+)
+from arction.schema.project import (
+    ArctionConfig,
+)
+from arction.schema.project import (
+    is_future_schema_version as is_future_schema_version,
+)
+from arction.schema.project import (
+    is_native_architecture_schema as is_native_architecture_schema,
+)
+from arction.schema.project import (
+    parse_schema_version as parse_schema_version,
+)
 from arction.schema.requirements import RequirementsFile, RequirementStub
 from arction.schema.safety import FmeaRating, SafetyFile
 from arction.schema.topology import ECU, EthernetLink, NetworkBus, PowerDomain, TopologyFile
 from arction.schema.variants import FeatureFlag, VariantsFile, VehicleVariant
-
-SUPPORTED_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1", "1.2")
-MAX_SUPPORTED_SCHEMA_VERSION: Literal["1.2"] = "1.2"
-_SEMVER_RE = re.compile(r"^\d+(?:\.\d+)+$")
-
-
-def parse_schema_version(raw: object) -> tuple[int, ...] | None:
-    """Parse a dotted numeric schema version like '1.2' or '2.0'."""
-    if not isinstance(raw, str):
-        return None
-    text = raw.strip()
-    if not _SEMVER_RE.fullmatch(text):
-        return None
-    return tuple(int(part) for part in text.split("."))
-
-
-def is_future_schema_version(raw: object) -> bool:
-    """Return True if raw is a valid semantic version strictly newer than supported maximum."""
-    parsed = parse_schema_version(raw)
-    ceiling = parse_schema_version(MAX_SUPPORTED_SCHEMA_VERSION)
-    if parsed is None or ceiling is None:
-        return False
-    width = max(len(parsed), len(ceiling))
-    lhs = parsed + (0,) * (width - len(parsed))
-    rhs = ceiling + (0,) * (width - len(ceiling))
-    return lhs > rhs
 
 
 @dataclass(frozen=True)
@@ -534,8 +527,8 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
                     project.errors.append(Diagnostic(code=code, message=msg, location=loc))
                 continue
 
-            if config.schema_version == "1.2":
-                _validate_architecture_fields(raw, rel_file, project)
+            if is_native_architecture_schema(config.schema_version):
+                _validate_architecture_fields(raw, rel_file, project, config.schema_version)
             try:
                 parsed = spec.model.model_validate(raw)
             except ValidationError as exc:
@@ -669,8 +662,8 @@ def schema_document(model: type[BaseModel], *, native: bool = False) -> dict[str
         definitions.pop(dead_def, None)
     if model is ArctionConfig:
         props = schema["properties"]["schema_version"]
-        props["enum"] = ["1.2"]
-        props["default"] = "1.2"
+        props["enum"] = ["1.2", "1.3"]
+        props["default"] = DEFAULT_SCHEMA_VERSION
         schema.setdefault("required", []).append("schema_version")
     return schema
 
@@ -690,7 +683,7 @@ def export_json_schemas(out_dir: Path, *, native: bool = True) -> list[Path]:
     for filename, model_cls, title in targets:
         schema = schema_document(model_cls, native=native)
         schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-        version = "1.2" if native else "1"
+        version = DEFAULT_SCHEMA_VERSION if native else "1"
         schema["$id"] = f"https://arction.dev/schemas/v{version}/{filename}"
         schema["title"] = title
         target_path = out_dir / filename
@@ -764,14 +757,14 @@ def legacy_electrical_fields(raw: dict[str, Any], rel_file: str) -> list[LegacyE
 
 
 def _validate_architecture_fields(
-    raw: dict[str, Any], rel_file: str, project: LoadedProject
+    raw: dict[str, Any], rel_file: str, project: LoadedProject, schema_version: str = "1.2"
 ) -> None:
-    """Reject manufacturing data in native 1.2 while preserving legacy readability."""
+    """Reject manufacturing data in native 1.2+ schemas while preserving legacy readability."""
     for item in legacy_electrical_fields(raw, rel_file):
         project.errors.append(
             Diagnostic(
                 "LOAD-LEGACY-ELECTRICAL",
-                f"{item.path} is not part of schema 1.2. "
+                f"{item.path} is not part of schema {schema_version}. "
                 "Preview legacy wiring repair in Studio or run 'arction migrate'.",
                 item.location,
                 item.entity_id,

@@ -45,9 +45,13 @@ export function describeFieldHint(
   if (schema?.default !== undefined && schema.default !== null) {
     hint.defaultValue = String(schema.default);
   }
-  if (name === 'bitrate_kbps' || name === 'data_bitrate_kbps') {
+  if (name === 'bitrate_bps' || name === 'data_bitrate_bps') {
+    hint.unit = 'bit/s';
+    hint.precision = 'exact integer bit/s (accepts e.g. 19200 or "19.2 kbps")';
+    hint.example = name === 'data_bitrate_bps' ? '2000000 (CAN FD)' : '19200 (LIN 19.2 kbps), 500000 (CAN)';
+  } else if (name === 'bitrate_kbps' || name === 'data_bitrate_kbps') {
     hint.unit = 'kbps';
-    hint.precision = schemaVersion === '1.2' ? 'integer only (Schema 1.2)' : 'integer bps/kbps';
+    hint.precision = schemaVersion === '1.2' ? 'integer only (Schema 1.2)' : 'integer kbps (prefer bitrate_bps in 1.3)';
     hint.example = name === 'data_bitrate_kbps' ? '2000 (CAN FD)' : '500 (CAN), 19 or 20 (LIN)';
   } else if (name.endsWith('_ms') || name === 'cycle_time_ms' || name === 'period_ms') {
     hint.unit = 'ms';
@@ -101,6 +105,34 @@ export function validateFieldInput(
       return { valid: false, error: 'This field is required.' };
     }
     return { valid: true, parsedValue: undefined };
+  }
+
+  // UX07-AC1: Schema 1.3 exact bitrate_bps (supports direct integer bit/s or "19.2 kbps" -> 19200)
+  if (name === 'bitrate_bps' || name === 'data_bitrate_bps') {
+    const kbpsMatch = /^([0-9]+(?:\.[0-9]+)?)\s*kbps$/i.exec(trimmed);
+    if (kbpsMatch) {
+      const bps = Math.round(Number(kbpsMatch[1]) * 1000);
+      if (!Number.isFinite(bps) || bps <= 0) {
+        return { valid: false, error: 'Enter a positive bitrate in bit/s or kbps.' };
+      }
+      return { valid: true, parsedValue: bps, normalizedPreview: `${bps} bit/s` };
+    }
+    const mbpsMatch = /^([0-9]+(?:\.[0-9]+)?)\s*mbps$/i.exec(trimmed);
+    if (mbpsMatch) {
+      const bps = Math.round(Number(mbpsMatch[1]) * 1_000_000);
+      if (!Number.isFinite(bps) || bps <= 0) {
+        return { valid: false, error: 'Enter a positive bitrate in bit/s or Mbps.' };
+      }
+      return { valid: true, parsedValue: bps, normalizedPreview: `${bps} bit/s` };
+    }
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || num <= 0 || !Number.isInteger(num) || trimmed.includes('.')) {
+      return {
+        valid: false,
+        error: 'Enter an exact integer bitrate in bit/s (e.g. 19200) or specify units (e.g. "19.2 kbps").',
+      };
+    }
+    return { valid: true, parsedValue: num };
   }
 
   // UX07-AC2: Explicitly reject fractional bitrates (e.g. 19.2 kbps LIN) in Schema 1.2 without rounding!

@@ -61,6 +61,7 @@ def build_variant_bundle(
     variant_id: str | None = None,
     plugins: bool = True,
     autosar_version: str = "r22-11",
+    parent_baseline: str | None = None,
 ) -> Path:
     """Compile a full checksummed bundle (DBC..Wireshark + Timing, Safety, SysML, Harness)."""
     _clean_output_dir(out_dir)
@@ -101,18 +102,29 @@ def build_variant_bundle(
         export_harness(graph, out_dir / "harness")
     export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
 
-    # Record maturity policy, active waivers, approvers, and not-assessed scopes in bundle metadata
+    # Record maturity policy, active waivers, approvers, and verification boundaries (VAL05)
     readiness = assess_architecture(
         graph,
         variant_id or "",
         resources=build_resource_report(graph),
         safety_report=safety_rep,
     )
-    (out_dir / "release_metadata.json").write_text(
-        json.dumps(readiness.release_metadata(variant_id or ""), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    meta_path = out_dir / "release_metadata.json"
 
+    def _write_metadata(managed_count: int | None, content_digest: str | None) -> None:
+        meta_payload = readiness.release_metadata(
+            variant_id or "",
+            schema_version=graph.config.schema_version,
+            parent_baseline=parent_baseline,
+            managed_file_count=managed_count,
+            manifest_sha256=content_digest,
+        )
+        meta_path.write_text(
+            json.dumps(meta_payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    _write_metadata(None, None)
     # Write manifest first so traceability embeds exact SHA-256 digests of compiled artifacts
     write_sha256_manifest(out_dir)
     export_traceability(
@@ -122,7 +134,22 @@ def build_variant_bundle(
         bundle_dir=out_dir,
         safety_report=safety_rep,
     )
-    # Re-write manifest to cover traceability outputs too
+    # Compute final managed artifact count & content digest (excluding release_metadata.json to
+    # avoid self-referential hash cycles), then write final manifest.sha256 covering all files.
+    other_files = sorted(
+        (
+            p
+            for p in out_dir.rglob("*")
+            if p.is_file() and p.name not in {"manifest.sha256", "release_metadata.json"}
+        ),
+        key=lambda p: p.relative_to(out_dir).as_posix(),
+    )
+    content_hasher = hashlib.sha256()
+    for fpath in other_files:
+        rel = fpath.relative_to(out_dir).as_posix()
+        digest = hashlib.sha256(fpath.read_bytes()).hexdigest()
+        content_hasher.update(f"{digest}  {rel}\n".encode())
+    _write_metadata(len(other_files) + 1, content_hasher.hexdigest())
     write_sha256_manifest(out_dir)
     return out_dir
 

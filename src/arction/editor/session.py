@@ -23,9 +23,21 @@ from arction.editor.documents import (
     parse,
     render,
 )
+from arction.editor.e2e_wizard import apply_batch_e2e, preview_batch_e2e
+from arction.editor.network_ops import (
+    attach_nodes_to_network,
+    create_network_from_selection,
+    migrate_nodes_between_networks,
+)
+from arction.editor.packing import auto_pack_frame
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
 from arction.editor.quickfix import apply_fix, preview_fix
 from arction.editor.references import references
+from arction.editor.routing_ops import (
+    batch_io_allocate,
+    query_without_gateway,
+    suggest_routing_paths,
+)
 from arction.editor.sync import merge_sources
 from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
@@ -681,6 +693,34 @@ class ProjectSession:
             if not isinstance(issue_key, str) or not isinstance(fix_id, str):
                 raise ValueError("issue_key and fix_id are required.")
             return apply_fix(self, issue_key, fix_id)
+        if method == "network.createFromSelection":
+            return create_network_from_selection(self, p)
+        if method == "network.attachNodes":
+            return attach_nodes_to_network(self, p)
+        if method == "network.migrateNodes":
+            return migrate_nodes_between_networks(self, p)
+        if method == "frame.autoPack":
+            return auto_pack_frame(self, p)
+        if method == "e2e.previewBatch":
+            return preview_batch_e2e(self, p)
+        if method == "e2e.applyBatch":
+            return apply_batch_e2e(self, p)
+        if method == "routing.suggestPaths":
+            return suggest_routing_paths(self, p)
+        if method == "routing.queryWithoutGateway":
+            gw_id = p.get("gateway_ecu_id")
+            if not isinstance(gw_id, str) or not gw_id:
+                raise ValueError("gateway_ecu_id is required.")
+            variant = str(p.get("variant") or "")
+            with self._lock:
+                graph = self.report.graphs.get(variant)
+                if graph is None and self.report.graphs:
+                    graph = next(iter(self.report.graphs.values()))
+            if graph is None:
+                raise ValueError("Project graph is unavailable; resolve schema errors first.")
+            return query_without_gateway(graph, gw_id)
+        if method in {"io.previewBatch", "io.applyBatch"}:
+            return batch_io_allocate(self, {**p, "apply": method == "io.applyBatch"})
         if method in {"project.validate", "validation.forceFull"}:
             self._cancel_validation()
             report = validate(

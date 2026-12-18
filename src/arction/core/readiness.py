@@ -111,7 +111,18 @@ class Readiness:
     def network_report(self) -> dict[str, dict[str, object]]:
         return {key: asdict(value) for key, value in self.networks.items()}
 
-    def release_metadata(self, variant: str = "") -> dict[str, Any]:
+    def release_metadata(
+        self,
+        variant: str = "",
+        *,
+        arction_version: str = "",
+        schema_version: str = "",
+        parent_baseline: str | None = None,
+        managed_file_count: int | None = None,
+        manifest_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        from arction import __version__
+
         approvers = sorted(
             {
                 str(w["approver"])
@@ -126,10 +137,13 @@ class Readiness:
                 if item.status == "not_assessed"
             }
         )
-        return {
+        meta: dict[str, Any] = {
+            "arction_version": arction_version or __version__,
+            "schema_version": schema_version,
             "policy_version": self.policy_version,
             "maturity_stage": self.maturity_stage,
             "variant": variant or "default",
+            "parent_baseline": parent_baseline,
             "approvers": approvers,
             "waived_items": [
                 {
@@ -145,7 +159,28 @@ class Readiness:
             "health_summary": (
                 self.health_summary.as_record() if self.health_summary is not None else None
             ),
+            "verification_boundaries": {
+                "file_integrity": (
+                    "Verified via SHA-256 checksums in manifest.sha256 and recursive check "
+                    "for zero unregistered files."
+                ),
+                "authenticity": (
+                    "Not asserted by SHA-256 checksums alone; requires external cryptographic "
+                    "signature or trusted provenance chain."
+                ),
+                "engineering_validation": (
+                    f"Built-in DRC rules and maturity stage '{self.maturity_stage}' "
+                    f"(policy {self.policy_version}) evaluated for variant "
+                    f"'{variant or 'default'}' at build time; does not replace HIL, EMC, "
+                    "or ISO 26262 vehicle-level certification."
+                ),
+            },
         }
+        if managed_file_count is not None:
+            meta["managed_file_count"] = managed_file_count
+        if manifest_sha256 is not None:
+            meta["manifest_sha256"] = manifest_sha256
+        return meta
 
 
 def blocked_coverage(reason: str, *, schema: bool = True, variant: str = "") -> list[Coverage]:

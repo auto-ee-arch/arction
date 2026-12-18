@@ -1,11 +1,27 @@
 """Validate artifacts against the existing release SHA-256 manifest format."""
 
 import hashlib
+import json
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 ENTRY = re.compile(r"([0-9a-fA-F]{64})  (.+)")
+
+DEFAULT_VERIFICATION_BOUNDARIES: dict[str, str] = {
+    "file_integrity": (
+        "Verified via SHA-256 checksums in manifest.sha256 and recursive scan for "
+        "unregistered files."
+    ),
+    "authenticity": (
+        "Not asserted by SHA-256 checksums alone; external cryptographic signature or "
+        "trusted provenance is required."
+    ),
+    "engineering_validation": (
+        "Manifest integrity checks verify artifact bytes only, not vehicle-level HIL/road "
+        "certification or runtime behavior."
+    ),
+}
 
 
 def _path_parts(value: str) -> tuple[str, ...]:
@@ -35,9 +51,17 @@ def _below(root: Path, parts: tuple[str, ...]) -> Path:
 
 
 def verify_variant(root: Path, name: str) -> dict[str, Any]:
-    """Return a JSON-ready per-file report for a single variant."""
+    """Return a JSON-ready per-file report for a single variant (VAL05-AC2/AC3/AC4)."""
     files: list[dict[str, str]] = []
-    result: dict[str, Any] = {"name": name, "status": "failed", "files": files}
+    unregistered: list[str] = []
+    result: dict[str, Any] = {
+        "name": name,
+        "status": "failed",
+        "files": files,
+        "unregistered_files": unregistered,
+        "managed_file_count": 0,
+        "verification_boundaries": dict(DEFAULT_VERIFICATION_BOUNDARIES),
+    }
     try:
         parts = _path_parts(name or "full")
         if len(parts) != 1:
@@ -90,6 +114,31 @@ def verify_variant(root: Path, name: str) -> dict[str, Any]:
                 item["status"] = "passed" if actual == item["expected"] else "mismatched"
         except OSError as exc:
             item["reason"] = str(exc)
-    if all(item["status"] == "passed" for item in files):
+
+    # Scan bundle directory recursively for extra files absent from manifest.sha256 (VAL05-AC3)
+    for disk_path in sorted(bundle.rglob("*"), key=lambda p: p.relative_to(bundle).as_posix()):
+        if disk_path.is_dir():
+            continue
+        rel = disk_path.relative_to(bundle).as_posix()
+        if rel.casefold() == "manifest.sha256":
+            continue
+        if rel.casefold() not in seen:
+            unregistered.append(rel)
+
+    result["managed_file_count"] = len(files)
+
+    # Read optional release_metadata.json (backward compatible with legacy v0.4/v0.5 bundles)
+    meta_file = bundle / "release_metadata.json"
+    if meta_file.is_file() and not meta_file.is_symlink():
+        try:
+            meta_obj = json.loads(meta_file.read_text(encoding="utf-8"))
+            if isinstance(meta_obj, dict):
+                result["metadata"] = meta_obj
+                if isinstance(meta_obj.get("verification_boundaries"), dict):
+                    result["verification_boundaries"] = dict(meta_obj["verification_boundaries"])
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    if all(item["status"] == "passed" for item in files) and not unregistered:
         result["status"] = "passed"
     return result

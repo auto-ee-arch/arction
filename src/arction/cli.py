@@ -30,6 +30,7 @@ from arction.cli_commands.migration import migrate_cmd
 from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
+from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.core.diff import diff_architectures, render_diff_markdown
 from arction.core.loader import export_json_schemas, is_native_architecture_schema
 from arction.core.readiness import assess_architecture, require_release_ready
@@ -658,6 +659,33 @@ def portal_data_cmd(
         raise typer.Exit(code=1) from exc
 
     console.print(f"[bold green]Exported portal data[/bold green] {out / 'manifest.json'}")
+
+
+@app.command("compare-baselines")
+def compare_baselines_cmd(
+    baseline_a: Annotated[Path, typer.Argument(help="Path to baseline A release directory.")],
+    baseline_b: Annotated[Path, typer.Argument(help="Path to baseline B release directory.")],
+    variant: Annotated[str | None, typer.Option("--variant", help="Variant subdirectory.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON instead of Markdown.")] = False,
+    out: Annotated[Path | None, typer.Option("--out", help="Write report to file.")] = None,
+) -> None:
+    """Compare two immutable release baseline directories by stable entity IDs (VAL05)."""
+    try:
+        diff_obj = compare_baselines(baseline_a, baseline_b, variant=variant)
+    except (OSError, ValueError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
+    output = (
+        json.dumps(diff_obj, indent=2, sort_keys=True) + "\n"
+        if as_json
+        else render_baseline_diff_markdown(diff_obj)
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(output, encoding="utf-8")
+        console.print(f"[green]Wrote[/green] {out}")
+    else:
+        typer.echo(output, nl=False)
 
 
 @app.command()

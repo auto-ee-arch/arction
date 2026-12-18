@@ -118,15 +118,18 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         frame_entries.append((frm, tx_name, rx_names))
     frame_entries.sort(key=lambda item: (item[0].can_id, item[0].id))
 
-    # Elect a master node (prefer ZONAL/DOMAIN/CENTRAL_COMPUTE, else first sorted node)
+    # Prefer explicit Schema 1.3 lin_master_ref; else elect ZONAL/DOMAIN/CENTRAL_COMPUTE
     master_ecu_id: str | None = None
-    for ecu_id in sorted(ecu_names):
-        ecu = graph.ecus.get(ecu_id)
-        if ecu is not None and ecu.ecu_type in {"ZONAL", "DOMAIN", "CENTRAL_COMPUTE"}:
-            master_ecu_id = ecu_id
-            break
-    if master_ecu_id is None and ecu_names:
-        master_ecu_id = sorted(ecu_names)[0]
+    if bus.lin_master_ref is not None and bus.lin_master_ref in ecu_names:
+        master_ecu_id = bus.lin_master_ref
+    else:
+        for ecu_id in sorted(ecu_names):
+            ecu = graph.ecus.get(ecu_id)
+            if ecu is not None and ecu.ecu_type in {"ZONAL", "DOMAIN", "CENTRAL_COMPUTE"}:
+                master_ecu_id = ecu_id
+                break
+        if master_ecu_id is None and ecu_names:
+            master_ecu_id = sorted(ecu_names)[0]
 
     master_name = ecu_names[master_ecu_id] if master_ecu_id is not None else "LIN_Master"
     slave_names = sorted(name for eid, name in ecu_names.items() if eid != master_ecu_id)
@@ -169,11 +172,13 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
 
     lines.extend(["}", "", "Frames {"])
     used_frm_names: set[str] = set()
+    frm_name_by_id: dict[str, str] = {}
     sched_entries: list[tuple[str, float]] = []
     slave_frames: dict[str, list[str]] = {sname: [] for sname in slave_names}
 
     for frm, tx_name, rx_names in frame_entries:
         fname = _alloc_unique(_ldf_ident(frm.name), used_frm_names)
+        frm_name_by_id[frm.id] = fname
         lines.append(f"  {fname}: {frm.can_id}, {tx_name}, {frm.dlc} {{")
         for mapping in sorted(frm.signals, key=lambda m: (m.start_bit, m.signal_ref)):
             sig = graph.signals.get(mapping.signal_ref)
@@ -222,7 +227,23 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         lines.append("}")
 
     lines.extend(["", "Schedule_tables {"])
-    if sched_entries:
+    if bus.lin_schedule_tables:
+        used_tbl_names: set[str] = set()
+        for tbl in bus.lin_schedule_tables:
+            tname = _alloc_unique(_ldf_ident(tbl.name or tbl.id), used_tbl_names)
+            lines.append(f"  {tname} {{")
+            for slot in tbl.slots:
+                if slot.slot_type == "diagnostic" and slot.frame_ref is None:
+                    slot_target = "MasterReq"
+                elif slot.frame_ref is not None and slot.frame_ref in frm_name_by_id:
+                    slot_target = frm_name_by_id[slot.frame_ref]
+                elif slot.frame_ref is not None:
+                    slot_target = _ldf_ident(slot.frame_ref.removeprefix("frm:"))
+                else:
+                    slot_target = "MasterReq"
+                lines.append(f"    {slot_target} delay {slot.delay_ms:g} ms;")
+            lines.append("  }")
+    elif sched_entries:
         lines.append("  NormalSchedule {")
         for fname, period_ms in sched_entries:
             delay_ms = max(5.0, period_ms)

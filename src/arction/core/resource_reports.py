@@ -20,32 +20,58 @@ if TYPE_CHECKING:
     from arction.core.graph import ArchitectureGraph
 
 
-def _format_scenario(scenario: PowerScenario) -> dict[str, Any]:
+def _format_scenario(
+    scenario: PowerScenario,
+    *,
+    include_all_contributors: bool = True,
+    omit_zero_usage: bool = False,
+) -> dict[str, Any]:
     resources = []
+    contributors_by_resource: dict[str, list[dict[str, Any]]] = {}
     for key in sorted(scenario.usage_w.keys() | scenario.capacities_w.keys()):
         usage = scenario.usage_w.get(key, 0.0)
+        if omit_zero_usage and usage == 0.0 and key != scenario.failed:
+            continue
         capacity = scenario.capacities_w.get(key)
         utilization = (
             round(usage / capacity, 4)
             if capacity is not None and capacity > 0
             else None
         )
-        resources.append(
-            {
-                "kind": key[0],
-                "id": key[1],
-                "usage_w": usage,
-                "capacity_w": capacity,
-                "utilization": utilization,
-            }
-        )
-    return {
+        row: dict[str, Any] = {
+            "kind": key[0],
+            "id": key[1],
+            "usage_w": round(usage, 4),
+            "capacity_w": round(capacity, 4) if capacity is not None else None,
+            "utilization": utilization,
+        }
+        if key in scenario.control_w or key in scenario.actuation_w:
+            row["control_w"] = round(scenario.control_w.get(key, 0.0), 4)
+            row["actuation_w"] = round(scenario.actuation_w.get(key, 0.0), 4)
+        resources.append(row)
+        is_overloaded = capacity is not None and usage > capacity + 1e-9
+        contribs = scenario.contributors.get(key)
+        if contribs and (is_overloaded or (include_all_contributors and key[0] == "channel")):
+            contributors_by_resource[f"{key[0]}:{key[1]}"] = [
+                {
+                    "ecu_ref": c.ecu_ref,
+                    "demand_w": c.demand_w,
+                    **({"control_w": c.control_w} if c.control_w is not None else {}),
+                    **({"actuation_w": c.actuation_w} if c.actuation_w is not None else {}),
+                }
+                for c in contribs
+            ]
+    out: dict[str, Any] = {
         "failed": scenario.failed,
         "unsupplied": scenario.unsupplied,
         "overloaded": scenario.overloaded,
-        "unknown": scenario.unknown,
         "resources": resources,
     }
+    if not omit_zero_usage:
+        out["unknown"] = scenario.unknown
+    if contributors_by_resource:
+        out["contributors"] = contributors_by_resource
+    return out
 
 
 def assess_graph_io(graph: ArchitectureGraph) -> IOAssessment:
@@ -78,6 +104,7 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
         if ecu.power_consumption is not None:
             loads[ecu.id] = ecu.power_consumption
             modes.update(ecu.power_consumption.operating_modes)
+            modes.update(ecu.power_consumption.mode_breakdowns)
         elif power_required:
             missing_ecu_loads.append(ecu.id)
         if ecu.power_redundant:
@@ -112,6 +139,16 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
                     if fuse.derating_factor is not None
                     else graph.config.drc.default_fuse_derating
                 )
+                sw_ms = (
+                    power.switchover_time_ms
+                    if power.switchover_time_ms is not None
+                    else domain.switchover_time_ms
+                )
+                bk_min = (
+                    power.backup_runtime_min
+                    if power.backup_runtime_min is not None
+                    else domain.backup_runtime_min
+                )
                 feeds.append(PowerFeed(
                     ecu_ref=ecu.id,
                     source_ref=root_source,
@@ -125,6 +162,9 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
                     upstream_domains=upstream,
                     source_capacity_w=upstream_capacity,
                     priority=priority,
+                    return_path_ref=power.return_path_ref or domain.return_path_ref,
+                    switchover_time_ms=sw_ms,
+                    backup_runtime_min=bk_min,
                 ))
 
     for ecu_id in missing_ecu_loads:
@@ -136,14 +176,176 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             break
         report = analyze_power(loads, feeds, mode, frozenset(redundant))
         per_mode[mode] = {
-            "normal": _format_scenario(report.normal),
-            "failures": [_format_scenario(scenario) for scenario in report.failures],
+            "normal": _format_scenario(report.normal, include_all_contributors=True),
+            "failures": [
+                _format_scenario(
+                    scenario, include_all_contributors=False, omit_zero_usage=True
+                )
+                for scenario in report.failures
+            ],
             "findings": [asdict(item) for item in report.findings],
         }
     all_power_findings = [*map(asdict, power_findings)]
     all_power_findings.extend(
         dict(item, mode=mode) for mode, row in per_mode.items() for item in row["findings"]
     )
+
+    # Continuity verification guard (HW01-AC4): dual feeds without switchover_time_ms and
+    # backup_runtime_min must explicitly declare continuity_status = "unverified".
+    feeds_by_ecu: dict[str, list[PowerFeed]] = {}
+    for feed in feeds:
+        feeds_by_ecu.setdefault(feed.ecu_ref, []).append(feed)
+
+    continuity_rows: list[dict[str, Any]] = []
+    for ecu in graph.sorted_values(graph.ecus):
+        if not (ecu.power_redundant or ecu.power_in_redundant is not None):
+            continue
+        ecu_feeds = feeds_by_ecu.get(ecu.id, [])
+        backup_feeds = [f for f in ecu_feeds if f.priority > 0]
+        sw_ms = next(
+            (f.switchover_time_ms for f in backup_feeds if f.switchover_time_ms is not None),
+            None,
+        )
+        bk_min = next(
+            (f.backup_runtime_min for f in backup_feeds if f.backup_runtime_min is not None),
+            None,
+        )
+        missing: list[str] = []
+        if sw_ms is None:
+            missing.append("switchover_time_ms")
+        if bk_min is None:
+            missing.append("backup_runtime_min")
+        status_c = "verified_parameters" if not missing else "unverified"
+        continuity_rows.append(
+            {
+                "ecu_ref": ecu.id,
+                "continuity_status": status_c,
+                "switchover_time_ms": sw_ms,
+                "backup_runtime_min": bk_min,
+                "missing_fields": missing,
+                "note": (
+                    "Backup switchover and hold-up runtime parameters declared."
+                    if not missing
+                    else (
+                        "Dual-feed presence does not prove uninterrupted power continuity; "
+                        f"missing {', '.join(missing)}."
+                    )
+                ),
+            }
+        )
+    overall_continuity = (
+        "not_applicable"
+        if not continuity_rows
+        else (
+            "unverified"
+            if any(row["continuity_status"] == "unverified" for row in continuity_rows)
+            else "verified_parameters"
+        )
+    )
+
+    # Hierarchical power distribution tree (source -> domain -> fuse channel -> ECUs)
+    channels_by_domain: dict[str, list[dict[str, Any]]] = {}
+    for domain in graph.sorted_values(graph.power_domains):
+        dom_channels: list[dict[str, Any]] = []
+        for ch in sorted(domain.channels, key=lambda c: c.id):
+            derating = (
+                ch.derating_factor
+                if ch.derating_factor is not None
+                else graph.config.drc.default_fuse_derating
+            )
+            derated_w = round(domain.supply_voltage_v * ch.rated_current_a * derating, 4)
+            attached = [
+                {
+                    "ecu_ref": f.ecu_ref,
+                    "priority": f.priority,
+                    **(
+                        {
+                            "demands_w": {
+                                m: loads[f.ecu_ref].demand(m)
+                                for m in ("typical", "peak", "sleep")
+                                if f.ecu_ref in loads and loads[f.ecu_ref].demand(m) is not None
+                            }
+                        }
+                        if f.ecu_ref in loads
+                        else {}
+                    ),
+                }
+                for f in feeds
+                if f.channel_ref == ch.id
+            ]
+            dom_channels.append(
+                {
+                    "id": ch.id,
+                    "name": ch.name,
+                    "rated_current_a": ch.rated_current_a,
+                    "derating_factor": derating,
+                    "derated_capacity_w": derated_w,
+                    "ecus": attached,
+                }
+            )
+        channels_by_domain[domain.id] = dom_channels
+
+    distribution_tree = [
+        {
+            "domain_id": domain.id,
+            "name": domain.name,
+            "source_ref": domain.source_ref or domain.id,
+            "supply_voltage_v": domain.supply_voltage_v,
+            **({"capacity_w": domain.capacity_w} if domain.capacity_w is not None else {}),
+            **(
+                {"source_capacity_w": domain.source_capacity_w}
+                if domain.source_capacity_w is not None
+                else {}
+            ),
+            **(
+                {"return_path_ref": domain.return_path_ref}
+                if domain.return_path_ref is not None
+                else {}
+            ),
+            "channels": channels_by_domain.get(domain.id, []),
+        }
+        for domain in graph.sorted_values(graph.power_domains)
+    ]
+
+    # Bus interface resource assessment per ECU (NET02-AC3: missing template -> not_assessed)
+    buses_by_ecu_map: dict[str, list[str]] = {}
+    for bus in graph.sorted_values(graph.buses):
+        for ecu_id in sorted(set(bus.nodes)):
+            buses_by_ecu_map.setdefault(ecu_id, []).append(bus.id)
+    bus_interface_rows: list[dict[str, Any]] = []
+    for ecu in graph.sorted_values(graph.ecus):
+        attached_buses = buses_by_ecu_map.get(ecu.id, [])
+        if not ecu.bus_interfaces:
+            bus_interface_rows.append(
+                {
+                    "ecu_ref": ecu.id,
+                    "status": "not_assessed",
+                    "total": 0,
+                    "used": len(attached_buses),
+                }
+            )
+        else:
+            explicit = {
+                iface.assigned_bus_ref
+                for iface in ecu.bus_interfaces
+                if iface.assigned_bus_ref is not None
+            }
+            used_count = len(set(attached_buses) | explicit)
+            avail = max(0, len(ecu.bus_interfaces) - used_count)
+            bus_interface_rows.append(
+                {
+                    "ecu_ref": ecu.id,
+                    "status": "failed" if used_count > len(ecu.bus_interfaces) else "passed",
+                    "total": len(ecu.bus_interfaces),
+                    "used": used_count,
+                    "available": avail,
+                    "attached_buses": attached_buses,
+                    "interfaces": [
+                        iface.model_dump(mode="json", exclude_none=True)
+                        for iface in ecu.bus_interfaces
+                    ],
+                }
+            )
     io = assess_graph_io(graph)
     channels, allocations = io.channels, io.allocations
     counts = Counter((alloc.ecu_ref, alloc.channel) for alloc in allocations)
@@ -217,6 +419,18 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
             ),
             "findings": all_power_findings,
             "modes": per_mode,
+            "continuity_status": overall_continuity,
+            "continuity": continuity_rows,
+            "distribution_tree": distribution_tree,
+        },
+        "bus_interfaces": {
+            "status": (
+                "failed" if any(r["status"] == "failed" for r in bus_interface_rows)
+                else "not_assessed"
+                if any(r["status"] == "not_assessed" for r in bus_interface_rows)
+                else "passed" if bus_interface_rows else "not_applicable"
+            ),
+            "ecus": bus_interface_rows,
         },
         "hardware_io": {
             "status": (

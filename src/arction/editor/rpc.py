@@ -8,6 +8,7 @@ import sys
 import threading
 from pathlib import Path
 
+from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.editor.delivery import release, verify_release
 from arction.editor.documents import Record
 from arction.editor.migration import apply_migration, preview_migration
@@ -122,6 +123,18 @@ def main(argv: list[str] | None = None) -> None:
                 result = opened.call("project.getTree", {"version": 0})
                 session = opened
                 plan = None
+            elif method == "baseline.compare":
+                raw_a = params.get("baseline_a")
+                raw_b = params.get("baseline_b")
+                if not isinstance(raw_a, str) or not isinstance(raw_b, str):
+                    raise ValueError("baseline_a and baseline_b directory paths are required.")
+                raw_var = params.get("variant")
+                var_arg = str(raw_var) if isinstance(raw_var, str) and raw_var else None
+                diff_obj = compare_baselines(Path(raw_a), Path(raw_b), variant=var_arg)
+                result = {
+                    "diff": diff_obj,
+                    "markdown": render_baseline_diff_markdown(diff_obj),
+                }
             elif session is None:
                 raise ValueError("Open a project first.")
             elif method == "project.release":

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isclose
 
 from arction.schema.architecture_resources import (
@@ -27,6 +27,14 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class PowerContributor:
+    ecu_ref: str
+    demand_w: float
+    control_w: float | None = None
+    actuation_w: float | None = None
+
+
+@dataclass(frozen=True)
 class PowerScenario:
     failed: Resource | None
     usage_w: dict[Resource, float]
@@ -34,6 +42,9 @@ class PowerScenario:
     unsupplied: tuple[str, ...]
     unknown: tuple[str, ...]
     overloaded: tuple[str, ...] = ()
+    contributors: dict[Resource, tuple[PowerContributor, ...]] = field(default_factory=dict)
+    control_w: dict[Resource, float] = field(default_factory=dict)
+    actuation_w: dict[Resource, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -99,6 +110,9 @@ def analyze_power(
 
     def evaluate(failed: Resource | None) -> PowerScenario:
         usage: dict[Resource, float] = defaultdict(float)
+        ctrl_usage: dict[Resource, float] = defaultdict(float)
+        act_usage: dict[Resource, float] = defaultdict(float)
+        contrib_map: dict[Resource, list[PowerContributor]] = defaultdict(list)
         unsupplied: list[str] = []
         overloaded: list[str] = []
         # Backup feeds (priority > 0) are only assigned to ECUs with explicit redundancy enabled
@@ -127,6 +141,13 @@ def analyze_power(
         )
         for ecu in order:
             demand = demands[ecu]
+            ctrl_w, act_w = consumers[ecu].breakdown(mode)
+            contrib = PowerContributor(
+                ecu_ref=ecu,
+                demand_w=round(demand, 4),
+                control_w=round(ctrl_w, 4) if ctrl_w is not None else None,
+                actuation_w=round(act_w, 4) if act_w is not None else None,
+            )
             if not eligible[ecu]:
                 unsupplied.append(ecu)
                 continue
@@ -139,14 +160,21 @@ def analyze_power(
                     for resource in _feed_resources(feed)
                 )
             ]
-            if available:
-                for resource in available[0]:
-                    usage[resource] += demand
-            else:
+            chosen_resources = available[0] if available else _feed_resources(eligible[ecu][0])
+            if not available:
                 # Compatible supply exists, but input or upstream capacity is exceeded.
                 overloaded.append(ecu)
-                for resource in _feed_resources(eligible[ecu][0]):
-                    usage[resource] += demand
+            for resource in chosen_resources:
+                usage[resource] += demand
+                if ctrl_w is not None:
+                    ctrl_usage[resource] += ctrl_w
+                if act_w is not None:
+                    act_usage[resource] += act_w
+                contrib_map[resource].append(contrib)
+        sorted_contribs = {
+            res: tuple(sorted(items, key=lambda c: (-c.demand_w, c.ecu_ref)))
+            for res, items in contrib_map.items()
+        }
         return PowerScenario(
             failed,
             dict(usage),
@@ -154,6 +182,9 @@ def analyze_power(
             tuple(sorted(unsupplied)),
             unknown,
             tuple(sorted(overloaded)),
+            contributors=sorted_contribs,
+            control_w=dict(ctrl_usage),
+            actuation_w=dict(act_usage),
         )
 
     normal = evaluate(None)
@@ -169,6 +200,8 @@ def analyze_power(
         for feed in feed_by_ecu[ecu]
         for resource in _feed_resources(feed)
     }
+    if demands:
+        relevant |= {("source", feed.source_ref) for feed in feeds}
     failures = tuple(evaluate(resource) for resource in sorted(relevant))
     for scenario in failures:
         impaired = set(scenario.unsupplied) | set(scenario.overloaded)
@@ -210,6 +243,12 @@ def assess_io(
             if count > 1:
                 ambiguous_channels.add((ecu, name))
                 findings.append(Finding("IO-DUPLICATE-CHANNEL", ecu, f"Duplicate channel {name}"))
+    mux_usage: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for alloc in allocations:
+        channel = lookup.get((alloc.ecu_ref, alloc.channel))
+        if channel is not None and channel.multiplex_group is not None:
+            mux_usage[(alloc.ecu_ref, channel.multiplex_group)][channel.name].append(alloc.id)
+
     for alloc in allocations:
         before = len(findings)
         key = (alloc.ecu_ref, alloc.channel)
@@ -234,6 +273,70 @@ def assess_io(
             findings.append(Finding("IO-CAPACITY", alloc.id, "Channel capacity exceeded"))
         if alloc.channel_type != channel.channel_type:
             findings.append(Finding("IO-TYPE", alloc.id, "Hardware channel type mismatch"))
+        if channel.multiplex_group is not None:
+            used_chs = mux_usage[(alloc.ecu_ref, channel.multiplex_group)]
+            if len(used_chs) > 1:
+                others = sorted(c for c in used_chs if c != channel.name)
+                findings.append(
+                    Finding(
+                        "IO-MULTIPLEX-CONFLICT",
+                        alloc.id,
+                        f"Channel '{channel.name}' conflicts on multiplex_group "
+                        f"'{channel.multiplex_group}' with channel(s) {', '.join(others)}",
+                    )
+                )
+        if (
+            alloc.expected_voltage_min_v is not None
+            and channel.voltage_min_v is not None
+            and alloc.expected_voltage_min_v < channel.voltage_min_v - 1e-9
+        ) or (
+            alloc.expected_voltage_max_v is not None
+            and channel.voltage_max_v is not None
+            and alloc.expected_voltage_max_v > channel.voltage_max_v + 1e-9
+        ):
+            findings.append(
+                Finding(
+                    "IO-VOLTAGE-RANGE",
+                    alloc.id,
+                    f"Expected voltage range "
+                    f"[{alloc.expected_voltage_min_v}, {alloc.expected_voltage_max_v}] V exceeds "
+                    f"channel '{channel.name}' rating "
+                    f"[{channel.voltage_min_v}, {channel.voltage_max_v}] V",
+                )
+            )
+        if alloc.expected_pwm_freq_hz is not None and (
+            (
+                channel.pwm_freq_min_hz is not None
+                and alloc.expected_pwm_freq_hz < channel.pwm_freq_min_hz - 1e-9
+            )
+            or (
+                channel.pwm_freq_max_hz is not None
+                and alloc.expected_pwm_freq_hz > channel.pwm_freq_max_hz + 1e-9
+            )
+        ):
+            findings.append(
+                Finding(
+                    "IO-PWM-FREQ",
+                    alloc.id,
+                    f"Expected PWM frequency {alloc.expected_pwm_freq_hz:g} Hz is outside "
+                    f"channel '{channel.name}' bounds "
+                    f"[{channel.pwm_freq_min_hz}, {channel.pwm_freq_max_hz}] Hz",
+                )
+            )
+        if (
+            alloc.required_drive_current_ma is not None
+            and channel.max_drive_current_ma is not None
+            and alloc.required_drive_current_ma > channel.max_drive_current_ma + 1e-9
+        ):
+            findings.append(
+                Finding(
+                    "IO-DRIVE-CURRENT",
+                    alloc.id,
+                    f"Required drive current {alloc.required_drive_current_ma:g} mA exceeds "
+                    f"channel '{channel.name}' max_drive_current_ma "
+                    f"({channel.max_drive_current_ma:g} mA)",
+                )
+            )
         if len(findings) == before and key not in ambiguous_channels:
             valid.append(alloc)
     return IOAssessment(channels, allocations, tuple(valid), tuple(findings))

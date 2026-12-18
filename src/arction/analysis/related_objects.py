@@ -512,19 +512,43 @@ def _cap(ids: list[str], cap: int) -> dict[str, Any]:
     return {"ids": ids[:cap], "count": len(ids), "truncated": len(ids) > cap}
 
 
+def _other_variants(graph: ArchitectureGraph) -> dict[str, _Context]:
+    """Build alternative slices once per export, never once per focus object."""
+    from arction.core.graph import build_graph
+    from arction.core.slicer import slice_project_variant
+
+    source = graph.variant_source
+    if source is None or graph.active_variant is None:
+        return {}
+    contexts: dict[str, _Context] = {}
+    for variant in sorted(graph.variants):
+        if variant == graph.active_variant:
+            continue
+        try:
+            other, diagnostics = build_graph(slice_project_variant(source, variant))
+        except ValueError:
+            # A broken alternative cannot invalidate an otherwise usable snapshot.
+            continue
+        if not diagnostics:
+            contexts[variant] = _Context(other)
+    return contexts
+
+
 def build_related_index(
-    graph: ArchitectureGraph, *, list_cap: int = DEFAULT_LIST_CAP
+    graph: ArchitectureGraph, *, list_cap: int = DEFAULT_LIST_CAP,
+    include_cross_variant: bool = True,
 ) -> dict[str, Any]:
     """Compact related-object index for every function and chain (static views)."""
     ctx = _Context(graph)
+    compare = include_cross_variant and graph.active_variant is not None
+    others = _other_variants(graph) if compare else {}
     footprints = ctx.footprints()
     out: dict[str, dict[str, Any]] = {"functions": {}, "chains": {}}
     for bucket, ids in (("functions", sorted(graph.functions)), ("chains", sorted(graph.chains))):
         for entity_id in ids:
             col = _collect(ctx, entity_id)
-            shared = sorted(
-                i for i in col.related_ids() if len(footprints.get(i, ())) >= 2
-            )
+            related = col.related_ids()
+            shared = sorted(i for i in related if len(footprints.get(i, ())) >= 2)
             missing = sorted(
                 col.missing.values(), key=lambda i: (i["relation"], i["id"], i["message"])
             )
@@ -541,16 +565,28 @@ def build_related_index(
                     "truncated": len(missing) > list_cap,
                 },
             }
+            if compare and graph.variant_source is not None:
+                # Compare the complete sets before applying the presentation cap.
+                variants: dict[str, list[str]] = {}
+                for vid, other in others.items():
+                    if entity_id in getattr(other.graph, bucket):
+                        for oid in _collect(other, entity_id).related_ids() - related:
+                            variants.setdefault(oid, []).append(vid)
+                cross = _cap(sorted(variants), list_cap)
+                cross["variants"] = {oid: variants[oid] for oid in cross["ids"]}
+                out[bucket][entity_id]["cross_variant"] = cross
     return {
         "functions": out["functions"],
         "chains": out["chains"],
         "list_cap": list_cap,
-        "cross_variant": "omitted: computed per variant in Studio (analysis.relatedObjects)",
+        "cross_variant": "IDs present only in other compiled variants of this project",
+        "compared_variants": sorted(others),
     }
 
 
 def export_architecture_payload(
-    graph: ArchitectureGraph, *, list_cap: int = DEFAULT_LIST_CAP
+    graph: ArchitectureGraph, *, list_cap: int = DEFAULT_LIST_CAP,
+    include_cross_variant: bool = True,
 ) -> dict[str, Any]:
     """JSON-serializable, deterministic architecture-views payload for graph.json/Studio.
 
@@ -621,5 +657,7 @@ def export_architecture_payload(
                 for row in trace.requirements
             },
         },
-        "related_objects": build_related_index(graph, list_cap=list_cap),
+        "related_objects": build_related_index(
+            graph, list_cap=list_cap, include_cross_variant=include_cross_variant
+        ),
     }

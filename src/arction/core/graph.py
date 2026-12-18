@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -18,6 +18,7 @@ from arction.schema.behavior import StateMachine, TimingConstraint
 from arction.schema.common import (
     ASIL,
     SourceLocation,
+    StrictModel,
     VariantSpec,
     parse_port_ref,
     parse_state_ref,
@@ -188,6 +189,13 @@ class ArchitectureGraph:
 
     def sorted_values(self, mapping: dict[str, T]) -> list[T]:
         return [mapping[k] for k in sorted(mapping)]
+
+    def safety_records(self) -> Iterator[tuple[str, str, StrictModel]]:
+        """Yield stable IDs, graph kinds and authored Schema 1.4 safety records."""
+        for collection, kind in SAFETY_COLLECTION_KINDS:
+            records: dict[str, StrictModel] = getattr(self, collection)
+            for entity_id in sorted(records):
+                yield entity_id, kind, records[entity_id]
 
     def get_connector(self, ecu_id: str, connector_id: str) -> Connector | None:
         cached = self._connectors_by_key.get((ecu_id, connector_id))

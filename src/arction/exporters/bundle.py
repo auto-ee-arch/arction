@@ -102,7 +102,12 @@ def build_variant_bundle(
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
     if not is_native_architecture_schema(graph.config.schema_version):
         export_harness(graph, out_dir / "harness")
-    export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
+    # A released variant must not disclose identifiers from other trims.
+    # Cross-variant focus remains available in the multi-variant portal and Studio.
+    export_graph_json(
+        graph, out_dir / "graph.json", variant=variant_id, plugins=plugins,
+        include_cross_variant=False,
+    )
 
     # Record maturity policy, active waivers, approvers, and verification boundaries (VAL05)
     readiness = assess_architecture(

@@ -17,7 +17,7 @@ Shape (``format = "arction.safety_quant/1"``)::
       "fault_scenarios": {"event_vocabulary", "scenario_count", "scenarios": [...],
                           "scenarios_truncated", "run_count", "orphan_runs": [...]},
       "fmea_closure": {"status_counts", "reopened_count", "unrated_count", "action_count",
-                       "item_count", "items": [...], "items_truncated",
+                       "item_count", "items_scope", "items": [...], "items_truncated",
                        "chain_actions": {chain_id: [...]}, "chain_actions_truncated"}
     }
 
@@ -34,6 +34,7 @@ from arction.analysis.dfa import analyze_dfa
 from arction.analysis.fault_scenarios import analyze_fault_scenarios
 from arction.analysis.fmea_closure import analyze_fmea_closure, resolve_today
 from arction.analysis.fmeda import analyze_fmeda
+from arction.schema.project import schema_at_least
 
 if TYPE_CHECKING:
     from arction.analysis.safety import SafetyAnalysisReport
@@ -48,6 +49,19 @@ MAX_SCENARIOS = 300
 MAX_RUNS_PER_SCENARIO = 50
 MAX_CLOSURE_ITEMS = 1000
 MAX_CHAIN_ACTIONS = 200
+
+
+def graph_safety_quant_payload(
+    graph: ArchitectureGraph, safety_report: SafetyAnalysisReport
+) -> dict[str, Any]:
+    """Keep graph.json envelope fields separate from the existing RPC report."""
+    enabled = schema_at_least(graph.config.schema_version, "1.4")
+    payload: dict[str, Any] = {
+        "schema": PAYLOAD_FORMAT, "format": PAYLOAD_FORMAT, "enabled": enabled
+    }
+    if enabled:
+        payload.update(export_safety_quant_payload(graph, safety_report, authored_items_only=True))
+    return payload
 
 
 def _cap_list(obj: dict[str, Any], key: str, limit: int) -> None:
@@ -79,8 +93,15 @@ def export_safety_quant_payload(
     safety_report: SafetyAnalysisReport,
     *,
     today: date | str | None = None,
+    authored_items_only: bool = False,
 ) -> dict[str, Any]:
-    """Build the deterministic DFA/FMEDA/fault-scenario/FMEA-closure payload."""
+    """Build the deterministic DFA/FMEDA/fault-scenario/FMEA-closure payload.
+
+    With ``authored_items_only`` (used by graph.json) ``fmea_closure.items`` lists only
+    failure modes with authored closure state (ratings, rationale, residual risk, actions,
+    history or a review status); counts stay exact and ``items_scope`` says which list was
+    emitted. Studio fetches the full backlog through ``fmea.closure``.
+    """
     ref_date = resolve_today(today)
     dfa = analyze_dfa(graph, safety_report, today=ref_date)
     fmeda = analyze_fmeda(graph)
@@ -129,7 +150,12 @@ def export_safety_quant_payload(
         ],
     }
 
-    items = [i.model_dump(mode="json") for i in closure.items]
+    # The source overlays are the authority, including explicitly unscored drafts.
+    # Avoid serializing generated, unauthored rows a second time in graph.json.
+    items = [
+        item for item in closure.items
+        if not authored_items_only or item.failure_mode_id in graph.fmea_ratings
+    ]
     chain_actions: dict[str, Any] = {}
     truncated_chains = False
     for cid, refs in closure.chain_actions.items():
@@ -142,8 +168,10 @@ def export_safety_quant_payload(
         "reopened_count": closure.reopened_count,
         "unrated_count": closure.unrated_count,
         "action_count": closure.action_count,
-        "item_count": len(items),
-        "items": items[:MAX_CLOSURE_ITEMS],
+        "item_count": len(closure.items),
+        "listed_item_count": len(items),
+        "items_scope": "authored" if authored_items_only else "all",
+        "items": [i.model_dump(mode="json") for i in items[:MAX_CLOSURE_ITEMS]],
         "items_truncated": len(items) > MAX_CLOSURE_ITEMS,
         "chain_actions": chain_actions,
         "chain_actions_truncated": truncated_chains,

@@ -18,9 +18,6 @@ from arction.analysis.safety import SafetyScopeComparison, compare_safety_report
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, load_project
 from arction.core.slicer import slice_project_variant
-from arction.drc import Severity, create_default_engine
-from arction.drc.network import compute_bus_loads
-from arction.exporters.diagram import render_diff_subgraph_mermaid
 from arction.schema.common import ASIL
 from arction.schema.interfaces import Frame, ServiceInterface, Signal
 
@@ -186,6 +183,20 @@ def _materialize_ref_or_path(
 def _entity_snapshots(graph: ArchitectureGraph) -> dict[str, tuple[dict[str, Any], ASIL]]:
     """Return canonical serialized snapshots and effective ASIL (including indirect safety)."""
     snaps: dict[str, tuple[dict[str, Any], ASIL]] = {}
+    for collection in (graph.features, graph.variants, graph.constraints):
+        for key, definition in collection.items():
+            snaps[key] = (definition.model_dump(mode="json"), ASIL.QM)
+    for key, _, evidence in graph.safety_records():
+        # Match the conservative FMEA review fallback for safety records with no
+        # assigned integrity level. This never writes a default ASIL into the model.
+        level = (
+            getattr(evidence, "asil", None)
+            or getattr(evidence, "approved_asil", None)
+            or getattr(evidence, "required_asil", None)
+            or getattr(evidence, "original_asil", None)
+            or ASIL.ASIL_A
+        )
+        snaps[key] = (evidence.model_dump(mode="json"), level)
     for req in graph.requirements.values():
         snaps[req.id] = (req.model_dump(mode="json"), req.asil)
     for fn in graph.functions.values():
@@ -856,6 +867,11 @@ def diff_projects(
     allow_plugins: bool = False,
 ) -> DiffReport:
     """Semantically diff two LoadedProjects with per-variant bus-load calculation."""
+    # Imported lazily: arction.drc depends on arction.core (cycle at import time).
+    from arction.drc import Severity, create_default_engine
+    from arction.drc.network import compute_bus_loads
+    from arction.exporters.diagram import render_diff_subgraph_mermaid
+
     base_var_ids = {v.id for v in base_project.variants}
     head_var_ids = {v.id for v in head_project.variants}
     all_var_ids = base_var_ids | head_var_ids

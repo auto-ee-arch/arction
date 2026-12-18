@@ -13,9 +13,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from arction.analysis.hara import export_hara_payload
 from arction.analysis.latency import analyze_latency
+from arction.analysis.related_objects import DEFAULT_LIST_CAP, export_architecture_payload
 from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
+from arction.analysis.safety_evidence_export import graph_safety_quant_payload
 from arction.analysis.traceability import build_trace_matrix
+from arction.analysis.variant_consistency import export_variants_payload
 from arction.core.ethernet import has_physical_members
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject, is_native_architecture_schema, load_project
@@ -108,7 +112,7 @@ def _build_functional_viewpoint(
                     {
                         "name": p.name,
                         "interface_ref": p.interface_ref,
-                        "description": p.description,
+                        **({"description": p.description} if p.description else {}),
                     }
                     for p in comp.inputs
                 ],
@@ -116,7 +120,7 @@ def _build_functional_viewpoint(
                     {
                         "name": p.name,
                         "interface_ref": p.interface_ref,
-                        "description": p.description,
+                        **({"description": p.description} if p.description else {}),
                     }
                     for p in comp.outputs
                 ],
@@ -1282,6 +1286,7 @@ def _build_traceability(
     *,
     variant: str | None = None,
 ) -> dict[str, Any]:
+    safety_ids = {eid for eid, _, _ in graph.safety_records()}
     known_ids: set[str] = (
         set(graph.requirements)
         | set(graph.functions)
@@ -1303,6 +1308,9 @@ def _build_traceability(
         | set(graph.comm_bindings)
         | set(graph.routings)
         | set(graph.allocations)
+        | set(graph.io_allocations)
+        | safety_ids
+        | set(graph.fmea_ratings)
         | set(graph.pinouts)
         | {row.failure_mode_id for row in safety_rep.fmea}
     )
@@ -1313,6 +1321,27 @@ def _build_traceability(
         if src in known_ids and dst in known_ids and src != dst:
             fwd[src].add(dst)
             bwd[dst].add(src)
+
+    # Reverse refinement edges to navigate from the originating requirement and
+    # HARA input through the safety goal, FSR, TSR and evidence in that order.
+    upstream = {
+        "MIGRATED_FROM_REQ", "TRACES_TO_REQ", "HAZARD_OF_ITEM", "EVENT_OF_ITEM",
+        "EVENT_OF_HAZARD", "EVENT_IN_SCENARIO", "GOAL_FOR_EVENT", "REFINES_GOAL",
+        "REFINES_FSR", "FMEDA_FOR_GOAL", "SCENARIO_FOR_GOAL", "RUN_OF",
+    }
+    for source in safety_ids:
+        for _, target, relation in graph.nx_graph.out_edges(source, data="kind"):
+            if relation in upstream:
+                link(target, source)
+            else:
+                link(source, target)
+    for mechanism in graph.safety_mechanisms.values():
+        for mode_id in mechanism.failure_mode_ids:
+            link(mode_id, mechanism.id)
+    for mode_id, rating in graph.fmea_ratings.items():
+        for action in rating.actions:
+            for ref in action.evidence_refs:
+                link(mode_id, ref)
 
     for req in graph.requirements.values():
         if req.parent_ref:
@@ -1496,7 +1525,11 @@ def _build_traceability(
             rel_payload["parents"] = [ref.id for ref in r.relations.parents]
         if r.relations.children:
             rel_payload["children"] = [ref.id for ref in r.relations.children]
-        if direct_ids and (is_schema_1_2 or direct_ids != r.elements):
+        # "elements" already carries the direct IDs. Retain the optional alias
+        # for small native rows, or whenever the two lists actually differ.
+        if direct_ids and (direct_ids != r.elements or (
+            is_schema_1_2 and len(direct_ids) <= DEFAULT_LIST_CAP
+        )):
             rel_payload["direct"] = direct_ids
         if r.relations.derived:
             rel_payload["derived"] = [ref.id for ref in r.relations.derived]
@@ -1539,6 +1572,7 @@ def _build_traceability(
 def _build_search_index(
     graph: ArchitectureGraph,
     safety_rep: SafetyAnalysisReport,
+    entities: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
 
@@ -1758,6 +1792,20 @@ def _build_search_index(
             }
         )
 
+    for eid, kind, record in graph.safety_records():
+        reqs = set(getattr(record, "req_refs", ()))
+        if source := getattr(record, "source_req_ref", None):
+            reqs.add(source)
+        items.append({
+            "id": eid,
+            "kind": kind,
+            "name": entities[eid]["name"],
+            "subtitle": kind.replace("_", " ").title(),
+            "asil": entities[eid]["asil"],
+            "viewpoint": "safety",
+            "req_refs": sorted(reqs),
+            "tags": [code] if (code := getattr(record, "code", None)) else [],
+        })
     items.sort(key=lambda item: (item["kind"], item["id"]))
     return items
 
@@ -1768,6 +1816,33 @@ def _build_entities_index(
 ) -> dict[str, dict[str, Any]]:
     entities: dict[str, dict[str, Any]] = {}
 
+    for eid, kind, record in graph.safety_records():
+        dump = record.model_dump(mode="json")
+        entities[eid] = {
+            "kind": kind,
+            "name": dump.get("name") or dump.get("title") or dump.get("code") or eid,
+            "asil": (
+                dump.get("asil") or dump.get("approved_asil")
+                or dump.get("required_asil") or dump.get("original_asil")
+            ),
+            "hash": _canonical_hash(dump),
+            "summary": {
+                k: dump[k] for k in (
+                    "code", "approval_status", "status", "reason", "owner", "safe_state",
+                    "ftti_ms", "scenario_ref", "safety_goal_ref", "fsr_ref", "element_ref",
+                    "source_kind", "total_fit", "independence_status",
+                ) if dump.get(k) is not None
+            },
+        }
+    for constraint in graph.constraints.values():
+        entities[constraint.id] = {
+            "kind": "feature_constraint",
+            "name": constraint.reason,
+            "asil": None,
+            "hash": _canonical_hash(constraint.model_dump(mode="json")),
+            "summary": {"kind": constraint.kind, "when": constraint.when,
+                        "target": constraint.target},
+        }
     for req in graph.sorted_values(graph.requirements):
         dump = req.model_dump(mode="json", exclude_none=True)
         entities[req.id] = {
@@ -2080,6 +2155,7 @@ def _build_entities_index(
                 }
     if safety_rep is not None:
         for row in safety_rep.fmea:
+            rating = graph.fmea_ratings.get(row.failure_mode_id)
             fm_attrs = {
                 "element_id": row.element_id,
                 "severity": row.severity,
@@ -2098,11 +2174,11 @@ def _build_entities_index(
                         "failure_mode_id": row.failure_mode_id,
                         "failure_mode": row.failure_mode,
                         "max_asil_affected": row.max_asil_affected,
+                        **({"rating": rating.model_dump(mode="json")} if rating else {}),
                         **fm_attrs,
                     }
                 ),
                 "summary": fm_attrs,
-                "attributes": fm_attrs,
             }
 
     return {eid: entities[eid] for eid in sorted(entities)}
@@ -2115,6 +2191,7 @@ def build_graph_json_payload(
     release: str = "main",
     dataset: str = "architecture",
     plugins: bool = True,
+    include_cross_variant: bool = True,
 ) -> dict[str, Any]:
     """Compile a validated ArchitectureGraph into scale-guarded normalized JSON schema v2.1."""
     frames_by_sig: dict[str, list[str]] = {}
@@ -2218,6 +2295,14 @@ def build_graph_json_payload(
             },
         },
     }
+    architecture_views = export_architecture_payload(
+        graph, include_cross_variant=include_cross_variant
+    )
+    traceability_payload = _build_traceability(graph, safety_rep, variant=variant)
+    arch_trace = architecture_views.get("traceability", {})
+    for key in ("direct_link_coverage", "end_to_end_trace_coverage"):
+        if key in arch_trace:
+            traceability_payload["coverage"][key] = arch_trace[key]
     return {
         "meta": {
             "schema_version": SCHEMA_VERSION,
@@ -2249,8 +2334,14 @@ def build_graph_json_payload(
             "behavior": _build_behavior_viewpoint(graph, variant=variant),
             "safety": _build_safety_viewpoint(safety_rep),
         },
-        "traceability": _build_traceability(graph, safety_rep, variant=variant),
-        "search_index": _build_search_index(graph, safety_rep),
+        "traceability": traceability_payload,
+        # Schema 1.4 / Arction 0.7 additive sections (ADR 0040-0043), consumed by
+        # Studio and Web Explorer 2.4.0. Older readers ignore unknown keys.
+        "safety_evidence": export_hara_payload(graph),
+        "safety_quant": graph_safety_quant_payload(graph, safety_rep),
+        "architecture_views": architecture_views,
+        "variants": export_variants_payload(graph),
+        "search_index": _build_search_index(graph, safety_rep, entities),
         "drc_summary": {
             "error_count": sum(1 for f in findings if f.severity == Severity.ERROR),
             "warning_count": sum(1 for f in findings if f.severity == Severity.WARNING),
@@ -2281,13 +2372,19 @@ def export_graph_json(
     release: str = "main",
     dataset: str = "architecture",
     plugins: bool = True,
+    include_cross_variant: bool = True,
 ) -> Path:
     """Write normalized Graph JSON v2.1 payload deterministically to `out_path`."""
     payload = build_graph_json_payload(
-        graph, variant=variant, release=release, dataset=dataset, plugins=plugins
+        graph, variant=variant, release=release, dataset=dataset, plugins=plugins,
+        include_cross_variant=include_cross_variant,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    text = json.dumps(payload, indent=2, sort_keys=True)
+    if len(text) >= 4 * 1024 * 1024:
+        # Match the portal's wire encoding for large architecture snapshots.
+        text = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    out_path.write_text(text + "\n", encoding="utf-8")
     return out_path
 
 

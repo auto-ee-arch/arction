@@ -117,6 +117,10 @@ class ArchitectureGraph:
     nx_graph: nx.MultiDiGraph = field(default_factory=nx.MultiDiGraph)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     design_findings: list[Diagnostic] = field(default_factory=list)
+    # Variant this graph was sliced for (None = full 150% model).
+    active_variant: str | None = None
+    # Unsliced 150% project for slice-consistency checks (reference only).
+    variant_source: LoadedProject | None = field(default=None, repr=False, compare=False)
 
     requirements: dict[str, RequirementStub] = field(default_factory=dict)
     functions: dict[str, Function] = field(default_factory=dict)
@@ -333,7 +337,12 @@ def build_graph(
     frame signal) is deferred to the 100% per-variant slices.
     """
     errors: list[Diagnostic] = list(project.errors)
-    graph = ArchitectureGraph(config=project.config, locations=dict(project.locations))
+    graph = ArchitectureGraph(
+        config=project.config,
+        locations=dict(project.locations),
+        active_variant=project.active_variant,
+        variant_source=project.variant_source,
+    )
 
     seen_global_ids: dict[str, str] = {}
     seen_counts: dict[str, int] = {}
@@ -473,6 +482,10 @@ def build_graph(
     for frm in project.frames:
         if register_entity(frm.id, "frame", frm.asil.value):
             graph.frames[frm.id] = frm
+            for mapping in frm.signals:
+                bucket = graph.frames_by_signal.setdefault(mapping.signal_ref, [])
+                if not bucket or bucket[-1] is not frm:
+                    bucket.append(frm)
 
     for svc in project.services:
         if register_entity(svc.id, "service", svc.asil.value):

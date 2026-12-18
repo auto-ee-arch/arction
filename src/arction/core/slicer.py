@@ -554,6 +554,8 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         all_locations={k: list(v) for k, v in project.all_locations.items() if k in kept_ids},
         errors=list(project.errors),
         inactive_ids=inactive_ids | project.inactive_ids,
+        active_variant=variant_id,
+        variant_source=project.variant_source or project,
     )
     for key, items in safety_slices.items():
         setattr(sliced, key, items)

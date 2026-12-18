@@ -236,6 +236,10 @@ class LoadedProject:
     future_schema_version: str | None = None
     # IDs present in the 150% model but inactive in this variant slice (set by the slicer).
     inactive_ids: frozenset[str] = frozenset()
+    # Variant this LoadedProject was sliced for (None = full 150% model).
+    active_variant: str | None = None
+    # Unsliced 150% project this slice was cut from (reference only, never copied).
+    variant_source: LoadedProject | None = field(default=None, repr=False, compare=False)
 
     def register_location(self, entity_id: str, loc: SourceLocation) -> None:
         self.all_locations.setdefault(entity_id, []).append(loc)

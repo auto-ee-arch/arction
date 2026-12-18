@@ -304,7 +304,9 @@ function Studio() {
     let live = true;
     if (!project || !(variant || graphView) || !project.active[preview]) {
       setSnapshot(undefined);
-    } else if (project.validation_status !== 'pending') {
+    } else if (!busy && project.validation_status !== 'pending') {
+      // Undo/redo can supersede an in-flight validation and its graph request.
+      // Resume reads only once the command has installed the new revision.
       api
         .request('project.getGraph', { variant: preview, version: project.version })
         .then((s) => {
@@ -317,7 +319,7 @@ function Studio() {
     return () => {
       live = false;
     };
-  }, [project, variant, preview, graphView, snapshotKey]);
+  }, [project, variant, preview, graphView, snapshotKey, busy]);
   const projectRoot = project?.root;
   const projectVersion = project?.version;
   useEffect(() => {

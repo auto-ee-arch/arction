@@ -11,6 +11,8 @@ import { BehaviorView } from './components/BehaviorView';
 import { DiffSummaryPanel } from './components/DiffSummaryPanel';
 import { VariantsPanel } from './components/VariantsPanel';
 import { FocusBar, RelatedObjectsPanel, focusFromIndex, focusHighlightIds, useFocusMode } from './components/FunctionFocus';
+import { FunctionFilterBar, type FunctionFilterDepth, type FunctionFilterOption } from './components/FunctionFilterBar';
+import { ExplorerCybersecurityView, ExplorerDiagnosticsView, ExplorerQosView } from './components/V08ExplorerViews';
 import { FunctionalView, type FunctionalFilters } from './components/FunctionalView';
 import { isNativeArchitectureSchema } from './lib/schemaVersion';
 import { HeaderBar } from './components/HeaderBar';
@@ -46,6 +48,9 @@ const VALID_VIEWPOINTS = new Set<ViewpointId>([
   'behavior',
   'safety',
   'variants',
+  'qos',
+  'diagnostics',
+  'cybersecurity',
 ]);
 
 function normalizeViewpoint(raw: string | undefined): ViewpointId {
@@ -184,6 +189,8 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const [highlightedVariant, setHighlightedVariant] = useState<string | null>(null);
   const [filters, setFilters] = useState<FunctionalFilters>({ query: '', tab: 'chains' });
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [focusDepth, setFocusDepth] = useState<FunctionFilterDepth>('all');
+  const [followSelection, setFollowSelection] = useState(false);
   const [panelId, setPanelId] = useState<string | null>(null);
   const { enter, exit } = useFocusMode<{
     filters: FunctionalFilters; selectedEntityId: string | null; tracedRootId: string | null;
@@ -204,6 +211,31 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     ? focusFromIndex(payload?.architecture_views, focusId, lookup) : null, [focusId, payload, lookup]);
   const panelModel = useMemo(() => panelId
     ? focusFromIndex(payload?.architecture_views, panelId, lookup) : null, [panelId, payload, lookup]);
+  const explorerFocusOptions = useMemo<FunctionFilterOption[]>(() => {
+    const idx = payload?.architecture_views?.related_objects;
+    if (!idx) return [];
+    const opts: FunctionFilterOption[] = [];
+    for (const id of Object.keys(idx.functions)) {
+      opts.push({ id, name: lookup(id)?.name ?? id, kind: 'function' });
+    }
+    for (const id of Object.keys(idx.chains)) {
+      opts.push({ id, name: lookup(id)?.name ?? id, kind: 'chain' });
+    }
+    return opts.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [payload, lookup]);
+  const explorerFocusIds = useMemo<ReadonlySet<string> | null>(() => {
+    if (!focusModel) return null;
+    if (focusDepth === 'direct') {
+      return new Set([focusModel.entityId, ...focusModel.groups.direct.map((i) => i.id)]);
+    }
+    return new Set(focusHighlightIds(focusModel));
+  }, [focusModel, focusDepth]);
+  useEffect(() => {
+    if (!followSelection || !selectedEntityId) return;
+    if (explorerFocusOptions.some((o) => o.id === selectedEntityId) && selectedEntityId !== focusId) {
+      setFocusId(selectedEntityId);
+    }
+  }, [followSelection, selectedEntityId, explorerFocusOptions, focusId]);
 
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
@@ -506,6 +538,51 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         />
       )}
 
+      {payload &&
+        ['functional', 'network', 'physical'].includes(activeViewpoint) &&
+        explorerFocusOptions.length > 0 && (() => {
+          const vpNodes =
+            activeViewpoint === 'functional'
+              ? payload.viewpoints.functional.nodes
+              : activeViewpoint === 'network'
+                ? payload.viewpoints.network.nodes
+                : payload.viewpoints.physical.nodes;
+          const vpEdges =
+            activeViewpoint === 'functional'
+              ? payload.viewpoints.functional.edges
+              : activeViewpoint === 'network'
+                ? payload.viewpoints.network.edges
+                : payload.viewpoints.physical.edges;
+          const shownN = explorerFocusIds
+            ? vpNodes.filter((n) => explorerFocusIds.has(n.id)).length
+            : vpNodes.length;
+          const shownE = explorerFocusIds
+            ? vpEdges.filter((e) => explorerFocusIds.has(e.source) && explorerFocusIds.has(e.target)).length
+            : vpEdges.length;
+          return (
+            <FunctionFilterBar
+              variant="explorer"
+              options={explorerFocusOptions}
+              value={focusId ?? ''}
+              onChange={(nextId) => setFocusId(nextId || null)}
+              followSelection={followSelection}
+              onFollowChange={setFollowSelection}
+              depth={focusDepth}
+              onDepthChange={setFocusDepth}
+              shownNodes={shownN}
+              totalNodes={vpNodes.length}
+              shownEdges={shownE}
+              totalEdges={vpEdges.length}
+              onReset={() => {
+                setFocusId(null);
+                setPanelId(null);
+                setFollowSelection(false);
+                setFocusDepth('all');
+              }}
+            />
+          );
+        })()}
+
       {focusId && payload && (
         <FocusBar model={focusModel} entityId={focusId} panelOpen={panelId === focusId}
           error={focusModel ? undefined : 'No related-object data in this snapshot.'}
@@ -589,6 +666,8 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   highlightedNodeIds={highlightedNodeIds}
                   highlightedEdgeIds={highlightedEdgeIds}
                   traceActive={traceActive}
+                  focusIds={explorerFocusIds}
+                  focusKey={focusId ? `${focusId}:${focusDepth}` : ''}
                   onSelectEntity={handleSelectEntity}
                   onJumpToEntity={handleJumpToEntity}
                 />
@@ -644,6 +723,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   onHighlightImpact={handleJumpToEntity}
                 />
               )}
+              {activeViewpoint === 'qos' && <ExplorerQosView data={payload.v08_views} />}
+              {activeViewpoint === 'diagnostics' && <ExplorerDiagnosticsView data={payload.v08_views} />}
+              {activeViewpoint === 'cybersecurity' && <ExplorerCybersecurityView data={payload.v08_views} />}
             </div>
 
             {panelId && (

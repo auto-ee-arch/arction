@@ -37,7 +37,13 @@ import { FrameBitMatrix, type FrameSignalEditPatch } from '../components/FrameBi
 import {
   MAX_SUPPORTED_SCHEMA_VERSION,
   isNativeArchitectureSchema,
+  isSchema14,
 } from '../lib/schemaVersion';
+import { FunctionFilterBar, type FunctionFilterDepth } from '../components/FunctionFilterBar';
+import { AlternativesView } from './AlternativesView';
+import { CommAdvancedView } from './CommAdvancedView';
+import { CybersecurityView } from './CybersecurityView';
+import { DiagnosticsView } from './DiagnosticsView';
 import { NetworkTopologyActionsModal } from './NetworkTopologyActionsModal';
 import { BatchE2EModal } from './BatchE2EModal';
 import { LinSchedulePanel } from './LinSchedulePanel';
@@ -265,6 +271,8 @@ function Studio() {
   const [requirementFilter, setRequirementFilter] = useState('all');
   const [directOnly, setDirectOnly] = useState(false);
   const [focusId, setFocusId] = useState('');
+  const [focusDepth, setFocusDepth] = useState<FunctionFilterDepth>('all');
+  const [followSelection, setFollowSelection] = useState(false);
   const [relatedId, setRelatedId] = useState('');
   const { enter: captureFocus, exit: restoreFocus } = useFocusMode<{
     view: View; filters: typeof filters; query: string; selected: string; scope: string;
@@ -274,7 +282,31 @@ function Studio() {
   const focused = useRelatedObjects(project, preview, focusId);
   const separate = useRelatedObjects(project, preview, relatedId !== focusId ? relatedId : '');
   const related = relatedId === focusId ? focused : separate;
-  const complete = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
+  const primaryFunctionFilterViews: readonly View[] = ['Functions', 'Interfaces', 'Network'];
+  const secondaryFunctionFilterViews: readonly View[] = ['Deployment', 'Topology'];
+  const functionFilterViews: readonly View[] = [
+    ...primaryFunctionFilterViews,
+    ...secondaryFunctionFilterViews,
+  ];
+  const showFunctionFilter =
+    primaryFunctionFilterViews.includes(view) ||
+    (Boolean(focusId) && secondaryFunctionFilterViews.includes(view));
+  const functionFilterOptions = useMemo(
+    () =>
+      source
+        .filter((r) => r.kind === 'functions' || r.kind === 'functional_chains')
+        .map((r) => ({
+          id: r.id,
+          name: String(r.data.name || r.id),
+          kind: (r.kind === 'functions' ? 'function' : 'chain') as 'function' | 'chain',
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    [source],
+  );
+  const complete = useMemo(
+    () => diagram(view, source, activeScope, !!focusId && view === 'Functions'),
+    [view, source, activeScope, focusId],
+  );
   const physical = view === 'Topology';
   const networkView = physical || view === 'Network';
   const index = useMemo(() => domains(networkView ? source : [], nativeSchemaEarly),
@@ -284,14 +316,24 @@ function Studio() {
     [complete, source, networkView, physical, index, filters],
   );
   const projection = useMemo(() => focusNetwork(selected), [focusNetwork, selected]);
-  const focusedCanvas = !!focusId && ['Functions', 'Interfaces', 'Deployment', 'Topology'].includes(view);
-  const storage = layoutStorage(project?.root, view, variant, activeScope)
-    + (focusedCanvas ? ':focus:' + focusId : '');
+  const focusedCanvas = !!focusId && functionFilterViews.includes(view);
+  const focusAllowedIds = useMemo(() => {
+    if (!focused.model) return null;
+    if (focusDepth === 'direct') {
+      return new Set([focused.model.entityId, ...focused.model.groups.direct.map((i) => i.id)]);
+    }
+    return new Set(focused.highlight);
+  }, [focused.model, focused.highlight, focusDepth]);
+  const baseDrawing = networkView ? projection.drawing : complete;
+  const storage =
+    layoutStorage(project?.root, view, variant, activeScope) +
+    (focusedCanvas
+      ? `:focus:${focusId}:${focusDepth}:${filters.protocol}:${filters.network}`
+      : '');
   const drawing = useMemo(() => {
-    const base = networkView ? projection.drawing : complete;
-    if (!focusedCanvas || !focused.model) return base;
-    return focusDiagram(base, new Set(focused.highlight));
-  }, [networkView, projection.drawing, complete, focusedCanvas, focused.model, focused.highlight]);
+    if (!focusedCanvas || !focusAllowedIds) return baseDrawing;
+    return focusDiagram(baseDrawing, focusAllowedIds);
+  }, [baseDrawing, focusedCanvas, focusAllowedIds]);
   const Surface = physical ? PhysicalCanvas : Canvas;
   useEffect(() => {
     api.dirty(modified);
@@ -419,9 +461,19 @@ function Studio() {
     setError('');
   }
 
+  useEffect(() => {
+    if (!followSelection || !selected) return;
+    const hit = source.find(
+      (r) => r.id === selected && (r.kind === 'functions' || r.kind === 'functional_chains'),
+    );
+    if (hit && hit.id !== focusId) {
+      setFocusId(hit.id);
+    }
+  }, [followSelection, selected, source, focusId]);
+
   function duplicateSelected() {
     if (!project || !editing || editing.kind === 'project' || project.read_only || variant) return;
-    const governed = project.rows[0]?.data.schema_version === '1.4';
+    const governed = isSchema14(project.rows[0]?.data.schema_version);
     if (governed && editing.kind === 'fmea_ratings') {
       setError('Select the target failure mode in Safety → FMEA Actions to create a review.');
       return;
@@ -497,7 +549,7 @@ function Studio() {
     if (!project || project.read_only || variant) return;
     if (expectedVersion !== project.version) return;
     const commitPromise = (async () => {
-      const operation = project.rows[0]?.data.schema_version !== '1.4' ? 'entity.update'
+      const operation = !isSchema14(project.rows[0]?.data.schema_version) ? 'entity.update'
         : row.kind === 'requirements' && !row.id.startsWith('@draft:')
         ? 'requirements.update'
         : ['operational_scenarios', 'hazards'].includes(row.kind) ? 'safety.editHaraSource'
@@ -934,7 +986,8 @@ function Studio() {
   const schemaVersion = String(project?.rows[0]?.data.schema_version ?? '1.0');
   const nativeSchema = isNativeArchitectureSchema(schemaVersion);
   const legacySchema = ['1.0', '1.1'].includes(schemaVersion);
-  const canUpgradeTo14 = schemaVersion === '1.2' || schemaVersion === '1.3';
+  const canUpgradeTo15 =
+    schemaVersion === '1.2' || schemaVersion === '1.3' || schemaVersion === '1.4';
   const repair = nativeSchema && project.issues.some(f => f.code === 'LOAD-LEGACY-ELECTRICAL');
   const scopeVariants = variant ? [variant] : undefined;
   const issues = inScope(project.issues, scopeVariants);
@@ -1328,19 +1381,19 @@ function Studio() {
             Validating {validationProgress.percent}% · Cancel
           </button>
         )}
-        {(legacySchema || repair || canUpgradeTo14) && (
+        {(legacySchema || repair || canUpgradeTo15) && (
           <button
             disabled={modified || !!external || !!project.recovery}
             onClick={() => void run(async () => {
               const plan = await request(
                 'project.migrationPreview',
-                canUpgradeTo14 && !repair ? { target_version: '1.4' } : {},
+                canUpgradeTo15 && !repair ? { target_version: '1.5' } : {},
               );
               setDialog({
                 title: repair
                   ? 'Review legacy wiring repair'
-                  : canUpgradeTo14
-                    ? `Review Schema ${schemaVersion} → 1.4 upgrade`
+                  : canUpgradeTo15
+                    ? `Review Schema ${schemaVersion} → 1.5 upgrade`
                     : 'Review schema upgrade',
                 body: <MigrationDetails plan={plan} />,
                 accept: plan.changed_files.length && !plan.blockers?.length
@@ -1365,7 +1418,7 @@ function Studio() {
                 }),
               });
             })}
-          >{repair ? 'Repair legacy wiring' : canUpgradeTo14 ? 'Upgrade to 1.4' : 'Upgrade schema'}</button>
+          >{repair ? 'Repair legacy wiring' : canUpgradeTo15 ? 'Upgrade to 1.5' : 'Upgrade schema'}</button>
         )}
         <button
           type="button"
@@ -1520,6 +1573,40 @@ function Studio() {
             kind={editing.kind === 'functions' ? 'function' : 'chain'}
             onShow={setRelatedId} onFocus={focusOn} />
         )}
+        {showFunctionFilter && (
+          <FunctionFilterBar
+            options={functionFilterOptions}
+            value={focusId}
+            onChange={(nextId) => {
+              if (!nextId) {
+                setFocusId('');
+                setRelatedId('');
+              } else {
+                setFocusId(nextId);
+              }
+            }}
+            followSelection={followSelection}
+            onFollowChange={setFollowSelection}
+            depth={focusDepth}
+            onDepthChange={setFocusDepth}
+            shownNodes={drawing.nodes.length}
+            totalNodes={baseDrawing.nodes.length}
+            shownEdges={drawing.edges.length}
+            totalEdges={baseDrawing.edges.length}
+            loading={!!focusId && focused.loading}
+            intersectionHint={
+              networkView && (filters.protocol || filters.network) && focusId
+                ? `∩ ${filters.network || filters.protocol}`
+                : undefined
+            }
+            onReset={() => {
+              setFocusId('');
+              setRelatedId('');
+              setFollowSelection(false);
+              setFocusDepth('all');
+            }}
+          />
+        )}
         {focusId && (
           <FocusBar {...focused} entityId={focusId} panelOpen={relatedId === focusId}
             onTogglePanel={() => setRelatedId(relatedId === focusId ? '' : focusId)}
@@ -1602,6 +1689,34 @@ function Studio() {
             <NetworkAnalysis report={project.network_analysis?.[preview]}
               variant={preview} onEditStages={editNetworkStages}
               onTopology={(ref) => guarded(() => { setView('Topology'); select(ref); })} />
+          ) : view === 'Comm & QoS' ? (
+            <CommAdvancedView
+              project={project}
+              previewVariant={preview}
+              readOnly={!editingMode || !!draft}
+              request={request}
+              onApplied={onApplied}
+            />
+          ) : view === 'Diagnostics' ? (
+            <DiagnosticsView
+              project={project}
+              previewVariant={preview}
+              request={request}
+            />
+          ) : view === 'Cybersecurity' ? (
+            <CybersecurityView
+              project={project}
+              previewVariant={preview}
+              request={request}
+            />
+          ) : view === 'Alternatives' ? (
+            <AlternativesView
+              project={project}
+              previewVariant={preview}
+              readOnly={!editingMode || !!draft}
+              request={request}
+              onApplied={onApplied}
+            />
           ) : nativeSchema && (view === 'Power' || view === 'Hardware I/O') ? (
             resourceReport ? (
               <div className="analysis resourceReportsPane">

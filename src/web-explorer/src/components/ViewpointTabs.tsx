@@ -1,8 +1,11 @@
 import {
   Activity,
   Cpu,
+  Gauge,
   GitBranch,
+  Lock,
   SlidersHorizontal,
+  Stethoscope,
   LayoutDashboard,
   Network,
   ShieldAlert,
@@ -96,6 +99,11 @@ export function ViewpointTabs({
   if (variantCount !== undefined) {
     tabs.push({ id: 'variants', label: 'Variants', icon: SlidersHorizontal, badge: String(variantCount) });
   }
+  tabs.push(
+    { id: 'qos', label: 'QoS & SOA', icon: Gauge },
+    { id: 'diagnostics', label: 'Diagnostics', icon: Stethoscope },
+    { id: 'cybersecurity', label: 'Cybersecurity', icon: Lock },
+  );
 
   return (
     <nav

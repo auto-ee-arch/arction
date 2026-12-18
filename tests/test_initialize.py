@@ -227,7 +227,7 @@ def test_schema_12_topology_has_no_detailed_wiring(tmp_path: Path, layout: str) 
         local_buses=["CAN_FD", "LIN"],
     )
     project = load_project(root)
-    assert project.config.schema_version == "1.4"
+    assert project.config.schema_version == "1.5"
     assert not project.errors
     graph, errors = build_graph(project)
     assert not any(error.code.startswith("ETH-") for error in errors)

@@ -9,6 +9,7 @@ import {
   ReactFlowProvider,
   useReactFlow,
   useUpdateNodeInternals,
+  useViewport,
   ViewportPortal,
   type Node,
   type NodeProps,
@@ -194,6 +195,8 @@ function Scene({
   highlight,
 }: Options) {
   const flow = useReactFlow();
+  const { zoom } = useViewport();
+  const waypointRadius = Math.max(6, Math.min(36, 6 / Math.max(zoom, 0.1)));
   const canvas = useRef<HTMLDivElement>(null);
   const key = 'physical-routes:' + storage;
   const [routes, setRoutes] = useState<Routes>(() => readRoutes(key));
@@ -438,7 +441,8 @@ function Scene({
                     key={index}
                     cx={point.x}
                     cy={point.y}
-                    r={6}
+                    r={waypointRadius}
+                    style={{ strokeWidth: Math.max(2, Math.min(12, 2 / Math.max(zoom, 0.1))) }}
                     className={'waypoint nopan' + (wire.locked ? ' locked' : '')}
                     onPointerDown={(evt) => evt.currentTarget.setPointerCapture(evt.pointerId)}
                     onPointerMove={(evt) => move(evt, false)}

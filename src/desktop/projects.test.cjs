@@ -13,19 +13,27 @@ function setup(t) {
   return { parent, makeRequest, request: makeRequest() };
 }
 
-test('Schema 1.4 commands preserve the session version and reject unknown methods', async (t) => {
+test('Schema 1.4 and 1.5 commands preserve the session version and reject unknown methods', async (t) => {
   const { request } = setup(t);
   for (const method of [
     'requirements.batchCreateChildrenPreview', 'analysis.relatedObjects',
     'functional.connectPortsApply', 'variants.validateAll', 'variants.compare',
     'safety.migrateHaraDrafts', 'safety.importMechanismsPreview', 'safety.applyAsilPropagation',
     'safety.importFmeda', 'safety.analyzeTrajectory', 'fmea.updateAction',
+    'analysis.pduNm', 'analysis.soaInstances', 'analysis.ethernetQos',
+    'analysis.diagnostics', 'analysis.cybersecurity',
+    'soa.previewMigrateProvider', 'soa.applyMigrateProvider',
+    'alternative.list', 'alternative.create', 'alternative.open', 'alternative.updateEntity',
+    'alternative.createEntity', 'alternative.deleteEntity', 'alternative.saveSources',
+    'alternative.setCost', 'alternative.delete', 'alternative.export',
+    'alternative.previewAdopt', 'alternative.adopt', 'alternative.provenance', 'alternative.compare',
   ]) {
     const result = await request(method, { version: 41 });
     assert.equal(result.method, method);
     assert.equal(result.version, 41);
   }
   await assert.rejects(request('safety.unregistered'), /Unknown command/);
+  await assert.rejects(request('alternative.unregistered'), /Unknown command/);
 });
 
 test('project creation requires a selected parent and a single valid folder name', async (t) => {

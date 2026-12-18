@@ -45,7 +45,7 @@ def test_migration_backs_up_original_and_archives(project: Path) -> None:
     for filename in plan.removed:
         assert (backup / "electrical-data" / filename).read_bytes() == original[filename].encode()
     assert "migration-report.json" in (backup / "manifest.sha256").read_text(encoding="utf-8")
-    assert parse(read_sources(project)["arction.yaml"])["schema_version"] == "1.4"
+    assert parse(read_sources(project)["arction.yaml"])["schema_version"] == "1.5"
 
 
 def test_reject_stale_preview_and_future_schema(project: Path) -> None:

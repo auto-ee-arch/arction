@@ -24,6 +24,7 @@ const domainNames = {
   variants: 'Variability',
   behavior: 'Behavior',
   safety: 'Safety',
+  security: 'Cybersecurity',
   alm: 'Lifecycle management',
   schema: 'Schema definitions',
 } as const;

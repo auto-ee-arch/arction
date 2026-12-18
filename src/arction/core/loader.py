@@ -16,19 +16,27 @@ from arction.schema.architecture_resources import IOAllocation
 from arction.schema.behavior import Sequence, StateMachine, TimingConstraint
 from arction.schema.common import SourceLocation
 from arction.schema.deployment import (
+    SCHEMA_1_5_DEPLOYMENT_COLLECTIONS,
     CommunicationBinding,
     DeploymentFile,
+    DiagnosticPath,
+    EthernetFlow,
     PinoutMapping,
+    ServiceEndpoint,
+    ServiceInstance,
     SignalRouting,
     SoftwareAllocation,
 )
 from arction.schema.functional import Function, FunctionalChain, FunctionalFile, LogicalComponent
 from arction.schema.harness import Harness
 from arction.schema.interfaces import (
+    SCHEMA_1_5_INTERFACE_COLLECTIONS,
     DiagnosticDid,
     DiagnosticDtc,
+    DiagnosticService,
     Frame,
     InterfacesFile,
+    Pdu,
     ServiceInterface,
     Signal,
 )
@@ -80,7 +88,30 @@ from arction.schema.safety import (
     TechnicalSafetyRequirement,
     VerificationEvidence,
 )
-from arction.schema.topology import ECU, EthernetLink, NetworkBus, PowerDomain, TopologyFile
+from arction.schema.security import (
+    SCHEMA_1_5_SECURITY_COLLECTIONS,
+    CyberAsset,
+    CybersecurityGoal,
+    IdpsPipeline,
+    SecurityAccessRule,
+    SecurityControl,
+    SecurityDataFlow,
+    SecurityFile,
+    SecurityZone,
+    ThreatScenario,
+    TrustBoundary,
+)
+from arction.schema.topology import (
+    ECU,
+    SCHEMA_1_5_BUS_FIELDS,
+    SCHEMA_1_5_ETH_PORT_FIELDS,
+    SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+    EthernetLink,
+    NetworkBus,
+    NmCluster,
+    PowerDomain,
+    TopologyFile,
+)
 from arction.schema.variants import (
     FeatureConstraint,
     FeatureFlag,
@@ -139,14 +170,23 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="interfaces",
         model=InterfacesFile,
         schema_filename="interfaces.schema.json",
-        allowed_keys=frozenset({"signals", "frames", "services", "dids", "dtcs"}),
+        allowed_keys=frozenset(
+            {"signals", "frames", "services", "dids", "dtcs", *SCHEMA_1_5_INTERFACE_COLLECTIONS}
+        ),
     ),
     LayerSpec(
         directory="topology",
         model=TopologyFile,
         schema_filename="topology.schema.json",
         allowed_keys=frozenset(
-            {"ecus", "networks", "ethernet_links", "power_domains", "harnesses"}
+            {
+                "ecus",
+                "networks",
+                "ethernet_links",
+                "power_domains",
+                "harnesses",
+                *SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+            }
         ),
     ),
     LayerSpec(
@@ -160,6 +200,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
                 "signal_routings",
                 "pinout_mappings",
                 "io_allocations",
+                *SCHEMA_1_5_DEPLOYMENT_COLLECTIONS,
             }
         ),
     ),
@@ -174,6 +215,12 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         model=SafetyFile,
         schema_filename="safety.schema.json",
         allowed_keys=frozenset({"fmea_ratings", *SCHEMA_1_4_SAFETY_COLLECTIONS}),
+    ),
+    LayerSpec(
+        directory="security",
+        model=SecurityFile,
+        schema_filename="security.schema.json",
+        allowed_keys=frozenset(SCHEMA_1_5_SECURITY_COLLECTIONS),
     ),
 )
 
@@ -197,19 +244,26 @@ class LoadedProject:
     timing_constraints: list[TimingConstraint] = field(default_factory=list)
     signals: list[Signal] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
+    pdus: list[Pdu] = field(default_factory=list)
     services: list[ServiceInterface] = field(default_factory=list)
     dids: list[DiagnosticDid] = field(default_factory=list)
     dtcs: list[DiagnosticDtc] = field(default_factory=list)
+    diagnostic_services: list[DiagnosticService] = field(default_factory=list)
     ecus: list[ECU] = field(default_factory=list)
     networks: list[NetworkBus] = field(default_factory=list)
     ethernet_links: list[EthernetLink] = field(default_factory=list)
     power_domains: list[PowerDomain] = field(default_factory=list)
     harnesses: list[Harness] = field(default_factory=list)
+    nm_clusters: list[NmCluster] = field(default_factory=list)
     software_allocations: list[SoftwareAllocation] = field(default_factory=list)
     communication_bindings: list[CommunicationBinding] = field(default_factory=list)
     signal_routings: list[SignalRouting] = field(default_factory=list)
     pinout_mappings: list[PinoutMapping] = field(default_factory=list)
     io_allocations: list[IOAllocation] = field(default_factory=list)
+    service_endpoints: list[ServiceEndpoint] = field(default_factory=list)
+    service_instances: list[ServiceInstance] = field(default_factory=list)
+    ethernet_flows: list[EthernetFlow] = field(default_factory=list)
+    diagnostic_paths: list[DiagnosticPath] = field(default_factory=list)
     features: list[FeatureFlag] = field(default_factory=list)
     variants: list[VehicleVariant] = field(default_factory=list)
     constraints: list[FeatureConstraint] = field(default_factory=list)
@@ -230,6 +284,16 @@ class LoadedProject:
     fmeda_entries: list[FmedaEntry] = field(default_factory=list)
     fault_scenarios: list[FaultScenario] = field(default_factory=list)
     fault_runs: list[FaultRun] = field(default_factory=list)
+    # Schema 1.5 eighth layer: security/ (ISO/SAE 21434 cybersecurity & IDPS)
+    security_zones: list[SecurityZone] = field(default_factory=list)
+    trust_boundaries: list[TrustBoundary] = field(default_factory=list)
+    access_rules: list[SecurityAccessRule] = field(default_factory=list)
+    cyber_assets: list[CyberAsset] = field(default_factory=list)
+    security_data_flows: list[SecurityDataFlow] = field(default_factory=list)
+    threat_scenarios: list[ThreatScenario] = field(default_factory=list)
+    cybersecurity_goals: list[CybersecurityGoal] = field(default_factory=list)
+    security_controls: list[SecurityControl] = field(default_factory=list)
+    idps_pipelines: list[IdpsPipeline] = field(default_factory=list)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     all_locations: dict[str, list[SourceLocation]] = field(default_factory=dict)
     errors: list[Diagnostic] = field(default_factory=list)
@@ -586,6 +650,10 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
                 _reject_schema_1_4_content(
                     raw, spec.directory, rel_file, project, config.schema_version
                 )
+            if not schema_at_least(config.schema_version, "1.5"):
+                _reject_schema_1_5_content(
+                    raw, spec.directory, rel_file, project, config.schema_version
+                )
             try:
                 parsed = spec.model.model_validate(raw)
             except ValidationError as exc:
@@ -631,20 +699,25 @@ def _merge_parsed_file(
     elif isinstance(parsed, InterfacesFile):
         project.signals.extend(parsed.signals)
         project.frames.extend(parsed.frames)
+        project.pdus.extend(parsed.pdus)
         project.services.extend(parsed.services)
         project.dids.extend(parsed.dids)
         project.dtcs.extend(parsed.dtcs)
+        project.diagnostic_services.extend(parsed.diagnostic_services)
         _record_list_locations(raw, "signals", rel_file, project)
         _record_list_locations(raw, "frames", rel_file, project)
+        _record_list_locations(raw, "pdus", rel_file, project)
         _record_list_locations(raw, "services", rel_file, project)
         _record_list_locations(raw, "dids", rel_file, project)
         _record_list_locations(raw, "dtcs", rel_file, project)
+        _record_list_locations(raw, "diagnostic_services", rel_file, project)
     elif isinstance(parsed, TopologyFile):
         project.ecus.extend(parsed.ecus)
         project.networks.extend(parsed.networks)
         project.ethernet_links.extend(parsed.ethernet_links)
         project.power_domains.extend(parsed.power_domains)
         project.harnesses.extend(parsed.harnesses)
+        project.nm_clusters.extend(parsed.nm_clusters)
         _record_list_locations(raw, "ecus", rel_file, project, nested_key="connectors")
         _record_list_locations(raw, "networks", rel_file, project)
         _record_list_locations(raw, "ethernet_links", rel_file, project)
@@ -656,17 +729,26 @@ def _merge_parsed_file(
             project,
             nested_keys=("splices", "inline_connectors", "wires"),
         )
+        _record_list_locations(raw, "nm_clusters", rel_file, project)
     elif isinstance(parsed, DeploymentFile):
         project.software_allocations.extend(parsed.software_allocations)
         project.communication_bindings.extend(parsed.communication_bindings)
         project.signal_routings.extend(parsed.signal_routings)
         project.pinout_mappings.extend(parsed.pinout_mappings)
         project.io_allocations.extend(parsed.io_allocations)
+        project.service_endpoints.extend(parsed.service_endpoints)
+        project.service_instances.extend(parsed.service_instances)
+        project.ethernet_flows.extend(parsed.ethernet_flows)
+        project.diagnostic_paths.extend(parsed.diagnostic_paths)
         _record_list_locations(raw, "io_allocations", rel_file, project)
         _record_list_locations(raw, "software_allocations", rel_file, project)
         _record_list_locations(raw, "communication_bindings", rel_file, project)
         _record_list_locations(raw, "signal_routings", rel_file, project)
         _record_list_locations(raw, "pinout_mappings", rel_file, project)
+        _record_list_locations(raw, "service_endpoints", rel_file, project)
+        _record_list_locations(raw, "service_instances", rel_file, project)
+        _record_list_locations(raw, "ethernet_flows", rel_file, project)
+        _record_list_locations(raw, "diagnostic_paths", rel_file, project)
     elif isinstance(parsed, VariantsFile):
         project.features.extend(parsed.features)
         project.variants.extend(parsed.variants)
@@ -678,6 +760,10 @@ def _merge_parsed_file(
         project.fmea_ratings.extend(parsed.fmea_ratings)
         _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
         for key in SCHEMA_1_4_SAFETY_COLLECTIONS:
+            getattr(project, key).extend(getattr(parsed, key))
+            _record_list_locations(raw, key, rel_file, project)
+    elif isinstance(parsed, SecurityFile):
+        for key in SCHEMA_1_5_SECURITY_COLLECTIONS:
             getattr(project, key).extend(getattr(parsed, key))
             _record_list_locations(raw, key, rel_file, project)
 
@@ -904,6 +990,83 @@ def _reject_schema_1_4_content(
         if len(path) >= 2 and isinstance(path[0], str) and isinstance(path[1], int):
             row_obj = raw[path[0]][path[1]]
             candidate = row_obj.get("id", row_obj.get("failure_mode_id"))
+            entity_id = candidate if isinstance(candidate, str) else None
+        project.errors.append(
+            Diagnostic(
+                code="LOAD-SCHEMA-VERSION",
+                message=f"{what} in schema {schema_version} project {hint}",
+                location=_locate_error_path(raw, path, rel_file),
+                entity_id=entity_id,
+            )
+        )
+
+
+def _reject_schema_1_5_content(
+    raw: dict[str, Any],
+    directory: str,
+    rel_file: str,
+    project: LoadedProject,
+    schema_version: str,
+) -> None:
+    """Keep pre-1.5 projects compatible with Arction 0.7 by rejecting Schema 1.5-only content.
+
+    Reported as ``LOAD-SCHEMA-VERSION`` with explicit migration guidance (ADR 0044).
+    """
+    hint = (
+        "requires schema_version '1.5'. Run 'arction migrate --target 1.5 --apply' "
+        "or use Upgrade to 1.5 in Studio."
+    )
+    found: list[tuple[tuple[int | str, ...], str]] = []
+
+    def rows(key: str) -> list[tuple[int, dict[str, Any]]]:
+        seq = raw.get(key)
+        if not isinstance(seq, list):
+            return []
+        return [(i, row) for i, row in enumerate(seq) if isinstance(row, dict)]
+
+    if directory == "security":
+        for key in SCHEMA_1_5_SECURITY_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Security collection '{key}'"))
+    elif directory == "interfaces":
+        for key in SCHEMA_1_5_INTERFACE_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Collection '{key}'"))
+        for idx, row in rows("frames"):
+            if "pdu_refs" in row:
+                found.append((("frames", idx, "pdu_refs"), "Frame field 'pdu_refs'"))
+    elif directory == "topology":
+        for key in SCHEMA_1_5_TOPOLOGY_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Collection '{key}'"))
+        for idx, row in rows("networks"):
+            for fld in SCHEMA_1_5_BUS_FIELDS:
+                if fld in row:
+                    found.append((("networks", idx, fld), f"NetworkBus field '{fld}'"))
+        for idx, ecu in rows("ecus"):
+            ports = ecu.get("ethernet_ports")
+            if isinstance(ports, list):
+                for p_idx, port in enumerate(ports):
+                    if not isinstance(port, dict):
+                        continue
+                    for fld in SCHEMA_1_5_ETH_PORT_FIELDS:
+                        if fld in port:
+                            found.append(
+                                (
+                                    ("ecus", idx, "ethernet_ports", p_idx, fld),
+                                    f"EthernetPort field '{fld}'",
+                                )
+                            )
+    elif directory == "deployment":
+        for key in SCHEMA_1_5_DEPLOYMENT_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Collection '{key}'"))
+
+    for path, what in found:
+        entity_id: str | None = None
+        if len(path) >= 2 and isinstance(path[0], str) and isinstance(path[1], int):
+            row_obj = raw[path[0]][path[1]]
+            candidate = row_obj.get("id")
             entity_id = candidate if isinstance(candidate, str) else None
         project.errors.append(
             Diagnostic(

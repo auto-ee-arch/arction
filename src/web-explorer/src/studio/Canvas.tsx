@@ -216,7 +216,7 @@ function Scene({
       if (!live) return;
       setPositions({ ...coordinates, ...localLayout(storage) });
       requestAnimationFrame(() => {
-        if (live) void flow.fitView({ padding: pipeline ? 0.08 : 0.15, maxZoom: 1.1 });
+        if (live) void flow.fitView({ padding: 0.22, maxZoom: 1.1 });
       });
     };
     if (pipeline) place(pipeline);

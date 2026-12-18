@@ -170,6 +170,24 @@ DfaReviewId = Annotated[str, StringConstraints(pattern=rf"^dfa:{_NS_BODY}$")]
 AsilAssignmentId = Annotated[str, StringConstraints(pattern=rf"^asg:{_NS_BODY}$")]
 AsilDecompositionId = Annotated[str, StringConstraints(pattern=rf"^adec:{_NS_BODY}$")]
 
+# Schema 1.5 communication, SOA, Ethernet QoS, diagnostics, and cybersecurity namespaces (ADR 0044).
+PduId = Annotated[str, StringConstraints(pattern=rf"^pdu:{_NS_BODY}$")]
+NmClusterId = Annotated[str, StringConstraints(pattern=rf"^nm:{_NS_BODY}$")]
+ServiceInstanceId = Annotated[str, StringConstraints(pattern=rf"^svci:{_NS_BODY}$")]
+ServiceEndpointId = Annotated[str, StringConstraints(pattern=rf"^ep:{_NS_BODY}$")]
+EthernetFlowId = Annotated[str, StringConstraints(pattern=rf"^ethflow:{_NS_BODY}$")]
+DiagnosticServiceId = Annotated[str, StringConstraints(pattern=rf"^uds:{_NS_BODY}$")]
+DiagnosticPathId = Annotated[str, StringConstraints(pattern=rf"^dpath:{_NS_BODY}$")]
+SecurityZoneId = Annotated[str, StringConstraints(pattern=rf"^szone:{_NS_BODY}$")]
+TrustBoundaryId = Annotated[str, StringConstraints(pattern=rf"^tbound:{_NS_BODY}$")]
+SecurityAccessRuleId = Annotated[str, StringConstraints(pattern=rf"^srule:{_NS_BODY}$")]
+CyberAssetId = Annotated[str, StringConstraints(pattern=rf"^asset:{_NS_BODY}$")]
+SecurityDataFlowId = Annotated[str, StringConstraints(pattern=rf"^dflow:{_NS_BODY}$")]
+ThreatScenarioId = Annotated[str, StringConstraints(pattern=rf"^threat:{_NS_BODY}$")]
+CybersecurityGoalId = Annotated[str, StringConstraints(pattern=rf"^csg:{_NS_BODY}$")]
+SecurityControlId = Annotated[str, StringConstraints(pattern=rf"^sctrl:{_NS_BODY}$")]
+IdpsPipelineId = Annotated[str, StringConstraints(pattern=rf"^idps:{_NS_BODY}$")]
+
 SafetyGoalRef = ReqId | SafetyGoalId
 
 InterfaceRef = SignalId | ServiceId

@@ -25,7 +25,11 @@ from arction.schema.common import (
 )
 from arction.schema.deployment import (
     CommunicationBinding,
+    DiagnosticPath,
+    EthernetFlow,
     PinoutMapping,
+    ServiceEndpoint,
+    ServiceInstance,
     SignalRouting,
     SoftwareAllocation,
 )
@@ -44,7 +48,9 @@ from arction.schema.harness import (
 from arction.schema.interfaces import (
     DiagnosticDid,
     DiagnosticDtc,
+    DiagnosticService,
     Frame,
+    Pdu,
     ServiceDatatype,
     ServiceInterface,
     Signal,
@@ -70,12 +76,24 @@ from arction.schema.safety import (
     TechnicalSafetyRequirement,
     VerificationEvidence,
 )
+from arction.schema.security import (
+    CyberAsset,
+    CybersecurityGoal,
+    IdpsPipeline,
+    SecurityAccessRule,
+    SecurityControl,
+    SecurityDataFlow,
+    SecurityZone,
+    ThreatScenario,
+    TrustBoundary,
+)
 from arction.schema.topology import (
     ECU,
     Connector,
     EthernetLink,
     FuseChannel,
     NetworkBus,
+    NmCluster,
     Pin,
     PowerDomain,
     PowerInput,
@@ -102,6 +120,19 @@ SAFETY_COLLECTION_KINDS: tuple[tuple[str, str], ...] = (
     ("fmeda_entries", "fmeda_entry"),
     ("fault_scenarios", "fault_scenario"),
     ("fault_runs", "fault_run"),
+)
+
+# (collection attribute, graph node kind) for Schema 1.5 cybersecurity collections.
+SECURITY_COLLECTION_KINDS: tuple[tuple[str, str], ...] = (
+    ("security_zones", "security_zone"),
+    ("trust_boundaries", "trust_boundary"),
+    ("access_rules", "security_access_rule"),
+    ("cyber_assets", "cyber_asset"),
+    ("security_data_flows", "security_data_flow"),
+    ("threat_scenarios", "threat_scenario"),
+    ("cybersecurity_goals", "cybersecurity_goal"),
+    ("security_controls", "security_control"),
+    ("idps_pipelines", "idps_pipeline"),
 )
 
 
@@ -132,15 +163,18 @@ class ArchitectureGraph:
     timing_constraints: dict[str, TimingConstraint] = field(default_factory=dict)
     signals: dict[str, Signal] = field(default_factory=dict)
     frames: dict[str, Frame] = field(default_factory=dict)
+    pdus: dict[str, Pdu] = field(default_factory=dict)
     services: dict[str, ServiceInterface] = field(default_factory=dict)
     dids: dict[str, DiagnosticDid] = field(default_factory=dict)
     dtcs: dict[str, DiagnosticDtc] = field(default_factory=dict)
+    diagnostic_services: dict[str, DiagnosticService] = field(default_factory=dict)
     ecus: dict[str, ECU] = field(default_factory=dict)
     buses: dict[str, NetworkBus] = field(default_factory=dict)
     ethernet_links: dict[str, EthernetLink] = field(default_factory=dict)
     power_domains: dict[str, PowerDomain] = field(default_factory=dict)
     fuse_channels: dict[str, FuseChannel] = field(default_factory=dict)
     harnesses: dict[str, Harness] = field(default_factory=dict)
+    nm_clusters: dict[str, NmCluster] = field(default_factory=dict)
     splices: dict[str, Splice] = field(default_factory=dict)
     inline_connectors: dict[str, InlineConnector] = field(default_factory=dict)
     wires: dict[str, Wire] = field(default_factory=dict)
@@ -149,6 +183,10 @@ class ArchitectureGraph:
     routings: dict[str, SignalRouting] = field(default_factory=dict)
     pinouts: dict[str, PinoutMapping] = field(default_factory=dict)
     io_allocations: dict[str, IOAllocation] = field(default_factory=dict)
+    service_endpoints: dict[str, ServiceEndpoint] = field(default_factory=dict)
+    service_instances: dict[str, ServiceInstance] = field(default_factory=dict)
+    ethernet_flows: dict[str, EthernetFlow] = field(default_factory=dict)
+    diagnostic_paths: dict[str, DiagnosticPath] = field(default_factory=dict)
     features: dict[str, FeatureFlag] = field(default_factory=dict)
     variants: dict[str, VehicleVariant] = field(default_factory=dict)
     fmea_ratings: dict[str, FmeaRating] = field(default_factory=dict)
@@ -170,6 +208,16 @@ class ArchitectureGraph:
     fmeda_entries: dict[str, FmedaEntry] = field(default_factory=dict)
     fault_scenarios: dict[str, FaultScenario] = field(default_factory=dict)
     fault_runs: dict[str, FaultRun] = field(default_factory=dict)
+    # Schema 1.5 cybersecurity / IDPS layer (ADR 0044 & ADR 0047)
+    security_zones: dict[str, SecurityZone] = field(default_factory=dict)
+    trust_boundaries: dict[str, TrustBoundary] = field(default_factory=dict)
+    access_rules: dict[str, SecurityAccessRule] = field(default_factory=dict)
+    cyber_assets: dict[str, CyberAsset] = field(default_factory=dict)
+    security_data_flows: dict[str, SecurityDataFlow] = field(default_factory=dict)
+    threat_scenarios: dict[str, ThreatScenario] = field(default_factory=dict)
+    cybersecurity_goals: dict[str, CybersecurityGoal] = field(default_factory=dict)
+    security_controls: dict[str, SecurityControl] = field(default_factory=dict)
+    idps_pipelines: dict[str, IdpsPipeline] = field(default_factory=dict)
 
     # Derived indexes (deterministically populated during graph build)
     frame_bindings_by_bus: dict[str, list[CommunicationBinding]] = field(default_factory=dict)
@@ -193,6 +241,13 @@ class ArchitectureGraph:
     def safety_records(self) -> Iterator[tuple[str, str, StrictModel]]:
         """Yield stable IDs, graph kinds and authored Schema 1.4 safety records."""
         for collection, kind in SAFETY_COLLECTION_KINDS:
+            records: dict[str, StrictModel] = getattr(self, collection)
+            for entity_id in sorted(records):
+                yield entity_id, kind, records[entity_id]
+
+    def security_records(self) -> Iterator[tuple[str, str, StrictModel]]:
+        """Yield stable IDs, graph kinds and authored Schema 1.5 security records."""
+        for collection, kind in SECURITY_COLLECTION_KINDS:
             records: dict[str, StrictModel] = getattr(self, collection)
             for entity_id in sorted(records):
                 yield entity_id, kind, records[entity_id]
@@ -495,6 +550,10 @@ def build_graph(
                 if not bucket or bucket[-1] is not frm:
                     bucket.append(frm)
 
+    for pdu in project.pdus:
+        if register_entity(pdu.id, "pdu", pdu.asil.value):
+            graph.pdus[pdu.id] = pdu
+
     for svc in project.services:
         if register_entity(svc.id, "service", svc.asil.value):
             graph.services[svc.id] = svc
@@ -506,6 +565,10 @@ def build_graph(
     for dtc in project.dtcs:
         if register_entity(dtc.id, "diagnostic_dtc", dtc.asil.value):
             graph.dtcs[dtc.id] = dtc
+
+    for uds in project.diagnostic_services:
+        if register_entity(uds.id, "diagnostic_service", uds.asil.value):
+            graph.diagnostic_services[uds.id] = uds
 
     for ecu in project.ecus:
         if register_entity(ecu.id, "ecu", ecu.asil_capability.value):
@@ -522,6 +585,10 @@ def build_graph(
     for link in project.ethernet_links:
         if register_entity(link.id, "ethernet_link", link.asil.value):
             graph.ethernet_links[link.id] = link
+
+    for nm in project.nm_clusters:
+        if register_entity(nm.id, "nm_cluster", nm.asil.value):
+            graph.nm_clusters[nm.id] = nm
 
     for pdom in project.power_domains:
         if not register_entity(pdom.id, "power_domain", pdom.asil.value):
@@ -609,6 +676,29 @@ def build_graph(
     for pinout in project.pinout_mappings:
         if register_entity(pinout.id, "pinout_mapping", pinout.asil.value):
             graph.pinouts[pinout.id] = pinout
+
+    # Schema 1.5 deployment & security collections share the global ID namespace.
+    for svc_ep in project.service_endpoints:
+        if register_entity(svc_ep.id, "service_endpoint", svc_ep.asil.value):
+            graph.service_endpoints[svc_ep.id] = svc_ep
+
+    for svci in project.service_instances:
+        if register_entity(svci.id, "service_instance", svci.asil.value):
+            graph.service_instances[svci.id] = svci
+
+    for flow in project.ethernet_flows:
+        if register_entity(flow.id, "ethernet_flow", flow.asil.value):
+            graph.ethernet_flows[flow.id] = flow
+
+    for dpath in project.diagnostic_paths:
+        if register_entity(dpath.id, "diagnostic_path", dpath.asil.value):
+            graph.diagnostic_paths[dpath.id] = dpath
+
+    for key, kind in SECURITY_COLLECTION_KINDS:
+        sec_map: dict[str, object] = getattr(graph, key)
+        for item in getattr(project, key):
+            if register_entity(item.id, kind, None):
+                sec_map[item.id] = item
 
     # 2. Validate variants & feature flag bindings
     def check_variants(
@@ -2245,6 +2335,9 @@ def build_graph(
         if con.target is not None:
             check_variants(con.target, con.id, con_loc)
     _validate_safety_references(graph, errors, project.inactive_ids)
+    _validate_schema_1_5_references(
+        graph, errors, project.inactive_ids, check_variants, check_req_refs
+    )
 
     for issue in validate_design(graph):
         if is_native_architecture_schema(graph.config.schema_version) and issue.code.startswith(
@@ -2431,3 +2524,183 @@ def _validate_safety_references(
                             entity_id=fm_id,
                         )
                     )
+
+
+def _validate_schema_1_5_references(
+    graph: ArchitectureGraph,
+    errors: list[Diagnostic],
+    inactive_ids: frozenset[str],
+    check_variants: object,
+    check_req_refs: object,
+) -> None:
+    """Resolve Schema 1.5 communication, SOA, Ethernet QoS, diagnostic, and security references."""
+    assert callable(check_variants)
+    assert callable(check_req_refs)
+
+    def ref(owner: str, target: str | None, pool: dict[str, object] | None, edge: str) -> None:
+        if target is None or target == "":
+            return
+        if target in inactive_ids:
+            return
+        exists = target in pool if pool is not None else graph.nx_graph.has_node(target)
+        if not exists:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-REF",
+                    message=f"'{owner}' references unknown entity '{target}'",
+                    location=graph.location_of(owner),
+                    entity_id=owner,
+                )
+            )
+            return
+        graph.nx_graph.add_edge(owner, target, kind=edge)
+
+    def refs(
+        owner: str, targets: Sequence[str], pool: dict[str, object] | None, edge: str
+    ) -> None:
+        for target in targets:
+            ref(owner, target, pool, edge)
+
+    ecus: dict[str, object] = dict(graph.ecus)
+    buses: dict[str, object] = dict(graph.buses)
+    signals: dict[str, object] = dict(graph.signals)
+    pdus: dict[str, object] = dict(graph.pdus)
+    services: dict[str, object] = dict(graph.services)
+    endpoints: dict[str, object] = dict(graph.service_endpoints)
+    dids: dict[str, object] = dict(graph.dids)
+    dtcs: dict[str, object] = dict(graph.dtcs)
+    uds_services: dict[str, object] = dict(graph.diagnostic_services)
+    evid: dict[str, object] = dict(graph.verification_evidences)
+    zones: dict[str, object] = dict(graph.security_zones)
+    boundaries: dict[str, object] = dict(graph.trust_boundaries)
+    assets: dict[str, object] = dict(graph.cyber_assets)
+    flows: dict[str, object] = dict(graph.security_data_flows)
+    threats: dict[str, object] = dict(graph.threat_scenarios)
+    controls: dict[str, object] = dict(graph.security_controls)
+
+    # Frame.pdu_refs and NetworkBus.allowed_vlan_routers
+    for frm in graph.sorted_values(graph.frames):
+        for pdu_ref in frm.pdu_refs:
+            ref(frm.id, pdu_ref, pdus, "PACKS_PDU")
+            if pdu_ref in graph.pdus:
+                for sig_ref in graph.pdus[pdu_ref].signal_refs:
+                    bucket = graph.frames_by_signal.setdefault(sig_ref, [])
+                    if frm not in bucket:
+                        bucket.append(frm)
+
+    for bus in graph.sorted_values(graph.buses):
+        refs(bus.id, bus.allowed_vlan_routers, ecus, "ALLOWED_VLAN_ROUTER")
+
+    for pdu in graph.sorted_values(graph.pdus):
+        check_variants(pdu.variants, pdu.id, graph.location_of(pdu.id))
+        check_req_refs(pdu.id, pdu.req_refs)
+        refs(pdu.id, pdu.signal_refs, signals, "PDU_PACKS_SIGNAL")
+        ref(pdu.id, pdu.alive_counter_signal_ref, signals, "PDU_ALIVE_COUNTER")
+
+    for nm in graph.sorted_values(graph.nm_clusters):
+        check_variants(nm.variants, nm.id, graph.location_of(nm.id))
+        check_req_refs(nm.id, nm.req_refs)
+        ref(nm.id, nm.bus_ref, buses, "NM_MANAGES_BUS")
+        refs(nm.id, nm.sleep_allowed_pdu_refs, pdus, "NM_SLEEP_ALLOWED_PDU")
+        refs(nm.id, nm.wake_ecu_refs, ecus, "NM_WAKE_ECU")
+
+    for ep in graph.sorted_values(graph.service_endpoints):
+        check_variants(ep.variants, ep.id, graph.location_of(ep.id))
+        check_req_refs(ep.id, ep.req_refs)
+        ref(ep.id, ep.ecu_ref, ecus, "ENDPOINT_ON_ECU")
+        ref(ep.id, ep.bus_ref, buses, "ENDPOINT_ON_BUS")
+
+    for svci in graph.sorted_values(graph.service_instances):
+        check_variants(svci.variants, svci.id, graph.location_of(svci.id))
+        check_req_refs(svci.id, svci.req_refs)
+        ref(svci.id, svci.service_ref, services, "INSTANCE_OF_SERVICE")
+        ref(svci.id, svci.provider_ecu_ref, ecus, "PROVIDED_BY_ECU")
+        ref(svci.id, svci.provider_endpoint_ref, endpoints, "PROVIDED_AT_ENDPOINT")
+        for sub in svci.consumers:
+            ref(svci.id, sub.consumer_ecu_ref, ecus, "CONSUMED_BY_ECU")
+            ref(svci.id, sub.consumer_endpoint_ref, endpoints, "CONSUMED_AT_ENDPOINT")
+
+    for flow in graph.sorted_values(graph.ethernet_flows):
+        check_variants(flow.variants, flow.id, graph.location_of(flow.id))
+        check_req_refs(flow.id, flow.req_refs)
+        ref(flow.id, flow.source_ecu_ref, ecus, "ETH_FLOW_SOURCE")
+        refs(flow.id, flow.dest_ecu_refs, ecus, "ETH_FLOW_DEST")
+
+    for uds in graph.sorted_values(graph.diagnostic_services):
+        check_variants(uds.variants, uds.id, graph.location_of(uds.id))
+        check_req_refs(uds.id, uds.req_refs)
+        refs(uds.id, uds.did_refs, dids, "UDS_ACCESSES_DID")
+        refs(uds.id, uds.dtc_refs, dtcs, "UDS_ACCESSES_DTC")
+
+    for dpath in graph.sorted_values(graph.diagnostic_paths):
+        check_variants(dpath.variants, dpath.id, graph.location_of(dpath.id))
+        check_req_refs(dpath.id, dpath.req_refs)
+        ref(dpath.id, dpath.requester_ecu_ref, ecus, "DIAG_REQUESTER")
+        ref(dpath.id, dpath.target_ecu_ref, ecus, "DIAG_TARGET")
+        refs(dpath.id, dpath.gateway_ecu_refs, ecus, "DIAG_GATEWAY")
+        refs(dpath.id, dpath.request_bus_refs, buses, "DIAG_REQUEST_BUS")
+        refs(dpath.id, dpath.response_bus_refs, buses, "DIAG_RESPONSE_BUS")
+        refs(dpath.id, dpath.service_refs, uds_services, "DIAG_EXPOSES_SERVICE")
+
+    # Security layer (security/, ISO/SAE 21434)
+    for zone in graph.sorted_values(graph.security_zones):
+        check_variants(zone.variants, zone.id, graph.location_of(zone.id))
+        check_req_refs(zone.id, zone.req_refs)
+        refs(zone.id, zone.ecu_refs, ecus, "ZONE_CONTAINS_ECU")
+        refs(zone.id, zone.bus_refs, buses, "ZONE_CONTAINS_BUS")
+
+    for bnd in graph.sorted_values(graph.trust_boundaries):
+        check_variants(bnd.variants, bnd.id, graph.location_of(bnd.id))
+        check_req_refs(bnd.id, bnd.req_refs)
+        ref(bnd.id, bnd.zone_a_ref, zones, "BOUNDARY_ZONE")
+        ref(bnd.id, bnd.zone_b_ref, zones, "BOUNDARY_ZONE")
+        refs(bnd.id, bnd.gateway_ecu_refs, ecus, "BOUNDARY_GATEWAY")
+
+    for rule in graph.sorted_values(graph.access_rules):
+        check_variants(rule.variants, rule.id, graph.location_of(rule.id))
+        check_req_refs(rule.id, rule.req_refs)
+        ref(rule.id, rule.source_zone_ref, zones, "RULE_SOURCE_ZONE")
+        ref(rule.id, rule.target_zone_ref, zones, "RULE_TARGET_ZONE")
+        ref(rule.id, rule.boundary_ref, boundaries, "RULE_ON_BOUNDARY")
+
+    for asset in graph.sorted_values(graph.cyber_assets):
+        check_variants(asset.variants, asset.id, graph.location_of(asset.id))
+        check_req_refs(asset.id, asset.req_refs)
+        refs(asset.id, asset.target_entity_refs, None, "ASSET_TARGETS")
+
+    for dflow in graph.sorted_values(graph.security_data_flows):
+        check_variants(dflow.variants, dflow.id, graph.location_of(dflow.id))
+        check_req_refs(dflow.id, dflow.req_refs)
+        ref(dflow.id, dflow.source_ref, None, "SEC_FLOW_SOURCE")
+        ref(dflow.id, dflow.target_ref, None, "SEC_FLOW_TARGET")
+        refs(dflow.id, dflow.asset_refs, assets, "SEC_FLOW_CARRIES_ASSET")
+        refs(dflow.id, dflow.bus_refs, buses, "SEC_FLOW_ON_BUS")
+        refs(dflow.id, dflow.auth_control_refs, controls, "SEC_FLOW_AUTHENTICATED_BY")
+
+    for threat in graph.sorted_values(graph.threat_scenarios):
+        check_variants(threat.variants, threat.id, graph.location_of(threat.id))
+        check_req_refs(threat.id, threat.req_refs)
+        refs(threat.id, threat.asset_refs, assets, "THREAT_TARGETS_ASSET")
+
+    for goal in graph.sorted_values(graph.cybersecurity_goals):
+        check_variants(goal.variants, goal.id, graph.location_of(goal.id))
+        check_req_refs(goal.id, goal.req_refs)
+        refs(goal.id, goal.threat_refs, threats, "CSG_MITIGATES_THREAT")
+        refs(goal.id, goal.control_refs, controls, "CSG_IMPLEMENTED_BY")
+        refs(goal.id, goal.evidence_refs, evid, "VERIFIED_BY")
+
+    for ctrl in graph.sorted_values(graph.security_controls):
+        check_variants(ctrl.variants, ctrl.id, graph.location_of(ctrl.id))
+        check_req_refs(ctrl.id, ctrl.req_refs)
+        refs(ctrl.id, ctrl.protected_refs, None, "CONTROL_PROTECTS")
+        refs(ctrl.id, ctrl.evidence_refs, evid, "VERIFIED_BY")
+
+    for idps in graph.sorted_values(graph.idps_pipelines):
+        check_variants(idps.variants, idps.id, graph.location_of(idps.id))
+        check_req_refs(idps.id, idps.req_refs)
+        refs(idps.id, idps.sensor_ecu_refs, ecus, "IDPS_SENSOR")
+        ref(idps.id, idps.correlator_ecu_ref, ecus, "IDPS_CORRELATOR")
+        ref(idps.id, idps.upload_ecu_ref, ecus, "IDPS_UPLOAD")
+        refs(idps.id, idps.event_flow_refs, flows, "IDPS_EVENT_FLOW")
+        refs(idps.id, idps.upload_flow_refs, flows, "IDPS_UPLOAD_FLOW")
+        refs(idps.id, idps.asset_refs, assets, "IDPS_MONITORS_ASSET")

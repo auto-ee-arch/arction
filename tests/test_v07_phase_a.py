@@ -72,19 +72,19 @@ def _minimal_project(root: Path, schema: str) -> Path:
 
 
 def test_schema_1_4_version_bounds_and_native_predicate() -> None:
-    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4")
-    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.4"
-    assert DEFAULT_SCHEMA_VERSION == "1.4"
-    for native in ("1.2", "1.3", "1.4"):
+    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5")
+    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.5"
+    assert DEFAULT_SCHEMA_VERSION == "1.5"
+    for native in ("1.2", "1.3", "1.4", "1.5"):
         assert is_native_architecture_schema(native) is True
-    assert is_future_schema_version("1.4") is False
-    assert is_future_schema_version("1.5") is True
+    assert is_future_schema_version("1.5") is False
+    assert is_future_schema_version("1.6") is True
 
 
 def test_init_defaults_to_schema_1_4(tmp_path: Path) -> None:
     root = initialize_project(tmp_path / "New")
     loaded = load_project(root)
-    assert loaded.config.schema_version == "1.4"
+    assert loaded.config.schema_version == "1.5"
     assert loaded.errors == []
 
 
@@ -453,16 +453,16 @@ def test_reg_014_example1_1_2_to_1_4_preserves_ids_and_refs(tmp_path: Path) -> N
 
 
 def test_reg_014_future_schema_1_5_read_only_zero_bytes(tmp_path: Path) -> None:
-    root = _minimal_project(tmp_path / "future", "1.5")
+    root = _minimal_project(tmp_path / "future", "1.6")
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     loaded = load_project(root)
-    assert loaded.future_schema_version == "1.5"
+    assert loaded.future_schema_version == "1.6"
     assert any(e.code == "LOAD-FUTURE-SCHEMA" for e in loaded.errors)
     session = ProjectSession(root)
     assert session.read_only is True
     with pytest.raises(ValueError, match="LOAD-FUTURE-SCHEMA"):
         session.call("project.save", {"version": session.version})
     with pytest.raises(ValueError, match="LOAD-FUTURE-SCHEMA"):
-        preview_migration(root, target_version="1.4")
+        preview_migration(root, target_version="1.5")
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
     assert not (root / ".arction").exists() or not any((root / ".arction").iterdir())

@@ -24,6 +24,7 @@ from arction.cli_commands import (
     run_drc_on_graphs as _run_drc_on_graphs,
 )
 from arction.cli_commands.alm import alm_app
+from arction.cli_commands.alternatives import alternative_app, compare_alternatives_cmd
 from arction.cli_commands.analyze import analyze_app
 from arction.cli_commands.init import init_cmd
 from arction.cli_commands.migration import migrate_cmd
@@ -89,6 +90,8 @@ app.add_typer(safety_app, name="safety")
 app.add_typer(sysml_app, name="sysml")
 app.add_typer(alm_app, name="alm")
 app.add_typer(variants_app, name="variants")
+app.add_typer(alternative_app, name="alternative")
+app.command("compare-alternatives")(compare_alternatives_cmd)
 app.command("trace")(trace_cmd)
 app.command("init")(init_cmd)
 app.command("migrate")(migrate_cmd)

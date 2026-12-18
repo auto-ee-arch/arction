@@ -66,11 +66,27 @@ class _Context:
             for cid in fn.component_refs:
                 self.implementers.setdefault(cid, []).append(fn.id)
         self.binding_bus: dict[str, str] = {}
+        self.binding_ecus: dict[str, list[str]] = {}
         for binding in graph.comm_bindings.values():
             if binding.frame_binding is not None:
-                self.binding_bus[binding.id] = binding.frame_binding.bus_ref
+                fb = binding.frame_binding
+                self.binding_bus[binding.id] = fb.bus_ref
+                self.binding_ecus[binding.id] = [fb.tx_ecu_ref, *fb.rx_ecu_refs]
             elif binding.service_binding is not None:
-                self.binding_bus[binding.id] = binding.service_binding.bus_ref
+                sb = binding.service_binding
+                self.binding_bus[binding.id] = sb.bus_ref
+                self.binding_ecus[binding.id] = [sb.provider_ecu_ref, *sb.consumer_ecu_refs]
+        self.pdus_by_signal: dict[str, list[str]] = {}
+        for pdu in graph.sorted_values(graph.pdus):
+            for sig_ref in pdu.signal_refs:
+                self.pdus_by_signal.setdefault(sig_ref, []).append(pdu.id)
+        self.frames_by_pdu: dict[str, list[str]] = {}
+        for frm in graph.sorted_values(graph.frames):
+            for pdu_ref in frm.pdu_refs:
+                self.frames_by_pdu.setdefault(pdu_ref, []).append(frm.id)
+        self.instances_by_service: dict[str, list[str]] = {}
+        for svci in graph.sorted_values(graph.service_instances):
+            self.instances_by_service.setdefault(svci.service_ref, []).append(svci.id)
         self.routes_by_ref: dict[str, list[str]] = {}
         for route in graph.sorted_values(graph.routings):
             for ref in {route.signal_ref, route.frame_ref, route.target_frame_ref}:
@@ -105,10 +121,14 @@ class _Context:
         g = self.graph
         for coll in (
             g.requirements, g.functions, g.components, g.chains, g.signals, g.services,
-            g.frames, g.ecus, g.buses, g.allocations, g.comm_bindings, g.routings,
-            g.power_domains, g.fuse_channels, g.safety_goals, g.safety_mechanisms,
-            g.timing_constraints, g.sequences, g.fsrs, g.tsrs, g.fmeda_entries,
-            g.fault_scenarios, g.common_cause_groups,
+            g.frames, g.pdus, g.ecus, g.buses, g.nm_clusters, g.allocations, g.comm_bindings,
+            g.routings, g.service_endpoints, g.service_instances, g.ethernet_flows,
+            g.diagnostic_services, g.diagnostic_paths, g.power_domains, g.fuse_channels,
+            g.safety_goals, g.safety_mechanisms, g.timing_constraints, g.sequences, g.fsrs,
+            g.tsrs, g.fmeda_entries, g.fault_scenarios, g.common_cause_groups,
+            g.security_zones, g.trust_boundaries, g.access_rules, g.cyber_assets,
+            g.security_data_flows, g.threat_scenarios, g.cybersecurity_goals,
+            g.security_controls, g.idps_pipelines,
         ):
             obj = coll.get(entity_id)
             if obj is not None:
@@ -136,19 +156,60 @@ class _Context:
         return out
 
     def interface_fanout(self, iface: str) -> list[tuple[str, str]]:
-        """Frames, bindings, buses and routings carrying an interface."""
+        """PDUs, frames, SOA instances/endpoints, bindings, buses, ECUs, and routings."""
         out: list[tuple[str, str]] = []
-        frames = self.bindings.frames_by_signal.get(iface, [])
+        frames = list(self.bindings.frames_by_signal.get(iface, []))
+        # Schema 1.5 Signal -> PDU -> Frame chain (ADR 0046 / ADR 0048)
+        for pdu_id in self.pdus_by_signal.get(iface, []):
+            out.append((pdu_id, f"packs {iface}"))
+            for frm_id in self.frames_by_pdu.get(pdu_id, []):
+                if frm_id not in frames:
+                    frames.append(frm_id)
         for frame_id in frames:
             out.append((frame_id, f"packs {iface}"))
+        # Bindings (direct and via PDU-backed frames)
+        seen_bindings: set[str] = set()
         for bid in self.bindings.bindings_for(iface):
+            seen_bindings.add(bid)
+        for frm_id in frames:
+            for bind in self.graph.frame_bindings_by_frame.get(frm_id, ()):
+                seen_bindings.add(bind.id)
+        for bid in sorted(seen_bindings):
             out.append((bid, f"binds {iface}"))
             bus = self.binding_bus.get(bid)
             if bus is not None:
                 out.append((bus, f"carries {bid}"))
+            for ecu_id in self.binding_ecus.get(bid, []):
+                out.append((ecu_id, f"endpoint of {bid}"))
+        # Schema 1.5 ServiceInterface -> ServiceInstance -> ServiceEndpoint -> Bus/ECU
+        for svci_id in self.instances_by_service.get(iface, []):
+            svci = self.graph.service_instances.get(svci_id)
+            if svci is None:
+                continue
+            out.append((svci_id, f"instance of {iface}"))
+            out.append((svci.provider_ecu_ref, f"provides {svci_id}"))
+            out.append((svci.provider_endpoint_ref, f"endpoint of {svci_id}"))
+            prov_ep = self.graph.service_endpoints.get(svci.provider_endpoint_ref)
+            if prov_ep is not None:
+                out.append((prov_ep.bus_ref, f"carries {svci_id}"))
+            for sub in svci.consumers:
+                out.append((sub.consumer_ecu_ref, f"consumes {svci_id}"))
+                if sub.consumer_endpoint_ref is not None:
+                    out.append((sub.consumer_endpoint_ref, f"consumer endpoint of {svci_id}"))
+                    c_ep = self.graph.service_endpoints.get(sub.consumer_endpoint_ref)
+                    if c_ep is not None:
+                        out.append((c_ep.bus_ref, f"carries {svci_id}"))
+        # Signal routings (including source/target buses, gateway ECU, and target frame)
         for ref in [iface, *frames]:
-            for route in self.routes_by_ref.get(ref, []):
-                out.append((route, f"routes {ref}"))
+            for route_id in self.routes_by_ref.get(ref, []):
+                out.append((route_id, f"routes {ref}"))
+                route = self.graph.routings.get(route_id)
+                if route is not None:
+                    out.append((route.gateway_ecu_ref, f"gateway for {route_id}"))
+                    out.append((route.source_bus_ref, f"source bus of {route_id}"))
+                    out.append((route.target_bus_ref, f"target bus of {route_id}"))
+                    if route.target_frame_ref is not None:
+                        out.append((route.target_frame_ref, f"target frame of {route_id}"))
         return out
 
     def footprints(self) -> dict[str, set[str]]:

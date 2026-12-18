@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useMemo, useState } from 'react';
 import { ChevronUp, Plus, X } from 'lucide-react';
 import { type Data, type Draft, type State, initial, resolve, schemaFor, label } from './model';
 import { uniqueId } from './ids';
-import { isNativeArchitectureSchema } from '../lib/schemaVersion';
+import { isNativeArchitectureSchema, isSchema14 } from '../lib/schemaVersion';
 import { list } from './authoring';
 
 const ReferenceLabels = createContext(new Map<string, string>());
@@ -531,6 +531,8 @@ export function Fields({
   const { root, schema } = schemaFor(project, draft.kind);
   const original = project.rows.find((r) => r.id === draft.id);
   const nativeSchema = isNativeArchitectureSchema(project.rows[0]?.data.schema_version);
+  const newReview = draft.create && isSchema14(project.rows[0]?.data.schema_version)
+    && draft.kind === 'fmea_ratings';
   const nestedKeys = nativeSchema
     ? ['channels']
     : ['channels', 'connectors', 'wires', 'splices', 'inline_connectors'];
@@ -556,11 +558,17 @@ export function Fields({
         : data;
     change({ ...draft, data: nextData });
   };
-  const shared = { project, root, schema, value: draft.data, change: edit, hiddenFields: managedFields(draft.kind) };
+  // A new 1.4 rating can start unscored. Review commands own all subsequent
+  // values and record them in the audit history, including the first scores.
+  const hiddenFields = newReview
+    ? Object.keys(resolve(root, schema).properties).filter(k => k !== 'failure_mode_id')
+    : managedFields(draft.kind);
+  const shared = { project, root, schema, value: draft.data, change: edit, hiddenFields };
   return (
     <Editing.Provider value={draft.data}>
       <ReferenceLabels.Provider value={labels}>
         <ProtectedIDs.Provider value={ids}>
+          {newReview && <p className="inspectorMixedNote" role="note">{fmeaReviewHint}</p>}
           <ObjectFields
             {...shared}
             advanced={draft.create ? 'basic' : undefined}
@@ -594,6 +602,9 @@ export function Fields({
     </Editing.Provider>
   );
 }
+
+export const fmeaReviewHint =
+  'Use Safety → FMEA Actions to record scores, actions and review decisions with their audit history.';
 
 const protectedFields: Record<string, string[]> = {
   requirements: ['suspect_review', 'suspect_reason', 'content_hash'],

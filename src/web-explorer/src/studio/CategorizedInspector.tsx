@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, RotateCcw, Search, Sparkles } from 'lucide-react';
 import { describeFieldHint, validateFieldInput } from './fieldValidation';
-import { Fields } from './Fields';
+import { isSchema14 } from '../lib/schemaVersion';
+import { Fields, fmeaReviewHint, managedFields } from './Fields';
 import {
   type Data,
   type Draft,
@@ -159,6 +160,17 @@ export interface CategorizedInspectorProps {
 
 const MIXED_SENTINEL = Symbol('MIXED');
 
+// Multi-selection normally uses project.batch. These changes require a domain
+// command that also updates related objects and their review history.
+function editingHint(kind: string, multiple: boolean): string | undefined {
+  if (kind === 'fmea_ratings') return fmeaReviewHint;
+  if (!multiple) return;
+  if (kind === 'requirements')
+    return 'Select one requirement at a time to track downstream reviews.';
+  if (kind === 'operational_scenarios' || kind === 'hazards')
+    return 'Select one HARA source at a time to invalidate affected approvals and record the change.';
+}
+
 function sharedFieldValue(rows: readonly Row[], field: string): unknown {
   if (!rows.length) return undefined;
   const first = rows[0]!.data[field];
@@ -174,7 +186,7 @@ function sharedFieldValue(rows: readonly Row[], field: string): unknown {
 export function CategorizedInspector({
   project,
   rows,
-  readOnly,
+  readOnly: previewOnly,
   activeTab,
   onTabChange,
   focusField,
@@ -194,6 +206,12 @@ export function CategorizedInspector({
   const isMulti = rows.length > 1;
   const sameKind = isMulti && rows.every((r) => r.kind === primary?.kind);
   const schemaVersion = String(project.rows[0]?.data.schema_version ?? '1.2');
+  const restriction = primary && (!isMulti || sameKind) && isSchema14(schemaVersion)
+    ? editingHint(primary.kind, isMulti) : undefined;
+  const readOnly = previewOnly || !!restriction;
+  // Keep incomplete drafts repairable before the first review can be located by ID.
+  const repairRating = !previewOnly && !isMulti && !!restriction &&
+    primary?.kind === 'fmea_ratings' && primary.id.startsWith('@draft:');
   const selectionKey = rows.map((r) => r.id).join('|');
 
   // Clear stale per-field local drafts whenever selection changes so fast switching never cross-writes (UX05-AC2)
@@ -215,8 +233,10 @@ export function CategorizedInspector({
 
   const allProperties = useMemo(() => {
     if (!schemaBundle?.schema?.properties) return [];
-    return Object.entries<Data>(schemaBundle.schema.properties).filter(([k]) => k !== 'design_scope');
-  }, [schemaBundle]);
+    const hidden = managedFields(primary?.kind ?? '');
+    return Object.entries<Data>(schemaBundle.schema.properties)
+      .filter(([k]) => k !== 'design_scope' && !hidden.includes(k));
+  }, [schemaBundle, primary]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<InspectorTab, number> = {
@@ -309,8 +329,14 @@ export function CategorizedInspector({
     return tabForField(fieldName) === activeTab;
   });
 
+  function fieldLocked(fieldName: string) {
+    if (readOnly) return !(repairRating && fieldName === 'failure_mode_id');
+    return !primary!.id.startsWith('@draft:') &&
+      (fieldName === 'id' || fieldName === 'failure_mode_id' || fieldName === 'schema_version');
+  }
+
   async function commitSingleScalar(fieldName: string, fieldSchema: Data, rawText: string) {
-    if (readOnly || !primary) return;
+    if (!primary || fieldLocked(fieldName)) return;
     const resolved = resolve(schemaBundle!.root, fieldSchema, primary.data[fieldName]);
     const required = Boolean(schemaBundle?.schema?.required?.includes(fieldName));
     const check = validateFieldInput(fieldName, rawText, resolved, {
@@ -386,10 +412,7 @@ export function CategorizedInspector({
   function renderScalarControl(fieldName: string, fieldSchema: Data) {
     const resolved = resolve(schemaBundle!.root, fieldSchema, primary!.data[fieldName]);
     const required = Boolean(schemaBundle?.schema?.required?.includes(fieldName));
-    const locked =
-      readOnly ||
-      (!primary!.id.startsWith('@draft:') &&
-        (fieldName === 'id' || fieldName === 'failure_mode_id' || fieldName === 'schema_version'));
+    const locked = fieldLocked(fieldName);
 
     const sharedVal = isMulti ? sharedFieldValue(rows, fieldName) : primary!.data[fieldName];
     const isMixed = sharedVal === MIXED_SENTINEL;
@@ -424,6 +447,9 @@ export function CategorizedInspector({
       }
       const singleSchema: Data = {
         ...schemaBundle!.schema,
+        // The remaining top-level properties belong to other controls. They
+        // must never appear as removable unknown fields in this projection.
+        additionalProperties: true,
         properties: { [fieldName]: fieldSchema },
         required: required ? [fieldName] : [],
       };
@@ -440,23 +466,25 @@ export function CategorizedInspector({
           }}
         >
           <summary>{label(fieldName)}</summary>
-          <Fields
-            project={{
-              ...project,
-              schemas: {
-                ...project.schemas,
-                [project.layers[primary!.kind] ?? 'project']:
-                  primary!.kind === 'project'
-                    ? singleSchema
-                    : {
-                        ...schemaBundle!.root,
-                        properties: { [primary!.kind]: { items: singleSchema } },
-                      },
-              },
-            }}
-            draft={primary!}
-            change={(next) => void commitComplexDraft(next)}
-          />
+          <fieldset disabled={readOnly} style={{ display: 'contents' }}>
+            <Fields
+              project={{
+                ...project,
+                schemas: {
+                  ...project.schemas,
+                  [project.layers[primary!.kind] ?? 'project']:
+                    primary!.kind === 'project'
+                      ? singleSchema
+                      : {
+                          ...schemaBundle!.root,
+                          properties: { [primary!.kind]: { items: singleSchema } },
+                        },
+                },
+              }}
+              draft={primary!}
+              change={(next) => void commitComplexDraft(next)}
+            />
+          </fieldset>
         </details>
       );
     }
@@ -480,6 +508,7 @@ export function CategorizedInspector({
             disabled={locked}
             value={isMixed && !hasLocal ? '__MIXED__' : displayString}
             onChange={(e) => {
+              if (locked) return;
               const raw = e.target.value;
               if (raw === '__MIXED__') return;
               const matched = opts.find((o: unknown) => String(o) === raw);
@@ -691,6 +720,7 @@ export function CategorizedInspector({
       </div>
 
       <div className="inspectorBody">
+        {restriction && <p className="inspectorMixedNote" role="note">{restriction}</p>}
         {activeTab === 'Changes' && !normalizedQuery ? (
           <div className="inspectorSection">
             <p>
@@ -774,7 +804,7 @@ export function CategorizedInspector({
 
       <footer className="inspectorStickyFooter inline" aria-label="Inspector status footer">
         <span className="revBadge" data-status={valStatus}>
-          {readOnly
+          {repairRating ? 'Failure mode ID only' : readOnly
             ? 'READ-ONLY'
             : valStatus === 'pending'
               ? `Validating v${project.version}…`

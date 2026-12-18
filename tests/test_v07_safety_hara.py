@@ -235,6 +235,11 @@ def test_migrate_hara_drafts_example(session: ProjectSession, project: Path) -> 
     assert graph.operational_scenarios[he04.scenario_ref or ""].name == "Following"
     for event in graph.hazardous_events.values():
         assert event.approved_asil is None  # never auto-approved
+    for goal in graph.safety_goals.values():
+        event = graph.hazardous_events[goal.hazardous_event_refs[0]]
+        source = graph.requirements[goal.source_req_ref]
+        assert event.source_req_ref == source.id and goal.req_refs == [source.id]
+        assert event.original_text == goal.original_text == source.description
     # Requirements are untouched; no stale-approval findings for unapproved drafts.
     assert session.sources["requirements/requirements.yaml"] == reqs_before
     assert drc(session, "DRC-SAF-011") == []
@@ -779,6 +784,18 @@ def test_import_sm01_sm76_from_spf_markdown(session: ProjectSession) -> None:
     report = result["report"]
     assert report["ratio"] == "76/76" and report["complete"] is True
     assert report["unexpected_codes"] == []
+    # Check every imported code, original text and failure mode directly against
+    # the review table, independently of the importer's own completeness report.
+    expected = {}
+    for line in SPF_REVIEW.read_text(encoding="utf-8").splitlines():
+        if line.startswith("|SM"):
+            code, failure, _, _, _, original = line.strip("|").split("|")
+            expected[code] = (original, [failure.split("`")[1]])
+    assert sorted(expected) == [f"SM{n:02d}" for n in range(1, 77)]
+    assert {
+        m.code: (m.original_text, m.failure_mode_ids)
+        for m in session.report.graphs["default"].safety_mechanisms.values()
+    } == expected
     sm01 = next(m for m in session.report.graphs["default"].safety_mechanisms.values()
                 if m.code == "SM01")
     assert sm01.original_text == "检查调度表丢周期；本地维持近光并保留手动雨刮"  # noqa: RUF001

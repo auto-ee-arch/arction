@@ -282,8 +282,15 @@ function Studio() {
   const focused = useRelatedObjects(project, preview, focusId);
   const separate = useRelatedObjects(project, preview, relatedId !== focusId ? relatedId : '');
   const related = relatedId === focusId ? focused : separate;
-  const functionFilterViews: readonly View[] = ['Functions', 'Interfaces', 'Network', 'Deployment', 'Topology'];
-  const showFunctionFilter = functionFilterViews.includes(view);
+  const primaryFunctionFilterViews: readonly View[] = ['Functions', 'Interfaces', 'Network'];
+  const secondaryFunctionFilterViews: readonly View[] = ['Deployment', 'Topology'];
+  const functionFilterViews: readonly View[] = [
+    ...primaryFunctionFilterViews,
+    ...secondaryFunctionFilterViews,
+  ];
+  const showFunctionFilter =
+    primaryFunctionFilterViews.includes(view) ||
+    (Boolean(focusId) && secondaryFunctionFilterViews.includes(view));
   const functionFilterOptions = useMemo(
     () =>
       source

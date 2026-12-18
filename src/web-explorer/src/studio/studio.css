@@ -316,9 +316,9 @@
   border-bottom: 1px solid var(--line);
 }
 .studio nav button {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 550;
-  padding: 7px 5px;
+  padding: 5px 5px;
 }
 .studio nav button.active {
   color: var(--teal);

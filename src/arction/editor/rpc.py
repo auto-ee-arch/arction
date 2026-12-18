@@ -8,6 +8,7 @@ import sys
 import threading
 from pathlib import Path
 
+from arction.analysis.tradeoff import compare_alternatives, render_tradeoff_markdown
 from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.editor.delivery import release, verify_release
 from arction.editor.documents import Record
@@ -138,6 +139,19 @@ def main(argv: list[str] | None = None) -> None:
                 }
             elif method == "exchange.matrix":
                 result = get_exchange_matrix()
+            elif method == "alternative.compare" and session is None:
+                raw_cands = params.get("candidates")
+                if not isinstance(raw_cands, list) or len(raw_cands) < 2:
+                    raise ValueError("Provide at least 2 candidates to compare.")
+                report = compare_alternatives(
+                    [dict(c) for c in raw_cands if isinstance(c, dict)],
+                    variant=str(params["variant"]) if params.get("variant") else None,
+                    operating_mode=str(params.get("operating_mode") or "typical"),
+                    policy_stage=(
+                        str(params["policy_stage"]) if params.get("policy_stage") else None
+                    ),
+                )
+                result = {"report": report, "markdown": render_tradeoff_markdown(report)}
             elif session is None:
                 raise ValueError("Open a project first.")
             elif method == "project.release":

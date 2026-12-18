@@ -15,7 +15,13 @@ from arction.core.loader import (
     schema_at_least,
 )
 from arction.drc.base import ValidationCancelledError
-from arction.editor import architecture_ops, safety_analysis_ops, safety_ops, variant_ops
+from arction.editor import (
+    alternative_ops,
+    architecture_ops,
+    safety_analysis_ops,
+    safety_ops,
+    variant_ops,
+)
 from arction.editor.documents import (
     LAYERS,
     NATIVE_LAYERS,
@@ -52,11 +58,24 @@ from arction.editor.routing_ops import (
 from arction.editor.sync import merge_sources
 from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
+from arction.schema.deployment import SCHEMA_1_5_DEPLOYMENT_COLLECTIONS
+from arction.schema.interfaces import SCHEMA_1_5_INTERFACE_COLLECTIONS
 from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
+from arction.schema.security import SCHEMA_1_5_SECURITY_COLLECTIONS
+from arction.schema.topology import SCHEMA_1_5_TOPOLOGY_COLLECTIONS
 
 NESTED = ("channels", "connectors", "wires", "splices", "inline_connectors")
 # Object kinds that only exist in Schema 1.4 (ADR 0039); hidden from 1.2/1.3 authoring.
 SCHEMA_1_4_KINDS = frozenset({*SCHEMA_1_4_SAFETY_COLLECTIONS, "constraints"})
+# Object kinds that only exist in Schema 1.5 (ADR 0044); hidden from <= 1.4 authoring.
+SCHEMA_1_5_KINDS = frozenset(
+    {
+        *SCHEMA_1_5_INTERFACE_COLLECTIONS,
+        *SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+        *SCHEMA_1_5_DEPLOYMENT_COLLECTIONS,
+        *SCHEMA_1_5_SECURITY_COLLECTIONS,
+    }
+)
 ValidationStatus = Literal["fresh", "pending", "cancelled", "stale"]
 EventCallback = Callable[[str, Record], None]
 
@@ -154,6 +173,7 @@ def _extension_handler(method: str) -> safety_ops.Handler | None:
         safety_analysis_ops.METHODS,
         architecture_ops.METHODS,
         variant_ops.METHODS,
+        alternative_ops.METHODS,
     ):
         handler = registry.get(method)
         if handler is not None:
@@ -400,6 +420,10 @@ class ProjectSession:
                 raise ValueError(
                     f"{kind} requires Schema 1.4. Use Upgrade schema to migrate this project."
                 )
+            if kind in SCHEMA_1_5_KINDS and not schema_at_least(schema_ver, "1.5"):
+                raise ValueError(
+                    f"{kind} requires Schema 1.5. Use Upgrade to 1.5 to migrate this project."
+                )
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -434,8 +458,20 @@ class ProjectSession:
         if method == "project.batch":
             # Resolve updates against the original snapshot. All writes below are
             # private until the entire batch has round-tripped successfully.
+            to_delete: list[Record] = []
             for entry in p["rows"]:
-                self._put(docs, by_id, entry, entry.get("create") or not entry.get("id"))
+                if entry.get("delete"):
+                    row = by_id.get(entry.get("id", ""))
+                    if row is None or row["kind"] == "project":
+                        raise ValueError(f"Cannot delete unknown entity {entry.get('id')!r}.")
+                    to_delete.append(row)
+                else:
+                    self._put(docs, by_id, entry, entry.get("create") or not entry.get("id"))
+            # Delete in reverse index order per (file, kind) so indices remain stable.
+            for row in sorted(
+                to_delete, key=lambda r: (r["file"], r["kind"], -int(r["index"]))
+            ):
+                del docs[row["file"]][row["kind"]][row["index"]]
         elif method in {
             "entity.create",
             "entity.update",
@@ -655,6 +691,8 @@ class ProjectSession:
             layers = NATIVE_LAYERS if native else LAYERS
             if not schema_at_least(schema_ver, "1.4"):
                 layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_4_KINDS}
+            if not schema_at_least(schema_ver, "1.5"):
+                layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_5_KINDS}
             return {
                 **self.state(),
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,

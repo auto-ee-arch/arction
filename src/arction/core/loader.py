@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
@@ -37,6 +38,32 @@ from arction.schema.requirements import RequirementsFile, RequirementStub
 from arction.schema.safety import FmeaRating, SafetyFile
 from arction.schema.topology import ECU, EthernetLink, NetworkBus, PowerDomain, TopologyFile
 from arction.schema.variants import FeatureFlag, VariantsFile, VehicleVariant
+
+SUPPORTED_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1", "1.2")
+MAX_SUPPORTED_SCHEMA_VERSION: Literal["1.2"] = "1.2"
+_SEMVER_RE = re.compile(r"^\d+(?:\.\d+)+$")
+
+
+def parse_schema_version(raw: object) -> tuple[int, ...] | None:
+    """Parse a dotted numeric schema version like '1.2' or '2.0'."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not _SEMVER_RE.fullmatch(text):
+        return None
+    return tuple(int(part) for part in text.split("."))
+
+
+def is_future_schema_version(raw: object) -> bool:
+    """Return True if raw is a valid semantic version strictly newer than supported maximum."""
+    parsed = parse_schema_version(raw)
+    ceiling = parse_schema_version(MAX_SUPPORTED_SCHEMA_VERSION)
+    if parsed is None or ceiling is None:
+        return False
+    width = max(len(parsed), len(ceiling))
+    lhs = parsed + (0,) * (width - len(parsed))
+    rhs = ceiling + (0,) * (width - len(ceiling))
+    return lhs > rhs
 
 
 @dataclass(frozen=True)
@@ -166,6 +193,7 @@ class LoadedProject:
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     all_locations: dict[str, list[SourceLocation]] = field(default_factory=dict)
     errors: list[Diagnostic] = field(default_factory=list)
+    future_schema_version: str | None = None
 
     def register_location(self, entity_id: str, loc: SourceLocation) -> None:
         self.all_locations.setdefault(entity_id, []).append(loc)
@@ -363,6 +391,34 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
                     location=SourceLocation(file="arction.yaml", line=1, column=1),
                 )
             ],
+        )
+
+    raw_schema_version = raw_cfg.get("schema_version")
+    if is_future_schema_version(raw_schema_version):
+        ver_str = str(raw_schema_version).strip()
+        loc = _locate_error_path(raw_cfg, ("schema_version",), "arction.yaml")
+        errors.append(
+            Diagnostic(
+                code="LOAD-FUTURE-SCHEMA",
+                message=(
+                    f"Project declares schema_version '{ver_str}', which is newer than the "
+                    f"maximum supported version '{MAX_SUPPORTED_SCHEMA_VERSION}'. "
+                    "Opened in protected read-only mode; upgrade Arction before editing or saving."
+                ),
+                location=loc,
+                entity_id="@project",
+            )
+        )
+        raw_name = raw_cfg.get("project_name")
+        safe_name = raw_name if isinstance(raw_name, str) and raw_name.strip() else fallback_name
+        return LoadedProject(
+            root=root,
+            config=ArctionConfig(
+                project_name=safe_name,
+                schema_version=MAX_SUPPORTED_SCHEMA_VERSION,
+            ),
+            errors=errors,
+            future_schema_version=ver_str,
         )
 
     try:

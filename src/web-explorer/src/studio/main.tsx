@@ -30,7 +30,7 @@ import { MigrationDetails } from './MigrationDetails';
 import { ConnectionMatrix } from './ConnectionMatrix';
 import { NetworkAnalysis } from './NetworkAnalysis';
 import { NetworkStageEditor } from './NetworkStageEditor';
-import { Diagnostics, inScope, type NavigateIssue } from './diagnostics';
+import { Diagnostics, inScope, type NavigateIssue, type PreviewFixHandler } from './diagnostics';
 import { BehaviorView } from '../components/BehaviorView';
 import { SafetyView } from '../components/SafetyView';
 import { FrameBitMatrix } from '../components/FrameBitMatrix';
@@ -45,10 +45,16 @@ import { Wizard, type Launch } from './Wizard';
 import { Traceability } from './Traceability';
 import { Welcome } from './Welcome';
 import { Fields } from './Fields';
+import { CategorizedInspector, type InspectorTab } from './CategorizedInspector';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { EngineeringMatrices } from './EngineeringMatrices';
+import { DEFAULT_SHORTCUTS, type ShortcutBinding, matchShortcutAction } from './shortcuts';
+import { uniqueId } from './ids';
 import {
   type Data,
   type Draft,
   type Reference,
+  type Row,
   type Snapshot,
   type State,
   type View,
@@ -95,6 +101,29 @@ function Studio() {
   const [variant, setVariant] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [selected, setSelected] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('General');
+  const [focusField, setFocusField] = useState<string>();
+  const [paletteMode, setPaletteMode] = useState<'commands' | 'jump' | 'shortcuts' | null>(null);
+  const [shortcuts, setShortcuts] = useState<ShortcutBinding[]>(() =>
+    DEFAULT_SHORTCUTS.map((s) => ({ ...s })),
+  );
+  const [validationProgress, setValidationProgress] = useState<{
+    version: number;
+    stage: string;
+    percent: number;
+  } | null>(null);
+  const [recoveryPreview, setRecoveryPreview] = useState<{
+    files: string[];
+    added: { id: string; kind: string; name: string }[];
+    modified: { id: string; kind: string; name: string; changes: { field: string; before: unknown; after: unknown }[] }[];
+    deleted: { id: string; kind: string; name: string }[];
+  } | null>(null);
+  const navHistory = useRef<
+    { view: View; selected: string; filters: typeof allNetworks; scope: string }[]
+  >([]);
+  const navCursor = useRef(-1);
+  const lastFocusedBeforeModal = useRef<HTMLElement | null>(null);
   const [draft, setDraft] = useState<Draft>();
   const [child, setChild] = useState('');
   const [edge, setEdge] = useState<Link>();
@@ -110,19 +139,93 @@ function Studio() {
   const [status, setStatus] = useState('Ready');
   const form = useRef<HTMLFormElement>(null);
   const editing = project?.rows.find((r) => r.id === selected);
+  const selectedRows = useMemo(() => {
+    if (!project) return [];
+    const ids = selectedIds.length > 1 ? selectedIds : selected ? [selected] : [];
+    return ids.flatMap((id) => {
+      const found = project.rows.find((r) => r.id === id);
+      return found ? [found] : [];
+    });
+  }, [project, selected, selectedIds]);
   const archivedKind = editing && editing.kind !== 'project' && !project?.layers[editing.kind];
-  const current: Draft | undefined = draft ?? editing;
+  const projectVersionRef = useRef(0);
+  projectVersionRef.current = project?.version ?? 0;
+
+  // Subscribe to revision-tagged backend validation events (VAL04)
+  useEffect(() => {
+    if (!api.onEvent) return;
+    return api.onEvent(({ event, params }) => {
+      if (event === 'validation.progress') {
+        const ver = Number(params.version ?? 0);
+        if (ver < projectVersionRef.current) return;
+        const stage = String(params.stage ?? '');
+        if (stage === 'complete' || stage === 'cancelled') {
+          setValidationProgress(null);
+        } else {
+          setValidationProgress({
+            version: ver,
+            stage,
+            percent: Number(params.percent ?? 0),
+          });
+        }
+      } else if (event === 'validation.updated') {
+        const ver = Number(params.version ?? 0);
+        if (ver < projectVersionRef.current) return;
+        setValidationProgress(null);
+        if (params.state && typeof params.state === 'object') {
+          setProject((prev) => (prev ? { ...prev, ...(params.state as Partial<State>) } : prev));
+          setStatus(`Validation complete · v${ver}`);
+        }
+      }
+    });
+  }, []);
+
+  // Load object-level crash recovery preview whenever recovery is detected (PERF02-AC2)
+  useEffect(() => {
+    if (!project?.recovery) {
+      setRecoveryPreview(null);
+      return;
+    }
+    let active = true;
+    api
+      .request('project.recoveryPreview', { version: project.version })
+      .then((res) => {
+        if (active) setRecoveryPreview(res);
+      })
+      .catch(() => {
+        if (active) setRecoveryPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [project?.recovery, project?.version]);
+
+  // Sync current selection to secondary Electron pop-out inspector window (UX03-AC3)
+  useEffect(() => {
+    if (!project || !api.syncPopout) return;
+    api.syncPopout({
+      project,
+      selectedRows,
+      readOnly: Boolean(project.read_only || variant),
+      activeTab: inspectorTab,
+    });
+  }, [project, selectedRows, variant, inspectorTab]);
+
+  useEffect(() => {
+    if (!api.onPopoutCommit) return;
+    return api.onPopoutCommit((payload) => {
+      if (payload?.rows && Array.isArray(payload.rows)) {
+        void run(async () => {
+          await mutate('project.batch', { rows: payload.rows });
+        });
+      } else if (payload?.row) {
+        void run(async () => {
+          await mutate('entity.update', payload.row, payload.row.id);
+        });
+      }
+    });
+  }, []);
   const nativeSchemaEarly = project?.rows[0]?.data.schema_version === '1.2';
-  const nestedIds: string[] = editing
-    ? (nativeSchemaEarly
-        ? ['channels']
-        : ['channels', 'connectors', 'wires', 'splices', 'inline_connectors']
-      ).flatMap((key) =>
-        (Array.isArray(editing.data[key]) ? editing.data[key] : [])
-          .map((child: Data) => child?.id)
-          .filter(Boolean),
-      )
-    : [];
   const modified = !!(draft || project?.dirty.length);
   const graphView = ['Matrix', 'Timing', 'Safety'].includes(view);
   const preview =
@@ -229,13 +332,80 @@ function Studio() {
       setBusy(false);
     }
   }
-  function select(id: string) {
+  function pushNavHistory(nextView: View, nextSelected: string, nextFilters = filters, nextScope = scope) {
+    const entry = { view: nextView, selected: nextSelected, filters: nextFilters, scope: nextScope };
+    const head = navHistory.current[navCursor.current];
+    if (
+      head &&
+      head.view === entry.view &&
+      head.selected === entry.selected &&
+      head.scope === entry.scope &&
+      head.filters.network === entry.filters.network
+    ) {
+      return;
+    }
+    navHistory.current = navHistory.current.slice(0, navCursor.current + 1);
+    navHistory.current.push(entry);
+    if (navHistory.current.length > 50) navHistory.current.shift();
+    navCursor.current = navHistory.current.length - 1;
+  }
+
+  function navigateHistory(delta: -1 | 1) {
+    const targetIdx = navCursor.current + delta;
+    if (targetIdx < 0 || targetIdx >= navHistory.current.length) return;
+    navCursor.current = targetIdx;
+    const entry = navHistory.current[targetIdx]!;
+    setDraft(undefined);
+    setView(entry.view);
+    setFilters(entry.filters);
+    setScope(entry.scope);
+    setSelected(entry.selected);
+    setSelectedIds(entry.selected ? [entry.selected] : []);
+  }
+
+  function select(id: string, recordNav = true) {
     setDraft(undefined);
     setChild('');
     setEdge(undefined);
     setSelected(id);
+    setSelectedIds(id ? [id] : []);
+    setFocusField(undefined);
     setRefs([]);
     setError('');
+    if (recordNav && id) pushNavHistory(view, id);
+  }
+
+  function selectMultiple(ids: string[]) {
+    setDraft(undefined);
+    setChild('');
+    setEdge(undefined);
+    setSelectedIds(ids);
+    setSelected(ids[0] ?? '');
+    setFocusField(undefined);
+    setError('');
+  }
+
+  function duplicateSelected() {
+    if (!project || !editing || editing.kind === 'project' || project.read_only || variant) return;
+    const reserved = new Set(project.rows.map((r) => r.data.id || r.id));
+    const copyName = String(editing.data.name || editing.data.title || editing.id) + ' Copy';
+    const freshId = uniqueId(editing.kind, copyName, reserved);
+    const clonedData: Data = JSON.parse(JSON.stringify(editing.data));
+    if (editing.kind === 'fmea_ratings') {
+      clonedData.failure_mode_id = freshId;
+    } else {
+      clonedData.id = freshId;
+    }
+    if ('name' in clonedData) clonedData.name = copyName;
+    else if ('title' in clonedData) clonedData.title = copyName;
+    void run(async () => {
+      await mutate(
+        'entity.create',
+        { kind: editing.kind, file: editing.file, data: clonedData },
+        freshId,
+      );
+      setStatus(`Duplicated as ${freshId}`);
+    });
   }
   function guarded(action: () => void) {
     if (!draft) return action();
@@ -257,7 +427,9 @@ function Studio() {
   async function mutate(method: string, p: Data = {}, id = selected, base = project) {
     const state: State = { ...base, ...(await request(method, p, base)) };
     setProject(state);
-    select(state.rows.some((r) => r.id === id) ? id : '');
+    if (selectedIds.length <= 1) {
+      select(state.rows.some((r) => r.id === id) ? id : '', false);
+    }
     if (filters.network && !state.rows.some((r) => r.id === filters.network))
       setFilters(allNetworks);
     if (variant && !state.active[variant]) setVariant('');
@@ -265,11 +437,79 @@ function Studio() {
       setExpanded(true);
       setPanel('Issues');
     }
-    setStatus(method === 'project.save' ? 'Saved' : 'Validation complete');
+    setStatus(
+      method === 'project.save'
+        ? 'Saved'
+        : state.validation_status === 'pending'
+          ? `Committed v${state.version} · validating…`
+          : `Validation complete · v${state.version}`,
+    );
     return state;
   }
+
+  const pendingCommitRef = useRef<Promise<State | undefined> | null>(null);
+  const projectRef = useRef<State | undefined>(project);
+  projectRef.current = project;
+
+  async function autoCommitRow(row: Row, expectedVersion: number): Promise<void> {
+    if (!project || project.read_only) return;
+    if (expectedVersion !== project.version) return;
+    const commitPromise = (async () => {
+      const state: State = {
+        ...project,
+        ...(await api.request('entity.update', { ...row, version: expectedVersion })),
+      };
+      projectRef.current = state;
+      setProject(state);
+      setStatus(
+        state.validation_status === 'pending'
+          ? `Auto-applied v${state.version} · validating…`
+          : `Auto-applied · v${state.version}`,
+      );
+      return state;
+    })();
+    pendingCommitRef.current = commitPromise;
+    try {
+      await commitPromise;
+    } finally {
+      if (pendingCommitRef.current === commitPromise) {
+        pendingCommitRef.current = null;
+      }
+    }
+  }
+
+  async function batchCommitRows(rowsToUpdate: Row[], expectedVersion: number) {
+    if (!project || project.read_only) return;
+    if (expectedVersion !== project.version) return;
+    const commitPromise = (async () => {
+      const state: State = {
+        ...project,
+        ...(await api.request('project.batch', { rows: rowsToUpdate, version: expectedVersion })),
+      };
+      projectRef.current = state;
+      setProject(state);
+      setStatus(`Updated ${rowsToUpdate.length} objects · v${state.version}`);
+      return state;
+    })();
+    pendingCommitRef.current = commitPromise;
+    try {
+      await commitPromise;
+    } finally {
+      if (pendingCommitRef.current === commitPromise) {
+        pendingCommitRef.current = null;
+      }
+    }
+  }
   async function apply(): Promise<State | undefined> {
-    if (!draft) return project;
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl?.closest?.('.categorizedInspector') && activeEl.matches('input,textarea')) {
+      activeEl.blur();
+      await new Promise((resolve) => window.setTimeout(resolve, 10));
+    }
+    if (pendingCommitRef.current) {
+      await pendingCommitRef.current;
+    }
+    if (!draft) return projectRef.current;
     const id = draft.data.id ?? draft.data.failure_mode_id ?? draft.id;
     const operation = draft.create
       ? 'entity.create'
@@ -463,13 +703,85 @@ function Studio() {
       return;
     }
     if (dialog) {
-      if (e.key === 'Escape') setDialog(undefined);
+      if (e.key === 'Escape') {
+        setDialog(undefined);
+        lastFocusedBeforeModal.current?.focus();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && dialog.accept) {
+        e.preventDefault();
+        const act = dialog.action;
+        const ren = dialog.rename;
+        setDialog(undefined);
+        if (ren) {
+          void run(async () => {
+            await mutate('entity.rename', { id: ren, new: rename }, ren === selected ? rename : selected);
+          });
+        } else {
+          act?.();
+        }
+      }
+      return;
+    }
+    if (paletteMode) {
+      if (e.key === 'Escape') {
+        setPaletteMode(null);
+        lastFocusedBeforeModal.current?.focus();
+      }
       return;
     }
     const key = e.key.toLowerCase();
     const typing = (e.target as HTMLElement)?.matches('input,textarea,select');
+    const matchedAction = matchShortcutAction(e, shortcuts);
+    if (matchedAction === 'commandPalette' && project) {
+      e.preventDefault();
+      lastFocusedBeforeModal.current = document.activeElement as HTMLElement | null;
+      setPaletteMode('commands');
+      return;
+    }
+    if ((matchedAction === 'quickJump' || matchedAction === 'globalSearch') && project) {
+      e.preventDefault();
+      lastFocusedBeforeModal.current = document.activeElement as HTMLElement | null;
+      setPaletteMode('jump');
+      return;
+    }
+    if (matchedAction === 'findInView' && project) {
+      e.preventDefault();
+      document.querySelector<HTMLInputElement>('.tree .filter input')?.focus();
+      return;
+    }
+    if (matchedAction === 'navBack' && project) {
+      e.preventDefault();
+      navigateHistory(-1);
+      return;
+    }
+    if (matchedAction === 'navForward' && project) {
+      e.preventDefault();
+      navigateHistory(1);
+      return;
+    }
+    if (matchedAction === 'duplicate' && !typing && project) {
+      e.preventDefault();
+      duplicateSelected();
+      return;
+    }
+    if (matchedAction === 'rename' && !typing && project && editing && selected !== '@project') {
+      e.preventDefault();
+      showReferences(true);
+      return;
+    }
+    if (matchedAction === 'focusInspector' && project) {
+      e.preventDefault();
+      document.querySelector<HTMLElement>('.inspector input, .inspector select')?.focus();
+      return;
+    }
+    if (matchedAction === 'forceValidate' && project) {
+      e.preventDefault();
+      void run(async () => {
+        await mutate('validation.forceFull');
+      });
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
-      if (key === 's' && project) {
+      if (key === 's' && project && !project.read_only) {
         e.preventDefault();
         review();
       }
@@ -477,16 +789,16 @@ function Studio() {
         e.preventDefault();
         open(true);
       }
-      if (!typing && key === 'z' && project?.undo) {
+      if (!typing && key === 'z' && project?.undo && !project.read_only) {
         e.preventDefault();
         history('undo');
       }
-      if (!typing && key === 'y' && project?.redo) {
+      if (!typing && key === 'y' && project?.redo && !project.read_only) {
         e.preventDefault();
         history('redo');
       }
     }
-    if (!typing && key === 'delete') remove();
+    if (!typing && key === 'delete' && !project?.read_only) remove();
   };
   useEffect(() => {
     const listener = (e: KeyboardEvent) => keyHandlerRef.current(e);
@@ -585,25 +897,166 @@ function Studio() {
     }
     if (variant && !project.active[variant]?.includes(row.id)) setVariant('');
     select(row.id);
+    if (issue.field) {
+      setFocusField(issue.field);
+    }
     requestAnimationFrame(() => {
-      const field = issue.field && form.current?.querySelector<HTMLElement>(
-        '[data-field="' + CSS.escape(issue.field) + '"]',
-      );
-      if (!field) {
+      const baseField = issue.field?.split('.')[0];
+      const targetEl =
+        (issue.field &&
+          document.querySelector<HTMLElement>(
+            '.inspector [data-field="' + CSS.escape(issue.field) + '"]',
+          )) ||
+        (baseField &&
+          document.querySelector<HTMLElement>(
+            '.inspector [data-field="' + CSS.escape(baseField) + '"]',
+          ));
+      if (!targetEl) {
         form.current?.querySelector('.fields')?.scrollTo(0, 0);
         return;
       }
-      let details = field.closest('details');
+      let details = targetEl.closest('details');
       while (details) {
         details.open = true;
         details = details.parentElement?.closest('details') ?? null;
       }
-      field.scrollIntoView({ block: 'center' });
-      field.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
+      targetEl.scrollIntoView({ block: 'center' });
+      targetEl.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
     });
   });
   const resourceReport = project?.resources?.[preview];
-  const editingMode = !variant;
+  const editingMode = !variant && !project.read_only;
+  const activeHealthSummary =
+    project.health_summary?.[preview] ??
+    project.health_summary?.[''] ??
+    Object.values(project.health_summary ?? {})[0] ??
+    null;
+
+  const previewQuickFix: PreviewFixHandler = (issue, fixId) => {
+    if (!issue.issue_key || project.read_only) return;
+    void run(async () => {
+      const previewRes = await request('diagnostic.previewFix', {
+        issue_key: issue.issue_key,
+        fix_id: fixId,
+      });
+      setDialog({
+        title: `Preview Quick Fix · ${issue.code}`,
+        accept: 'Apply Fix',
+        body: (
+          <>
+            <p>{previewRes.summary}</p>
+            {Array.isArray(previewRes.warnings) &&
+              previewRes.warnings.map((w: string, idx: number) => (
+                <p key={idx} className="warning">
+                  {w}
+                </p>
+              ))}
+            <p>
+              <small>Affected objects: {(previewRes.affected_ids ?? []).join(', ')}</small>
+            </p>
+            <pre>
+              {String(previewRes.diff || '')
+                .split('\n')
+                .map((line: string, i: number) => (
+                  <div
+                    key={i}
+                    className={line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : ''}
+                  >
+                    {line}
+                  </div>
+                ))}
+            </pre>
+          </>
+        ),
+        action: () =>
+          void run(async () => {
+            const applied = await request('diagnostic.applyFix', {
+              issue_key: issue.issue_key,
+              fix_id: fixId,
+            });
+            if (applied?.state) {
+              setProject((prev) => (prev ? { ...prev, ...applied.state } : prev));
+              setStatus(`Quick Fix applied (${fixId}) · v${applied.state.version}`);
+            }
+          }),
+      });
+    });
+  };
+
+  function changeMaturityStage(stage: string) {
+    if (!project || project.read_only) return;
+    const manifestRow = project.rows.find((r) => r.kind === 'project');
+    if (!manifestRow) return;
+    const nextPolicy = {
+      ...(manifestRow.data.release_policy ?? { policy_version: '1.0' }),
+      maturity_stage: stage,
+    };
+    const nextRow = {
+      ...manifestRow,
+      data: { ...manifestRow.data, release_policy: nextPolicy },
+    };
+    void run(async () => {
+      await mutate('entity.update', nextRow, selected);
+      setStatus(`Maturity policy set to ${stage}`);
+    });
+  }
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: 'validate-full',
+      category: 'Validation',
+      label: 'Force Full Validation',
+      shortcut: 'F5',
+      run: () => void run(async () => { await mutate('validation.forceFull'); }),
+    },
+    {
+      id: 'cancel-val',
+      category: 'Validation',
+      label: 'Cancel Running Validation',
+      run: () => void api.request('validation.cancel', {}),
+    },
+    {
+      id: 'open-matrices',
+      category: 'Navigation',
+      label: 'Open Engineering Matrices',
+      run: () => setView('Matrices'),
+    },
+    {
+      id: 'duplicate-obj',
+      category: 'Editing',
+      label: 'Safe Duplicate Selected Object',
+      shortcut: 'Ctrl+D',
+      run: duplicateSelected,
+    },
+    {
+      id: 'popout-inspector',
+      category: 'Workspace',
+      label: 'Pop Out Property Inspector Window',
+      run: () => void api.openPopout?.(),
+    },
+    {
+      id: 'configure-shortcuts',
+      category: 'Workspace',
+      label: 'Configure Keyboard Shortcuts',
+      run: () => setPaletteMode('shortcuts'),
+    },
+    {
+      id: 'save-project',
+      category: 'Workspace',
+      label: 'Review & Save Changes',
+      shortcut: 'Ctrl+S',
+      run: () => { if (!project.read_only) review(); },
+    },
+    {
+      id: 'revert-project',
+      category: 'Editing',
+      label: 'Revert All Unsaved Project Changes',
+      run: () => {
+        if (!project.read_only && project.dirty.length) {
+          void run(async () => { await mutate('project.revert'); });
+        }
+      },
+    },
+  ];
   function enter(id: string) {
     guarded(() => {
       select(id);
@@ -692,18 +1145,36 @@ function Studio() {
         <button title="Open arction.yaml" onClick={() => open(false)}>
           <FileCode2 size={16} />
         </button>
-        <button title="Undo (Ctrl+Z)" disabled={!project.undo} onClick={() => history('undo')}>
+        <button
+          title="Command Palette (Ctrl+K)"
+          aria-label="Command Palette"
+          onClick={() => setPaletteMode('commands')}
+        >
+          Commands
+        </button>
+        <button
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          disabled={!project.undo || project.read_only}
+          onClick={() => history('undo')}
+        >
           <Undo2 size={16} />
         </button>
-        <button title="Redo (Ctrl+Y)" disabled={!project.redo} onClick={() => history('redo')}>
+        <button
+          title="Redo (Ctrl+Y)"
+          aria-label="Redo"
+          disabled={!project.redo || project.read_only}
+          onClick={() => history('redo')}
+        >
           <Redo2 size={16} />
         </button>
         <button
+          title="Force full validation (F5)"
           onClick={() =>
             void run(async () => {
               const state = await apply();
               if (state) {
-                await mutate('project.validate', {}, selected, state);
+                await mutate('validation.forceFull', {}, selected, state);
                 setPanel('Validation');
                 setExpanded(true);
               }
@@ -713,6 +1184,16 @@ function Studio() {
           <Activity size={16} />
           Validate
         </button>
+        {validationProgress && (
+          <button
+            type="button"
+            className="warning"
+            title="Cancel background validation"
+            onClick={() => void api.request('validation.cancel', {})}
+          >
+            Validating {validationProgress.percent}% · Cancel
+          </button>
+        )}
         {(legacySchema || repair) && (
           <button
             disabled={modified || !!external || !!project.recovery}
@@ -743,13 +1224,18 @@ function Studio() {
           >{repair ? 'Repair legacy wiring' : 'Upgrade schema'}</button>
         )}
         <button
-          disabled={!!external}
+          disabled={!!external || project.read_only || project.validation_status === 'pending'}
+          title={
+            project.validation_status === 'pending'
+              ? 'Wait for validation to complete before releasing'
+              : 'Release validated architecture bundle'
+          }
           onClick={() => {
             if (modified) {
               review(() => setDelivery(true));
             } else {
               void run(async () => {
-                await mutate('project.validate');
+                await mutate('validation.forceFull');
                 setDelivery(true);
               });
             }
@@ -780,7 +1266,7 @@ function Studio() {
         </select>
         <button
           className="primary"
-          disabled={!modified}
+          disabled={!modified || project.read_only}
           title="Review and save (Ctrl+S)"
           onClick={() => review()}
         >
@@ -788,6 +1274,14 @@ function Studio() {
           Save{modified ? ' *' : ''}
         </button>
       </header>
+      {project.read_only && (
+        <div className="readOnlyBanner" role="alert">
+          Protected Read-Only Mode ({project.future_schema_version
+            ? `Schema ${project.future_schema_version} > supported 1.2`
+            : project.read_only_reason}
+          ): all edits, saves, autosaves, and migrations are blocked so original files remain untouched.
+        </div>
+      )}
       <aside className="tree">
         <h3>
           <PanelLeft size={15} />
@@ -799,9 +1293,11 @@ function Studio() {
           rows={project.rows}
           dirty={project.dirty}
           selected={selected}
+          selectedIds={selectedIds}
           query={query}
           onQueryChange={setQuery}
           onPick={pick}
+          onSelectIds={selectMultiple}
         />
         {editingMode && (
           <div className="toolbox">
@@ -915,11 +1411,23 @@ function Studio() {
               architectureScope={project.rows[0]?.data.architecture_scope}
               coverage={coverage}
               release_blockers={blockers}
+              healthSummary={activeHealthSummary}
               errorCount={issues.filter(issue => issue.severity === 'ERROR').length}
               onIssue={navigateIssue}
+              onPreviewFix={editingMode ? previewQuickFix : undefined}
+              onMaturityChange={editingMode ? changeMaturityStage : undefined}
               onEditStages={editNetworkStages}
               onNavigate={(next) => guarded(() => setView(next))}
               onSelect={pick}
+            />
+          ) : view === 'Matrices' ? (
+            <EngineeringMatrices
+              project={project}
+              readOnly={!editingMode}
+              onSelect={pick}
+              onCommitBatch={async (rows) => {
+                await mutate('project.batch', { rows }, selected);
+              }}
             />
           ) : view === 'Network Analysis' ? (
             <NetworkAnalysis report={project.network_analysis?.[preview]}
@@ -1081,13 +1589,29 @@ function Studio() {
           {expanded && (
             <div className="results">
               {panel === 'Validation' ? (
-                <ValidationCoverage coverage={coverage}
-                  release_blockers={blockers} onSelect={pick} onIssue={navigateIssue} />
+                <ValidationCoverage
+                  coverage={coverage}
+                  release_blockers={blockers}
+                  onSelect={pick}
+                  onIssue={navigateIssue}
+                  onPreviewFix={editingMode ? previewQuickFix : undefined}
+                />
               ) : panel === 'Issues'
                 ? (
                   <>
-                    {!!blockers?.length && <Diagnostics items={blockers} blockers onIssue={navigateIssue} />}
-                    <Diagnostics items={issues} onIssue={navigateIssue} />
+                    {!!blockers?.length && (
+                      <Diagnostics
+                        items={blockers}
+                        blockers
+                        onIssue={navigateIssue}
+                        onPreviewFix={editingMode ? previewQuickFix : undefined}
+                      />
+                    )}
+                    <Diagnostics
+                      items={issues}
+                      onIssue={navigateIssue}
+                      onPreviewFix={editingMode ? previewQuickFix : undefined}
+                    />
                     {!issues.length && !blockers?.length && 'No findings'}
                   </>
                 )
@@ -1127,7 +1651,7 @@ function Studio() {
             <small>{editing.file}</small>
             <p>This source contains legacy wiring. Choose Repair legacy wiring to review the archive before changing files.</p>
           </div>
-        ) : current ? (
+        ) : draft ? (
           <form
             noValidate
             ref={form}
@@ -1139,62 +1663,49 @@ function Studio() {
             }}
           >
             <div className="summary">
-              <b>{singular[current.kind] ?? label(current.kind)}</b>
-              {child && <small>Editing parent of {child}</small>}
-              <small>{current.file}</small>
-              {edge && <small>Connection · {edge.label}</small>}
-              <small>
-                {variant
-                  ? 'Preview only · source properties'
-                  : 'Applies to · ' +
-                    (current.create || selected === '@project'
-                      ? 'shared source'
-                      : Object.entries(project.active)
-                          .filter(([, ids]) => ids.includes(selected))
-                          .map(([v]) => v)
-                          .join(', ') || 'full project')}
-              </small>
-              {editingMode && nestedIds.length > 0 && !draft && (
-                <select
-                  aria-label="Rename child ID"
-                  value=""
-                  onChange={(e) => showReferences(true, e.target.value)}
-                >
-                  <option value="" disabled>
-                    Rename child ID…
-                  </option>
-                  {nestedIds.map((id) => (
-                    <option key={id}>{id}</option>
-                  ))}
-                </select>
-              )}
+              <b>{singular[draft.kind] ?? label(draft.kind)}</b>
+              <small>{draft.file}</small>
+              <small>{draft.create ? 'New object' : 'Connection draft'}</small>
             </div>
             <fieldset
-              key={JSON.stringify([
-                project.root,
-                current.kind,
-                current.id,
-                project.version,
-                current.relation,
-              ])}
+              key={JSON.stringify([project.root, draft.kind, draft.id, project.version, draft.relation])}
               disabled={!editingMode}
               className="fields"
             >
-              <Fields project={project} draft={current} change={setDraft} />
+              <Fields project={project} draft={draft} change={setDraft} />
             </fieldset>
-            {draft && (
-              <div className="actions inline">
-                <button type="button" onClick={() => setDraft(undefined)}>
-                  Cancel
-                </button>
-                <span />
-                <button className="primary" type="submit">
-                  <Check size={14} />
-                  Apply
-                </button>
-              </div>
-            )}
+            <div className="actions inline">
+              <button type="button" onClick={() => setDraft(undefined)}>
+                Cancel
+              </button>
+              <span />
+              <button className="primary" type="submit">
+                <Check size={14} />
+                {draft.create ? 'Create' : 'Connect'}
+              </button>
+            </div>
           </form>
+        ) : selectedRows.length > 0 ? (
+          <CategorizedInspector
+            project={project}
+            rows={selectedRows}
+            readOnly={!editingMode}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            focusField={focusField}
+            onAutoCommit={autoCommitRow}
+            onBatchCommit={batchCommitRows}
+            onRevertEntity={
+              editingMode
+                ? (id) =>
+                    void run(async () => {
+                      await mutate('entity.revert', { id }, id);
+                    })
+                : undefined
+            }
+            onPopout={api.openPopout ? () => void api.openPopout?.() : undefined}
+            onSelectEntity={pick}
+          />
         ) : (
           <div className="hint">Select a node, connection or file to inspect its properties.</div>
         )}
@@ -1302,8 +1813,33 @@ function Studio() {
             <p>
               {project.recovery === 'conflict'
                 ? 'The project has changed on disk. Keep the recovery copy and go back, or discard it to use the current files.'
-                : 'Restore your last applied edits or discard the local snapshot and use the saved project.'}
+                : 'Inspect recovered object changes before restoring or discarding the local snapshot.'}
             </p>
+            {recoveryPreview && (
+              <div className="recoveryPreviewList" aria-label="Object-level recovery preview">
+                <p>
+                  <strong>{recoveryPreview.files.length} file(s)</strong> · +
+                  {recoveryPreview.added.length} added · ~{recoveryPreview.modified.length} modified
+                  · -{recoveryPreview.deleted.length} deleted
+                </p>
+                {recoveryPreview.added.map((item) => (
+                  <div key={'add-' + item.id} className="recoveryItem plus">
+                    + [{item.kind}] {item.name} (<code>{item.id}</code>)
+                  </div>
+                ))}
+                {recoveryPreview.modified.map((item) => (
+                  <div key={'mod-' + item.id} className="recoveryItem">
+                    ~ [{item.kind}] {item.name} (<code>{item.id}</code>):{' '}
+                    {item.changes.map((c) => `${c.field}: ${JSON.stringify(c.before)} → ${JSON.stringify(c.after)}`).join(', ')}
+                  </div>
+                ))}
+                {recoveryPreview.deleted.map((item) => (
+                  <div key={'del-' + item.id} className="recoveryItem minus">
+                    - [{item.kind}] {item.name} (<code>{item.id}</code>)
+                  </div>
+                ))}
+              </div>
+            )}
             <footer className="inline">
               <button onClick={() => setProject(undefined)}>Back</button>
               <span />
@@ -1333,9 +1869,73 @@ function Studio() {
           </div>
         </div>
       )}
+      {paletteMode && (
+        <CommandPalette
+          mode={paletteMode}
+          rows={project.rows}
+          commands={paletteCommands}
+          shortcuts={shortcuts}
+          onUpdateShortcuts={setShortcuts}
+          onJump={(id) => pick(id)}
+          onClose={() => {
+            setPaletteMode(null);
+            lastFocusedBeforeModal.current?.focus();
+          }}
+        />
+      )}
       {notice}
     </main>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Studio />);
+function PopoutInspectorHost() {
+  const [payload, setPayload] = useState<{
+    project: State;
+    selectedRows: Row[];
+    readOnly: boolean;
+    activeTab: InspectorTab;
+  } | null>(null);
+  const [tab, setTab] = useState<InspectorTab>('General');
+
+  useEffect(() => {
+    if (!api.onPopoutState) return;
+    return api.onPopoutState((data) => {
+      if (data?.project) {
+        setPayload({
+          project: data.project as State,
+          selectedRows: (data.selectedRows as Row[]) ?? [],
+          readOnly: Boolean(data.readOnly),
+          activeTab: (data.activeTab as InspectorTab) ?? 'General',
+        });
+      }
+    });
+  }, []);
+
+  if (!payload) {
+    return (
+      <main className="studio popoutHost">
+        <div className="hint">Waiting for selection from main Arction Studio window…</div>
+      </main>
+    );
+  }
+  return (
+    <main className="studio popoutHost">
+      <CategorizedInspector
+        project={payload.project}
+        rows={payload.selectedRows}
+        readOnly={payload.readOnly}
+        activeTab={tab}
+        onTabChange={setTab}
+        onAutoCommit={async (row) => {
+          api.commitFromPopout?.({ row });
+        }}
+        onBatchCommit={async (rows) => {
+          api.commitFromPopout?.({ rows });
+        }}
+      />
+    </main>
+  );
+}
+
+const isPopout = new URLSearchParams(window.location.search).get('popout') === 'inspector';
+createRoot(document.getElementById('root')!).render(isPopout ? <PopoutInspectorHost /> : <Studio />);

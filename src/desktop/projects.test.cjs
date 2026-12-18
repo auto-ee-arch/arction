@@ -140,3 +140,58 @@ test('bridge tolerates stray non-JSON stdout and enforces request timeout', asyn
     engine.stop();
   }
 });
+
+test('bridge dispatches server-push validation events without disturbing requests', async () => {
+  const { startEngine } = require('./bridge.cjs');
+  const script = [
+    "const rl = require('node:readline').createInterface({ input: process.stdin });",
+    'rl.on("line", (line) => {',
+    '  const req = JSON.parse(line);',
+    '  process.stdout.write(JSON.stringify({ event: "validation.progress", params: { version: 1, stage: "drc", percent: 50 } }) + "\\n");',
+    '  process.stdout.write(JSON.stringify({ id: req.id, result: { ok: true } }) + "\\n");',
+    '  process.stdout.write(JSON.stringify({ event: "validation.updated", params: { version: 1, state: { validation_status: "fresh" } } }) + "\\n");',
+    '});',
+  ].join('\n');
+  const events = [];
+  const engine = startEngine(process.execPath, ['-e', script], {
+    timeoutMs: 1000,
+    onEvent: (event, params) => events.push({ event, params }),
+  });
+  try {
+    const res = await engine.request('entity.update', { version: 0 });
+    assert.deepEqual(res, { ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(events.length, 2);
+    assert.equal(events[0].event, 'validation.progress');
+    assert.equal(events[1].event, 'validation.updated');
+  } finally {
+    engine.stop();
+  }
+});
+
+test('clampBoundsToDisplays recovers pop-out window after disconnecting external monitor', () => {
+  const { clampBoundsToDisplays } = require('./windowBounds.cjs');
+  const primaryOnly = [{ workArea: { x: 0, y: 0, width: 1366, height: 768 } }];
+  // Window previously lived on a disconnected secondary monitor at x=2600
+  const recovered = clampBoundsToDisplays({ x: 2600, y: 120, width: 460, height: 700 }, primaryOnly);
+  assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= 1366);
+  assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= 768);
+});
+
+test('electron-builder build.files includes every local module required by main process', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const packaged = new Set(pkg.build.files);
+  const visited = new Set();
+  const queue = [pkg.main, 'preload.cjs'];
+  const relRequire = /require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g;
+  while (queue.length) {
+    const file = queue.shift();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    assert.ok(packaged.has(file), `Missing packaged desktop file in package.json build.files: ${file}`);
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    for (const match of src.matchAll(relRequire)) {
+      queue.push(match[1]);
+    }
+  }
+});

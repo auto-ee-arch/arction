@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import difflib
 import json
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
+from arction.core.loader import is_future_schema_version
+from arction.drc.base import ValidationCancelledError
 from arction.editor.documents import (
     LAYERS,
     NATIVE_LAYERS,
@@ -19,12 +24,15 @@ from arction.editor.documents import (
     render,
 )
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
+from arction.editor.quickfix import apply_fix, preview_fix
 from arction.editor.references import references
 from arction.editor.sync import merge_sources
-from arction.editor.validation import validate
+from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
 
 NESTED = ("channels", "connectors", "wires", "splices", "inline_connectors")
+ValidationStatus = Literal["fresh", "pending", "cancelled", "stale"]
+EventCallback = Callable[[str, Record], None]
 
 
 def _nested(rows: list[Record]) -> list[Record]:
@@ -42,50 +50,300 @@ def _read_rows(sources: Sources) -> list[Record]:
     return entities({k: parse(v) for k, v in sources.items()})
 
 
+def _normalize_for_diff(value: object) -> object:
+    return json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def _diff_entity_fields(before: Record, after: Record) -> list[Record]:
+    b_norm = _normalize_for_diff(before)
+    a_norm = _normalize_for_diff(after)
+    if not isinstance(b_norm, dict) or not isinstance(a_norm, dict):
+        return []
+    changes: list[Record] = []
+    for key in sorted(b_norm.keys() | a_norm.keys()):
+        b_val = b_norm.get(key)
+        a_val = a_norm.get(key)
+        if b_val != a_val:
+            changes.append({"field": key, "before": b_val, "after": a_val})
+    return changes
+
+
+def compute_object_diff(base_sources: Sources, target_sources: Sources) -> Record:
+    """Compute structured object-level diff between two source snapshots."""
+    base_rows = _read_rows(base_sources)
+    target_rows = _read_rows(target_sources)
+    base_by_id = {row["id"]: row for row in base_rows}
+    target_by_id = {row["id"]: row for row in target_rows}
+
+    added: list[Record] = []
+    modified: list[Record] = []
+    deleted: list[Record] = []
+
+    for eid in sorted(target_by_id.keys() - base_by_id.keys()):
+        row = target_by_id[eid]
+        added.append(
+            {
+                "id": eid,
+                "kind": row["kind"],
+                "file": row["file"],
+                "name": row["data"].get("name") or row["data"].get("title") or eid,
+            }
+        )
+    for eid in sorted(base_by_id.keys() - target_by_id.keys()):
+        row = base_by_id[eid]
+        deleted.append(
+            {
+                "id": eid,
+                "kind": row["kind"],
+                "file": row["file"],
+                "name": row["data"].get("name") or row["data"].get("title") or eid,
+            }
+        )
+    for eid in sorted(base_by_id.keys() & target_by_id.keys()):
+        b_row = base_by_id[eid]
+        t_row = target_by_id[eid]
+        changes = _diff_entity_fields(b_row["data"], t_row["data"])
+        if changes or b_row["file"] != t_row["file"]:
+            modified.append(
+                {
+                    "id": eid,
+                    "kind": t_row["kind"],
+                    "file": t_row["file"],
+                    "name": t_row["data"].get("name") or t_row["data"].get("title") or eid,
+                    "changes": changes,
+                }
+            )
+    return {
+        "files": differences(base_sources, target_sources),
+        "added": added,
+        "modified": modified,
+        "deleted": deleted,
+    }
+
+
+def _detect_future_schema(sources: Sources) -> str | None:
+    manifest_text = sources.get("arction.yaml")
+    if not manifest_text:
+        return None
+    try:
+        doc = parse(manifest_text)
+    except Exception:
+        return None
+    raw_version = doc.get("schema_version")
+    if is_future_schema_version(raw_version):
+        return str(raw_version).strip()
+    return None
+
+
 class ProjectSession:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        async_validation: bool = False,
+        on_event: EventCallback | None = None,
+    ) -> None:
         path = path.resolve(strict=True)
         self.root = path.parent if path.name == "arction.yaml" and path.is_file() else path
         self.store = Store(self.root)
-        self.store.recover()
-        self.base = self.sources = read_sources(self.root)
-        self.recovery, self.pending = self.store.pending(self.base)
+        self._lock = threading.RLock()
+        self._async_validation = async_validation
+        self._on_event = on_event
+        self._val_cancel: threading.Event | None = None
+        self._val_thread: threading.Thread | None = None
+
+        # Peek manifest first so future-schema projects never touch disk or recovery journals.
+        preview_sources = read_sources(self.root)
+        future_ver = _detect_future_schema(preview_sources)
+        self.read_only: bool = future_ver is not None
+        self.read_only_reason: str | None = "future_schema_version" if self.read_only else None
+
+        if not self.read_only:
+            self.store.recover()
+            self.base = self.sources = read_sources(self.root)
+            self.recovery, self.pending = self.store.pending(self.base)
+        else:
+            self.base = self.sources = preview_sources
+            self.recovery, self.pending = None, None
+
         self.undo: list[Sources] = []
         self.redo: list[Sources] = []
         self.version = 0
+        self.analyzed_revision = 0
+        self.validation_status: ValidationStatus = "fresh"
         self.sync_disk: Sources | None = None
         self.sync_revision = 0
         self.rows = _read_rows(self.sources)
-        self.report = validate(self.root, self.sources, self.rows)
+        self.report = validate(self.root, self.sources, self.rows, incremental=False, revision=0)
+        self._last_validated_sources: Sources | None = self.sources
+
+    def close(self) -> None:
+        self._cancel_validation()
+
+    def _require_writable(self) -> None:
+        if self.read_only:
+            raise ValueError(
+                "LOAD-FUTURE-SCHEMA: Project is open in protected read-only mode "
+                "and cannot be modified, saved, or migrated."
+            )
+
+    def _emit(self, event: str, params: Record) -> None:
+        if self._on_event is not None:
+            self._on_event(event, params)
+
+    def _cancel_validation(self) -> bool:
+        with self._lock:
+            token = self._val_cancel
+            if token is not None and not token.is_set():
+                token.set()
+                return True
+            return False
+
+    def wait_for_validation(self, timeout: float | None = 10.0) -> bool:
+        """Wait for any in-flight background validation thread to finish (useful in tests)."""
+        with self._lock:
+            thread = self._val_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+            return not thread.is_alive()
+        return True
+
+    def apply_validation_result(
+        self, target_version: int, sources: Sources, report: Report
+    ) -> bool:
+        """Commit validation result only if it matches the latest revision; discard stale runs."""
+        with self._lock:
+            if target_version != self.version or target_version < self.analyzed_revision:
+                return False
+            self.report = report
+            self.analyzed_revision = target_version
+            self.validation_status = "fresh"
+            self._last_validated_sources = sources
+            return True
+
+    def _schedule_background_validation(
+        self,
+        target_version: int,
+        sources: Sources,
+        rows: list[Record],
+        prev_cache: tuple[Sources, Report] | None,
+    ) -> None:
+        token = threading.Event()
+        with self._lock:
+            if self._val_cancel is not None:
+                self._val_cancel.set()
+            self._val_cancel = token
+
+        def _worker() -> None:
+            def _progress(stage: str, percent: int) -> None:
+                if token.is_set():
+                    return
+                self._emit(
+                    "validation.progress",
+                    {"version": target_version, "stage": stage, "percent": percent},
+                )
+
+            try:
+                report = validate(
+                    self.root,
+                    sources,
+                    rows,
+                    previous=prev_cache,
+                    incremental=True,
+                    cancel_token=token,
+                    progress_cb=_progress,
+                    revision=target_version,
+                )
+            except ValidationCancelledError:
+                return
+
+            if token.is_set():
+                return
+            applied = self.apply_validation_result(target_version, sources, report)
+            if applied:
+                self._emit(
+                    "validation.updated",
+                    {"version": target_version, "state": self.state()},
+                )
+
+        thread = threading.Thread(
+            target=_worker,
+            name=f"arction-validate-v{target_version}",
+            daemon=True,
+        )
+        with self._lock:
+            self._val_thread = thread
+        thread.start()
 
     def reserved_ids(self) -> list[str]:
         return [identity(row["data"]) for row in [*self.rows, *_nested(self.rows)]]
 
     def state(self) -> Record:
-        return {
-            "root": str(self.root),
-            "version": self.version,
-            "recovery": self.recovery,
-            "rows": self.rows,
-            "files": list(self.sources),
-            "dirty": differences(self.base, self.sources),
-            "undo": bool(self.undo),
-            "redo": bool(self.redo),
-            "issues": self.report.issues,
-            "coverage": self.report.coverage,
-            "network_analysis": self.report.network_analysis,
-            "release_blockers": self.report.release_blockers,
-            "resources": self.report.resources,
-            "trace_index": self.report.trace_index,
-            "active": {v: list(items) for v, items in self.report.previews.items()},
-        }
+        with self._lock:
+            return {
+                "root": str(self.root),
+                "version": self.version,
+                "analyzed_revision": self.analyzed_revision,
+                "validation_status": self.validation_status,
+                "read_only": self.read_only,
+                "read_only_reason": self.read_only_reason,
+                "future_schema_version": self.report.future_schema_version,
+                "recovery": self.recovery,
+                "rows": self.rows,
+                "files": list(self.sources),
+                "dirty": differences(self.base, self.sources),
+                "undo": bool(self.undo),
+                "redo": bool(self.redo),
+                "issues": self.report.issues,
+                "coverage": self.report.coverage,
+                "network_analysis": self.report.network_analysis,
+                "release_blockers": self.report.release_blockers,
+                "resources": self.report.resources,
+                "trace_index": self.report.trace_index,
+                "health_summary": self.report.health_summary,
+                "active": {v: list(items) for v, items in self.report.previews.items()},
+            }
 
     def _accept(self, sources: Sources) -> None:
+        self._require_writable()
         rows = _read_rows(sources)
-        report = validate(self.root, sources, rows)
         self.store.autosave(self.base, sources)
-        self.rows, self.sources, self.report = rows, sources, report
-        self.version += 1
+        if self._async_validation:
+            with self._lock:
+                prev_cache = (
+                    (self._last_validated_sources, self.report)
+                    if self._last_validated_sources is not None
+                    else None
+                )
+                self.rows = rows
+                self.sources = sources
+                self.version += 1
+                self.validation_status = "pending"
+                target_version = self.version
+            self._schedule_background_validation(target_version, sources, rows, prev_cache)
+            return
+
+        with self._lock:
+            self._cancel_validation()
+            prev_cache = (
+                (self._last_validated_sources, self.report)
+                if self._last_validated_sources is not None
+                else None
+            )
+            target_version = self.version + 1
+            report = validate(
+                self.root,
+                sources,
+                rows,
+                previous=prev_cache,
+                incremental=True,
+                revision=target_version,
+            )
+            self.rows, self.sources, self.report = rows, sources, report
+            self.version = target_version
+            self.analyzed_revision = target_version
+            self.validation_status = "fresh"
+            self._last_validated_sources = sources
 
     def _put(
         self, docs: dict[str, Record], by_id: dict[str, Record], p: Record, create: bool
@@ -124,6 +382,7 @@ class ProjectSession:
         merge(row["data"], data)
 
     def _edit(self, method: str, p: Record) -> Record:
+        self._require_writable()
         docs = {k: parse(v) for k, v in self.sources.items()}
         rows = entities(docs)
         by_id = {r["id"]: r for r in rows}
@@ -194,6 +453,44 @@ class ProjectSession:
             self.redo.clear()
         return self.state()
 
+    def _revert_entity(self, entity_id: str) -> Record:
+        self._require_writable()
+        base_docs = {k: parse(v) for k, v in self.base.items()}
+        base_rows = entities(base_docs)
+        base_row = next((r for r in base_rows if r["id"] == entity_id), None)
+
+        curr_docs = {k: parse(v) for k, v in self.sources.items()}
+        curr_rows = entities(curr_docs)
+        curr_row = next((r for r in curr_rows if r["id"] == entity_id), None)
+
+        if base_row is None and curr_row is None:
+            raise ValueError(f"Cannot identify entity {entity_id!r} to revert.")
+        if base_row is None and curr_row is not None:
+            if curr_row["kind"] == "project":
+                raise ValueError("The manifest cannot be deleted.")
+            del curr_docs[curr_row["file"]][curr_row["kind"]][curr_row["index"]]
+        elif base_row is not None and curr_row is not None:
+            merge(curr_row["data"], base_row["data"])
+        elif base_row is not None and curr_row is None:
+            fname = base_row["file"]
+            if fname not in curr_docs:
+                curr_docs[fname] = parse("")
+            curr_docs[fname].setdefault(base_row["kind"], []).append(
+                merge(None, base_row["data"])
+            )
+
+        updated = self.sources.copy()
+        for name, doc in curr_docs.items():
+            source = self.sources.get(name, "")
+            if name not in self.sources or json.dumps(doc) != json.dumps(parse(source)):
+                updated[name] = render(doc, source)
+        if updated != self.sources:
+            previous = self.sources
+            self._accept(updated)
+            self.undo = [*self.undo, previous][-100:]
+            self.redo.clear()
+        return self.state()
+
     def _external(self, method: str, p: Record) -> Record:
         try:
             disk = read_sources(self.root)
@@ -214,8 +511,10 @@ class ProjectSession:
                     {
                         "path": path,
                         "kind": (
-                            "added" if path not in self.base
-                            else "deleted" if path not in disk
+                            "added"
+                            if path not in self.base
+                            else "deleted"
+                            if path not in disk
                             else "modified"
                         ),
                     }
@@ -245,6 +544,7 @@ class ProjectSession:
                     for path in paths
                 ],
             }
+        self._require_writable()
         resolutions = p.get("resolutions", {})
         if not isinstance(resolutions, dict) or set(resolutions) != set(conflicts):
             raise ValueError("Resolve each conflicting file before reloading.")
@@ -263,21 +563,43 @@ class ProjectSession:
             else:
                 sources[path] = content
         rows = _read_rows(sources)
-        report = validate(self.root, sources, rows)
+        self._cancel_validation()
+        target_version = self.version + 1
+        report = validate(self.root, sources, rows, incremental=False, revision=target_version)
         if read_sources(self.root) != disk:
             raise ValueError("Disk changed again. Review the latest files before reloading.")
         self.store.autosave(disk, sources)
-        self.base, self.sources, self.rows, self.report = disk, sources, rows, report
-        self.undo.clear()
-        if disk != sources:
-            self.undo.append(disk)
-        self.redo.clear()
-        self.version += 1
+        with self._lock:
+            self.base, self.sources, self.rows, self.report = disk, sources, rows, report
+            self.undo.clear()
+            if disk != sources:
+                self.undo.append(disk)
+            self.redo.clear()
+            self.version = target_version
+            self.analyzed_revision = target_version
+            self.validation_status = "fresh"
+            self._last_validated_sources = sources
         return self.state()
 
     def call(self, method: str, p: Record) -> Record:
         if method == "project.externalStatus":
             return self._external(method, p)
+        if method == "validation.cancel":
+            cancelled = self._cancel_validation()
+            with self._lock:
+                if self.validation_status == "pending":
+                    self.validation_status = "cancelled"
+                result: Record = {
+                    "cancelled": cancelled,
+                    "version": self.version,
+                    "analyzed_revision": self.analyzed_revision,
+                    "validation_status": self.validation_status,
+                }
+            self._emit(
+                "validation.progress",
+                {"version": self.version, "stage": "cancelled", "percent": 0},
+            )
+            return result
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
@@ -287,13 +609,26 @@ class ProjectSession:
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,
                 "layers": NATIVE_LAYERS if native else LAYERS,
             }
+        if method == "project.recoveryPreview":
+            if not self.recovery or self.pending is None:
+                return {
+                    "status": self.recovery,
+                    "files": [],
+                    "added": [],
+                    "modified": [],
+                    "deleted": [],
+                }
+            diff = compute_object_diff(self.base, self.pending)
+            return {"status": self.recovery, **diff}
         if method == "project.discard":
+            self._require_writable()
             self._accept(self.base)
             self.undo.clear()
             self.redo.clear()
             self.recovery = self.pending = None
             return self.state()
         if method == "project.restore":
+            self._require_writable()
             if self.pending is None or read_sources(self.root) != self.base:
                 raise ValueError("Recovery conflict. The saved files have changed.")
             self._accept(self.pending)
@@ -306,9 +641,16 @@ class ProjectSession:
             return self._external(method, p)
         if method == "project.getGraph":
             variant = p["variant"]
-            graph = self.report.graphs[variant]
+            with self._lock:
+                graph = self.report.graphs.get(variant)
+                preview = self.report.previews.get(variant)
+            if graph is None or preview is None:
+                self.call("validation.forceFull", {"version": self.version})
+                with self._lock:
+                    graph = self.report.graphs[variant]
+                    preview = self.report.previews[variant]
             return {
-                "preview": self.report.previews[variant],
+                "preview": preview,
                 "graph": build_graph_json_payload(graph, variant=variant or None, plugins=False),
             }
         if method == "entity.get":
@@ -326,16 +668,88 @@ class ProjectSession:
                     )
                 )
             }
-        if method == "project.validate":
-            self.report = validate(self.root, self.sources, self.rows)
+        if method == "diagnostic.previewFix":
+            issue_key = p.get("issue_key")
+            fix_id = p.get("fix_id")
+            if not isinstance(issue_key, str) or not isinstance(fix_id, str):
+                raise ValueError("issue_key and fix_id are required.")
+            return preview_fix(self, issue_key, fix_id)
+        if method == "diagnostic.applyFix":
+            issue_key = p.get("issue_key")
+            fix_id = p.get("fix_id")
+            if not isinstance(issue_key, str) or not isinstance(fix_id, str):
+                raise ValueError("issue_key and fix_id are required.")
+            return apply_fix(self, issue_key, fix_id)
+        if method in {"project.validate", "validation.forceFull"}:
+            self._cancel_validation()
+            report = validate(
+                self.root,
+                self.sources,
+                self.rows,
+                incremental=False,
+                revision=self.version,
+            )
+            with self._lock:
+                self.report = report
+                self.analyzed_revision = self.version
+                self.validation_status = "fresh"
+                self._last_validated_sources = self.sources
         elif method == "project.save":
+            self._require_writable()
             # Save verifies the editable representation. Only release requires
             # successful compilation and design rule checks.
             self.store.commit(self.base, self.sources, _read_rows)
             self.base = self.sources
             self.store.autosave(self.base, self.sources)
-            self.version += 1
+            with self._lock:
+                was_fresh = (
+                    self.validation_status == "fresh"
+                    and self.analyzed_revision == self.version
+                )
+                self.version += 1
+                if was_fresh:
+                    self.analyzed_revision = self.version
+                    self.report.analyzed_revision = self.version
+                elif self._async_validation:
+                    prev_cache = (
+                        (self._last_validated_sources, self.report)
+                        if self._last_validated_sources is not None
+                        else None
+                    )
+                    self.validation_status = "pending"
+                    target_version = self.version
+                    self._schedule_background_validation(
+                        target_version, self.sources, self.rows, prev_cache
+                    )
+        elif method == "project.revert":
+            self._require_writable()
+            if self.sources != self.base:
+                previous = self.sources
+                self._accept(self.base.copy())
+                self.undo = [*self.undo, previous][-100:]
+                self.redo.clear()
+        elif method == "file.revert":
+            self._require_writable()
+            file_name = p.get("file")
+            if not isinstance(file_name, str) or not file_name:
+                raise ValueError("File path is required.")
+            updated = self.sources.copy()
+            if file_name in self.base:
+                updated[file_name] = self.base[file_name]
+            else:
+                updated.pop(file_name, None)
+            if updated != self.sources:
+                previous = self.sources
+                self._accept(updated)
+                self.undo = [*self.undo, previous][-100:]
+                self.redo.clear()
+        elif method == "entity.revert":
+            entity_id = p.get("id")
+            if not isinstance(entity_id, str) or not entity_id:
+                raise ValueError("Entity ID is required.")
+            return self._revert_entity(entity_id)
         elif method in {"history.undo", "history.redo"}:
+            self._require_writable()
             src, dst = (
                 (self.undo, self.redo) if method == "history.undo" else (self.redo, self.undo)
             )

@@ -241,6 +241,15 @@ class BusLoadRule(BaseRule):
         findings: list[Finding] = []
         for bus_id, res in sorted(compute_bus_loads(graph).items()):
             loc = graph.location_of(bus_id)
+            bus_frames = [
+                b.frame_binding.frame_ref
+                for b in graph.frame_bindings_by_bus.get(bus_id, [])
+                if b.frame_binding is not None
+            ]
+            dep_chain = [
+                {"role": "bus", "id": bus_id},
+                *[{"role": "frame", "id": fid} for fid in sorted(set(bus_frames))[:10]],
+            ]
             if res.load_ratio > res.error_threshold:
                 findings.append(
                     Finding(
@@ -248,6 +257,10 @@ class BusLoadRule(BaseRule):
                         severity=Severity.ERROR,
                         entity_id=bus_id,
                         location=loc,
+                        field="bitrate_kbps",
+                        actual_value=round(res.load_percent, 2),
+                        threshold=round(res.error_threshold * 100.0, 2),
+                        dependency_chain=dep_chain,
                         message=(
                             f"Bus '{bus_id}' ({res.bus_type}) worst-case load is "
                             f"{res.load_percent:.1f}% (nominal {res.nominal_load_percent:.1f}%), "
@@ -266,6 +279,10 @@ class BusLoadRule(BaseRule):
                         severity=Severity.WARNING,
                         entity_id=bus_id,
                         location=loc,
+                        field="bitrate_kbps",
+                        actual_value=round(res.load_percent, 2),
+                        threshold=round(res.warn_threshold * 100.0, 2),
+                        dependency_chain=dep_chain,
                         message=(
                             f"Bus '{bus_id}' ({res.bus_type}) worst-case load is "
                             f"{res.load_percent:.1f}% (nominal {res.nominal_load_percent:.1f}%), "
@@ -342,6 +359,11 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                         severity=Severity.WARNING,
                         entity_id=sig.id,
                         location=loc,
+                        field="name",
+                        dependency_chain=[
+                            {"role": "signal", "id": sig.id},
+                            *[{"role": "producer", "id": cid} for cid in sorted(sig_producers)],
+                        ],
                         message=(
                             f"Orphan signal '{sig.id}' produced by {sig_producers} "
                             f"has no consuming LogicalComponent"
@@ -357,6 +379,11 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                         severity=Severity.WARNING,
                         entity_id=sig.id,
                         location=loc,
+                        field="name",
+                        dependency_chain=[
+                            {"role": "signal", "id": sig.id},
+                            *[{"role": "consumer", "id": cid} for cid in sorted(sig_consumers)],
+                        ],
                         message=(
                             f"Signal '{sig.id}' consumed by {sig_consumers} "
                             f"has no producing LogicalComponent"
@@ -394,6 +421,12 @@ class OrphanOrUnroutedSignalRule(BaseRule):
                         severity=Severity.WARNING,
                         entity_id=sig.id,
                         location=loc,
+                        field="name",
+                        dependency_chain=[
+                            {"role": "signal", "id": sig.id},
+                            *[{"role": "producer_ecu", "id": eid} for eid in sorted(prod_ecus)],
+                            {"role": "consumer_ecu", "id": dst_ecu},
+                        ],
                         message=(
                             f"Unrouted signal '{sig.id}' from producer ECU(s) {sorted(prod_ecus)} "
                             f"to consumer ECU '{dst_ecu}' (no direct FrameBinding or SignalRouting)"
@@ -533,6 +566,13 @@ class EthernetSomeIpIsolationRule(BaseRule):
                                 severity=Severity.ERROR,
                                 entity_id=ecu.id,
                                 location=graph.location_of(ecu.id),
+                                field="ip_address",
+                                actual_value=ecu.ip_address,
+                                threshold="valid_ipv4_or_ipv6",
+                                dependency_chain=[
+                                    {"role": "ecu", "id": ecu.id},
+                                    {"role": "bus", "id": bus.id},
+                                ],
                                 message=(
                                     f"ECU '{ecu.id}' has invalid ip_address '{ecu.ip_address}'"
                                 ),
@@ -547,6 +587,24 @@ class EthernetSomeIpIsolationRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=ecu.id,
                             location=graph.location_of(ecu.id),
+                            field="ip_address",
+                            actual_value=ip_norm,
+                            threshold="unique_ip_on_bus",
+                            dependency_chain=[
+                                {"role": "ecu", "id": ecu.id},
+                                {"role": "conflicting_ecu", "id": seen_bus_ips[ip_norm]},
+                                {"role": "bus", "id": bus.id},
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "assign_ecu_ip",
+                                    "label": f"Assign unique IP to {ecu.id}",
+                                    "summary": (
+                                        f"Assign an unused private IPv4 address to ECU '{ecu.id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"ECU '{ecu.id}' duplicates ip_address '{ip_norm}' on Ethernet "
                                 f"bus '{bus.id}' (already assigned to '{seen_bus_ips[ip_norm]}')"
@@ -598,6 +656,24 @@ class EthernetSomeIpIsolationRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=bind.id,
                             location=loc,
+                            field="service_binding.vlan_id",
+                            actual_value=sb.vlan_id,
+                            threshold=svc_bus.vlan_id,
+                            dependency_chain=[
+                                {"role": "service_binding", "id": bind.id},
+                                {"role": "bus", "id": svc_bus.id},
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "sync_binding_vlan",
+                                    "label": f"Match bus VLAN ({svc_bus.vlan_id})",
+                                    "summary": (
+                                        f"Set service_binding.vlan_id={svc_bus.vlan_id} "
+                                        f"on '{bind.id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"ServiceBinding '{bind.id}' vlan_id={sb.vlan_id} does not match "
                                 f"bus '{svc_bus.id}' vlan_id={svc_bus.vlan_id}"
@@ -632,6 +708,24 @@ class EthernetSomeIpIsolationRule(BaseRule):
                             severity=Severity.ERROR,
                             entity_id=bind.id,
                             location=loc,
+                            field="ip_address",
+                            actual_value="missing",
+                            threshold="valid_ipv4_or_ipv6",
+                            dependency_chain=[
+                                {"role": "service_binding", "id": bind.id},
+                                {"role": f"{role_label}_ecu", "id": ecu.id},
+                                *([{"role": "bus", "id": svc_bus.id}] if svc_bus else []),
+                            ],
+                            quick_fixes=[
+                                {
+                                    "fix_id": "assign_ecu_ip",
+                                    "label": f"Assign private IP to {ecu.id}",
+                                    "summary": (
+                                        f"Assign an unused private IPv4 address to ECU '{ecu.id}'."
+                                    ),
+                                    "safe": True,
+                                }
+                            ],
                             message=(
                                 f"ServiceBinding '{bind.id}' {role_label} ECU '{ecu.id}' "
                                 f"is missing an ip_address"

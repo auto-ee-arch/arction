@@ -1,4 +1,4 @@
-import type { GraphPayload } from '../types/graph';
+import type { GraphPayload, HealthSummaryInfo } from '../types/graph';
 import type { CoverageEntry } from './ArchitectureOverview';
 import type { TraceIndex } from './Design';
 import type { NetworkResult } from './NetworkAnalysis';
@@ -7,7 +7,15 @@ import type { ArchitectureResourceReport } from './ResourceReports';
 // Values are governed by the Python model's JSON Schema at run time.
 export type Data = Record<string, any>;
 export type Row = { id: string; kind: string; file: string; data: Data };
+export type QuickFixSpec = {
+  fix_id: string;
+  label: string;
+  summary: string;
+  safe?: boolean;
+};
+export type DependencyLink = { role: string; id: string };
 export type Issue = {
+  issue_key?: string;
   field?: string;
   hint?: string;
   code: string;
@@ -19,13 +27,23 @@ export type Issue = {
   allocations?: string[];
   file?: string;
   line?: number;
+  actual_value?: string | number;
+  threshold?: string | number;
+  dependency_chain?: DependencyLink[];
+  quick_fixes?: QuickFixSpec[];
 };
+export type ValidationStatus = 'fresh' | 'pending' | 'cancelled' | 'stale';
 export type State = {
   recovery?: 'available' | 'conflict' | null;
   root: string;
   rows: Row[];
   files: string[];
   version: number;
+  analyzed_revision?: number;
+  validation_status?: ValidationStatus;
+  read_only?: boolean;
+  read_only_reason?: string | null;
+  future_schema_version?: string | null;
   dirty: string[];
   undo: boolean;
   redo: boolean;
@@ -35,6 +53,7 @@ export type State = {
   release_blockers?: Issue[];
   resources?: Record<string, ArchitectureResourceReport>;
   trace_index?: Record<string, TraceIndex>;
+  health_summary?: Record<string, HealthSummaryInfo>;
   layers: Record<string, string>;
   schemas: Record<string, Data>;
   active: Record<string, string[]>;
@@ -53,6 +72,12 @@ declare global {
       dirty(value: boolean): void;
       onClose(handler: () => void): () => void;
       onExternalChange?(handler: () => void): () => void;
+      onEvent?(handler: (payload: { event: string; params: Data }) => void): () => void;
+      openPopout?(): Promise<{ open: boolean }>;
+      syncPopout?(payload: Data): void;
+      onPopoutState?(handler: (payload: Data) => void): () => void;
+      commitFromPopout?(payload: Data): void;
+      onPopoutCommit?(handler: (payload: Data) => void): () => void;
       exit(): void;
     };
   }
@@ -60,6 +85,7 @@ declare global {
 
 export const views = [
   'Overview',
+  'Matrices',
   'Requirements',
   'Functions',
   'Interfaces',

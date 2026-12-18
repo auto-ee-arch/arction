@@ -149,7 +149,6 @@ async function designNetwork(page) {
   await capture('direct');
   await page.getByLabel('Locate physical link').selectOption({ index: 1 });
   await page.locator('.inspector [data-field="speed_mbps"] select').selectOption('100');
-  await click('Apply');
   const error = page.locator('.results button').filter({ hasText: 'ETH-SPEED' }).first();
   await error.waitFor();
   await page.keyboard.press('Control+s');

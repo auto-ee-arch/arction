@@ -172,8 +172,22 @@ class Store:
             # concurrently modified file never aborts reverting earlier writes.
             rollback_changes = {name: changes[name] for name in written}
             if rollback_changes:
-                _replace(self.journal, json.dumps(rollback_changes))
-                self.recover()
+                try:
+                    _replace(self.journal, json.dumps(rollback_changes))
+                    self.recover()
+                except OSError:
+                    # Under ENOSPC or read-only journal failures, still roll back written files
+                    # directly using the in-memory original contents before re-raising.
+                    for name, (before, _after) in rollback_changes.items():
+                        path = target(self.root, name)
+                        if before is None:
+                            path.unlink(missing_ok=True)
+                        else:
+                            try:
+                                _replace(path, before)
+                            except OSError:
+                                path.write_bytes(before.encode("utf-8"))
+                    self.journal.unlink(missing_ok=True)
             else:
                 self.journal.unlink(missing_ok=True)
             raise

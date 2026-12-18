@@ -4,11 +4,13 @@ const readline = require('node:readline');
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 function startEngine(program, args, options = {}) {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...spawnOptions } = options;
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, onEvent, ...spawnOptions } = options;
   const child = spawn(program, args, { windowsHide: true, ...spawnOptions });
   let seq = 0;
   let stopped;
   const pending = new Map();
+  const eventListeners = new Set();
+  if (typeof onEvent === 'function') eventListeners.add(onEvent);
 
   function clearPending(id) {
     const entry = pending.get(id);
@@ -46,6 +48,16 @@ function startEngine(program, args, options = {}) {
       console.warn('Ignoring malformed engine stdout payload.');
       return;
     }
+    if (typeof payload.event === 'string' && payload.id === undefined) {
+      for (const listener of eventListeners) {
+        try {
+          listener(payload.event, payload.params ?? {});
+        } catch (err) {
+          console.error('Engine event listener error:', err);
+        }
+      }
+      return;
+    }
     const { id, result, error } = payload;
     const request = clearPending(id);
     if (!request) return;
@@ -69,6 +81,11 @@ function startEngine(program, args, options = {}) {
 
   return {
     stop,
+    onEvent(listener) {
+      if (typeof listener !== 'function') return () => {};
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
+    },
     request(method, params) {
       if (stopped) return Promise.reject(stopped);
       return new Promise((resolve, reject) => {

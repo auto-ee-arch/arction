@@ -40,6 +40,8 @@ class SoftwareAllocation(BaseEntity):
     partition_asil: ASIL | None = None
     core: str | None = None
     redundancy_group: Identifier | None = None
+    ffi_evidence: str | None = None
+    ffi_review_status: Literal["unreviewed", "pending", "approved"] | None = None
 
     @model_validator(mode="after")
     def _default_name(self) -> SoftwareAllocation:

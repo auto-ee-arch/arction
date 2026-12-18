@@ -84,6 +84,7 @@ async function smoke() {
     assert.ok(itemBox && itemBox.x > leadingIcons[2], 'Object remains indented under its file');
     assert.equal(await item.evaluate((node) => getComputedStyle(node).textAlign), 'left');
     await item.click();
+    await page.locator('.inspectorTabs').getByRole('tab', { name: /Network/i }).click();
     await page.getByLabel('Cycle Time Ms').fill('25');
     await page.keyboard.press('Control+s');
     await page.getByText('Save files', { exact: true }).click();
@@ -111,7 +112,7 @@ async function smoke() {
       .first()
       .fill('Smoke');
     await page.getByLabel(/^Bitrate Kbps/).fill('500');
-    await page.getByText('Apply', { exact: true }).click();
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.locator('.part[title="bus:smoke"]').waitFor();
     await page.keyboard.press('Control+s');
     await page.getByText('Save files', { exact: true }).click();
@@ -120,7 +121,7 @@ async function smoke() {
     const source = page.locator('.part[title="ecu:zonal_front"] .source');
     const target = page.locator('.part[title="bus:smoke"] .target');
     await source.dragTo(target);
-    await page.getByText('Apply', { exact: true }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByTitle('Review and save (Ctrl+S)').click();
     await page.getByText('Save files', { exact: true }).click();
     await page.getByText('Saved', { exact: true }).waitFor();

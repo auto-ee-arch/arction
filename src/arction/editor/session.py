@@ -20,6 +20,7 @@ from arction.editor import (
     architecture_ops,
     safety_analysis_ops,
     safety_ops,
+    v08_ops,
     variant_ops,
 )
 from arction.editor.documents import (
@@ -174,6 +175,7 @@ def _extension_handler(method: str) -> safety_ops.Handler | None:
         architecture_ops.METHODS,
         variant_ops.METHODS,
         alternative_ops.METHODS,
+        v08_ops.METHODS,
     ):
         handler = registry.get(method)
         if handler is not None:

@@ -10,6 +10,9 @@ import {
 } from './authoring';
 import { label, type Row, type View, type State, type Data } from './model';
 import './overview.css';
+import { BreakpointList, CoverageSplit } from '../components/TraceBreakpoints';
+import type { ArchitectureReview } from './architectureReview';
+import { RequirementActions, type RequirementAuthor } from './RequirementActions';
 import type { Launch } from './Wizard';
 import { Diagnostics, inScope, type NavigateIssue } from './diagnostics';
 
@@ -22,6 +25,10 @@ type Props = {
   launch?: (wizard: Launch) => void;
   pick: (id: string) => void;
   traceIndex?: TraceIndex;
+  reviewData?: ArchitectureReview;
+  requirementFilter?: string;
+  onFilter?: (filter: string) => void;
+  author?: RequirementAuthor;
 };
 
 export function DesignBar({ rows, view, scope, selected, launch, enter }: Props) {
@@ -156,7 +163,14 @@ function ReferenceDetails({links, pick, rowsById, compiled}: {
   );
 }
 
-export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
+export function Catalog({ view, rows, selected, pick, traceIndex, reviewData, author, requirementFilter, onFilter }: Props) {
+  const [local, setLocal] = useState('all');
+  const filter = requirementFilter ?? local;
+  const setFilter = onFilter ?? setLocal;
+  const governance = reviewData?.governance;
+  const trace = reviewData?.trace;
+  const status = useMemo(() => new Map(governance?.requirements.map(r => [r.id, r])), [governance]);
+  const paths = useMemo(() => new Map(trace?.requirements.map(r => [r.requirement_id, r])), [trace]);
   const requirements = view === 'Requirements';
   const fallback = useMemo(
     () => requirements && !traceIndex ? requirementReferences(rows) : undefined,
@@ -167,7 +181,13 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
     id: row.id, kind: row.kind, file: row.file, line: null,
   });
   const tree = requirements
-    ? requirementTree(rows)
+    ? requirementTree(rows).filter(({ row }) => {
+        const gov = status.get(row.id);
+        if (filter === 'orphan') return gov?.orphan;
+        if (filter === 'suspect') return gov?.suspect_review ?? row.data.suspect_review;
+        if (filter === 'gaps') return paths.get(row.id)?.end_to_end === false;
+        return true;
+      })
     : [...records(rows, 'variants'), ...records(rows, 'features')].map((row) => ({
         row,
         depth: 0,
@@ -180,13 +200,33 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
           ? 'Start with the vehicle goal. Select a requirement to add a child or link a function.'
           : 'Select a variant to edit its features. Use Variant preview to inspect the compiled design.'}
       </p>
-      {!tree.length && (
+      {requirements && <>
+        {reviewData?.error && <p role="alert">{reviewData.error}</p>}
+        <div className="requirementFilters">
+          <select aria-label="Filter requirements" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="all">All requirements</option>
+            <option value="orphan">Orphans ({governance?.orphans.length ?? '…'})</option>
+            <option value="suspect">Suspect ({governance?.suspects.length ?? '…'})</option>
+            <option value="gaps">End-to-end breakpoints ({trace?.end_to_end_trace_coverage.missing.length ?? '…'})</option>
+          </select>
+          <CoverageSplit direct={trace?.direct_link_coverage} endToEnd={trace?.end_to_end_trace_coverage} />
+        </div>
+        {author && author.project.rows[0]?.data.schema_version === '1.4' &&
+          <RequirementActions key={selected} author={author}
+            row={tree.find(item => item.row.id === selected)?.row}
+            drift={governance?.suspect_candidates.length ?? 0} />}
+      </>}
+      {requirements && filter !== 'all' && !tree.length && <p>No matching requirements.</p>}
+      {!tree.length && (!requirements || filter === 'all') && (
         <div className="onboard">
           <CornerDownRight size={24} />
           {requirements ? 'Add your first requirement above.' : 'Create a variant above.'}
         </div>
       )}
       {tree.map(({ row, depth }) => {
+        const gov = status.get(row.id);
+        const suspect = gov?.suspect_review ?? row.data.suspect_review;
+        const path = paths.get(row.id);
         const resolved = traceIndex?.[row.id];
         const fromDraft = fallback?.get(row.id);
         const parent = typeof row.data.parent_ref === 'string'
@@ -202,7 +242,7 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
         return (
           <div key={row.id}>
             <button
-              className={isSelected ? 'active' : ''}
+              className={'catalogRow ' + (isSelected ? 'active' : '')}
               style={{ paddingLeft: 12 + Math.min(depth, 12) * 16 }}
               title={row.id}
               onClick={() => pick(row.id)}
@@ -220,6 +260,9 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
                   {row.kind === 'features' ? String(row.data.description || row.id) : caption(row)}
                 </strong>
               </span>
+              {requirements && suspect && <small className="reviewFlag" title={row.data.suspect_reason}>Suspect</small>}
+              {gov?.orphan && <small className="reviewFlag">Orphan</small>}
+              {path && !path.end_to_end && <small className="reviewFlag">{path.gaps.length} gaps</small>}
               {requirements && <small>
                 {traceIndex && !resolved ? 'Not in variant' : <>
                   {links?.direct.length ?? 0} direct
@@ -228,6 +271,11 @@ export function Catalog({ view, rows, selected, pick, traceIndex }: Props) {
               </small>}
               <ArrowRight size={14} />
             </button>
+            {isSelected && requirements && <div className="traceDetails">
+              {suspect && <p className="reviewFlag">{row.data.suspect_reason}</p>}
+              {gov?.hash_state === 'drifted' && <p className="reviewFlag">Content changed outside a governed edit.</p>}
+              {path && <BreakpointList gaps={path.gaps} onNavigate={pick} canNavigate={id => rowsById.has(id)} />}
+            </div>}
             {isSelected && links && <ReferenceDetails
               links={links} pick={pick} compiled={!!resolved} rowsById={rowsById}
             />}

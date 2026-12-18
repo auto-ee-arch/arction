@@ -202,25 +202,6 @@ export function CategorizedInspector({
     setInvalidDrafts({});
   }, [selectionKey]);
 
-  // Switch automatically to the tab containing focusField when navigating from a diagnostic (VAL03-AC2)
-  useEffect(() => {
-    if (!focusField) return;
-    const rootField = focusField.split('.')[0]!;
-    const targetTab = tabForField(rootField);
-    if (targetTab !== activeTab) {
-      onTabChange(targetTab);
-    }
-    const timer = window.setTimeout(() => {
-      const container = document.querySelector(`.categorizedInspector [data-field="${rootField}"]`);
-      const control = container?.querySelector<HTMLElement>('input, select, textarea');
-      if (control) {
-        control.focus();
-        control.scrollIntoView?.({ block: 'nearest' });
-      }
-    }, 30);
-    return () => window.clearTimeout(timer);
-  }, [focusField, primary?.id]);
-
   const schemaBundle = useMemo(() => {
     if (!primary || (isMulti && !sameKind)) return null;
     try {
@@ -277,6 +258,39 @@ export function CategorizedInspector({
     if (!primary || primary.kind !== 'ecus') return [];
     return project.rows.filter((r) => r.kind === 'io_allocations' && r.data.ecu_ref === primary.id);
   }, [primary, project.rows]);
+
+  // Switch automatically to the tab containing focusField when navigating from a diagnostic (VAL03-AC2),
+  // or fall back to General if the selected object has no fields on the previously active tab.
+  useEffect(() => {
+    if (focusField) {
+      const rootField = focusField.split('.')[0]!;
+      const hasField = allProperties.some(([k]) => k === rootField);
+      const targetTab: InspectorTab = hasField ? tabForField(rootField) : 'General';
+      if (targetTab !== activeTab) {
+        onTabChange(targetTab);
+      }
+      if (hasField) {
+        const timer = window.setTimeout(() => {
+          const container = document.querySelector(`.categorizedInspector [data-field="${rootField}"]`);
+          const control = container?.querySelector<HTMLElement>('input, select, textarea');
+          if (control) {
+            control.focus();
+            control.scrollIntoView?.({ block: 'nearest' });
+          }
+        }, 30);
+        return () => window.clearTimeout(timer);
+      }
+      return;
+    }
+    if (!primary || activeTab === 'General' || activeTab === 'Changes') return;
+    const hasRelated =
+      (activeTab === 'Software' && relatedSoftware.length > 0) ||
+      (activeTab === 'Network' && relatedNetworks.length > 0) ||
+      (activeTab === 'I/O' && relatedIo.length > 0);
+    if (tabCounts[activeTab] === 0 && !hasRelated) {
+      onTabChange('General');
+    }
+  }, [focusField, selectionKey]);
 
   if (!primary) {
     return (
@@ -619,7 +633,7 @@ export function CategorizedInspector({
 
   return (
     <div className="categorizedInspector" data-selection-count={rows.length}>
-      <div className="inspectorHeaderSummary">
+      <div className="summary inspectorHeaderSummary">
         <div className="inline">
           <b>
             {isMulti

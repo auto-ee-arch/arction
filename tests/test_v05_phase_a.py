@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -170,6 +171,9 @@ def test_rpc_emits_server_push_validation_notifications(
     """RPC stdio protocol emits validation.progress and validation.updated notifications."""
     root = _copy_example(tmp_path, monkeypatch)
     env = {
+        **os.environ,
+        "HOME": str(tmp_path / "profile"),
+        "XDG_DATA_HOME": str(tmp_path / "profile"),
         "LOCALAPPDATA": str(tmp_path / "profile"),
         "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
     }

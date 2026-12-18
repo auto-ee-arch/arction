@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getAsilBadgeClasses } from '../../lib/badgeStyles';
 
 export const PAGE_SIZE = 50;
@@ -461,9 +462,10 @@ export function Records<T>({
                 {cells(row).map((cell, i) => (
                   <td key={i} className={td}>
                     {detail && i === 0 ? (
-                      <button type="button" className="text-left font-semibold text-cyan-700 dark:text-cyan-300"
+                      <button type="button" className="flex items-start gap-1 text-left font-semibold text-cyan-700 dark:text-cyan-300"
                         aria-expanded={expanded} onClick={(event) => { event.stopPropagation(); toggle(); }}>
-                        <span aria-hidden="true">{expanded ? '▾ ' : '▸ '}</span>{cell}
+                        {expanded ? <ChevronDown size={14} className="shrink-0" aria-hidden /> : <ChevronRight size={14} className="shrink-0" aria-hidden />}
+                        {cell}
                       </button>
                     ) : cell}
                   </td>

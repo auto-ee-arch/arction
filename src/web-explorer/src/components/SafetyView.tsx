@@ -21,7 +21,11 @@ import type {
   SafetySummaryInfo,
   SafetyViewpoint,
 } from '../types/graph';
-import type { SafetyEvidencePayload } from '../types/safety14';
+import type { SafetyQuantReport } from '../types/safety14';
+import { Dfa } from './safety/Dfa';
+import { Faults } from './safety/Faults';
+import { Fmea } from './safety/Fmea';
+import { Fmeda } from './safety/Fmeda';
 import { Hara } from './safety/Hara';
 import { Mechanisms } from './safety/Mechanisms';
 import { Propagation } from './safety/Propagation';
@@ -54,7 +58,10 @@ function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
   return null;
 }
 
-const tabs = ['Overview & SPF', 'HARA & Goals', 'ASIL Propagation', 'Safety Mechanisms'] as const;
+const tabs = [
+  'Overview & SPF', 'HARA & Goals', 'ASIL Propagation', 'Safety Mechanisms',
+  'DFA & Independence', 'FMEDA Metrics', 'Fault Scenarios', 'FMEA Actions',
+] as const;
 type SafetyTab = typeof tabs[number];
 
 export function SafetyView(props: SafetyViewProps) {
@@ -74,7 +81,7 @@ export function SafetyView(props: SafetyViewProps) {
       {active === tabs[0] ? <Overview {...props} /> : (
         <SafetyContext.Provider value={{ studio, jump: props.onHighlightImpact, evidence: payload.safety_evidence }}>
           <div className="safety-panel min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs" key={snapshotId + active}>
-            <EvidencePanel active={active} evidence={payload.safety_evidence} studio={studio} />
+            <EvidencePanel active={active} {...props} />
           </div>
         </SafetyContext.Provider>
       )}
@@ -82,24 +89,32 @@ export function SafetyView(props: SafetyViewProps) {
   );
 }
 
-function EvidencePanel({ active, evidence, studio }: {
-  active: SafetyTab;
-  evidence: SafetyEvidencePayload;
-  studio?: SafetyStudio;
-}) {
-  const refreshed = useReport<SafetyEvidencePayload>('safety.getHaraPayload');
-  const data = refreshed.data ?? evidence;
+function EvidencePanel({ active, payload, studio, onHighlightImpact }: SafetyViewProps & { active: SafetyTab }) {
+  const refreshed = useReport<NonNullable<GraphPayload['safety_evidence']>>('safety.getHaraPayload');
+  const quant = useReport<SafetyQuantReport>('safety.quantPayload');
+  const data = refreshed.data ?? payload.safety_evidence!;
+  const quantitative = quant.data ?? payload.safety_quant;
+  const showQuant = tabs.indexOf(active) >= tabs.indexOf('DFA & Independence');
   return (
-    <>
+    <SafetyContext.Provider value={{ studio, jump: onHighlightImpact, evidence: data }}>
       {studio && <div className="flex flex-wrap items-center justify-between gap-2">
         <span>Variant · {studio.variant}</span>
         {studio.readOnly && <Note tone="info">Read-only preview</Note>}
-        <ReportButton report={refreshed}>Refresh evidence</ReportButton>
+        <ReportButton report={showQuant ? quant : refreshed}>Refresh evidence</ReportButton>
       </div>}
       {active === 'HARA & Goals' && <Hara payload={data} />}
       {active === 'ASIL Propagation' && <Propagation data={data.asil} />}
       {active === 'Safety Mechanisms' && <Mechanisms payload={data} />}
-    </>
+      {showQuant && (quantitative && quantitative.enabled !== false ? (
+        <>
+          <div className="text-slate-500 dark:text-slate-400">Evidence evaluated on {quantitative.reference_date}</div>
+          {active === 'DFA & Independence' && <Dfa payload={quantitative.dfa} />}
+          {active === 'FMEDA Metrics' && <Fmeda payload={quantitative.fmeda} />}
+          {active === 'Fault Scenarios' && <Faults payload={quantitative.fault_scenarios} />}
+          {active === 'FMEA Actions' && <Fmea payload={quantitative.fmea_closure} />}
+        </>
+      ) : <Note>This snapshot has no quantitative safety report. Export the graph with Arction 0.7.</Note>)}
+    </SafetyContext.Provider>
   );
 }
 

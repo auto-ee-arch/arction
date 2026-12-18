@@ -177,3 +177,21 @@ test('clampBoundsToDisplays recovers pop-out window after disconnecting external
   assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= 1366);
   assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= 768);
 });
+
+test('electron-builder build.files includes every local module required by main process', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const packaged = new Set(pkg.build.files);
+  const visited = new Set();
+  const queue = [pkg.main, 'preload.cjs'];
+  const relRequire = /require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g;
+  while (queue.length) {
+    const file = queue.shift();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    assert.ok(packaged.has(file), `Missing packaged desktop file in package.json build.files: ${file}`);
+    const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    for (const match of src.matchAll(relRequire)) {
+      queue.push(match[1]);
+    }
+  }
+});

@@ -27,6 +27,7 @@
       "preload.cjs",
       "bridge.cjs",
       "projects.cjs",
+      "windowBounds.cjs",
       "Arction_1.png",
       "build/ui/**/*"
     ],

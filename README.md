@@ -150,6 +150,40 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 - **Strict Workflow Separation:**
   - `.github/workflows/ci.yml` (`web-explorer-verify`) and `.github/workflows/arction-pr-check.yml` (`verify_web_explorer: true`) validate `portal-data` export, TypeScript, tests, and `vite build` on Pull Requests **without deploying** (uploading `web-explorer-preview-dist` as a temporary PR artifact in `ci.yml`).
   - `.github/workflows/deploy-pages.yml` deploys exclusively on `push` to `main`, `v*` release tags, or manual `workflow_dispatch`, publishing the static portal to `https://auto-ee-arch.github.io/arction/`.
+- **Reusable Deployment for Other Architecture Repositories (ADR 0029):**
+  - `.github/workflows/publish-pages-image.yml` publishes an all-in-one container image (`ghcr.io/auto-ee-arch/arction-pages`, built from the `pages` Dockerfile target with `VITE_BASE_PATH=./`) on `v*` release tags or manual `workflow_dispatch`.
+  - Other repositories in the organization can deploy their own GitHub Pages portal without vendoring `arction` or installing Node.js by calling `.github/workflows/reusable-deploy-pages.yml`:
+
+    ```yaml
+    name: Deploy Architecture Explorer to GitHub Pages
+
+    on:
+      push:
+        branches: [main]
+        tags: ["v*"]
+      workflow_dispatch:
+
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: read
+      packages: read
+
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+
+    jobs:
+      pages:
+        uses: auto-ee-arch/arction/.github/workflows/reusable-deploy-pages.yml@main
+        with:
+          project_path: .
+          max_tags: 5
+          image_tag: latest
+    ```
+
+  - Ensure the caller repository enables **Settings -> Pages -> Source: GitHub Actions** and allows `main` and `v*` in **Settings -> Environments -> `github-pages`**.
 
 ## Built-In Automotive DRC Suite
 
@@ -187,12 +221,14 @@ Custom OEM DRC rules can be registered via `arction.yaml` (`drc.plugins: ["my_pk
 
 ```text
 arction/
-├── Dockerfile                    # Multi-stage python:3.12-slim (dev, runtime) & node:22-slim (web)
+├── Dockerfile                    # Multi-stage python:3.12-slim (dev, runtime, pages) & node:22-slim (web, web-builder)
 ├── docker-compose.yml            # Bind-mounted dev, CLI runtime, and web-explorer services
 ├── pyproject.toml                # PEP 621 package metadata, ruff, mypy, pytest config
 ├── .github/workflows/
 │   ├── ci.yml                    # Tooling repo CI (ruff, mypy, pytest, example & web-explorer checks)
-│   ├── deploy-pages.yml          # GitHub Pages deployment (main, v* tags, workflow_dispatch only)
+│   ├── deploy-pages.yml          # GitHub Pages deployment for arction itself (main, v* tags, workflow_dispatch only)
+│   ├── publish-pages-image.yml   # Publishes all-in-one ghcr.io/auto-ee-arch/arction-pages image on v* tags (ADR 0029)
+│   ├── reusable-deploy-pages.yml # Reusable GitHub Pages workflow for downstream architecture repos (ADR 0029)
 │   ├── release-traceability.yml  # Tag release bundles, Tier-1 slices & ALM baseline trace push
 │   └── arction-pr-check.yml      # Reusable 4-stage PR review, optional web build check & release workflow
 ├── src/

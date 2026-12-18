@@ -26,6 +26,7 @@ from arction.analysis.variant_consistency import (
 from arction.core.loader import LoadedProject, load_project
 from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS
 from arction.editor.documents import Record
+from arction.editor.quickfix import _simulate_batch_diff
 from arction.schema.project import schema_at_least
 from arction.schema.variants import FeatureConstraint, FeatureFlag, VehicleVariant
 
@@ -141,6 +142,13 @@ def _commit(session: ProjectSession, rows: list[Record]) -> Record:
     return session.call("project.batch", {"version": session.version, "rows": rows})
 
 
+def _preview(session: ProjectSession, plan: Record) -> Record:
+    if not plan["valid"]:
+        return {**plan, "diff": "", "changes": []}
+    diff, changes = _simulate_batch_diff(session, [plan["row"]])
+    return {**plan, "diff": diff, "changes": changes}
+
+
 # ---------------------------------------------------------------------------
 # Batch validation and comparison
 # ---------------------------------------------------------------------------
@@ -253,7 +261,7 @@ def _plan_derived(session: ProjectSession, params: Record) -> Record:
 
 def create_derived_preview(session: ProjectSession, params: Record) -> Record:
     """``variants.createDerivedPreview`` {id, name, extends, overrides, description?, file?}."""
-    return _plan_derived(session, params)
+    return _preview(session, _plan_derived(session, params))
 
 
 def create_derived(session: ProjectSession, params: Record) -> Record:
@@ -263,7 +271,7 @@ def create_derived(session: ProjectSession, params: Record) -> Record:
     if not plan["valid"]:
         raise ValueError("Cannot create variant: " + "; ".join(plan["errors"]))
     state = _commit(session, [plan["row"]])
-    return {**plan, "state": state}
+    return {**plan, "applied": True, "state": state}
 
 
 # ---------------------------------------------------------------------------
@@ -325,7 +333,7 @@ def _plan_constraint(session: ProjectSession, params: Record) -> Record:
 
 def upsert_constraint_preview(session: ProjectSession, params: Record) -> Record:
     """``variants.upsertConstraintPreview`` {constraint: {id, kind, when, target?, reason}}."""
-    return _plan_constraint(session, params)
+    return _preview(session, _plan_constraint(session, params))
 
 
 def upsert_constraint(session: ProjectSession, params: Record) -> Record:
@@ -339,7 +347,7 @@ def upsert_constraint(session: ProjectSession, params: Record) -> Record:
     if not plan["valid"]:
         raise ValueError("Cannot save constraint: " + "; ".join(plan["errors"]))
     state = _commit(session, [plan["row"]])
-    return {**plan, "state": state}
+    return {**plan, "applied": True, "state": state}
 
 
 # Method name -> handler. Read-only handlers must not call project.batch.

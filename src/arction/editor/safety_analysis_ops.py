@@ -148,8 +148,14 @@ def _preview(session: ProjectSession, batch: list[Record]) -> dict[str, Any]:
     return {"diff": diff, "changes": _plain(changes)}
 
 
-def _commit(session: ProjectSession, batch: list[Record]) -> None:
-    session.call("project.batch", {"version": session.version, "rows": batch})
+def _commit(session: ProjectSession, batch: list[Record]) -> Record:
+    """Return the same editor state for changes and idempotent no-ops."""
+    state = (
+        session.call("project.batch", {"version": session.version, "rows": batch})
+        if batch
+        else session.state()
+    )
+    return {"applied": bool(batch), "version": state["version"], "state": state}
 
 
 def _read_content(session: ProjectSession, p: Record) -> str:
@@ -332,20 +338,17 @@ def import_fmeda_preview(session: ProjectSession, p: Record) -> Record:
 
 
 def import_fmeda(session: ProjectSession, p: Record) -> Record:
-    """safety.importFmeda (same params) -> {applied, created, updated, unchanged, version}."""
+    """safety.importFmeda -> {applied, created, updated, unchanged, version, state}."""
     _require_write(session, "FMEDA import")
     plan = _fmeda_import_plan(session, p)
     if plan["errors"]:
         raise ValueError(f"Resolve FMEDA import errors first: {plan['errors'][0]}")
-    if plan["batch"]:
-        _commit(session, plan["batch"])
     return {
-        "applied": bool(plan["batch"]),
+        **_commit(session, plan["batch"]),
         "created": plan["created"],
         "updated": plan["updated"],
         "unchanged": plan["unchanged"],
         "warnings": plan["warnings"],
-        "version": session.version,
     }
 
 
@@ -500,16 +503,14 @@ def record_fault_run_preview(session: ProjectSession, p: Record) -> Record:
 
 
 def record_fault_run(session: ProjectSession, p: Record) -> Record:
-    """safety.recordFaultRun (same params) -> {applied, run_id, verdict, warnings, version}."""
+    """safety.recordFaultRun -> {applied, run_id, verdict, warnings, version, state}."""
     _require_write(session, "Recording a fault run")
     plan = _fault_run_plan(session, p)
-    _commit(session, plan["batch"])
     return {
-        "applied": True,
+        **_commit(session, plan["batch"]),
         "run_id": plan["run"]["id"],
         "verdict": plan["verdict"],
         "warnings": plan["warnings"],
-        "version": session.version,
     }
 
 
@@ -639,12 +640,12 @@ def add_action(session: ProjectSession, p: Record) -> Record:
     Creates the fmea_ratings row only when absent. A legacy ``recommended_action`` is kept and
     materialized as the first structured action; an ``unreviewed`` or ``closed`` item moves to
     ``open`` (audited). Returns ``{applied, failure_mode_id,
-    action, created_rating, file, version}``.
+    action, created_rating, file, version, state}``.
     """
     _require_write(session, "Adding an FMEA action")
     plan = _add_action_plan(session, p)
-    _commit(session, plan.pop("batch"))
-    return {"applied": True, **plan, "version": session.version}
+    batch = plan.pop("batch")
+    return {**plan, **_commit(session, batch)}
 
 
 def update_action(session: ProjectSession, p: Record) -> Record:
@@ -652,7 +653,7 @@ def update_action(session: ProjectSession, p: Record) -> Record:
     due_date?, status?, evidence_refs?, evidence_expires_at?}, actor?, reason?, timestamp?}
 
     Edits the action in place (no new failure mode, rating or action is created) and appends
-    one audit entry per changed field. Returns ``{applied, changed_fields, action, version}``.
+    one audit entry per changed field. Returns the action, changed fields and editor state.
     """
     _require_write(session, "Updating an FMEA action")
     fm_id = _str(p, "failure_mode_id", required=True)
@@ -701,15 +702,13 @@ def update_action(session: ProjectSession, p: Record) -> Record:
                    from_value=old, to_value=new, reason=reason)
         )
     if not changed:
-        return {"applied": False, "changed_fields": [], "action": action,
-                "version": session.version}
+        return {**_commit(session, []), "changed_fields": [], "action": action}
     _validate(FmeaAction, action, "FMEA action")
     actions[index] = action
     data["actions"] = actions
     data["history"] = history
-    _commit(session, _rating_batch(row, row["file"], fm_id, data))
-    return {"applied": True, "changed_fields": changed, "action": action,
-            "version": session.version}
+    batch = _rating_batch(row, row["file"], fm_id, data)
+    return {**_commit(session, batch), "changed_fields": changed, "action": action}
 
 
 def set_ratings(session: ProjectSession, p: Record) -> Record:
@@ -717,7 +716,7 @@ def set_ratings(session: ProjectSession, p: Record) -> Record:
     rating_rationale?, residual_risk?, review_status?, actor?, reason?, timestamp?, file?}
 
     Only keys present in the request change; null clears a score (``rpn`` becomes ``None``).
-    Returns ``{applied, changed_fields, rpn, created_rating, version}``.
+    Returns ``{applied, changed_fields, rpn, created_rating, version, state}``.
     """
     _require_write(session, "Setting FMEA ratings")
     fm_id = _str(p, "failure_mode_id", required=True)
@@ -746,14 +745,13 @@ def set_ratings(session: ProjectSession, p: Record) -> Record:
         )
     if not changed:
         rating = _validate(FmeaRating, data, f"FMEA rating '{fm_id}'")
-        return {"applied": False, "changed_fields": [], "rpn": rating.rpn,
-                "created_rating": False, "version": session.version}
+        return {**_commit(session, []), "changed_fields": [], "rpn": rating.rpn,
+                "created_rating": False}
     data["history"] = history
     batch = _rating_batch(row, file, fm_id, data)
     rating = _validate(FmeaRating, data, f"FMEA rating '{fm_id}'")
-    _commit(session, batch)
-    return {"applied": True, "changed_fields": changed, "rpn": rating.rpn,
-            "created_rating": row is None, "version": session.version}
+    return {**_commit(session, batch), "changed_fields": changed, "rpn": rating.rpn,
+            "created_rating": row is None}
 
 
 def _reconcile_plan(session: ProjectSession, p: Record) -> dict[str, Any]:
@@ -802,17 +800,14 @@ def reconcile_expiry_preview(session: ProjectSession, p: Record) -> Record:
 
 
 def reconcile_expiry(session: ProjectSession, p: Record) -> Record:
-    """fmea.reconcileExpiry (same params) -> {applied, count, items, version} (one undo)."""
+    """fmea.reconcileExpiry (same params) -> {applied, count, items, version, state} (one undo)."""
     _require_write(session, "Reconciling FMEA evidence expiry")
     plan = _reconcile_plan(session, p)
-    if plan["batch"]:
-        _commit(session, plan["batch"])
     return {
-        "applied": bool(plan["batch"]),
+        **_commit(session, plan["batch"]),
         "count": len(plan["items"]),
         "items": plan["items"],
         "reference_date": plan["reference_date"],
-        "version": session.version,
     }
 
 

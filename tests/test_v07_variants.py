@@ -512,12 +512,15 @@ def test_create_derived_variant_preview_apply_undo_and_reopen(
     }
     preview = session.call("variants.createDerivedPreview", {"version": session.version, **params})
     assert preview["valid"] and preview["file"] == "variants/variants.yaml"
+    assert preview["changes"][0]["id"] == "low_trim_eu"
+    assert "extends: low_trim" in preview["diff"]
     marks = {f["id"]: f["source"] for f in preview["resolved_features"]}
     assert marks == {"adas": "overridden", "hud": "inherited"}
     assert next(f for f in preview["resolved_features"] if f["id"] == "hud")["from"] == "low_trim"
     assert session.sources == before  # preview is read-only
 
     result = session.call("variants.createDerived", {"version": session.version, **params})
+    assert result["applied"] and result["state"] == session.state()
     assert "low_trim_eu" in result["state"]["active"]
     assert "extends: low_trim" in session.sources["variants/variants.yaml"]
 
@@ -594,12 +597,15 @@ def test_upsert_constraint_preview_apply_update_and_undo(
         "variants.upsertConstraintPreview", {"version": session.version, "constraint": constraint}
     )
     assert preview["valid"] and preview["mode"] == "create" and preview["violations"] == 1
+    assert preview["changes"][0]["id"] == "fcon:hud_requires_adas"
+    assert "HUD needs ADAS." in preview["diff"]
     assert any("Variant 'default'" in w and "HUD needs ADAS." in w for w in preview["warnings"])
 
     created = session.call(
         "variants.upsertConstraint", {"version": session.version, "constraint": constraint}
     )
     assert created["mode"] == "create"
+    assert created["applied"] and created["state"] == session.state()
     issues = [i for i in session.report.issues if i["code"] == "DRC-VAR-001"]
     assert [(i["variant"], i["id"]) for i in issues] == [("default", "fcon:hud_requires_adas")]
 

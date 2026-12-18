@@ -74,7 +74,15 @@ def _graph(root: Path) -> ArchitectureGraph:
 
 
 def _call(session: ProjectSession, method: str, **params: Any) -> dict[str, Any]:
-    return session.call(method, {"version": session.version, **params})
+    version = session.version
+    result = session.call(method, {"version": version, **params})
+    if method in {
+        "safety.importFmeda", "safety.recordFaultRun", "fmea.addAction", "fmea.updateAction",
+        "fmea.setRatings", "fmea.reconcileExpiry",
+    }:
+        assert result["version"] == session.version == version + int(result["applied"])
+        assert result["state"] == session.state()
+    return result
 
 
 def _row(session: ProjectSession, entity_id: str) -> dict[str, Any]:

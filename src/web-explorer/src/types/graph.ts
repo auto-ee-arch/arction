@@ -1,6 +1,7 @@
 import type { SafetyEvidencePayload, SafetyQuantPayload } from './safety14';
 import type { ArchitectureViewsPayload, CoverageRatio } from './architecture14';
 import type { VariantsPayload } from './variants14';
+import type { V08ViewsPayload } from './v08';
 
 import type { CoverageEntry } from '../studio/ArchitectureOverview';
 import type { Issue } from '../studio/model';
@@ -17,7 +18,10 @@ export type ViewpointId =
   | 'power'
   | 'behavior'
   | 'variants'
-  | 'safety';
+  | 'safety'
+  | 'qos'
+  | 'diagnostics'
+  | 'cybersecurity';
 
 export type SearchViewpoint = ViewpointId | 'requirements';
 
@@ -1037,6 +1041,8 @@ export interface GraphPayload {
   safety_quant?: SafetyQuantPayload;
   architecture_views?: ArchitectureViewsPayload;
   variants?: VariantsPayload;
+  /** Schema 1.5 / Arction 0.8 additive sections (Web Explorer 2.5.0). */
+  v08_views?: V08ViewsPayload;
   search_index: SearchIndexEntry[];
   drc_summary: DrcSummary;
   locations: Record<string, string>;

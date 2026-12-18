@@ -20,6 +20,8 @@ interface NetworkViewProps {
   highlightedNodeIds: Set<string>;
   highlightedEdgeIds: Set<string>;
   traceActive: boolean;
+  focusIds?: ReadonlySet<string> | null;
+  focusKey?: string;
   onSelectEntity: (entityId: string) => void;
   onJumpToEntity?: (entityId: string) => void;
 }
@@ -44,6 +46,8 @@ export function NetworkView({
   highlightedNodeIds,
   highlightedEdgeIds,
   traceActive,
+  focusIds,
+  focusKey,
   onSelectEntity,
   onJumpToEntity,
 }: NetworkViewProps) {
@@ -101,8 +105,9 @@ export function NetworkView({
         }
       }
     }
-    return Array.from(map.values());
-  }, [vp.nodes, basePayload, diffResult]);
+    const all = Array.from(map.values());
+    return focusIds ? all.filter((n) => focusIds.has(n.id)) : all;
+  }, [vp.nodes, basePayload, diffResult, focusIds]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
     const edges: CanvasEdgeInput[] = vp.edges.map((e) => {
@@ -137,8 +142,11 @@ export function NetworkView({
         }
       }
     }
-    return edges;
-  }, [vp.edges, basePayload, diffResult]);
+    const visibleIds = focusIds ? new Set(canvasNodes.map((n) => n.id)) : null;
+    return visibleIds
+      ? edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target))
+      : edges;
+  }, [vp.edges, basePayload, diffResult, focusIds, canvasNodes]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto p-4 space-y-4">
@@ -264,7 +272,15 @@ export function NetworkView({
 
       {activeSubTab === 'frames' && (
         <FrameBitMatrix
-          frames={vp.frames}
+          frames={
+            focusIds
+              ? vp.frames.filter(
+                  (f) =>
+                    focusIds.has(f.id) ||
+                    f.bit_layout.signals.some((s) => focusIds.has(s.signal_ref)),
+                )
+              : vp.frames
+          }
           baseFrames={basePayload?.viewpoints.network.frames}
           diffResult={diffResult}
           selectedEntityId={selectedEntityId}
@@ -275,7 +291,7 @@ export function NetworkView({
 
       {activeSubTab === 'services' && (
         <ServiceCatalog
-          services={vp.services}
+          services={focusIds ? vp.services.filter((s) => focusIds.has(s.id)) : vp.services}
           baseServices={basePayload?.viewpoints.network.services}
           diffResult={diffResult}
           selectedBusId={selectedBusId}
@@ -294,7 +310,7 @@ export function NetworkView({
             highlightedNodeIds={highlightedNodeIds}
             highlightedEdgeIds={highlightedEdgeIds}
             traceActive={traceActive}
-            cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
+            cacheTag={`${compareSnapshotId ? `diff:${compareSnapshotId}` : ''}${focusKey ? `:fn:${focusKey}` : ''}`}
             onSelectNode={onSelectEntity}
           />
         </div>

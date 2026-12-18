@@ -35,16 +35,18 @@ function items(value: unknown): any[] {
   return Array.isArray(value) ? value.filter((v) => v != null) : [];
 }
 
-export function diagram(view: View, rows: Row[], parent = ''): Diagram {
+export function diagram(view: View, rows: Row[], parent = '', includeAllFunctions = false): Diagram {
   const nodes: Part[] = [];
   const edges: Link[] = [];
   const ports = new Map<string, Part>();
   const functions = rows.filter((r) => r.kind === 'functions');
   const functionIds = new Set(functions.map((r) => r.id));
-  const scope = functions.find((r) => r.id === parent);
-  const local = functions.filter((r) =>
-    scope ? r.data.parent_ref === scope.id : !functionIds.has(r.data.parent_ref),
-  );
+  const scope = includeAllFunctions ? undefined : functions.find((r) => r.id === parent);
+  const local = includeAllFunctions
+    ? functions
+    : functions.filter((r) =>
+        scope ? r.data.parent_ref === scope.id : !functionIds.has(r.data.parent_ref),
+      );
   const localIds = new Set(local.map((r) => r.id));
   const visible = new Set(
     [...local, ...(scope ? [scope] : [])].flatMap((r) => items(r.data.component_refs)),
@@ -111,13 +113,17 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
         (localIds.has(id) || scope === owner)
       ) {
         node();
-        if (scope && owner !== scope) link(scope.id, id, 'Decomposes', 'parent_ref');
+        if (includeAllFunctions && d.parent_ref && functionIds.has(d.parent_ref)) {
+          link(d.parent_ref, id, 'Decomposes', 'parent_ref');
+        } else if (scope && owner !== scope) {
+          link(scope.id, id, 'Decomposes', 'parent_ref');
+        }
         items(d.component_refs).forEach((ref, i) =>
           link(id, ref, 'Implements', 'component_refs', i),
         );
       }
       if (kind === 'logical_components') {
-        if (view === 'Functions' && functions.length && !visible.has(id)) continue;
+        if (view === 'Functions' && !includeAllFunctions && functions.length && !visible.has(id)) continue;
         const sockets: Part[] = [];
         for (const side of ['inputs', 'outputs']) {
           const input = side === 'inputs';
@@ -137,16 +143,36 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
           link(s.from ?? s.from_port, s.to ?? s.to_port, d.name, 'steps', i),
         );
     } else if (view === 'Network') {
-      if (['signals', 'services', 'frames', 'ecus'].includes(kind)) node();
+      if (['signals', 'services', 'frames', 'pdus', 'service_instances', 'service_endpoints', 'ecus'].includes(kind)) node();
       if (kind === 'networks') {
         node(id, kind, String(d.name || id) + (d.vlan_id ? ' · VLAN ' + d.vlan_id : ''));
         if (Array.isArray(d.nodes))
           d.nodes.forEach((member: string, i: number) => link(id, member, 'Member', 'nodes', i));
       }
-      if (kind === 'frames')
+      if (kind === 'pdus')
+        items(d.signal_refs).forEach((sigRef: string, i: number) =>
+          link(sigRef, id, 'Packs', 'signal_refs', i),
+        );
+      if (kind === 'frames') {
         items(d.signals).forEach((s: Data, i: number) =>
           link(s.signal_ref, id, 'Bit ' + s.start_bit, 'signals', i),
         );
+        items(d.pdu_refs).forEach((pduRef: string, i: number) =>
+          link(pduRef, id, 'PDU', 'pdu_refs', i),
+        );
+      }
+      if (kind === 'service_endpoints') {
+        if (d.ecu_ref) link(d.ecu_ref, id, `${d.protocol ?? 'UDP'}:${d.port ?? ''}`);
+        if (d.bus_ref) link(id, d.bus_ref, `VLAN ${d.vlan_id ?? '—'}`);
+      }
+      if (kind === 'service_instances') {
+        if (d.service_ref) link(d.service_ref, id, `Inst ${d.instance_id ?? ''}`);
+        if (d.provider_endpoint_ref) link(id, d.provider_endpoint_ref, 'Provider EP');
+        for (const sub of items(d.consumers)) {
+          if (sub.consumer_endpoint_ref) link(id, sub.consumer_endpoint_ref, 'Consumer EP');
+          else if (sub.consumer_ecu_ref) link(id, sub.consumer_ecu_ref, 'Consumer');
+        }
+      }
       if (kind === 'communication_bindings') {
         const b = d.frame_binding ?? d.service_binding;
         if (b) {

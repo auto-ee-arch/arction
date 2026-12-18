@@ -13,11 +13,16 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from arction.analysis.cybersecurity import analyze_cybersecurity
+from arction.analysis.diagnostics import analyze_diagnostics
+from arction.analysis.ethernet_qos import analyze_ethernet_qos
 from arction.analysis.hara import export_hara_payload
 from arction.analysis.latency import analyze_latency
+from arction.analysis.pdu_nm import analyze_pdu_and_nm
 from arction.analysis.related_objects import DEFAULT_LIST_CAP, export_architecture_payload
 from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
 from arction.analysis.safety_evidence_export import graph_safety_quant_payload
+from arction.analysis.soa_instances import analyze_soa_instances
 from arction.analysis.traceability import build_trace_matrix
 from arction.analysis.variant_consistency import export_variants_payload
 from arction.core.ethernet import has_physical_members
@@ -2336,11 +2341,20 @@ def build_graph_json_payload(
         },
         "traceability": traceability_payload,
         # Schema 1.4 / Arction 0.7 additive sections (ADR 0040-0043), consumed by
-        # Studio and Web Explorer 2.4.0. Older readers ignore unknown keys.
+        # Studio and Web Explorer 2.4.0+. Older readers ignore unknown keys.
         "safety_evidence": export_hara_payload(graph),
         "safety_quant": graph_safety_quant_payload(graph, safety_rep),
         "architecture_views": architecture_views,
         "variants": export_variants_payload(graph),
+        # Schema 1.5 / Arction 0.8 additive sections (ADR 0044-0048), consumed by
+        # Studio and Web Explorer 2.5.0.
+        "v08_views": {
+            "pdu_nm": analyze_pdu_and_nm(graph),
+            "soa_instances": analyze_soa_instances(graph),
+            "ethernet_qos": analyze_ethernet_qos(graph),
+            "diagnostics": analyze_diagnostics(graph),
+            "cybersecurity": analyze_cybersecurity(graph),
+        },
         "search_index": _build_search_index(graph, safety_rep, entities),
         "drc_summary": {
             "error_count": sum(1 for f in findings if f.severity == Severity.ERROR),

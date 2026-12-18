@@ -1,10 +1,10 @@
 /**
  * Schema version predicates and bitrate display helpers (ADR 0034).
- * Single source of truth for frontend Schema 1.2 / 1.3 / 1.4 coexistence.
+ * Single source of truth for frontend Schema 1.2 / 1.3 / 1.4 / 1.5 coexistence.
  */
 
-export const MAX_SUPPORTED_SCHEMA_VERSION = '1.4';
-export const WEB_EXPLORER_VERSION = '2.4.0';
+export const MAX_SUPPORTED_SCHEMA_VERSION = '1.5';
+export const WEB_EXPLORER_VERSION = '2.5.0';
 
 export function parseSchemaVersion(version: unknown): [number, number] | null {
   if (typeof version !== 'string') return null;
@@ -32,6 +32,13 @@ export function isSchema14(version: unknown): boolean {
   const parsed = parseSchemaVersion(version);
   if (!parsed) return false;
   return parsed[0] > 1 || (parsed[0] === 1 && parsed[1] >= 4);
+}
+
+/** Returns true for Schema 1.5+ projects (PDU/NM, SOA instances, QoS, UDS, security/, ADR 0044). */
+export function isSchema15(version: unknown): boolean {
+  const parsed = parseSchemaVersion(version);
+  if (!parsed) return false;
+  return parsed[0] > 1 || (parsed[0] === 1 && parsed[1] >= 5);
 }
 
 export function isFutureSchemaVersion(version: unknown): boolean {

@@ -1,4 +1,4 @@
-import { isSchema14 } from '../lib/schemaVersion';
+import { isSchema14, isSchema15 } from '../lib/schemaVersion';
 import type { GraphPayload, HealthSummaryInfo } from '../types/graph';
 import type { CoverageEntry } from './ArchitectureOverview';
 import type { TraceIndex } from './Design';
@@ -96,6 +96,10 @@ export const views = [
   'Traceability',
   'Network',
   'Network Analysis',
+  'Comm & QoS',
+  'Diagnostics',
+  'Cybersecurity',
+  'Alternatives',
   'Power',
   'Hardware I/O',
   'Pinout',
@@ -155,19 +159,43 @@ export const singular: Record<string, string> = {
   io_allocations: 'I/O allocation',
   signals: 'Signal',
   frames: 'Frame',
+  pdus: 'PDU',
+  nm_clusters: 'NM cluster',
   services: 'Service',
+  service_endpoints: 'Service endpoint',
+  service_instances: 'Service instance',
+  ethernet_flows: 'Ethernet flow',
+  diagnostic_services: 'UDS service',
+  diagnostic_paths: 'Diagnostic path',
+  security_zones: 'Security zone',
+  trust_boundaries: 'Trust boundary',
+  access_rules: 'Access rule',
+  cyber_assets: 'Cyber asset',
+  security_data_flows: 'Security flow',
+  threat_scenarios: 'Threat scenario',
+  cybersecurity_goals: 'Cybersecurity goal',
+  security_controls: 'Security control',
+  idps_pipelines: 'IDPS pipeline',
   harnesses: 'Harness',
 };
 export function schemaFor(project: State, kind: string) {
   const root = project.schemas[project.layers[kind] ?? 'project']!;
   const schema = kind === 'project' ? root : root.properties[kind].items;
+  const schemaVer = project.rows[0]?.data.schema_version;
   const since14: Record<string, string[]> = {
     requirements: ['version', 'acceptance_criteria', 'suspect_review', 'suspect_reason', 'content_hash'],
     variants: ['extends'],
     fmea_ratings: ['rating_rationale', 'residual_risk', 'review_status', 'actions', 'history'],
   };
-  const omit = since14[kind];
-  if (!omit || isSchema14(project.rows[0]?.data.schema_version)) return { root, schema };
+  const since15: Record<string, string[]> = {
+    frames: ['pdu_refs'],
+    networks: ['allowed_vlan_routers', 'tsn_schedule_defined', 'failover_recovery_ms'],
+  };
+  const omit = [
+    ...(!isSchema14(schemaVer) ? (since14[kind] ?? []) : []),
+    ...(!isSchema15(schemaVer) ? (since15[kind] ?? []) : []),
+  ];
+  if (!omit.length) return { root, schema };
   const resolved = resolve(root, schema);
   const properties = Object.fromEntries(
     Object.entries(resolved.properties ?? {}).filter(([field]) => !omit.includes(field)),

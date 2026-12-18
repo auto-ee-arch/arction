@@ -142,8 +142,10 @@ describe('Phase D: Schema 1.3 predicates & bitrate precision (ADR 0034 / UX07)',
     expect(isNativeArchitectureSchema('1.3')).toBe(true);
     expect(isFutureSchemaVersion('1.3')).toBe(false);
     expect(isNativeArchitectureSchema('1.4')).toBe(true);
+    expect(isNativeArchitectureSchema('1.5')).toBe(true);
     expect(isFutureSchemaVersion('1.4')).toBe(false);
-    expect(isFutureSchemaVersion('1.5')).toBe(true);
+    expect(isFutureSchemaVersion('1.5')).toBe(false);
+    expect(isFutureSchemaVersion('1.6')).toBe(true);
     expect(formatBitrate(19200)).toBe('19.2 kbps (19200 bit/s)');
   });
 

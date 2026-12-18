@@ -503,6 +503,31 @@ def resolve_feature_values(
     return resolved
 
 
+def resolve_inherited_variant(
+    variant_id: str,
+    variants: dict[str, VehicleVariant],
+) -> VehicleVariant:
+    """Return the variant with feature bindings inherited along its ``extends`` chain.
+
+    Parents are applied first and each child overrides only the keys it lists (ADR 0043).
+    Unknown or circular parents stop the walk (graph build reports ``GRAPH-VAR-CYCLE``).
+    """
+    variant = variants[variant_id]
+    if variant.extends is None:
+        return variant
+    lineage: list[VehicleVariant] = [variant]
+    seen = {variant.id}
+    cur: str | None = variant.extends
+    while cur is not None and cur in variants and cur not in seen:
+        seen.add(cur)
+        lineage.append(variants[cur])
+        cur = variants[cur].extends
+    merged: dict[str, bool | str] = {}
+    for ancestor in reversed(lineage):
+        merged.update(ancestor.features)
+    return variant.model_copy(update={"features": merged})
+
+
 def _eval_ast(
     node: ExprNode,
     variant_id: str,

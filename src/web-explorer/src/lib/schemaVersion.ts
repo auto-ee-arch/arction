@@ -1,10 +1,10 @@
 /**
  * Schema version predicates and bitrate display helpers (ADR 0034).
- * Single source of truth for frontend Schema 1.2 / 1.3 coexistence.
+ * Single source of truth for frontend Schema 1.2 / 1.3 / 1.4 coexistence.
  */
 
-export const MAX_SUPPORTED_SCHEMA_VERSION = '1.3';
-export const WEB_EXPLORER_VERSION = '2.3.0';
+export const MAX_SUPPORTED_SCHEMA_VERSION = '1.4';
+export const WEB_EXPLORER_VERSION = '2.4.0';
 
 export function parseSchemaVersion(version: unknown): [number, number] | null {
   if (typeof version !== 'string') return null;
@@ -25,8 +25,15 @@ export function isNativeArchitectureSchema(version: unknown): boolean {
 }
 
 /**
- * Returns true if version is strictly greater than MAX_SUPPORTED_SCHEMA_VERSION (1.3).
+ * Returns true if version is strictly greater than MAX_SUPPORTED_SCHEMA_VERSION (1.4).
  */
+/** Returns true for Schema 1.4+ projects (native safety evidence chain, ADR 0039). */
+export function isSchema14(version: unknown): boolean {
+  const parsed = parseSchemaVersion(version);
+  if (!parsed) return false;
+  return parsed[0] > 1 || (parsed[0] === 1 && parsed[1] >= 4);
+}
+
 export function isFutureSchemaVersion(version: unknown): boolean {
   const parsed = parseSchemaVersion(version);
   const maxParsed = parseSchemaVersion(MAX_SUPPORTED_SCHEMA_VERSION)!;

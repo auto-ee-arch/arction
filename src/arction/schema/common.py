@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -17,6 +18,30 @@ class StrictModel(BaseModel):
     """Base model with strict key checking and immutability."""
 
     model_config = STRICT_CONFIG
+
+
+def omit_default_fields(
+    model: BaseModel, data: Any, field_names: Iterable[str]
+) -> Any:
+    """Drop optional fields that still hold their default from a serialized mapping.
+
+    Used for Schema 1.4 additions so that serializers (ALM sync, generators, exporters) never
+    emit new keys into Schema 1.2/1.3 files unless a user actually set them (ADR 0039).
+    """
+    if not isinstance(data, dict):
+        return data
+    fields = type(model).model_fields
+    for name in field_names:
+        info = fields.get(name)
+        if info is None:
+            continue
+        key = info.alias or name
+        if key not in data and name not in data:
+            continue
+        if getattr(model, name) == info.get_default(call_default_factory=True):
+            data.pop(key, None)
+            data.pop(name, None)
+    return data
 
 
 class ASIL(StrEnum):
@@ -121,6 +146,31 @@ FailureModeId = Annotated[
     str, StringConstraints(pattern=r"^fm:[a-z0-9_.:-]+::[a-z][a-z0-9_]*$")
 ]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
+
+# Schema 1.4 safety, evidence, and variant-governance namespaces (ADR 0039). These
+# prefixes never collide with existing namespaces; `sm:` remains reserved for
+# StateMachineId, so safety mechanisms use `smech:`.
+ItemDefinitionId = Annotated[str, StringConstraints(pattern=rf"^item:{_NS_BODY}$")]
+OperationalScenarioId = Annotated[str, StringConstraints(pattern=rf"^scen:{_NS_BODY}$")]
+HazardId = Annotated[str, StringConstraints(pattern=rf"^haz:{_NS_BODY}$")]
+HazardousEventId = Annotated[str, StringConstraints(pattern=rf"^he:{_NS_BODY}$")]
+SafetyGoalId = Annotated[str, StringConstraints(pattern=rf"^sg:{_NS_BODY}$")]
+FunctionalSafetyReqId = Annotated[str, StringConstraints(pattern=rf"^fsr:{_NS_BODY}$")]
+TechnicalSafetyReqId = Annotated[str, StringConstraints(pattern=rf"^tsr:{_NS_BODY}$")]
+SafetyMechanismId = Annotated[str, StringConstraints(pattern=rf"^smech:{_NS_BODY}$")]
+CommonCauseGroupId = Annotated[str, StringConstraints(pattern=rf"^ccf:{_NS_BODY}$")]
+FmedaEntryId = Annotated[str, StringConstraints(pattern=rf"^fmeda:{_NS_BODY}$")]
+FaultScenarioId = Annotated[str, StringConstraints(pattern=rf"^fsc:{_NS_BODY}$")]
+VerificationEvidenceId = Annotated[str, StringConstraints(pattern=rf"^evid:{_NS_BODY}$")]
+FmeaActionId = Annotated[str, StringConstraints(pattern=rf"^act:{_NS_BODY}$")]
+FeatureConstraintId = Annotated[str, StringConstraints(pattern=rf"^fcon:{_NS_BODY}$")]
+# Record-level handles so every Schema 1.4 collection row is addressable by Studio.
+FaultRunId = Annotated[str, StringConstraints(pattern=rf"^frun:{_NS_BODY}$")]
+DfaReviewId = Annotated[str, StringConstraints(pattern=rf"^dfa:{_NS_BODY}$")]
+AsilAssignmentId = Annotated[str, StringConstraints(pattern=rf"^asg:{_NS_BODY}$")]
+AsilDecompositionId = Annotated[str, StringConstraints(pattern=rf"^adec:{_NS_BODY}$")]
+
+SafetyGoalRef = ReqId | SafetyGoalId
 
 InterfaceRef = SignalId | ServiceId
 VariantSpec = str | list[str]

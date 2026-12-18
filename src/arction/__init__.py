@@ -1,3 +1,3 @@
 """Arction — Automotive E/E Architecture as Code (AaC) toolchain."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"

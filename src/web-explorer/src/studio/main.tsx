@@ -894,7 +894,7 @@ function Studio() {
   const schemaVersion = String(project?.rows[0]?.data.schema_version ?? '1.0');
   const nativeSchema = isNativeArchitectureSchema(schemaVersion);
   const legacySchema = ['1.0', '1.1'].includes(schemaVersion);
-  const canUpgradeTo13 = schemaVersion === '1.2';
+  const canUpgradeTo14 = schemaVersion === '1.2' || schemaVersion === '1.3';
   const repair = nativeSchema && project.issues.some(f => f.code === 'LOAD-LEGACY-ELECTRICAL');
   const scopeVariants = variant ? [variant] : undefined;
   const issues = inScope(project.issues, scopeVariants);
@@ -1234,19 +1234,19 @@ function Studio() {
             Validating {validationProgress.percent}% · Cancel
           </button>
         )}
-        {(legacySchema || repair || canUpgradeTo13) && (
+        {(legacySchema || repair || canUpgradeTo14) && (
           <button
             disabled={modified || !!external || !!project.recovery}
             onClick={() => void run(async () => {
               const plan = await request(
                 'project.migrationPreview',
-                canUpgradeTo13 ? { target_version: '1.3' } : {},
+                canUpgradeTo14 ? { target_version: '1.4' } : {},
               );
               setDialog({
                 title: repair
                   ? 'Review legacy wiring repair'
-                  : canUpgradeTo13
-                    ? 'Review Schema 1.2 → 1.3 upgrade'
+                  : canUpgradeTo14
+                    ? `Review Schema ${schemaVersion} → 1.4 upgrade`
                     : 'Review schema upgrade',
                 body: <MigrationDetails plan={plan} />,
                 accept: plan.changed_files.length && !plan.blockers?.length
@@ -1271,7 +1271,7 @@ function Studio() {
                 }),
               });
             })}
-          >{repair ? 'Repair legacy wiring' : canUpgradeTo13 ? 'Upgrade to 1.3' : 'Upgrade schema'}</button>
+          >{repair ? 'Repair legacy wiring' : canUpgradeTo14 ? 'Upgrade to 1.4' : 'Upgrade schema'}</button>
         )}
         <button
           type="button"

@@ -39,10 +39,11 @@ from arction.schema.project import (
     MAX_SUPPORTED_SCHEMA_VERSION as MAX_SUPPORTED_SCHEMA_VERSION,
 )
 from arction.schema.project import (
-    SUPPORTED_SCHEMA_VERSIONS as SUPPORTED_SCHEMA_VERSIONS,
+    NATIVE_SCHEMA_VERSIONS,
+    ArctionConfig,
 )
 from arction.schema.project import (
-    ArctionConfig,
+    SUPPORTED_SCHEMA_VERSIONS as SUPPORTED_SCHEMA_VERSIONS,
 )
 from arction.schema.project import (
     is_future_schema_version as is_future_schema_version,
@@ -53,10 +54,39 @@ from arction.schema.project import (
 from arction.schema.project import (
     parse_schema_version as parse_schema_version,
 )
+from arction.schema.project import (
+    schema_at_least as schema_at_least,
+)
 from arction.schema.requirements import RequirementsFile, RequirementStub
-from arction.schema.safety import FmeaRating, SafetyFile
+from arction.schema.safety import (
+    SCHEMA_1_4_FMEA_FIELDS,
+    SCHEMA_1_4_SAFETY_COLLECTIONS,
+    AsilAssignment,
+    AsilDecomposition,
+    CommonCauseGroup,
+    DfaReview,
+    FaultRun,
+    FaultScenario,
+    FmeaRating,
+    FmedaEntry,
+    FunctionalSafetyRequirement,
+    Hazard,
+    HazardousEvent,
+    ItemDefinition,
+    OperationalScenario,
+    SafetyFile,
+    SafetyGoal,
+    SafetyMechanism,
+    TechnicalSafetyRequirement,
+    VerificationEvidence,
+)
 from arction.schema.topology import ECU, EthernetLink, NetworkBus, PowerDomain, TopologyFile
-from arction.schema.variants import FeatureFlag, VariantsFile, VehicleVariant
+from arction.schema.variants import (
+    FeatureConstraint,
+    FeatureFlag,
+    VariantsFile,
+    VehicleVariant,
+)
 
 
 @dataclass(frozen=True)
@@ -137,13 +167,13 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="variants",
         model=VariantsFile,
         schema_filename="variants.schema.json",
-        allowed_keys=frozenset({"features", "variants"}),
+        allowed_keys=frozenset({"features", "variants", "constraints"}),
     ),
     LayerSpec(
         directory="safety",
         model=SafetyFile,
         schema_filename="safety.schema.json",
-        allowed_keys=frozenset({"fmea_ratings"}),
+        allowed_keys=frozenset({"fmea_ratings", *SCHEMA_1_4_SAFETY_COLLECTIONS}),
     ),
 )
 
@@ -182,11 +212,30 @@ class LoadedProject:
     io_allocations: list[IOAllocation] = field(default_factory=list)
     features: list[FeatureFlag] = field(default_factory=list)
     variants: list[VehicleVariant] = field(default_factory=list)
+    constraints: list[FeatureConstraint] = field(default_factory=list)
     fmea_ratings: list[FmeaRating] = field(default_factory=list)
+    item_definitions: list[ItemDefinition] = field(default_factory=list)
+    operational_scenarios: list[OperationalScenario] = field(default_factory=list)
+    hazards: list[Hazard] = field(default_factory=list)
+    hazardous_events: list[HazardousEvent] = field(default_factory=list)
+    safety_goals: list[SafetyGoal] = field(default_factory=list)
+    fsrs: list[FunctionalSafetyRequirement] = field(default_factory=list)
+    tsrs: list[TechnicalSafetyRequirement] = field(default_factory=list)
+    verification_evidences: list[VerificationEvidence] = field(default_factory=list)
+    asil_assignments: list[AsilAssignment] = field(default_factory=list)
+    asil_decompositions: list[AsilDecomposition] = field(default_factory=list)
+    safety_mechanisms: list[SafetyMechanism] = field(default_factory=list)
+    common_cause_groups: list[CommonCauseGroup] = field(default_factory=list)
+    dfa_reviews: list[DfaReview] = field(default_factory=list)
+    fmeda_entries: list[FmedaEntry] = field(default_factory=list)
+    fault_scenarios: list[FaultScenario] = field(default_factory=list)
+    fault_runs: list[FaultRun] = field(default_factory=list)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     all_locations: dict[str, list[SourceLocation]] = field(default_factory=dict)
     errors: list[Diagnostic] = field(default_factory=list)
     future_schema_version: str | None = None
+    # IDs present in the 150% model but inactive in this variant slice (set by the slicer).
+    inactive_ids: frozenset[str] = frozenset()
 
     def register_location(self, entity_id: str, loc: SourceLocation) -> None:
         self.all_locations.setdefault(entity_id, []).append(loc)
@@ -529,6 +578,10 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
 
             if is_native_architecture_schema(config.schema_version):
                 _validate_architecture_fields(raw, rel_file, project, config.schema_version)
+            if not schema_at_least(config.schema_version, "1.4"):
+                _reject_schema_1_4_content(
+                    raw, spec.directory, rel_file, project, config.schema_version
+                )
             try:
                 parsed = spec.model.model_validate(raw)
             except ValidationError as exc:
@@ -613,11 +666,16 @@ def _merge_parsed_file(
     elif isinstance(parsed, VariantsFile):
         project.features.extend(parsed.features)
         project.variants.extend(parsed.variants)
+        project.constraints.extend(parsed.constraints)
         _record_list_locations(raw, "features", rel_file, project)
         _record_list_locations(raw, "variants", rel_file, project)
+        _record_list_locations(raw, "constraints", rel_file, project)
     elif isinstance(parsed, SafetyFile):
         project.fmea_ratings.extend(parsed.fmea_ratings)
         _record_list_locations(raw, "fmea_ratings", rel_file, project, id_field="failure_mode_id")
+        for key in SCHEMA_1_4_SAFETY_COLLECTIONS:
+            getattr(project, key).extend(getattr(parsed, key))
+            _record_list_locations(raw, key, rel_file, project)
 
 
 LEGACY_ELECTRICAL_FIELDS: dict[str, tuple[str, ...]] = {
@@ -662,7 +720,7 @@ def schema_document(model: type[BaseModel], *, native: bool = False) -> dict[str
         definitions.pop(dead_def, None)
     if model is ArctionConfig:
         props = schema["properties"]["schema_version"]
-        props["enum"] = ["1.2", "1.3"]
+        props["enum"] = list(NATIVE_SCHEMA_VERSIONS)
         props["default"] = DEFAULT_SCHEMA_VERSION
         schema.setdefault("required", []).append("schema_version")
     return schema
@@ -768,5 +826,86 @@ def _validate_architecture_fields(
                 "Preview legacy wiring repair in Studio or run 'arction migrate'.",
                 item.location,
                 item.entity_id,
+            )
+        )
+
+
+_SCHEMA_1_4_REQUIREMENT_FIELDS: tuple[str, ...] = (
+    "version",
+    "acceptance_criteria",
+    "suspect_review",
+    "suspect_reason",
+    "content_hash",
+)
+
+
+def _reject_schema_1_4_content(
+    raw: dict[str, Any],
+    directory: str,
+    rel_file: str,
+    project: LoadedProject,
+    schema_version: str,
+) -> None:
+    """Keep pre-1.4 projects readable by Arction 0.6 by rejecting Schema 1.4-only content.
+
+    Reported as ``LOAD-SCHEMA-VERSION`` with migration guidance (ADR 0039). Nothing is
+    rewritten; the user upgrades explicitly via ``arction migrate`` or Studio.
+    """
+    hint = (
+        "requires schema_version '1.4'. Run 'arction migrate --target 1.4 --apply' "
+        "or use Upgrade schema in Studio."
+    )
+    found: list[tuple[tuple[int | str, ...], str]] = []
+
+    def rows(key: str) -> list[tuple[int, dict[str, Any]]]:
+        seq = raw.get(key)
+        if not isinstance(seq, list):
+            return []
+        return [(i, row) for i, row in enumerate(seq) if isinstance(row, dict)]
+
+    if directory == "safety":
+        for key in SCHEMA_1_4_SAFETY_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Collection '{key}'"))
+        for idx, row in rows("fmea_ratings"):
+            for fld in SCHEMA_1_4_FMEA_FIELDS:
+                if fld in row:
+                    found.append((("fmea_ratings", idx, fld), f"FMEA field '{fld}'"))
+            for fld in ("severity", "occurrence", "detection"):
+                if row.get(fld) is None:
+                    found.append(
+                        (("fmea_ratings", idx), f"Unscored FMEA rating (missing '{fld}')")
+                    )
+                    break
+    elif directory == "requirements":
+        for idx, row in rows("requirements"):
+            for fld in _SCHEMA_1_4_REQUIREMENT_FIELDS:
+                if fld in row:
+                    found.append((("requirements", idx, fld), f"Requirement field '{fld}'"))
+    elif directory == "variants":
+        if "constraints" in raw:
+            found.append((("constraints",), "Collection 'constraints'"))
+        for idx, row in rows("variants"):
+            if "extends" in row:
+                found.append((("variants", idx, "extends"), "Variant field 'extends'"))
+    elif directory == "functional":
+        for idx, row in rows("functional_chains"):
+            ref = row.get("safety_goal_ref")
+            if isinstance(ref, str) and ref.startswith("sg:"):
+                found.append(
+                    (("functional_chains", idx, "safety_goal_ref"), "Native safety goal reference")
+                )
+    for path, what in found:
+        entity_id: str | None = None
+        if len(path) >= 2 and isinstance(path[0], str) and isinstance(path[1], int):
+            row_obj = raw[path[0]][path[1]]
+            candidate = row_obj.get("id", row_obj.get("failure_mode_id"))
+            entity_id = candidate if isinstance(candidate, str) else None
+        project.errors.append(
+            Diagnostic(
+                code="LOAD-SCHEMA-VERSION",
+                message=f"{what} in schema {schema_version} project {hint}",
+                location=_locate_error_path(raw, path, rel_file),
+                entity_id=entity_id,
             )
         )

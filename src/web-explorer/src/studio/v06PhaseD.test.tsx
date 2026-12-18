@@ -472,7 +472,7 @@ describe('Phase D: ResourceReports HW01/HW02/NET02 & ReleaseIntegrity VAL05', ()
               files: [{ path: 'manifest.sha256', status: 'passed' }],
               unregistered_files: ['rogue_note.txt'],
               metadata: {
-                arction_version: '0.6.0',
+                arction_version: '0.7.0',
                 schema_version: '1.3',
                 maturity_stage: 'release',
                 verification_boundaries: {

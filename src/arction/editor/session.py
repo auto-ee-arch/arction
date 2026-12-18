@@ -9,8 +9,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from arction.core.loader import is_future_schema_version, is_native_architecture_schema
+from arction.core.loader import (
+    is_future_schema_version,
+    is_native_architecture_schema,
+    schema_at_least,
+)
 from arction.drc.base import ValidationCancelledError
+from arction.editor import architecture_ops, safety_analysis_ops, safety_ops, variant_ops
 from arction.editor.documents import (
     LAYERS,
     NATIVE_LAYERS,
@@ -47,8 +52,11 @@ from arction.editor.routing_ops import (
 from arction.editor.sync import merge_sources
 from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
+from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
 
 NESTED = ("channels", "connectors", "wires", "splices", "inline_connectors")
+# Object kinds that only exist in Schema 1.4 (ADR 0039); hidden from 1.2/1.3 authoring.
+SCHEMA_1_4_KINDS = frozenset({*SCHEMA_1_4_SAFETY_COLLECTIONS, "constraints"})
 ValidationStatus = Literal["fresh", "pending", "cancelled", "stale"]
 EventCallback = Callable[[str, Record], None]
 
@@ -137,6 +145,20 @@ def compute_object_diff(base_sources: Sources, target_sources: Sources) -> Recor
         "modified": modified,
         "deleted": deleted,
     }
+
+
+def _extension_handler(method: str) -> safety_ops.Handler | None:
+    """Arction 0.7 domain RPCs registered by safety, architecture and variant modules."""
+    for registry in (
+        safety_ops.METHODS,
+        safety_analysis_ops.METHODS,
+        architecture_ops.METHODS,
+        variant_ops.METHODS,
+    ):
+        handler = registry.get(method)
+        if handler is not None:
+            return handler
+    return None
 
 
 def _detect_future_schema(sources: Sources) -> str | None:
@@ -374,6 +396,10 @@ class ProjectSession:
             schema_ver = self.rows[0]["data"].get("schema_version")
             if is_native_architecture_schema(schema_ver) and kind not in NATIVE_LAYERS:
                 raise ValueError(f"This object type is not available in schema {schema_ver}.")
+            if kind in SCHEMA_1_4_KINDS and not schema_at_least(schema_ver, "1.4"):
+                raise ValueError(
+                    f"{kind} requires Schema 1.4. Use Upgrade schema to migrate this project."
+                )
             target(self.root, name)
             if name.split("/")[0] != LAYERS.get(kind):
                 raise ValueError("Select a file in the correct layer.")
@@ -624,11 +650,15 @@ class ProjectSession:
         if p.get("version") != self.version:
             raise ValueError("This edit is stale. Refresh the selection.")
         if method == "project.getTree":
-            native = is_native_architecture_schema(self.rows[0]["data"].get("schema_version"))
+            schema_ver = self.rows[0]["data"].get("schema_version")
+            native = is_native_architecture_schema(schema_ver)
+            layers = NATIVE_LAYERS if native else LAYERS
+            if not schema_at_least(schema_ver, "1.4"):
+                layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_4_KINDS}
             return {
                 **self.state(),
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,
-                "layers": NATIVE_LAYERS if native else LAYERS,
+                "layers": layers,
             }
         if method == "project.recoveryPreview":
             if not self.recovery or self.pending is None:
@@ -737,6 +767,9 @@ class ProjectSession:
             return apply_exchange_import(self, p)
         if method == "exchange.export":
             return export_exchange(self, p)
+        extension = _extension_handler(method)
+        if extension is not None:
+            return extension(self, p)
         if method in {"project.validate", "validation.forceFull"}:
             self._cancel_validation()
             report = validate(

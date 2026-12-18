@@ -14,6 +14,7 @@ interface ViewpointTabsProps {
   onSelectViewpoint: (vp: ViewpointId) => void;
   counts?: SnapshotCounts;
   isSchema12?: boolean;
+  projectSchemaVersion?: string;
   blockerCount?: number;
 }
 
@@ -29,6 +30,7 @@ export function ViewpointTabs({
   onSelectViewpoint,
   counts,
   isSchema12 = false,
+  projectSchemaVersion,
   blockerCount,
 }: ViewpointTabsProps) {
   const tabs: TabDef[] = [
@@ -42,7 +44,7 @@ export function ViewpointTabs({
             ? 'Ready'
             : `${blockerCount} blocker${blockerCount === 1 ? '' : 's'}`
           : isSchema12
-            ? '1.2'
+            ? (projectSchemaVersion ?? '1.2')
             : undefined,
     },
     {

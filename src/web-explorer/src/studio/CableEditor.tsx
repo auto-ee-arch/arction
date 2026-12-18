@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { caption, list, records } from './authoring';
 import { uniqueId } from './ids';
 import { type Draft, type Row, type State, newRow } from './model';
@@ -68,7 +69,7 @@ export function cableChanges(project: State, options: Cable) {
   }
   const ends = [end(a), end(b)] as const;
   const name = ends.map((e) => caption(rows.find((r) => r.id === e.ecu_ref)!)).join(' ↔ ');
-  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
+  const nativeSchema = isNativeArchitectureSchema(project.rows[0]?.data.schema_version);
   const link = newRow(project, 'ethernet_links', {
     id: uniqueId('ethernet_links', name, ids),
     name,
@@ -126,7 +127,7 @@ export function CableEditor({
   apply: (rows: Draft[]) => void;
 }) {
   const valid = project.rows.filter((r) => !r.id.startsWith('@draft:'));
-  const nativeSchema = project.rows[0]?.data.schema_version === '1.2';
+  const nativeSchema = isNativeArchitectureSchema(project.rows[0]?.data.schema_version);
   const ecus = records(valid, 'ecus');
   const networks = records(valid, 'networks').filter((r) => r.data.bus_type === ethernet);
   const ecu = (id?: string) => ecus.find((e) => e.id === id);

@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { WEB_EXPLORER_VERSION } from '../lib/schemaVersion';
 import type { DatasetMeta, DrcSummary, SnapshotMeta } from '../types/graph';
 
 interface HeaderBarProps {
@@ -106,7 +107,7 @@ export function HeaderBar({
             Arction Architecture Explorer
           </h1>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            ISO 42010 Static Portal
+            ISO 42010 Static Portal v{WEB_EXPLORER_VERSION}
             {projectSchemaVersion ? ` · Project ${projectSchemaVersion}` : ''} &middot; Schema v
             {schemaVersion ?? '2.1'}
           </p>

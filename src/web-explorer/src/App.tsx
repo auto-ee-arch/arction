@@ -10,6 +10,7 @@ import {
 import { BehaviorView } from './components/BehaviorView';
 import { DiffSummaryPanel } from './components/DiffSummaryPanel';
 import { FunctionalView } from './components/FunctionalView';
+import { isNativeArchitectureSchema } from './lib/schemaVersion';
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { NetworkView } from './components/NetworkView';
@@ -443,7 +444,8 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
           )
         }
         counts={payload?.meta.counts}
-        isSchema12={payload?.meta.project_schema_version === '1.2'}
+        isSchema12={isNativeArchitectureSchema(payload?.meta.project_schema_version)}
+        projectSchemaVersion={payload?.meta.project_schema_version}
         blockerCount={payload?.readiness?.release_blockers.length}
       />
 

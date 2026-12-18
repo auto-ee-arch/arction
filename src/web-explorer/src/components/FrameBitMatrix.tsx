@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Lock, ShieldCheck, Sparkles, Unlock } from 'lucide-react';
 import { getAsilBadgeClasses, getDiffBadgeClasses } from '../lib/badgeStyles';
 import type { BitSignalInfo, DiffResult, FrameLayout } from '../types/graph';
+
+const VALID_CAN_FD_DLCS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64] as const;
 
 export interface BitGridCell {
   byte: number;
@@ -37,28 +39,57 @@ const SIGNAL_PALETTE = [
 
 /**
  * Pure helper mapping a FrameLayout's signals and occupied bit indices onto an 8-bit x DLC-byte matrix.
+ * Supports Schema 1.3 multiplexer branch filtering so mutually exclusive mux branches never flag false overlaps.
  */
-export function buildFrameBitGrid(frame: FrameLayout): FrameBitGrid {
+export function buildFrameBitGrid(
+  frame: FrameLayout,
+  muxBranch: 'all' | 'common' | number = 'all',
+): FrameBitGrid {
   const dlc = frame.bit_layout.dlc || frame.dlc;
   const totalBits = dlc * 8;
   const occupancy = new Map<number, { signal: BitSignalInfo; colorIndex: number }>();
   const overlapSet = new Set<number>();
 
-  frame.bit_layout.signals.forEach((sig, idx) => {
+  const visibleSignals = frame.bit_layout.signals.filter((sig) => {
+    if (muxBranch === 'all') return true;
+    if (muxBranch === 'common') return sig.mux_switch_value == null;
+    return sig.mux_switch_value == null || sig.mux_switch_value === muxBranch;
+  });
+
+  // Track occupancy per branch so mutually exclusive mux_switch_value signals do not collide in 'all' view
+  const branchBitOwners = new Map<string, Set<number>>();
+  const commonBits = new Set<number>();
+
+  visibleSignals.forEach((sig, idx) => {
     const colorIndex = idx % SIGNAL_PALETTE.length;
     const bitList =
       sig.occupied_bits.length > 0
         ? sig.occupied_bits
         : sig.byte_cells.map((c) => c.byte * 8 + c.bit);
+    const branchKey = sig.mux_switch_value == null ? 'common' : `m${sig.mux_switch_value}`;
+    const branchSet = branchBitOwners.get(branchKey) ?? new Set<number>();
+    branchBitOwners.set(branchKey, branchSet);
 
     for (const bitIdx of bitList) {
       if (bitIdx < 0 || bitIdx >= totalBits) {
         continue;
       }
-      if (occupancy.has(bitIdx)) {
+      const collides =
+        sig.mux_switch_value == null
+          ? commonBits.has(bitIdx) ||
+            Array.from(branchBitOwners.entries()).some(
+              ([k, s]) => k !== 'common' && s.has(bitIdx),
+            )
+          : commonBits.has(bitIdx) || branchSet.has(bitIdx);
+      if (collides) {
         overlapSet.add(bitIdx);
-      } else {
+      }
+      if (!occupancy.has(bitIdx)) {
         occupancy.set(bitIdx, { signal: sig, colorIndex });
+      }
+      branchSet.add(bitIdx);
+      if (sig.mux_switch_value == null) {
+        commonBits.add(bitIdx);
       }
     }
   });
@@ -89,6 +120,13 @@ export function buildFrameBitGrid(frame: FrameLayout): FrameBitGrid {
   };
 }
 
+export interface FrameSignalEditPatch {
+  signal_ref: string;
+  start_bit?: number;
+  byte_order?: 'intel' | 'motorola';
+  locked?: boolean;
+}
+
 interface FrameBitMatrixProps {
   frames: FrameLayout[];
   baseFrames?: FrameLayout[];
@@ -96,6 +134,11 @@ interface FrameBitMatrixProps {
   selectedEntityId?: string | null;
   selectedBusId: string | null;
   onSelectEntity: (entityId: string) => void;
+  interactive?: boolean;
+  onEditSignal?: (frameId: string, patch: FrameSignalEditPatch) => Promise<void> | void;
+  onChangeDlc?: (frameId: string, nextDlc: number) => Promise<void> | void;
+  onAutoPack?: (frameId: string) => Promise<void> | void;
+  onOpenBatchE2E?: (frameId: string) => void;
 }
 
 export function FrameBitMatrix({
@@ -105,10 +148,18 @@ export function FrameBitMatrix({
   selectedEntityId,
   selectedBusId,
   onSelectEntity,
+  interactive = false,
+  onEditSignal,
+  onChangeDlc,
+  onAutoPack,
+  onOpenBatchE2E,
 }: FrameBitMatrixProps) {
   const [query, setQuery] = useState('');
   const [selectedFrameId, setSelectedFrameId] = useState<string>('');
   const [hoveredSignalRef, setHoveredSignalRef] = useState<string | null>(null);
+  const [muxBranch, setMuxBranch] = useState<'all' | 'common' | number>('all');
+  const [draggingSigRef, setDraggingSigRef] = useState<string | null>(null);
+  const [packingBusy, setPackingBusy] = useState(false);
 
   const mergedFrames = useMemo(() => {
     if (!baseFrames || !diffResult) {
@@ -176,7 +227,34 @@ export function FrameBitMatrix({
     [filteredFrames, selectedFrameId],
   );
 
-  const grid = useMemo(() => (activeFrame ? buildFrameBitGrid(activeFrame) : null), [activeFrame]);
+  const muxBranches = useMemo(() => {
+    if (!activeFrame) return [];
+    const vals = new Set<number>();
+    for (const s of activeFrame.bit_layout.signals) {
+      if (typeof s.mux_switch_value === 'number') {
+        vals.add(s.mux_switch_value);
+      }
+    }
+    return Array.from(vals).sort((a, b) => a - b);
+  }, [activeFrame]);
+
+  useEffect(() => {
+    setMuxBranch('all');
+  }, [activeFrame?.id]);
+
+  const grid = useMemo(
+    () => (activeFrame ? buildFrameBitGrid(activeFrame, muxBranch) : null),
+    [activeFrame, muxBranch],
+  );
+
+  const visibleSignals = useMemo(() => {
+    if (!activeFrame) return [];
+    return activeFrame.bit_layout.signals.filter((s) => {
+      if (muxBranch === 'all') return true;
+      if (muxBranch === 'common') return s.mux_switch_value == null;
+      return s.mux_switch_value == null || s.mux_switch_value === muxBranch;
+    });
+  }, [activeFrame, muxBranch]);
 
   const removedFrameSignals = useMemo(() => {
     if (!activeFrame || !baseFrames || !diffResult) {
@@ -302,11 +380,83 @@ export function FrameBitMatrix({
                 {grid.totalBits}b) &middot; {activeFrame.send_type} ({activeFrame.effective_period_ms}ms)
               </p>
             </div>
-            {grid.overlaps.length > 0 && (
-              <span className="rounded bg-rose-500/15 px-2 py-1 font-mono text-xs font-semibold text-rose-500">
-                Overlap detected at bits: {grid.overlaps.join(', ')}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {muxBranches.length > 0 && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span>Mux branch</span>
+                  <select
+                    aria-label="Multiplexer branch"
+                    value={String(muxBranch)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMuxBranch(val === 'all' || val === 'common' ? val : Number(val));
+                    }}
+                    className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="all">All ({muxBranches.length} branches)</option>
+                    <option value="common">Common only</option>
+                    {muxBranches.map((v) => (
+                      <option key={v} value={String(v)}>
+                        m{v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {interactive && onChangeDlc && (
+                <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span>DLC</span>
+                  <select
+                    aria-label="Frame DLC"
+                    value={activeFrame.dlc}
+                    onChange={(e) => void onChangeDlc(activeFrame.id, Number(e.target.value))}
+                    className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    {(activeFrame.is_fd || activeFrame.bus_type === 'CAN_FD'
+                      ? VALID_CAN_FD_DLCS
+                      : ([0, 1, 2, 3, 4, 5, 6, 7, 8] as const)
+                    ).map((d) => (
+                      <option key={d} value={d}>
+                        {d}B
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {interactive && onAutoPack && (
+                <button
+                  type="button"
+                  disabled={packingBusy}
+                  onClick={async () => {
+                    setPackingBusy(true);
+                    try {
+                      await onAutoPack(activeFrame.id);
+                    } finally {
+                      setPackingBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {packingBusy ? 'Packing…' : 'Auto-Pack'}
+                </button>
+              )}
+              {interactive && onOpenBatchE2E && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBatchE2E(activeFrame.id)}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  Batch E2E
+                </button>
+              )}
+              {grid.overlaps.length > 0 && (
+                <span className="rounded bg-rose-500/15 px-2 py-1 font-mono text-xs font-semibold text-rose-500">
+                  Overlap detected at bits: {grid.overlaps.join(', ')}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Byte-by-bit grid */}
@@ -351,6 +501,27 @@ export function FrameBitMatrix({
                           key={cell.bitIndex}
                           role={sig ? 'button' : undefined}
                           tabIndex={sig ? 0 : undefined}
+                          draggable={Boolean(interactive && sig && !sig.locked)}
+                          onDragStart={() => {
+                            if (interactive && sig && !sig.locked) {
+                              setDraggingSigRef(sig.signal_ref);
+                            }
+                          }}
+                          onDragOver={(e) => {
+                            if (interactive && draggingSigRef) {
+                              e.preventDefault();
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (interactive && draggingSigRef && onEditSignal) {
+                              e.preventDefault();
+                              void onEditSignal(activeFrame.id, {
+                                signal_ref: draggingSigRef,
+                                start_bit: cell.bitIndex,
+                              });
+                              setDraggingSigRef(null);
+                            }
+                          }}
                           onMouseEnter={() => sig && setHoveredSignalRef(sig.signal_ref)}
                           onMouseLeave={() => setHoveredSignalRef(null)}
                           onClick={() => sig && onSelectEntity(sig.signal_ref)}
@@ -362,8 +533,10 @@ export function FrameBitMatrix({
                           }}
                           title={
                             sig
-                              ? `${sig.name} (bit ${cell.bitIndex}, ${sig.byte_order}, ${sig.bit_length}b${sigDiff && sigDiff !== 'unchanged' ? `, ${sigDiff}` : ''})`
-                              : `Empty bit ${cell.bitIndex}`
+                              ? `${sig.name} (bit ${cell.bitIndex}, ${sig.byte_order}, ${sig.bit_length}b${sig.locked ? ', locked' : ''}${sig.pdu_id ? `, PDU:${sig.pdu_id}` : ''}${sig.is_multiplexer ? ', MUX' : sig.mux_switch_value != null ? `, m${sig.mux_switch_value}` : ''}${sigDiff && sigDiff !== 'unchanged' ? `, ${sigDiff}` : ''})`
+                              : interactive
+                                ? `Empty bit ${cell.bitIndex} (drop signal here)`
+                                : `Empty bit ${cell.bitIndex}`
                           }
                           className={`border px-1 py-1 text-center transition ${paletteClass} ${
                             sig ? 'cursor-pointer' : ''
@@ -372,6 +545,7 @@ export function FrameBitMatrix({
                           {sig ? (
                             <div className="flex flex-col items-center leading-tight">
                               <span className="max-w-[64px] truncate text-[10px] font-semibold">
+                                {sig.locked ? '🔒 ' : ''}
                                 {sig.name}
                               </span>
                               <span className="text-[9px] opacity-75">
@@ -379,7 +553,11 @@ export function FrameBitMatrix({
                                   ? 'CRC'
                                   : sig.is_e2e_counter
                                     ? 'CNT'
-                                    : `b${cell.bitIndex}`}
+                                    : sig.is_multiplexer
+                                      ? 'MUX'
+                                      : sig.mux_switch_value != null
+                                        ? `m${sig.mux_switch_value}`
+                                        : `b${cell.bitIndex}`}
                               </span>
                             </div>
                           ) : (
@@ -406,10 +584,11 @@ export function FrameBitMatrix({
                   <th className="px-2 py-1.5">Scale / Offset</th>
                   <th className="px-2 py-1.5">Range / Unit</th>
                   <th className="px-2 py-1.5">Tags / Enums</th>
+                  {interactive && onEditSignal && <th className="px-2 py-1.5">Layout</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {activeFrame.bit_layout.signals.map((sig) => {
+                {visibleSignals.map((sig) => {
                   const isHovered = hoveredSignalRef === sig.signal_ref;
                   const enumKeys = Object.entries(sig.values ?? {});
                   const sigDiff = diffResult?.statusById.get(sig.signal_ref);
@@ -488,6 +667,26 @@ export function FrameBitMatrix({
                               E2E Counter
                             </span>
                           )}
+                          {sig.is_multiplexer && (
+                            <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-700 dark:text-violet-300">
+                              MUX
+                            </span>
+                          )}
+                          {sig.mux_switch_value != null && (
+                            <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 dark:text-indigo-300">
+                              m{sig.mux_switch_value}
+                            </span>
+                          )}
+                          {sig.pdu_id && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-300">
+                              PDU:{sig.pdu_id}
+                            </span>
+                          )}
+                          {sig.locked && (
+                            <span className="rounded bg-slate-500/15 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300">
+                              Locked
+                            </span>
+                          )}
                           {enumKeys.slice(0, 4).map(([k, v]) => (
                             <span
                               key={k}
@@ -503,6 +702,66 @@ export function FrameBitMatrix({
                           )}
                         </div>
                       </td>
+                      {interactive && onEditSignal && (
+                        <td
+                          className="px-2 py-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={Math.max(0, grid.totalBits - 1)}
+                              aria-label={`Start bit for ${sig.name}`}
+                              defaultValue={sig.start_bit}
+                              disabled={Boolean(sig.locked)}
+                              onBlur={(e) => {
+                                const next = Number(e.target.value);
+                                if (Number.isInteger(next) && next !== sig.start_bit) {
+                                  void onEditSignal(activeFrame.id, {
+                                    signal_ref: sig.signal_ref,
+                                    start_bit: next,
+                                  });
+                                }
+                              }}
+                              className="w-14 rounded border border-slate-300 bg-slate-50 px-1 py-0.5 font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            <button
+                              type="button"
+                              title="Toggle byte order"
+                              disabled={Boolean(sig.locked)}
+                              onClick={() =>
+                                void onEditSignal(activeFrame.id, {
+                                  signal_ref: sig.signal_ref,
+                                  byte_order:
+                                    sig.byte_order === 'intel' ? 'motorola' : 'intel',
+                                })
+                              }
+                              className="rounded border border-slate-300 px-1 py-0.5 font-mono text-[10px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                            >
+                              {sig.byte_order === 'intel' ? 'LE' : 'BE'}
+                            </button>
+                            <button
+                              type="button"
+                              title={sig.locked ? 'Unlock bit position' : 'Lock bit position'}
+                              aria-label={sig.locked ? `Unlock ${sig.name}` : `Lock ${sig.name}`}
+                              onClick={() =>
+                                void onEditSignal(activeFrame.id, {
+                                  signal_ref: sig.signal_ref,
+                                  locked: !sig.locked,
+                                })
+                              }
+                              className="rounded border border-slate-300 p-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                            >
+                              {sig.locked ? (
+                                <Lock className="h-3 w-3 text-amber-600" />
+                              ) : (
+                                <Unlock className="h-3 w-3 text-slate-400" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -567,6 +826,66 @@ export function FrameBitMatrix({
                           ))}
                         </div>
                       </td>
+                      {interactive && onEditSignal && (
+                        <td
+                          className="px-2 py-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={Math.max(0, grid.totalBits - 1)}
+                              aria-label={`Start bit for ${sig.name}`}
+                              defaultValue={sig.start_bit}
+                              disabled={Boolean(sig.locked)}
+                              onBlur={(e) => {
+                                const next = Number(e.target.value);
+                                if (Number.isInteger(next) && next !== sig.start_bit) {
+                                  void onEditSignal(activeFrame.id, {
+                                    signal_ref: sig.signal_ref,
+                                    start_bit: next,
+                                  });
+                                }
+                              }}
+                              className="w-14 rounded border border-slate-300 bg-slate-50 px-1 py-0.5 font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800"
+                            />
+                            <button
+                              type="button"
+                              title="Toggle byte order"
+                              disabled={Boolean(sig.locked)}
+                              onClick={() =>
+                                void onEditSignal(activeFrame.id, {
+                                  signal_ref: sig.signal_ref,
+                                  byte_order:
+                                    sig.byte_order === 'intel' ? 'motorola' : 'intel',
+                                })
+                              }
+                              className="rounded border border-slate-300 px-1 py-0.5 font-mono text-[10px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                            >
+                              {sig.byte_order === 'intel' ? 'LE' : 'BE'}
+                            </button>
+                            <button
+                              type="button"
+                              title={sig.locked ? 'Unlock bit position' : 'Lock bit position'}
+                              aria-label={sig.locked ? `Unlock ${sig.name}` : `Lock ${sig.name}`}
+                              onClick={() =>
+                                void onEditSignal(activeFrame.id, {
+                                  signal_ref: sig.signal_ref,
+                                  locked: !sig.locked,
+                                })
+                              }
+                              className="rounded border border-slate-300 p-0.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                            >
+                              {sig.locked ? (
+                                <Lock className="h-3 w-3 text-amber-600" />
+                              ) : (
+                                <Unlock className="h-3 w-3 text-slate-400" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

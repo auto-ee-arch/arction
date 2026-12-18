@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { buildPhysicalDiagramFromPayload } from '../lib/studioAdapters';
 import { PhysicalCanvas } from '../studio/PhysicalCanvas';
 import { ResourceReports } from '../studio/ResourceReports';
@@ -39,7 +40,7 @@ export function PhysicalView({
   onSelectEntity,
 }: PhysicalViewProps) {
   const vp = payload.viewpoints.physical;
-  const isSchema12 = payload.meta.project_schema_version === '1.2';
+  const isSchema12 = isNativeArchitectureSchema(payload.meta.project_schema_version);
   const hasHardwareIoReport = Boolean(
     payload.architecture_resources &&
       (isSchema12 ||

@@ -6,18 +6,6 @@
 
 [Arction Studio](src/desktop/README.md) creates new projects and opens existing local folders or `arction.yaml` for offline editing. Start with requirements, decompose functions and preview generated interfaces, topology, deployment and variants. Save incomplete designs and resolve errors before releasing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
 
-## Arction 0.8
-
-The [Schema 1.5 workflow and verification guide](docs/arction-0.8.md) covers isolated architecture alternatives and 8-dimension trade-off comparison, PDUs & NM states, multi-instance SOA endpoints, Ethernet VLAN/QoS/TSN analysis, strictly offline UDS diagnostics, ISO/SAE 21434 cybersecurity & IDPS (8th layer `security/`), and cross-view Function Scope Filtering in Studio and Web Explorer 2.5.0.
-
-## Arction 0.7
-
-The [Schema 1.4 workflow and verification guide](docs/arction-0.7.md) covers safety evidence, hierarchical function wiring, cross-view focus, requirement review and multi-variant checks in Studio and Web Explorer 2.4.0.
-
-## Arction 0.4
-
-See the [Schema 1.2 migration, release and validation guide](docs/arction-0.4.md).
-
 ## Core Principles
 
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.

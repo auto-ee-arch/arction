@@ -1,0 +1,66 @@
+.safety-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgb(100 116 139 / 30%);
+}
+.safety-tabs button {
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.safety-tabs button:hover {
+  background: rgb(100 116 139 / 14%);
+}
+.safety-tabs button[aria-pressed="true"] {
+  background: rgb(6 182 212 / 14%);
+  color: #0e7490;
+}
+.dark .safety-tabs button[aria-pressed="true"] {
+  color: #67e8f9;
+}
+.safety-panel {
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+}
+.safety-panel section {
+  min-width: 0;
+}
+.safety-panel th {
+  white-space: nowrap;
+}
+.safety-panel td {
+  min-width: 60px;
+}
+.safety-panel td:first-child {
+  min-width: 105px;
+}
+.safety-panel select,
+.safety-panel input {
+  max-width: 100%;
+}
+.safety-panel label {
+  min-width: 0;
+}
+.studio .safety-fields :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  background: #0d1722;
+  border: 1px solid #344558;
+  border-radius: 5px;
+  color: #e5edf5;
+  padding: 6px 8px;
+}
+.studio .safety-fields button {
+  padding: 4px 8px;
+  color: #99f6e4;
+}
+@container (max-width: 580px) {
+  .safety-panel .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

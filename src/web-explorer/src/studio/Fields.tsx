@@ -446,13 +446,16 @@ function ObjectFields({
   change,
   locked,
   advanced,
+  hiddenFields = [],
 }: Omit<Props, 'name'> & {
   advanced?: 'basic' | 'advanced';
+  hiddenFields?: string[];
 }) {
   const s = resolve(root, schema, value);
   return (
     <>
       {Object.entries<Data>(s.properties).map(([field, item]) => {
+        if (hiddenFields.includes(field)) return null;
         if (
           field === 'design_scope' &&
           (value[field] == null || (typeof value[field] === 'string' && value[field]))
@@ -553,7 +556,7 @@ export function Fields({
         : data;
     change({ ...draft, data: nextData });
   };
-  const shared = { project, root, schema, value: draft.data, change: edit };
+  const shared = { project, root, schema, value: draft.data, change: edit, hiddenFields: managedFields(draft.kind) };
   return (
     <Editing.Provider value={draft.data}>
       <ReferenceLabels.Provider value={labels}>
@@ -590,4 +593,17 @@ export function Fields({
       </ReferenceLabels.Provider>
     </Editing.Provider>
   );
+}
+
+const protectedFields: Record<string, string[]> = {
+  requirements: ['suspect_review', 'suspect_reason', 'content_hash'],
+  fmea_ratings: ['history'],
+  hazardous_events: ['approved_asil', 'approval_status', 'approver', 'approved_at', 'reviewed_inputs_hash', 'audit_log', 'original_text'],
+  safety_goals: ['approval_status', 'approver', 'approved_at', 'reviewed_inputs_hash', 'audit_log', 'original_text'],
+  safety_mechanisms: ['status', 'evidence_refs', 'template_ref', 'template_version', 'original_text'],
+};
+
+/** Lifecycle fields are maintained by domain commands, never by the generic inspector. */
+export function managedFields(kind: string): string[] {
+  return protectedFields[kind] ?? [];
 }

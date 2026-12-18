@@ -21,8 +21,16 @@ import type {
   SafetySummaryInfo,
   SafetyViewpoint,
 } from '../types/graph';
+import type { SafetyEvidencePayload } from '../types/safety14';
+import { Hara } from './safety/Hara';
+import { Mechanisms } from './safety/Mechanisms';
+import { Propagation } from './safety/Propagation';
+import { Note } from './safety/shared';
+import { ReportButton, SafetyContext, useReport, type SafetyStudio } from './safety/workflow';
+import './safety/safety.css';
 
 interface SafetyViewProps {
+  studio?: SafetyStudio;
   snapshotId: string;
   payload: GraphPayload;
   selectedEntityId?: string | null;
@@ -46,7 +54,56 @@ function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
   return null;
 }
 
-export function SafetyView({
+const tabs = ['Overview & SPF', 'HARA & Goals', 'ASIL Propagation', 'Safety Mechanisms'] as const;
+type SafetyTab = typeof tabs[number];
+
+export function SafetyView(props: SafetyViewProps) {
+  const { payload, studio, snapshotId } = props;
+  const [active, setActive] = useState<SafetyTab>(tabs[0]);
+  // Pre-0.7 snapshots retain their existing single view. Never enable writes for legacy projects.
+  if (!payload.safety_evidence?.enabled) return <Overview {...props} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="safety-tabs" role="group" aria-label="Safety views">
+        {tabs.map(tab => (
+          <button type="button" key={tab} aria-pressed={tab === active} onClick={() => setActive(tab)}>
+            {tab}
+          </button>
+        ))}
+      </div>
+      {active === tabs[0] ? <Overview {...props} /> : (
+        <SafetyContext.Provider value={{ studio, jump: props.onHighlightImpact, evidence: payload.safety_evidence }}>
+          <div className="safety-panel min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs" key={snapshotId + active}>
+            <EvidencePanel active={active} evidence={payload.safety_evidence} studio={studio} />
+          </div>
+        </SafetyContext.Provider>
+      )}
+    </div>
+  );
+}
+
+function EvidencePanel({ active, evidence, studio }: {
+  active: SafetyTab;
+  evidence: SafetyEvidencePayload;
+  studio?: SafetyStudio;
+}) {
+  const refreshed = useReport<SafetyEvidencePayload>('safety.getHaraPayload');
+  const data = refreshed.data ?? evidence;
+  return (
+    <>
+      {studio && <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>Variant · {studio.variant}</span>
+        {studio.readOnly && <Note tone="info">Read-only preview</Note>}
+        <ReportButton report={refreshed}>Refresh evidence</ReportButton>
+      </div>}
+      {active === 'HARA & Goals' && <Hara payload={data} />}
+      {active === 'ASIL Propagation' && <Propagation data={data.asil} />}
+      {active === 'Safety Mechanisms' && <Mechanisms payload={data} />}
+    </>
+  );
+}
+
+function Overview({
   snapshotId,
   payload,
   selectedEntityId,

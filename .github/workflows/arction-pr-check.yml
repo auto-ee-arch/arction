@@ -101,7 +101,7 @@ jobs:
           IMAGE_NAME: ${{ steps.image.outputs.name }}
           ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             check "$ARCH_PATH" --all-variants
 
@@ -111,7 +111,7 @@ jobs:
           IMAGE_NAME: ${{ steps.image.outputs.name }}
           ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             drc "$ARCH_PATH" --strict --all-variants
 
@@ -123,13 +123,13 @@ jobs:
           BASE_REF: ${{ github.base_ref || github.event.pull_request.base.ref }}
         run: |
           git fetch origin "$BASE_REF" --depth=0 || true
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             diff "origin/${BASE_REF}" HEAD \
             --repo "$ARCH_PATH" \
             --include-drc \
             --format json --out /workspace/arction-diff.json
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             diff "origin/${BASE_REF}" HEAD \
             --repo "$ARCH_PATH" \
@@ -146,6 +146,8 @@ jobs:
           ARCTION_ALM_USER: ${{ secrets.ALM_USER }}
         run: |
           docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -e ARCTION_ALM_TOKEN \
             -e ARCTION_ALM_USER \
             -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
@@ -349,7 +351,7 @@ jobs:
           ARCH_PATH: ${{ inputs.arch_path }}
           WEB_EXPLORER_PATH: ${{ inputs.web_explorer_path }}
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             portal-data "$ARCH_PATH" \
             --out "${WEB_EXPLORER_PATH}/public/data" \
@@ -380,7 +382,7 @@ jobs:
           IMAGE_NAME: ${{ steps.image.outputs.name }}
           ARCH_PATH: ${{ inputs.arch_path }}
         run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
             "$IMAGE_NAME" \
             build "$ARCH_PATH" --all-variants --out dist/release
 
@@ -389,11 +391,11 @@ jobs:
             [ -n "$ecu_id" ] || continue
             slug="${ecu_id#ecu:}"
             if [ -n "$variant" ]; then
-              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
                 "$IMAGE_NAME" \
                 slice "$ARCH_PATH" --ecu "$ecu_id" --variant "$variant" --out "dist/release/slices/${variant}/${slug}"
             else
-              docker run --rm -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
+              docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "${GITHUB_WORKSPACE}:/workspace" -w /workspace \
                 "$IMAGE_NAME" \
                 slice "$ARCH_PATH" --ecu "$ecu_id" --out "dist/release/slices/${slug}"
             fi

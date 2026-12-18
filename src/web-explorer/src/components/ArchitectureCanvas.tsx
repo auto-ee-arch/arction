@@ -352,7 +352,7 @@ function InnerCanvas({
           color="var(--arction-grid-dot)"
         />
         <Controls showInteractive={false} />
-        <MiniMap
+        {nodes.length > 10 && <MiniMap
           pannable
           zoomable
           nodeColor={(node) => {
@@ -363,7 +363,7 @@ function InnerCanvas({
             if (d?.highlighted) return '#22d3ee';
             return '#475569';
           }}
-        />
+        />}
       </ReactFlow>
     </div>
   );

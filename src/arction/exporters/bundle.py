@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 from arction.analysis.latency import analyze_latency, render_latency_markdown
 from arction.analysis.safety import analyze_safety, export_safety_artifacts
@@ -15,6 +16,7 @@ from arction.core.loader import is_native_architecture_schema
 from arction.core.readiness import assess_architecture
 from arction.core.resource_reports import build_resource_report
 from arction.core.slicer import slice_ecu_graph
+from arction.drc import create_default_engine
 from arction.exporters.arxml import export_arxml
 from arction.exporters.c_headers import export_c_headers
 from arction.exporters.dbc import export_dbc
@@ -100,7 +102,12 @@ def build_variant_bundle(
     export_sysmlv2(graph, out_dir / "sysmlv2", variant=variant_id)
     if not is_native_architecture_schema(graph.config.schema_version):
         export_harness(graph, out_dir / "harness")
-    export_graph_json(graph, out_dir / "graph.json", variant=variant_id, plugins=plugins)
+    # A released variant must not disclose identifiers from other trims.
+    # Cross-variant focus remains available in the multi-variant portal and Studio.
+    export_graph_json(
+        graph, out_dir / "graph.json", variant=variant_id, plugins=plugins,
+        include_cross_variant=False,
+    )
 
     # Record maturity policy, active waivers, approvers, and verification boundaries (VAL05)
     readiness = assess_architecture(
@@ -109,6 +116,19 @@ def build_variant_bundle(
         resources=build_resource_report(graph),
         safety_report=safety_rep,
     )
+    # Per-variant resolved features, constraint outcomes and verification status (ARC06-AC4)
+    variant_record: dict[str, Any] | None = None
+    if graph.variants:
+        # Imported lazily: arction.core imports exporters, and this module imports arction.core.
+        from arction.analysis.variant_consistency import variant_release_record
+
+        findings = create_default_engine(graph.config, plugins=plugins).run(graph)
+        variant_record = variant_release_record(
+            graph,
+            variant_id,
+            drc_errors=sum(1 for f in findings if f.severity.value == "ERROR"),
+            drc_warnings=sum(1 for f in findings if f.severity.value == "WARNING"),
+        )
     meta_path = out_dir / "release_metadata.json"
 
     def _write_metadata(managed_count: int | None, content_digest: str | None) -> None:
@@ -119,6 +139,8 @@ def build_variant_bundle(
             managed_file_count=managed_count,
             manifest_sha256=content_digest,
         )
+        if variant_record is not None:
+            meta_payload["variant_verification"] = variant_record
         meta_path.write_text(
             json.dumps(meta_payload, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",

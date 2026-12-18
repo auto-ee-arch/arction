@@ -136,6 +136,9 @@ def verify_variant(root: Path, name: str) -> dict[str, Any]:
                 result["metadata"] = meta_obj
                 if isinstance(meta_obj.get("verification_boundaries"), dict):
                     result["verification_boundaries"] = dict(meta_obj["verification_boundaries"])
+                # Per-variant feature set, constraint outcomes and verification (ARC06-AC4)
+                if isinstance(meta_obj.get("variant_verification"), dict):
+                    result["variant_verification"] = dict(meta_obj["variant_verification"])
         except (OSError, json.JSONDecodeError):
             pass
 

@@ -30,6 +30,7 @@ from arction.cli_commands.migration import migrate_cmd
 from arction.cli_commands.safety import safety_app
 from arction.cli_commands.sysml import sysml_app
 from arction.cli_commands.trace import trace_cmd
+from arction.cli_commands.variants import check_variant_consistency, variants_app
 from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.core.diff import diff_architectures, render_diff_markdown
 from arction.core.loader import export_json_schemas, is_native_architecture_schema
@@ -87,6 +88,7 @@ app.add_typer(analyze_app, name="analyze")
 app.add_typer(safety_app, name="safety")
 app.add_typer(sysml_app, name="sysml")
 app.add_typer(alm_app, name="alm")
+app.add_typer(variants_app, name="variants")
 app.command("trace")(trace_cmd)
 app.command("init")(init_cmd)
 app.command("migrate")(migrate_cmd)
@@ -107,11 +109,17 @@ def check(
     ] = None,
     all_variants: Annotated[
         bool,
-        typer.Option("--all-variants", help="Validate every declared vehicle variant slice."),
+        typer.Option(
+            "--all-variants",
+            help="Validate every declared vehicle variant slice, including feature "
+            "constraints and trim consistency (DRC-VAR-001).",
+        ),
     ] = False,
 ) -> None:
     """Run Stage 1-2 parsing, schema validation, reference resolution, and uniqueness checks."""
     graphs = _resolve_graphs(path, variant=variant, all_variants=all_variants)
+    if all_variants and check_variant_consistency(graphs):
+        raise typer.Exit(code=1)
     for vid, graph in graphs:
         tag = f" \\[{rich_escape(vid)}]" if vid else ""
         console.print(

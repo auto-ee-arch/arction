@@ -2,7 +2,7 @@
   "name": "arction-studio",
   "description": "Offline E/E architecture editor",
   "author": "Arction",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "main": "main.cjs",
   "scripts": {

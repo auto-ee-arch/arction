@@ -8,7 +8,7 @@ import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
@@ -187,6 +187,312 @@ def build_requirement_trace_index(
     return index
 
 
+TraceHop = Literal["direct_link", "implementation", "deployment", "binding", "child_requirement"]
+
+
+# (hop, entity, message, path suffix) before a gap is bound to its requirement.
+_GapSpec = tuple[TraceHop, str, str, tuple[str, ...]]
+
+
+class TraceGap(BaseModel):
+    """One explicitly missing hop on a requirement's end-to-end realization path."""
+
+    requirement_id: str
+    hop: TraceHop
+    entity_id: str
+    entity_kind: str
+    message: str
+    path: list[str] = Field(default_factory=list)
+
+
+class CoverageRatio(BaseModel):
+    """Numerator/denominator coverage. ``percent`` is None (N/A) for an empty denominator."""
+
+    covered: int
+    total: int
+    percent: float | None = None
+    missing: list[str] = Field(default_factory=list)
+
+
+class RequirementEndToEnd(BaseModel):
+    """Direct-link and end-to-end realization status of one requirement."""
+
+    requirement_id: str
+    direct_link: bool
+    direct_links: list[str] = Field(default_factory=list)
+    children: list[str] = Field(default_factory=list)
+    end_to_end: bool
+    gaps: list[TraceGap] = Field(default_factory=list)
+
+
+class EndToEndTraceReport(BaseModel):
+    """Separate direct-link coverage from complete end-to-end trace coverage (ARC01-AC3)."""
+
+    direct_link_coverage: CoverageRatio
+    end_to_end_trace_coverage: CoverageRatio
+    requirements: list[RequirementEndToEnd] = Field(default_factory=list)
+    gaps: list[TraceGap] = Field(default_factory=list)
+
+
+def _ratio(covered: list[str], missing: list[str]) -> CoverageRatio:
+    total = len(covered) + len(missing)
+    percent = round(100.0 * len(covered) / total, 2) if total else None
+    return CoverageRatio(
+        covered=len(covered), total=total, percent=percent, missing=sorted(missing)
+    )
+
+
+def component_ecus(graph: ArchitectureGraph, component_id: str) -> list[str]:
+    """ECUs hosting a component through explicit software allocations (sorted)."""
+    return sorted({a.ecu_ref for a in graph.allocations_by_component.get(component_id, [])})
+
+
+class BindingIndex:
+    """Explicit frame/service binding lookups used to check cross-ECU interface hops."""
+
+    def __init__(self, graph: ArchitectureGraph) -> None:
+        self._graph = graph
+        self.frames_by_signal: dict[str, list[str]] = {}
+        for frame in graph.sorted_values(graph.frames):
+            for member in frame.signals:
+                self.frames_by_signal.setdefault(member.signal_ref, []).append(frame.id)
+        self.service_bindings: dict[str, list[tuple[str, set[str]]]] = {}
+        for binding in graph.sorted_values(graph.comm_bindings):
+            sb = binding.service_binding
+            if sb is not None:
+                self.service_bindings.setdefault(sb.service_ref, []).append(
+                    (sb.provider_ecu_ref, set(sb.consumer_ecu_refs))
+                )
+        self.routed: set[str] = set()
+        for route in graph.routings.values():
+            for ref in (route.signal_ref, route.frame_ref):
+                if ref is not None:
+                    self.routed.add(ref)
+
+    def bindings_for(self, interface_id: str) -> list[str]:
+        """IDs of communication bindings that carry an interface (sorted)."""
+        graph = self._graph
+        if interface_id in graph.services:
+            return sorted(
+                b.id
+                for b in graph.comm_bindings.values()
+                if b.service_binding is not None
+                and b.service_binding.service_ref == interface_id
+            )
+        return sorted(
+            b.id
+            for frame_id in self.frames_by_signal.get(interface_id, [])
+            for b in graph.frame_bindings_by_frame.get(frame_id, [])
+        )
+
+    def bound(self, interface_id: str, src_ecus: list[str], dst_ecus: list[str]) -> bool:
+        """Whether an explicit binding carries ``interface_id`` between two ECU sets.
+
+        Signals are bound when a frame packing the signal is bound with a transmitter on
+        the producing side and either a receiver on the consuming side or an explicit signal
+        routing for the signal or one of its frames. Services are bound when a service
+        binding connects both sides in either provider/consumer orientation. Nothing is
+        inferred from names.
+        """
+        src, dst = set(src_ecus), set(dst_ecus)
+        if interface_id in self._graph.services:
+            return any(
+                (provider in src and consumers & dst) or (provider in dst and consumers & src)
+                for provider, consumers in self.service_bindings.get(interface_id, [])
+            )
+        frames = self.frames_by_signal.get(interface_id, [])
+        transmitted = False
+        for frame_id in frames:
+            for binding in self._graph.frame_bindings_by_frame.get(frame_id, []):
+                fb = binding.frame_binding
+                if fb is None or fb.tx_ecu_ref not in src:
+                    continue
+                transmitted = True
+                if set(fb.rx_ecu_refs) & dst:
+                    return True
+        if not transmitted:
+            return False
+        return interface_id in self.routed or any(f in self.routed for f in frames)
+
+
+def chain_step_endpoints(graph: ArchitectureGraph) -> list[tuple[str, int, str, str, str]]:
+    """Return ``(chain_id, step_index, src_component, dst_component, interface)`` rows."""
+    from arction.schema.common import parse_port_ref
+
+    rows: list[tuple[str, int, str, str, str]] = []
+    for chain in graph.sorted_values(graph.chains):
+        for idx, step in enumerate(chain.steps):
+            try:
+                src = parse_port_ref(step.from_port)[0]
+                dst = parse_port_ref(step.to_port)[0]
+            except ValueError:
+                continue
+            rows.append((chain.id, idx, src, dst, step.interface))
+    return rows
+
+
+def build_end_to_end_trace(
+    graph: ArchitectureGraph,
+    relations: Mapping[str, RequirementTraceRelations] | None = None,
+) -> EndToEndTraceReport:
+    """Classify requirements by direct links and by complete end-to-end realization.
+
+    ``direct_link_coverage`` counts requirements with at least one explicit ``req_refs``
+    link from an architecture or safety element, or with child requirements (a decomposed
+    parent is traced through its children). ``end_to_end_trace_coverage`` additionally
+    requires every linked path to be realized: requirement -> function (including child
+    functions) -> implementing component -> software allocation (ECU deployment), plus an
+    explicit communication binding for each chain step whose endpoints are deployed on
+    disjoint ECUs. A parent requirement is complete only when its own links and all of its
+    child requirements are complete. Each broken requirement lists the exact missing hops.
+    """
+    index = relations if relations is not None else build_requirement_trace_index(graph)
+    fn_children: dict[str, list[str]] = {}
+    for fn in graph.sorted_values(graph.functions):
+        if fn.parent_ref and fn.parent_ref in graph.functions and fn.parent_ref != fn.id:
+            fn_children.setdefault(fn.parent_ref, []).append(fn.id)
+    steps = chain_step_endpoints(graph)
+    bindings = BindingIndex(graph)
+    steps_by_chain: dict[str, list[tuple[str, int, str, str, str]]] = {}
+    for row in steps:
+        steps_by_chain.setdefault(row[0], []).append(row)
+
+    def kind_of(entity_id: str) -> str:
+        return str(graph.nx_graph.nodes.get(entity_id, {}).get("kind", "unknown"))
+
+    fn_memo: dict[str, tuple[list[_GapSpec], set[str]]] = {}
+
+    def component_gaps(cid: str, prefix: tuple[str, ...]) -> list[_GapSpec]:
+        if cid in graph.components and not graph.allocations_by_component.get(cid):
+            return [("deployment", cid, f"{cid} has no software allocation", (*prefix, cid))]
+        return []
+
+    def eval_function(fid: str, trail: frozenset[str]) -> tuple[list[_GapSpec], set[str]]:
+        cached = fn_memo.get(fid)
+        if cached is not None:
+            return cached
+        fn = graph.functions[fid]
+        gaps: list[_GapSpec] = []
+        comps: set[str] = set()
+        known = [cid for cid in fn.component_refs if cid in graph.components]
+        children = [c for c in fn_children.get(fid, []) if c not in trail]
+        if not known and not children:
+            gaps.append((
+                "implementation", fid,
+                f"{fid} has no implementing component or child function", (fid,),
+            ))
+        for cid in sorted(set(known)):
+            comps.add(cid)
+            gaps.extend(component_gaps(cid, (fid,)))
+        for child in children:
+            child_gaps, child_comps = eval_function(child, trail | {fid})
+            comps.update(child_comps)
+            gaps.extend((hop, ent, msg, (fid, *path)) for hop, ent, msg, path in child_gaps)
+        fn_memo[fid] = (gaps, comps)
+        return gaps, comps
+
+    def binding_gap(row: tuple[str, int, str, str, str]) -> _GapSpec | None:
+        chain_id, _, src, dst, iface = row
+        src_ecus, dst_ecus = component_ecus(graph, src), component_ecus(graph, dst)
+        if not src_ecus or not dst_ecus or set(src_ecus) & set(dst_ecus):
+            return None
+        if bindings.bound(iface, src_ecus, dst_ecus):
+            return None
+        return (
+            "binding", iface,
+            f"{iface} from {src} ({', '.join(src_ecus)}) to {dst} ({', '.join(dst_ecus)}) "
+            f"has no communication binding",
+            (chain_id, src, dst, iface),
+        )
+
+    results: dict[str, RequirementEndToEnd] = {}
+    children_of: dict[str, list[str]] = {
+        rid: [c.id for c in index[rid].children] if rid in index else []
+        for rid in graph.requirements
+    }
+
+    def eval_requirement(rid: str, trail: frozenset[str]) -> RequirementEndToEnd:
+        done = results.get(rid)
+        if done is not None:
+            return done
+        direct = sorted(ref.id for ref in index[rid].direct) if rid in index else []
+        kids = sorted(c for c in children_of.get(rid, []) if c in graph.requirements)
+        specs: list[_GapSpec] = []
+        traced_comps: set[str] = set()
+        linked_chains: set[str] = set()
+        for entity in direct:
+            if entity in graph.functions:
+                fn_gaps, comps = eval_function(entity, frozenset())
+                specs.extend(fn_gaps)
+                traced_comps.update(comps)
+            elif entity in graph.components:
+                traced_comps.add(entity)
+                specs.extend(component_gaps(entity, ()))
+            elif entity in graph.chains:
+                linked_chains.add(entity)
+                for row in steps_by_chain.get(entity, []):
+                    for cid in (row[2], row[3]):
+                        if cid not in traced_comps:
+                            traced_comps.add(cid)
+                            specs.extend(component_gaps(cid, (entity,)))
+        for row in steps:
+            if row[0] in linked_chains or (row[2] in traced_comps and row[3] in traced_comps):
+                gap = binding_gap(row)
+                if gap is not None:
+                    specs.append(gap)
+        if not direct and not kids:
+            specs.append((
+                "direct_link", rid,
+                f"{rid} has no direct link to any architecture element", (),
+            ))
+        child_gaps: list[TraceGap] = []
+        for kid in kids:
+            if kid in trail:
+                continue
+            child = eval_requirement(kid, trail | {rid})
+            if not child.end_to_end:
+                child_gaps.append(TraceGap(
+                    requirement_id=rid, hop="child_requirement", entity_id=kid,
+                    entity_kind="requirement",
+                    message=f"child requirement {kid} is not traced end to end",
+                    path=[rid, kid],
+                ))
+        unique: dict[tuple[str, str, str], TraceGap] = {}
+        for hop, entity, message, path in specs:
+            key = (hop, entity, message)
+            if key not in unique:
+                unique[key] = TraceGap(
+                    requirement_id=rid, hop=hop, entity_id=entity,
+                    entity_kind=kind_of(entity), message=message, path=[rid, *path],
+                )
+        gaps = sorted(unique.values(), key=lambda g: (g.hop, g.entity_id, g.message))
+        gaps.extend(child_gaps)
+        entry = RequirementEndToEnd(
+            requirement_id=rid,
+            direct_link=bool(direct or kids),
+            direct_links=direct,
+            children=kids,
+            end_to_end=not gaps,
+            gaps=gaps,
+        )
+        results[rid] = entry
+        return entry
+
+    rows = [eval_requirement(rid, frozenset()) for rid in sorted(graph.requirements)]
+    return EndToEndTraceReport(
+        direct_link_coverage=_ratio(
+            [r.requirement_id for r in rows if r.direct_link],
+            [r.requirement_id for r in rows if not r.direct_link],
+        ),
+        end_to_end_trace_coverage=_ratio(
+            [r.requirement_id for r in rows if r.end_to_end],
+            [r.requirement_id for r in rows if not r.end_to_end],
+        ),
+        requirements=rows,
+        gaps=[gap for r in rows for gap in r.gaps],
+    )
+
+
 class RequirementTraceEntry(BaseModel):
     """Bidirectional trace row for one RequirementStub."""
 
@@ -199,6 +505,10 @@ class RequirementTraceEntry(BaseModel):
     artifacts: list[ArtifactRef] = Field(default_factory=list)
     fmea_rows: list[str] = Field(default_factory=list)
     relations: RequirementTraceRelations = Field(default_factory=RequirementTraceRelations)
+    # Arction 0.7 (ARC01-AC3): direct-link vs end-to-end realization, additive fields.
+    direct_link: bool | None = None
+    end_to_end: bool | None = None
+    trace_gaps: list[TraceGap] = Field(default_factory=list)
 
 
 class TraceCoverageSummary(BaseModel):
@@ -210,6 +520,9 @@ class TraceCoverageSummary(BaseModel):
     total_elements: int
     traced_elements: int
     untraced_elements: list[str] = Field(default_factory=list)
+    # Arction 0.7 (ARC01-AC3, VAL01-AC3): additive split of requirement coverage.
+    direct_link_coverage: CoverageRatio | None = None
+    end_to_end_trace_coverage: CoverageRatio | None = None
 
 
 class TraceMatrix(BaseModel):
@@ -482,6 +795,8 @@ def build_trace_matrix(
 
     roll_up_requirements(graph, req_to_fmea)
     relations = build_requirement_trace_index(graph)
+    end_to_end = build_end_to_end_trace(graph, relations)
+    e2e_by_req = {row.requirement_id: row for row in end_to_end.requirements}
     entries: list[RequirementTraceEntry] = []
     unlinked_reqs: list[str] = []
     used_artifact_hashes: dict[str, str] = {}
@@ -516,6 +831,9 @@ def build_trace_matrix(
                 artifacts=art_refs,
                 fmea_rows=fmea_ids,
                 relations=relations[req.id],
+                direct_link=e2e_by_req[req.id].direct_link,
+                end_to_end=e2e_by_req[req.id].end_to_end,
+                trace_gaps=e2e_by_req[req.id].gaps,
             )
         )
 
@@ -527,6 +845,8 @@ def build_trace_matrix(
         total_elements=len(all_traceable_entities),
         traced_elements=len(traced_entities),
         untraced_elements=untraced,
+        direct_link_coverage=end_to_end.direct_link_coverage,
+        end_to_end_trace_coverage=end_to_end.end_to_end_trace_coverage,
     )
 
     return TraceMatrix(
@@ -549,6 +869,12 @@ def render_trace_markdown(matrix: TraceMatrix) -> str:
         f"- **Scope:** {scope}",
         f"- **Requirement Coverage:** {cov.linked_requirements}/{cov.total_requirements}",
         f"- **Element Traceability:** {cov.traced_elements}/{cov.total_elements}",
+    ]
+    if cov.direct_link_coverage is not None and cov.end_to_end_trace_coverage is not None:
+        direct, e2e = cov.direct_link_coverage, cov.end_to_end_trace_coverage
+        lines.append(f"- **Direct Link Coverage:** {direct.covered}/{direct.total}")
+        lines.append(f"- **End-to-End Trace Coverage:** {e2e.covered}/{e2e.total}")
+    lines += [
         "",
         "| Requirement | ASIL | Status | Architecture Elements | Compiled Artifacts | FMEA Rows |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",

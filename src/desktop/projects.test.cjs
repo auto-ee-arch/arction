@@ -13,6 +13,21 @@ function setup(t) {
   return { parent, makeRequest, request: makeRequest() };
 }
 
+test('Schema 1.4 commands preserve the session version and reject unknown methods', async (t) => {
+  const { request } = setup(t);
+  for (const method of [
+    'requirements.batchCreateChildrenPreview', 'analysis.relatedObjects',
+    'functional.connectPortsApply', 'variants.validateAll', 'variants.compare',
+    'safety.migrateHaraDrafts', 'safety.importMechanismsPreview', 'safety.applyAsilPropagation',
+    'safety.importFmeda', 'safety.analyzeTrajectory', 'fmea.updateAction',
+  ]) {
+    const result = await request(method, { version: 41 });
+    assert.equal(result.method, method);
+    assert.equal(result.version, 41);
+  }
+  await assert.rejects(request('safety.unregistered'), /Unknown command/);
+});
+
 test('project creation requires a selected parent and a single valid folder name', async (t) => {
   const { parent, request } = setup(t);
   await assert.rejects(request('project.create', { parent, name: 'New' }));

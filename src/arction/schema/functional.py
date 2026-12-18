@@ -16,7 +16,7 @@ from arction.schema.common import (
     Identifier,
     InterfaceRef,
     PortRef,
-    ReqId,
+    SafetyGoalRef,
     StrictModel,
     VariantSpec,
 )
@@ -91,7 +91,7 @@ class FunctionalChain(BaseEntity):
 
     id: FunctionalChainId
     e2e_latency_budget_ms: float = Field(gt=0.0)
-    safety_goal_ref: ReqId | None = None
+    safety_goal_ref: SafetyGoalRef | None = None
     active_in_standby: bool = False
     steps: list[FunctionalChainStep] = Field(min_length=1)
 

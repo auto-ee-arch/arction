@@ -1,0 +1,9 @@
+entry_id,element_ref,safety_goal_ref,total_fit,fit_provenance,source,mode,distribution_pct,classification,mechanism_ref,dc_pct,latent_dc_pct,diagnostic_interval_ms,ftti_ms,provenance
+fmeda:ref.esc_mcu,ecu:ecu_1_2,req:adas_brake_for_imminent_frontal_collision,100,verified,Reference dataset R1,ram_bitflip,40,residual,smech:ref.ecc,99,90,10,50,supplier
+fmeda:ref.esc_mcu,ecu:ecu_1_2,req:adas_brake_for_imminent_frontal_collision,100,verified,Reference dataset R1,cpu_core_fault,30,residual,smech:ref.lockstep,99,100,5,50,supplier
+fmeda:ref.esc_mcu,ecu:ecu_1_2,req:adas_brake_for_imminent_frontal_collision,100,verified,Reference dataset R1,io_safe,20,safe,,,,,,supplier
+fmeda:ref.esc_mcu,ecu:ecu_1_2,req:adas_brake_for_imminent_frontal_collision,100,verified,Reference dataset R1,watchdog_latent,10,latent,,,,,,estimated
+fmeda:ref.front_radar,ecu:ecu_1_3,req:adas_brake_for_imminent_frontal_collision,50,supplier,Reference dataset R1,stuck_output,60,single_point,,,,,,supplier
+fmeda:ref.front_radar,ecu:ecu_1_3,req:adas_brake_for_imminent_frontal_collision,50,supplier,Reference dataset R1,drift,40,multipoint,,,60,100,,supplier
+fmeda:ref.eps_pmic,ecu:ecu_2_2,req:adas_correct_lane_departure,20,estimated,Reference dataset R1,overvoltage,50,residual,smech:ref.ovp,90,0,1,10,estimated
+fmeda:ref.eps_pmic,ecu:ecu_2_2,req:adas_correct_lane_departure,20,estimated,Reference dataset R1,output_off_safe,50,safe,,,,,,estimated

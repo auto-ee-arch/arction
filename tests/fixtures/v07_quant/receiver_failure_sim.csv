@@ -1,0 +1,11 @@
+timestamp_ms,source,channel,event_type,value,source_kind
+0,Gateway,frm:brakeintervention,frame,,simulation
+0,ADAS,frm:directbrakerequest,frame,,simulation
+0,ESC,,heartbeat,,simulation
+40,ESC,,heartbeat,,simulation
+50,injector,ecu:ecu_1_2,inject,task_stall,simulation
+60,Gateway,frm:brakeintervention,frame,,simulation
+60,ADAS,frm:directbrakerequest,frame,,simulation
+65,ADAS,,detect,ESC heartbeat timeout,simulation
+90,ADAS,,react,driver_takeover_warning,simulation
+100,Gateway,frm:brakeintervention,frame,,simulation

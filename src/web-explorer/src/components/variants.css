@@ -1,0 +1,631 @@
+/* Shared Variants panel + Studio Variants view (ADR 0043). Uses the shared design tokens
+   from index.css so it renders in both Web Explorer (light/dark) and Studio (dark). */
+
+.variantsPanel,
+.variantsView {
+  --vp-ok: #059669;
+  --vp-bad: var(--rose, #e11d48);
+  --vp-warn: var(--amber, #d97706);
+  --vp-accent: var(--teal, #0891b2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dark .variantsPanel,
+.dark .variantsView {
+  --vp-ok: #34d399;
+}
+.variantsPanel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 18px;
+  box-sizing: border-box;
+  gap: 10px;
+}
+.variantsPanel h2,
+.variantsView h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.variantsPanel h3,
+.variantsView h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim);
+}
+.variantsPanel h4,
+.variantsView h4 {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.variantsPanel code,
+.variantsView code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.variantsPanel small,
+.variantsView small {
+  color: var(--dim);
+}
+.variantsPanel .bad,
+.variantsView .bad {
+  color: var(--vp-bad);
+}
+.variantsPanel .good,
+.variantsView .good {
+  color: var(--vp-ok);
+}
+.vpHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vpSummary {
+  margin: 2px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+.vpEmpty {
+  color: var(--dim);
+  padding: 16px 0;
+  margin: 0;
+}
+.vpBody {
+  display: flex;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+.vpTree {
+  width: 220px;
+  flex-shrink: 0;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.vpTree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vpTree ul ul {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 1px dashed var(--line);
+}
+.vpNode {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.vpNode:hover {
+  background: var(--surface-2);
+}
+.vpNode.active {
+  background: color-mix(in srgb, var(--vp-accent) 18%, transparent);
+  outline: 1px solid var(--vp-accent);
+}
+.vpNode code {
+  color: var(--dim);
+  font-size: 11px;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vpNodeName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vpUnresolved small {
+  display: block;
+  padding: 0 6px 6px 20px;
+}
+.vpDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+  background: var(--vp-ok);
+}
+.vpDot.warning {
+  background: var(--vp-warn);
+}
+.vpDot.error,
+.vpDot.blocked {
+  background: var(--vp-bad);
+}
+.vpDot.blocked {
+  outline: 2px solid color-mix(in srgb, var(--vp-bad) 40%, transparent);
+}
+.vpMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.vpTabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.vpTabs button {
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 0;
+}
+.vpTabs button.active,
+.vpTabs button[aria-selected='true'] {
+  color: var(--vp-accent);
+  border-bottom-color: var(--vp-accent);
+  background: transparent;
+}
+.vpScroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.vpMatrix {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.vpMatrix th,
+.vpMatrix td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.vpMatrix thead th {
+  background: var(--surface-2);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.vpMatrix tbody th {
+  background: var(--surface);
+  position: sticky;
+  left: 0;
+  font-weight: 500;
+}
+.vpMatrix tbody th small {
+  display: block;
+  font-size: 10px;
+}
+.vpMatrix .sel {
+  box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--vp-accent) 9%, transparent);
+}
+.vpColBtn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.vpCell .vpTag {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--dim);
+}
+.vpWas {
+  display: block;
+  font-size: 10px;
+  color: var(--dim);
+}
+.vpCell.inherited .vpValue,
+.vpCell.default .vpValue {
+  opacity: 0.72;
+}
+.vpCell.inherited .vpValue {
+  font-style: italic;
+}
+td.vpCell.overridden {
+  background: color-mix(in srgb, var(--vp-warn) 13%, transparent);
+}
+.vpCell.overridden .vpValue,
+.vpCell.overridden .vpTag {
+  font-weight: 700;
+  color: var(--vp-warn);
+}
+.vpValue.on {
+  color: var(--vp-ok);
+}
+.vpValue.off {
+  color: var(--dim);
+}
+.vpLegend {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--dim);
+}
+.vpLegend .vpCell {
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+.vpLegend .vpCell.overridden {
+  background: color-mix(in srgb, var(--vp-warn) 13%, transparent);
+  color: var(--vp-warn);
+  font-weight: 700;
+}
+.vpLegend .vpCell.inherited {
+  font-style: italic;
+}
+.vpConstraints {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vpConstraint {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--vp-ok);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.vpConstraint.violated,
+.vpConstraint.invalid {
+  border-left-color: var(--vp-bad);
+}
+.vpConstraintHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vpKind {
+  font-size: 11px;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.vpRule {
+  color: var(--text);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.vpReason {
+  margin: 4px 0;
+  color: var(--dim);
+}
+.vpBadge {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--vp-ok) 16%, transparent);
+  color: var(--vp-ok);
+}
+.vpBadge.violated,
+.vpBadge.invalid,
+.vpBadge.error,
+.vpBadge.blocked {
+  background: color-mix(in srgb, var(--vp-bad) 16%, transparent);
+  color: var(--vp-bad);
+}
+.vpBadge.warning {
+  background: color-mix(in srgb, var(--vp-warn) 16%, transparent);
+  color: var(--vp-warn);
+}
+.vpBadge.not_applicable,
+.vpBadge.stale {
+  background: var(--surface-2);
+  color: var(--dim);
+}
+.vpChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vpChip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.vpChip.satisfied {
+  color: var(--vp-ok);
+  border-color: color-mix(in srgb, var(--vp-ok) 45%, transparent);
+}
+.vpChip.violated,
+.vpChip.invalid {
+  color: var(--vp-bad);
+  border-color: color-mix(in srgb, var(--vp-bad) 55%, transparent);
+  font-weight: 650;
+}
+.vpChip.sel {
+  outline: 1px solid var(--vp-accent);
+}
+.vpFailures {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.vpFailures li {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--vp-bad) 8%, transparent);
+  margin-bottom: 3px;
+}
+.vpFailures small {
+  display: block;
+}
+.vpLink {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--vp-accent);
+  cursor: pointer;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.vpLink:hover {
+  text-decoration-style: solid;
+}
+.vpTrimGroup ul {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.vpTrimGroup li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.vpTrimGroup li small {
+  flex-basis: 100%;
+}
+.vpTrimGroup h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vpFilter {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+/* ---------------------------------------------------------------- Studio view */
+
+.variantsView {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+.vvTabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.studio .vvTabs button, .variantsView button.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+}
+.studio .vvTabs button {
+  padding: 6px 11px;
+  border-radius: 6px 6px 0 0;
+  color: var(--dim);
+  border-bottom: 2px solid transparent;
+}
+.studio .vvTabs button.active {
+  color: var(--vp-accent);
+  border-bottom-color: var(--vp-accent);
+  background: transparent;
+}
+.vvTabs .vvSpacer {
+  flex: 1;
+}
+.vvNotice {
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--vp-warn) 50%, transparent);
+  background: color-mix(in srgb, var(--vp-warn) 10%, transparent);
+  font-size: 12px;
+}
+.vvBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.vvPane {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1100px;
+}
+.vvPane p {
+  margin: 0;
+}
+.vvRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vvGrid {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: center;
+  max-width: 720px;
+}
+.vvGrid > label {
+  color: var(--dim);
+  font-size: 12px;
+}
+.variantsView :is(input, select, textarea) {
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 8px;
+  min-width: 0;
+  font: inherit;
+}
+.variantsView textarea {
+  min-height: 48px;
+  resize: vertical;
+}
+.variantsView button.vvBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.variantsView .vvHelp {
+  color: var(--dim);
+  font-size: 12px;
+}
+.vvErrors,
+.vvWarnings {
+  margin: 0;
+  padding: 6px 10px 6px 24px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.vvErrors {
+  background: color-mix(in srgb, var(--vp-bad) 10%, transparent);
+  color: var(--vp-bad);
+}
+.vvWarnings {
+  background: color-mix(in srgb, var(--vp-warn) 10%, transparent);
+}
+.vvTable {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.vvTable th,
+.vvTable td {
+  border-bottom: 1px solid var(--line);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.vvTable thead th {
+  color: var(--dim);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.vvTable tr.vvExpandable {
+  cursor: pointer;
+}
+.vvTable tr.vvExpandable:hover td {
+  background: var(--surface-2);
+}
+.vvFindings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.vvFindings li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+.vvCompare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.vvCompareCol {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.vvCompareCol h4 {
+  margin-top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vvCompareCol ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.vvCompareCol li {
+  padding: 2px 0;
+}
+.vvOverrides {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 220px) minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: center;
+}
+.vvConstraintList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vvConstraintList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.vvConstraintList li > .vvGrow {
+  flex: 1;
+  min-width: 0;
+}

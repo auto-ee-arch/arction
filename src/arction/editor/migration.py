@@ -18,12 +18,14 @@ from arction.core.loader import (
     legacy_electrical_fields,
     load_project,
     parse_schema_version,
+    schema_at_least,
 )
 from arction.editor.documents import Record, parse, render
 from arction.editor.persistence import Sources, Store, differences, read_sources
 from arction.exporters.bundle import write_sha256_manifest
 from arction.schema.architecture_resources import ChannelType, IOAllocation
 from arction.schema.common import parse_port_ref
+from arction.schema.project import NATIVE_SCHEMA_VERSIONS
 
 ROLES = {
     "GPIO_IN": ChannelType.DI,
@@ -377,17 +379,23 @@ def preview_migration(
         raise ValueError(
             f"LOAD-FUTURE-SCHEMA: Cannot migrate schema {version!r} "
             f"(newer than supported maximum {MAX_SUPPORTED_SCHEMA_VERSION!r}). "
-            "Upgrade expected 1.0, 1.1 or 1.2. Wiring repair requires 1.2 or 1.3."
+            "Upgrade expected 1.0, 1.1, 1.2 or 1.3. Wiring repair requires 1.2, 1.3 or 1.4."
         )
     if version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(
             f"Cannot migrate schema {version!r}. "
-            "Upgrade expected 1.0, 1.1 or 1.2. Wiring repair requires 1.2 or 1.3."
+            "Upgrade expected 1.0, 1.1, 1.2 or 1.3. Wiring repair requires 1.2, 1.3 or 1.4."
         )
-    to_version = target_version or MAX_SUPPORTED_SCHEMA_VERSION
-    if to_version not in ("1.2", "1.3"):
+    # Without an explicit target, legacy 1.0/1.1 projects upgrade to the latest schema while
+    # native 1.2+ projects stay at their version (wiring repair only): upgrading a native
+    # project is always an explicit opt-in (ADR 0039, no forced migration).
+    to_version = target_version or (
+        version if version in NATIVE_SCHEMA_VERSIONS else MAX_SUPPORTED_SCHEMA_VERSION
+    )
+    if to_version not in NATIVE_SCHEMA_VERSIONS:
         raise ValueError(
-            f"Unsupported migration target_version {to_version!r}; use '1.2' or '1.3'."
+            f"Unsupported migration target_version {to_version!r}; "
+            "use '1.2', '1.3' or '1.4'."
         )
     from_tuple = parse_schema_version(version)
     to_tuple = parse_schema_version(to_version)
@@ -405,7 +413,9 @@ def preview_migration(
     )
     if version in ("1.0", "1.1"):
         replacements.extend(_stage(documents))
-    if to_version == "1.3":
+    if schema_at_least(to_version, "1.3"):
+        # 1.2 -> 1.3/1.4 introduces exact integer bit rates (ADR 0034). Schema 1.3 -> 1.4
+        # is purely additive (ADR 0039): only the declared schema_version changes.
         replacements.extend(_convert_bitrates_to_bps(documents))
     if version != to_version:
         config["schema_version"] = to_version

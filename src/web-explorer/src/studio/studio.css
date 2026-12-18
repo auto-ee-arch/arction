@@ -343,6 +343,16 @@
   overflow: auto;
   padding: 12px;
 }
+.analysis:has(.safety-tabs) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.analysis:has(.safety-tabs) > div {
+  flex: 1;
+  min-height: 0;
+}
 .analysis > p {
   color: var(--teal);
   font-size: 12px;
@@ -614,7 +624,7 @@
   color: var(--dim);
   margin: 4px 0 16px;
 }
-.catalog button,
+.catalog .catalogRow,
 .catalog .onboard {
   display: flex;
   align-items: center;
@@ -635,7 +645,7 @@
 .catalog button.active {
   border-color: var(--teal);
 }
-.catalog span {
+.catalog .catalogRow span {
   flex: 1;
 }
 .catalog small {

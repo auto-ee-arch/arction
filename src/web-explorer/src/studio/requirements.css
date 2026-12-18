@@ -1,0 +1,34 @@
+.requirementActions, .requirementFilters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 8px 0;
+}
+.requirementFilters select, .requirementActions > button {
+  background: var(--surface);
+  color: var(--teal);
+  border-radius: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+}
+.requirementDialog label {
+  display: block;
+  margin: 8px 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.requirementDialog [role="alert"] {
+  color: var(--rose);
+  overflow-wrap: anywhere;
+}
+.requirementDialog pre {
+  padding: 10px;
+  overflow: auto;
+  background: var(--bg);
+  margin: 8px 0;
+}
+.catalog .reviewFlag { color: var(--amber); font-weight: 600; }
+.catalog .traceDetails { margin: 6px 12px; }
+.catalog .traceDetails span { overflow-wrap: anywhere; }
+.catalog .traceDetails button { overflow: hidden; }

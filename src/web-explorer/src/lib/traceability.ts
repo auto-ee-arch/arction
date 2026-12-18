@@ -130,7 +130,7 @@ export function extractViewpointTraceHighlight(
     for (const edge of vp.edges) {
       if (
         (highlightedNodeIds.has(edge.source) && highlightedNodeIds.has(edge.target)) ||
-        traceIds.has(edge.interface)
+        traceIds.has(edge.interface) || (edge.chain_id && traceIds.has(edge.chain_id))
       ) {
         highlightedEdgeIds.add(edge.id);
         highlightedNodeIds.add(edge.source);
@@ -187,7 +187,7 @@ export function extractViewpointTraceHighlight(
     return { highlightedNodeIds, highlightedEdgeIds };
   }
 
-  if (viewpoint === 'behavior' || viewpoint === 'safety') {
+  if (viewpoint === 'behavior' || viewpoint === 'safety' || viewpoint === 'variants') {
     return { highlightedNodeIds, highlightedEdgeIds };
   }
 

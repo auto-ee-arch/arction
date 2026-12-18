@@ -1,0 +1,11 @@
+timestamp_ms,source,channel,event_type,value,source_kind
+0,Gateway,frm:brakeintervention,frame,,simulation
+0,ADAS,frm:directbrakerequest,frame,,simulation
+0,ESC,,heartbeat,,simulation
+10,ADAS,sig:brakeintervention,request,brake-1,simulation
+10,ADAS,sig:directbrakerequest,request,brake-1,simulation
+12,ESC,sig:directbrakerequest,actuate,brake-1,simulation
+14,ESC,sig:brakeintervention,actuate,brake-1,simulation
+40,ADAS,sig:brakeintervention,request,brake-2,simulation
+40,ADAS,sig:directbrakerequest,request,brake-2,simulation
+42,ESC,sig:directbrakerequest,actuate,brake-2,simulation

@@ -1,5 +1,6 @@
 """Build offline Studio artifacts from the saved, validated project snapshot."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -81,7 +82,26 @@ def release(session: ProjectSession, params: Record) -> Record:
             )
         check_disk()
         staged.rename(destination)
-    return {"path": str(destination), "variants": chosen}
+    result: Record = {"path": str(destination), "variants": chosen}
+    verification = _variant_verification(destination, chosen)
+    if verification:
+        result["variant_verification"] = verification
+    return result
+
+
+def _variant_verification(destination: Path, chosen: list[str]) -> Record:
+    """Collect per-variant verification records written into release_metadata.json."""
+    records: Record = {}
+    for variant in dict.fromkeys(chosen):
+        meta_file = destination / (variant or "full") / "release_metadata.json"
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        record = meta.get("variant_verification") if isinstance(meta, dict) else None
+        if isinstance(record, dict):
+            records[variant or "full"] = record
+    return records
 
 
 def verify_release(_session: ProjectSession, params: Record) -> Record:

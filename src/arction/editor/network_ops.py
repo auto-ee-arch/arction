@@ -125,7 +125,7 @@ def _resolve_bus_bitrates(params: Record, bus_type: str, schema_ver: str) -> dic
         if data_bps < bps:
             raise ValueError(f"data_bitrate ({data_bps} bit/s) must be >= bitrate ({bps} bit/s).")
 
-    if schema_ver == "1.3":
+    if schema_ver is not None and schema_ver not in {"1.0", "1.1", "1.2"}:
         out: dict[str, Any] = {"bitrate_bps": bps}
         if data_bps is not None:
             out["data_bitrate_bps"] = data_bps

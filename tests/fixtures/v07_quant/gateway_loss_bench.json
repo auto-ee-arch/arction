@@ -1,0 +1,17 @@
+{
+  "events": [
+    {"timestamp_ms": 0, "source": "Gateway", "channel": "frm:brakeintervention", "event_type": "frame", "source_kind": "bench_hil"},
+    {"timestamp_ms": 0, "source": "ESC", "event_type": "heartbeat", "source_kind": "bench_hil"},
+    {"timestamp_ms": 0, "source": "ADAS", "channel": "frm:directbrakerequest", "event_type": "frame", "source_kind": "bench_hil"},
+    {"timestamp_ms": 40, "source": "Gateway", "channel": "frm:brakeintervention", "event_type": "frame", "source_kind": "bench_hil"},
+    {"timestamp_ms": 40, "source": "ESC", "event_type": "heartbeat", "source_kind": "bench_hil"},
+    {"timestamp_ms": 50, "source": "injector", "channel": "ecu:central_computer_1", "event_type": "inject", "value": "power_branch_open", "source_kind": "bench_hil"},
+    {"timestamp_ms": 60, "source": "ESC", "event_type": "heartbeat", "source_kind": "bench_hil"},
+    {"timestamp_ms": 60, "source": "ADAS", "channel": "frm:directbrakerequest", "event_type": "frame", "source_kind": "bench_hil"},
+    {"timestamp_ms": 70, "source": "ESC", "channel": "sig:brakeintervention", "event_type": "timeout", "source_kind": "bench_hil"},
+    {"timestamp_ms": 70, "source": "ESC", "event_type": "detect", "value": "E2E timeout sig:brakeintervention", "source_kind": "bench_hil"},
+    {"timestamp_ms": 80, "source": "ESC", "event_type": "react", "value": "direct_path_only", "source_kind": "bench_hil"},
+    {"timestamp_ms": 90, "source": "ESC", "event_type": "heartbeat", "source_kind": "bench_hil"},
+    {"timestamp_ms": 200, "source": "injector", "event_type": "recover", "source_kind": "bench_hil"}
+  ]
+}

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import arction
 from arction.analysis.latency import analyze_latency
 from arction.core.baseline_diff import compare_baselines
 from arction.core.graph import build_graph
@@ -196,7 +197,7 @@ def test_reg_013_release_integrity_modified_missing_unregistered_and_baseline_di
     meta_file = bundle_dir / "release_metadata.json"
     assert meta_file.is_file()
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
-    assert meta["arction_version"] == "0.6.0"
+    assert meta["arction_version"] == arction.__version__
     assert meta["managed_file_count"] == len(ok_res["files"])
     assert "file_integrity" in meta["verification_boundaries"]
     assert "authenticity" in meta["verification_boundaries"]
@@ -262,10 +263,10 @@ def test_reg_014_migration_1_2_to_1_3_idempotency_rollback_and_future_guard(
     assert loaded.errors == []
     assert loaded.config.schema_version == "1.3"
 
-    # Future schema > 1.3 triggers LOAD-FUTURE-SCHEMA read-only mode & leaves disk untouched
+    # Future schema > 1.4 triggers LOAD-FUTURE-SCHEMA read-only mode & leaves disk untouched
     future_root = _copy_example1(tmp_path, "reg014_future")
     manifest_p = future_root / "arction.yaml"
-    future_text = manifest_p.read_text(encoding="utf-8").replace("1.2", "1.4", 1)
+    future_text = manifest_p.read_text(encoding="utf-8").replace("1.2", "1.5", 1)
     manifest_p.write_text(future_text, encoding="utf-8")
     orig_bytes = manifest_p.read_bytes()
 

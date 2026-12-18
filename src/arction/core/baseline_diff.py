@@ -112,12 +112,15 @@ def _index_power(graph_payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _load_safety_report(
     bundle_dir: Path, graph_payload: dict[str, Any]
 ) -> SafetyAnalysisReport | None:
-    fta_json = _load_json(bundle_dir / "safety" / "safety.json")
-    if fta_json:
+    # The release writer stores the full report in fmea.json. Older graph
+    # snapshots omit fields such as affected chain names from the FMEA rows.
+    for name in ("fmea.json", "safety.json"):
         try:
-            return SafetyAnalysisReport.model_validate(fta_json)
-        except Exception:
-            pass
+            report = _load_json(bundle_dir / "safety" / name)
+            if "fault_trees" in report:
+                return SafetyAnalysisReport.model_validate(report)
+        except (ValueError, OSError):
+            continue
     safety_vp = graph_payload.get("viewpoints", {}).get("safety")
     if isinstance(safety_vp, dict) and "fault_trees" in safety_vp:
         try:

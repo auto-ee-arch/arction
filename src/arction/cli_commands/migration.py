@@ -13,14 +13,20 @@ def migrate_cmd(
     path: Annotated[Path, typer.Argument(help="Path to the Arction project.")] = Path("."),
     target: Annotated[
         str | None,
-        typer.Option("--target", help="Target schema version ('1.2' or '1.3', default '1.3')."),
+        typer.Option(
+            "--target",
+            help=(
+                "Target schema version ('1.2', '1.3' or '1.4'). Defaults to '1.4' for legacy "
+                "1.0/1.1 projects and to the current version (wiring repair) for 1.2+."
+            ),
+        ),
     ] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Apply the previewed changes.")] = False,
     yes: Annotated[
         bool, typer.Option("--yes", help="Confirm the changes without prompting."),
     ] = False,
 ) -> None:
-    """Preview an upgrade to Schema 1.3 (or 1.2) or repair legacy wiring in place."""
+    """Preview an upgrade to Schema 1.4 (or 1.2/1.3) or repair legacy wiring in place."""
     try:
         plan = preview_migration(path, target_version=target)
         typer.echo(json.dumps(plan.report(), indent=2))

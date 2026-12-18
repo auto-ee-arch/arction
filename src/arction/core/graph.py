@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -15,7 +15,14 @@ from arction.core.variant_expr import RESERVED_VARIANT_KEYWORDS, validate_varian
 from arction.schema.architecture_resources import IOAllocation
 from arction.schema.behavior import Sequence as BehaviorSequence
 from arction.schema.behavior import StateMachine, TimingConstraint
-from arction.schema.common import SourceLocation, VariantSpec, parse_port_ref, parse_state_ref
+from arction.schema.common import (
+    ASIL,
+    SourceLocation,
+    StrictModel,
+    VariantSpec,
+    parse_port_ref,
+    parse_state_ref,
+)
 from arction.schema.deployment import (
     CommunicationBinding,
     PinoutMapping,
@@ -44,7 +51,25 @@ from arction.schema.interfaces import (
 )
 from arction.schema.project import ArctionConfig
 from arction.schema.requirements import RequirementStub
-from arction.schema.safety import FmeaRating
+from arction.schema.safety import (
+    AsilAssignment,
+    AsilDecomposition,
+    CommonCauseGroup,
+    DfaReview,
+    FaultRun,
+    FaultScenario,
+    FmeaRating,
+    FmedaEntry,
+    FunctionalSafetyRequirement,
+    Hazard,
+    HazardousEvent,
+    ItemDefinition,
+    OperationalScenario,
+    SafetyGoal,
+    SafetyMechanism,
+    TechnicalSafetyRequirement,
+    VerificationEvidence,
+)
 from arction.schema.topology import (
     ECU,
     Connector,
@@ -55,9 +80,29 @@ from arction.schema.topology import (
     PowerDomain,
     PowerInput,
 )
-from arction.schema.variants import FeatureFlag, VehicleVariant
+from arction.schema.variants import FeatureConstraint, FeatureFlag, VehicleVariant
 
 T = TypeVar("T")
+
+# (collection attribute, graph node kind) for Schema 1.4 safety collections.
+SAFETY_COLLECTION_KINDS: tuple[tuple[str, str], ...] = (
+    ("item_definitions", "item_definition"),
+    ("operational_scenarios", "operational_scenario"),
+    ("hazards", "hazard"),
+    ("hazardous_events", "hazardous_event"),
+    ("safety_goals", "safety_goal"),
+    ("fsrs", "functional_safety_requirement"),
+    ("tsrs", "technical_safety_requirement"),
+    ("verification_evidences", "verification_evidence"),
+    ("asil_assignments", "asil_assignment"),
+    ("asil_decompositions", "asil_decomposition"),
+    ("safety_mechanisms", "safety_mechanism"),
+    ("common_cause_groups", "common_cause_group"),
+    ("dfa_reviews", "dfa_review"),
+    ("fmeda_entries", "fmeda_entry"),
+    ("fault_scenarios", "fault_scenario"),
+    ("fault_runs", "fault_run"),
+)
 
 
 @dataclass
@@ -73,6 +118,10 @@ class ArchitectureGraph:
     nx_graph: nx.MultiDiGraph = field(default_factory=nx.MultiDiGraph)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     design_findings: list[Diagnostic] = field(default_factory=list)
+    # Variant this graph was sliced for (None = full 150% model).
+    active_variant: str | None = None
+    # Unsliced 150% project for slice-consistency checks (reference only).
+    variant_source: LoadedProject | None = field(default=None, repr=False, compare=False)
 
     requirements: dict[str, RequirementStub] = field(default_factory=dict)
     functions: dict[str, Function] = field(default_factory=dict)
@@ -103,6 +152,24 @@ class ArchitectureGraph:
     features: dict[str, FeatureFlag] = field(default_factory=dict)
     variants: dict[str, VehicleVariant] = field(default_factory=dict)
     fmea_ratings: dict[str, FmeaRating] = field(default_factory=dict)
+    # Schema 1.4 product-line constraints and safety evidence chain (ADR 0039-0043)
+    constraints: dict[str, FeatureConstraint] = field(default_factory=dict)
+    item_definitions: dict[str, ItemDefinition] = field(default_factory=dict)
+    operational_scenarios: dict[str, OperationalScenario] = field(default_factory=dict)
+    hazards: dict[str, Hazard] = field(default_factory=dict)
+    hazardous_events: dict[str, HazardousEvent] = field(default_factory=dict)
+    safety_goals: dict[str, SafetyGoal] = field(default_factory=dict)
+    fsrs: dict[str, FunctionalSafetyRequirement] = field(default_factory=dict)
+    tsrs: dict[str, TechnicalSafetyRequirement] = field(default_factory=dict)
+    verification_evidences: dict[str, VerificationEvidence] = field(default_factory=dict)
+    asil_assignments: dict[str, AsilAssignment] = field(default_factory=dict)
+    asil_decompositions: dict[str, AsilDecomposition] = field(default_factory=dict)
+    safety_mechanisms: dict[str, SafetyMechanism] = field(default_factory=dict)
+    common_cause_groups: dict[str, CommonCauseGroup] = field(default_factory=dict)
+    dfa_reviews: dict[str, DfaReview] = field(default_factory=dict)
+    fmeda_entries: dict[str, FmedaEntry] = field(default_factory=dict)
+    fault_scenarios: dict[str, FaultScenario] = field(default_factory=dict)
+    fault_runs: dict[str, FaultRun] = field(default_factory=dict)
 
     # Derived indexes (deterministically populated during graph build)
     frame_bindings_by_bus: dict[str, list[CommunicationBinding]] = field(default_factory=dict)
@@ -122,6 +189,13 @@ class ArchitectureGraph:
 
     def sorted_values(self, mapping: dict[str, T]) -> list[T]:
         return [mapping[k] for k in sorted(mapping)]
+
+    def safety_records(self) -> Iterator[tuple[str, str, StrictModel]]:
+        """Yield stable IDs, graph kinds and authored Schema 1.4 safety records."""
+        for collection, kind in SAFETY_COLLECTION_KINDS:
+            records: dict[str, StrictModel] = getattr(self, collection)
+            for entity_id in sorted(records):
+                yield entity_id, kind, records[entity_id]
 
     def get_connector(self, ecu_id: str, connector_id: str) -> Connector | None:
         cached = self._connectors_by_key.get((ecu_id, connector_id))
@@ -271,7 +345,12 @@ def build_graph(
     frame signal) is deferred to the 100% per-variant slices.
     """
     errors: list[Diagnostic] = list(project.errors)
-    graph = ArchitectureGraph(config=project.config, locations=dict(project.locations))
+    graph = ArchitectureGraph(
+        config=project.config,
+        locations=dict(project.locations),
+        active_variant=project.active_variant,
+        variant_source=project.variant_source,
+    )
 
     seen_global_ids: dict[str, str] = {}
     seen_counts: dict[str, int] = {}
@@ -411,6 +490,10 @@ def build_graph(
     for frm in project.frames:
         if register_entity(frm.id, "frame", frm.asil.value):
             graph.frames[frm.id] = frm
+            for mapping in frm.signals:
+                bucket = graph.frames_by_signal.setdefault(mapping.signal_ref, [])
+                if not bucket or bucket[-1] is not frm:
+                    bucket.append(frm)
 
     for svc in project.services:
         if register_entity(svc.id, "service", svc.asil.value):
@@ -493,6 +576,19 @@ def build_graph(
             )
         else:
             graph.fmea_ratings[rating.failure_mode_id] = rating
+
+    # Schema 1.4 safety evidence chain and variant constraints share the global namespace.
+    for con in project.constraints:
+        if register_entity(con.id, "feature_constraint"):
+            graph.constraints[con.id] = con
+    for key, kind in SAFETY_COLLECTION_KINDS:
+        target_map: dict[str, object] = getattr(graph, key)
+        for item in getattr(project, key):
+            asil_value = getattr(item, "asil", None)
+            if register_entity(
+                item.id, kind, asil_value.value if isinstance(asil_value, ASIL) else None
+            ):
+                target_map[item.id] = item
 
     for alloc in project.software_allocations:
         if register_entity(alloc.id, "software_allocation", alloc.asil.value):
@@ -675,7 +771,25 @@ def build_graph(
         loc = graph.location_of(chain.id)
         check_req_refs(chain.id, chain.req_refs)
         if chain.safety_goal_ref is not None:
-            check_req_refs(chain.id, [chain.safety_goal_ref])
+            if chain.safety_goal_ref.startswith("sg:"):
+                if chain.safety_goal_ref in graph.safety_goals:
+                    graph.nx_graph.add_edge(
+                        chain.id, chain.safety_goal_ref, kind="REALIZES_SAFETY_GOAL"
+                    )
+                else:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-REF",
+                            message=(
+                                f"Chain '{chain.id}' references unknown safety goal "
+                                f"'{chain.safety_goal_ref}'"
+                            ),
+                            location=loc,
+                            entity_id=chain.id,
+                        )
+                    )
+            else:
+                check_req_refs(chain.id, [chain.safety_goal_ref])
         check_variants(chain.variants, chain.id, loc)
 
         for idx, step in enumerate(chain.steps):
@@ -2123,6 +2237,15 @@ def build_graph(
                     )
                 )
 
+    _validate_requirement_hierarchy(graph, errors)
+    _validate_variant_inheritance(graph, errors)
+    for con in graph.sorted_values(graph.constraints):
+        con_loc = graph.location_of(con.id)
+        check_variants(con.when, con.id, con_loc)
+        if con.target is not None:
+            check_variants(con.target, con.id, con_loc)
+    _validate_safety_references(graph, errors, project.inactive_ids)
+
     for issue in validate_design(graph):
         if is_native_architecture_schema(graph.config.schema_version) and issue.code.startswith(
             "DESIGN-"
@@ -2131,3 +2254,180 @@ def build_graph(
         else:
             errors.append(issue)
     return graph, errors
+
+
+def _cycle_from(start: str, parent_of: dict[str, str | None]) -> list[str] | None:
+    """Follow parent links from start; return the cycle path if start is on a cycle."""
+    path: list[str] = [start]
+    seen: set[str] = {start}
+    cur = parent_of.get(start)
+    while cur is not None and cur in parent_of:
+        if cur == start:
+            return [*path, cur]
+        if cur in seen:
+            return None  # start leads into a cycle but is not part of it
+        seen.add(cur)
+        path.append(cur)
+        cur = parent_of.get(cur)
+    return None
+
+
+def _validate_requirement_hierarchy(graph: ArchitectureGraph, errors: list[Diagnostic]) -> None:
+    """GRAPH-REQ-CYCLE: reject circular requirement parent_ref chains (ARC01-AC2)."""
+    parent_of: dict[str, str | None] = {
+        rid: req.parent_ref for rid, req in graph.requirements.items()
+    }
+    reported: set[frozenset[str]] = set()
+    for rid in sorted(parent_of):
+        cycle = _cycle_from(rid, parent_of)
+        if cycle is None:
+            continue
+        members = frozenset(cycle)
+        if members in reported:
+            continue
+        reported.add(members)
+        errors.append(
+            Diagnostic(
+                code="GRAPH-REQ-CYCLE",
+                message="Circular requirement hierarchy: " + " -> ".join(cycle),
+                location=graph.location_of(rid),
+                entity_id=rid,
+            )
+        )
+    for rid, parent in sorted(parent_of.items()):
+        if parent is not None and parent in graph.requirements:
+            graph.nx_graph.add_edge(rid, parent, kind="REFINES_REQ")
+
+
+def _validate_variant_inheritance(graph: ArchitectureGraph, errors: list[Diagnostic]) -> None:
+    """GRAPH-VAR-CYCLE: unknown or circular VehicleVariant.extends parents (ADR 0043)."""
+    parent_of: dict[str, str | None] = {vid: v.extends for vid, v in graph.variants.items()}
+    for vid, parent in sorted(parent_of.items()):
+        if parent is not None and parent not in graph.variants:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-VAR-CYCLE",
+                    message=f"Variant '{vid}' extends unknown variant '{parent}'",
+                    location=graph.location_of(vid),
+                    entity_id=vid,
+                )
+            )
+    reported: set[frozenset[str]] = set()
+    for vid in sorted(parent_of):
+        cycle = _cycle_from(vid, parent_of)
+        if cycle is None or frozenset(cycle) in reported:
+            continue
+        reported.add(frozenset(cycle))
+        errors.append(
+            Diagnostic(
+                code="GRAPH-VAR-CYCLE",
+                message="Circular variant inheritance: " + " -> ".join(cycle),
+                location=graph.location_of(vid),
+                entity_id=vid,
+            )
+        )
+
+
+def _validate_safety_references(
+    graph: ArchitectureGraph,
+    errors: list[Diagnostic],
+    inactive_ids: frozenset[str] = frozenset(),
+) -> None:
+    """Resolve typed Schema 1.4 safety references and add traceable graph edges."""
+
+    def ref(owner: str, target: str | None, pool: dict[str, object] | None, edge: str) -> None:
+        if target is None or target == "":
+            return
+        if pool is None and target.startswith("fm:"):
+            return  # generated failure-mode IDs are resolved by the safety analysis
+        if target in inactive_ids:
+            return  # defined in the 150% model but inactive in this variant slice
+        exists = target in pool if pool is not None else graph.nx_graph.has_node(target)
+        if not exists:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-REF",
+                    message=f"'{owner}' references unknown entity '{target}'",
+                    location=graph.location_of(owner),
+                    entity_id=owner,
+                )
+            )
+            return
+        graph.nx_graph.add_edge(owner, target, kind=edge)
+
+    def refs(
+        owner: str, targets: Sequence[str], pool: dict[str, object] | None, edge: str
+    ) -> None:
+        for target in targets:
+            ref(owner, target, pool, edge)
+
+    reqs: dict[str, object] = dict(graph.requirements)
+    evid: dict[str, object] = dict(graph.verification_evidences)
+    for item in graph.sorted_values(graph.item_definitions):
+        refs(item.id, item.boundary_refs, None, "ITEM_BOUNDARY")
+        refs(item.id, item.req_refs, reqs, "TRACES_TO_REQ")
+    for hz in graph.sorted_values(graph.hazards):
+        ref(hz.id, hz.item_ref, dict(graph.item_definitions), "HAZARD_OF_ITEM")
+    for he in graph.sorted_values(graph.hazardous_events):
+        ref(he.id, he.item_ref, dict(graph.item_definitions), "EVENT_OF_ITEM")
+        ref(he.id, he.scenario_ref, dict(graph.operational_scenarios), "EVENT_IN_SCENARIO")
+        ref(he.id, he.hazard_ref, dict(graph.hazards), "EVENT_OF_HAZARD")
+        ref(he.id, he.source_req_ref, reqs, "MIGRATED_FROM_REQ")
+    for sg in graph.sorted_values(graph.safety_goals):
+        refs(sg.id, sg.hazardous_event_refs, dict(graph.hazardous_events), "GOAL_FOR_EVENT")
+        ref(sg.id, sg.source_req_ref, reqs, "MIGRATED_FROM_REQ")
+        refs(sg.id, sg.req_refs, reqs, "TRACES_TO_REQ")
+    for fsr in graph.sorted_values(graph.fsrs):
+        ref(fsr.id, fsr.safety_goal_ref, dict(graph.safety_goals), "REFINES_GOAL")
+        refs(fsr.id, fsr.allocated_refs, None, "ALLOCATED_TO")
+        refs(fsr.id, fsr.req_refs, reqs, "TRACES_TO_REQ")
+    for tsr in graph.sorted_values(graph.tsrs):
+        ref(tsr.id, tsr.fsr_ref, dict(graph.fsrs), "REFINES_FSR")
+        refs(tsr.id, tsr.allocated_refs, None, "ALLOCATED_TO")
+        refs(tsr.id, tsr.verification_evidence_refs, evid, "VERIFIED_BY")
+        refs(tsr.id, tsr.req_refs, reqs, "TRACES_TO_REQ")
+    for asg in graph.sorted_values(graph.asil_assignments):
+        ref(asg.id, asg.entity_ref, None, "ASSIGNS_ASIL_TO")
+        ref(asg.id, asg.decomposition_ref, dict(graph.asil_decompositions), "USES_DECOMPOSITION")
+        refs(asg.id, asg.source_refs, None, "ASIL_SOURCE")
+    for dec in graph.sorted_values(graph.asil_decompositions):
+        ref(dec.id, dec.parent_ref, None, "DECOMPOSES")
+        refs(dec.id, dec.element_refs, None, "DECOMPOSED_INTO")
+        ref(dec.id, dec.independence_evidence_ref, evid, "VERIFIED_BY")
+    for mech in graph.sorted_values(graph.safety_mechanisms):
+        refs(mech.id, mech.protected_element_refs, None, "PROTECTS")
+        refs(mech.id, mech.evidence_refs, evid, "VERIFIED_BY")
+    for grp in graph.sorted_values(graph.common_cause_groups):
+        refs(grp.id, grp.member_refs, None, "CCF_MEMBER")
+        refs(grp.id, grp.isolation_evidence_refs, evid, "VERIFIED_BY")
+    for rev in graph.sorted_values(graph.dfa_reviews):
+        ref(rev.id, rev.subject_ref, None, "REVIEWS")
+        refs(rev.id, rev.member_refs, None, "CCF_MEMBER")
+        refs(rev.id, rev.isolation_evidence_refs, evid, "VERIFIED_BY")
+    goals: dict[str, object] = {**graph.safety_goals, **graph.requirements}
+    for entry in graph.sorted_values(graph.fmeda_entries):
+        ref(entry.id, entry.element_ref, None, "FMEDA_OF")
+        ref(entry.id, entry.safety_goal_ref, goals, "FMEDA_FOR_GOAL")
+        for mode in entry.failure_modes:
+            ref(entry.id, mode.mechanism_ref, dict(graph.safety_mechanisms), "DIAGNOSED_BY")
+    for scen in graph.sorted_values(graph.fault_scenarios):
+        refs(scen.id, scen.targets, None, "INJECTS_INTO")
+        ref(scen.id, scen.safety_goal_ref, goals, "SCENARIO_FOR_GOAL")
+    for run in graph.sorted_values(graph.fault_runs):
+        ref(run.id, run.scenario_ref, dict(graph.fault_scenarios), "RUN_OF")
+        ref(run.id, run.evidence_ref, evid, "VERIFIED_BY")
+    for fm_id, rating in sorted(graph.fmea_ratings.items()):
+        for action in rating.actions:
+            for ev in action.evidence_refs:
+                if ev not in graph.verification_evidences:
+                    errors.append(
+                        Diagnostic(
+                            code="GRAPH-REF",
+                            message=(
+                                f"FMEA action '{action.id}' on '{fm_id}' references unknown "
+                                f"evidence '{ev}'"
+                            ),
+                            location=graph.location_of(fm_id),
+                            entity_id=fm_id,
+                        )
+                    )

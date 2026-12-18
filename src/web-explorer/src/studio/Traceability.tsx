@@ -1,3 +1,5 @@
+import type { ArchitectureReview } from './architectureReview';
+import { CoverageSplit, BreakpointList } from '../components/TraceBreakpoints';
 import { ArrowDownRight, ArrowUpLeft, ChevronRight, GitBranch } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { traceEntityBidirectional } from '../lib/traceability';
@@ -12,6 +14,9 @@ type Props = {
   pick: (id: string) => void;
   traceIndex?: TraceIndex;
   nativeSchema?: boolean;
+  reviewData?: ArchitectureReview;
+  directOnly?: boolean;
+  onDirectChange?: (direct: boolean) => void;
 };
 
 function nameOf(row: Row) {
@@ -148,8 +153,10 @@ function component(ref: unknown) {
     : ref;
 }
 
-export function Traceability({ rows, selected, pick, traceIndex, nativeSchema }: Props) {
-  const [direct, setDirect] = useState(false);
+export function Traceability({ rows, selected, pick, traceIndex, nativeSchema, reviewData, directOnly, onDirectChange }: Props) {
+  const [local, setLocal] = useState(false);
+  const direct = directOnly ?? local;
+  const setDirect = onDirectChange ?? setLocal;
   const objects = useMemo(() => rows.filter((row) => row.kind !== 'project'), [rows]);
   const byId = useMemo(() => new Map(objects.map((row) => [row.id, row])), [objects]);
   const { index, missing } = useMemo(() => designLinks(objects, nativeSchema), [objects, nativeSchema]);
@@ -163,6 +170,8 @@ export function Traceability({ rows, selected, pick, traceIndex, nativeSchema }:
   }
   const { upstreamIds, downstreamIds } = traceEntityBidirectional(index, focus.id);
   const unresolved = missing.get(focus.id);
+  const trace = reviewData?.trace;
+  const path = trace?.requirements.find(r => r.requirement_id === focus.id);
   const reqTrace = focus.kind === 'requirements' ? traceIndex?.[focus.id] : undefined;
 
   function results(title: string, ids: Set<string>, neighbors: string[] = []) {
@@ -212,6 +221,9 @@ export function Traceability({ rows, selected, pick, traceIndex, nativeSchema }:
         <input type="checkbox" checked={direct} onChange={(e) => setDirect(e.target.checked)} />
         Direct links only
       </label>
+      {reviewData?.error && <p role="alert">{reviewData.error}</p>}
+      <CoverageSplit direct={trace?.direct_link_coverage} endToEnd={trace?.end_to_end_trace_coverage} />
+      {path && <BreakpointList gaps={path.gaps} onNavigate={pick} canNavigate={id => byId.has(id)} />}
       {unresolved && (
         <p role="status">Missing or ambiguous references · {[...unresolved].join(', ')}</p>
       )}

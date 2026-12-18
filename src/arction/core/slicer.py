@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from arction.core.design import function_requirements
 from arction.core.ethernet import has_physical_members, physical_path
 from arction.core.graph import ArchitectureGraph, build_graph
 from arction.core.loader import LoadedProject
-from arction.core.variant_expr import evaluate_variant_spec
+from arction.core.variant_expr import evaluate_variant_spec, resolve_inherited_variant
 from arction.schema.behavior import Sequence as BehaviorSequence
 from arction.schema.behavior import StateMachine
 from arction.schema.common import BaseEntity, VariantSpec, parse_port_ref, parse_state_ref
@@ -27,6 +27,7 @@ from arction.schema.harness import (
 )
 from arction.schema.interfaces import DiagnosticDid, DiagnosticDtc, Frame
 from arction.schema.project import AlmSettings, SysmlSettings
+from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
 from arction.schema.topology import ECU, NetworkBus, PowerDomain
 from arction.schema.variants import FeatureFlag, VehicleVariant
 
@@ -86,7 +87,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         available = ", ".join(sorted(variant_map)) or "(none)"
         raise ValueError(f"Unknown variant '{variant_id}' (declared: {available})")
 
-    variant = variant_map[variant_id]
+    variant = resolve_inherited_variant(variant_id, variant_map)
     features = {f.id: f for f in project.features}
 
     sliced_reqs = [r for r in project.requirements if _is_active(r.variants, variant, features)]
@@ -505,7 +506,22 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         extra_ids=(r.failure_mode_id for r in project.fmea_ratings),
     )
 
-    return LoadedProject(
+    # Schema 1.4 safety evidence: keep items active in this variant. References to
+    # 150% entities that are inactive here are recorded so the per-variant graph does
+    # not report them as dangling (they remain validated on the full model).
+    safety_slices: dict[str, list[Any]] = {}
+    for key in SCHEMA_1_4_SAFETY_COLLECTIONS:
+        safety_slices[key] = [
+            item
+            for item in getattr(project, key)
+            if _is_active(getattr(item, "variants", None), variant, features)
+        ]
+    kept_ids.update(item.id for items in safety_slices.values() for item in items)
+    kept_ids.update(c.id for c in project.constraints)
+    all_ids = set(project.locations) | set(project.all_locations)
+    inactive_ids = frozenset(all_ids - kept_ids)
+
+    sliced = LoadedProject(
         root=project.root,
         config=project.config,
         requirements=sliced_reqs,
@@ -532,11 +548,18 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         io_allocations=sliced_io_allocations,
         features=list(project.features),
         variants=list(project.variants),
+        constraints=list(project.constraints),
         fmea_ratings=list(project.fmea_ratings),
         locations={k: v for k, v in project.locations.items() if k in kept_ids},
         all_locations={k: list(v) for k, v in project.all_locations.items() if k in kept_ids},
         errors=list(project.errors),
+        inactive_ids=inactive_ids | project.inactive_ids,
+        active_variant=variant_id,
+        variant_source=project.variant_source or project,
     )
+    for key, items in safety_slices.items():
+        setattr(sliced, key, items)
+    return sliced
 
 
 def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:

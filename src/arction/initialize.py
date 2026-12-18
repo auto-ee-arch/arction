@@ -324,7 +324,7 @@ def initialize_project(
     local_buses: list[str] | None = None,
     custom_edges: list[tuple[int, int]] | None = None,
     additional_buses: list[str] | None = None,
-    schema_version: Literal["1.2", "1.3"] = DEFAULT_SCHEMA_VERSION,
+    schema_version: Literal["1.2", "1.3", "1.4"] = DEFAULT_SCHEMA_VERSION,
 ) -> Path:
     """Create an architecture in a new or empty directory and return its absolute path."""
     root = Path(path).expanduser().absolute()

@@ -21,6 +21,23 @@ const namespaces: Record<string, string> = {
   harnesses: 'hrn',
   dids: 'diag',
   dtcs: 'diag',
+  item_definitions: 'item',
+  operational_scenarios: 'scen',
+  hazards: 'haz',
+  hazardous_events: 'he',
+  safety_goals: 'sg',
+  fsrs: 'fsr',
+  tsrs: 'tsr',
+  verification_evidences: 'evid',
+  asil_assignments: 'asg',
+  asil_decompositions: 'adec',
+  safety_mechanisms: 'smech',
+  common_cause_groups: 'ccf',
+  dfa_reviews: 'dfa',
+  fmeda_entries: 'fmeda',
+  fault_scenarios: 'fsc',
+  fault_runs: 'frun',
+  constraints: 'fcon',
 };
 
 /** Reserve a schema-compatible identifier for the duration of a preview. */

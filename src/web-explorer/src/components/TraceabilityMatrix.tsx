@@ -2,6 +2,7 @@ import { CheckSquare, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { getAsilBadgeClasses } from '../lib/badgeStyles';
 import type { GraphPayload } from '../types/graph';
+import { BreakpointList, CoverageSplit, gapsByRequirement } from './TraceBreakpoints';
 
 interface TraceabilityMatrixProps {
   payload: GraphPayload;
@@ -18,10 +19,18 @@ export function TraceabilityMatrix({
 }: TraceabilityMatrixProps) {
   const rows = payload.traceability.requirements_matrix ?? [];
   const coverage = payload.traceability.coverage;
+  const archTrace = payload.architecture_views?.traceability;
+  const governance = payload.architecture_views?.requirement_governance?.requirements;
+  const directCoverage = coverage?.direct_link_coverage ?? archTrace?.direct_link_coverage;
+  const e2eCoverage = coverage?.end_to_end_trace_coverage ?? archTrace?.end_to_end_trace_coverage;
+  const gapIndex = useMemo(() => gapsByRequirement(archTrace?.gaps), [archTrace]);
+  const hasEndToEnd = !!archTrace;
 
   const [query, setQuery] = useState('');
   const [asilFilter, setAsilFilter] = useState('ALL');
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [breakpointsOnly, setBreakpointsOnly] = useState(false);
+  const [orphansOnly, setOrphansOnly] = useState(false);
   const [page, setPage] = useState(1);
 
   useEffect(() => {
@@ -41,7 +50,11 @@ export function TraceabilityMatrix({
       if (asilFilter !== 'ALL' && r.asil !== asilFilter) {
         return false;
       }
+      if (orphansOnly && !governance?.[r.req_id]?.orphan) return false;
       if (gapsOnly && r.elements.length > 0) {
+        return false;
+      }
+      if (breakpointsOnly && archTrace?.requirements[r.req_id]?.end_to_end !== false) {
         return false;
       }
       if (q) {
@@ -55,7 +68,7 @@ export function TraceabilityMatrix({
       }
       return true;
     });
-  }, [rows, query, asilFilter, gapsOnly]);
+  }, [rows, query, asilFilter, gapsOnly, breakpointsOnly, archTrace, orphansOnly, governance]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -86,6 +99,7 @@ export function TraceabilityMatrix({
                 {coverage.traced_elements}/{coverage.total_elements}
               </span>
             )}
+            <CoverageSplit direct={directCoverage} endToEnd={e2eCoverage} />
           </div>
           <button
             type="button"
@@ -136,6 +150,31 @@ export function TraceabilityMatrix({
             />
             <span>Coverage gaps only</span>
           </label>
+          {hasEndToEnd && (
+            <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={breakpointsOnly}
+                onChange={(e) => {
+                  setBreakpointsOnly(e.target.checked);
+                  setPage(1);
+                }}
+              />
+              <span>End-to-end breakpoints only</span>
+            </label>
+          )}
+          {governance && (
+            <label className="flex items-center gap-1.5 text-xs">
+              <input type="checkbox" checked={orphansOnly}
+                onChange={e => { setOrphansOnly(e.target.checked); setPage(1); }} />
+              Orphans only
+            </label>
+          )}
+          {archTrace?.gaps_truncated && (
+            <span className="text-[11px] text-amber-600 dark:text-amber-400">
+              Showing the first {archTrace.gaps.length} of {archTrace.gap_count} breakpoints.
+            </span>
+          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-4">
@@ -146,6 +185,7 @@ export function TraceabilityMatrix({
                 <th className="py-1.5 pr-3">ASIL</th>
                 <th className="py-1.5 pr-3">Status</th>
                 <th className="py-1.5 pr-3">Architecture Elements</th>
+                {hasEndToEnd && <th className="py-1.5 pr-3">End-to-End Trace</th>}
                 <th className="py-1.5 pr-3">Compiled Artifacts</th>
                 <th className="py-1.5">FMEA Rows</th>
               </tr>
@@ -156,6 +196,16 @@ export function TraceabilityMatrix({
                   <td className="py-2 pr-3 align-top">
                     <div className="font-mono font-semibold">{r.req_id}</div>
                     <div className="text-[11px] text-slate-500">{r.title}</div>
+                    {governance?.[r.req_id]?.suspect_review && (
+                      <span className="mt-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        SUSPECT
+                      </span>
+                    )}
+                    {governance?.[r.req_id]?.orphan && (
+                      <span className="ml-1 mt-1 inline-block rounded bg-slate-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        ORPHAN
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 pr-3 align-top">
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${getAsilBadgeClasses(r.asil)}`}>
@@ -231,6 +281,24 @@ export function TraceabilityMatrix({
                       </div>
                     )}
                   </td>
+                  {hasEndToEnd && (
+                    <td className="w-72 py-2 pr-3 align-top">
+                      {archTrace?.requirements[r.req_id]?.end_to_end === false &&
+                        !gapIndex.has(r.req_id) ? (
+                        <span className="text-xs text-amber-500">Incomplete trace · details omitted from this export</span>
+                      ) : archTrace?.requirements[r.req_id] ? (
+                        <BreakpointList
+                          gaps={gapIndex.get(r.req_id) ?? []}
+                          onNavigate={(id) => {
+                            onJumpToEntity(id);
+                            onClose();
+                          }}
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-500">Not analyzed</span>
+                      )}
+                    </td>
+                  )}
                   <td className="py-2 pr-3 align-top font-mono text-[10px] text-slate-500">
                     {r.artifacts.slice(0, 5).join(', ')}
                     {r.artifacts.length > 5 ? ` (+${r.artifacts.length - 5})` : ''}
@@ -242,7 +310,7 @@ export function TraceabilityMatrix({
               ))}
               {pageRows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-500">
+                  <td colSpan={hasEndToEnd ? 7 : 6} className="py-6 text-center text-slate-500">
                     No requirements match the current filter.
                   </td>
                 </tr>

@@ -21,8 +21,20 @@ import type {
   SafetySummaryInfo,
   SafetyViewpoint,
 } from '../types/graph';
+import type { SafetyQuantReport } from '../types/safety14';
+import { Dfa } from './safety/Dfa';
+import { Faults } from './safety/Faults';
+import { Fmea } from './safety/Fmea';
+import { Fmeda } from './safety/Fmeda';
+import { Hara } from './safety/Hara';
+import { Mechanisms } from './safety/Mechanisms';
+import { Propagation } from './safety/Propagation';
+import { Note } from './safety/shared';
+import { ReportButton, SafetyContext, useReport, type SafetyStudio } from './safety/workflow';
+import './safety/safety.css';
 
 interface SafetyViewProps {
+  studio?: SafetyStudio;
   snapshotId: string;
   payload: GraphPayload;
   selectedEntityId?: string | null;
@@ -46,7 +58,67 @@ function FitViewOnLayout({ layoutKey }: { layoutKey: string }) {
   return null;
 }
 
-export function SafetyView({
+const tabs = [
+  'Overview & SPF', 'HARA & Goals', 'ASIL Propagation', 'Safety Mechanisms',
+  'DFA & Independence', 'FMEDA Metrics', 'Fault Scenarios', 'FMEA Actions',
+] as const;
+type SafetyTab = typeof tabs[number];
+
+export function SafetyView(props: SafetyViewProps) {
+  const { payload, studio, snapshotId } = props;
+  const [active, setActive] = useState<SafetyTab>(tabs[0]);
+  // Pre-0.7 snapshots retain their existing single view. Never enable writes for legacy projects.
+  if (!payload.safety_evidence?.enabled) return <Overview {...props} />;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="safety-tabs" role="group" aria-label="Safety views">
+        {tabs.map(tab => (
+          <button type="button" key={tab} aria-pressed={tab === active} onClick={() => setActive(tab)}>
+            {tab}
+          </button>
+        ))}
+      </div>
+      {active === tabs[0] ? <Overview {...props} /> : (
+        <SafetyContext.Provider value={{ studio, jump: props.onHighlightImpact, evidence: payload.safety_evidence }}>
+          <div className="safety-panel min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs" key={snapshotId + active}>
+            <EvidencePanel active={active} {...props} />
+          </div>
+        </SafetyContext.Provider>
+      )}
+    </div>
+  );
+}
+
+function EvidencePanel({ active, payload, studio, onHighlightImpact }: SafetyViewProps & { active: SafetyTab }) {
+  const refreshed = useReport<NonNullable<GraphPayload['safety_evidence']>>('safety.getHaraPayload');
+  const quant = useReport<SafetyQuantReport>('safety.quantPayload');
+  const data = refreshed.data ?? payload.safety_evidence!;
+  const quantitative = quant.data ?? payload.safety_quant;
+  const showQuant = tabs.indexOf(active) >= tabs.indexOf('DFA & Independence');
+  return (
+    <SafetyContext.Provider value={{ studio, jump: onHighlightImpact, evidence: data }}>
+      {studio && <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>Variant · {studio.variant}</span>
+        {studio.readOnly && <Note tone="info">Read-only preview</Note>}
+        <ReportButton report={showQuant ? quant : refreshed}>Refresh evidence</ReportButton>
+      </div>}
+      {active === 'HARA & Goals' && <Hara payload={data} />}
+      {active === 'ASIL Propagation' && <Propagation data={data.asil} />}
+      {active === 'Safety Mechanisms' && <Mechanisms payload={data} />}
+      {showQuant && (quantitative && quantitative.enabled !== false ? (
+        <>
+          <div className="text-slate-500 dark:text-slate-400">Evidence evaluated on {quantitative.reference_date}</div>
+          {active === 'DFA & Independence' && <Dfa payload={quantitative.dfa} />}
+          {active === 'FMEDA Metrics' && <Fmeda payload={quantitative.fmeda} />}
+          {active === 'Fault Scenarios' && <Faults payload={quantitative.fault_scenarios} />}
+          {active === 'FMEA Actions' && <Fmea payload={quantitative.fmea_closure} />}
+        </>
+      ) : <Note>This snapshot has no quantitative safety report. Export the graph with Arction 0.7.</Note>)}
+    </SafetyContext.Provider>
+  );
+}
+
+function Overview({
   snapshotId,
   payload,
   selectedEntityId,

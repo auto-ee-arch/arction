@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
-from arction.schema.common import Identifier, StrictModel
+from arction.schema.common import (
+    FeatureConstraintId,
+    Identifier,
+    StrictModel,
+    VariantSpec,
+    omit_default_fields,
+)
 
 
 class FeatureFlag(StrictModel):
@@ -45,6 +51,42 @@ class VehicleVariant(StrictModel):
     name: str = Field(min_length=1)
     description: str = ""
     features: dict[Identifier, bool | str] = Field(default_factory=dict)
+    # Schema 1.4 (ADR 0043): inherit resolved feature bindings from a parent variant and
+    # override only the keys listed in ``features``.
+    extends: Identifier | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_4_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), ("extends",))
+
+
+FeatureConstraintKind = Literal["requires", "excludes", "implies", "custom_expr"]
+
+
+class FeatureConstraint(StrictModel):
+    """Declarative product-line rule evaluated against every concrete variant (DRC-VAR-001).
+
+    - ``requires`` / ``implies``: whenever ``when`` holds, ``target`` must hold.
+    - ``excludes``: ``when`` and ``target`` must never hold together.
+    - ``custom_expr``: ``when`` must hold for every variant (``target`` omitted).
+    """
+
+    id: FeatureConstraintId
+    kind: FeatureConstraintKind
+    when: VariantSpec
+    target: VariantSpec | None = None
+    reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_target(self) -> FeatureConstraint:
+        if self.kind == "custom_expr":
+            if self.target is not None:
+                raise ValueError(
+                    f"Feature constraint '{self.id}' of kind custom_expr must not declare target"
+                )
+        elif self.target is None:
+            raise ValueError(f"Feature constraint '{self.id}' of kind {self.kind} needs a target")
+        return self
 
 
 class VariantsFile(StrictModel):
@@ -52,3 +94,8 @@ class VariantsFile(StrictModel):
 
     features: list[FeatureFlag] = Field(default_factory=list)
     variants: list[VehicleVariant] = Field(default_factory=list)
+    constraints: list[FeatureConstraint] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_4_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), ("constraints",))

@@ -27,7 +27,7 @@ function computeEntityFieldDiffs(
     diffs.push({ field: 'name', before: baseEnt.name, after: headEnt.name });
   }
   if (baseEnt.asil !== headEnt.asil) {
-    diffs.push({ field: 'asil', before: baseEnt.asil, after: headEnt.asil });
+    diffs.push({ field: 'asil', before: formatSummaryValue(baseEnt.asil), after: formatSummaryValue(headEnt.asil) });
   }
   if (baseEnt.kind !== headEnt.kind) {
     diffs.push({ field: 'kind', before: baseEnt.kind, after: headEnt.kind });

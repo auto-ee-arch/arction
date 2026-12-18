@@ -130,7 +130,7 @@ function buildElkOptions(viewpoint: ViewpointId, nodeCount: number): Record<stri
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
     'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
     'elk.spacing.nodeNode': '36',
-    'elk.layered.spacing.nodeNodeBetweenLayers': '90',
+    'elk.layered.spacing.nodeNodeBetweenLayers': viewpoint === 'functional' ? '158' : '90',
     'elk.layered.spacing.edgeNodeBetweenLayers': '30',
     'elk.padding': '[top=28,left=28,bottom=28,right=28]',
   };

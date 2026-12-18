@@ -1,6 +1,13 @@
 import { type Data, type Draft, type Row, type State, type View, newRow } from './model';
 
-export type Part = { id: string; owner: Row; kind: string; title: string; value: Data };
+export type Part = {
+  id: string;
+  owner: Row;
+  kind: string;
+  title: string;
+  value: Data;
+  ports?: Part[];
+};
 export type Link = {
   sourcePort?: string;
   targetPort?: string;
@@ -31,11 +38,14 @@ function items(value: unknown): any[] {
 export function diagram(view: View, rows: Row[], parent = ''): Diagram {
   const nodes: Part[] = [];
   const edges: Link[] = [];
+  const ports = new Map<string, Part>();
   const functions = rows.filter((r) => r.kind === 'functions');
+  const functionIds = new Set(functions.map((r) => r.id));
   const scope = functions.find((r) => r.id === parent);
   const local = functions.filter((r) =>
-    scope ? r.data.parent_ref === scope.id : !functions.some((p) => p.id === r.data.parent_ref),
+    scope ? r.data.parent_ref === scope.id : !functionIds.has(r.data.parent_ref),
   );
+  const localIds = new Set(local.map((r) => r.id));
   const visible = new Set(
     [...local, ...(scope ? [scope] : [])].flatMap((r) => items(r.data.component_refs)),
   );
@@ -98,7 +108,7 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
       if (
         view === 'Functions' &&
         kind === 'functions' &&
-        (local.includes(owner) || scope === owner)
+        (localIds.has(id) || scope === owner)
       ) {
         node();
         if (scope && owner !== scope) link(scope.id, id, 'Decomposes', 'parent_ref');
@@ -106,17 +116,21 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
           link(id, ref, 'Implements', 'component_refs', i),
         );
       }
-      if (view === 'Functions' && functions.length && !visible.has(id)) continue;
       if (kind === 'logical_components') {
-        node();
+        if (view === 'Functions' && functions.length && !visible.has(id)) continue;
+        const sockets: Part[] = [];
         for (const side of ['inputs', 'outputs']) {
           const input = side === 'inputs';
           for (const p of items(d[side])) {
+            if (typeof p.name !== 'string' || !p.name) continue;
             const key = id + (input ? '.in.' : '.out.') + p.name;
-            node(key, input ? 'input' : 'output', p.name, p);
-            link(input ? key : id, input ? id : key, input ? 'in' : 'out', '');
+            if (ports.has(key)) continue;
+            const port = { id: key, owner, kind: input ? 'input' : 'output', title: p.name, value: p };
+            ports.set(key, port);
+            sockets.push(port);
           }
         }
+        nodes.push({ id, kind, owner, title: d.name || id, value: d, ports: sockets });
       }
       if (kind === 'functional_chains')
         items(d.steps).forEach((s: Data, i: number) =>
@@ -213,6 +227,18 @@ export function diagram(view: View, rows: Row[], parent = ''): Diagram {
         ),
       );
     }
+  }
+  // Resolve chain steps after collecting the local ports. A chain can precede its
+  // components in YAML and only some of its steps may be visible in this scope.
+  for (const edge of edges) {
+    if (edge.field !== 'steps') continue;
+    const from = ports.get(edge.source);
+    const to = ports.get(edge.target);
+    if (from?.kind !== 'output' || to?.kind !== 'input') continue;
+    edge.sourcePort = from.id;
+    edge.targetPort = to.id;
+    edge.source = from.owner.id;
+    edge.target = to.owner.id;
   }
   const ids = new Set(nodes.map((n) => n.id));
   return { nodes, edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
@@ -323,7 +349,7 @@ export function connect(project: State, view: View, a: Part, b: Part, container?
 export const instructions: Partial<Record<View, string>> = {
   Topology: 'ECU → Bus · Ethernet port ↔ Port',
   Deployment: 'Component → ECU',
-  Functions: 'Double-click to explore · Function → Child or Component',
+  Functions: 'Double-click to explore · Drag output → input',
   Interfaces: 'Output → Input',
   Network: 'Signal → Frame · Frame / Service → Bus · Bus → Bus',
   Power: 'Fuse → ECU',

@@ -1,0 +1,88 @@
+.part .portRow {
+  border-top: 1px solid var(--line);
+  height: 27px;
+  color: #8ebeff;
+}
+.part .portRow.output {
+  color: var(--teal);
+}
+.part .portRow button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  gap: 7px;
+  font-size: 12px;
+}
+.part .portRow.output button {
+  flex-direction: row-reverse;
+}
+.part .portRow b {
+  font-size: 10px;
+}
+.part .portRow .react-flow__handle {
+  width: 15px;
+  height: 15px;
+}
+.part .react-flow__handle.connectingfrom,
+.part .react-flow__handle.connectingto {
+  outline: 2px solid white;
+}
+.studio .portConnection {
+  margin: auto;
+  color: inherit;
+  width: min(660px, 90vw);
+}
+.portConnection::backdrop {
+  background: #050b1499;
+}
+.portConnection .portEndpoints {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  color: var(--teal);
+  background: #0c1826;
+  padding: 14px;
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+.portConnection fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.portConnection fieldset p,
+.portConnection .span {
+  grid-column: 1 / -1;
+}
+.portConnection fieldset p {
+  color: var(--dim);
+}
+.portConnection label {
+  display: grid;
+  gap: 5px;
+}
+.portConnection table {
+  width: 100%;
+  margin-bottom: 12px;
+  text-align: left;
+}
+.portConnection :is(th, td) {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.portConnection td:nth-child(2) {
+  color: var(--teal);
+}
+.portConnection td:first-child::first-letter {
+  text-transform: uppercase;
+}
+.portConnection summary {
+  margin-top: 12px;
+  cursor: pointer;
+}
+.portConnection pre {
+  overflow: auto;
+  max-height: 28vh;
+}

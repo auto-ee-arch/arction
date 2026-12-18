@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from arction.schema.common import (
     BaseEntity,
     DiagId,
+    DiagnosticServiceId,
     E2EProfile,
     FrameId,
     Identifier,
+    PduId,
     ServiceId,
     SignalId,
     StrictModel,
     VariantSpec,
+    omit_default_fields,
 )
 
 _UNIT_PATTERN = r"^(?:[A-Za-z0-9%°µΩ/_.\-^*()²³]+(?: +[A-Za-z0-9%°µΩ/_.\-^*()²³]+)*)?$"
@@ -219,7 +222,12 @@ class Frame(BaseEntity):
     cycle_time_ms: float | None = Field(default=None, gt=0.0)
     min_debounce_ms: float | None = Field(default=None, gt=0.0)
     signals: list[FrameSignalMapping] = Field(default_factory=list)
+    pdu_refs: list[PduId] = Field(default_factory=list)
     e2e_protection: E2EProtection | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_5_frame_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), ("pdu_refs",))
 
     @model_validator(mode="after")
     def _validate_frame_constraints(self) -> Frame:
@@ -500,11 +508,108 @@ class DiagnosticDtc(BaseEntity):
         return self
 
 
+class PduModeTrigger(StrictModel):
+    """Mode-scoped transmission trigger parameters for a Schema 1.5 PDU (ADR 0046)."""
+
+    trigger_type: Literal["cyclic", "event", "mixed"] = "cyclic"
+    cycle_time_ms: float | None = Field(default=None, gt=0.0)
+    min_debounce_ms: float | None = Field(default=None, gt=0.0)
+    active_in_sleep: bool = False
+
+    @model_validator(mode="after")
+    def _validate_trigger(self) -> PduModeTrigger:
+        if self.trigger_type in {"cyclic", "mixed"} and self.cycle_time_ms is None:
+            raise ValueError(
+                f"PduModeTrigger with trigger_type='{self.trigger_type}' requires cycle_time_ms > 0"
+            )
+        if (
+            self.trigger_type == "event"
+            and self.min_debounce_ms is None
+            and self.cycle_time_ms is None
+        ):
+            raise ValueError(
+                "Event PduModeTrigger requires min_debounce_ms > 0 (or cycle_time_ms > 0)"
+            )
+        return self
+
+    def effective_period_ms(self) -> float:
+        """Return worst-case transmission interval in ms (min_debounce_ms governs event bursts)."""
+        if self.trigger_type == "event":
+            period = (
+                self.min_debounce_ms if self.min_debounce_ms is not None else self.cycle_time_ms
+            )
+        elif self.trigger_type == "mixed":
+            if self.min_debounce_ms is not None and self.cycle_time_ms is not None:
+                period = min(self.min_debounce_ms, self.cycle_time_ms)
+            else:
+                period = self.min_debounce_ms or self.cycle_time_ms
+        else:
+            period = self.cycle_time_ms
+        assert period is not None and period > 0.0
+        return period
+
+
+class Pdu(BaseEntity):
+    """Protocol Data Unit decoupling signals from physical frame packing (ADR 0046)."""
+
+    id: PduId
+    name: str = ""
+    signal_refs: list[SignalId] = Field(default_factory=list)
+    length_bytes: int = Field(default=8, ge=1, le=64)
+    alive_counter_signal_ref: SignalId | None = None
+    update_bit_position: int | None = Field(default=None, ge=0, le=511)
+    initial_value: float = 0.0
+    rx_timeout_ms: float | None = Field(default=None, gt=0.0)
+    mode_triggers: dict[Identifier, PduModeTrigger] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _default_pdu_name(self) -> Pdu:
+        if not self.name:
+            object.__setattr__(self, "name", self.id.split(".")[-1])
+        return self
+
+
+DiagnosticSession = Literal["default", "extended", "programming"]
+
+
+def _default_sessions() -> list[DiagnosticSession]:
+    return ["default"]
+
+
+class DiagnosticService(BaseEntity):
+    """Offline UDS diagnostic service contract (Schema 1.5, ADR 0047)."""
+
+    id: DiagnosticServiceId
+    name: str = ""
+    sid: int = Field(ge=0x00, le=0xFF)
+    required_sessions: list[DiagnosticSession] = Field(default_factory=_default_sessions)
+    required_security_level: int = Field(default=0, ge=0, le=255)
+    did_refs: list[DiagId] = Field(default_factory=list)
+    dtc_refs: list[DiagId] = Field(default_factory=list)
+    timeout_p2_ms: float = Field(default=50.0, gt=0.0)
+    timeout_p2_star_ms: float = Field(default=5000.0, gt=0.0)
+
+    @model_validator(mode="after")
+    def _default_uds_name(self) -> DiagnosticService:
+        if not self.name:
+            object.__setattr__(self, "name", self.id.split(".")[-1])
+        return self
+
+
+SCHEMA_1_5_INTERFACE_COLLECTIONS: tuple[str, ...] = ("pdus", "diagnostic_services")
+
+
 class InterfacesFile(StrictModel):
     """Allowed top-level structure for YAML files under interfaces/."""
 
     signals: list[Signal] = Field(default_factory=list)
     frames: list[Frame] = Field(default_factory=list)
+    pdus: list[Pdu] = Field(default_factory=list)
     services: list[ServiceInterface] = Field(default_factory=list)
     dids: list[DiagnosticDid] = Field(default_factory=list)
     dtcs: list[DiagnosticDtc] = Field(default_factory=list)
+    diagnostic_services: list[DiagnosticService] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_5_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_5_INTERFACE_COLLECTIONS)

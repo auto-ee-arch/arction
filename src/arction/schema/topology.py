@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from arction.schema.architecture_resources import HardwareChannel, PowerConsumption
 from arction.schema.common import (
@@ -18,10 +24,13 @@ from arction.schema.common import (
     FrameId,
     HarnessId,
     Identifier,
+    NmClusterId,
+    PduId,
     PowerId,
     ReqId,
     StrictModel,
     VariantSpec,
+    omit_default_fields,
 )
 from arction.schema.harness import Harness
 
@@ -117,6 +126,18 @@ VlanId = Annotated[int, Field(ge=1, le=4094)]
 EthernetSpeed = Literal[100, 1000]
 
 
+class EthQueue(StrictModel):
+    """Ethernet egress QoS queue configuration per PCP (Schema 1.5, ADR 0046)."""
+
+    pcp: int = Field(ge=0, le=7)
+    priority: int = Field(default=0, ge=0, le=7)
+    bandwidth_budget_mbps: float = Field(gt=0.0)
+    shaper: Literal["strict", "cbs", "tas", "none"] = "strict"
+
+
+SCHEMA_1_5_ETH_PORT_FIELDS: tuple[str, ...] = ("queues", "time_sync_role")
+
+
 class EthernetPort(StrictModel):
     """ECU-local Ethernet PHY. An empty VLAN list passes all VLANs."""
 
@@ -126,6 +147,12 @@ class EthernetPort(StrictModel):
     vlan_ids: list[VlanId] = Field(default_factory=list)
     connector_id: ConnId | None = None
     pins: list[str] = Field(default_factory=list)
+    queues: list[EthQueue] = Field(default_factory=list)
+    time_sync_role: Literal["master", "slave", "none"] = "none"
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_5_port_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_5_ETH_PORT_FIELDS)
 
 
 class EthernetSwitch(StrictModel):
@@ -273,6 +300,17 @@ class NetworkBus(BaseEntity):
     frer_streams: list[FrerStream] = Field(default_factory=list)
     lin_master_ref: EcuId | None = None
     lin_schedule_tables: list[LinScheduleTable] = Field(default_factory=list)
+    allowed_vlan_routers: list[EcuId] = Field(default_factory=list)
+    tsn_schedule_defined: bool = False
+    failover_recovery_ms: float | None = Field(default=None, ge=0.0)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_5_bus_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(
+            self,
+            handler(self),
+            SCHEMA_1_5_BUS_FIELDS,
+        )
 
     @property
     def effective_bitrate_bps(self) -> int:
@@ -321,7 +359,12 @@ class NetworkBus(BaseEntity):
                 f"NetworkBus '{self.id}' vlan_id is only valid for AUTOMOTIVE_ETHERNET buses"
             )
         if self.bus_type != "AUTOMOTIVE_ETHERNET" and (
-            self.standby_link_refs or self.frer_streams or self.redundancy_requirement != "none"
+            self.standby_link_refs
+            or self.frer_streams
+            or self.redundancy_requirement != "none"
+            or self.allowed_vlan_routers
+            or self.tsn_schedule_defined
+            or self.failover_recovery_ms is not None
         ):
             raise ValueError("Ethernet forwarding configuration requires an Ethernet network")
         if self.bus_type != "LIN" and (
@@ -384,6 +427,33 @@ class PowerDomain(BaseEntity):
     channels: list[FuseChannel] = Field(default_factory=list)
 
 
+SCHEMA_1_5_BUS_FIELDS: tuple[str, ...] = (
+    "allowed_vlan_routers",
+    "tsn_schedule_defined",
+    "failover_recovery_ms",
+)
+SCHEMA_1_5_TOPOLOGY_COLLECTIONS: tuple[str, ...] = ("nm_clusters",)
+
+
+class NmCluster(BaseEntity):
+    """Network Management cluster defining bus operating/sleep states (Schema 1.5, ADR 0046)."""
+
+    id: NmClusterId
+    name: str = ""
+    bus_ref: BusId
+    states: list[Identifier] = Field(
+        default_factory=lambda: ["sleep", "wake", "run", "diagnostic"]
+    )
+    sleep_allowed_pdu_refs: list[PduId] = Field(default_factory=list)
+    wake_ecu_refs: list[EcuId] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _default_nm_name(self) -> NmCluster:
+        if not self.name:
+            object.__setattr__(self, "name", self.id.split(".")[-1])
+        return self
+
+
 class TopologyFile(StrictModel):
     """Allowed top-level structure for YAML files under topology/."""
 
@@ -392,3 +462,8 @@ class TopologyFile(StrictModel):
     ethernet_links: list[EthernetLink] = Field(default_factory=list)
     power_domains: list[PowerDomain] = Field(default_factory=list)
     harnesses: list[Harness] = Field(default_factory=list)
+    nm_clusters: list[NmCluster] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_5_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_5_TOPOLOGY_COLLECTIONS)

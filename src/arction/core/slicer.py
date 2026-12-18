@@ -28,6 +28,7 @@ from arction.schema.harness import (
 from arction.schema.interfaces import DiagnosticDid, DiagnosticDtc, Frame
 from arction.schema.project import AlmSettings, SysmlSettings
 from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
+from arction.schema.security import SCHEMA_1_5_SECURITY_COLLECTIONS
 from arction.schema.topology import ECU, NetworkBus, PowerDomain
 from arction.schema.variants import FeatureFlag, VehicleVariant
 
@@ -196,6 +197,22 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         )
     ]
 
+    sliced_pdus = [
+        pdu.model_copy(
+            update={
+                "signal_refs": [s for s in pdu.signal_refs if s in active_signal_ids],
+                "alive_counter_signal_ref": (
+                    pdu.alive_counter_signal_ref
+                    if pdu.alive_counter_signal_ref in active_signal_ids
+                    else None
+                ),
+            }
+        )
+        for pdu in project.pdus
+        if _is_active(pdu.variants, variant, features)
+    ]
+    active_pdu_ids = {p.id for p in sliced_pdus}
+
     sliced_frames: list[Frame] = []
     for frame in project.frames:
         if not _is_active(frame.variants, variant, features):
@@ -205,7 +222,10 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             for m in frame.signals
             if _is_active(m.variants, variant, features) and m.signal_ref in active_signal_ids
         ]
-        sliced_frames.append(frame.model_copy(update={"signals": active_mappings}))
+        active_pdu_refs = [p for p in frame.pdu_refs if p in active_pdu_ids]
+        sliced_frames.append(
+            frame.model_copy(update={"signals": active_mappings, "pdu_refs": active_pdu_refs})
+        )
     active_frame_ids = {f.id for f in sliced_frames}
 
     sliced_dids: list[DiagnosticDid] = []
@@ -223,6 +243,20 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             continue
         pruned_sigs = [s for s in dtc.signal_refs if s in active_signal_ids]
         sliced_dtcs.append(dtc.model_copy(update={"signal_refs": pruned_sigs}))
+
+    active_did_ids = {d.id for d in sliced_dids}
+    active_dtc_ids = {d.id for d in sliced_dtcs}
+    sliced_diag_services = [
+        uds.model_copy(
+            update={
+                "did_refs": [d for d in uds.did_refs if d in active_did_ids],
+                "dtc_refs": [d for d in uds.dtc_refs if d in active_dtc_ids],
+            }
+        )
+        for uds in project.diagnostic_services
+        if _is_active(uds.variants, variant, features)
+    ]
+    active_uds_ids = {u.id for u in sliced_diag_services}
 
     pre_ecus = [e for e in project.ecus if _is_active(e.variants, variant, features)]
     active_ecu_ids = {e.id for e in pre_ecus}
@@ -253,10 +287,25 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
                     "controller_names": controllers,
                     "lin_master_ref": lin_master,
                     "lin_schedule_tables": lin_tables,
+                    "allowed_vlan_routers": [
+                        r for r in b.allowed_vlan_routers if r in active_ecu_ids
+                    ],
                 }
             )
         )
     active_bus_ids = {b.id for b in sliced_networks}
+    sliced_nm_clusters = [
+        nm.model_copy(
+            update={
+                "sleep_allowed_pdu_refs": [
+                    p for p in nm.sleep_allowed_pdu_refs if p in active_pdu_ids
+                ],
+                "wake_ecu_refs": [e for e in nm.wake_ecu_refs if e in active_ecu_ids],
+            }
+        )
+        for nm in project.nm_clusters
+        if _is_active(nm.variants, variant, features) and nm.bus_ref in active_bus_ids
+    ]
 
     sliced_pdoms: list[PowerDomain] = []
     active_fuse_ids: set[str] = set()
@@ -476,6 +525,61 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         and io.ecu_ref in active_ecu_ids
         and parse_port_ref(io.port_ref)[0] in active_comp_ids
     ]
+    sliced_service_endpoints = [
+        ep
+        for ep in project.service_endpoints
+        if _is_active(ep.variants, variant, features)
+        and ep.ecu_ref in active_ecu_ids
+        and ep.bus_ref in active_bus_ids
+    ]
+    active_ep_ids = {ep.id for ep in sliced_service_endpoints}
+    sliced_service_instances = [
+        svci.model_copy(
+            update={
+                "consumers": [
+                    sub.model_copy(
+                        update={
+                            "consumer_endpoint_ref": (
+                                sub.consumer_endpoint_ref
+                                if sub.consumer_endpoint_ref in active_ep_ids
+                                else None
+                            )
+                        }
+                    )
+                    for sub in svci.consumers
+                    if sub.consumer_ecu_ref in active_ecu_ids
+                ]
+            }
+        )
+        for svci in project.service_instances
+        if _is_active(svci.variants, variant, features)
+        and svci.service_ref in active_service_ids
+        and svci.provider_ecu_ref in active_ecu_ids
+        and svci.provider_endpoint_ref in active_ep_ids
+    ]
+    sliced_eth_flows = [
+        flow.model_copy(
+            update={"dest_ecu_refs": [e for e in flow.dest_ecu_refs if e in active_ecu_ids]}
+        )
+        for flow in project.ethernet_flows
+        if _is_active(flow.variants, variant, features)
+        and flow.source_ecu_ref in active_ecu_ids
+        and any(e in active_ecu_ids for e in flow.dest_ecu_refs)
+    ]
+    sliced_diag_paths = [
+        dp.model_copy(
+            update={
+                "gateway_ecu_refs": [e for e in dp.gateway_ecu_refs if e in active_ecu_ids],
+                "request_bus_refs": [b for b in dp.request_bus_refs if b in active_bus_ids],
+                "response_bus_refs": [b for b in dp.response_bus_refs if b in active_bus_ids],
+                "service_refs": [s for s in dp.service_refs if s in active_uds_ids],
+            }
+        )
+        for dp in project.diagnostic_paths
+        if _is_active(dp.variants, variant, features)
+        and dp.requester_ecu_ref in active_ecu_ids
+        and dp.target_ecu_ref in active_ecu_ids
+    ]
     kept_ids = _collect_surviving_ids(
         entity_groups=(
             sliced_reqs,
@@ -487,17 +591,24 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             sliced_timing_constraints,
             sliced_signals,
             sliced_frames,
+            sliced_pdus,
             sliced_services,
             sliced_dids,
             sliced_dtcs,
+            sliced_diag_services,
             sliced_ecus,
             sliced_networks,
             sliced_links,
+            sliced_nm_clusters,
             sliced_allocs,
             sliced_bindings,
             sliced_routings,
             sliced_pinouts,
             sliced_io_allocations,
+            sliced_service_endpoints,
+            sliced_service_instances,
+            sliced_eth_flows,
+            sliced_diag_paths,
             project.features,
             project.variants,
         ),
@@ -506,9 +617,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         extra_ids=(r.failure_mode_id for r in project.fmea_ratings),
     )
 
-    # Schema 1.4 safety evidence: keep items active in this variant. References to
-    # 150% entities that are inactive here are recorded so the per-variant graph does
-    # not report them as dangling (they remain validated on the full model).
+    # Schema 1.4 safety evidence & Schema 1.5 security layer: keep items active in this variant.
     safety_slices: dict[str, list[Any]] = {}
     for key in SCHEMA_1_4_SAFETY_COLLECTIONS:
         safety_slices[key] = [
@@ -516,7 +625,15 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             for item in getattr(project, key)
             if _is_active(getattr(item, "variants", None), variant, features)
         ]
+    security_slices: dict[str, list[Any]] = {}
+    for key in SCHEMA_1_5_SECURITY_COLLECTIONS:
+        security_slices[key] = [
+            item
+            for item in getattr(project, key)
+            if _is_active(getattr(item, "variants", None), variant, features)
+        ]
     kept_ids.update(item.id for items in safety_slices.values() for item in items)
+    kept_ids.update(item.id for items in security_slices.values() for item in items)
     kept_ids.update(c.id for c in project.constraints)
     all_ids = set(project.locations) | set(project.all_locations)
     inactive_ids = frozenset(all_ids - kept_ids)
@@ -533,19 +650,26 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         timing_constraints=sliced_timing_constraints,
         signals=sliced_signals,
         frames=sliced_frames,
+        pdus=sliced_pdus,
         services=sliced_services,
         dids=sliced_dids,
         dtcs=sliced_dtcs,
+        diagnostic_services=sliced_diag_services,
         ecus=sliced_ecus,
         networks=sliced_networks,
         ethernet_links=sliced_links,
         power_domains=sliced_pdoms,
         harnesses=sliced_harnesses,
+        nm_clusters=sliced_nm_clusters,
         software_allocations=sliced_allocs,
         communication_bindings=sliced_bindings,
         signal_routings=sliced_routings,
         pinout_mappings=sliced_pinouts,
         io_allocations=sliced_io_allocations,
+        service_endpoints=sliced_service_endpoints,
+        service_instances=sliced_service_instances,
+        ethernet_flows=sliced_eth_flows,
+        diagnostic_paths=sliced_diag_paths,
         features=list(project.features),
         variants=list(project.variants),
         constraints=list(project.constraints),
@@ -558,6 +682,8 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         variant_source=project.variant_source or project,
     )
     for key, items in safety_slices.items():
+        setattr(sliced, key, items)
+    for key, items in security_slices.items():
         setattr(sliced, key, items)
     return sliced
 

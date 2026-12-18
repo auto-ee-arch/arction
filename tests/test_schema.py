@@ -149,6 +149,7 @@ def test_export_per_layer_json_schemas(tmp_path: Path) -> None:
         "interfaces.schema.json",
         "requirements.schema.json",
         "safety.schema.json",
+        "security.schema.json",
         "topology.schema.json",
         "variants.schema.json",
     ]

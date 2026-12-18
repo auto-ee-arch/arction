@@ -11,6 +11,7 @@ from pathlib import Path
 from arction.core.baseline_diff import compare_baselines, render_baseline_diff_markdown
 from arction.editor.delivery import release, verify_release
 from arction.editor.documents import Record
+from arction.editor.exchange_ops import get_exchange_matrix
 from arction.editor.migration import apply_migration, preview_migration
 from arction.editor.session import ProjectSession
 from arction.initialize import generate_topology, initialize_project
@@ -135,6 +136,8 @@ def main(argv: list[str] | None = None) -> None:
                     "diff": diff_obj,
                     "markdown": render_baseline_diff_markdown(diff_obj),
                 }
+            elif method == "exchange.matrix":
+                result = get_exchange_matrix()
             elif session is None:
                 raise ValueError("Open a project first.")
             elif method == "project.release":

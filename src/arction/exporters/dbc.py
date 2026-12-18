@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from arction.core.graph import ArchitectureGraph
+from arction.importers.exchange import ExchangeIssue, ExchangeReport
 from arction.schema.interfaces import Frame, Signal
 from arction.schema.topology import NetworkBus
 
@@ -196,8 +197,14 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
             sign_char = "-" if sig.is_signed else "+"
             lo, hi = _signal_bounds(sig)
             unit = _escape_comment(sig.unit)
+            if mapping.is_multiplexer:
+                mux_token = " M"
+            elif mapping.mux_switch_value is not None:
+                mux_token = f" m{mapping.mux_switch_value}"
+            else:
+                mux_token = ""
             lines.append(
-                f" SG_ {sig_name} : {mapping.start_bit}|{sig.bit_length}"
+                f" SG_ {sig_name}{mux_token} : {mapping.start_bit}|{sig.bit_length}"
                 f"@{byte_order_code}{sign_char} "
                 f"({_fmt_num(sig.scale)},{_fmt_num(sig.offset)}) "
                 f"[{_fmt_num(lo)}|{_fmt_num(hi)}] "
@@ -291,6 +298,67 @@ def render_bus_dbc(graph: ArchitectureGraph, bus: NetworkBus) -> str:
         lines.extend(sig_valtypes)
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def build_dbc_export_report(
+    graph: ArchitectureGraph,
+    *,
+    written_files: list[Path] | None = None,
+) -> ExchangeReport:
+    """Build a loss-aware ExchangeReport describing DBC export coverage."""
+    can_buses = [b for b in graph.sorted_values(graph.buses) if b.bus_type in {"CAN", "CAN_FD"}]
+    has_fd = any(b.bus_type == "CAN_FD" for b in can_buses)
+    frame_ids: set[str] = set()
+    sig_ids: set[str] = set()
+    ecus: set[str] = set()
+    unsupported: list[ExchangeIssue] = []
+    lossy: list[ExchangeIssue] = []
+    for bus in can_buses:
+        ecus.update(bus.nodes)
+        for bind in graph.frame_bindings_by_bus.get(bus.id, []):
+            fb = bind.frame_binding
+            if fb is None:
+                continue
+            frm = graph.frames.get(fb.frame_ref)
+            if frm is None:
+                continue
+            frame_ids.add(frm.id)
+            if frm.e2e_protection is not None:
+                lossy.append(
+                    ExchangeIssue(
+                        source_path=frm.id,
+                        field="e2e_protection",
+                        reason=(
+                            "DBC has no native E2E metadata section; E2E profile is noted "
+                            "in signal comments only."
+                        ),
+                    )
+                )
+            for m in frm.signals:
+                sig_ids.add(m.signal_ref)
+                if m.pdu_id:
+                    unsupported.append(
+                        ExchangeIssue(
+                            source_path=f"{frm.id}.{m.signal_ref}",
+                            field="pdu_id",
+                            reason="Vector DBC does not represent AUTOSAR container PDU IDs.",
+                            value_preview=m.pdu_id,
+                        )
+                    )
+    return ExchangeReport(
+        format="dbc",
+        version="CAN_FD" if has_fd else "CAN",
+        direction="export",
+        mapped_entities={
+            "buses": len(can_buses),
+            "ecus": len(ecus),
+            "frames": len(frame_ids),
+            "signals": len(sig_ids),
+        },
+        unsupported_fields=unsupported,
+        lossy_conversions=lossy,
+        written_files=[str(p) for p in (written_files or [])],
+    )
 
 
 def export_dbc(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:

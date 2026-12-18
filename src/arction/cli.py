@@ -36,10 +36,10 @@ from arction.core.loader import export_json_schemas, is_native_architecture_sche
 from arction.core.readiness import assess_architecture, require_release_ready
 from arction.core.resource_reports import build_resource_report
 from arction.drc import create_default_engine
-from arction.exporters.arxml import export_arxml
+from arction.exporters.arxml import build_arxml_export_report, export_arxml
 from arction.exporters.bundle import build_ecu_slice_bundle, build_variant_bundle
 from arction.exporters.c_headers import export_c_headers
-from arction.exporters.dbc import export_dbc
+from arction.exporters.dbc import build_dbc_export_report, export_dbc
 from arction.exporters.diagram import (
     DiagramView,
     export_d2,
@@ -49,11 +49,12 @@ from arction.exporters.diagram import (
 from arction.exporters.graph_json import export_graph_json, export_portal_data
 from arction.exporters.harness import export_harness
 from arction.exporters.icd import export_icd, export_icd_html
-from arction.exporters.ldf import export_ldf
+from arction.exporters.ldf import LinVersion, build_ldf_export_report, export_ldf
 from arction.exporters.sysmlv2 import export_sysmlv2
 from arction.exporters.wireshark import export_wireshark
 from arction.importers.arxml_importer import import_arxml
 from arction.importers.dbc_importer import import_dbc
+from arction.importers.ldf_importer import import_ldf
 
 AutosarVersion = Literal[
     "r20-11", "r21-11", "r22-11", "r23-11", "r24-11", "r25-11", "r26-11"
@@ -78,7 +79,7 @@ app = typer.Typer(
 )
 import_app = typer.Typer(
     name="import",
-    help="Import legacy automotive databases (DBC, ARXML) into Arction YAML modules.",
+    help="Import automotive databases (DBC, LDF, ARXML) into Arction YAML modules.",
     no_args_is_help=True,
 )
 app.add_typer(import_app, name="import")
@@ -224,6 +225,17 @@ def export_cmd(
         AutosarVersion,
         typer.Option("--autosar-version", help="AUTOSAR schema release for ARXML export."),
     ] = "r22-11",
+    lin_version: Annotated[
+        LinVersion,
+        typer.Option("--lin-version", help="LIN protocol version (2.1 or 2.2) for LDF export."),
+    ] = "2.1",
+    report_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-json",
+            help="Optional path to write loss-aware ExchangeReport JSON (dbc/ldf/arxml).",
+        ),
+    ] = None,
     out: Annotated[
         Path,
         typer.Option("--out", "-o", help="Output directory for compiled artifacts."),
@@ -235,18 +247,27 @@ def export_cmd(
     )
     _run_drc_on_graphs(graphs, strict=True, fail_on_warning=False)
 
+    exchange_reports: list[dict[str, object]] = []
     try:
         for vid, graph in graphs:
             target_dir = (out / vid) if (all_variants and vid is not None) else out
             if fmt == "dbc":
                 written_dbc = export_dbc(graph, target_dir)
+                exchange_reports.append(
+                    build_dbc_export_report(graph, written_files=written_dbc).to_dict()
+                )
                 if written_dbc:
                     for p in written_dbc:
                         console.print(f"[green]Wrote[/green] {p}")
                 else:
                     console.print("[yellow]No CAN/CAN-FD buses declared; no DBC written.[/yellow]")
             elif fmt == "ldf":
-                written_ldf = export_ldf(graph, target_dir)
+                written_ldf = export_ldf(graph, target_dir, lin_version=lin_version)
+                exchange_reports.append(
+                    build_ldf_export_report(
+                        graph, lin_version=lin_version, written_files=written_ldf
+                    ).to_dict()
+                )
                 if written_ldf:
                     for p in written_ldf:
                         console.print(f"[green]Wrote[/green] {p}")
@@ -261,7 +282,15 @@ def export_cmd(
                 written_html = export_icd_html(graph, target_dir / "icd.html", scope_label=scope)
                 console.print(f"[green]Wrote[/green] {written_html}")
             elif fmt == "arxml":
-                for p in export_arxml(graph, target_dir, autosar_version=autosar_version):
+                written_arxml = export_arxml(
+                    graph, target_dir, autosar_version=autosar_version
+                )
+                exchange_reports.append(
+                    build_arxml_export_report(
+                        graph, autosar_version=autosar_version, written_files=written_arxml
+                    ).to_dict()
+                )
+                for p in written_arxml:
                     console.print(f"[green]Wrote[/green] {p}")
             elif fmt == "c-headers":
                 for p in export_c_headers(graph, target_dir):
@@ -307,6 +336,15 @@ def export_cmd(
                 json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
             console.print(f"[green]Wrote[/green] {manifest_path}")
+        if report_json is not None and exchange_reports:
+            report_json.parent.mkdir(parents=True, exist_ok=True)
+            payload: object = (
+                exchange_reports[0] if len(exchange_reports) == 1 else exchange_reports
+            )
+            report_json.write_text(
+                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            console.print(f"[green]Wrote[/green] {report_json}")
     except OSError as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
@@ -568,6 +606,10 @@ def import_dbc_cmd(
         int,
         typer.Option("--bitrate-kbps", help="Nominal bus bitrate in kbps."),
     ] = 500,
+    report_json: Annotated[
+        Path | None,
+        typer.Option("--report-json", help="Optional path to write loss-aware ExchangeReport."),
+    ] = None,
 ) -> None:
     """Import a legacy DBC file into modular Arction YAML files."""
     try:
@@ -576,10 +618,54 @@ def import_dbc_cmd(
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
 
+    if report_json is not None:
+        report_json.parent.mkdir(parents=True, exist_ok=True)
+        report_json.write_text(
+            json.dumps(report.exchange.to_dict(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]Wrote[/green] {report_json}")
     console.print(
         f"[bold green]Imported[/bold green] {rich_escape(dbc_file.name)} -> "
         f"{rich_escape(str(out))} "
         f"({report.ecu_count} ECUs, {report.frame_count} frames, {report.signal_count} signals)"
+    )
+    for w in report.warnings:
+        console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
+
+
+@import_app.command("ldf")
+def import_ldf_cmd(
+    ldf_file: Annotated[Path, typer.Argument(help="Path to LIN 2.1/2.2 .ldf file.")],
+    bus: Annotated[str, typer.Option("--bus", help="Target Arction LIN bus ID (e.g. bus:lin_1).")],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output directory for scaffolded Arction YAML."),
+    ] = Path("imported_arch"),
+    report_json: Annotated[
+        Path | None,
+        typer.Option("--report-json", help="Optional path to write loss-aware ExchangeReport."),
+    ] = None,
+) -> None:
+    """Import a LIN 2.1/2.2 LDF file into modular Arction Schema 1.3 YAML files."""
+    try:
+        report = import_ldf(ldf_file, bus, out)
+    except (ValueError, OSError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
+
+    if report_json is not None:
+        report_json.parent.mkdir(parents=True, exist_ok=True)
+        report_json.write_text(
+            json.dumps(report.exchange.to_dict(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]Wrote[/green] {report_json}")
+    console.print(
+        f"[bold green]Imported[/bold green] {rich_escape(ldf_file.name)} (LDF "
+        f"{report.protocol_version}, {report.bitrate_bps} bit/s) -> {rich_escape(str(out))} "
+        f"({report.ecu_count} ECUs, {report.frame_count} frames, {report.signal_count} signals, "
+        f"{report.schedule_table_count} schedule table(s))"
     )
     for w in report.warnings:
         console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
@@ -592,6 +678,10 @@ def import_arxml_cmd(
         Path,
         typer.Option("--out", "-o", help="Output directory for scaffolded Arction YAML."),
     ] = Path("imported_arch"),
+    report_json: Annotated[
+        Path | None,
+        typer.Option("--report-json", help="Optional path to write loss-aware ExchangeReport."),
+    ] = None,
 ) -> None:
     """Import an AUTOSAR 3.x/4.x ARXML file into modular Arction YAML files."""
     try:
@@ -599,6 +689,14 @@ def import_arxml_cmd(
     except (ValueError, OSError, etree.XMLSyntaxError) as exc:
         err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
         raise typer.Exit(code=1) from exc
+
+    if report_json is not None:
+        report_json.parent.mkdir(parents=True, exist_ok=True)
+        report_json.write_text(
+            json.dumps(report.exchange.to_dict(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]Wrote[/green] {report_json}")
 
     console.print(
         f"[bold green]Imported[/bold green] {rich_escape(arxml_file.name)} -> "

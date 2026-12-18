@@ -24,6 +24,12 @@ from arction.editor.documents import (
     render,
 )
 from arction.editor.e2e_wizard import apply_batch_e2e, preview_batch_e2e
+from arction.editor.exchange_ops import (
+    apply_exchange_import,
+    export_exchange,
+    get_exchange_matrix,
+    preview_exchange_import,
+)
 from arction.editor.network_ops import (
     attach_nodes_to_network,
     create_network_from_selection,
@@ -597,6 +603,8 @@ class ProjectSession:
     def call(self, method: str, p: Record) -> Record:
         if method == "project.externalStatus":
             return self._external(method, p)
+        if method == "exchange.matrix":
+            return get_exchange_matrix()
         if method == "validation.cancel":
             cancelled = self._cancel_validation()
             with self._lock:
@@ -721,6 +729,14 @@ class ProjectSession:
             return query_without_gateway(graph, gw_id)
         if method in {"io.previewBatch", "io.applyBatch"}:
             return batch_io_allocate(self, {**p, "apply": method == "io.applyBatch"})
+        if method == "exchange.matrix":
+            return get_exchange_matrix()
+        if method == "exchange.previewImport":
+            return preview_exchange_import(self, p)
+        if method == "exchange.applyImport":
+            return apply_exchange_import(self, p)
+        if method == "exchange.export":
+            return export_exchange(self, p)
         if method in {"project.validate", "validation.forceFull"}:
             self._cancel_validation()
             report = validate(

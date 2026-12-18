@@ -1,15 +1,19 @@
-"""Deterministic YAML -> LIN Description File (LDF 2.1) compiler."""
+"""Deterministic YAML -> LIN Description File (LDF 2.1 / 2.2) compiler."""
 
 from __future__ import annotations
 
 import math
 import re
 from pathlib import Path
+from typing import Literal
 
 from arction.core.graph import ArchitectureGraph
 from arction.drc.network import occupied_bits
+from arction.importers.exchange import ExchangeIssue, ExchangeReport
 from arction.schema.interfaces import Frame, Signal
 from arction.schema.topology import NetworkBus
+
+LinVersion = Literal["2.1", "2.2"]
 
 _IDENT_RE = re.compile(r"[^A-Za-z0-9_]")
 
@@ -86,8 +90,13 @@ def _lin_signal_offset(start_bit: int, bit_length: int, byte_order: str) -> tupl
     return start_bit, False
 
 
-def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
-    """Render a deterministic LIN 2.1 Description File (LDF) for a LIN bus."""
+def render_bus_ldf(
+    graph: ArchitectureGraph,
+    bus: NetworkBus,
+    *,
+    lin_version: LinVersion = "2.1",
+) -> str:
+    """Render a deterministic LIN 2.1/2.2 Description File (LDF) for a LIN bus."""
     bindings = graph.frame_bindings_by_bus.get(bus.id, [])
 
     ecu_names: dict[str, str] = {}
@@ -137,8 +146,8 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
     speed_kbps = bus.effective_bitrate_bps / 1000.0
     lines: list[str] = [
         "LIN_description_file;",
-        'LIN_protocol_version = "2.1";',
-        'LIN_language_version = "2.1";',
+        f'LIN_protocol_version = "{lin_version}";',
+        f'LIN_language_version = "{lin_version}";',
         f"LIN_speed = {speed_kbps:.3f} kbps;",
         "",
         "Nodes {",
@@ -207,7 +216,7 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
             lines.extend(
                 [
                     f"  {slave_name} {{",
-                    '    LIN_protocol = "2.1";',
+                    f'    LIN_protocol = "{lin_version}";',
                     f"    configured_NAD = 0x{nad:02X};",
                     f"    initial_NAD = 0x{nad:02X};",
                     f"    product_id = 0x0001, 0x{nad:04X}, 0;",
@@ -274,7 +283,77 @@ def render_bus_ldf(graph: ArchitectureGraph, bus: NetworkBus) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def export_ldf(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
+def build_ldf_export_report(
+    graph: ArchitectureGraph,
+    *,
+    lin_version: LinVersion = "2.1",
+    written_files: list[Path] | None = None,
+) -> ExchangeReport:
+    """Build a loss-aware ExchangeReport describing LDF export coverage."""
+    lin_buses = [b for b in graph.sorted_values(graph.buses) if b.bus_type == "LIN"]
+    frame_ids: set[str] = set()
+    sig_ids: set[str] = set()
+    ecus: set[str] = set()
+    lossy: list[ExchangeIssue] = []
+    unsupported: list[ExchangeIssue] = []
+    for bus in lin_buses:
+        ecus.update(bus.nodes)
+        for bind in graph.frame_bindings_by_bus.get(bus.id, []):
+            fb = bind.frame_binding
+            if fb is None:
+                continue
+            frm = graph.frames.get(fb.frame_ref)
+            if frm is None:
+                continue
+            frame_ids.add(frm.id)
+            if frm.e2e_protection is not None:
+                unsupported.append(
+                    ExchangeIssue(
+                        source_path=frm.id,
+                        field="e2e_protection",
+                        reason="LDF does not define native AUTOSAR E2E protection headers.",
+                    )
+                )
+            for m in frm.signals:
+                sig_ids.add(m.signal_ref)
+                if m.byte_order == "motorola":
+                    lossy.append(
+                        ExchangeIssue(
+                            source_path=f"{frm.id}.{m.signal_ref}",
+                            field="byte_order",
+                            reason="LIN frames are little-endian; Motorola bit offset converted.",
+                        )
+                    )
+                if m.is_multiplexer or m.mux_switch_value is not None:
+                    unsupported.append(
+                        ExchangeIssue(
+                            source_path=f"{frm.id}.{m.signal_ref}",
+                            field="multiplexing",
+                            reason="LDF frames do not support CAN-style signal multiplexing.",
+                        )
+                    )
+    return ExchangeReport(
+        format="ldf",
+        version=lin_version,
+        direction="export",
+        mapped_entities={
+            "buses": len(lin_buses),
+            "ecus": len(ecus),
+            "frames": len(frame_ids),
+            "signals": len(sig_ids),
+        },
+        unsupported_fields=unsupported,
+        lossy_conversions=lossy,
+        written_files=[str(p) for p in (written_files or [])],
+    )
+
+
+def export_ldf(
+    graph: ArchitectureGraph,
+    out_dir: Path,
+    *,
+    lin_version: LinVersion = "2.1",
+) -> list[Path]:
     """Export one deterministic .ldf file per LIN bus into out_dir."""
     lin_buses = [b for b in graph.sorted_values(graph.buses) if b.bus_type == "LIN"]
     if not lin_buses:
@@ -285,6 +364,6 @@ def export_ldf(graph: ArchitectureGraph, out_dir: Path) -> list[Path]:
     for bus in lin_buses:
         stem = _alloc_unique(_ldf_ident(bus.id.removeprefix("bus:")), used_stems)
         target = out_dir / f"{stem}.ldf"
-        target.write_text(render_bus_ldf(graph, bus), encoding="utf-8")
+        target.write_text(render_bus_ldf(graph, bus, lin_version=lin_version), encoding="utf-8")
         written.append(target)
     return written

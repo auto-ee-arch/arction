@@ -11,6 +11,7 @@ from lxml import etree
 
 from arction.core.graph import ArchitectureGraph
 from arction.core.loader import is_native_architecture_schema
+from arction.importers.exchange import ExchangeIssue, ExchangeReport
 from arction.schema.deployment import CommunicationBinding
 from arction.schema.interfaces import (
     Frame,
@@ -1342,6 +1343,64 @@ def render_arxml(graph: ArchitectureGraph, *, autosar_version: str = "r22-11") -
         pretty_print=True,
     )
     return xml_bytes.decode("utf-8")
+
+
+def build_arxml_export_report(
+    graph: ArchitectureGraph,
+    *,
+    autosar_version: str = "r22-11",
+    written_files: list[Path] | None = None,
+) -> ExchangeReport:
+    """Build a loss-aware ExchangeReport describing ARXML export coverage."""
+    unsupported: list[ExchangeIssue] = []
+    lossy: list[ExchangeIssue] = []
+    for bus in graph.sorted_values(graph.buses):
+        if bus.lin_schedule_tables:
+            lossy.append(
+                ExchangeIssue(
+                    source_path=bus.id,
+                    field="lin_schedule_tables",
+                    reason=(
+                        "LIN schedule tables are exported natively via LDF; ARXML export "
+                        "does not emit LIN-SCHEDULE-TABLE elements."
+                    ),
+                )
+            )
+    if graph.power_domains:
+        unsupported.append(
+            ExchangeIssue(
+                source_path="power_domains",
+                field="power_domains",
+                reason="AUTOSAR System Extract ARXML does not model vehicle power distribution.",
+            )
+        )
+    if graph.io_allocations:
+        unsupported.append(
+            ExchangeIssue(
+                source_path="io_allocations",
+                field="io_allocations",
+                reason=(
+                    "Electrical hardware I/O allocations are outside AUTOSAR System Extract "
+                    "communication scope."
+                ),
+            )
+        )
+    return ExchangeReport(
+        format="arxml",
+        version=autosar_version,
+        direction="export",
+        mapped_entities={
+            "buses": len(graph.buses),
+            "ecus": len(graph.ecus),
+            "frames": len(graph.frames),
+            "signals": len(graph.signals),
+            "services": len(graph.services),
+            "components": len(graph.components),
+        },
+        unsupported_fields=unsupported,
+        lossy_conversions=lossy,
+        written_files=[str(p) for p in (written_files or [])],
+    )
 
 
 def export_arxml(

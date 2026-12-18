@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isNativeArchitectureSchema } from '../lib/schemaVersion';
 import { buildPhysicalDiagramFromPayload } from '../lib/studioAdapters';
+import { focusDiagram } from './FunctionFocus';
 import { PhysicalCanvas } from '../studio/PhysicalCanvas';
 import { ResourceReports } from '../studio/ResourceReports';
 import type { DiffResult, GraphPayload } from '../types/graph';
@@ -21,6 +22,7 @@ interface PhysicalViewProps {
   highlightedNodeIds: Set<string>;
   highlightedEdgeIds: Set<string>;
   traceActive: boolean;
+  focusId?: string;
   onSelectEntity: (entityId: string) => void;
 }
 
@@ -37,6 +39,7 @@ export function PhysicalView({
   highlightedNodeIds,
   highlightedEdgeIds,
   traceActive,
+  focusId,
   onSelectEntity,
 }: PhysicalViewProps) {
   const vp = payload.viewpoints.physical;
@@ -63,7 +66,9 @@ export function PhysicalView({
 
   const effectiveMode = diffResult ? 'graph' : canvasMode;
 
-  const studioDiagram = useMemo(() => buildPhysicalDiagramFromPayload(payload), [payload]);
+  const fullDiagram = useMemo(() => buildPhysicalDiagramFromPayload(payload), [payload]);
+  const studioDiagram = useMemo(() => focusId ? focusDiagram(fullDiagram, highlightedNodeIds) : fullDiagram,
+    [fullDiagram, focusId, highlightedNodeIds]);
 
   const studioErrors = useMemo(
     () =>
@@ -108,8 +113,9 @@ export function PhysicalView({
         }
       }
     }
-    return Array.from(map.values());
-  }, [vp.nodes, basePayload, diffResult]);
+    const nodes = Array.from(map.values());
+    return focusId ? nodes.filter(n => highlightedNodeIds.has(n.id)) : nodes;
+  }, [vp.nodes, basePayload, diffResult, focusId, highlightedNodeIds]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
     const controllers = new Map(vp.buses.map((bus) => [bus.id, bus.controller_names]));
@@ -146,8 +152,8 @@ export function PhysicalView({
         }
       }
     }
-    return edges;
-  }, [vp.edges, vp.buses, basePayload, diffResult]);
+    return focusId ? edges.filter(e => highlightedNodeIds.has(e.source) && highlightedNodeIds.has(e.target)) : edges;
+  }, [vp.edges, vp.buses, basePayload, diffResult, focusId, highlightedNodeIds]);
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
@@ -215,7 +221,7 @@ export function PhysicalView({
               <PhysicalCanvas
                 diagram={studioDiagram}
                 view="Topology"
-                storage={`explorer:physical:${snapshotId}`}
+                storage={`explorer:physical:${snapshotId}` + (focusId ? ':focus:' + focusId : '')}
                 selected={selectedEntityId ?? undefined}
                 readOnly
                 showPorts={showPorts}

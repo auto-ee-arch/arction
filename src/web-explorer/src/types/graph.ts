@@ -1,3 +1,7 @@
+import type { SafetyEvidencePayload, SafetyQuantPayload } from './safety14';
+import type { ArchitectureViewsPayload, CoverageRatio } from './architecture14';
+import type { VariantsPayload } from './variants14';
+
 import type { CoverageEntry } from '../studio/ArchitectureOverview';
 import type { Issue } from '../studio/model';
 import type { NetworkResult } from '../studio/NetworkAnalysis';
@@ -12,6 +16,7 @@ export type ViewpointId =
   | 'physical'
   | 'power'
   | 'behavior'
+  | 'variants'
   | 'safety';
 
 export type SearchViewpoint = ViewpointId | 'requirements';
@@ -101,7 +106,7 @@ export interface FunctionalAllocation {
 export interface FunctionalPort {
   name: string;
   interface_ref: string;
-  description: string;
+  description?: string;
 }
 
 export interface FunctionalNode {
@@ -934,6 +939,9 @@ export interface TraceCoverageInfo {
   unlinked_requirements: string[];
   total_elements: number;
   traced_elements: number;
+  /** Schema 1.4 (ADR 0042): direct requirement links vs complete realization paths. */
+  direct_link_coverage?: CoverageRatio;
+  end_to_end_trace_coverage?: CoverageRatio;
 }
 
 export interface TraceabilityIndex {
@@ -950,7 +958,7 @@ export interface SearchIndexEntry {
   kind: string;
   name: string;
   subtitle: string;
-  asil: AsilLevel;
+  asil: AsilLevel | null;
   viewpoint: SearchViewpoint;
   req_refs: string[];
   tags: string[];
@@ -974,7 +982,7 @@ export interface DrcSummary {
 export interface EntitySnapshot {
   kind: string;
   name: string;
-  asil: AsilLevel;
+  asil: AsilLevel | null;
   hash: string;
   summary: Record<string, unknown>;
 }
@@ -1024,6 +1032,11 @@ export interface GraphPayload {
     safety?: SafetyViewpoint;
   };
   traceability: TraceabilityIndex;
+  /** Schema 1.4 / Arction 0.7 additive sections (absent in graph.json from older exporters). */
+  safety_evidence?: SafetyEvidencePayload;
+  safety_quant?: SafetyQuantPayload;
+  architecture_views?: ArchitectureViewsPayload;
+  variants?: VariantsPayload;
   search_index: SearchIndexEntry[];
   drc_summary: DrcSummary;
   locations: Record<string, string>;

@@ -1,3 +1,4 @@
+import { isSchema14 } from '../lib/schemaVersion';
 import type { GraphPayload, HealthSummaryInfo } from '../types/graph';
 import type { CoverageEntry } from './ArchitectureOverview';
 import type { TraceIndex } from './Design';
@@ -159,7 +160,19 @@ export const singular: Record<string, string> = {
 };
 export function schemaFor(project: State, kind: string) {
   const root = project.schemas[project.layers[kind] ?? 'project']!;
-  return { root, schema: kind === 'project' ? root : root.properties[kind].items };
+  const schema = kind === 'project' ? root : root.properties[kind].items;
+  const since14: Record<string, string[]> = {
+    requirements: ['version', 'acceptance_criteria', 'suspect_review', 'suspect_reason', 'content_hash'],
+    variants: ['extends'],
+    fmea_ratings: ['rating_rationale', 'residual_risk', 'review_status', 'actions', 'history'],
+  };
+  const omit = since14[kind];
+  if (!omit || isSchema14(project.rows[0]?.data.schema_version)) return { root, schema };
+  const resolved = resolve(root, schema);
+  const properties = Object.fromEntries(
+    Object.entries(resolved.properties ?? {}).filter(([field]) => !omit.includes(field)),
+  );
+  return { root, schema: { ...resolved, properties } };
 }
 export function resolve(root: Data, schema: Data, value?: any): Data {
   if (schema.$ref) return root.$defs[schema.$ref.split('/').pop()];

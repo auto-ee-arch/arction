@@ -135,13 +135,15 @@ function makeProjectState(): State {
 }
 
 describe('Phase D: Schema 1.3 predicates & bitrate precision (ADR 0034 / UX07)', () => {
-  it('recognizes Schema 1.2 and 1.3 as native architecture schemas and guards > 1.3', () => {
+  it('recognizes Schema 1.2 through 1.4 and guards later versions', () => {
     expect(isNativeArchitectureSchema('1.0')).toBe(false);
     expect(isNativeArchitectureSchema('1.1')).toBe(false);
     expect(isNativeArchitectureSchema('1.2')).toBe(true);
     expect(isNativeArchitectureSchema('1.3')).toBe(true);
     expect(isFutureSchemaVersion('1.3')).toBe(false);
-    expect(isFutureSchemaVersion('1.4')).toBe(true);
+    expect(isNativeArchitectureSchema('1.4')).toBe(true);
+    expect(isFutureSchemaVersion('1.4')).toBe(false);
+    expect(isFutureSchemaVersion('1.5')).toBe(true);
     expect(formatBitrate(19200)).toBe('19.2 kbps (19200 bit/s)');
   });
 
@@ -472,7 +474,7 @@ describe('Phase D: ResourceReports HW01/HW02/NET02 & ReleaseIntegrity VAL05', ()
               files: [{ path: 'manifest.sha256', status: 'passed' }],
               unregistered_files: ['rogue_note.txt'],
               metadata: {
-                arction_version: '0.7.0',
+                arction_version: '0.6.0',
                 schema_version: '1.3',
                 maturity_stage: 'release',
                 verification_boundaries: {

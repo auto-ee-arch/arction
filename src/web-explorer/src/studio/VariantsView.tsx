@@ -965,6 +965,7 @@ export function VariantsView({
     let live = true;
     const version = project.version;
     setPayload(null);
+    if (project.validation_status === 'pending') return;
     const fallback = () =>
       request('variants.validateAll').then((res: ValidateAllResult) => {
         if (!live) return;
@@ -991,7 +992,7 @@ export function VariantsView({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.version, previewVariant]);
+  }, [project.root, project.version, project.validation_status, previewVariant]);
 
   async function validateAll() {
     setValidating(true);

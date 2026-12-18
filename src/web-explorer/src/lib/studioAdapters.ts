@@ -177,6 +177,8 @@ export function mapStudioViewToExplorer(view: View): ViewpointId | 'traceability
     case 'States':
     case 'Timing':
       return 'behavior';
+    case 'Variants':
+      return 'variants';
     case 'Safety':
       return 'safety';
     default:

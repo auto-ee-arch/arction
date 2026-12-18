@@ -169,13 +169,11 @@ export function SearchModal({ open, entries, onClose, onSelectEntry }: SearchMod
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                       {item.viewpoint}
                     </span>
-                    <span
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getAsilBadgeClasses(
-                        item.asil,
-                      )}`}
-                    >
-                      {item.asil}
-                    </span>
+                    {item.asil && (
+                      <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getAsilBadgeClasses(item.asil)}`}>
+                        {item.asil}
+                      </span>
+                    )}
                   </div>
                 </button>
               );

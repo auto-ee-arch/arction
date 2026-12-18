@@ -48,13 +48,16 @@ import { CableEditor, type CableSeed } from './CableEditor';
 import { NetworkBar, displayDefaults } from './NetworkBar';
 import { PhysicalCanvas } from './PhysicalCanvas';
 import { allNetworks, domains, projectNetwork } from './networkViews';
-import { Canvas, storePosition } from './Canvas';
+import { VariantsView } from './VariantsView';
+import { useArchitectureReview, useRelatedObjects, destinationFor } from './architectureReview';
+import { FocusActions, FocusBar, RelatedObjectsPanel, focusDiagram, useFocusMode } from '../components/FunctionFocus';
+import { Canvas, layoutStorage, storePosition } from './Canvas';
 import { connect, diagram, disconnect, type Link } from './diagram';
 import { Catalog, DesignBar, Release } from './Design';
 import { Wizard, type Launch } from './Wizard';
 import { Traceability } from './Traceability';
 import { Welcome } from './Welcome';
-import { Fields } from './Fields';
+import { Fields, managedFields } from './Fields';
 import { CategorizedInspector, type InspectorTab } from './CategorizedInspector';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { EngineeringMatrices } from './EngineeringMatrices';
@@ -113,7 +116,7 @@ function Studio() {
   const [project, setProject] = useState<State>();
   const [view, setView] = useState<View>('Overview');
   const [variant, setVariant] = useState('');
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [snapshot, setSnapshot] = useState<Snapshot & { key: string; revision: number }>();
   const [selected, setSelected] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('General');
@@ -230,15 +233,15 @@ function Studio() {
     return api.onPopoutCommit((payload) => {
       if (payload?.rows && Array.isArray(payload.rows)) {
         void run(async () => {
-          await mutate('project.batch', { rows: payload.rows });
+          await batchCommitRows(payload.rows as Row[], Number(payload.version));
         });
       } else if (payload?.row) {
         void run(async () => {
-          await mutate('entity.update', payload.row, payload.row.id);
+          await autoCommitRow(payload.row as Row, Number(payload.version));
         });
       }
     });
-  }, []);
+  }, [project, variant]);
   const nativeSchemaEarly = isNativeArchitectureSchema(project?.rows[0]?.data.schema_version);
   const modified = !!(draft || project?.dirty.length);
   const graphView = ['Matrix', 'Timing', 'Safety'].includes(view);
@@ -247,23 +250,30 @@ function Studio() {
     project?.rows[0]?.data.default_variant ||
     Object.keys(project?.active ?? {})[0] ||
     '';
-  const storage =
-    'layout:' +
-    JSON.stringify([
-      project?.root,
-      view,
-      variant,
-      ...(view === 'Functions' && scope ? [scope] : []),
-    ]);
+  const snapshotKey = JSON.stringify([project?.root, preview]);
+  const refreshing = project?.validation_status === 'pending' || snapshot?.revision !== project?.version;
   const source = useMemo(() => {
     const rows = project?.rows ?? [];
     if (!variant) return rows;
     return rows.flatMap((r) => {
-      const data = snapshot?.preview[r.id];
+      const data = snapshot?.key === snapshotKey ? snapshot.preview[r.id] : undefined;
       return data ? [{ ...r, data }] : [];
     });
-  }, [project, snapshot, variant]);
+  }, [project, snapshot, variant, snapshotKey]);
   const activeScope = source.some((r) => r.kind === 'functions' && r.id === scope) ? scope : '';
+  const reviewData = useArchitectureReview(project, view, variant);
+  const [requirementFilter, setRequirementFilter] = useState('all');
+  const [directOnly, setDirectOnly] = useState(false);
+  const [focusId, setFocusId] = useState('');
+  const [relatedId, setRelatedId] = useState('');
+  const { enter: captureFocus, exit: restoreFocus } = useFocusMode<{
+    view: View; filters: typeof filters; query: string; selected: string; scope: string;
+    display: typeof display; variant: string; container: string; panel: string;
+    requirementFilter: string; directOnly: boolean;
+  }>();
+  const focused = useRelatedObjects(project, preview, focusId);
+  const separate = useRelatedObjects(project, preview, relatedId !== focusId ? relatedId : '');
+  const related = relatedId === focusId ? focused : separate;
   const complete = useMemo(() => diagram(view, source, activeScope), [view, source, activeScope]);
   const physical = view === 'Topology';
   const networkView = physical || view === 'Network';
@@ -274,7 +284,14 @@ function Studio() {
     [complete, source, networkView, physical, index, filters],
   );
   const projection = useMemo(() => focusNetwork(selected), [focusNetwork, selected]);
-  const drawing = networkView ? projection.drawing : complete;
+  const focusedCanvas = !!focusId && ['Functions', 'Interfaces', 'Deployment', 'Topology'].includes(view);
+  const storage = layoutStorage(project?.root, view, variant, activeScope)
+    + (focusedCanvas ? ':focus:' + focusId : '');
+  const drawing = useMemo(() => {
+    const base = networkView ? projection.drawing : complete;
+    if (!focusedCanvas || !focused.model) return base;
+    return focusDiagram(base, new Set(focused.highlight));
+  }, [networkView, projection.drawing, complete, focusedCanvas, focused.model, focused.highlight]);
   const Surface = physical ? PhysicalCanvas : Canvas;
   useEffect(() => {
     api.dirty(modified);
@@ -285,21 +302,22 @@ function Studio() {
   }, [modified, project]);
   useEffect(() => {
     let live = true;
-    setSnapshot(undefined);
-    if (project && (variant || graphView) && project.active[preview]) {
+    if (!project || !(variant || graphView) || !project.active[preview]) {
+      setSnapshot(undefined);
+    } else if (project.validation_status !== 'pending') {
       api
         .request('project.getGraph', { variant: preview, version: project.version })
         .then((s) => {
-          if (live) setSnapshot(s);
+          if (live) setSnapshot({ ...s, key: snapshotKey, revision: project.version });
         })
         .catch((e) => {
-          if (live) setError(e.message);
+          if (live) { setSnapshot(undefined); setError(e.message); }
         });
     }
     return () => {
       live = false;
     };
-  }, [project, variant, preview, graphView]);
+  }, [project, variant, preview, graphView, snapshotKey]);
   const projectRoot = project?.root;
   const projectVersion = project?.version;
   useEffect(() => {
@@ -401,10 +419,18 @@ function Studio() {
 
   function duplicateSelected() {
     if (!project || !editing || editing.kind === 'project' || project.read_only || variant) return;
+    const governed = project.rows[0]?.data.schema_version === '1.4';
+    if (governed && editing.kind === 'fmea_ratings') {
+      setError('Select the target failure mode in Safety → FMEA Actions to create a review.');
+      return;
+    }
     const reserved = new Set(project.rows.map((r) => r.data.id || r.id));
     const copyName = String(editing.data.name || editing.data.title || editing.id) + ' Copy';
     const freshId = uniqueId(editing.kind, copyName, reserved);
     const clonedData: Data = JSON.parse(JSON.stringify(editing.data));
+    if (governed) {
+      for (const field of managedFields(editing.kind)) delete clonedData[field];
+    }
     if (editing.kind === 'fmea_ratings') {
       clonedData.failure_mode_id = freshId;
     } else {
@@ -466,13 +492,16 @@ function Studio() {
   projectRef.current = project;
 
   async function autoCommitRow(row: Row, expectedVersion: number): Promise<void> {
-    if (!project || project.read_only) return;
+    if (!project || project.read_only || variant) return;
     if (expectedVersion !== project.version) return;
     const commitPromise = (async () => {
-      const state: State = {
-        ...project,
-        ...(await api.request('entity.update', { ...row, version: expectedVersion })),
-      };
+      const operation = project.rows[0]?.data.schema_version !== '1.4' ? 'entity.update'
+        : row.kind === 'requirements' && !row.id.startsWith('@draft:')
+        ? 'requirements.update'
+        : ['operational_scenarios', 'hazards'].includes(row.kind) ? 'safety.editHaraSource'
+        : 'entity.update';
+      const result = await api.request(operation, { ...row, version: expectedVersion });
+      const state: State = { ...project, ...(result.state ?? result) };
       projectRef.current = state;
       setProject(state);
       setStatus(
@@ -485,6 +514,8 @@ function Studio() {
     pendingCommitRef.current = commitPromise;
     try {
       await commitPromise;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (pendingCommitRef.current === commitPromise) {
         pendingCommitRef.current = null;
@@ -493,7 +524,7 @@ function Studio() {
   }
 
   async function batchCommitRows(rowsToUpdate: Row[], expectedVersion: number) {
-    if (!project || project.read_only) return;
+    if (!project || project.read_only || variant) return;
     if (expectedVersion !== project.version) return;
     const commitPromise = (async () => {
       const state: State = {
@@ -508,6 +539,8 @@ function Studio() {
     pendingCommitRef.current = commitPromise;
     try {
       await commitPromise;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (pendingCommitRef.current === commitPromise) {
         pendingCommitRef.current = null;
@@ -602,6 +635,11 @@ function Studio() {
                   typeof folder === 'number' ? { recent: folder } : { folder },
                 );
           if (!opened) return;
+          restoreFocus();
+          setRequirementFilter('all');
+          setDirectOnly(false);
+          setFocusId('');
+          setRelatedId('');
           setProject(opened);
           select('@project');
           setVariant('');
@@ -702,7 +740,7 @@ function Studio() {
 
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
-    if (busy || project?.recovery) return;
+    if (busy || project?.recovery || document.querySelector('dialog[open], .requirementDialog')) return;
     if (delivery || launch || cable || editStages) {
       if (e.key === 'Escape') {
         setDelivery(false);
@@ -890,7 +928,7 @@ function Studio() {
       ? r.kind === 'functional_chains'
       : view === 'Harness' && r.kind === 'harnesses',
   );
-  const analysis = snapshot?.graph;
+  const analysis = snapshot?.key === snapshotKey ? snapshot.graph : undefined;
   const schemaVersion = String(project?.rows[0]?.data.schema_version ?? '1.0');
   const nativeSchema = isNativeArchitectureSchema(schemaVersion);
   const legacySchema = ['1.0', '1.1'].includes(schemaVersion);
@@ -1097,6 +1135,55 @@ function Studio() {
       },
     },
   ];
+  function onApplied(state: State, message: string, focus?: string) {
+    const next = { ...project!, ...state };
+    projectRef.current = next;
+    setProject(next);
+    if (focus || !next.rows.some((row) => row.id === selected)) select(focus ?? '', false);
+    setStatus(message);
+  }
+  function focusOn(id: string) {
+    guarded(() => {
+      captureFocus(() => ({ view, filters, query, selected, scope, display, variant, container, panel: relatedId, requirementFilter, directOnly }));
+      setFilters(allNetworks);
+      setQuery('');
+      setRequirementFilter('all');
+      setDirectOnly(false);
+      setFocusId(id);
+      setRelatedId(id);
+    });
+  }
+  function exitFocus() {
+    guarded(() => {
+      const saved = restoreFocus();
+      setFocusId('');
+      setRelatedId(saved?.panel ?? '');
+      if (!saved) return;
+      setRequirementFilter(saved.requirementFilter);
+      setDirectOnly(saved.directOnly);
+      setView(saved.view);
+      setFilters(saved.filters);
+      setDisplay(saved.display);
+      setQuery(saved.query);
+      setScope(saved.scope);
+      setContainer(saved.container);
+      setVariant(saved.variant && project?.active[saved.variant] ? saved.variant : '');
+      select(saved.selected, false);
+    });
+  }
+  function jumpRelated(id: string) {
+    const row = project?.rows.find(r => r.id === id);
+    if (!row) return;
+    guarded(() => {
+      setRelatedId('');
+      if (variant && !project?.active[variant]?.includes(id)) setVariant('');
+      const destination = destinationFor(row.kind);
+      if (destination) setView(destination);
+      if (row.kind === 'functions') setScope(row.data.parent_ref ?? '');
+      setFilters(allNetworks);
+      select(id);
+    });
+  }
   function enter(id: string) {
     guarded(() => {
       select(id);
@@ -1107,6 +1194,10 @@ function Studio() {
     view,
     rows: source,
     traceIndex: project.trace_index?.[variant],
+    reviewData,
+    requirementFilter,
+    onFilter: setRequirementFilter,
+    author: editingMode ? { project, request, onApplied, guarded } : undefined,
     selected,
     pick,
     scope: activeScope,
@@ -1117,6 +1208,7 @@ function Studio() {
     if (!project || !project.layers[kind]) return;
     guarded(() => {
       select('');
+      setRelatedId('');
       setDraft({ ...newRow(project, kind), position });
     });
   }
@@ -1240,7 +1332,7 @@ function Studio() {
             onClick={() => void run(async () => {
               const plan = await request(
                 'project.migrationPreview',
-                canUpgradeTo14 ? { target_version: '1.4' } : {},
+                canUpgradeTo14 && !repair ? { target_version: '1.4' } : {},
               );
               setDialog({
                 title: repair
@@ -1421,6 +1513,16 @@ function Studio() {
           ))}
         </nav>
         <DesignBar {...designProps} />
+        {editing && editing.id !== focusId && ['functions', 'functional_chains'].includes(editing.kind) && (
+          <FocusActions className="px-3 py-1" entityId={editing.id}
+            kind={editing.kind === 'functions' ? 'function' : 'chain'}
+            onShow={setRelatedId} onFocus={focusOn} />
+        )}
+        {focusId && (
+          <FocusBar {...focused} entityId={focusId} panelOpen={relatedId === focusId}
+            onTogglePanel={() => setRelatedId(relatedId === focusId ? '' : focusId)}
+            onExit={exitFocus} />
+        )}
         {networkView && (
           <NetworkBar
             {...{ physical, filters, display, setDisplay, projection, selected, pick }}
@@ -1518,21 +1620,29 @@ function Studio() {
                 <p>Resource analysis is blocked until project validation errors are resolved.</p>
               </div>
             )
-          ) : view === 'Requirements' || view === 'Variants' ? (
+          ) : view === 'Variants' ? (
+            <VariantsView project={project} previewVariant={preview} readOnly={!editingMode || !!draft}
+              request={request} onApplied={onApplied} onSelect={pick} onIssue={navigateIssue}
+              catalog={<Catalog {...designProps} />} />
+          ) : view === 'Requirements' ? (
             <Catalog {...designProps} />
           ) : view === 'Traceability' ? (
             <Traceability
               rows={source}
               selected={selected}
               pick={pick}
-              traceIndex={project.trace_index?.[preview] ?? project.trace_index?.['']}
+              traceIndex={project.trace_index?.[variant]}
+              reviewData={reviewData}
+              directOnly={directOnly}
+              onDirectChange={setDirectOnly}
               nativeSchema={nativeSchema}
             />
           ) : !graphView ? (
             <Surface
               diagram={drawing}
               {...display}
-              highlight={networkView ? projection.highlight : []}
+              wiring={{ project, request, onApplied, guarded, chainId: container }}
+              highlight={focused.highlight.length ? focused.highlight : networkView ? projection.highlight : []}
               errors={project.issues
                 .filter((i) => i.severity === 'ERROR' && i.id)
                 .map((i) => i.id!)}
@@ -1581,6 +1691,7 @@ function Studio() {
                       containers.find((c) => c.id === container),
                     );
                     select(relation.id);
+                    setRelatedId('');
                     setDraft(relation);
                     requestAnimationFrame(() => {
                       const list = form.current?.querySelectorAll('details.nested');
@@ -1601,7 +1712,7 @@ function Studio() {
             </div>
           ) : (
             <div className="analysis">
-              <p>Analysis · {preview || 'Full architecture'}</p>
+              <p>Analysis · {preview || 'Full architecture'}{refreshing && ' · Updating previous results…'}</p>
               {view === 'Matrix' ? (
                 <div className="space-y-4">
                   <ConnectionMatrix rows={source} />
@@ -1702,6 +1813,7 @@ function Studio() {
                 <SafetyView
                   snapshotId={storage + project.version}
                   payload={analysis}
+                  studio={{ project, request, readOnly: !editingMode || !!draft || refreshing, variant: preview, onApplied }}
                   onHighlightImpact={pick}
                 />
               )}
@@ -1775,7 +1887,11 @@ function Studio() {
           )}
         </div>
       </section>
-      <aside className="inspector">
+      {relatedId ? (
+        <RelatedObjectsPanel key={relatedId} {...related} className="m-2 min-w-0"
+          onNavigate={jumpRelated} onClose={() => setRelatedId('')}
+          canNavigate={(id) => project.rows.some((row) => row.id === id)} />
+      ) : <aside className="inspector">
         <h3 className="inline">
           {draft?.create ? 'New object' : draft?.relation ? 'Connect' : 'Properties'}
           <span />
@@ -1856,7 +1972,7 @@ function Studio() {
         ) : (
           <div className="hint">Select a node, connection or file to inspect its properties.</div>
         )}
-      </aside>
+      </aside>}
       <footer className="status inline">
         <span>{status}</span>
         {!!blockers?.length && (
@@ -2115,11 +2231,11 @@ function PopoutInspectorHost() {
         readOnly={payload.readOnly}
         activeTab={tab}
         onTabChange={setTab}
-        onAutoCommit={async (row) => {
-          api.commitFromPopout?.({ row });
+        onAutoCommit={async (row, version) => {
+          api.commitFromPopout?.({ row, version });
         }}
-        onBatchCommit={async (rows) => {
-          api.commitFromPopout?.({ rows });
+        onBatchCommit={async (rows, version) => {
+          api.commitFromPopout?.({ rows, version });
         }}
       />
     </main>

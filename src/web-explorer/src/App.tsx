@@ -9,7 +9,9 @@ import {
 } from 'react-router-dom';
 import { BehaviorView } from './components/BehaviorView';
 import { DiffSummaryPanel } from './components/DiffSummaryPanel';
-import { FunctionalView } from './components/FunctionalView';
+import { VariantsPanel } from './components/VariantsPanel';
+import { FocusBar, RelatedObjectsPanel, focusFromIndex, focusHighlightIds, useFocusMode } from './components/FunctionFocus';
+import { FunctionalView, type FunctionalFilters } from './components/FunctionalView';
 import { isNativeArchitectureSchema } from './lib/schemaVersion';
 import { HeaderBar } from './components/HeaderBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
@@ -43,6 +45,7 @@ const VALID_VIEWPOINTS = new Set<ViewpointId>([
   'power',
   'behavior',
   'safety',
+  'variants',
 ]);
 
 function normalizeViewpoint(raw: string | undefined): ViewpointId {
@@ -178,6 +181,30 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   const [activeChainId, setActiveChainId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [traceMatrixOpen, setTraceMatrixOpen] = useState(false);
+  const [highlightedVariant, setHighlightedVariant] = useState<string | null>(null);
+  const [filters, setFilters] = useState<FunctionalFilters>({ query: '', tab: 'chains' });
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [panelId, setPanelId] = useState<string | null>(null);
+  const { enter, exit } = useFocusMode<{
+    filters: FunctionalFilters; selectedEntityId: string | null; tracedRootId: string | null;
+    activeChainId: string | null; panelId: string | null; highlightedVariant: string | null;
+  }>();
+  useEffect(() => {
+    exit();
+    setPanelId(null);
+    setFocusId(null);
+    setFilters({ query: '', tab: 'chains' });
+    setHighlightedVariant(null);
+  }, [currentSnapshot?.id, exit]);
+  const lookup = useMemo(() => {
+    const index = new Map(payload?.search_index.map((e) => [e.id, e]));
+    return (id: string) => index.get(id);
+  }, [payload]);
+  const focusModel = useMemo(() => focusId
+    ? focusFromIndex(payload?.architecture_views, focusId, lookup) : null, [focusId, payload, lookup]);
+  const panelModel = useMemo(() => panelId
+    ? focusFromIndex(payload?.architecture_views, panelId, lookup) : null, [panelId, payload, lookup]);
+
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
@@ -250,6 +277,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
   }, [basePayload, payload, compareSnapshot?.id, currentSnapshot?.id]);
 
   const traceIds = useMemo(() => {
+    if (focusModel) return new Set(focusHighlightIds(focusModel));
     if (!payload || !tracedRootId) {
       return new Set<string>();
     }
@@ -257,7 +285,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
     const traceIndex =
       inHead || !basePayload ? payload.traceability : basePayload.traceability;
     return traceEntityBidirectional(traceIndex, tracedRootId).visitedIds;
-  }, [payload, basePayload, tracedRootId]);
+  }, [payload, basePayload, tracedRootId, focusModel]);
 
   const { highlightedNodeIds, highlightedEdgeIds } = useMemo(() => {
     if (!payload) {
@@ -270,12 +298,12 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
       payload,
       activeViewpoint,
       traceIds,
-      activeViewpoint === 'functional' ? activeChainId : null,
+      activeViewpoint === 'functional' && !focusModel ? activeChainId : null,
     );
-  }, [payload, activeViewpoint, traceIds, activeChainId]);
+  }, [payload, activeViewpoint, traceIds, activeChainId, focusModel]);
 
   const traceActive =
-    (Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId)) &&
+    (Boolean(focusModel) || Boolean(tracedRootId) || Boolean(activeViewpoint === 'functional' && activeChainId)) &&
     (highlightedNodeIds.size > 0 || highlightedEdgeIds.size > 0);
 
   const navigateToSnapshot = useCallback(
@@ -446,6 +474,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
         counts={payload?.meta.counts}
         isSchema12={isNativeArchitectureSchema(payload?.meta.project_schema_version)}
         projectSchemaVersion={payload?.meta.project_schema_version}
+        variantCount={payload?.variants?.variants.length}
         blockerCount={payload?.readiness?.release_blockers.length}
       />
 
@@ -474,6 +503,25 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
           basePayload={basePayload}
           onFocusEntity={handleJumpToEntity}
           onClearDiff={() => handleCompareChange(null)}
+        />
+      )}
+
+      {focusId && payload && (
+        <FocusBar model={focusModel} entityId={focusId} panelOpen={panelId === focusId}
+          error={focusModel ? undefined : 'No related-object data in this snapshot.'}
+          onTogglePanel={() => setPanelId(panelId === focusId ? null : focusId)}
+          onExit={() => {
+            const saved = exit();
+            setFocusId(null);
+            if (!saved) return;
+            setFilters(saved.filters);
+            setPanelId(saved.panelId);
+            setSelectedEntityId(saved.selectedEntityId);
+            setTracedRootId(saved.tracedRootId);
+            setActiveChainId(saved.activeChainId);
+            setHighlightedVariant(saved.highlightedVariant);
+            navigateToSnapshot(currentSnapshot.dataset, currentSnapshot.release, currentSnapshot.variant, 'functional');
+          }}
         />
       )}
 
@@ -506,6 +554,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               )}
               {activeViewpoint === 'functional' && (
                 <FunctionalView
+                  focusId={focusModel?.entityId}
                   snapshotId={currentSnapshot.id}
                   compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
@@ -518,6 +567,15 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   traceActive={traceActive}
                   onSelectEntity={handleSelectEntity}
                   onSelectChain={handleSelectChain}
+                  filters={filters}
+                  onFilters={setFilters}
+                  onShowRelated={setPanelId}
+                  onFocus={(id) => {
+                    enter(() => ({ filters, selectedEntityId, tracedRootId, activeChainId, panelId, highlightedVariant }));
+                    setFilters({ ...filters, query: '' });
+                    setFocusId(id);
+                    setPanelId(id);
+                  }}
                 />
               )}
               {activeViewpoint === 'network' && (
@@ -537,6 +595,7 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               )}
               {activeViewpoint === 'physical' && (
                 <PhysicalView
+                  focusId={focusModel?.entityId}
                   snapshotId={currentSnapshot.id}
                   compareSnapshotId={compareSnapshot?.id ?? null}
                   payload={payload}
@@ -572,6 +631,10 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
                   onJumpToEntity={handleJumpToEntity}
                 />
               )}
+              {activeViewpoint === 'variants' && (
+                <VariantsPanel payload={payload.variants} selectedVariant={highlightedVariant}
+                  onSelectVariant={setHighlightedVariant} onSelectEntity={handleJumpToEntity} />
+              )}
               {activeViewpoint === 'safety' && (
                 <SafetyView
                   snapshotId={currentSnapshot.id}
@@ -583,7 +646,13 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               )}
             </div>
 
-            {selectedEntityId && (
+            {panelId && (
+              <RelatedObjectsPanel className="m-2 w-80 shrink-0" model={panelModel}
+                error={panelModel ? undefined : 'No related-object data in this snapshot.'}
+                onNavigate={(id) => { setPanelId(null); handleJumpToEntity(id); }}
+                onClose={() => setPanelId(null)} />
+            )}
+            {!panelId && selectedEntityId && (
               <InspectorDrawer
                 entityId={selectedEntityId}
                 payload={payload}

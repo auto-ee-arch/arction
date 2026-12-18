@@ -7,6 +7,9 @@ import {
   type CanvasEdgeInput,
   type CanvasNodeInput,
 } from './ArchitectureCanvas';
+import { FocusActions } from './FunctionFocus';
+
+export type FunctionalFilters = { query: string; tab: 'chains' | 'functions' };
 
 interface FunctionalViewProps {
   snapshotId: string;
@@ -19,7 +22,12 @@ interface FunctionalViewProps {
   highlightedNodeIds: Set<string>;
   highlightedEdgeIds: Set<string>;
   traceActive: boolean;
+  focusId?: string | null;
   onSelectEntity: (entityId: string) => void;
+  filters?: FunctionalFilters;
+  onFilters?: (filters: FunctionalFilters) => void;
+  onShowRelated?: (id: string) => void;
+  onFocus?: (id: string) => void;
   onSelectChain: (chainId: string | null) => void;
 }
 
@@ -34,13 +42,22 @@ export function FunctionalView({
   highlightedNodeIds,
   highlightedEdgeIds,
   traceActive,
+  focusId,
   onSelectEntity,
   onSelectChain,
+  filters,
+  onFilters,
+  onShowRelated,
+  onFocus,
 }: FunctionalViewProps) {
-  const [chainQuery, setChainQuery] = useState('');
-  const [sidebarTab, setSidebarTab] = useState<'chains' | 'functions'>('chains');
+  const [local, setLocal] = useState<FunctionalFilters>({ query: '', tab: 'chains' });
+  const current = filters ?? local;
+  const { query: chainQuery, tab: sidebarTab } = current;
+  const setChainQuery = (query: string) => (onFilters ?? setLocal)({ ...current, query });
+  const setSidebarTab = (tab: FunctionalFilters['tab']) => (onFilters ?? setLocal)({ ...current, tab });
   const vp = payload.viewpoints.functional;
   const functions = vp.functions ?? [];
+  const relatedSupported = !!payload.architecture_views?.related_objects && onShowRelated && onFocus;
 
   const filteredFunctions = useMemo(() => {
     const q = chainQuery.trim().toLowerCase();
@@ -131,8 +148,9 @@ export function FunctionalView({
         }
       }
     }
-    return Array.from(map.values());
-  }, [vp.nodes, basePayload, diffResult]);
+    const nodes = Array.from(map.values());
+    return focusId ? nodes.filter(n => highlightedNodeIds.has(n.id)) : nodes;
+  }, [vp.nodes, basePayload, diffResult, focusId, highlightedNodeIds]);
 
   const canvasEdges: CanvasEdgeInput[] = useMemo(() => {
     const edges: CanvasEdgeInput[] = vp.edges.map((e) => ({
@@ -165,13 +183,15 @@ export function FunctionalView({
         }
       }
     }
-    return edges;
-  }, [vp.edges, basePayload, diffResult]);
+    return focusId
+      ? edges.filter(e => highlightedNodeIds.has(e.source) && highlightedNodeIds.has(e.target))
+      : edges;
+  }, [vp.edges, basePayload, diffResult, focusId, highlightedNodeIds]);
 
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
       {/* Functional Chains & Decomposition Sidebar */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:w-80 lg:border-b-0 lg:border-r">
+      <aside className="flex max-h-[45%] w-full shrink-0 flex-col border-b lg:max-h-full border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:w-80 lg:border-b-0 lg:border-r">
         {functions.length > 0 && (
           <div className="flex border-b border-slate-200 px-2 pt-1.5 text-xs dark:border-slate-800">
             <button
@@ -279,6 +299,15 @@ export function FunctionalView({
                     <p className="mt-1 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
                       {fn.description}
                     </p>
+                  )}
+                  {isSelected && relatedSupported && focusId !== fn.id && (
+                    <FocusActions
+                      className="mt-2"
+                      entityId={fn.id}
+                      kind="function"
+                      onShow={onShowRelated}
+                      onFocus={onFocus}
+                    />
                   )}
                   {!!fn.component_refs?.length && (
                     <div className="mt-2 flex flex-wrap gap-1">
@@ -399,6 +428,16 @@ export function FunctionalView({
                 {/* Breakdown & Steps when selected */}
                 {isSelected && (
                   <div className="mt-2.5 space-y-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                    {relatedSupported && focusId !== chain.id && (
+                      <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                        <FocusActions
+                          entityId={chain.id}
+                          kind="chain"
+                          onShow={onShowRelated}
+                          onFocus={onFocus}
+                        />
+                      </div>
+                    )}
                     <div>
                       <div className="text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
                         Latency Breakdown
@@ -444,7 +483,7 @@ export function FunctionalView({
       </aside>
 
       {/* Functional Graph Canvas */}
-      <div className="min-h-[360px] flex-1">
+      <div className="min-h-0 min-w-0 flex-1">
         <ArchitectureCanvas
           snapshotId={snapshotId}
           viewpoint="functional"
@@ -454,7 +493,7 @@ export function FunctionalView({
           highlightedNodeIds={highlightedNodeIds}
           highlightedEdgeIds={highlightedEdgeIds}
           traceActive={traceActive}
-          cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
+          cacheTag={[compareSnapshotId, focusId].filter(Boolean).join(':')}
           onSelectNode={onSelectEntity}
         />
       </div>

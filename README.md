@@ -6,6 +6,10 @@
 
 [Arction Studio](src/desktop/README.md) creates new projects and opens existing local folders or `arction.yaml` for offline editing. Start with requirements, decompose functions and preview generated interfaces, topology, deployment and variants. Save incomplete designs and resolve errors before releasing. Use the canvas or schema-driven forms to change the source model, preview variants, review the YAML diff and save to the original files. The static Web Explorer remains read-only.
 
+## Arction 0.7
+
+The [Schema 1.4 workflow and verification guide](docs/arction-0.7.md) covers safety evidence, hierarchical function wiring, cross-view focus, requirement review and multi-variant checks in Studio and Web Explorer 2.4.0.
+
 ## Arction 0.4
 
 See the [Schema 1.2 migration, release and validation guide](docs/arction-0.4.md).
@@ -15,7 +19,7 @@ See the [Schema 1.2 migration, release and validation guide](docs/arction-0.4.md
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
 2. **Text as SSOT, Compiled Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
 3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, and optional `safety/`), enforced by the loader and per-layer JSON Schemas.
-4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 17 automotive DRC rules run before any export or merge.
+4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 28 built-in DRC rules run before any export or merge.
 
 ## Quick Start (Docker)
 
@@ -31,7 +35,7 @@ docker compose run --rm dev arction init designs/vehicle --scope vehicle --varia
 # Stage 1-2: Validate schema, references, uniqueness, and variant expressions across all trims
 docker compose run --rm dev arction check examples/auto_headlight_poc --all-variants
 
-# Stage 3: Run all 17 automotive DRC rules (Network, Hardware/Harness, Power, Safety, Behavior/Timing)
+# Stage 3: Run the built-in DRC suite across all modeling domains
 docker compose run --rm dev arction drc examples/auto_headlight_poc --strict --all-variants
 
 # Phase 3 MBSE & Digital Thread commands
@@ -194,15 +198,26 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-003` | Network | Orphan signals and unrouted cross-ECU signals |
 | `DRC-NET-004` | Network | Ethernet / SOME/IP VLAN, ECU IP, multicast, UDP/TCP port, and ISO/SAE 21434 `security_zone` cross-zone isolation |
 | `DRC-NET-005` | Network | Unused Ethernet ports, incomplete pin and harness mappings, and VLAN reachability for services on mapped domains |
+| `DRC-NET-006` | Network | Controller and transceiver port compatibility, capacity and shared groups |
+| `DRC-NET-007` | Network | LIN membership, schedule, load and polling |
+| `DRC-NET-008` | Network | Routing reachability, loops, conversions and duplicate senders |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
 | `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
 | `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |
 | `DRC-PWR-001` | Power | Downstream ECU current vs. derated `FuseChannel` rating (default 0.8x; primary & redundant) |
+| `DRC-RES-001` | Resources | Operating-mode power budgets, redundant supply and hardware I/O allocations |
 | `DRC-SAF-001` | Safety | ISO 26262 ASIL capability (`component.asil <= partition_asil <= ecu.asil_capability`) |
 | `DRC-SAF-002` | Safety | E2E protection profile + packed CRC & Alive Counter signals on safety frames |
 | `DRC-SAF-003` | Safety | Mixed-ASIL Freedom from Interference (FFI) distinct partition isolation |
 | `DRC-SAF-004` | Safety | End-to-end FunctionalChain WCRT latency budget (ISO 11898-1 CAN/CAN-FD RTA + WCET + gateway/RPC) |
 | `DRC-SAF-005` | Safety | Redundancy independence (dual power feeds, redundant allocations & chain paths; common-cause SPF) |
+| `DRC-SAF-006` | Safety | ASIL capability, decomposition and independence evidence |
+| `DRC-SAF-007` | Safety | Valid evidence for verified safety mechanisms |
+| `DRC-SAF-008` | Safety | Dependent failures and common causes |
+| `DRC-SAF-009` | Safety | Missing and inconsistent FMEDA inputs |
+| `DRC-SAF-010` | Safety | Reopened FMEA reviews after evidence expiry |
+| `DRC-SAF-011` | Safety | HARA approvals with missing or stale input hashes |
+| `DRC-VAR-001` | Variants | Feature constraints and trim consistency |
 | `DRC-BEH-001` | Behavior | State machine reachability, dead-end states, determinism, and `SYSTEM_POWER` uniqueness |
 | `DRC-BEH-002` | Behavior | Behavioral sequence consistency with referenced FunctionalChain steps |
 | `DRC-TIM-001` | Timing | Explicit E2E/reaction WCRT, jitter, and mode-transition timing constraints |
@@ -240,7 +255,7 @@ arction/
 │   │   ├── analysis/                 # Davis (2007) ISO 11898-1 WCRT latency, FMEA/FTA MOCUS safety, ASPICE traceability
 │   │   ├── connectors/               # SysML v2 REST push client & ALM providers (Jira, Codebeamer, Polarion, file)
 │   │   ├── benchmarks/               # Lazy-loaded 52-ECU / 1,050+ signal scale generator
-│   │   ├── drc/                      # Pluggable DRC engine (17 rules across NET, HW, PWR, SAF, BEH and TIM)
+│   │   ├── drc/                      # Pluggable DRC engine (28 rules across NET, HW, PWR, RES, SAF, BEH, TIM and VAR)
 │   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON v2.1, SysML v2, ECAD harness (CSV/KBL), bundles
 │   │   └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
 │   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)

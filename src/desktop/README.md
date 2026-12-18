@@ -2,6 +2,8 @@
 
 Studio creates and edits one local architecture at a time. Use **Open project folder** or **Select arction.yaml**. The Windows x64 installer includes Electron, the offline UI and a frozen Python engine. No Docker service, network connection or external interpreter is required.
 
+The [Arction 0.7 guide](../../docs/arction-0.7.md) walks through Schema 1.4 upgrades, safety evidence and review, requirement decomposition, function focus, port wiring and variant verification. Use **Upgrade to 1.4** for a reviewed upgrade of a Schema 1.2 or 1.3 project.
+
 ## Create a project
 
 Choose **New Architecture**, enter a project name and select its parent folder. Select a scope, enter one or more variant names and choose **Decide later** for a blank design. Alternatively, generate controllers with a shared bus or an Ethernet backbone and local buses. Review the project before creating it. Studio lists the last five successfully opened projects in the local profile.

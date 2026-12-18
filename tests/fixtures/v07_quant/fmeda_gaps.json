@@ -1,0 +1,24 @@
+{
+  "fmeda_entries": [
+    {
+      "id": "fmeda:gap.unknown_fit",
+      "element_ref": "ecu:ecu_1_2",
+      "fit_provenance": "unknown",
+      "failure_modes": [
+        {"mode": "ram", "distribution_pct": 70, "classification": "residual",
+         "mechanism_ref": "smech:ref.ecc", "provenance": "supplier"},
+        {"mode": "io", "distribution_pct": 30, "classification": "safe", "provenance": "unknown"}
+      ]
+    },
+    {
+      "id": "fmeda:gap.open_distribution",
+      "element_ref": "ecu:ecu_1_3",
+      "total_fit": 10,
+      "fit_provenance": "supplier",
+      "failure_modes": [
+        {"mode": "a", "distribution_pct": 60, "classification": "single_point", "provenance": "supplier"},
+        {"mode": "b", "distribution_pct": 39.9, "classification": "safe", "provenance": "supplier"}
+      ]
+    }
+  ]
+}

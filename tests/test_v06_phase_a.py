@@ -53,9 +53,9 @@ runner = CliRunner()
 
 
 def test_native_schema_predicate_and_version_bounds() -> None:
-    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5")
-    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.5"
-    assert DEFAULT_SCHEMA_VERSION == "1.5"
+    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6")
+    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.6"
+    assert DEFAULT_SCHEMA_VERSION == "1.6"
 
     assert is_native_architecture_schema("1.0") is False
     assert is_native_architecture_schema("1.1") is False
@@ -63,6 +63,7 @@ def test_native_schema_predicate_and_version_bounds() -> None:
     assert is_native_architecture_schema("1.3") is True
     assert is_native_architecture_schema("1.4") is True
     assert is_native_architecture_schema("1.5") is True
+    assert is_native_architecture_schema("1.6") is True
     assert is_native_architecture_schema("2.0") is True
     assert is_native_architecture_schema(None) is False
     assert is_native_architecture_schema("invalid") is False
@@ -71,7 +72,8 @@ def test_native_schema_predicate_and_version_bounds() -> None:
     assert is_future_schema_version("1.3") is False
     assert is_future_schema_version("1.4") is False
     assert is_future_schema_version("1.5") is False
-    assert is_future_schema_version("1.6") is True
+    assert is_future_schema_version("1.6") is False
+    assert is_future_schema_version("1.7") is True
     assert is_future_schema_version("2.0") is True
 
 
@@ -432,22 +434,22 @@ def test_schema_1_2_to_1_3_migration_idempotent_and_rollback(
     cli_res = runner.invoke(app, ["migrate", str(root), "--apply", "--yes"])
     assert cli_res.exit_code == 0
 
-    # Future schema (> 1.5) triggers LOAD-FUTURE-SCHEMA read-only mode
-    future_dir = shutil.copytree(root, tmp_path / "future_1_6")
+    # Future schema (> 1.6) triggers LOAD-FUTURE-SCHEMA read-only mode
+    future_dir = shutil.copytree(root, tmp_path / "future_1_7")
     f_cfg = future_dir / "arction.yaml"
     f_cfg.write_text(
-        f_cfg.read_text(encoding="utf-8").replace("'1.3'", "'1.6'").replace('"1.3"', '"1.6"'),
+        f_cfg.read_text(encoding="utf-8").replace("'1.3'", "'1.7'").replace('"1.3"', '"1.7"'),
         encoding="utf-8",
     )
-    if parse(f_cfg.read_text(encoding="utf-8")).get("schema_version") != "1.6":
+    if parse(f_cfg.read_text(encoding="utf-8")).get("schema_version") != "1.7":
         f_cfg.write_text(
             f_cfg.read_text(encoding="utf-8").replace(
-                "schema_version: 1.3", "schema_version: '1.6'"
+                "schema_version: 1.3", "schema_version: '1.7'"
             ),
             encoding="utf-8",
         )
     before_future = read_sources(future_dir)
     session = ProjectSession(future_dir)
     assert session.read_only is True
-    assert session.state()["future_schema_version"] == "1.6"
+    assert session.state()["future_schema_version"] == "1.7"
     assert read_sources(future_dir) == before_future

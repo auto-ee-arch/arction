@@ -62,8 +62,14 @@ from arction.exporters.graph_json import build_graph_json_payload
 from arction.schema.deployment import SCHEMA_1_5_DEPLOYMENT_COLLECTIONS
 from arction.schema.interfaces import SCHEMA_1_5_INTERFACE_COLLECTIONS
 from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
-from arction.schema.security import SCHEMA_1_5_SECURITY_COLLECTIONS
-from arction.schema.topology import SCHEMA_1_5_TOPOLOGY_COLLECTIONS
+from arction.schema.security import (
+    SCHEMA_1_5_SECURITY_COLLECTIONS,
+    SCHEMA_1_6_SECURITY_COLLECTIONS,
+)
+from arction.schema.topology import (
+    SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+    SCHEMA_1_6_TOPOLOGY_COLLECTIONS,
+)
 
 NESTED = ("channels", "connectors", "wires", "splices", "inline_connectors")
 # Object kinds that only exist in Schema 1.4 (ADR 0039); hidden from 1.2/1.3 authoring.
@@ -75,6 +81,13 @@ SCHEMA_1_5_KINDS = frozenset(
         *SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
         *SCHEMA_1_5_DEPLOYMENT_COLLECTIONS,
         *SCHEMA_1_5_SECURITY_COLLECTIONS,
+    }
+)
+# Object kinds that only exist in Schema 1.6 (ADR 0049); hidden from <= 1.5 authoring.
+SCHEMA_1_6_KINDS = frozenset(
+    {
+        *SCHEMA_1_6_TOPOLOGY_COLLECTIONS,
+        *SCHEMA_1_6_SECURITY_COLLECTIONS,
     }
 )
 ValidationStatus = Literal["fresh", "pending", "cancelled", "stale"]
@@ -695,6 +708,8 @@ class ProjectSession:
                 layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_4_KINDS}
             if not schema_at_least(schema_ver, "1.5"):
                 layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_5_KINDS}
+            if not schema_at_least(schema_ver, "1.6"):
+                layers = {k: v for k, v in layers.items() if k not in SCHEMA_1_6_KINDS}
             return {
                 **self.state(),
                 "schemas": NATIVE_SCHEMAS if native else SCHEMAS,

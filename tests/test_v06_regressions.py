@@ -263,10 +263,10 @@ def test_reg_014_migration_1_2_to_1_3_idempotency_rollback_and_future_guard(
     assert loaded.errors == []
     assert loaded.config.schema_version == "1.3"
 
-    # Future schema > 1.5 triggers LOAD-FUTURE-SCHEMA read-only mode & leaves disk untouched
+    # Future schema > 1.6 triggers LOAD-FUTURE-SCHEMA read-only mode & leaves disk untouched
     future_root = _copy_example1(tmp_path, "reg014_future")
     manifest_p = future_root / "arction.yaml"
-    future_text = manifest_p.read_text(encoding="utf-8").replace("1.2", "1.6", 1)
+    future_text = manifest_p.read_text(encoding="utf-8").replace("1.2", "1.7", 1)
     manifest_p.write_text(future_text, encoding="utf-8")
     orig_bytes = manifest_p.read_bytes()
 

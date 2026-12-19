@@ -9,10 +9,10 @@ from pydantic import Field, model_validator
 
 from arction.schema.common import Identifier, StrictModel
 
-SUPPORTED_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5")
-MAX_SUPPORTED_SCHEMA_VERSION: Literal["1.5"] = "1.5"
-DEFAULT_SCHEMA_VERSION: Literal["1.5"] = "1.5"
-NATIVE_SCHEMA_VERSIONS: tuple[str, ...] = ("1.2", "1.3", "1.4", "1.5")
+SUPPORTED_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6")
+MAX_SUPPORTED_SCHEMA_VERSION: Literal["1.6"] = "1.6"
+DEFAULT_SCHEMA_VERSION: Literal["1.6"] = "1.6"
+NATIVE_SCHEMA_VERSIONS: tuple[str, ...] = ("1.2", "1.3", "1.4", "1.5", "1.6")
 _SEMVER_RE = re.compile(r"^\d+(?:\.\d+)+$")
 
 
@@ -217,7 +217,7 @@ class ArctionConfig(StrictModel):
     design_scope: str | None = Field(default=None, min_length=1)
     author: str = ""
     project_version: str = ""
-    schema_version: Literal["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"] = "1.0"
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"] = "1.0"
     description: str = ""
     architecture_scope: ArchitectureScope | None = None
     release_policy: ReleasePolicy | None = None

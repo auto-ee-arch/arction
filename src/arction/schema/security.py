@@ -7,26 +7,38 @@ levels use `CyberAssuranceLevel` (`QM_CYBER`, `CAL1`-`CAL4`) rather than `ASIL`.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from arction.schema.common import (
     BusId,
     CyberAssetId,
     CybersecurityGoalId,
+    DiagnosticPathId,
     EcuId,
+    Identifier,
     IdpsPipelineId,
+    OtaCampaignId,
     ReqId,
     SecurityAccessRuleId,
     SecurityControlId,
     SecurityDataFlowId,
     SecurityZoneId,
+    SequenceId,
+    StateMachineId,
     StrictModel,
     ThreatScenarioId,
     TrustBoundaryId,
     VariantSpec,
     VerificationEvidenceId,
+    omit_default_fields,
 )
 
 CyberAssuranceLevel = Literal["QM_CYBER", "CAL1", "CAL2", "CAL3", "CAL4"]
@@ -198,8 +210,46 @@ class IdpsPipeline(SecurityEntity):
     asset_refs: list[CyberAssetId] = Field(default_factory=list)
 
 
+class OtaPackage(StrictModel):
+    """Single target ECU software package inside an offline OTA campaign (Schema 1.6, ADR 0053)."""
+
+    target_ecu_ref: EcuId
+    target_version: str = Field(min_length=1)
+    depends_on_ecu_refs: list[EcuId] = Field(default_factory=list)
+    rollback_supported: bool = True
+    power_loss_recovery_state: Identifier | None = None
+    signature_control_ref: SecurityControlId | None = None
+
+
+class OtaTransitionCondition(StrictModel):
+    """Precondition and diagnostic interlock guard for an OTA state transition (Schema 1.6)."""
+
+    from_state: Identifier
+    to_state: Identifier
+    requires_park_confirmed: bool = False
+    requires_driver_consent: bool = False
+    blocks_if_diag_active: bool = False
+    evidence_refs: list[VerificationEvidenceId] = Field(default_factory=list)
+
+
+class OtaCampaign(SecurityEntity):
+    """Offline OTA orchestration campaign reusing StateMachine, Sequence, and DiagnosticPath."""
+
+    id: OtaCampaignId
+    master_ecu_ref: EcuId
+    downloader_ecu_ref: EcuId
+    state_machine_ref: StateMachineId
+    sequence_ref: SequenceId | None = None
+    diagnostic_interlock_path_refs: list[DiagnosticPathId] = Field(default_factory=list)
+    packages: list[OtaPackage] = Field(default_factory=list)
+    transition_conditions: list[OtaTransitionCondition] = Field(default_factory=list)
+
+
+SCHEMA_1_6_SECURITY_COLLECTIONS: tuple[str, ...] = ("ota_campaigns",)
+
+
 class SecurityFile(StrictModel):
-    """Allowed top-level structure for YAML files under security/ (Schema 1.5)."""
+    """Allowed top-level structure for YAML files under security/ (Schema 1.5-1.6)."""
 
     security_zones: list[SecurityZone] = Field(default_factory=list)
     trust_boundaries: list[TrustBoundary] = Field(default_factory=list)
@@ -210,6 +260,11 @@ class SecurityFile(StrictModel):
     cybersecurity_goals: list[CybersecurityGoal] = Field(default_factory=list)
     security_controls: list[SecurityControl] = Field(default_factory=list)
     idps_pipelines: list[IdpsPipeline] = Field(default_factory=list)
+    ota_campaigns: list[OtaCampaign] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_6_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_6_SECURITY_COLLECTIONS)
 
 
 SCHEMA_1_5_SECURITY_COLLECTIONS: tuple[str, ...] = (

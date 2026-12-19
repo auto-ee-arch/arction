@@ -121,14 +121,15 @@ class _Context:
         g = self.graph
         for coll in (
             g.requirements, g.functions, g.components, g.chains, g.signals, g.services,
-            g.frames, g.pdus, g.ecus, g.buses, g.nm_clusters, g.allocations, g.comm_bindings,
+            g.frames, g.pdus, g.ecus, g.buses, g.nm_clusters, g.bom_catalog,
+            g.allocations, g.comm_bindings,
             g.routings, g.service_endpoints, g.service_instances, g.ethernet_flows,
             g.diagnostic_services, g.diagnostic_paths, g.power_domains, g.fuse_channels,
             g.safety_goals, g.safety_mechanisms, g.timing_constraints, g.sequences, g.fsrs,
             g.tsrs, g.fmeda_entries, g.fault_scenarios, g.common_cause_groups,
             g.security_zones, g.trust_boundaries, g.access_rules, g.cyber_assets,
             g.security_data_flows, g.threat_scenarios, g.cybersecurity_goals,
-            g.security_controls, g.idps_pipelines,
+            g.security_controls, g.idps_pipelines, g.ota_campaigns,
         ):
             obj = coll.get(entity_id)
             if obj is not None:

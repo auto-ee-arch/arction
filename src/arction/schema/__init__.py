@@ -71,12 +71,15 @@ from arction.schema.project import (
     DRCSettings,
     SysmlSettings,
 )
-from arction.schema.requirements import RequirementsFile, RequirementStub
+from arction.schema.requirements import ExternalReqLink, RequirementsFile, RequirementStub
 from arction.schema.safety import FmeaRating, SafetyFile
 from arction.schema.security import (
     CyberAsset,
     CybersecurityGoal,
     IdpsPipeline,
+    OtaCampaign,
+    OtaPackage,
+    OtaTransitionCondition,
     SecurityAccessRule,
     SecurityControl,
     SecurityDataFlow,
@@ -87,6 +90,7 @@ from arction.schema.security import (
 )
 from arction.schema.topology import (
     ECU,
+    BomCatalogItem,
     BusInterface,
     Connector,
     EthernetEndpoint,
@@ -115,6 +119,7 @@ __all__ = [
     "ArchitectureScope",
     "ArctionConfig",
     "BaseEntity",
+    "BomCatalogItem",
     "BusInterface",
     "ChannelType",
     "CommunicationBinding",
@@ -137,6 +142,7 @@ __all__ = [
     "EthernetLink",
     "EthernetPort",
     "EthernetSwitch",
+    "ExternalReqLink",
     "FeatureFlag",
     "FmeaRating",
     "Frame",
@@ -161,6 +167,9 @@ __all__ = [
     "LogicalComponent",
     "NetworkBus",
     "NmCluster",
+    "OtaCampaign",
+    "OtaPackage",
+    "OtaTransitionCondition",
     "Pdu",
     "PduModeTrigger",
     "Pin",

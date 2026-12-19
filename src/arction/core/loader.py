@@ -65,7 +65,11 @@ from arction.schema.project import (
 from arction.schema.project import (
     schema_at_least as schema_at_least,
 )
-from arction.schema.requirements import RequirementsFile, RequirementStub
+from arction.schema.requirements import (
+    SCHEMA_1_6_REQUIREMENT_FIELDS,
+    RequirementsFile,
+    RequirementStub,
+)
 from arction.schema.safety import (
     SCHEMA_1_4_FMEA_FIELDS,
     SCHEMA_1_4_SAFETY_COLLECTIONS,
@@ -90,9 +94,11 @@ from arction.schema.safety import (
 )
 from arction.schema.security import (
     SCHEMA_1_5_SECURITY_COLLECTIONS,
+    SCHEMA_1_6_SECURITY_COLLECTIONS,
     CyberAsset,
     CybersecurityGoal,
     IdpsPipeline,
+    OtaCampaign,
     SecurityAccessRule,
     SecurityControl,
     SecurityDataFlow,
@@ -106,6 +112,9 @@ from arction.schema.topology import (
     SCHEMA_1_5_BUS_FIELDS,
     SCHEMA_1_5_ETH_PORT_FIELDS,
     SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+    SCHEMA_1_6_BOM_ENTITY_FIELDS,
+    SCHEMA_1_6_TOPOLOGY_COLLECTIONS,
+    BomCatalogItem,
     EthernetLink,
     NetworkBus,
     NmCluster,
@@ -186,6 +195,7 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
                 "power_domains",
                 "harnesses",
                 *SCHEMA_1_5_TOPOLOGY_COLLECTIONS,
+                *SCHEMA_1_6_TOPOLOGY_COLLECTIONS,
             }
         ),
     ),
@@ -220,7 +230,9 @@ LAYER_SPECS: tuple[LayerSpec, ...] = (
         directory="security",
         model=SecurityFile,
         schema_filename="security.schema.json",
-        allowed_keys=frozenset(SCHEMA_1_5_SECURITY_COLLECTIONS),
+        allowed_keys=frozenset(
+            (*SCHEMA_1_5_SECURITY_COLLECTIONS, *SCHEMA_1_6_SECURITY_COLLECTIONS)
+        ),
     ),
 )
 
@@ -255,6 +267,7 @@ class LoadedProject:
     power_domains: list[PowerDomain] = field(default_factory=list)
     harnesses: list[Harness] = field(default_factory=list)
     nm_clusters: list[NmCluster] = field(default_factory=list)
+    bom_catalog: list[BomCatalogItem] = field(default_factory=list)
     software_allocations: list[SoftwareAllocation] = field(default_factory=list)
     communication_bindings: list[CommunicationBinding] = field(default_factory=list)
     signal_routings: list[SignalRouting] = field(default_factory=list)
@@ -294,6 +307,8 @@ class LoadedProject:
     cybersecurity_goals: list[CybersecurityGoal] = field(default_factory=list)
     security_controls: list[SecurityControl] = field(default_factory=list)
     idps_pipelines: list[IdpsPipeline] = field(default_factory=list)
+    # Schema 1.6 offline OTA campaigns (ADR 0053)
+    ota_campaigns: list[OtaCampaign] = field(default_factory=list)
     locations: dict[str, SourceLocation] = field(default_factory=dict)
     all_locations: dict[str, list[SourceLocation]] = field(default_factory=dict)
     errors: list[Diagnostic] = field(default_factory=list)
@@ -654,6 +669,10 @@ def load_project(root: Path, *, sources: dict[str, str] | None = None) -> Loaded
                 _reject_schema_1_5_content(
                     raw, spec.directory, rel_file, project, config.schema_version
                 )
+            if not schema_at_least(config.schema_version, "1.6"):
+                _reject_schema_1_6_content(
+                    raw, spec.directory, rel_file, project, config.schema_version
+                )
             try:
                 parsed = spec.model.model_validate(raw)
             except ValidationError as exc:
@@ -718,6 +737,7 @@ def _merge_parsed_file(
         project.power_domains.extend(parsed.power_domains)
         project.harnesses.extend(parsed.harnesses)
         project.nm_clusters.extend(parsed.nm_clusters)
+        project.bom_catalog.extend(parsed.bom_catalog)
         _record_list_locations(raw, "ecus", rel_file, project, nested_key="connectors")
         _record_list_locations(raw, "networks", rel_file, project)
         _record_list_locations(raw, "ethernet_links", rel_file, project)
@@ -730,6 +750,7 @@ def _merge_parsed_file(
             nested_keys=("splices", "inline_connectors", "wires"),
         )
         _record_list_locations(raw, "nm_clusters", rel_file, project)
+        _record_list_locations(raw, "bom_catalog", rel_file, project)
     elif isinstance(parsed, DeploymentFile):
         project.software_allocations.extend(parsed.software_allocations)
         project.communication_bindings.extend(parsed.communication_bindings)
@@ -763,7 +784,7 @@ def _merge_parsed_file(
             getattr(project, key).extend(getattr(parsed, key))
             _record_list_locations(raw, key, rel_file, project)
     elif isinstance(parsed, SecurityFile):
-        for key in SCHEMA_1_5_SECURITY_COLLECTIONS:
+        for key in (*SCHEMA_1_5_SECURITY_COLLECTIONS, *SCHEMA_1_6_SECURITY_COLLECTIONS):
             getattr(project, key).extend(getattr(parsed, key))
             _record_list_locations(raw, key, rel_file, project)
 
@@ -1061,6 +1082,69 @@ def _reject_schema_1_5_content(
         for key in SCHEMA_1_5_DEPLOYMENT_COLLECTIONS:
             if key in raw:
                 found.append(((key,), f"Collection '{key}'"))
+
+    for path, what in found:
+        entity_id: str | None = None
+        if len(path) >= 2 and isinstance(path[0], str) and isinstance(path[1], int):
+            row_obj = raw[path[0]][path[1]]
+            candidate = row_obj.get("id")
+            entity_id = candidate if isinstance(candidate, str) else None
+        project.errors.append(
+            Diagnostic(
+                code="LOAD-SCHEMA-VERSION",
+                message=f"{what} in schema {schema_version} project {hint}",
+                location=_locate_error_path(raw, path, rel_file),
+                entity_id=entity_id,
+            )
+        )
+
+
+def _reject_schema_1_6_content(
+    raw: dict[str, Any],
+    directory: str,
+    rel_file: str,
+    project: LoadedProject,
+    schema_version: str,
+) -> None:
+    """Keep pre-1.6 projects compatible with Arction 0.8 by rejecting Schema 1.6-only content.
+
+    Reported as ``LOAD-SCHEMA-VERSION`` with explicit migration guidance (ADR 0049).
+    """
+    hint = (
+        "requires schema_version '1.6'. Run 'arction migrate --target 1.6 --apply' "
+        "or use Upgrade to 1.6 in Studio."
+    )
+    found: list[tuple[tuple[int | str, ...], str]] = []
+
+    def rows(key: str) -> list[tuple[int, dict[str, Any]]]:
+        seq = raw.get(key)
+        if not isinstance(seq, list):
+            return []
+        return [(i, row) for i, row in enumerate(seq) if isinstance(row, dict)]
+
+    if directory == "requirements":
+        for idx, row in rows("requirements"):
+            for fld in SCHEMA_1_6_REQUIREMENT_FIELDS:
+                if fld in row:
+                    found.append((("requirements", idx, fld), f"Requirement field '{fld}'"))
+    elif directory == "topology":
+        for key in SCHEMA_1_6_TOPOLOGY_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Collection '{key}'"))
+        for col_name, label in (
+            ("ecus", "ECU"),
+            ("networks", "NetworkBus"),
+            ("ethernet_links", "EthernetLink"),
+            ("power_domains", "PowerDomain"),
+        ):
+            for idx, row in rows(col_name):
+                for fld in SCHEMA_1_6_BOM_ENTITY_FIELDS:
+                    if fld in row:
+                        found.append(((col_name, idx, fld), f"{label} field '{fld}'"))
+    elif directory == "security":
+        for key in SCHEMA_1_6_SECURITY_COLLECTIONS:
+            if key in raw:
+                found.append(((key,), f"Security collection '{key}'"))
 
     for path, what in found:
         entity_id: str | None = None

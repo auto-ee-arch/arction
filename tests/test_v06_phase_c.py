@@ -296,7 +296,7 @@ def test_dbc_can_and_can_fd_multiplexed_roundtrip_and_unsupported_fields(
     assert rep.exchange.version == "CAN_FD"
     loaded = load_project(imp_dir)
     assert loaded.errors == []
-    assert loaded.config.schema_version == "1.5"
+    assert loaded.config.schema_version == "1.6"
     assert loaded.networks[0].effective_bitrate_bps == 500_000
     imp_frm = loaded.frames[0]
     assert imp_frm.can_id == 0x123
@@ -353,7 +353,7 @@ def test_ldf_2_1_and_2_2_roundtrip_and_unsupported_sections(
 
     loaded = load_project(imp_dir)
     assert loaded.errors == []
-    assert loaded.config.schema_version == "1.5"
+    assert loaded.config.schema_version == "1.6"
     bus = loaded.networks[0]
     assert bus.effective_bitrate_bps == bitrate_bps
     assert bus.lin_master_ref == "ecu:zonal_body"

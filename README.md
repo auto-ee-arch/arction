@@ -11,7 +11,7 @@
 1. **YAML as Authoring Source (SSOT); Industry Formats as Compiled Outputs:** Engineers author modular, strongly typed YAML files in Git; exchange artifacts (`.dbc`, AUTOSAR `.arxml`, C99 pack/unpack headers, Wireshark Lua dissectors, Markdown ICDs, and normalized `graph.json`) are deterministically compiled and never edited by hand.
 2. **Text as SSOT, Compiled Diagrams as Read-Only Views:** All Mermaid diagrams (topology, functional chains, and 2-hop PR diff subgraphs) are generated deterministically from the validated `ArchitectureGraph`—no layout coordinates or graphical round-tripping in source files.
 3. **MBSE Ontology from Day 1:** Strict separation across layered directories (`requirements/`, `functional/` [+ `behavior/`], `interfaces/`, `topology/` [+ `harness/`], `deployment/`, `variants/`, `safety/`, and `security/`), enforced by the loader and per-layer JSON Schemas.
-4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 33 built-in DRC rules run before any export or merge.
+4. **Graph Integrity & Automotive Physics First:** Cross-file references, strict requirement traceability (`req_refs`), 150% $\rightarrow$ 100% variant expressions, unique IDs/CAN IDs/pins, and 34 built-in DRC rules run before any export or merge.
 
 ## Quick Start (Docker)
 
@@ -58,9 +58,17 @@ docker compose run --rm dev arction portal-data examples/auto_headlight_poc --ou
 # Semantically diff two Git refs or directories (per-variant bus loads, breaking changes, safety impact)
 docker compose run --rm dev arction diff HEAD~1 HEAD --repo examples/auto_headlight_poc --format markdown
 
-# Import a legacy DBC or AUTOSAR ARXML database into scaffolded Arction YAML files
+# Import a legacy DBC, AUTOSAR ARXML, or local OMG ReqIF 1.2 file into Arction YAML
 docker compose run --rm dev arction import dbc path/to/legacy.dbc --bus bus:body_can --out imported_arch
 docker compose run --rm dev arction import arxml path/to/system_extract.arxml --out imported_arch
+docker compose run --rm dev arction import reqif path/to/requirements.reqif --project designs/vehicle --preview
+docker compose run --rm dev arction export designs/vehicle --format reqif --out dist/requirements.reqif
+
+# GitHub-native CI validation, PR review summary, local Python SDK batch, and Pareto optimization (v0.9 / Schema 1.6)
+docker compose run --rm dev arction ci-validate designs/vehicle --all-variants --policy architecture --format sarif --out results.sarif
+docker compose run --rm dev arction pr-summary --base origin/main --head HEAD --repo designs/vehicle --out pr-summary.md
+docker compose run --rm dev arction batch ops.json --project designs/vehicle
+docker compose run --rm dev arction optimize designs/vehicle --objective min_max_latency_ms --objective min_known_cost --max-bus-load 70
 
 # Export per-layer JSON Schemas for IDE YAML autocomplete & linting
 docker compose run --rm dev arction schema --out-dir examples/auto_headlight_poc/schema
@@ -198,6 +206,7 @@ docker compose run --rm -e VITE_BASE_PATH=/arction/ web npm run build
 | `DRC-NET-011` | Network | Ethernet cross-VLAN forwarding breakpoints, OTA burst queue overloads, and unassessed time-sync/TSN inputs |
 | `DRC-DIAG-001` | Diagnostics | Strictly offline UDS missing return paths, address conflicts, missing sessions, and unauthorized DTC clear (`0x14`) |
 | `DRC-SEC-001` | Security | ISO/SAE 21434 unpolicied cross-zone flows, conflicting access rules, IDPS receiver/upload gaps, and E2E != auth |
+| `DRC-SEC-002` | Security | Offline OTA orchestration dependency cycles, flashing interlock guards (park/consent/diag busy), and power-loss rollback recovery |
 | `DRC-HW-001` | Hardware | Pin electrical role capability, bus compatibility, and current limits |
 | `DRC-HW-002` | Hardware | Standby-active FunctionalChain wakeup path consistency (`active_in_standby` + `SYSTEM_POWER` states) |
 | `DRC-HW-003` | Hardware | Explicit harness wire pin-role compatibility, ISO 6722 ampacity vs fuse rating, splice/twist checks |
@@ -245,17 +254,19 @@ arction/
 │   └── arction-pr-check.yml      # Reusable 4-stage PR review, optional web build check & release workflow
 ├── src/
 │   ├── arction/
-│   │   ├── cli.py                    # Typer CLI (check, drc, export, diagram, build, slice, diff, import, portal-data, schema, analyze, safety, sysml, alm, trace)
-│   │   ├── cli_commands/             # Phase 3 CLI subcommands (analyze, safety, sysml, alm, trace) & shared CLI helpers
-│   │   ├── schema/                   # Strict Pydantic v2 models for all YAML layers (+ behavior, harness, safety, UDS diagnostics)
-│   │   ├── core/                     # Loader, variant_expr AST, ArchitectureGraph, slicer, semantic diff
-│   │   ├── analysis/                 # Davis (2007) ISO 11898-1 WCRT latency, FMEA/FTA MOCUS safety, ASPICE traceability
+│   │   ├── cli.py                    # Typer CLI (check, drc, ci-validate, pr-summary, batch, optimize, export, diagram, build, slice, diff, import, portal-data, schema, analyze, safety, sysml, alm, trace)
+│   │   ├── cli_commands/             # Modular CLI subcommands (analyze, safety, sysml, alm, trace, ci, migration, alternatives)
+│   │   ├── sdk/                      # Local zero-server Python SDK (`arction.sdk.ArctionWorkspace`, API_VERSION 1.0)
+│   │   ├── schema/                   # Strict Pydantic v2 models for Schema 1.0–1.6 layers (including ReqIF metadata, BOM catalog, offline OTA)
+│   │   ├── core/                     # Loader, variant_expr AST, ArchitectureGraph, slicer, semantic diff, ci_validate, pr_summary
+│   │   ├── analysis/                 # WCRT latency, FMEA/FTA MOCUS safety, BOM cost, Pareto multi-objective optimizer, offline OTA, traceability
 │   │   ├── connectors/               # SysML v2 REST push client & ALM providers (Jira, Codebeamer, Polarion, file)
 │   │   ├── benchmarks/               # Lazy-loaded 52-ECU / 1,050+ signal scale generator
-│   │   ├── drc/                      # Pluggable DRC engine (28 rules across NET, HW, PWR, RES, SAF, BEH, TIM and VAR)
-│   │   ├── exporters/                # DBC, LDF, ARXML, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON v2.1, SysML v2, ECAD harness (CSV/KBL), bundles
-│   │   └── importers/                # Legacy DBC & AUTOSAR ARXML -> Arction YAML scaffolders
-│   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer (GitHub Pages)
+│   │   ├── drc/                      # Pluggable DRC engine (34 rules across NET, DIAG, SEC, HW, PWR, RES, SAF, BEH, TIM and VAR)
+│   │   ├── exporters/                # DBC, LDF, ARXML, ReqIF 1.2, C99 headers, Wireshark Lua, ICD (MD/HTML), Mermaid/D2, Graph JSON v2.1, SysML v2, ECAD harness (CSV/KBL), bundles
+│   │   └── importers/                # Legacy DBC, LDF, AUTOSAR ARXML & local OMG ReqIF 1.2 importers
+│   └── web-explorer/                 # Static React Flow + ELK Web Architecture Explorer v2.6.0 & Studio UI
+├── docs/github-actions/              # Reusable GitHub PR review & CI gate template (`arction-pr-review.yml`)
 ├── scripts/                          # Scale benchmark & utility scripts
 ├── examples/
 │   └── auto_headlight_poc/       # Multi-ECU, 2-CAN, 1-Ethernet, 2-trim, Phase 3 MBSE sample monorepo

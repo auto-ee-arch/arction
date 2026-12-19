@@ -28,8 +28,12 @@ from arction.schema.harness import (
 from arction.schema.interfaces import DiagnosticDid, DiagnosticDtc, Frame
 from arction.schema.project import AlmSettings, SysmlSettings
 from arction.schema.safety import SCHEMA_1_4_SAFETY_COLLECTIONS
-from arction.schema.security import SCHEMA_1_5_SECURITY_COLLECTIONS
-from arction.schema.topology import ECU, NetworkBus, PowerDomain
+from arction.schema.security import (
+    SCHEMA_1_5_SECURITY_COLLECTIONS,
+    SCHEMA_1_6_SECURITY_COLLECTIONS,
+    OtaCampaign,
+)
+from arction.schema.topology import ECU, BomCatalogItem, NetworkBus, PowerDomain
 from arction.schema.variants import FeatureFlag, VehicleVariant
 
 _E = TypeVar("_E", bound=BaseEntity)
@@ -258,6 +262,11 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
     ]
     active_uds_ids = {u.id for u in sliced_diag_services}
 
+    sliced_bom_catalog = [
+        bom for bom in project.bom_catalog if _is_active(bom.variants, variant, features)
+    ]
+    active_bom_ids = {bom.id for bom in sliced_bom_catalog}
+
     pre_ecus = [e for e in project.ecus if _is_active(e.variants, variant, features)]
     active_ecu_ids = {e.id for e in pre_ecus}
 
@@ -290,6 +299,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
                     "allowed_vlan_routers": [
                         r for r in b.allowed_vlan_routers if r in active_ecu_ids
                     ],
+                    "bom_refs": [ref for ref in b.bom_refs if ref in active_bom_ids],
                 }
             )
         )
@@ -329,6 +339,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
                     "host_ecu_ref": host_ref,
                     "source_ref": source_ref,
                     "channels": active_channels,
+                    "bom_refs": [ref for ref in p.bom_refs if ref in active_bom_ids],
                 }
             )
         )
@@ -364,6 +375,10 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
                 for iface in ecu.bus_interfaces
             ]
             updates["bus_interfaces"] = pruned_ifaces
+        if ecu.bom_refs:
+            pruned_boms = [ref for ref in ecu.bom_refs if ref in active_bom_ids]
+            if pruned_boms != ecu.bom_refs:
+                updates["bom_refs"] = pruned_boms
         sliced_ecus.append(ecu.model_copy(update=updates) if updates else ecu)
 
     def _endpoint_active(ep: Endpoint) -> bool:
@@ -405,10 +420,15 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
 
     active_harness_ids = {h.id for h in sliced_harnesses}
     sliced_links = [
-        (
-            link.model_copy(update={"harness_ref": None})
-            if link.harness_ref is not None and link.harness_ref not in active_harness_ids
-            else link
+        link.model_copy(
+            update={
+                "harness_ref": (
+                    None
+                    if link.harness_ref is not None and link.harness_ref not in active_harness_ids
+                    else link.harness_ref
+                ),
+                "bom_refs": [ref for ref in link.bom_refs if ref in active_bom_ids],
+            }
         )
         for link in project.ethernet_links
         if _is_active(link.variants, variant, features)
@@ -600,6 +620,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             sliced_networks,
             sliced_links,
             sliced_nm_clusters,
+            sliced_bom_catalog,
             sliced_allocs,
             sliced_bindings,
             sliced_routings,
@@ -632,6 +653,53 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
             for item in getattr(project, key)
             if _is_active(getattr(item, "variants", None), variant, features)
         ]
+    active_diag_path_ids = {dp.id for dp in sliced_diag_paths}
+    active_seq_ids = {s.id for s in sliced_sequences}
+    active_ctrl_ids = {c.id for c in security_slices.get("security_controls", [])}
+    sliced_ota_campaigns: list[OtaCampaign] = []
+    for ota in project.ota_campaigns:
+        if not _is_active(ota.variants, variant, features):
+            continue
+        if (
+            ota.master_ecu_ref not in active_ecu_ids
+            or ota.downloader_ecu_ref not in active_ecu_ids
+            or ota.state_machine_ref not in active_sm_ids
+        ):
+            continue
+        pruned_pkgs = [
+            pkg.model_copy(
+                update={
+                    "depends_on_ecu_refs": [
+                        d for d in pkg.depends_on_ecu_refs if d in active_ecu_ids
+                    ],
+                    "signature_control_ref": (
+                        pkg.signature_control_ref
+                        if pkg.signature_control_ref in active_ctrl_ids
+                        else None
+                    ),
+                }
+            )
+            for pkg in ota.packages
+            if pkg.target_ecu_ref in active_ecu_ids
+        ]
+        sliced_ota_campaigns.append(
+            ota.model_copy(
+                update={
+                    "sequence_ref": (
+                        ota.sequence_ref if ota.sequence_ref in active_seq_ids else None
+                    ),
+                    "diagnostic_interlock_path_refs": [
+                        dp
+                        for dp in ota.diagnostic_interlock_path_refs
+                        if dp in active_diag_path_ids
+                    ],
+                    "packages": pruned_pkgs,
+                }
+            )
+        )
+    for key in SCHEMA_1_6_SECURITY_COLLECTIONS:
+        if key == "ota_campaigns":
+            security_slices[key] = sliced_ota_campaigns
     kept_ids.update(item.id for items in safety_slices.values() for item in items)
     kept_ids.update(item.id for items in security_slices.values() for item in items)
     kept_ids.update(c.id for c in project.constraints)
@@ -661,6 +729,7 @@ def slice_project_variant(project: LoadedProject, variant_id: str) -> LoadedProj
         power_domains=sliced_pdoms,
         harnesses=sliced_harnesses,
         nm_clusters=sliced_nm_clusters,
+        bom_catalog=sliced_bom_catalog,
         software_allocations=sliced_allocs,
         communication_bindings=sliced_bindings,
         signal_routings=sliced_routings,
@@ -908,6 +977,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                         "power_redundant": False,
                         "hardware_channels": [],
                         "bus_interfaces": [],
+                        "bom_refs": [],
                         "req_refs": [],
                         "tags": [],
                         "variants": ["all"],
@@ -1205,6 +1275,18 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
                     if graph.requirements[rid].parent_ref in needed_req_ids
                     else None
                 ),
+                "external_relations": [
+                    rel.model_copy(
+                        update={
+                            "target_req_ref": (
+                                rel.target_req_ref
+                                if rel.target_req_ref in needed_req_ids
+                                else None
+                            )
+                        }
+                    )
+                    for rel in graph.requirements[rid].external_relations
+                ],
             }
         )
         for rid in sorted(needed_req_ids)
@@ -1215,6 +1297,21 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         _strip_variant_expr(io)
         for io in graph.sorted_values(graph.io_allocations)
         if io.ecu_ref == ecu_id and parse_port_ref(io.port_ref)[0] in kept_comp_ids
+    ]
+
+    needed_bom_ids: set[str] = set()
+    for ecu_item in sliced_ecus:
+        needed_bom_ids.update(ecu_item.bom_refs)
+    for bus_item in sliced_buses:
+        needed_bom_ids.update(bus_item.bom_refs)
+    for link_item in kept_links:
+        needed_bom_ids.update(link_item.bom_refs)
+    for pdom_item in sliced_pdoms:
+        needed_bom_ids.update(pdom_item.bom_refs)
+    kept_bom_catalog: list[BomCatalogItem] = [
+        _strip_variant_expr(graph.bom_catalog[bid])
+        for bid in sorted(needed_bom_ids)
+        if bid in graph.bom_catalog
     ]
 
     kept_ids = _collect_surviving_ids(
@@ -1231,6 +1328,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
             sliced_ecus,
             sliced_buses,
             kept_links,
+            kept_bom_catalog,
             kept_allocs,
             kept_bindings,
             kept_routings,
@@ -1270,6 +1368,7 @@ def slice_ecu_graph(graph: ArchitectureGraph, ecu_id: str) -> ArchitectureGraph:
         ethernet_links=kept_links,
         power_domains=sliced_pdoms,
         harnesses=kept_harnesses,
+        bom_catalog=kept_bom_catalog,
         software_allocations=kept_allocs,
         communication_bindings=kept_bindings,
         signal_routings=kept_routings,

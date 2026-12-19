@@ -3,7 +3,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { GitBranch, Scale, Trash2, CheckCircle2, AlertTriangle, Download } from 'lucide-react';
+import { GitBranch, Scale, Trash2, CheckCircle2, AlertTriangle, Download, Sparkles } from 'lucide-react';
+import type { OptimizationReport } from '../types/v09';
 import type { Data, State } from './model';
 import './v08Views.css';
 
@@ -52,6 +53,92 @@ export function AlternativesView({
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // ALT03 Pareto Multi-Objective Optimizer state (ADR 0052)
+  const [optObjectives, setOptObjectives] = useState<string[]>([
+    'min_max_latency_ms',
+    'min_known_cost',
+    'min_spf_count',
+  ]);
+  const [enforceAsil, setEnforceAsil] = useState(true);
+  const [enforceWcrt, setEnforceWcrt] = useState(true);
+  const [maxBusLoad, setMaxBusLoad] = useState('70');
+  const [maxKnownCost, setMaxKnownCost] = useState('');
+  const [lockedEcus, setLockedEcus] = useState<string[]>([]);
+  const [optReport, setOptReport] = useState<OptimizationReport | null>(null);
+
+  const ecuIds = project.rows.filter((r) => r.kind === 'ecus').map((r) => r.id);
+
+  function toggleOptObjective(obj: string) {
+    setOptObjectives((prev) =>
+      prev.includes(obj) ? prev.filter((x) => x !== obj) : [...prev, obj],
+    );
+  }
+
+  function toggleLockedEcu(ecuId: string) {
+    setLockedEcus((prev) =>
+      prev.includes(ecuId) ? prev.filter((x) => x !== ecuId) : [...prev, ecuId],
+    );
+  }
+
+  async function handleRunOptimizer() {
+    if (optObjectives.length === 0) {
+      setErrorMsg('Select at least one optimization objective.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = (await request('optimizer.run', {
+        variant: previewVariant || undefined,
+        objectives: optObjectives,
+        constraints: {
+          enforce_asil: enforceAsil,
+          enforce_wcrt_budget: enforceWcrt,
+          max_bus_load_pct: Number(maxBusLoad) || 70,
+          max_known_cost: maxKnownCost.trim() ? Number(maxKnownCost) : null,
+          locked_ecus: lockedEcus,
+        },
+      })) as OptimizationReport;
+      setOptReport(res);
+      setStatusMsg(
+        res.feasible
+          ? `Found ${res.pareto_frontier.length} Validate-verified Pareto proposal(s) via ${res.search_mode} search (${res.evaluated_count}/${res.search_space_size}).`
+          : `No feasible solution (${res.conflicting_constraints.length} conflicting hard constraint(s)); source model unchanged.`,
+      );
+    } catch (e: any) {
+      setErrorMsg(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAdoptPareto(candidateId: string) {
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await request('optimizer.adopt', {
+        candidate_id: candidateId,
+        variant: previewVariant || undefined,
+        objectives: optObjectives,
+        constraints: {
+          enforce_asil: enforceAsil,
+          enforce_wcrt_budget: enforceWcrt,
+          max_bus_load_pct: Number(maxBusLoad) || 70,
+          max_known_cost: maxKnownCost.trim() ? Number(maxKnownCost) : null,
+          locked_ecus: lockedEcus,
+        },
+      });
+      setStatusMsg(
+        `Adopted Pareto candidate '${candidateId}' as isolated alternative '${res?.alternative?.alt_id}' with optimization provenance.`,
+      );
+      await refreshList();
+    } catch (e: any) {
+      setErrorMsg(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const refreshList = useCallback(async () => {
     try {
@@ -522,6 +609,185 @@ export function AlternativesView({
           ))}
         </div>
       )}
+
+      {/* ALT03: Constraint-Separated Multi-Objective Pareto Optimizer */}
+      <div className="v08-card" data-testid="pareto-optimizer-panel">
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <strong>
+            <Sparkles size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
+            Optimize Architecture — Multi-Objective Pareto Explorer (ALT03)
+          </strong>
+          <span className="v08-badge info">
+            Hard Constraints Separated · Every Proposal Validated
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+          <div>
+            <div className="v08-muted" style={{ fontSize: 12, marginBottom: 4 }}>
+              <strong>Hard Constraints</strong>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={enforceAsil}
+                  onChange={(e) => setEnforceAsil(e.target.checked)}
+                />{' '}
+                Enforce ECU ASIL Capability
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={enforceWcrt}
+                  onChange={(e) => setEnforceWcrt(e.target.checked)}
+                />{' '}
+                Enforce Chain WCRT Budgets
+              </label>
+              <label>
+                Max Bus Load (%){' '}
+                <input
+                  type="number"
+                  aria-label="Max bus load percent"
+                  value={maxBusLoad}
+                  onChange={(e) => setMaxBusLoad(e.target.value)}
+                  style={{ width: 72 }}
+                />
+              </label>
+              <label>
+                Max Known BOM Cost (optional){' '}
+                <input
+                  type="number"
+                  aria-label="Max known BOM cost"
+                  placeholder="no limit"
+                  value={maxKnownCost}
+                  onChange={(e) => setMaxKnownCost(e.target.value)}
+                  style={{ width: 96 }}
+                />
+              </label>
+              {ecuIds.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                  <span className="v08-muted">Lock ECUs:</span>
+                  {ecuIds.map((eid) => (
+                    <label key={eid} style={{ fontSize: 11 }}>
+                      <input
+                        type="checkbox"
+                        checked={lockedEcus.includes(eid)}
+                        onChange={() => toggleLockedEcu(eid)}
+                      />{' '}
+                      <code>{eid}</code>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="v08-muted" style={{ fontSize: 12, marginBottom: 4 }}>
+              <strong>Pareto Objectives (Minimize)</strong>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              {(
+                [
+                  ['min_max_latency_ms', 'Max Functional Chain Latency (ms)'],
+                  ['min_known_cost', 'Known Hardware BOM Cost'],
+                  ['min_wire_length_m', 'Total Harness / Wire Length (m)'],
+                  ['min_weight_g', 'Total Hardware Weight (g)'],
+                  ['min_spf_count', 'Safety Single-Point Faults (SPF)'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={optObjectives.includes(key)}
+                    onChange={() => toggleOptObjective(key)}
+                  />{' '}
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => void handleRunOptimizer()}
+          >
+            Run Pareto Optimizer
+          </button>
+        </div>
+
+        {optReport && !optReport.feasible && (
+          <div className="v08-banner err" data-testid="pareto-infeasible">
+            <div>
+              <strong>Infeasible — Conflicting Hard Constraints (Original Model Untouched):</strong>
+              <ul style={{ margin: '4px 0 0 18px' }}>
+                {optReport.conflicting_constraints.map((c, idx) => (
+                  <li key={`${c.constraint}-${idx}`}>
+                    <code>{c.constraint}</code>: {c.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {optReport && optReport.feasible && (
+          <div data-testid="pareto-frontier-results" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="v08-muted" style={{ fontSize: 12 }}>
+              Search mode: <strong>{optReport.search_mode}</strong> ({optReport.evaluated_count}/
+              {optReport.search_space_size} evaluated) · Non-dominated verified proposals:{' '}
+              <strong>{optReport.pareto_frontier.length}</strong>
+            </div>
+            <div className="v08-table-wrap">
+              <table className="v08-table">
+                <thead>
+                  <tr>
+                    <th>Proposal</th>
+                    <th>Validate</th>
+                    {optReport.objectives.map((o) => (
+                      <th key={o}>{o}</th>
+                    ))}
+                    <th>Changes / Rationale</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {optReport.pareto_frontier.map((cand) => (
+                    <tr key={cand.candidate_id}>
+                      <td><code>{cand.candidate_id}</code></td>
+                      <td>
+                        <span className={`v08-badge ${cand.validation_passed ? 'ok' : 'err'}`}>
+                          {cand.validation_passed ? 'PASSED' : 'FAILED'}
+                        </span>
+                      </td>
+                      {optReport.objectives.map((o) => (
+                        <td key={o}>{cand.objectives[o] ?? '—'}</td>
+                      ))}
+                      <td>
+                        <div style={{ fontSize: 11 }}>{cand.rationale}</div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          disabled={busy || readOnly || !cand.validation_passed}
+                          onClick={() => void handleAdoptPareto(cand.candidate_id)}
+                        >
+                          Adopt as Alternative
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Adoption provenance history */}
       {provenance.length > 0 && (

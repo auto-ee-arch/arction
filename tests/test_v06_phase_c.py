@@ -264,9 +264,10 @@ def _build_lin_graph(tmp_path: Path, bitrate_bps: int = 19200):
 
 
 def test_format_support_matrix_covers_all_declared_versions() -> None:
-    assert set(FORMAT_SUPPORT_MATRIX) == {"dbc", "ldf", "arxml"}
+    assert set(FORMAT_SUPPORT_MATRIX) == {"dbc", "ldf", "arxml", "reqif"}
     assert FORMAT_SUPPORT_MATRIX["dbc"]["versions"] == ["CAN", "CAN_FD"]
     assert FORMAT_SUPPORT_MATRIX["ldf"]["versions"] == ["2.1", "2.2"]
+    assert FORMAT_SUPPORT_MATRIX["reqif"]["versions"] == ["1.2"]
     assert FORMAT_SUPPORT_MATRIX["arxml"]["versions"] == [
         "r20-11",
         "r21-11",
@@ -296,7 +297,7 @@ def test_dbc_can_and_can_fd_multiplexed_roundtrip_and_unsupported_fields(
     assert rep.exchange.version == "CAN_FD"
     loaded = load_project(imp_dir)
     assert loaded.errors == []
-    assert loaded.config.schema_version == "1.5"
+    assert loaded.config.schema_version == "1.6"
     assert loaded.networks[0].effective_bitrate_bps == 500_000
     imp_frm = loaded.frames[0]
     assert imp_frm.can_id == 0x123
@@ -353,7 +354,7 @@ def test_ldf_2_1_and_2_2_roundtrip_and_unsupported_sections(
 
     loaded = load_project(imp_dir)
     assert loaded.errors == []
-    assert loaded.config.schema_version == "1.5"
+    assert loaded.config.schema_version == "1.6"
     bus = loaded.networks[0]
     assert bus.effective_bitrate_bps == bitrate_bps
     assert bus.lin_master_ref == "ecu:zonal_body"

@@ -379,14 +379,14 @@ def preview_migration(
         raise ValueError(
             f"LOAD-FUTURE-SCHEMA: Cannot migrate schema {version!r} "
             f"(newer than supported maximum {MAX_SUPPORTED_SCHEMA_VERSION!r}). "
-            "Upgrade expected 1.0, 1.1, 1.2, 1.3 or 1.4. "
-            "Wiring repair requires 1.2, 1.3, 1.4 or 1.5."
+            "Upgrade expected 1.0, 1.1, 1.2, 1.3, 1.4 or 1.5. "
+            "Wiring repair requires 1.2, 1.3, 1.4, 1.5 or 1.6."
         )
     if version not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError(
             f"Cannot migrate schema {version!r}. "
-            "Upgrade expected 1.0, 1.1, 1.2, 1.3 or 1.4. "
-            "Wiring repair requires 1.2, 1.3, 1.4 or 1.5."
+            "Upgrade expected 1.0, 1.1, 1.2, 1.3, 1.4 or 1.5. "
+            "Wiring repair requires 1.2, 1.3, 1.4, 1.5 or 1.6."
         )
     # Without an explicit target, legacy 1.0/1.1 projects upgrade to the latest schema while
     # native 1.2+ projects stay at their version (wiring repair only): upgrading a native
@@ -397,7 +397,7 @@ def preview_migration(
     if to_version not in NATIVE_SCHEMA_VERSIONS:
         raise ValueError(
             f"Unsupported migration target_version {to_version!r}; "
-            "use '1.2', '1.3', '1.4' or '1.5'."
+            "use '1.2', '1.3', '1.4', '1.5' or '1.6'."
         )
     from_tuple = parse_schema_version(version)
     to_tuple = parse_schema_version(to_version)

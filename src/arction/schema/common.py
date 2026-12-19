@@ -188,6 +188,10 @@ CybersecurityGoalId = Annotated[str, StringConstraints(pattern=rf"^csg:{_NS_BODY
 SecurityControlId = Annotated[str, StringConstraints(pattern=rf"^sctrl:{_NS_BODY}$")]
 IdpsPipelineId = Annotated[str, StringConstraints(pattern=rf"^idps:{_NS_BODY}$")]
 
+# Schema 1.6 BOM catalog and offline OTA campaign namespaces (ADR 0049, ADR 0052, ADR 0053).
+BomItemId = Annotated[str, StringConstraints(pattern=rf"^bom:{_NS_BODY}$")]
+OtaCampaignId = Annotated[str, StringConstraints(pattern=rf"^ota:{_NS_BODY}$")]
+
 SafetyGoalRef = ReqId | SafetyGoalId
 
 InterfaceRef = SignalId | ServiceId

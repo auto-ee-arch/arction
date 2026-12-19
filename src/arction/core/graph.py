@@ -80,6 +80,7 @@ from arction.schema.security import (
     CyberAsset,
     CybersecurityGoal,
     IdpsPipeline,
+    OtaCampaign,
     SecurityAccessRule,
     SecurityControl,
     SecurityDataFlow,
@@ -89,6 +90,7 @@ from arction.schema.security import (
 )
 from arction.schema.topology import (
     ECU,
+    BomCatalogItem,
     Connector,
     EthernetLink,
     FuseChannel,
@@ -133,6 +135,7 @@ SECURITY_COLLECTION_KINDS: tuple[tuple[str, str], ...] = (
     ("cybersecurity_goals", "cybersecurity_goal"),
     ("security_controls", "security_control"),
     ("idps_pipelines", "idps_pipeline"),
+    ("ota_campaigns", "ota_campaign"),
 )
 
 
@@ -175,6 +178,7 @@ class ArchitectureGraph:
     fuse_channels: dict[str, FuseChannel] = field(default_factory=dict)
     harnesses: dict[str, Harness] = field(default_factory=dict)
     nm_clusters: dict[str, NmCluster] = field(default_factory=dict)
+    bom_catalog: dict[str, BomCatalogItem] = field(default_factory=dict)
     splices: dict[str, Splice] = field(default_factory=dict)
     inline_connectors: dict[str, InlineConnector] = field(default_factory=dict)
     wires: dict[str, Wire] = field(default_factory=dict)
@@ -218,6 +222,8 @@ class ArchitectureGraph:
     cybersecurity_goals: dict[str, CybersecurityGoal] = field(default_factory=dict)
     security_controls: dict[str, SecurityControl] = field(default_factory=dict)
     idps_pipelines: dict[str, IdpsPipeline] = field(default_factory=dict)
+    # Schema 1.6 offline OTA orchestration campaigns (ADR 0053)
+    ota_campaigns: dict[str, OtaCampaign] = field(default_factory=dict)
 
     # Derived indexes (deterministically populated during graph build)
     frame_bindings_by_bus: dict[str, list[CommunicationBinding]] = field(default_factory=dict)
@@ -589,6 +595,10 @@ def build_graph(
     for nm in project.nm_clusters:
         if register_entity(nm.id, "nm_cluster", nm.asil.value):
             graph.nm_clusters[nm.id] = nm
+
+    for bom in project.bom_catalog:
+        if register_entity(bom.id, "bom_item", bom.asil.value):
+            graph.bom_catalog[bom.id] = bom
 
     for pdom in project.power_domains:
         if not register_entity(pdom.id, "power_domain", pdom.asil.value):
@@ -2338,6 +2348,9 @@ def build_graph(
     _validate_schema_1_5_references(
         graph, errors, project.inactive_ids, check_variants, check_req_refs
     )
+    _validate_schema_1_6_references(
+        graph, errors, project.inactive_ids, check_variants, check_req_refs
+    )
 
     for issue in validate_design(graph):
         if is_native_architecture_schema(graph.config.schema_version) and issue.code.startswith(
@@ -2704,3 +2717,80 @@ def _validate_schema_1_5_references(
         refs(idps.id, idps.event_flow_refs, flows, "IDPS_EVENT_FLOW")
         refs(idps.id, idps.upload_flow_refs, flows, "IDPS_UPLOAD_FLOW")
         refs(idps.id, idps.asset_refs, assets, "IDPS_MONITORS_ASSET")
+
+
+def _validate_schema_1_6_references(
+    graph: ArchitectureGraph,
+    errors: list[Diagnostic],
+    inactive_ids: frozenset[str],
+    check_variants: object,
+    check_req_refs: object,
+) -> None:
+    """Resolve Schema 1.6 ReqIF external links, BOM catalog refs, and OTA campaign refs."""
+    assert callable(check_variants)
+    assert callable(check_req_refs)
+
+    def ref(owner: str, target: str | None, pool: dict[str, object] | None, edge: str) -> None:
+        if target is None or target == "":
+            return
+        if target in inactive_ids:
+            return
+        exists = target in pool if pool is not None else graph.nx_graph.has_node(target)
+        if not exists:
+            errors.append(
+                Diagnostic(
+                    code="GRAPH-REF",
+                    message=f"'{owner}' references unknown entity '{target}'",
+                    location=graph.location_of(owner),
+                    entity_id=owner,
+                )
+            )
+            return
+        graph.nx_graph.add_edge(owner, target, kind=edge)
+
+    def refs(
+        owner: str, targets: Sequence[str], pool: dict[str, object] | None, edge: str
+    ) -> None:
+        for target in targets:
+            ref(owner, target, pool, edge)
+
+    reqs: dict[str, object] = dict(graph.requirements)
+    ecus: dict[str, object] = dict(graph.ecus)
+    bom_items: dict[str, object] = dict(graph.bom_catalog)
+    sms: dict[str, object] = dict(graph.state_machines)
+    seqs: dict[str, object] = dict(graph.sequences)
+    dpaths: dict[str, object] = dict(graph.diagnostic_paths)
+    controls: dict[str, object] = dict(graph.security_controls)
+    evid: dict[str, object] = dict(graph.verification_evidences)
+
+    for req in graph.sorted_values(graph.requirements):
+        for ext_link in req.external_relations:
+            ref(req.id, ext_link.target_req_ref, reqs, "EXTERNAL_REQ_RELATION")
+
+    for bom in graph.sorted_values(graph.bom_catalog):
+        check_variants(bom.variants, bom.id, graph.location_of(bom.id))
+        check_req_refs(bom.id, bom.req_refs)
+
+    for ecu in graph.sorted_values(graph.ecus):
+        refs(ecu.id, ecu.bom_refs, bom_items, "USES_BOM_ITEM")
+    for bus in graph.sorted_values(graph.buses):
+        refs(bus.id, bus.bom_refs, bom_items, "USES_BOM_ITEM")
+    for link in graph.sorted_values(graph.ethernet_links):
+        refs(link.id, link.bom_refs, bom_items, "USES_BOM_ITEM")
+    for pdom in graph.sorted_values(graph.power_domains):
+        refs(pdom.id, pdom.bom_refs, bom_items, "USES_BOM_ITEM")
+
+    for ota in graph.sorted_values(graph.ota_campaigns):
+        check_variants(ota.variants, ota.id, graph.location_of(ota.id))
+        check_req_refs(ota.id, ota.req_refs)
+        ref(ota.id, ota.master_ecu_ref, ecus, "OTA_MASTER")
+        ref(ota.id, ota.downloader_ecu_ref, ecus, "OTA_DOWNLOADER")
+        ref(ota.id, ota.state_machine_ref, sms, "OTA_STATE_MACHINE")
+        ref(ota.id, ota.sequence_ref, seqs, "OTA_SEQUENCE")
+        refs(ota.id, ota.diagnostic_interlock_path_refs, dpaths, "OTA_DIAG_INTERLOCK")
+        for pkg in ota.packages:
+            ref(ota.id, pkg.target_ecu_ref, ecus, "OTA_TARGET_ECU")
+            refs(ota.id, pkg.depends_on_ecu_refs, ecus, "OTA_PACKAGE_DEP")
+            ref(ota.id, pkg.signature_control_ref, controls, "OTA_SIGNATURE_CONTROL")
+        for cond in ota.transition_conditions:
+            refs(ota.id, cond.evidence_refs, evid, "VERIFIED_BY")

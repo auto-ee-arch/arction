@@ -20,9 +20,11 @@ import {
 import { ArchitectureOverview, ValidationCoverage } from './ArchitectureOverview';
 import {
   ExternalChanges,
+  type ExternalMergePayload,
   type ExternalReview,
   type ExternalStatus,
 } from './ExternalSyncModal';
+import { ReqifModal } from './ReqifModal';
 import { ExplorerTree } from './ExplorerTree';
 import { ResourceReports } from './ResourceReports';
 import { ReleaseIntegrity } from './ReleaseIntegrity';
@@ -114,6 +116,7 @@ function Studio() {
   const [topoOpsOpen, setTopoOpsOpen] = useState(false);
   const [batchE2EFrames, setBatchE2EFrames] = useState<string[] | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
+  const [reqifOpen, setReqifOpen] = useState(false);
   const [compareBaselinesOpen, setCompareBaselinesOpen] = useState(false);
   const [cable, setCable] = useState<CableSeed>();
   const [filters, setFilters] = useState(allNetworks);
@@ -986,8 +989,11 @@ function Studio() {
   const schemaVersion = String(project?.rows[0]?.data.schema_version ?? '1.0');
   const nativeSchema = isNativeArchitectureSchema(schemaVersion);
   const legacySchema = ['1.0', '1.1'].includes(schemaVersion);
-  const canUpgradeTo15 =
-    schemaVersion === '1.2' || schemaVersion === '1.3' || schemaVersion === '1.4';
+  const canUpgradeTo16 =
+    schemaVersion === '1.2' ||
+    schemaVersion === '1.3' ||
+    schemaVersion === '1.4' ||
+    schemaVersion === '1.5';
   const repair = nativeSchema && project.issues.some(f => f.code === 'LOAD-LEGACY-ELECTRICAL');
   const scopeVariants = variant ? [variant] : undefined;
   const issues = inScope(project.issues, scopeVariants);
@@ -1146,6 +1152,12 @@ function Studio() {
       category: 'Exchange',
       label: 'Format Exchange (DBC / LDF / ARXML)',
       run: () => setExchangeOpen(true),
+    },
+    {
+      id: 'reqif-exchange',
+      category: 'Exchange',
+      label: 'Local ReqIF 1.2 Import / Export',
+      run: () => setReqifOpen(true),
     },
     {
       id: 'compare-baselines',
@@ -1381,19 +1393,19 @@ function Studio() {
             Validating {validationProgress.percent}% · Cancel
           </button>
         )}
-        {(legacySchema || repair || canUpgradeTo15) && (
+        {(legacySchema || repair || canUpgradeTo16) && (
           <button
             disabled={modified || !!external || !!project.recovery}
             onClick={() => void run(async () => {
               const plan = await request(
                 'project.migrationPreview',
-                canUpgradeTo15 && !repair ? { target_version: '1.5' } : {},
+                canUpgradeTo16 && !repair ? { target_version: '1.6' } : {},
               );
               setDialog({
                 title: repair
                   ? 'Review legacy wiring repair'
-                  : canUpgradeTo15
-                    ? `Review Schema ${schemaVersion} → 1.5 upgrade`
+                  : canUpgradeTo16
+                    ? `Review Schema ${schemaVersion} → 1.6 upgrade`
                     : 'Review schema upgrade',
                 body: <MigrationDetails plan={plan} />,
                 accept: plan.changed_files.length && !plan.blockers?.length
@@ -1418,7 +1430,7 @@ function Studio() {
                 }),
               });
             })}
-          >{repair ? 'Repair legacy wiring' : canUpgradeTo15 ? 'Upgrade to 1.5' : 'Upgrade schema'}</button>
+          >{repair ? 'Repair legacy wiring' : canUpgradeTo16 ? 'Upgrade to 1.6' : 'Upgrade schema'}</button>
         )}
         <button
           type="button"
@@ -1426,6 +1438,13 @@ function Studio() {
           onClick={() => setExchangeOpen(true)}
         >
           Exchange
+        </button>
+        <button
+          type="button"
+          title="Local OMG ReqIF 1.2 Import / Export"
+          onClick={() => setReqifOpen(true)}
+        >
+          ReqIF
         </button>
         <button
           type="button"
@@ -2159,8 +2178,11 @@ function Studio() {
           close={() => setExternalReview(undefined)}
           busy={busy}
           error={error}
-          merge={(resolutions) => void run(async () => {
-            await mutate('project.externalApply', { revision: externalReview.revision, resolutions });
+          merge={(payload: ExternalMergePayload) => void run(async () => {
+            await mutate('project.externalApply', {
+              revision: externalReview.revision,
+              ...payload,
+            });
             setExternal(undefined);
             setExternalReview(undefined);
           })}
@@ -2171,6 +2193,7 @@ function Studio() {
           project={project}
           onIssue={navigateIssue}
           close={() => setDelivery(false)}
+          onExportPrSummary={() => request('pr.summary', {})}
           publish={(variants) =>
             void run(async () => {
               const result = await request('project.release', { variants });
@@ -2299,6 +2322,13 @@ function Studio() {
           onClose={() => setExchangeOpen(false)}
         />
       )}
+      <ReqifModal
+        open={reqifOpen}
+        readOnly={!editingMode || !!draft}
+        request={request}
+        onApplied={onApplied}
+        onClose={() => setReqifOpen(false)}
+      />
       {compareBaselinesOpen && (
         <BaselineCompareModal
           request={(method, params) => api.request(method, params ?? {})}

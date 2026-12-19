@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-ExchangeFormat = Literal["dbc", "ldf", "arxml"]
+ExchangeFormat = Literal["dbc", "ldf", "arxml", "reqif"]
 ExchangeDirection = Literal["import", "export"]
 
 
@@ -136,6 +136,26 @@ FORMAT_SUPPORT_MATRIX: dict[str, dict[str, Any]] = {
             "TIMING-EXTENSION / TDE timing chains",
             "DIAGNOSTIC-CONTRIBUTION-SET / DCM / DEM definitions",
             "E2E-PROFILE-CONFIGURATION-SET custom vendor extensions",
+        ],
+    },
+    "reqif": {
+        "name": "OMG ReqIF 1.2",
+        "extensions": [".reqif", ".xml"],
+        "versions": ["1.2"],
+        "directions": ["import", "export"],
+        "supported_fields": [
+            "SPEC-OBJECTS (IDENTIFIER -> external_id, Name/Title -> title, Text -> description)",
+            "SPEC-OBJECT-TYPE -> external_type / kind",
+            "DATATYPE-DEFINITION-ENUMERATION & ENUM-VALUE -> external_enum_values, ASIL, status",
+            "SPECIFICATIONS / SPEC-HIERARCHY parent-child tree -> parent_ref",
+            "SPEC-RELATIONS & SPEC-RELATION-TYPE -> external_relations (with target_req_ref)",
+            "Deterministic external_id matching (idempotent sync, suspect flag, no silent delete)",
+        ],
+        "unsupported_fields": [
+            "TOOL-EXTENSIONS vendor-private metadata blocks",
+            "Embedded binary attachments / OLE objects inside XHTML",
+            "Rich XHTML tables/styling beyond plain-text extraction",
+            "ACCESS-POLICIES / ReqIF tool permissions",
         ],
     },
 }

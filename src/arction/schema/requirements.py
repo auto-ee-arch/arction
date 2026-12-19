@@ -16,6 +16,24 @@ SCHEMA_1_4_REQUIREMENT_FIELDS: tuple[str, ...] = (
     "content_hash",
 )
 
+SCHEMA_1_6_REQUIREMENT_FIELDS: tuple[str, ...] = (
+    "external_id",
+    "external_source",
+    "external_type",
+    "external_enum_values",
+    "external_relations",
+    "external_deleted",
+)
+
+
+class ExternalReqLink(StrictModel):
+    """External ReqIF 1.2 SPEC-RELATION link preserved on a RequirementStub (Schema 1.6)."""
+
+    relation_type: str = Field(min_length=1)
+    target_external_id: str = Field(min_length=1)
+    target_req_ref: ReqId | None = None
+    external_relation_id: str | None = None
+
 
 class RequirementStub(StrictModel):
     """Local requirement stub for ASPICE/ISO 26262 bidirectional traceability."""
@@ -36,10 +54,21 @@ class RequirementStub(StrictModel):
     suspect_review: bool = False
     suspect_reason: str | None = None
     content_hash: str | None = None
+    # Schema 1.6 external ReqIF 1.2 provenance (ADR 0051). All optional.
+    external_id: str | None = None
+    external_source: str | None = None
+    external_type: str | None = None
+    external_enum_values: dict[str, str] = Field(default_factory=dict)
+    external_relations: list[ExternalReqLink] = Field(default_factory=list)
+    external_deleted: bool = False
 
     @model_serializer(mode="wrap")
     def _omit_schema_1_4_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
-        return omit_default_fields(self, handler(self), SCHEMA_1_4_REQUIREMENT_FIELDS)
+        return omit_default_fields(
+            self,
+            handler(self),
+            (*SCHEMA_1_4_REQUIREMENT_FIELDS, *SCHEMA_1_6_REQUIREMENT_FIELDS),
+        )
 
 
 class RequirementsFile(StrictModel):

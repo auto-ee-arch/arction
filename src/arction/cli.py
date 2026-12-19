@@ -26,6 +26,7 @@ from arction.cli_commands import (
 from arction.cli_commands.alm import alm_app
 from arction.cli_commands.alternatives import alternative_app, compare_alternatives_cmd
 from arction.cli_commands.analyze import analyze_app
+from arction.cli_commands.ci import batch_cmd, ci_validate_cmd, optimize_cmd, pr_summary_cmd
 from arction.cli_commands.init import init_cmd
 from arction.cli_commands.migration import migrate_cmd
 from arction.cli_commands.safety import safety_app
@@ -57,6 +58,10 @@ from arction.exporters.wireshark import export_wireshark
 from arction.importers.arxml_importer import import_arxml
 from arction.importers.dbc_importer import import_dbc
 from arction.importers.ldf_importer import import_ldf
+from arction.importers.reqif_exchange import (
+    export_reqif_xml,
+    import_reqif_into_project,
+)
 
 AutosarVersion = Literal[
     "r20-11", "r21-11", "r22-11", "r23-11", "r24-11", "r25-11", "r26-11"
@@ -72,6 +77,7 @@ ExportFormat = Literal[
     "graph-json",
     "sysmlv2",
     "harness",
+    "reqif",
 ]
 
 app = typer.Typer(
@@ -95,6 +101,10 @@ app.command("compare-alternatives")(compare_alternatives_cmd)
 app.command("trace")(trace_cmd)
 app.command("init")(init_cmd)
 app.command("migrate")(migrate_cmd)
+app.command("ci-validate")(ci_validate_cmd)
+app.command("pr-summary")(pr_summary_cmd)
+app.command("batch")(batch_cmd)
+app.command("optimize")(optimize_cmd)
 
 # Re-export shared helpers for backwards compatibility with callers/tests
 _ = _print_diagnostics
@@ -327,6 +337,16 @@ def export_cmd(
                     console.print(f"[green]Wrote[/green] {p}")
                 for w in hrn_warns:
                     console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
+            elif fmt == "reqif":
+                target_dir.mkdir(parents=True, exist_ok=True)
+                reqif_res = export_reqif_xml(
+                    graph.sorted_values(graph.requirements),
+                    project_name=graph.config.project_name,
+                    out_path=target_dir / "requirements.reqif",
+                )
+                exchange_reports.append(reqif_res.exchange.to_dict())
+                if reqif_res.output_path is not None:
+                    console.print(f"[green]Wrote[/green] {reqif_res.output_path}")
         if fmt == "graph-json" and all_variants and graphs:
             proj_name = graphs[0][1].config.project_name
             variant_entries = [
@@ -717,6 +737,51 @@ def import_arxml_cmd(
         f"{report.component_count} components)"
     )
     for w in report.warnings:
+        console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
+
+
+@import_app.command("reqif")
+def import_reqif_cmd(
+    reqif_file: Annotated[Path, typer.Argument(help="Path to OMG ReqIF 1.2 .reqif file.")],
+    project: Annotated[
+        Path,
+        typer.Argument(help="Path to the target Arction project repository."),
+    ] = Path("."),
+    apply: Annotated[
+        bool,
+        typer.Option("--apply", help="Apply the previewed ReqIF synchronization in place."),
+    ] = False,
+    report_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--report-json", help="Optional path to write ReqIF preview & ExchangeReport."
+        ),
+    ] = None,
+) -> None:
+    """Import or synchronize an OMG ReqIF 1.2 file into an Arction project (COL03)."""
+    try:
+        plan = import_reqif_into_project(reqif_file, project, apply=apply)
+    except (ValueError, OSError, etree.XMLSyntaxError) as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
+        raise typer.Exit(code=1) from exc
+
+    payload = plan.to_preview_dict()
+    if report_json is not None:
+        report_json.parent.mkdir(parents=True, exist_ok=True)
+        report_json.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]Wrote[/green] {report_json}")
+
+    mode = "Applied" if apply else "Previewed"
+    console.print(
+        f"[bold green]{mode}[/bold green] ReqIF {rich_escape(reqif_file.name)}: "
+        f"+{len(plan.added)} added, ~{len(plan.updated)} updated, "
+        f"={len(plan.unchanged)} unchanged, "
+        f"!{len(plan.externally_deleted)} externally deleted (retained)"
+    )
+    for w in plan.exchange.warnings:
         console.print(f"[yellow]WARN:[/yellow] {rich_escape(w)}")
 
 

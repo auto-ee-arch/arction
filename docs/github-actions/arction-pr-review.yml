@@ -1,0 +1,128 @@
+# Reusable GitHub Actions workflow for Arction v0.9 PR governance & controlled releases
+# (ADR 0049, COL05, COL02-GH)
+name: Arction Architecture PR Review & Gate
+
+on:
+  pull_request:
+    paths:
+      - "arction.yaml"
+      - "requirements/**"
+      - "functional/**"
+      - "interfaces/**"
+      - "topology/**"
+      - "deployment/**"
+      - "variants/**"
+      - "safety/**"
+      - "security/**"
+  workflow_dispatch:
+    inputs:
+      policy:
+        description: "Target maturity policy stage"
+        required: false
+        default: "architecture"
+        type: choice
+        options:
+          - concept
+          - architecture
+          - detailed_design
+          - safety_review
+          - production_baseline
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  arction-validate:
+    name: Validate Architecture & Generate PR Review Pack
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout base ref for semantic PR diff
+        if: github.event_name == 'pull_request'
+        run: |
+          git worktree add /tmp/arction-base "${{ github.event.pull_request.base.sha }}"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Arction CLI
+        run: pip install arction
+
+      - name: Run headless CI validation (SARIF + JSON)
+        id: validate
+        continue-on-error: true
+        run: |
+          mkdir -p artifacts/ci
+          arction ci-validate . \
+            --policy "${{ inputs.policy || 'architecture' }}" \
+            --all-variants \
+            --format sarif \
+            --out artifacts/ci
+          STATUS=$?
+          arction ci-validate . \
+            --policy "${{ inputs.policy || 'architecture' }}" \
+            --all-variants \
+            --format json \
+            --out artifacts/ci || true
+          echo "exit_code=${STATUS}" >> "$GITHUB_OUTPUT"
+          exit "${STATUS}"
+
+      - name: Upload SARIF diagnostics to GitHub Code Scanning
+        if: always() && hashFiles('artifacts/ci/ci-report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: artifacts/ci/ci-report.sarif
+          category: arction-drc
+
+      - name: Generate semantic PR review summary
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          arction pr-summary /tmp/arction-base . \
+            --out artifacts/ci/pr-summary.md \
+            --json artifacts/ci/pr-summary.json
+          cat artifacts/ci/pr-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post or update PR review comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('artifacts/ci/pr-summary.md', 'utf8');
+            const marker = '<!-- arction-pr-summary -->';
+            const fullBody = `${marker}\n${body}`;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: fullBody,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: fullBody,
+              });
+            }
+
+      - name: Enforce CI exit code gate
+        if: steps.validate.outputs.exit_code != '0'
+        run: |
+          echo "Arction CI validation failed with exit code ${{ steps.validate.outputs.exit_code }}"
+          exit "${{ steps.validate.outputs.exit_code }}"

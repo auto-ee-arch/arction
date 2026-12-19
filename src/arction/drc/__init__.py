@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from arction.drc import safety_evidence, safety_quant, v08_rules
+from arction.drc import safety_evidence, safety_quant, v08_rules, v09_rules
 from arction.drc import variants as variant_rules
 from arction.drc.base import BaseRule, DRCEngine, Finding, Severity, load_plugin_rules
 from arction.drc.behavior import (
@@ -72,6 +72,7 @@ def create_default_engine(
         *safety_quant.builtin_rules(),
         *variant_rules.builtin_rules(),
         *v08_rules.builtin_rules(),
+        *v09_rules.builtin_rules(),
     ]
     plugin_specs = config.drc.plugins if config is not None else []
     if plugins:

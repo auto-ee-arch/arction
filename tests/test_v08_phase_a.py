@@ -421,18 +421,18 @@ idps_pipelines:
 
 
 def test_schema_1_5_version_bounds_and_init(tmp_path: Path) -> None:
-    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5")
-    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.5"
-    assert DEFAULT_SCHEMA_VERSION == "1.5"
-    for native in ("1.2", "1.3", "1.4", "1.5"):
+    assert SUPPORTED_SCHEMA_VERSIONS == ("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6")
+    assert MAX_SUPPORTED_SCHEMA_VERSION == "1.6"
+    assert DEFAULT_SCHEMA_VERSION == "1.6"
+    for native in ("1.2", "1.3", "1.4", "1.5", "1.6"):
         assert is_native_architecture_schema(native) is True
-    assert is_future_schema_version("1.5") is False
-    assert is_future_schema_version("1.6") is True
+    assert is_future_schema_version("1.6") is False
+    assert is_future_schema_version("1.7") is True
 
     root = initialize_project(tmp_path / "FreshProject")
     assert (root / "security").is_dir()
     loaded = load_project(root)
-    assert loaded.config.schema_version == "1.5"
+    assert loaded.config.schema_version == "1.6"
     assert loaded.errors == []
 
 
@@ -625,11 +625,11 @@ networks:
 
 
 def test_reg_014_future_schema_1_6_protected_readonly(tmp_path: Path) -> None:
-    root = tmp_path / "future16"
-    _write(root, "arction.yaml", "project_name: Future16\nschema_version: '1.6'\n")
+    root = tmp_path / "future17"
+    _write(root, "arction.yaml", "project_name: Future17\nschema_version: '1.7'\n")
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     loaded = load_project(root)
-    assert loaded.future_schema_version == "1.6"
+    assert loaded.future_schema_version == "1.7"
     assert any(e.code == "LOAD-FUTURE-SCHEMA" for e in loaded.errors)
     session = ProjectSession(root)
     try:

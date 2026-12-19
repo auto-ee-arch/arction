@@ -17,6 +17,7 @@ from arction.schema.architecture_resources import HardwareChannel, PowerConsumpt
 from arction.schema.common import (
     ASIL,
     BaseEntity,
+    BomItemId,
     BusId,
     ConnId,
     EcuId,
@@ -170,6 +171,40 @@ class EthernetEndpoint(StrictModel):
     port: Identifier
 
 
+SCHEMA_1_6_BOM_ENTITY_FIELDS: tuple[str, ...] = (
+    "bom_refs",
+    "wire_length_m",
+    "wire_cross_section_mm2",
+    "weight_g",
+)
+SCHEMA_1_6_TOPOLOGY_COLLECTIONS: tuple[str, ...] = ("bom_catalog",)
+
+BomCategory = Literal["ecu", "transceiver", "connector", "harness", "power", "sensor", "actuator"]
+BomEstimateSource = Literal["supplier_quote", "catalog", "estimated", "unknown"]
+
+
+class BomCatalogItem(BaseEntity):
+    """Hardware BOM resource and cost catalog entry (Schema 1.6, ADR 0052)."""
+
+    id: BomItemId
+    name: str = ""
+    part_number: str = Field(min_length=1)
+    part_version: str = ""
+    category: BomCategory
+    unit_cost: float | None = Field(default=None, ge=0.0)
+    currency: str = Field(default="USD", min_length=1)
+    region: str = ""
+    weight_g: float | None = Field(default=None, ge=0.0)
+    estimate_source: BomEstimateSource = "unknown"
+    shared_unit: bool = False
+
+    @model_validator(mode="after")
+    def _default_bom_name(self) -> BomCatalogItem:
+        if not self.name:
+            object.__setattr__(self, "name", self.part_number)
+        return self
+
+
 class EthernetLink(BaseEntity):
     """A point-to-point physical cable separate from logical domain membership."""
 
@@ -178,6 +213,15 @@ class EthernetLink(BaseEntity):
     b: EthernetEndpoint
     speed_mbps: EthernetSpeed
     harness_ref: HarnessId | None = None
+    # Schema 1.6 BOM / harness sizing fields (ADR 0052). All optional.
+    bom_refs: list[BomItemId] = Field(default_factory=list)
+    wire_length_m: float | None = Field(default=None, ge=0.0)
+    wire_cross_section_mm2: float | None = Field(default=None, gt=0.0)
+    weight_g: float | None = Field(default=None, ge=0.0)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_6_link_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_6_BOM_ENTITY_FIELDS)
 
 
 class ECU(BaseEntity):
@@ -198,6 +242,15 @@ class ECU(BaseEntity):
     connectors: list[Connector] = Field(default_factory=list)
     ethernet_ports: list[EthernetPort] = Field(default_factory=list)
     ethernet_switches: list[EthernetSwitch] = Field(default_factory=list)
+    # Schema 1.6 BOM / harness sizing fields (ADR 0052). All optional.
+    bom_refs: list[BomItemId] = Field(default_factory=list)
+    wire_length_m: float | None = Field(default=None, ge=0.0)
+    wire_cross_section_mm2: float | None = Field(default=None, gt=0.0)
+    weight_g: float | None = Field(default=None, ge=0.0)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_6_ecu_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_6_BOM_ENTITY_FIELDS)
 
     @field_validator("ip_address")
     @classmethod
@@ -303,13 +356,18 @@ class NetworkBus(BaseEntity):
     allowed_vlan_routers: list[EcuId] = Field(default_factory=list)
     tsn_schedule_defined: bool = False
     failover_recovery_ms: float | None = Field(default=None, ge=0.0)
+    # Schema 1.6 BOM / harness sizing fields (ADR 0052). All optional.
+    bom_refs: list[BomItemId] = Field(default_factory=list)
+    wire_length_m: float | None = Field(default=None, ge=0.0)
+    wire_cross_section_mm2: float | None = Field(default=None, gt=0.0)
+    weight_g: float | None = Field(default=None, ge=0.0)
 
     @model_serializer(mode="wrap")
     def _omit_schema_1_5_bus_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
         return omit_default_fields(
             self,
             handler(self),
-            SCHEMA_1_5_BUS_FIELDS,
+            (*SCHEMA_1_5_BUS_FIELDS, *SCHEMA_1_6_BOM_ENTITY_FIELDS),
         )
 
     @property
@@ -425,6 +483,15 @@ class PowerDomain(BaseEntity):
     switchover_time_ms: float | None = Field(default=None, ge=0.0)
     backup_runtime_min: float | None = Field(default=None, gt=0.0)
     channels: list[FuseChannel] = Field(default_factory=list)
+    # Schema 1.6 BOM / harness sizing fields (ADR 0052). All optional.
+    bom_refs: list[BomItemId] = Field(default_factory=list)
+    wire_length_m: float | None = Field(default=None, ge=0.0)
+    wire_cross_section_mm2: float | None = Field(default=None, gt=0.0)
+    weight_g: float | None = Field(default=None, ge=0.0)
+
+    @model_serializer(mode="wrap")
+    def _omit_schema_1_6_power_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return omit_default_fields(self, handler(self), SCHEMA_1_6_BOM_ENTITY_FIELDS)
 
 
 SCHEMA_1_5_BUS_FIELDS: tuple[str, ...] = (
@@ -463,7 +530,12 @@ class TopologyFile(StrictModel):
     power_domains: list[PowerDomain] = Field(default_factory=list)
     harnesses: list[Harness] = Field(default_factory=list)
     nm_clusters: list[NmCluster] = Field(default_factory=list)
+    bom_catalog: list[BomCatalogItem] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
     def _omit_schema_1_5_defaults(self, handler: SerializerFunctionWrapHandler) -> Any:
-        return omit_default_fields(self, handler(self), SCHEMA_1_5_TOPOLOGY_COLLECTIONS)
+        return omit_default_fields(
+            self,
+            handler(self),
+            (*SCHEMA_1_5_TOPOLOGY_COLLECTIONS, *SCHEMA_1_6_TOPOLOGY_COLLECTIONS),
+        )

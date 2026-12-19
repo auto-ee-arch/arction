@@ -120,16 +120,33 @@ class Readiness:
         parent_baseline: str | None = None,
         managed_file_count: int | None = None,
         manifest_sha256: str | None = None,
+        github_provenance: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from arction import __version__
 
-        approvers = sorted(
-            {
-                str(w["approver"])
-                for w in self.active_waivers
-                if isinstance(w.get("approver"), str) and w["approver"]
-            }
-        )
+        approver_set = {
+            str(w["approver"])
+            for w in self.active_waivers
+            if isinstance(w.get("approver"), str) and w["approver"]
+        }
+        prov_clean: dict[str, Any] = {}
+        if isinstance(github_provenance, dict):
+            for key in ("git_sha", "git_ref", "pr_number", "workflow_run_id"):
+                val = github_provenance.get(key)
+                if val is not None and str(val).strip():
+                    text_val = str(val).strip()
+                    prov_clean[key] = (
+                        int(text_val) if key == "pr_number" and text_val.isdigit() else text_val
+                    )
+            raw_approvers = github_provenance.get("approvers")
+            if isinstance(raw_approvers, (list, tuple)):
+                clean_prov_approvers = sorted(
+                    {str(a).strip() for a in raw_approvers if str(a).strip()}
+                )
+                if clean_prov_approvers:
+                    prov_clean["approvers"] = clean_prov_approvers
+                    approver_set.update(clean_prov_approvers)
+        approvers = sorted(approver_set)
         not_assessed = sorted(
             {
                 f"{item.key}:{item.scope}"
@@ -180,6 +197,8 @@ class Readiness:
             meta["managed_file_count"] = managed_file_count
         if manifest_sha256 is not None:
             meta["manifest_sha256"] = manifest_sha256
+        if prov_clean:
+            meta["github_provenance"] = prov_clean
         return meta
 
 

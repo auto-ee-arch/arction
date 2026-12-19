@@ -725,7 +725,9 @@ function ExplorerShell({ manifest }: { manifest: PortalManifest }) {
               )}
               {activeViewpoint === 'qos' && <ExplorerQosView data={payload.v08_views} />}
               {activeViewpoint === 'diagnostics' && <ExplorerDiagnosticsView data={payload.v08_views} />}
-              {activeViewpoint === 'cybersecurity' && <ExplorerCybersecurityView data={payload.v08_views} />}
+              {activeViewpoint === 'cybersecurity' && (
+                <ExplorerCybersecurityView data={payload.v08_views} v09Data={payload.v09_views} />
+              )}
             </div>
 
             {panelId && (

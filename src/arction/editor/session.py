@@ -29,11 +29,12 @@ from arction.editor.documents import (
     NATIVE_SCHEMAS,
     SCHEMAS,
     Record,
+    documents_equal,
     entities,
     identity,
     merge,
     parse,
-    render,
+    render_if_changed,
 )
 from arction.editor.e2e_wizard import apply_batch_e2e, preview_batch_e2e
 from arction.editor.exchange_ops import (
@@ -51,12 +52,17 @@ from arction.editor.packing import auto_pack_frame
 from arction.editor.persistence import Sources, Store, differences, read_sources, target
 from arction.editor.quickfix import apply_fix, preview_fix
 from arction.editor.references import references
+from arction.editor.reqif_ops import (
+    apply_reqif_import,
+    export_reqif_rpc,
+    preview_reqif_import,
+)
 from arction.editor.routing_ops import (
     batch_io_allocate,
     query_without_gateway,
     suggest_routing_paths,
 )
-from arction.editor.sync import merge_sources
+from arction.editor.sync import semantic_merge_sources
 from arction.editor.validation import Report, validate
 from arction.exporters.graph_json import build_graph_json_payload
 from arction.schema.deployment import SCHEMA_1_5_DEPLOYMENT_COLLECTIONS
@@ -535,11 +541,9 @@ class ProjectSession:
         updated = self.sources.copy()
         for name, doc in docs.items():
             source = self.sources.get(name, "")
-            if name not in self.sources or json.dumps(doc) != json.dumps(parse(source)):
-                text = render(doc, source)
-                if json.dumps(parse(text), ensure_ascii=False) != json.dumps(
-                    doc, ensure_ascii=False
-                ):
+            if name not in self.sources or not documents_equal(doc, parse(source)):
+                text = render_if_changed(doc, source)
+                if not documents_equal(parse(text), doc):
                     raise ValueError(f"Unsafe round trip in {name}")
                 updated[name] = text
         if updated != self.sources:
@@ -578,8 +582,8 @@ class ProjectSession:
         updated = self.sources.copy()
         for name, doc in curr_docs.items():
             source = self.sources.get(name, "")
-            if name not in self.sources or json.dumps(doc) != json.dumps(parse(source)):
-                updated[name] = render(doc, source)
+            if name not in self.sources or not documents_equal(doc, parse(source)):
+                updated[name] = render_if_changed(doc, source)
         if updated != self.sources:
             previous = self.sources
             self._accept(updated)
@@ -624,10 +628,19 @@ class ProjectSession:
             _read_rows(disk)
         except Exception as exc:
             raise ValueError(f"Cannot reload invalid YAML: {exc}") from exc
-        sources, conflicts = merge_sources(self.base, self.sources, disk)
+        merge_result = semantic_merge_sources(self.base, self.sources, disk)
+        conflicts = merge_result.conflict_files
+        sources = merge_result.merged
         if method == "project.externalReview":
+            all_review_paths = sorted(set(paths) | set(conflicts))
             return {
                 "revision": self.sync_revision,
+                "has_conflicts": merge_result.has_conflicts,
+                "affected_views": list(merge_result.affected_views),
+                "auto_merged": [item.to_dict() for item in merge_result.auto_merged],
+                "field_conflicts": [fc.to_dict() for fc in merge_result.field_conflicts],
+                "reference_conflicts": [rc.to_dict() for rc in merge_result.reference_conflicts],
+                "file_conflicts": list(merge_result.file_conflicts),
                 "files": [
                     {
                         "path": path,
@@ -637,27 +650,51 @@ class ProjectSession:
                         "merged": sources.get(path),
                         "conflict": path in conflicts,
                     }
-                    for path in paths
+                    for path in all_review_paths
                 ],
             }
         self._require_writable()
+        field_resolutions = p.get("field_resolutions")
+        reference_resolutions = p.get("reference_resolutions")
         resolutions = p.get("resolutions", {})
-        if not isinstance(resolutions, dict) or set(resolutions) != set(conflicts):
-            raise ValueError("Resolve each conflicting file before reloading.")
-        for path in conflicts:
-            choice = resolutions[path]
-            if choice == "studio":
-                content = self.sources.get(path)
-            elif choice == "disk":
-                content = disk.get(path)
-            elif isinstance(choice, dict) and isinstance(choice.get("text"), str):
-                content = choice["text"]
-            else:
-                raise ValueError(f"Invalid conflict resolution for {path}")
-            if content is None:
-                sources.pop(path, None)
-            else:
-                sources[path] = content
+        if not isinstance(resolutions, dict):
+            raise ValueError("resolutions must be a mapping.")
+        if field_resolutions is not None and not isinstance(field_resolutions, dict):
+            raise ValueError("field_resolutions must be a mapping.")
+        if reference_resolutions is not None and not isinstance(reference_resolutions, dict):
+            raise ValueError("reference_resolutions must be a mapping.")
+
+        if field_resolutions or reference_resolutions:
+            applied = semantic_merge_sources(
+                self.base,
+                self.sources,
+                disk,
+                field_resolutions=field_resolutions or {},
+                file_resolutions=resolutions,
+                reference_resolutions=reference_resolutions or {},
+            )
+            if applied.has_conflicts:
+                raise ValueError(
+                    "Resolve all field, reference, and file conflicts before applying merge."
+                )
+            sources = applied.merged
+        else:
+            if set(resolutions) != set(conflicts):
+                raise ValueError("Resolve each conflicting file before reloading.")
+            for path in conflicts:
+                choice = resolutions[path]
+                if choice == "studio":
+                    content = self.sources.get(path)
+                elif choice == "disk":
+                    content = disk.get(path)
+                elif isinstance(choice, dict) and isinstance(choice.get("text"), str):
+                    content = choice["text"]
+                else:
+                    raise ValueError(f"Invalid conflict resolution for {path}")
+                if content is None:
+                    sources.pop(path, None)
+                else:
+                    sources[path] = content
         rows = _read_rows(sources)
         self._cancel_validation()
         target_version = self.version + 1
@@ -822,6 +859,12 @@ class ProjectSession:
             return apply_exchange_import(self, p)
         if method == "exchange.export":
             return export_exchange(self, p)
+        if method == "reqif.previewImport":
+            return preview_reqif_import(self, p)
+        if method == "reqif.applyImport":
+            return apply_reqif_import(self, p)
+        if method == "reqif.export":
+            return export_reqif_rpc(self, p)
         extension = _extension_handler(method)
         if extension is not None:
             return extension(self, p)

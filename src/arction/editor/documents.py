@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 from collections import Counter
 from typing import Any
@@ -53,16 +54,87 @@ def render(doc: Record, source: str) -> str:
     return result
 
 
+_CANONICAL_HEAD_KEYS: tuple[str, ...] = (
+    "id",
+    "failure_mode_id",
+    "name",
+    "title",
+    "kind",
+    "description",
+    "asil",
+    "status",
+)
+
+
+def canonicalize_record(value: Any) -> Any:
+    """Order newly authored or merged mapping keys deterministically (ADR 0050)."""
+    if isinstance(value, dict):
+        ordered = CommentedMap()
+        head = [k for k in _CANONICAL_HEAD_KEYS if k in value]
+        rest = sorted(
+            (k for k in value if k not in _CANONICAL_HEAD_KEYS),
+            key=lambda item: str(item),
+        )
+        for key in (*head, *rest):
+            ordered[key] = canonicalize_record(value[key])
+        return ordered
+    if isinstance(value, list):
+        seq = CommentedSeq()
+        for item in value:
+            seq.append(canonicalize_record(item))
+        return seq
+    return value
+
+
+def _normalized_value(value: Any) -> Any:
+    return json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
+
+
+def documents_equal(left: Any, right: Any) -> bool:
+    """Return True if two parsed YAML structures are semantically identical."""
+    return bool(_normalized_value(left) == _normalized_value(right))
+
+
+def render_if_changed(doc: Record, source: str) -> str:
+    """Return original `source` byte-for-byte when `doc` is semantically unchanged (COL01-AC5)."""
+    if source:
+        try:
+            existing = parse(source)
+        except Exception:
+            existing = None
+        if existing is not None and documents_equal(existing, doc):
+            return source
+    return render(doc, source)
+
+
 def merge(old: Any, value: Any) -> Any:
     """Retain original nodes (including scalar styles) wherever possible."""
     if isinstance(value, dict):
-        obj = old if isinstance(old, dict) else CommentedMap()
+        if not isinstance(old, dict):
+            return canonicalize_record(value)
+        obj = old
         for key in list(obj):
             if str(key) not in value:
                 del obj[key]
+        existing_keys = {str(k) for k in obj}
+        new_fields = sorted(
+            (str(f) for f in value if str(f) not in existing_keys),
+            key=lambda k: (
+                0 if k in _CANONICAL_HEAD_KEYS else 1,
+                _CANONICAL_HEAD_KEYS.index(k) if k in _CANONICAL_HEAD_KEYS else 0,
+                k,
+            ),
+        )
         for field, item in value.items():
-            key = int(field) if re.fullmatch(r"-?\d+", str(field)) else field
-            obj[key] = merge(obj.get(key), item)
+            if str(field) in existing_keys:
+                key = int(field) if re.fullmatch(r"-?\d+", str(field)) else field
+                obj[key] = merge(obj.get(key), item)
+        for field_name in new_fields:
+            raw_key: Any = (
+                int(field_name) if re.fullmatch(r"-?\d+", field_name) else field_name
+            )
+            item = value.get(field_name, value.get(raw_key))
+            obj[raw_key] = merge(None, item)
         return obj
     if isinstance(value, list):
         seq = old if isinstance(old, list) else CommentedSeq()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,24 @@ def write_sha256_manifest(bundle_dir: Path) -> Path:
     return manifest_path
 
 
+def _env_github_provenance() -> dict[str, Any] | None:
+    """Collect optional GitHub Actions provenance from standard CI environment variables."""
+    prov: dict[str, Any] = {}
+    if sha := os.environ.get("GITHUB_SHA", "").strip():
+        prov["git_sha"] = sha
+    if ref := os.environ.get("GITHUB_REF", "").strip():
+        prov["git_ref"] = ref
+    if run_id := os.environ.get("GITHUB_RUN_ID", "").strip():
+        prov["workflow_run_id"] = run_id
+    if pr_num := os.environ.get("ARCTION_PR_NUMBER", "").strip():
+        prov["pr_number"] = int(pr_num) if pr_num.isdigit() else pr_num
+    if approvers_raw := os.environ.get("ARCTION_APPROVERS", "").strip():
+        approvers = [a.strip() for a in approvers_raw.split(",") if a.strip()]
+        if approvers:
+            prov["approvers"] = approvers
+    return prov or None
+
+
 def build_variant_bundle(
     graph: ArchitectureGraph,
     out_dir: Path,
@@ -64,6 +83,7 @@ def build_variant_bundle(
     plugins: bool = True,
     autosar_version: str = "r22-11",
     parent_baseline: str | None = None,
+    github_provenance: dict[str, Any] | None = None,
 ) -> Path:
     """Compile a full checksummed bundle (DBC..Wireshark + Timing, Safety, SysML, Harness)."""
     _clean_output_dir(out_dir)
@@ -131,6 +151,10 @@ def build_variant_bundle(
         )
     meta_path = out_dir / "release_metadata.json"
 
+    effective_provenance = (
+        github_provenance if github_provenance is not None else _env_github_provenance()
+    )
+
     def _write_metadata(managed_count: int | None, content_digest: str | None) -> None:
         meta_payload = readiness.release_metadata(
             variant_id or "",
@@ -138,6 +162,7 @@ def build_variant_bundle(
             parent_baseline=parent_baseline,
             managed_file_count=managed_count,
             manifest_sha256=content_digest,
+            github_provenance=effective_provenance,
         )
         if variant_record is not None:
             meta_payload["variant_verification"] = variant_record

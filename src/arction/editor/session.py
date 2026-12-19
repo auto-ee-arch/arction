@@ -865,6 +865,23 @@ class ProjectSession:
             return apply_reqif_import(self, p)
         if method == "reqif.export":
             return export_reqif_rpc(self, p)
+        if method == "pr.summary":
+            from arction.core.pr_summary import build_pr_summary_from_sources
+
+            base_dir_raw = p.get("base_dir")
+            if isinstance(base_dir_raw, str) and base_dir_raw.strip():
+                b_root = Path(base_dir_raw).resolve(strict=True)
+                b_sources = read_sources(b_root)
+            else:
+                b_root = self.root
+                b_sources = self.base
+            summary = build_pr_summary_from_sources(
+                base_root=b_root,
+                base_sources=b_sources,
+                head_root=self.root,
+                head_sources=self.sources,
+            )
+            return {"markdown": summary.markdown, "summary": summary.to_dict()}
         extension = _extension_handler(method)
         if extension is not None:
             return extension(self, p)

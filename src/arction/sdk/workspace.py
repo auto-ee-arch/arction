@@ -301,18 +301,10 @@ class ArctionWorkspace:
 
     def bom_report(self, variant: str | None = None) -> dict[str, Any]:
         """Compute hardware BOM resource and known/unknown cost report."""
+        from arction.analysis.bom import analyze_bom
+
         graph = self._resolve_graph(variant)
-        known = sum(
-            float(b.unit_cost)
-            for b in graph.bom_catalog.values()
-            if b.unit_cost is not None
-        )
-        unknown = [b.id for b in graph.bom_catalog.values() if b.unit_cost is None]
-        return {
-            "catalog_count": len(graph.bom_catalog),
-            "known_subtotal": round(known, 2),
-            "unknown_items": sorted(unknown),
-        }
+        return analyze_bom(graph).to_dict()
 
     def compare_baselines(
         self, other_path: Path | str, *, variant: str | None = None

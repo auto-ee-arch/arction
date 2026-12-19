@@ -26,7 +26,7 @@ from arction.cli_commands import (
 from arction.cli_commands.alm import alm_app
 from arction.cli_commands.alternatives import alternative_app, compare_alternatives_cmd
 from arction.cli_commands.analyze import analyze_app
-from arction.cli_commands.ci import batch_cmd, ci_validate_cmd, pr_summary_cmd
+from arction.cli_commands.ci import batch_cmd, ci_validate_cmd, optimize_cmd, pr_summary_cmd
 from arction.cli_commands.init import init_cmd
 from arction.cli_commands.migration import migrate_cmd
 from arction.cli_commands.safety import safety_app
@@ -104,6 +104,7 @@ app.command("migrate")(migrate_cmd)
 app.command("ci-validate")(ci_validate_cmd)
 app.command("pr-summary")(pr_summary_cmd)
 app.command("batch")(batch_cmd)
+app.command("optimize")(optimize_cmd)
 
 # Re-export shared helpers for backwards compatibility with callers/tests
 _ = _print_diagnostics

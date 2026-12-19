@@ -13,11 +13,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from arction.analysis.bom import analyze_bom
 from arction.analysis.cybersecurity import analyze_cybersecurity
 from arction.analysis.diagnostics import analyze_diagnostics
 from arction.analysis.ethernet_qos import analyze_ethernet_qos
 from arction.analysis.hara import export_hara_payload
 from arction.analysis.latency import analyze_latency
+from arction.analysis.ota import analyze_ota
 from arction.analysis.pdu_nm import analyze_pdu_and_nm
 from arction.analysis.related_objects import DEFAULT_LIST_CAP, export_architecture_payload
 from arction.analysis.safety import SafetyAnalysisReport, analyze_safety
@@ -2354,6 +2356,12 @@ def build_graph_json_payload(
             "ethernet_qos": analyze_ethernet_qos(graph),
             "diagnostics": analyze_diagnostics(graph),
             "cybersecurity": analyze_cybersecurity(graph),
+        },
+        # Schema 1.6 / Arction 0.9 additive sections (ADR 0052-0053), consumed by
+        # Studio and Web Explorer 2.6.0.
+        "v09_views": {
+            "bom": analyze_bom(graph).to_dict(),
+            "ota": analyze_ota(graph).to_dict(),
         },
         "search_index": _build_search_index(graph, safety_rep, entities),
         "drc_summary": {

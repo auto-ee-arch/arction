@@ -10,6 +10,13 @@ import typer
 from rich.console import Console
 from rich.markup import escape as rich_escape
 
+from arction.analysis.optimizer import (
+    ALL_OBJECTIVES,
+    OptimizationConstraints,
+    OptimizationObjective,
+    adopt_optimization_candidate,
+    optimize_architecture,
+)
 from arction.core.ci_validate import (
     EXIT_INPUT_ERROR,
     EXIT_INTERNAL_ERROR,
@@ -202,3 +209,87 @@ def batch_cmd(
         raise typer.Exit(code=EXIT_INPUT_ERROR) from exc
 
     typer.echo(json.dumps(res, indent=2, sort_keys=True))
+
+
+def optimize_cmd(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the Arction architecture repository."),
+    ] = Path("."),
+    objective: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--objective",
+            "-O",
+            help=(
+                "Optimization objective (repeatable): min_max_latency_ms, min_known_cost, "
+                "min_wire_length_m, min_weight_g, min_spf_count."
+            ),
+        ),
+    ] = None,
+    lock_ecu: Annotated[
+        list[str] | None,
+        typer.Option("--lock-ecu", help="Lock an ECU so its allocations are not moved."),
+    ] = None,
+    max_bus_load: Annotated[
+        float,
+        typer.Option("--max-bus-load", help="Hard bus load ceiling in percent (default 70.0)."),
+    ] = 70.0,
+    max_known_cost: Annotated[
+        float | None,
+        typer.Option("--max-known-cost", help="Optional hard ceiling on known BOM cost."),
+    ] = None,
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Target vehicle variant slice."),
+    ] = None,
+    adopt: Annotated[
+        str | None,
+        typer.Option(
+            "--adopt",
+            help="Adopt a Pareto candidate ID (e.g. pareto_1) into .arction/alternatives/.",
+        ),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json", help="Optional path to write Pareto optimization report JSON."),
+    ] = None,
+) -> None:
+    """Run constraint-separated multi-objective Pareto architecture optimization (ALT03)."""
+    eff_objectives: list[OptimizationObjective] = []
+    for item in objective or ["min_max_latency_ms", "min_known_cost", "min_spf_count"]:
+        matched = next((o for o in ALL_OBJECTIVES if o == item), None)
+        if matched is None:
+            err_console.print(f"[bold red]Error:[/bold red] Unsupported objective: {item}")
+            raise typer.Exit(code=EXIT_INPUT_ERROR)
+        eff_objectives.append(matched)
+
+    constraints = OptimizationConstraints(
+        max_bus_load_pct=max_bus_load,
+        locked_ecus=tuple(lock_ecu or ()),
+        max_known_cost=max_known_cost,
+    )
+    report = optimize_architecture(
+        path,
+        constraints=constraints,
+        objectives=eff_objectives,
+        variant=variant,
+    )
+    payload: dict[str, object] = report.to_dict()
+    if adopt is not None:
+        if not report.feasible:
+            err_console.print("[bold red]Error:[/bold red] Cannot adopt; problem is infeasible.")
+            raise typer.Exit(code=EXIT_VALIDATION_FAILED)
+        try:
+            payload["adopted"] = adopt_optimization_candidate(path, report, adopt)
+        except ValueError as exc:
+            err_console.print(f"[bold red]Error:[/bold red] {rich_escape(str(exc))}")
+            raise typer.Exit(code=EXIT_INPUT_ERROR) from exc
+
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(text, encoding="utf-8")
+    typer.echo(text, nl=False)
+    if not report.feasible:
+        raise typer.Exit(code=EXIT_VALIDATION_FAILED)

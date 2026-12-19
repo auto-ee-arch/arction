@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from arction.analysis.bom import analyze_bom
 from arction.analysis.latency import analyze_bus_rta, analyze_latency
 from arction.analysis.safety import (
     SafetyAnalysisReport,
@@ -213,12 +214,21 @@ def _evaluate_graph(
             "io_channels_capacity": io_cap,
         }
 
-    # 6. Optional estimated cost (ALT02-AC3: missing -> "unknown", strictly excluded from ranking)
+    # 6. Optional estimated cost (ALT02-AC3 & HW03: missing -> "unknown", never zeroed)
+    bom_rep = analyze_bom(graph)
+    bom_costs: dict[str, float] = {}
+    for line in bom_rep.line_items:
+        if line.line_cost is not None:
+            bom_costs[line.bom_id] = line.line_cost
     tag_costs = _extract_tag_costs(graph)
-    merged_costs: dict[str, float] = {**tag_costs, **(cost_estimates or {})}
-    if merged_costs:
+    merged_costs: dict[str, float] = {**bom_costs, **tag_costs, **(cost_estimates or {})}
+    if merged_costs and not bom_rep.unknown_items:
         cost_total: float | None = round(sum(merged_costs.values()), 2)
         cost_status: Literal["estimated", "unknown"] = "estimated"
+    elif merged_costs:
+        # Known subtotal available alongside unknown items; preserve known breakdown
+        cost_total = round(sum(merged_costs.values()), 2)
+        cost_status = "unknown"
     else:
         cost_total = None
         cost_status = "unknown"

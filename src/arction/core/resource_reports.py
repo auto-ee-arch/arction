@@ -410,7 +410,11 @@ def build_resource_report(graph: ArchitectureGraph) -> dict[str, Any]:
         {"ecu_ref": ecu, "channel_type": ctype, **stats}
         for (ecu, ctype), stats in sorted(inventory_totals.items())
     ]
+    from arction.analysis.bom import analyze_bom
+
+    bom_report = analyze_bom(graph).to_dict()
     return {
+        "bom": bom_report,
         "power": {
             "status": (
                 "failed" if any(item["code"] != "POWER-UNKNOWN" for item in all_power_findings)

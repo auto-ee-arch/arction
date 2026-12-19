@@ -4,8 +4,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Lock, Shield, Unplug } from 'lucide-react';
+import { Lock, Shield, Unplug, RefreshCw } from 'lucide-react';
 import type { CybersecurityReport } from '../types/v08';
+import type { OtaAnalysisReport, OtaSimulationResult } from '../types/v09';
 import type { Data, State } from './model';
 import './v08Views.css';
 
@@ -18,18 +19,39 @@ export function CybersecurityView({
   previewVariant: string;
   request: (method: string, params: Data) => Promise<any>;
 }) {
+  const [subTab, setSubTab] = useState<'sec' | 'ota'>('sec');
   const [report, setReport] = useState<CybersecurityReport | null>(null);
+  const [otaReport, setOtaReport] = useState<OtaAnalysisReport | null>(null);
+  const [simCampaign, setSimCampaign] = useState('');
+  const [simPark, setSimPark] = useState(true);
+  const [simConsent, setSimConsent] = useState(true);
+  const [simDiagActive, setSimDiagActive] = useState(false);
+  const [simPowerLossEcu, setSimPowerLossEcu] = useState('');
+  const [simResult, setSimResult] = useState<OtaSimulationResult | null>(null);
   const [disconnectedFlows, setDisconnectedFlows] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState('');
 
   const load = useCallback(async () => {
     setErrorMsg('');
     try {
-      const res = await request('analysis.cybersecurity', {
-        ...(previewVariant ? { variant: previewVariant } : {}),
-        ...(disconnectedFlows.length ? { disconnected_upload_flows: disconnectedFlows } : {}),
-      });
-      setReport(res);
+      const [secRes, otaRes] = await Promise.all([
+        request('analysis.cybersecurity', {
+          ...(previewVariant ? { variant: previewVariant } : {}),
+          ...(disconnectedFlows.length ? { disconnected_upload_flows: disconnectedFlows } : {}),
+        }),
+        request('ota.report', {
+          ...(previewVariant ? { variant: previewVariant } : {}),
+        }).catch(() => null),
+      ]);
+      setReport(secRes);
+      if (otaRes) {
+        setOtaReport(otaRes);
+        setSimCampaign((prev) =>
+          prev && otaRes.campaigns?.some((c: any) => c.campaign_id === prev)
+            ? prev
+            : (otaRes.campaigns?.[0]?.campaign_id ?? ''),
+        );
+      }
     } catch (e: any) {
       setErrorMsg(e?.message ?? String(e));
     }
@@ -38,6 +60,24 @@ export function CybersecurityView({
   useEffect(() => {
     void load();
   }, [load, project.version]);
+
+  async function runOtaSimulation() {
+    if (!simCampaign) return;
+    setErrorMsg('');
+    try {
+      const res = (await request('ota.simulate', {
+        ...(previewVariant ? { variant: previewVariant } : {}),
+        campaign_id: simCampaign,
+        park_confirmed: simPark,
+        driver_consent: simConsent,
+        diag_active: simDiagActive,
+        ...(simPowerLossEcu ? { inject_power_loss_ecu: simPowerLossEcu } : {}),
+      })) as OtaSimulationResult;
+      setSimResult(res);
+    } catch (e: any) {
+      setErrorMsg(e?.message ?? String(e));
+    }
+  }
 
   function toggleDisconnect(flowId: string) {
     setDisconnectedFlows((prev) =>
@@ -50,16 +90,33 @@ export function CybersecurityView({
       <div className="v08-header">
         <h2>
           <Lock size={17} />
-          Cybersecurity &amp; IDPS Traceability
+          Cybersecurity, IDPS &amp; Offline OTA Orchestration
         </h2>
+        <div className="v08-subtabs">
+          <button
+            type="button"
+            className={subTab === 'sec' ? 'active' : ''}
+            onClick={() => setSubTab('sec')}
+          >
+            Cybersecurity &amp; IDPS
+          </button>
+          <button
+            type="button"
+            className={subTab === 'ota' ? 'active' : ''}
+            onClick={() => setSubTab('ota')}
+          >
+            <RefreshCw size={13} style={{ marginRight: 4, verticalAlign: -2 }} />
+            OTA Orchestration ({otaReport?.campaign_count ?? 0})
+          </button>
+        </div>
         <span className="v08-badge info">
-          ISO/SAE 21434 (CAL1–CAL4) · Isolated from ISO 26262 Safety (ASIL)
+          ISO/SAE 21434 (CAL1–CAL4) · Strictly Offline Verification
         </span>
       </div>
 
       {errorMsg && <div className="v08-banner err">{errorMsg}</div>}
 
-      {report && (
+      {subTab === 'sec' && report && (
         <>
           <div className="v08-grid">
             <div className="v08-card">
@@ -249,6 +306,194 @@ export function CybersecurityView({
             </div>
           </div>
         </>
+      )}
+
+      {subTab === 'ota' && (
+        <div data-testid="ota-orchestration-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="v08-banner ok">
+            <span>
+              <strong>Strictly Offline Model Verification (SEC02-AC4):</strong> Arction simulates
+              OTA flashing order, interlock preconditions, and power-loss rollback offline — zero
+              commands are ever sent to real vehicles.
+            </span>
+          </div>
+
+          {otaReport && otaReport.findings.length > 0 && (
+            <div className="v08-card">
+              <strong>DRC-SEC-002 Findings ({otaReport.findings.length})</strong>
+              {otaReport.findings.map((f, idx) => (
+                <div key={idx} className={`v08-banner ${f.severity === 'ERROR' ? 'err' : 'warn'}`}>
+                  <span><code>{f.campaign_id}</code>: {f.message}</span>
+                  <span className={`v08-badge ${f.severity === 'ERROR' ? 'err' : 'warn'}`}>
+                    {f.severity}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {otaReport && otaReport.campaigns.map((camp) => (
+            <div key={camp.campaign_id} className="v08-card" style={{ gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <strong>
+                  <code>{camp.campaign_id}</code> · {camp.name}
+                </strong>
+                <span className="v08-muted">
+                  Master: <code>{camp.master_ecu_ref}</code> · Downloader:{' '}
+                  <code>{camp.downloader_ecu_ref}</code> · SM: <code>{camp.state_machine_ref}</code>
+                </span>
+              </div>
+
+              {camp.dependency_cycles.length > 0 ? (
+                <div className="v08-banner err">
+                  <strong>Circular Package Dependency Detected:</strong>{' '}
+                  {camp.dependency_cycles.map((c) => c.join(' → ')).join(' | ')}
+                </div>
+              ) : (
+                <div className="v08-hop-row">
+                  <strong>Flashing Order (DAG):</strong>
+                  {camp.flashing_order.map((ecu) => (
+                    <span key={ecu} className="v08-hop-pill">{ecu}</span>
+                  ))}
+                </div>
+              )}
+
+              <div className="v08-table-wrap">
+                <table className="v08-table">
+                  <thead>
+                    <tr>
+                      <th>Interlock Scenario</th>
+                      <th>Park</th>
+                      <th>Consent</th>
+                      <th>Diag Active</th>
+                      <th>Flashing Allowed</th>
+                      <th>Check</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {camp.interlock_matrix.map((row) => (
+                      <tr key={row.scenario}>
+                        <td><code>{row.scenario}</code></td>
+                        <td>{row.park_confirmed ? 'Yes' : 'No'}</td>
+                        <td>{row.driver_consent ? 'Yes' : 'No'}</td>
+                        <td>{row.diag_active ? 'Active' : 'Idle'}</td>
+                        <td>{row.actual_allowed ? 'Allowed' : 'Blocked'}</td>
+                        <td>
+                          <span className={`v08-badge ${row.passed ? 'ok' : 'err'}`}>
+                            {row.passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="v08-table-wrap">
+                <table className="v08-table">
+                  <thead>
+                    <tr>
+                      <th>Target ECU</th>
+                      <th>Version</th>
+                      <th>Rollback</th>
+                      <th>Power-Loss Recovery State</th>
+                      <th>Offline Trace</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {camp.power_loss_traces.map((pt) => (
+                      <tr key={pt.target_ecu_ref}>
+                        <td><code>{pt.target_ecu_ref}</code></td>
+                        <td>{pt.target_version}</td>
+                        <td>{pt.rollback_supported ? 'Supported' : 'No'}</td>
+                        <td>
+                          <span className={`v08-badge ${pt.traceable ? 'ok' : 'err'}`}>
+                            {pt.recovery_state ?? 'MISSING'}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: 11 }}>{pt.state_trace.join(' → ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+
+          {otaReport && otaReport.campaigns.length > 0 && (
+            <div className="v08-card" data-testid="ota-simulator-card">
+              <strong>Interactive Offline Interlock &amp; Power-Loss Simulator</strong>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                <label>
+                  Campaign{' '}
+                  <select value={simCampaign} onChange={(e) => setSimCampaign(e.target.value)}>
+                    {otaReport.campaigns.map((c) => (
+                      <option key={c.campaign_id} value={c.campaign_id}>
+                        {c.campaign_id} ({c.name})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <input type="checkbox" checked={simPark} onChange={(e) => setSimPark(e.target.checked)} /> Park Confirmed
+                </label>
+                <label>
+                  <input type="checkbox" checked={simConsent} onChange={(e) => setSimConsent(e.target.checked)} /> Driver Consent
+                </label>
+                <label>
+                  <input type="checkbox" checked={simDiagActive} onChange={(e) => setSimDiagActive(e.target.checked)} /> Diagnostic Session Active
+                </label>
+                <label>
+                  Inject Power Loss{' '}
+                  <select value={simPowerLossEcu} onChange={(e) => setSimPowerLossEcu(e.target.value)}>
+                    <option value="">None (nominal run)</option>
+                    {(otaReport.campaigns.find((c) => c.campaign_id === simCampaign)?.packages ?? []).map((p) => (
+                      <option key={p.target_ecu_ref} value={p.target_ecu_ref}>
+                        During {p.target_ecu_ref}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" className="primary" onClick={() => void runOtaSimulation()}>
+                  Simulate Offline
+                </button>
+              </div>
+
+              {simResult && (
+                <div
+                  className={`v08-banner ${simResult.allowed_to_flash ? 'ok' : 'warn'}`}
+                  data-testid="ota-simulation-output"
+                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+                >
+                  <div>
+                    <strong>Flashing Entry:</strong>{' '}
+                    {simResult.allowed_to_flash ? 'ALLOWED' : 'BLOCKED'} ·{' '}
+                    <strong>Final State:</strong> <code>{simResult.final_state}</code>
+                    {simResult.recovery_state && (
+                      <>
+                        {' '}· <strong>Recovery State:</strong> <code>{simResult.recovery_state}</code>
+                      </>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11 }}>
+                    <strong>Trace:</strong> {simResult.state_trace.join(' → ')}
+                  </div>
+                  {simResult.blocked_reasons.length > 0 && (
+                    <div style={{ fontSize: 11 }}>
+                      <strong>Blocked Reasons:</strong> {simResult.blocked_reasons.join(' | ')}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {(!otaReport || otaReport.campaigns.length === 0) && (
+            <div className="v08-muted">
+              No Schema 1.6 <code>ota_campaigns</code> declared under <code>security/</code>.
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

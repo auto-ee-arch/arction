@@ -215,14 +215,63 @@
 }
 
 .v08-form-row input,
-.v08-form-row select {
-  height: 28px;
-  padding: 2px 8px;
+.v08-form-row select,
+.v08-card input[type='text'],
+.v08-card input[type='number'],
+.v08-card select,
+.v08-card textarea,
+.v08-pane input[type='text'],
+.v08-pane input[type='number'],
+.v08-pane select,
+.v08-pane textarea {
+  min-height: 28px;
+  padding: 3px 8px;
   border-radius: 5px;
   border: 1px solid rgba(148, 163, 184, 0.35);
   background: #0d1823;
   color: #e6f0fa;
   font-size: 12px;
+}
+
+.v08-card input[type='text']::placeholder,
+.v08-card input[type='number']::placeholder,
+.v08-card textarea::placeholder,
+.v08-pane input::placeholder {
+  color: #7e9bb6;
+}
+
+.v08-card option,
+.v08-pane option {
+  background: #0d1823;
+  color: #e6f0fa;
+}
+
+.v08-pane.explorer-light input[type='text'],
+.v08-pane.explorer-light input[type='number'],
+.v08-pane.explorer-light select,
+.v08-pane.explorer-light textarea {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.v08-pane.explorer-light .v08-badge.ok {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.v08-pane.explorer-light .v08-badge.warn {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.v08-pane.explorer-light .v08-badge.err {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+.v08-pane.explorer-light .v08-badge.info {
+  background: rgba(2, 132, 199, 0.14);
+  color: #0369a1;
 }
 
 .v08-pane button {

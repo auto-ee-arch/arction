@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { BomAnalysisReport } from '../types/v09'
 
 type Candidate = { ecu_ref: string; channel: string; reason?: string }
 type Recommendation = {
@@ -64,6 +65,7 @@ export type BusInterfaceOccupancy = {
 }
 
 export type ArchitectureResourceReport = {
+  bom?: BomAnalysisReport
   power: {
     status: Status
     findings: Findings[]
@@ -134,6 +136,7 @@ function Diagnostics({ findings }: { findings: Findings[] }) {
 
 type Props = {
   report: ArchitectureResourceReport
+  bomOverride?: BomAnalysisReport
   variant?: string
   existingIds?: string[]
   section?: 'all' | 'power' | 'hardware_io'
@@ -474,5 +477,130 @@ export function ResourceReports(props: Props) {
       <Diagnostics findings={report.hardware_io.findings} />
       <AllocationPreview {...props} key={variant ?? ''} />
     </section>}
+    {(() => {
+      const bom = props.bomOverride ?? report.bom
+      if (!bom || (!bom.line_items.length && !bom.networks.some(n => n.bom_items.length > 0))) {
+        return null
+      }
+      const currencies = Object.entries(bom.known_subtotal_by_currency)
+      const dedupCount = bom.line_items.filter(item => item.deduplicated).length
+      return (
+        <section className="resourceSection" data-testid="bom-cost-panel">
+          <h3>Hardware BOM &amp; Cost Summary (HW03)</h3>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+            <div>
+              <strong>Known Subtotal:</strong>{' '}
+              {currencies.length > 0
+                ? currencies.map(([cur, total]) => `${total.toFixed(2)} ${cur}`).join(' · ')
+                : 'None priced'}
+            </div>
+            <div>
+              <strong>Unknown-Price Items:</strong>{' '}
+              <span className={`v08-badge ${bom.unknown_items.length > 0 ? 'warn' : 'ok'}`}>
+                {bom.unknown_items.length} (never treated as 0)
+              </span>
+            </div>
+            <div>
+              <strong>Total Wire:</strong> {bom.total_wire_length_m} m
+            </div>
+            <div>
+              <strong>Total Weight:</strong> {bom.total_weight_g} g
+            </div>
+            <div>
+              <strong>Shared Deduplicated:</strong> {dedupCount}
+            </div>
+          </div>
+
+          {bom.line_items.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table>
+              <caption>BOM Catalog Cost Breakdown (Shared Hardware Deduplicated)</caption>
+              <thead>
+                <tr>
+                  <th>BOM ID / Part</th>
+                  <th>Category</th>
+                  <th>Qty</th>
+                  <th>Unit Cost</th>
+                  <th>Line Cost</th>
+                  <th>Source</th>
+                  <th>Referenced By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bom.line_items.map(item => (
+                  <tr key={item.bom_id}>
+                    <th scope="row">
+                      <code>{item.bom_id}</code> ({item.part_number})
+                    </th>
+                    <td>{item.category}</td>
+                    <td>
+                      {item.counted_quantity}
+                      {item.deduplicated ? ` (deduped from ${item.raw_reference_count})` : ''}
+                    </td>
+                    <td>
+                      {item.unit_cost !== null ? `${item.unit_cost.toFixed(2)} ${item.currency}` : 'Unknown'}
+                    </td>
+                    <td>
+                      {item.line_cost !== null ? `${item.line_cost.toFixed(2)} ${item.currency}` : 'Unknown'}
+                    </td>
+                    <td>{item.estimate_source}</td>
+                    <td>{item.referencing_entities.join(', ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+              </table>
+            </div>
+          )}
+
+          {bom.unknown_items.length > 0 && (
+            <p role="status">
+              <strong>Unknown unit prices ({bom.unknown_items.length}):</strong>{' '}
+              {bom.unknown_items.map(u => `${u.bom_id} (${u.part_number}, qty ${u.quantity})`).join(', ')}
+            </p>
+          )}
+
+          {bom.networks.some(n => n.endpoint_count > 0 || n.bom_items.length > 0) && (
+            <div style={{ overflowX: 'auto' }}>
+              <table>
+              <caption>Per-Network Endpoint &amp; Hardware Inventory</caption>
+              <thead>
+                <tr>
+                  <th>Network</th>
+                  <th>Endpoints</th>
+                  <th>Wire</th>
+                  <th>Hardware Components</th>
+                  <th>Known Subtotal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bom.networks
+                  .filter(n => n.endpoint_count > 0 || n.bom_items.length > 0)
+                  .map(n => (
+                    <tr key={n.bus_id}>
+                      <th scope="row"><code>{n.bus_id}</code> ({n.bus_type})</th>
+                      <td>{n.endpoint_count} ({n.endpoints.join(', ')})</td>
+                      <td>
+                        {n.wire_length_m !== null ? `${n.wire_length_m} m` : '—'}
+                        {n.wire_cross_section_mm2 !== null ? ` · ${n.wire_cross_section_mm2} mm²` : ''}
+                      </td>
+                      <td>
+                        {n.bom_items.length > 0
+                          ? n.bom_items.map(b => `${b.part_number}×${b.quantity}`).join(', ')
+                          : '—'}
+                      </td>
+                      <td>
+                        {Object.entries(n.known_subtotal_by_currency)
+                          .map(([c, v]) => `${v.toFixed(2)} ${c}`)
+                          .join(' · ') || (n.unknown_items.length > 0 ? 'Unknown' : '—')}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )
+    })()}
   </div>
 }

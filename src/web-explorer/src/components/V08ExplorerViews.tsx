@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { Lock, Network, Stethoscope } from 'lucide-react';
 import type { V08ViewsPayload } from '../types/v08';
+import type { V09ViewsPayload } from '../types/v09';
 import '../studio/v08Views.css';
 
 export function ExplorerQosView({ data }: { data?: V08ViewsPayload }) {
@@ -204,13 +205,20 @@ export function ExplorerDiagnosticsView({ data }: { data?: V08ViewsPayload }) {
   );
 }
 
-export function ExplorerCybersecurityView({ data }: { data?: V08ViewsPayload }) {
+export function ExplorerCybersecurityView({
+  data,
+  v09Data,
+}: {
+  data?: V08ViewsPayload;
+  v09Data?: V09ViewsPayload;
+}) {
   const sec = data?.cybersecurity;
+  const ota = v09Data?.ota;
   return (
     <div className="v08-pane" data-testid="explorer-cybersecurity-view">
       <div className="v08-header">
-        <h2><Lock size={17} /> ISO/SAE 21434 Cybersecurity &amp; IDPS (Read-Only)</h2>
-        <span className="v08-badge info">CAL1–CAL4 · Isolated from ISO 26262 Safety</span>
+        <h2><Lock size={17} /> ISO/SAE 21434 Cybersecurity, IDPS &amp; OTA (Read-Only)</h2>
+        <span className="v08-badge info">CAL1–CAL4 · Offline Model Verification</span>
       </div>
       {sec ? (
         <>
@@ -247,6 +255,54 @@ export function ExplorerCybersecurityView({ data }: { data?: V08ViewsPayload }) 
         </>
       ) : (
         <div className="v08-muted">No Schema 1.5 cybersecurity payload in this snapshot.</div>
+      )}
+
+      {ota && ota.campaigns.length > 0 && (
+        <div className="v08-card" data-testid="explorer-ota-section">
+          <strong>Offline OTA Orchestration &amp; Interlocks ({ota.campaign_count})</strong>
+          {ota.campaigns.map((camp) => (
+            <div key={camp.campaign_id} className="v08-card">
+              <div>
+                <strong><code>{camp.campaign_id}</code> · {camp.name}</strong> (Master{' '}
+                <code>{camp.master_ecu_ref}</code> · Downloader <code>{camp.downloader_ecu_ref}</code>)
+              </div>
+              {camp.dependency_cycles.length > 0 ? (
+                <div className="v08-banner err">
+                  Circular Dependency: {camp.dependency_cycles.map((c) => c.join(' → ')).join(' | ')}
+                </div>
+              ) : (
+                <div className="v08-hop-row">
+                  <strong>Flashing Order:</strong>
+                  {camp.flashing_order.map((e) => (
+                    <span key={e} className="v08-hop-pill">{e}</span>
+                  ))}
+                </div>
+              )}
+              <div className="v08-table-wrap">
+                <table className="v08-table">
+                  <thead>
+                    <tr>
+                      <th>Target ECU</th>
+                      <th>Version</th>
+                      <th>Recovery State</th>
+                      <th>Power-Loss Trace</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {camp.power_loss_traces.map((pt) => (
+                      <tr key={pt.target_ecu_ref}>
+                        <td><code>{pt.target_ecu_ref}</code></td>
+                        <td>{pt.target_version}</td>
+                        <td><span className={`v08-badge ${pt.traceable ? 'ok' : 'err'}`}>{pt.recovery_state ?? 'MISSING'}</span></td>
+                        <td>{pt.state_trace.join(' → ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

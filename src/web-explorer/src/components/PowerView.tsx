@@ -118,24 +118,34 @@ export function PowerView({
   return (
     <div className="flex h-full min-h-0 flex-col lg:flex-row">
       {/* Hierarchical eFuse Power Tree */}
-      <div className="min-h-[340px] flex-1">
-        <ArchitectureCanvas
-          snapshotId={snapshotId}
-          viewpoint="power"
-          nodes={canvasNodes}
-          edges={canvasEdges}
-          selectedEntityId={selectedEntityId}
-          highlightedNodeIds={highlightedNodeIds}
-          highlightedEdgeIds={highlightedEdgeIds}
-          traceActive={traceActive}
-          direction="TB"
-          cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
-          onSelectNode={onSelectEntity}
-        />
-      </div>
+      {(canvasNodes.length > 0 || !(payload.v09_views?.bom?.line_items?.length)) && (
+        <div className="min-h-[340px] flex-1">
+          <ArchitectureCanvas
+            snapshotId={snapshotId}
+            viewpoint="power"
+            nodes={canvasNodes}
+            edges={canvasEdges}
+            selectedEntityId={selectedEntityId}
+            highlightedNodeIds={highlightedNodeIds}
+            highlightedEdgeIds={highlightedEdgeIds}
+            traceActive={traceActive}
+            direction="TB"
+            cacheTag={compareSnapshotId ? `diff:${compareSnapshotId}` : ''}
+            onSelectNode={onSelectEntity}
+          />
+        </div>
+      )}
 
       {/* Fuse Channel Current Budget / Operating-Mode Power Budget */}
-      <aside className="flex h-80 w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:w-[440px] lg:border-l lg:border-t-0">
+      <aside
+        className={`flex w-full shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-full lg:border-t-0 ${
+          canvasNodes.length === 0 && (payload.v09_views?.bom?.line_items?.length ?? 0) > 0
+            ? 'h-full flex-1'
+            : (payload.v09_views?.bom?.line_items?.length ?? 0) > 0
+              ? 'h-80 lg:w-[640px] lg:border-l'
+              : 'h-80 lg:w-[440px] lg:border-l'
+        }`}
+      >
         <div className="border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             {isNativeArchitectureSchema(payload.meta.project_schema_version)
@@ -151,9 +161,15 @@ export function PowerView({
 
         <div className="flex-1 space-y-4 overflow-y-auto p-3">
           {payload.architecture_resources &&
-            Object.keys(payload.architecture_resources.power.modes).length > 0 && (
-              <div className="explorer-studio-panel rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <ResourceReports report={payload.architecture_resources} section="power" />
+            (Object.keys(payload.architecture_resources.power.modes).length > 0 ||
+              (payload.v09_views?.bom?.line_items?.length ?? 0) > 0 ||
+              (payload.architecture_resources.bom?.line_items?.length ?? 0) > 0) && (
+              <div className="explorer-studio-panel overflow-x-auto rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <ResourceReports
+                  report={payload.architecture_resources}
+                  bomOverride={payload.v09_views?.bom}
+                  section="power"
+                />
               </div>
             )}
           {vp.power_domains.map((domain) => {

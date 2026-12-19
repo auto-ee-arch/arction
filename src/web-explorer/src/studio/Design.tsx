@@ -287,12 +287,13 @@ export function Catalog({ view, rows, selected, pick, traceIndex, reviewData, au
 }
 
 export function Release({
-  project, close, publish, onIssue,
+  project, close, publish, onIssue, onExportPrSummary,
 }: {
   project: Pick<State, 'active' | 'issues' | 'release_blockers'>;
   close: () => void;
   publish: (variants: string[]) => void;
   onIssue: NavigateIssue;
+  onExportPrSummary?: () => Promise<{ markdown: string }>;
 }) {
   // A variant with graph errors has diagnostics but may lack a compiled preview.
   const keys = [...new Set([
@@ -300,6 +301,8 @@ export function Release({
     ...project.issues.flatMap(issue => issue.variant ? [issue.variant] : []),
   ])];
   const [chosen, choose] = useState(keys);
+  const [prSummaryMd, setPrSummaryMd] = useState('');
+  const [prBusy, setPrBusy] = useState(false);
   const findings = inScope(project.issues, chosen);
   const errors = findings.filter(issue => issue.severity === 'ERROR');
   const warnings = findings.filter(issue => issue.severity === 'WARNING');
@@ -339,9 +342,41 @@ export function Release({
           </p>
           <Diagnostics items={blockers} blockers onIssue={navigate} />
           <Diagnostics items={findings} onIssue={navigate} />
+          {prSummaryMd && (
+            <details open data-testid="pr-summary-preview">
+              <summary>GitHub PR Review Summary (Markdown)</summary>
+              <pre style={{ maxHeight: 220, overflow: 'auto', fontSize: 11 }}>{prSummaryMd}</pre>
+            </details>
+          )}
         </section>
         <footer className="inline">
           <button onClick={close}>Cancel</button>
+          {onExportPrSummary && (
+            <button
+              type="button"
+              disabled={prBusy}
+              onClick={() => {
+                setPrBusy(true);
+                void onExportPrSummary()
+                  .then((res) => {
+                    const md = res?.markdown ?? '';
+                    setPrSummaryMd(md);
+                    if (md && typeof URL.createObjectURL === 'function') {
+                      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'arction-pr-summary.md';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }
+                  })
+                  .finally(() => setPrBusy(false));
+              }}
+            >
+              {prBusy ? 'Exporting PR Summary…' : 'Export GitHub PR Summary'}
+            </button>
+          )}
           <span />
           <button
             className="primary"

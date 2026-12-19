@@ -45,11 +45,12 @@ const baseProject: State = {
 };
 
 describe('Arction v0.8 Phase D: UX08 FunctionFilterBar & Schema 1.5 UI', () => {
-  it('exposes Schema 1.5 & Web Explorer 2.5.0 version constants', () => {
-    expect(MAX_SUPPORTED_SCHEMA_VERSION).toBe('1.5');
-    expect(WEB_EXPLORER_VERSION).toBe('2.5.0');
+  it('exposes Schema 1.6 & Web Explorer 2.6.0 version constants and Schema 1.5 predicate', () => {
+    expect(MAX_SUPPORTED_SCHEMA_VERSION).toBe('1.6');
+    expect(WEB_EXPLORER_VERSION).toBe('2.6.0');
     expect(isSchema15('1.4')).toBe(false);
     expect(isSchema15('1.5')).toBe(true);
+    expect(isSchema15('1.6')).toBe(true);
   });
 
   it('FunctionFilterBar searches, selects, toggles Follow selection & depth, shows counts, and resets', () => {

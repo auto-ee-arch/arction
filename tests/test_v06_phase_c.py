@@ -264,9 +264,10 @@ def _build_lin_graph(tmp_path: Path, bitrate_bps: int = 19200):
 
 
 def test_format_support_matrix_covers_all_declared_versions() -> None:
-    assert set(FORMAT_SUPPORT_MATRIX) == {"dbc", "ldf", "arxml"}
+    assert set(FORMAT_SUPPORT_MATRIX) == {"dbc", "ldf", "arxml", "reqif"}
     assert FORMAT_SUPPORT_MATRIX["dbc"]["versions"] == ["CAN", "CAN_FD"]
     assert FORMAT_SUPPORT_MATRIX["ldf"]["versions"] == ["2.1", "2.2"]
+    assert FORMAT_SUPPORT_MATRIX["reqif"]["versions"] == ["1.2"]
     assert FORMAT_SUPPORT_MATRIX["arxml"]["versions"] == [
         "r20-11",
         "r21-11",

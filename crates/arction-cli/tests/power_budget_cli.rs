@@ -299,7 +299,7 @@ power_channels:
         "custom sentry mode current_a",
     );
 
-    // 3. Unknown mode and ambiguous both-units draw emit blocking errors
+    // 3. Unknown mode, empty draw entry, and ambiguous both-units draw emit blocking errors
     write_file(
         croot,
         "physical/nodes/nodes.yaml",
@@ -313,6 +313,7 @@ nodes:
     power_draw:
       undeclared_mode:
         power_w: 5.0
+      sentry: {}
       drive:
         power_w: 12.0
         current_a: 1.0
@@ -328,11 +329,14 @@ nodes:
             .any(|d| d["code"] == "unknown_power_mode" && d["entity_id"] == "node-cam"),
         "expected unknown_power_mode error, got: {diags:?}"
     );
-    assert!(
-        diags
-            .iter()
-            .any(|d| d["code"] == "invalid_power_draw" && d["entity_id"] == "node-cam"),
-        "expected invalid_power_draw error, got: {diags:?}"
+    let invalid_draws: Vec<&Value> = diags
+        .iter()
+        .filter(|d| d["code"] == "invalid_power_draw" && d["entity_id"] == "node-cam")
+        .collect();
+    assert_eq!(
+        invalid_draws.len(),
+        2,
+        "expected invalid_power_draw errors for both empty entry and dual-unit entry, got: {diags:?}"
     );
 }
 
@@ -1170,8 +1174,11 @@ power_channels:
         "expected Power Budget section in human output:\n{human_stdout}"
     );
     assert!(
-        human_stdout.contains("rail-12v") && human_stdout.contains("ch-bcm") && human_stdout.contains("sleep"),
-        "expected rail-12v, ch-bcm, and sleep mode in human output:\n{human_stdout}"
+        human_stdout.contains("rail-12v")
+            && human_stdout.contains("ch-bcm")
+            && human_stdout.contains("sleep")
+            && human_stdout.contains("sleep: warn > 75.0%, error > 100.0%"),
+        "expected rail-12v, ch-bcm, sleep mode, and sleep threshold override in human output:\n{human_stdout}"
     );
 
     // 2. Dark-current error breach (0.06A > 0.05A = 120% > 100%) + peak channel warning (17A / 20A = 85% > 80%)
@@ -1429,6 +1436,19 @@ power_channels:
                 && d["message"].as_str().unwrap_or("").contains("sleep")
         }),
         "expected zero-capacity power_rail_budget_exceeded in sleep mode, got: {diags2:?}"
+    );
+
+    // Human output must NOT label a 0.0 A capped rail breach as (unbounded)
+    let human_out2 = run_arction_cli(&["check", root2.to_str().unwrap()]);
+    assert!(!human_out2.status.success());
+    let human_stdout2 = String::from_utf8_lossy(&human_out2.stdout);
+    let sleep_line = human_stdout2
+        .lines()
+        .find(|line| line.contains("sleep:") && line.contains("0.000 A"))
+        .expect("expected sleep line with 0.000 A cap in human output");
+    assert!(
+        !sleep_line.contains("(unbounded)"),
+        "zero-capacity breach must not be labeled (unbounded): {sleep_line}"
     );
 }
 

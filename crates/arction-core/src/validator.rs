@@ -330,6 +330,18 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                     line: None,
                     entity_id: Some(s.item.id.clone()),
                 });
+            } else if draw.power_w.is_none() && draw.current_a.is_none() {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_power_draw".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "power_draw.{mode} on Node '{}' must specify 'power_w' or 'current_a'",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
             }
             check_non_negative(
                 diagnostics,

@@ -106,8 +106,12 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        for &tgt in &targets {
-            *node_feed_count.entry(tgt).or_insert(0) += 1;
+        let has_valid_source = rails_by_id.contains_key(ch.item.source.as_str())
+            || nodes_by_id.contains_key(ch.item.source.as_str());
+        if has_valid_source {
+            for &tgt in &targets {
+                *node_feed_count.entry(tgt).or_insert(0) += 1;
+            }
         }
         channel_targets.insert(ch_id, targets);
 

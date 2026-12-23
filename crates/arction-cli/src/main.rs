@@ -109,8 +109,26 @@ fn print_human_report(report: &CheckReport) {
 
     let power_budget = &report.budgets.power;
     if !power_budget.rails.is_empty() || !power_budget.channels.is_empty() {
+        let mut mode_overrides: Vec<String> = Vec::new();
+        for mode in &power_budget.power_modes {
+            if let Some(t) = power_budget.mode_thresholds.get(mode) {
+                if (t.warning_pct - power_budget.warning_pct).abs() > 1e-9
+                    || (t.error_pct - power_budget.error_pct).abs() > 1e-9
+                {
+                    mode_overrides.push(format!(
+                        "{mode}: warn > {:.1}%, error > {:.1}%",
+                        t.warning_pct, t.error_pct
+                    ));
+                }
+            }
+        }
+        let overrides_suffix = if mode_overrides.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", mode_overrides.join("; "))
+        };
         println!(
-            "Power Budget (warn > {:.1}%, error > {:.1}%):",
+            "Power Budget (warn > {:.1}%, error > {:.1}%{overrides_suffix}):",
             power_budget.warning_pct, power_budget.error_pct
         );
         for rail in power_budget.rails.values() {
@@ -163,10 +181,13 @@ fn print_power_mode_line(mode: &str, util: &PowerModeUtilization) {
         .max_power_w
         .map(|cap| format!(" / {cap:.2} W"))
         .unwrap_or_default();
-    let pct_part = util
-        .utilization_pct
-        .map(|pct| format!(" ({pct:.1}%)"))
-        .unwrap_or_else(|| " (unbounded)".to_string());
+    let pct_part = match util.utilization_pct {
+        Some(pct) => format!(" ({pct:.1}%)"),
+        None if util.max_power_w.is_none() && util.max_current_a.is_none() => {
+            " (unbounded)".to_string()
+        }
+        None => String::new(),
+    };
     println!(
         "    {mode}: {:.2} W{power_cap_part}{current_part}{pct_part} [{}]",
         util.power_w,
@@ -175,11 +196,7 @@ fn print_power_mode_line(mode: &str, util: &PowerModeUtilization) {
 }
 
 fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
-    let status = match util.status {
-        CheckStatus::Ok => "ok",
-        CheckStatus::Warning => "warning",
-        CheckStatus::Error => "error",
-    };
+    let status = status_str(util.status);
     match (
         util.max_bandwidth_mbps,
         util.avg_utilization_pct,

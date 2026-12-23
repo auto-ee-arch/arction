@@ -1,0 +1,9 @@
+nodes:
+  - id: node-ccu
+    name: Central Compute Unit
+    kind: central_compute
+    domain: domain-platform
+    voltage_v: 12.0
+    partitions:
+      - id: part-soc
+        name: Application SoC

@@ -1,0 +1,16 @@
+[package]
+name = "arction-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glob.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

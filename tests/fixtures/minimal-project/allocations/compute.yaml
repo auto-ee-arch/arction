@@ -1,0 +1,11 @@
+function_allocations:
+  - id: alloc-perception
+    function: fn-perception
+    node: node-ccu
+    partition: part-soc
+    domain: domain-adas
+  - id: alloc-planning
+    function: fn-planning
+    node: node-ccu
+    partition: part-soc
+    domain: domain-adas

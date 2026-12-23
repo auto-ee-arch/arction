@@ -1,3 +1,4 @@
+use crate::compute_budget::evaluate_compute_budget;
 use crate::diagnostics::{BudgetReport, CheckReport, Diagnostic, EntityCounts, Severity};
 use crate::model::{
     AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
@@ -199,6 +200,9 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     let power_budget = evaluate_power_budget(&project);
     diagnostics.extend(power_budget.diagnostics);
 
+    let compute_budget = evaluate_compute_budget(&project);
+    diagnostics.extend(compute_budget.diagnostics);
+
     let counts = EntityCounts {
         teams: project.teams.len(),
         domains: project.domains.len(),
@@ -221,6 +225,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
         BudgetReport {
             network: network_budget.report,
             power: power_budget.report,
+            compute: compute_budget.report,
         },
         diagnostics,
     )

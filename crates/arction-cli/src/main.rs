@@ -1,5 +1,6 @@
 use arction_core::{
-    check_project, BandwidthUtilization, CheckReport, CheckStatus, PowerModeUtilization, Severity,
+    check_project, BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
+    PowerModeUtilization, Severity,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -159,6 +160,59 @@ fn print_human_report(report: &CheckReport) {
                     print_power_mode_line(mode, util);
                 }
             }
+        }
+    }
+
+    let compute_budget = &report.budgets.compute;
+    let active_nodes: Vec<_> = compute_budget
+        .nodes
+        .values()
+        .filter(|n| !n.dimensions.is_empty() || !n.partitions.is_empty() || !n.functions.is_empty())
+        .collect();
+    if !active_nodes.is_empty() {
+        println!(
+            "Compute Budget (warn > {:.1}%, error > {:.1}%):",
+            compute_budget.warning_pct, compute_budget.error_pct
+        );
+        for node in active_nodes {
+            println!(
+                "  Node {} ({} functions) [{}]:",
+                node.id,
+                node.functions.len(),
+                status_str(node.status)
+            );
+            for (dim, util) in &node.dimensions {
+                print_compute_dimension_line("    ", dim, util);
+            }
+            for part in node.partitions.values() {
+                println!(
+                    "    ComputePartition {} ({} functions) [{}]:",
+                    part.id,
+                    part.functions.len(),
+                    status_str(part.status)
+                );
+                for (dim, util) in &part.dimensions {
+                    print_compute_dimension_line("      ", dim, util);
+                }
+            }
+        }
+    }
+}
+
+fn print_compute_dimension_line(indent: &str, dim: &str, util: &ComputeDimensionUtilization) {
+    let status = status_str(util.status);
+    match (util.capacity, util.utilization_pct) {
+        (Some(cap), Some(pct)) => {
+            println!(
+                "{indent}{dim}: {:.2} / {cap:.2} ({pct:.1}%) [{status}]",
+                util.demand
+            );
+        }
+        (Some(cap), None) => {
+            println!("{indent}{dim}: {:.2} / {cap:.2} [{status}]", util.demand);
+        }
+        (None, _) => {
+            println!("{indent}{dim}: {:.2} (unbounded) [{status}]", util.demand);
         }
     }
 }

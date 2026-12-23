@@ -139,10 +139,45 @@ pub struct PowerBudgetReport {
     pub channels: BTreeMap<String, PowerChannelUtilization>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ComputeDimensionUtilization {
+    pub demand: f64,
+    pub capacity: Option<f64>,
+    pub utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ComputePartitionUtilization {
+    pub id: String,
+    pub dimensions: BTreeMap<String, ComputeDimensionUtilization>,
+    pub max_utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+    pub functions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ComputeNodeUtilization {
+    pub id: String,
+    pub dimensions: BTreeMap<String, ComputeDimensionUtilization>,
+    pub max_utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+    pub functions: Vec<String>,
+    pub partitions: BTreeMap<String, ComputePartitionUtilization>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct ComputeBudgetReport {
+    pub warning_pct: f64,
+    pub error_pct: f64,
+    pub nodes: BTreeMap<String, ComputeNodeUtilization>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct BudgetReport {
     pub network: NetworkBudgetReport,
     pub power: PowerBudgetReport,
+    pub compute: ComputeBudgetReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

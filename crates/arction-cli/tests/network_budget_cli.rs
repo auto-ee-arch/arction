@@ -1892,12 +1892,25 @@ interface_routes:
         "net-backup unused",
     );
 
-    // Self-loop and unallocated-producer route emitted errors
-    assert!(diags
+    // Self-loop and unallocated-producer route emitted errors; fn-unalloc also emits unallocated_function warning
+    let error_diags: Vec<&Value> = diags
+        .iter()
+        .filter(|d| d["severity"] == "error")
+        .collect();
+    assert!(error_diags
         .iter()
         .any(|d| d["code"] == "invalid_link_endpoints" && d["entity_id"] == "link-self"));
-    assert!(diags
+    assert!(error_diags
         .iter()
         .any(|d| d["code"] == "invalid_interface_route" && d["entity_id"] == "route-unalloc"));
-    assert_eq!(diags.len(), 2, "expected only the 2 intentional errors: {diags:#?}");
+    assert_eq!(
+        error_diags.len(),
+        2,
+        "expected only the 2 intentional errors: {diags:#?}"
+    );
+    assert!(diags.iter().any(|d| {
+        d["code"] == "unallocated_function"
+            && d["severity"] == "warning"
+            && d["entity_id"] == "fn-unalloc"
+    }));
 }

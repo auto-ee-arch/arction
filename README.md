@@ -41,6 +41,7 @@ cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 - **Structure, References & Ownership**: Schema version, slug IDs, cross-file references, and `Domain` → `Team` owner inheritance.
 - **Network Budget**: Intra-`Node` zero-load handling, unique shortest multi-hop path inference across gateways/switches, explicit `path` overrides, and per-`Network`/per-`Link` average & peak bandwidth utilization.
 - **Multi-Mode Power Budget**: Default (`sleep`, `standby`, `normal`, `peak`) or project-customized `power_modes`, per-mode `power_w` / `current_a` draw, arbitrarily nested cascading `PowerChannel` → `PowerRail` rollup with optional DC-DC `efficiency`, N-1 worst-case 100% sizing by default on multi-fed redundant `Nodes` (or explicit `share_ratio`), per-mode capacity limits (`mode_limits`, e.g., `sleep` dark-current budgets), and blocking `Error` diagnostics for power topology cycles and voltage-domain mismatches.
+- **Compute Partition Budget & Orphan Checks**: Single-pool or multi-`ComputePartition` `Nodes` across typed unit-suffixed dimensions (`cpu_cores`, `ram_mb`, `flash_mb`, `npu_tops`), per-`Node` and per-`ComputePartition` utilization reporting against configurable `Warning` / `Error` thresholds, blocking `Error` diagnostics for missing/invalid partition references and duplicate function allocations, and configurable `Warning` diagnostics for unallocated `LogicalFunctions` (`unallocated_function`) and orphaned `Interfaces` (`interface_missing_producer`, `interface_no_consumers`).
 
 ### Local Development & Verification
 

@@ -1,13 +1,15 @@
+use crate::budget_common::{
+    compute_pct, resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status,
+    worst_status, BudgetThresholds, THRESHOLD_EPSILON,
+};
 use crate::diagnostics::{
     CheckStatus, Diagnostic, PowerBudgetReport, PowerChannelUtilization, PowerModeThresholds,
     PowerModeUtilization, PowerRailUtilization, Severity,
 };
 use crate::model::{LoadedProject, Node, PowerChannel, PowerLimit, PowerRail, Sourced};
-use crate::validator::rule_severity;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const VOLTAGE_EPSILON: f64 = 1e-6;
-const THRESHOLD_EPSILON: f64 = 1e-9;
 
 #[derive(Debug, Clone, Copy)]
 enum PowerResourceKind {
@@ -56,7 +58,7 @@ struct PowerModeEvalContext<'a> {
     id: &'a str,
     file: &'a str,
     mode: &'a str,
-    thresholds: Option<PowerModeThresholds>,
+    thresholds: Option<BudgetThresholds>,
 }
 
 pub struct PowerBudgetOutput {
@@ -787,37 +789,9 @@ fn resolve_mode_limits(
     }
 }
 
-fn compute_pct(load: f64, cap: Option<f64>) -> Option<f64> {
-    match cap {
-        Some(c) if c > 0.0 && c.is_finite() => Some((load / c) * 100.0),
-        Some(c) if c == 0.0 && load == 0.0 => Some(0.0),
-        _ => None,
-    }
-}
-
-fn valid_thresholds(t: Option<&PowerModeThresholds>) -> Option<PowerModeThresholds> {
+fn valid_thresholds(t: Option<&PowerModeThresholds>) -> Option<BudgetThresholds> {
     let &t = t?;
-    (t.warning_pct.is_finite()
-        && t.error_pct.is_finite()
-        && t.warning_pct >= 0.0
-        && t.error_pct >= 0.0
-        && t.warning_pct <= t.error_pct)
-        .then_some(t)
-}
-
-fn severity_to_status(severity: Severity) -> CheckStatus {
-    match severity {
-        Severity::Error => CheckStatus::Error,
-        Severity::Warning => CheckStatus::Warning,
-    }
-}
-
-fn worst_status(a: CheckStatus, b: CheckStatus) -> CheckStatus {
-    match (a, b) {
-        (CheckStatus::Error, _) | (_, CheckStatus::Error) => CheckStatus::Error,
-        (CheckStatus::Warning, _) | (_, CheckStatus::Warning) => CheckStatus::Warning,
-        _ => CheckStatus::Ok,
-    }
+    BudgetThresholds::valid(t.warning_pct, t.error_pct)
 }
 
 fn evaluate_mode_utilization(
@@ -850,13 +824,7 @@ fn evaluate_mode_utilization(
         let err_code = ctx.kind.err_code();
 
         if zero_power_breach || zero_current_breach {
-            let alert = rule_severity(project, err_code, Severity::Error)
-                .map(|sev| (err_code, sev))
-                .or_else(|| {
-                    rule_severity(project, warn_code, Severity::Warning)
-                        .map(|sev| (warn_code, sev))
-                });
-            if let Some((code, sev)) = alert {
+            if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code) {
                 status = severity_to_status(sev);
                 diagnostics.push(Diagnostic {
                     code: code.to_string(),
@@ -877,29 +845,17 @@ fn evaluate_mode_utilization(
                 });
             }
         } else if let Some(util_pct) = utilization_pct {
-            let breach = if util_pct > thresholds.error_pct + THRESHOLD_EPSILON {
-                rule_severity(project, err_code, Severity::Error)
-                    .map(|sev| (err_code, sev, "error", thresholds.error_pct))
-                    .or_else(|| {
-                        rule_severity(project, warn_code, Severity::Warning)
-                            .map(|sev| (warn_code, sev, "warning", thresholds.warning_pct))
-                    })
-            } else if util_pct > thresholds.warning_pct + THRESHOLD_EPSILON {
-                rule_severity(project, warn_code, Severity::Warning)
-                    .map(|sev| (warn_code, sev, "warning", thresholds.warning_pct))
-            } else {
-                None
-            };
-
-            if let Some((code, sev, level_name, limit_pct)) = breach {
-                status = severity_to_status(sev);
+            if let Some(breach) =
+                resolve_utilization_breach(project, util_pct, thresholds, warn_code, err_code)
+            {
+                status = severity_to_status(breach.severity);
                 let limit_summary = format_limit_summary(measurement, limit);
                 diagnostics.push(Diagnostic {
-                    code: code.to_string(),
-                    severity: sev,
+                    code: breach.code.to_string(),
+                    severity: breach.severity,
                     message: format!(
-                        "{kind_label} '{}' in PowerMode '{}' utilization {util_pct:.1}% ({limit_summary}) exceeds {level_name} threshold {limit_pct:.1}%",
-                        ctx.id, ctx.mode
+                        "{kind_label} '{}' in PowerMode '{}' utilization {util_pct:.1}% ({limit_summary}) exceeds {} threshold {:.1}%",
+                        ctx.id, ctx.mode, breach.level_name, breach.limit_pct
                     ),
                     file: Some(ctx.file.to_string()),
                     line: None,

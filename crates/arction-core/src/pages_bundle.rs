@@ -5,6 +5,7 @@ use crate::model::{
     Domain, FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject, LogicalFunction,
     Network, Node, PowerChannel, PowerRail, ProjectMetadata, Sourced, Team,
 };
+use crate::ownership::OwnedEntity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -113,7 +114,7 @@ pub struct ViewLayout {
     pub nodes: BTreeMap<String, NodeLayout>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayoutFile {
     #[serde(default)]
@@ -262,21 +263,12 @@ fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLayout>
         let content = fs::read_to_string(&path).map_err(|err| {
             BuildPagesError::IoError(format!("failed to read layout file '{rel}': {err}"))
         })?;
-        if content.trim().is_empty() {
-            layouts.insert(
-                default_view.clone(),
-                ViewLayout {
-                    view: default_view,
-                    nodes: BTreeMap::new(),
-                },
-            );
-            continue;
-        }
-        let parsed: LayoutFile =
-            serde_yaml_ng::from_str(&content).map_err(|err| BuildPagesError::LayoutError {
+        let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content)
+            .map_err(|err| BuildPagesError::LayoutError {
                 file: rel.clone(),
                 message: err.to_string(),
-            })?;
+            })?
+            .unwrap_or_default();
 
         let view_name = match parsed.view {
             Some(v) if !v.trim().is_empty() => v,
@@ -370,15 +362,14 @@ fn build_governance_list<T: Clone>(
     out
 }
 
-fn build_owned_list<T: Clone>(
+fn build_owned_list<T: OwnedEntity + Clone>(
     items: &[Sourced<T>],
     resolved_owners: &BTreeMap<String, String>,
-    id_of: impl Fn(&T) -> &str,
 ) -> Vec<BundleOwnedEntity<T>> {
     let mut out: Vec<BundleOwnedEntity<T>> = items
         .iter()
         .map(|s| {
-            let id = id_of(&s.item);
+            let id = s.item.id();
             BundleOwnedEntity {
                 item: s.item.clone(),
                 resolved_owner: resolved_owners.get(id).cloned(),
@@ -387,7 +378,7 @@ fn build_owned_list<T: Clone>(
         })
         .collect();
     out.sort_by(|a, b| {
-        (id_of(&a.item), a.source_file.as_str()).cmp(&(id_of(&b.item), b.source_file.as_str()))
+        (a.item.id(), a.source_file.as_str()).cmp(&(b.item.id(), b.source_file.as_str()))
     });
     out
 }
@@ -399,19 +390,15 @@ fn build_bundle_model(
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
-        functions: build_owned_list(&project.functions, resolved_owners, |f| &f.id),
-        interfaces: build_owned_list(&project.interfaces, resolved_owners, |i| &i.id),
-        nodes: build_owned_list(&project.nodes, resolved_owners, |n| &n.id),
-        networks: build_owned_list(&project.networks, resolved_owners, |n| &n.id),
-        links: build_owned_list(&project.links, resolved_owners, |l| &l.id),
-        power_rails: build_owned_list(&project.power_rails, resolved_owners, |r| &r.id),
-        power_channels: build_owned_list(&project.power_channels, resolved_owners, |c| &c.id),
-        function_allocations: build_owned_list(
-            &project.function_allocations,
-            resolved_owners,
-            |a| &a.id,
-        ),
-        interface_routes: build_owned_list(&project.interface_routes, resolved_owners, |r| &r.id),
+        functions: build_owned_list(&project.functions, resolved_owners),
+        interfaces: build_owned_list(&project.interfaces, resolved_owners),
+        nodes: build_owned_list(&project.nodes, resolved_owners),
+        networks: build_owned_list(&project.networks, resolved_owners),
+        links: build_owned_list(&project.links, resolved_owners),
+        power_rails: build_owned_list(&project.power_rails, resolved_owners),
+        power_channels: build_owned_list(&project.power_channels, resolved_owners),
+        function_allocations: build_owned_list(&project.function_allocations, resolved_owners),
+        interface_routes: build_owned_list(&project.interface_routes, resolved_owners),
     }
 }
 
@@ -432,8 +419,10 @@ impl TraceBuilder {
         }
     }
 
-    fn register(&mut self, id: &str, kind: EntityKind, layer: EntityLayer) {
-        self.kinds.entry(id.to_string()).or_insert((kind, layer));
+    fn register(&mut self, id: &str, kind: EntityKind) {
+        self.kinds
+            .entry(id.to_string())
+            .or_insert((kind, kind.layer()));
     }
 
     fn add_directed(&mut self, upstream_id: &str, downstream_id: &str) {
@@ -510,39 +499,31 @@ fn build_traceability_index(
     let mut tb = TraceBuilder::new();
 
     for s in &project.functions {
-        tb.register(&s.item.id, EntityKind::LogicalFunction, EntityLayer::Logical);
+        tb.register(&s.item.id, EntityKind::LogicalFunction);
     }
     for s in &project.interfaces {
-        tb.register(&s.item.id, EntityKind::Interface, EntityLayer::Logical);
+        tb.register(&s.item.id, EntityKind::Interface);
     }
     for s in &project.nodes {
-        tb.register(&s.item.id, EntityKind::Node, EntityLayer::Physical);
+        tb.register(&s.item.id, EntityKind::Node);
     }
     for s in &project.networks {
-        tb.register(&s.item.id, EntityKind::Network, EntityLayer::Physical);
+        tb.register(&s.item.id, EntityKind::Network);
     }
     for s in &project.links {
-        tb.register(&s.item.id, EntityKind::Link, EntityLayer::Physical);
+        tb.register(&s.item.id, EntityKind::Link);
     }
     for s in &project.power_rails {
-        tb.register(&s.item.id, EntityKind::PowerRail, EntityLayer::Physical);
+        tb.register(&s.item.id, EntityKind::PowerRail);
     }
     for s in &project.power_channels {
-        tb.register(&s.item.id, EntityKind::PowerChannel, EntityLayer::Physical);
+        tb.register(&s.item.id, EntityKind::PowerChannel);
     }
     for s in &project.function_allocations {
-        tb.register(
-            &s.item.id,
-            EntityKind::FunctionAllocation,
-            EntityLayer::Allocation,
-        );
+        tb.register(&s.item.id, EntityKind::FunctionAllocation);
     }
     for s in &project.interface_routes {
-        tb.register(
-            &s.item.id,
-            EntityKind::InterfaceRoute,
-            EntityLayer::Allocation,
-        );
+        tb.register(&s.item.id, EntityKind::InterfaceRoute);
     }
 
     // Logical dataflow: producer -> Interface -> consumers

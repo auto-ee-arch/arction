@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
+import { statusBadgeClass } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import type { PagesModelBundle } from "./types";
 import "./styles.css";
 
 export * from "./types";
+export * from "./format";
 export * from "./search";
 export * from "./communicationLayout";
 export { BudgetDashboard } from "./BudgetDashboard";
@@ -154,24 +156,30 @@ export function ArctionShell({
                   selectedEntityId === item.id ? " arction-result-item--selected" : ""
                 }`}
                 data-entity-id={item.id}
-                onClick={() =>
-                  setSelectedEntityId((prev) => (prev === item.id ? null : item.id))
-                }
               >
-                <div className="arction-result-item__head">
-                  <span className="arction-result-item__name">{item.name}</span>
-                  {item.status && (
-                    <span className={`arction-badge arction-badge--${item.status}`}>
-                      {item.status}
-                    </span>
-                  )}
-                </div>
-                <div className="arction-result-item__meta">
-                  <span className="arction-mono">{item.id}</span>
-                  <span>{item.kind}</span>
-                  {item.domain && <span>{item.domain}</span>}
-                  {item.owner && <span>{item.owner}</span>}
-                </div>
+                <button
+                  type="button"
+                  className="arction-result-item__btn"
+                  aria-pressed={selectedEntityId === item.id}
+                  onClick={() =>
+                    setSelectedEntityId((prev) => (prev === item.id ? null : item.id))
+                  }
+                >
+                  <div className="arction-result-item__head">
+                    <span className="arction-result-item__name">{item.name}</span>
+                    {item.status && (
+                      <span className={statusBadgeClass(item.status)}>
+                        {item.status}
+                      </span>
+                    )}
+                  </div>
+                  <div className="arction-result-item__meta">
+                    <span className="arction-mono">{item.id}</span>
+                    <span>{item.kind}</span>
+                    {item.domain && <span>{item.domain}</span>}
+                    {item.owner && <span>{item.owner}</span>}
+                  </div>
+                </button>
               </li>
             ))}
           </ul>

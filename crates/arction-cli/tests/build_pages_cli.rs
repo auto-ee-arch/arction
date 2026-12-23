@@ -183,14 +183,14 @@ power_rails:
     domain: domain-platform
 power_channels:
   - id: ch-ccu
-    name: CCU Power Feed
+    name: CCU Power Channel
     source: rail-12v
     targets:
       - node-ccu
     max_current_a: 20.0
     domain: domain-platform
   - id: ch-zcu
-    name: Front ZCU Power Feed
+    name: Front ZCU Power Channel
     source: rail-12v
     targets:
       - node-zcu-front
@@ -201,7 +201,7 @@ power_channels:
 
     write_file(
         root,
-        "allocations/deploy.yaml",
+        "allocations/allocations.yaml",
         r#"
 function_allocations:
   - id: alloc-perception
@@ -517,5 +517,52 @@ nodes:
     assert!(
         stderr.contains("communication.layout.yaml") && stderr.contains("width"),
         "expected actionable layout error, got: {stderr}"
+    );
+}
+
+#[test]
+fn build_pages_accepts_comment_only_layout_yaml_and_rejects_duplicate_empty_layout() {
+    let project = create_pages_fixture_project(true);
+    let out_dir = TempDir::new().expect("out dir");
+
+    // Comment-only layout YAML should parse cleanly as an empty view layout
+    write_file(
+        project.path(),
+        ".arction/views/logical.layout.yaml",
+        "# Baseline auto-layout only — no manual overrides yet\n",
+    );
+    let ok_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        ok_res.status.success(),
+        "expected comment-only layout file to succeed, stderr: {}",
+        String::from_utf8_lossy(&ok_res.stderr)
+    );
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["layouts"]["logical"]["view"], "logical");
+    assert_eq!(doc["layouts"]["logical"]["nodes"], serde_json::json!({}));
+
+    // An empty duplicate .layout.yml for the same view must fail rather than overwrite .layout.yaml
+    write_file(project.path(), ".arction/views/communication.layout.yml", "");
+    let dup_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        !dup_res.status.success(),
+        "expected duplicate empty layout file to fail"
+    );
+    let stderr = String::from_utf8_lossy(&dup_res.stderr);
+    assert!(
+        stderr.contains("duplicate layout override") && stderr.contains("communication"),
+        "expected duplicate layout override error, got: {stderr}"
     );
 }

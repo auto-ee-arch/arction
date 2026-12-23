@@ -170,15 +170,31 @@ body,
 }
 
 .arction-result-item {
-  padding: 8px;
   border-radius: 6px;
   background: var(--arction-surface);
   border: 1px solid var(--arction-border);
-  cursor: pointer;
 }
 
 .arction-result-item--selected {
   border-color: var(--arction-accent);
+}
+
+.arction-result-item__btn {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 5px;
+}
+
+.arction-result-item__btn:focus-visible {
+  outline: 2px solid var(--arction-accent);
+  outline-offset: -2px;
 }
 
 .arction-result-item__head {
@@ -442,5 +458,31 @@ body,
 
 .arction-empty-state {
   padding: 24px;
+  color: var(--arction-muted);
+}
+
+.arction-layout-error {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 10;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--arction-err-bg);
+  border: 1px solid var(--arction-err);
+  color: var(--arction-text);
+  font-size: 12px;
+}
+
+.arction-rf-edge--highlighted .react-flow__edge-path {
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.7));
+}
+
+.arction-canvas-host .react-flow__attribution {
+  background: rgba(15, 23, 42, 0.75);
+  color: var(--arction-muted);
+}
+
+.arction-canvas-host .react-flow__attribution a {
   color: var(--arction-muted);
 }

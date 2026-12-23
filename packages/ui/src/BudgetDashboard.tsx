@@ -1,26 +1,54 @@
 import { useState } from "react";
-import type { CheckStatus, PagesModelBundle } from "./types";
+import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import type {
+  BandwidthUtilization,
+  PagesModelBundle,
+  PowerModeUtilization,
+} from "./types";
 
 export interface BudgetDashboardProps {
   model: PagesModelBundle;
 }
 
-function formatPct(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) {
-    return "n/a";
-  }
-  return `${value.toFixed(1)}%`;
+function BandwidthBudgetRow({
+  item,
+  sub = false,
+}: {
+  item: BandwidthUtilization;
+  sub?: boolean;
+}) {
+  return (
+    <li
+      className={sub ? "arction-budget-row arction-budget-row--sub" : "arction-budget-row"}
+      data-entity-id={item.id}
+      data-status={item.status}
+    >
+      <div className="arction-budget-row__title">
+        <span className="arction-mono">{item.id}</span>
+        <span className={statusBadgeClass(item.status)}>{item.status}</span>
+      </div>
+      <div className="arction-budget-row__metric arction-mono">
+        {item.peak_mbps.toFixed(2)} / {formatBandwidthLimit(item.max_bandwidth_mbps)} (
+        {formatPct(item.peak_utilization_pct)})
+      </div>
+    </li>
+  );
 }
 
-function statusBadgeClass(status: CheckStatus): string {
-  switch (status) {
-    case "error":
-      return "arction-badge arction-badge--error";
-    case "warning":
-      return "arction-badge arction-badge--warning";
-    case "ok":
-      return "arction-badge arction-badge--ok";
-  }
+function formatPowerMetric(modeUtil: PowerModeUtilization): string {
+  const powerPart =
+    modeUtil.max_power_w !== null
+      ? `${modeUtil.power_w.toFixed(2)} W / ${modeUtil.max_power_w.toFixed(1)} W`
+      : `${modeUtil.power_w.toFixed(2)} W`;
+  const currentPart =
+    modeUtil.current_a !== null
+      ? modeUtil.max_current_a !== null
+        ? ` · ${modeUtil.current_a.toFixed(3)} A / ${modeUtil.max_current_a.toFixed(3)} A`
+        : ` · ${modeUtil.current_a.toFixed(3)} A`
+      : modeUtil.max_current_a !== null
+        ? ` · max ${modeUtil.max_current_a.toFixed(3)} A`
+        : "";
+  return `${powerPart}${currentPart} (${formatPct(modeUtil.utilization_pct)})`;
 }
 
 export function BudgetDashboard({ model }: BudgetDashboardProps) {
@@ -82,47 +110,11 @@ export function BudgetDashboard({ model }: BudgetDashboardProps) {
         </h3>
         <ul className="arction-budget-list">
           {networkItems.map((net) => (
-            <li
-              key={net.id}
-              className="arction-budget-row"
-              data-entity-id={net.id}
-              data-status={net.status}
-            >
-              <div className="arction-budget-row__title">
-                <span className="arction-mono">{net.id}</span>
-                <span className={statusBadgeClass(net.status)}>{net.status}</span>
-              </div>
-              <div className="arction-budget-row__metric arction-mono">
-                {net.peak_mbps.toFixed(2)} /{" "}
-                {net.max_bandwidth_mbps !== null
-                  ? `${net.max_bandwidth_mbps.toFixed(1)} Mbps`
-                  : "unbounded"}{" "}
-                ({formatPct(net.peak_utilization_pct)})
-              </div>
-            </li>
+            <BandwidthBudgetRow key={net.id} item={net} />
           ))}
-          {linkItems
-            .filter((l) => l.status !== "ok" || l.peak_utilization_pct !== null)
-            .map((link) => (
-              <li
-                key={link.id}
-                className="arction-budget-row arction-budget-row--sub"
-                data-entity-id={link.id}
-                data-status={link.status}
-              >
-                <div className="arction-budget-row__title">
-                  <span className="arction-mono">{link.id}</span>
-                  <span className={statusBadgeClass(link.status)}>{link.status}</span>
-                </div>
-                <div className="arction-budget-row__metric arction-mono">
-                  {link.peak_mbps.toFixed(2)} /{" "}
-                  {link.max_bandwidth_mbps !== null
-                    ? `${link.max_bandwidth_mbps.toFixed(1)} Mbps`
-                    : "unbounded"}{" "}
-                  ({formatPct(link.peak_utilization_pct)})
-                </div>
-              </li>
-            ))}
+          {linkItems.map((link) => (
+            <BandwidthBudgetRow key={link.id} item={link} sub />
+          ))}
         </ul>
       </div>
 
@@ -165,53 +157,34 @@ export function BudgetDashboard({ model }: BudgetDashboardProps) {
                 </div>
                 {modeUtil && (
                   <div className="arction-budget-row__metric arction-mono">
-                    {modeUtil.power_w.toFixed(2)} W
-                    {modeUtil.current_a !== null
-                      ? ` · ${modeUtil.current_a.toFixed(3)} A`
-                      : ""}
-                    {modeUtil.max_current_a !== null
-                      ? ` / ${modeUtil.max_current_a.toFixed(3)} A`
-                      : ""}{" "}
-                    ({formatPct(modeUtil.utilization_pct)})
+                    {formatPowerMetric(modeUtil)}
                   </div>
                 )}
               </li>
             );
           })}
-          {channelItems
-            .filter((ch) => {
-              const m = ch.modes[activeMode];
-              return (
-                ch.status !== "ok" ||
-                (m !== undefined && (m.utilization_pct ?? 0) >= 20)
-              );
-            })
-            .map((ch) => {
-              const modeUtil = ch.modes[activeMode];
-              const status = modeUtil?.status ?? ch.status;
-              return (
-                <li
-                  key={ch.id}
-                  className="arction-budget-row arction-budget-row--sub"
-                  data-entity-id={ch.id}
-                  data-status={status}
-                >
-                  <div className="arction-budget-row__title">
-                    <span className="arction-mono">{ch.id}</span>
-                    <span className={statusBadgeClass(status)}>{status}</span>
+          {channelItems.map((ch) => {
+            const modeUtil = ch.modes[activeMode];
+            const status = modeUtil?.status ?? ch.status;
+            return (
+              <li
+                key={ch.id}
+                className="arction-budget-row arction-budget-row--sub"
+                data-entity-id={ch.id}
+                data-status={status}
+              >
+                <div className="arction-budget-row__title">
+                  <span className="arction-mono">{ch.id}</span>
+                  <span className={statusBadgeClass(status)}>{status}</span>
+                </div>
+                {modeUtil && (
+                  <div className="arction-budget-row__metric arction-mono">
+                    {formatPowerMetric(modeUtil)}
                   </div>
-                  {modeUtil && (
-                    <div className="arction-budget-row__metric arction-mono">
-                      {modeUtil.power_w.toFixed(2)} W
-                      {modeUtil.current_a !== null
-                        ? ` · ${modeUtil.current_a.toFixed(3)} A`
-                        : ""}{" "}
-                      ({formatPct(modeUtil.utilization_pct)})
-                    </div>
-                  )}
-                </li>
-              );
-            })}
+                )}
+              </li>
+            );
+          })}
         </ul>
       </div>
 
@@ -271,7 +244,7 @@ export function BudgetDashboard({ model }: BudgetDashboardProps) {
           <ul className="arction-diagnostics-list">
             {model.diagnostics.map((diag, idx) => (
               <li
-                key={`${diag.code}-${diag.entity_id ?? idx}`}
+                key={`${diag.code}-${diag.entity_id ?? ""}-${idx}`}
                 className={`arction-diag arction-diag--${diag.severity}`}
               >
                 <div className="arction-diag__head">

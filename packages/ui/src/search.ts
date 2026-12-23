@@ -1,4 +1,4 @@
-import type { CheckStatus, PagesModelBundle } from "./types";
+import type { CheckStatus, OwnedBundleFields, PagesModelBundle } from "./types";
 
 export type SearchableEntityKind =
   | "LogicalFunction"
@@ -8,13 +8,15 @@ export type SearchableEntityKind =
   | "Network"
   | "Link"
   | "PowerRail"
-  | "PowerChannel";
+  | "PowerChannel"
+  | "FunctionAllocation"
+  | "InterfaceRoute";
 
 export interface IndexedEntity {
   id: string;
   name: string;
   kind: SearchableEntityKind;
-  layer: "logical" | "physical";
+  layer: "logical" | "physical" | "allocation";
   domain?: string;
   owner?: string;
   description?: string;
@@ -23,23 +25,54 @@ export interface IndexedEntity {
   searchText: string;
 }
 
-export interface FilterCriteria {
-  query: string;
+export interface ScopeCriteria {
   domainId: string;
   teamId: string;
+}
+
+export interface FilterCriteria extends ScopeCriteria {
+  query: string;
+}
+
+export function resolveEntityOwner(
+  entity: Pick<OwnedBundleFields, "owner" | "resolved_owner"> & { id: string },
+  bundle: PagesModelBundle,
+): string | undefined {
+  return entity.resolved_owner ?? entity.owner ?? bundle.resolved_owners[entity.id] ?? undefined;
+}
+
+export function matchesScope(
+  domain: string | null | undefined,
+  owner: string | null | undefined,
+  criteria: ScopeCriteria,
+): boolean {
+  const domainId = criteria.domainId.trim();
+  if (domainId.length > 0 && domain !== domainId) {
+    return false;
+  }
+  const teamId = criteria.teamId.trim();
+  if (teamId.length > 0 && owner !== teamId) {
+    return false;
+  }
+  return true;
 }
 
 export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
   const entries: IndexedEntity[] = [];
 
-  const push = (entry: Omit<IndexedEntity, "searchText">) => {
+  const push = (
+    entry: Omit<IndexedEntity, "searchText">,
+    extraTokens: Array<string | null | undefined> = [],
+  ) => {
     const searchText = [
       entry.id,
       entry.name,
       entry.kind,
+      entry.layer,
       entry.domain ?? "",
       entry.owner ?? "",
       entry.description ?? "",
+      ...extraTokens.map((t) => t ?? ""),
     ]
       .join(" ")
       .toLowerCase();
@@ -53,7 +86,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "LogicalFunction",
       layer: "logical",
       domain: fn.domain ?? undefined,
-      owner: fn.resolved_owner ?? fn.owner ?? undefined,
+      owner: resolveEntityOwner(fn, bundle),
       description: fn.description ?? undefined,
     });
   }
@@ -65,12 +98,13 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "Interface",
       layer: "logical",
       domain: iface.domain ?? undefined,
-      owner: iface.resolved_owner ?? iface.owner ?? undefined,
+      owner: resolveEntityOwner(iface, bundle),
       description: iface.description ?? undefined,
     });
   }
 
   for (const node of bundle.model.nodes) {
+    const owner = resolveEntityOwner(node, bundle);
     const computeNode = bundle.budgets.compute.nodes[node.id];
     push({
       id: node.id,
@@ -78,7 +112,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "Node",
       layer: "physical",
       domain: node.domain ?? undefined,
-      owner: node.resolved_owner ?? node.owner ?? undefined,
+      owner,
       description: node.description ?? undefined,
       status: computeNode?.status,
     });
@@ -90,7 +124,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
         kind: "ComputePartition",
         layer: "physical",
         domain: node.domain ?? undefined,
-        owner: node.resolved_owner ?? node.owner ?? undefined,
+        owner,
         description: part.description ?? undefined,
         status: partUtil?.status,
         parentId: node.id,
@@ -106,7 +140,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "Network",
       layer: "physical",
       domain: net.domain ?? undefined,
-      owner: net.resolved_owner ?? net.owner ?? undefined,
+      owner: resolveEntityOwner(net, bundle),
       description: net.description ?? undefined,
       status: util?.status,
     });
@@ -120,7 +154,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "Link",
       layer: "physical",
       domain: link.domain ?? undefined,
-      owner: link.resolved_owner ?? link.owner ?? undefined,
+      owner: resolveEntityOwner(link, bundle),
       description: link.description ?? undefined,
       status: util?.status,
     });
@@ -134,7 +168,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "PowerRail",
       layer: "physical",
       domain: rail.domain ?? undefined,
-      owner: rail.resolved_owner ?? rail.owner ?? undefined,
+      owner: resolveEntityOwner(rail, bundle),
       description: rail.description ?? undefined,
       status: util?.status,
     });
@@ -148,10 +182,39 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       kind: "PowerChannel",
       layer: "physical",
       domain: ch.domain ?? undefined,
-      owner: ch.resolved_owner ?? ch.owner ?? undefined,
+      owner: resolveEntityOwner(ch, bundle),
       description: ch.description ?? undefined,
       status: util?.status,
     });
+  }
+
+  for (const alloc of bundle.model.function_allocations) {
+    const target = alloc.partition ? `${alloc.node}/${alloc.partition}` : alloc.node;
+    push(
+      {
+        id: alloc.id,
+        name: `${alloc.function} -> ${target}`,
+        kind: "FunctionAllocation",
+        layer: "allocation",
+        domain: alloc.domain ?? undefined,
+        owner: resolveEntityOwner(alloc, bundle),
+      },
+      [alloc.function, alloc.node, alloc.partition],
+    );
+  }
+
+  for (const route of bundle.model.interface_routes) {
+    push(
+      {
+        id: route.id,
+        name: `${route.interface} (${route.path.join(" -> ")})`,
+        kind: "InterfaceRoute",
+        layer: "allocation",
+        domain: route.domain ?? undefined,
+        owner: resolveEntityOwner(route, bundle),
+      },
+      [route.interface, ...route.path],
+    );
   }
 
   return entries;
@@ -162,14 +225,9 @@ export function filterEntities(
   criteria: FilterCriteria,
 ): IndexedEntity[] {
   const normalizedQuery = criteria.query.trim().toLowerCase();
-  const hasDomain = criteria.domainId.trim().length > 0;
-  const hasTeam = criteria.teamId.trim().length > 0;
 
   return index.filter((item) => {
-    if (hasDomain && item.domain !== criteria.domainId) {
-      return false;
-    }
-    if (hasTeam && item.owner !== criteria.teamId) {
+    if (!matchesScope(item.domain, item.owner, criteria)) {
       return false;
     }
     if (normalizedQuery.length > 0 && !item.searchText.includes(normalizedQuery)) {

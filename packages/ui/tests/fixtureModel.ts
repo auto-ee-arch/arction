@@ -200,7 +200,7 @@ export function createFixtureBundle(): PagesModelBundle {
       power_channels: [
         {
           id: "ch-ccu",
-          name: "CCU 12V Feed",
+          name: "CCU 12V Power Channel",
           source: "rail-12v",
           targets: ["node-ccu"],
           voltage_v: 12,

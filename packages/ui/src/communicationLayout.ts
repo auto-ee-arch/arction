@@ -1,12 +1,15 @@
 import type { Edge, Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
-import type { FilterCriteria } from "./search";
+import { formatPct } from "./format";
+import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
 import type { CheckStatus, PagesModelBundle, ViewLayout } from "./types";
 
 const DEFAULT_NODE_WIDTH = 228;
 const DEFAULT_NODE_HEIGHT = 96;
 const DEFAULT_NETWORK_WIDTH = 248;
 const DEFAULT_NETWORK_HEIGHT = 104;
+
+const elk = new ELK();
 
 export interface CommunicationNodeData extends Record<string, unknown> {
   entityId: string;
@@ -30,11 +33,14 @@ export interface CommunicationNodeData extends Record<string, unknown> {
 export interface CommunicationEdgeData extends Record<string, unknown> {
   linkId: string;
   name: string;
+  domain?: string;
+  owner?: string;
   status: CheckStatus;
   avgMbps?: number;
   peakMbps?: number;
   maxBandwidthMbps?: number | null;
   peakUtilizationPct?: number | null;
+  isHighlighted: boolean;
 }
 
 export type CommunicationFlowNode = Node<CommunicationNodeData>;
@@ -48,20 +54,6 @@ export interface CommunicationGraphInput {
 export interface CommunicationGraphLayout {
   nodes: CommunicationFlowNode[];
   edges: CommunicationFlowEdge[];
-}
-
-function matchesScope(
-  domain: string | null | undefined,
-  owner: string | null | undefined,
-  criteria: FilterCriteria,
-): boolean {
-  if (criteria.domainId && domain !== criteria.domainId) {
-    return false;
-  }
-  if (criteria.teamId && owner !== criteria.teamId) {
-    return false;
-  }
-  return true;
 }
 
 function matchesSearchText(
@@ -91,8 +83,9 @@ function formatLinkLabel(
   peakMbps: number | undefined,
   peakPct: number | null | undefined,
 ): string {
-  if (peakPct !== null && peakPct !== undefined && Number.isFinite(peakPct)) {
-    return `${name} · ${peakPct.toFixed(1)}%`;
+  const formattedPct = formatPct(peakPct, "");
+  if (formattedPct) {
+    return `${name} · ${formattedPct}`;
   }
   if (peakMbps !== undefined && peakMbps > 0) {
     return `${name} · ${peakMbps.toFixed(2)} Mbps`;
@@ -102,29 +95,30 @@ function formatLinkLabel(
 
 export function buildCommunicationGraph(
   bundle: PagesModelBundle,
-  criteria: FilterCriteria,
-  selectedEntityId?: string | null,
+  scope: ScopeCriteria,
 ): CommunicationGraphInput {
   const hasScopeFilter =
-    criteria.domainId.trim().length > 0 || criteria.teamId.trim().length > 0;
-  const query = criteria.query.trim();
+    scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
 
   const nodeById = new Map(bundle.model.nodes.map((n) => [n.id, n]));
   const netById = new Map(bundle.model.networks.map((n) => [n.id, n]));
+  const ownerById = new Map<string, string | undefined>();
 
   const directVertexIds = new Set<string>();
   const contextVertexIds = new Set<string>();
 
   for (const node of bundle.model.nodes) {
-    const owner = node.resolved_owner ?? node.owner ?? bundle.resolved_owners[node.id];
-    if (!hasScopeFilter || matchesScope(node.domain, owner, criteria)) {
+    const owner = resolveEntityOwner(node, bundle);
+    ownerById.set(node.id, owner);
+    if (!hasScopeFilter || matchesScope(node.domain, owner, scope)) {
       directVertexIds.add(node.id);
     }
   }
 
   for (const net of bundle.model.networks) {
-    const owner = net.resolved_owner ?? net.owner ?? bundle.resolved_owners[net.id];
-    if (!hasScopeFilter || matchesScope(net.domain, owner, criteria)) {
+    const owner = resolveEntityOwner(net, bundle);
+    ownerById.set(net.id, owner);
+    if (!hasScopeFilter || matchesScope(net.domain, owner, scope)) {
       directVertexIds.add(net.id);
     }
   }
@@ -144,10 +138,10 @@ export function buildCommunicationGraph(
       continue;
     }
 
-    const owner = link.resolved_owner ?? link.owner ?? bundle.resolved_owners[link.id];
+    const owner = resolveEntityOwner(link, bundle);
     const linkMatches =
       !hasScopeFilter ||
-      matchesScope(link.domain, owner, criteria) ||
+      matchesScope(link.domain, owner, scope) ||
       (directVertexIds.has(sourceId) && directVertexIds.has(targetId));
 
     if (!linkMatches) {
@@ -187,11 +181,14 @@ export function buildCommunicationGraph(
       data: {
         linkId: link.id,
         name: link.name,
+        domain: link.domain ?? undefined,
+        owner,
         status,
         avgMbps: util?.avg_mbps,
         peakMbps: util?.peak_mbps,
         maxBandwidthMbps: util?.max_bandwidth_mbps ?? link.max_bandwidth_mbps ?? null,
         peakUtilizationPct: util?.peak_utilization_pct ?? null,
+        isHighlighted: false,
       },
     });
   }
@@ -204,12 +201,9 @@ export function buildCommunicationGraph(
     if (!visibleVertexIds.has(node.id)) {
       continue;
     }
-    const owner = node.resolved_owner ?? node.owner ?? bundle.resolved_owners[node.id];
+    const owner = ownerById.get(node.id);
     const computeUtil = bundle.budgets.compute.nodes[node.id];
     const status: CheckStatus = computeUtil?.status ?? "ok";
-    const isHighlighted =
-      selectedEntityId === node.id ||
-      matchesSearchText([node.id, node.name, node.kind, node.domain, owner], query);
 
     nodes.push({
       id: node.id,
@@ -226,7 +220,7 @@ export function buildCommunicationGraph(
         owner,
         status,
         isContext: !directVertexIds.has(node.id),
-        isHighlighted,
+        isHighlighted: false,
         layoutSource: "auto",
         layoutX: 0,
         layoutY: 0,
@@ -241,15 +235,9 @@ export function buildCommunicationGraph(
     if (!visibleVertexIds.has(net.id)) {
       continue;
     }
-    const owner = net.resolved_owner ?? net.owner ?? bundle.resolved_owners[net.id];
+    const owner = ownerById.get(net.id);
     const netUtil = bundle.budgets.network.networks[net.id];
     const status: CheckStatus = netUtil?.status ?? "ok";
-    const isHighlighted =
-      selectedEntityId === net.id ||
-      matchesSearchText(
-        [net.id, net.name, net.technology, net.domain, owner],
-        query,
-      );
 
     nodes.push({
       id: net.id,
@@ -270,7 +258,7 @@ export function buildCommunicationGraph(
         maxBandwidthMbps: netUtil?.max_bandwidth_mbps ?? net.max_bandwidth_mbps ?? null,
         peakUtilizationPct: netUtil?.peak_utilization_pct ?? null,
         isContext: !directVertexIds.has(net.id),
-        isHighlighted,
+        isHighlighted: false,
         layoutSource: "auto",
         layoutX: 0,
         layoutY: 0,
@@ -283,6 +271,61 @@ export function buildCommunicationGraph(
   return { nodes, edges };
 }
 
+export function applyCommunicationHighlights(
+  layout: CommunicationGraphLayout,
+  query: string,
+  selectedEntityId?: string | null,
+): CommunicationGraphLayout {
+  const trimmedQuery = query.trim();
+
+  const nodes = layout.nodes.map((node) => {
+    const isHighlighted =
+      selectedEntityId === node.id ||
+      matchesSearchText(
+        [node.id, node.data.name, node.data.subtitle, node.data.domain, node.data.owner],
+        trimmedQuery,
+      );
+    if (node.data.isHighlighted === isHighlighted) {
+      return node;
+    }
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        isHighlighted,
+      },
+    };
+  });
+
+  const edges = layout.edges.map((edge) => {
+    const data = edge.data;
+    const status: CheckStatus = data?.status ?? "ok";
+    const isHighlighted =
+      selectedEntityId === edge.id ||
+      matchesSearchText(
+        [edge.id, data?.name, edge.source, edge.target, data?.domain, data?.owner],
+        trimmedQuery,
+      );
+    return {
+      ...edge,
+      className: isHighlighted ? "arction-rf-edge--highlighted" : undefined,
+      style: {
+        ...edge.style,
+        stroke: isHighlighted ? "#38bdf8" : statusStrokeColor(status),
+        strokeWidth: isHighlighted ? 3.2 : status === "ok" ? 1.8 : 2.6,
+      },
+      data: data
+        ? {
+            ...data,
+            isHighlighted,
+          }
+        : data,
+    };
+  });
+
+  return { nodes, edges };
+}
+
 export async function layoutCommunicationGraph(
   graph: CommunicationGraphInput,
   layoutOverride?: ViewLayout | null,
@@ -291,7 +334,6 @@ export async function layoutCommunicationGraph(
     return { nodes: [], edges: graph.edges };
   }
 
-  const elk = new ELK();
   const elkGraph = {
     id: "communication-root",
     layoutOptions: {

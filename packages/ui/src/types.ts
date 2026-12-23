@@ -70,26 +70,26 @@ export interface Domain {
   source_file: string;
 }
 
-export interface LogicalFunction {
-  id: string;
-  name: string;
+export interface OwnedBundleFields {
   domain?: string | null;
   owner?: string | null;
   resolved_owner?: string | null;
-  compute_demand?: ComputeResources | null;
-  description?: string | null;
   source_file: string;
 }
 
-export interface InterfaceEntity {
+export interface LogicalFunction extends OwnedBundleFields {
+  id: string;
+  name: string;
+  compute_demand?: ComputeResources | null;
+  description?: string | null;
+}
+
+export interface InterfaceEntity extends OwnedBundleFields {
   id: string;
   name: string;
   kind: "signal" | "service";
   producer?: string | null;
   consumers: string[];
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   payload_bytes?: number | null;
   rate_hz?: number | null;
   overhead_factor?: number | null;
@@ -97,7 +97,6 @@ export interface InterfaceEntity {
   avg_mbps?: number | null;
   peak_mbps?: number | null;
   description?: string | null;
-  source_file: string;
 }
 
 export interface ComputePartition {
@@ -116,62 +115,46 @@ export type NodeKind =
   | "actuator"
   | "pdu";
 
-export interface NodeEntity {
+export interface NodeEntity extends OwnedBundleFields {
   id: string;
   name: string;
   kind: NodeKind;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   voltage_v?: number | null;
   power_draw: Record<string, PowerDraw>;
   compute_capacity?: ComputeResources | null;
   partitions: ComputePartition[];
   description?: string | null;
-  source_file: string;
 }
 
-export interface NetworkEntity {
+export interface NetworkEntity extends OwnedBundleFields {
   id: string;
   name: string;
   technology?: string | null;
   max_bandwidth_mbps?: number | null;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   description?: string | null;
-  source_file: string;
 }
 
-export interface LinkEntity {
+export interface LinkEntity extends OwnedBundleFields {
   id: string;
   name: string;
   from_node: string;
   to_node?: string | null;
   network?: string | null;
   max_bandwidth_mbps?: number | null;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   description?: string | null;
-  source_file: string;
 }
 
-export interface PowerRailEntity {
+export interface PowerRailEntity extends OwnedBundleFields {
   id: string;
   name: string;
   voltage_v: number;
   max_current_a?: number | null;
   max_power_w?: number | null;
   mode_limits: Record<string, PowerLimit>;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   description?: string | null;
-  source_file: string;
 }
 
-export interface PowerChannelEntity {
+export interface PowerChannelEntity extends OwnedBundleFields {
   id: string;
   name: string;
   source: string;
@@ -182,32 +165,20 @@ export interface PowerChannelEntity {
   mode_limits: Record<string, PowerLimit>;
   efficiency?: number | null;
   share_ratio?: number | null;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
   description?: string | null;
-  source_file: string;
 }
 
-export interface FunctionAllocation {
+export interface FunctionAllocation extends OwnedBundleFields {
   id: string;
   function: string;
   node: string;
   partition?: string | null;
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
-  source_file: string;
 }
 
-export interface InterfaceRoute {
+export interface InterfaceRoute extends OwnedBundleFields {
   id: string;
   interface: string;
   path: string[];
-  domain?: string | null;
-  owner?: string | null;
-  resolved_owner?: string | null;
-  source_file: string;
 }
 
 export interface BundleModel {
@@ -333,10 +304,25 @@ export interface BudgetReport {
   compute: ComputeBudgetReport;
 }
 
+export type EntityLayer = "governance" | "logical" | "physical" | "allocation";
+
+export type EntityKind =
+  | "team"
+  | "domain"
+  | "logical_function"
+  | "interface"
+  | "node"
+  | "network"
+  | "link"
+  | "power_rail"
+  | "power_channel"
+  | "function_allocation"
+  | "interface_route";
+
 export interface TraceabilityEntry {
   entity_id: string;
-  kind: string;
-  layer: string;
+  kind: EntityKind;
+  layer: EntityLayer;
   upstream: string[];
   downstream: string[];
   related: string[];

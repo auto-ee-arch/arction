@@ -130,4 +130,296 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     });
     expect(layoutSpy.mock.calls.length).toBeGreaterThan(initialLayoutCalls);
   });
+
+  it("distinguishes switched Ethernet with switch Nodes from shared bus networks and filters by multiple Networks including attached direct P2P links", async () => {
+    const model = createFixtureBundle();
+    // Upgrade model with an explicit Ethernet switch Node, switched Ethernet P2P links, a CAN-FD bus, and a direct P2P camera link
+    model.model.nodes.push(
+      {
+        id: "node-eth-switch",
+        name: "Central Ethernet Switch",
+        kind: "switch",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/zones.yaml",
+      },
+      {
+        id: "node-zcu-front",
+        name: "Front Zone Controller",
+        kind: "zone_controller",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/zones.yaml",
+      },
+      {
+        id: "node-front-camera",
+        name: "Front Camera",
+        kind: "sensor",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/sensors.yaml",
+      },
+    );
+
+    model.model.networks[0].topology = "switched";
+    model.model.networks[1].topology = "bus";
+    model.model.links = [
+      {
+        id: "link-ccu-sw",
+        name: "CCU to Switch",
+        from_node: "node-ccu",
+        to_node: "node-eth-switch",
+        network: "net-eth-backbone",
+        max_bandwidth_mbps: 10000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/backbone.yaml",
+      },
+      {
+        id: "link-zcu-sw",
+        name: "Front ZCU to Switch",
+        from_node: "node-zcu-front",
+        to_node: "node-eth-switch",
+        network: "net-eth-backbone",
+        max_bandwidth_mbps: 2500,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/backbone.yaml",
+      },
+      {
+        id: "link-zcu-canfd",
+        name: "Front ZCU CAN-FD Tap",
+        from_node: "node-zcu-front",
+        network: "net-canfd-front",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/can.yaml",
+      },
+      {
+        id: "link-radar-canfd",
+        name: "Front Radar CAN-FD Tap",
+        from_node: "node-front-radar",
+        network: "net-canfd-front",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        source_file: "physical/networks/can.yaml",
+      },
+      {
+        id: "link-camera-zcu",
+        name: "Front Camera Direct P2P",
+        from_node: "node-front-camera",
+        to_node: "node-zcu-front",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        source_file: "physical/networks/backbone.yaml",
+      },
+    ];
+
+    // Pure graph checks: topology roles, switch container nesting, and link kinds
+    const fullGraph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
+    const ethNet = fullGraph.nodes.find((n) => n.id === "net-eth-backbone");
+    const switchNode = fullGraph.nodes.find((n) => n.id === "node-eth-switch");
+    const canBus = fullGraph.nodes.find((n) => n.id === "net-canfd-front");
+
+    expect(ethNet?.type).toBe("switchedNetworkContainer");
+    expect(ethNet?.data.networkTopology).toBe("switched");
+    expect(switchNode?.type).toBe("switchNode");
+    expect(switchNode?.parentId).toBe("net-eth-backbone");
+    expect(switchNode?.data.connectedPortCount).toBe(2);
+    expect(canBus?.type).toBe("busNetworkNode");
+    expect(canBus?.data.networkTopology).toBe("bus");
+
+    expect(fullGraph.edges.find((e) => e.id === "link-ccu-sw")?.data?.linkKind).toBe(
+      "switched_p2p",
+    );
+    expect(fullGraph.edges.find((e) => e.id === "link-radar-canfd")?.data?.linkKind).toBe(
+      "bus_tap",
+    );
+    expect(fullGraph.edges.find((e) => e.id === "link-camera-zcu")?.data?.linkKind).toBe(
+      "direct_p2p",
+    );
+    // Undirected communication edges do not attach directional arrowheads
+    expect(fullGraph.edges.every((e) => e.markerEnd === undefined)).toBe(true);
+
+    // Multi-select Network filter: selecting only CAN-FD hides Ethernet backbone & switch,
+    // while retaining direct P2P camera link because node-zcu-front belongs to net-canfd-front
+    const canOnly = buildCommunicationGraph(
+      model,
+      { domainId: "", teamId: "" },
+      ["net-canfd-front"],
+    );
+    expect(canOnly.nodes.map((n) => n.id)).toContain("net-canfd-front");
+    expect(canOnly.nodes.map((n) => n.id)).toContain("node-zcu-front");
+    expect(canOnly.nodes.map((n) => n.id)).toContain("node-front-radar");
+    expect(canOnly.nodes.map((n) => n.id)).toContain("node-front-camera");
+    expect(canOnly.nodes.map((n) => n.id)).not.toContain("net-eth-backbone");
+    expect(canOnly.nodes.map((n) => n.id)).not.toContain("node-eth-switch");
+    expect(canOnly.nodes.map((n) => n.id)).not.toContain("node-ccu");
+    expect(canOnly.edges.map((e) => e.id)).toContain("link-camera-zcu");
+
+    // Interactive Network filter chips in UI
+    render(<ArctionShell mode="readonly" model={model} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-eth-switch")).toBeTruthy();
+      expect(screen.getByTestId("rf-node-net-canfd-front")).toBeTruthy();
+    });
+
+    const filterBar = screen.getByTestId("network-filter-bar");
+    const canChip = filterBar.querySelector('[data-network-filter-id="net-canfd-front"]') as HTMLButtonElement;
+    fireEvent.click(canChip);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-net-canfd-front")).toBeTruthy();
+      expect(screen.getByTestId("rf-node-node-front-camera")).toBeTruthy();
+      expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
+      expect(screen.queryByTestId("rf-node-node-eth-switch")).toBeNull();
+    });
+
+    // Multi-select second network restores Ethernet backbone + switch
+    const ethChip = filterBar.querySelector('[data-network-filter-id="net-eth-backbone"]') as HTMLButtonElement;
+    fireEvent.click(ethChip);
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-net-eth-backbone")).toBeTruthy();
+      expect(screen.getByTestId("rf-node-node-eth-switch")).toBeTruthy();
+    });
+  });
+
+  it("nests an integrated switch (parent_node) inside its host ECU with multi-rate ports, spare ports, and horizontal bus rail taps", async () => {
+    const model = createFixtureBundle();
+    model.model.nodes[0].ports = [
+      {
+        id: "eth0",
+        name: "ETH0",
+        technology: "ethernet",
+        phy: "10GBASE-KR",
+        max_bandwidth_mbps: 10000,
+      },
+    ];
+    model.model.nodes.push(
+      {
+        id: "node-eth-switch",
+        name: "Integrated TSN Switch",
+        kind: "switch",
+        parent_node: "node-ccu",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        ports: [
+          { id: "p0", name: "HOST", technology: "ethernet", phy: "10GBASE-KR", max_bandwidth_mbps: 10000 },
+          { id: "p1", name: "P1", technology: "ethernet", phy: "1000BASE-T1", max_bandwidth_mbps: 1000 },
+          { id: "p2", name: "P2", technology: "ethernet", phy: "100BASE-T1", max_bandwidth_mbps: 100 },
+          { id: "p3", name: "P3", technology: "ethernet", phy: "100BASE-TX", max_bandwidth_mbps: 100 },
+        ],
+        source_file: "physical/nodes/central-compute.yaml",
+      },
+      {
+        id: "node-zcu-front",
+        name: "Front Zone Controller",
+        kind: "zone_controller",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        ports: [
+          { id: "eth0", name: "ETH0", technology: "ethernet", phy: "1000BASE-T1", max_bandwidth_mbps: 1000 },
+          { id: "can0", name: "CAN0", technology: "can_fd", max_bandwidth_mbps: 5 },
+        ],
+        source_file: "physical/nodes/zones.yaml",
+      },
+    );
+    model.model.networks[0].topology = "switched";
+    model.model.networks[1].topology = "bus";
+    model.model.links = [
+      {
+        id: "link-ccu-sw",
+        name: "CCU Internal Uplink",
+        from_node: "node-ccu",
+        from_port: "eth0",
+        to_node: "node-eth-switch",
+        to_port: "p0",
+        network: "net-eth-backbone",
+        max_bandwidth_mbps: 10000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/backbone.yaml",
+      },
+      {
+        id: "link-zcu-sw",
+        name: "ZCU to Switch",
+        from_node: "node-zcu-front",
+        from_port: "eth0",
+        to_node: "node-eth-switch",
+        to_port: "p1",
+        network: "net-eth-backbone",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/backbone.yaml",
+      },
+      {
+        id: "link-zcu-can",
+        name: "ZCU CAN Tap",
+        from_node: "node-zcu-front",
+        from_port: "can0",
+        network: "net-canfd-front",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/can.yaml",
+      },
+      {
+        id: "link-radar-can",
+        name: "Radar CAN Tap",
+        from_node: "node-front-radar",
+        network: "net-canfd-front",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        source_file: "physical/networks/can.yaml",
+      },
+    ];
+
+    const graph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
+    const laidOut = await layoutCommunicationGraph(graph, null);
+
+    const ccuNode = laidOut.nodes.find((n) => n.id === "node-ccu");
+    const swNode = laidOut.nodes.find((n) => n.id === "node-eth-switch");
+    const busNode = laidOut.nodes.find((n) => n.id === "net-canfd-front");
+    const radarNode = laidOut.nodes.find((n) => n.id === "node-front-radar");
+
+    expect(ccuNode?.type).toBe("integratedHostContainer");
+    expect(swNode?.type).toBe("switchNode");
+    expect(swNode?.parentId).toBe("node-ccu");
+    expect(swNode?.data.ports?.map((p) => p.phy)).toEqual([
+      "10GBASE-KR",
+      "1000BASE-T1",
+      "100BASE-T1",
+      "100BASE-TX",
+    ]);
+    expect(swNode?.data.ports?.find((p) => p.id === "p3")?.isSpare).toBe(true);
+
+    // Link-inferred fallback port synthesized for node-front-radar which omitted `ports`
+    expect(radarNode?.data.ports?.length).toBe(1);
+    expect(radarNode?.data.ports?.[0].label).toBe("CAN0");
+
+    // Horizontal bus rail creates dedicated top/bottom tap pins for each bus link
+    expect(busNode?.data.busTapPins?.length).toBe(2);
+    expect(laidOut.edges.every((e) => (e.data?.routePoints?.length ?? 0) >= 2)).toBe(true);
+
+    render(<ArctionShell mode="readonly" model={model} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-eth-switch")).toBeTruthy();
+    });
+    const swEl = screen.getByTestId("rf-node-node-eth-switch");
+    expect(swEl.getAttribute("data-parent-id")).toBe("node-ccu");
+    expect(swEl.textContent).toContain("1000BASE-T1");
+    expect(swEl.textContent).toContain("100BASE-T1");
+    expect(swEl.textContent).toContain("100BASE-TX");
+  });
 });

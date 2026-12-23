@@ -1,6 +1,16 @@
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
 import { formatPct } from "./format";
+import {
+  buildClearOrthogonalRoute,
+  extractElkEdgeRoutes,
+  inferSideAndOffset,
+  pickOrthogonalLabelPoint,
+  polylineIntersectsObstacles,
+  type DynamicHandleSpec,
+  type RectBox,
+  type RoutePoint,
+} from "./orthogonalRouting";
 import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
 import {
   getDiagnosticStatus,
@@ -18,12 +28,9 @@ import type {
   ViewLayout,
 } from "./types";
 
-const DEFAULT_RAIL_WIDTH = 256;
-const DEFAULT_RAIL_HEIGHT = 114;
-const DEFAULT_CHANNEL_WIDTH = 248;
-const DEFAULT_CHANNEL_HEIGHT = 114;
-const DEFAULT_NODE_WIDTH = 236;
-const DEFAULT_NODE_HEIGHT = 110;
+const DEFAULT_RAIL_WIDTH = 264;
+const DEFAULT_CHANNEL_WIDTH = 264;
+const DEFAULT_NODE_WIDTH = 248;
 
 const elk = new ELK();
 
@@ -44,6 +51,9 @@ export interface PowerNodeData extends Record<string, unknown> {
   redundancyLabel?: string;
   feedCount?: number;
   efficiencyPct?: number;
+  estimatedWidth: number;
+  estimatedHeight: number;
+  handles?: DynamicHandleSpec[];
   isContext: boolean;
   isHighlighted: boolean;
   traceRole: TraceRole;
@@ -55,7 +65,15 @@ export interface PowerNodeData extends Record<string, unknown> {
 export interface PowerEdgeData extends Record<string, unknown> {
   entityId: string;
   channelId: string;
+  channelName: string;
+  edgeStage: "source_to_channel" | "channel_to_target";
   isRedundant: boolean;
+  shareRatio?: number | null;
+  efficiencyPct?: number;
+  voltageV?: number | null;
+  metricText: string;
+  routePoints?: RoutePoint[];
+  labelPoint?: RoutePoint;
   status: CheckStatus;
   isHighlighted: boolean;
   traceRole: TraceRole;
@@ -94,6 +112,37 @@ function statusStrokeColor(status: CheckStatus, isRedundant: boolean): string {
     case "ok":
       return isRedundant ? "#2dd4bf" : "#64748b";
   }
+}
+
+function makeArrowMarker(color: string) {
+  return {
+    type: MarkerType.ArrowClosed,
+    width: 14,
+    height: 14,
+    color,
+  };
+}
+
+function estimatePowerCardHeight(opts: {
+  name: string;
+  hasTags: boolean;
+  hasBar: boolean;
+  metricText: string;
+}): number {
+  let height = 98;
+  if (opts.name.length > 26) {
+    height += 18;
+  }
+  if (opts.hasTags) {
+    height += 24;
+  }
+  if (opts.metricText.length > 32) {
+    height += 18;
+  }
+  if (opts.hasBar) {
+    height += 14;
+  }
+  return height;
 }
 
 function formatModeUtilization(modeUtil?: PowerModeUtilization): string {
@@ -261,6 +310,10 @@ export function buildPowerGraph(
       ch.id,
       activePowerMode,
     );
+    const chUtil = bundle.budgets.power.channels[ch.id];
+    const eff = ch.efficiency ?? chUtil?.efficiency ?? 1;
+    const effPct = eff < 1 ? Math.round(eff * 100) : undefined;
+    const voltageV = ch.voltage_v ?? chUtil?.voltage_v ?? null;
 
     const validTargets = [...ch.targets]
       .filter((t) => nodeById.has(t) || channelById.has(t))
@@ -292,6 +345,7 @@ export function buildPowerGraph(
         target: ch.id,
         type: "smoothstep",
         className: isRedundantFeed ? "arction-rf-edge--redundant" : undefined,
+        markerEnd: makeArrowMarker(stroke),
         style: {
           stroke,
           strokeWidth: isRedundantFeed || chMetrics.status !== "ok" ? 2.4 : 1.8,
@@ -300,7 +354,13 @@ export function buildPowerGraph(
         data: {
           entityId: ch.id,
           channelId: ch.id,
+          channelName: ch.name,
+          edgeStage: "source_to_channel",
           isRedundant: isRedundantFeed,
+          shareRatio: ch.share_ratio ?? null,
+          efficiencyPct: effPct,
+          voltageV,
+          metricText: chMetrics.metricText,
           status: chMetrics.status,
           isHighlighted: false,
           traceRole: "none",
@@ -327,6 +387,7 @@ export function buildPowerGraph(
         type: "smoothstep",
         label: redundancyTag,
         className: isRedundantTarget ? "arction-rf-edge--redundant" : undefined,
+        markerEnd: makeArrowMarker(stroke),
         style: {
           stroke,
           strokeWidth: isRedundantTarget || chMetrics.status !== "ok" ? 2.4 : 1.8,
@@ -340,12 +401,20 @@ export function buildPowerGraph(
         },
         labelBgStyle: {
           fill: "#0f172a",
-          fillOpacity: 0.9,
+          fillOpacity: 0.92,
         },
+        labelBgPadding: [4, 2],
+        labelBgBorderRadius: 4,
         data: {
           entityId: ch.id,
           channelId: ch.id,
+          channelName: ch.name,
+          edgeStage: "channel_to_target",
           isRedundant: isRedundantTarget,
+          shareRatio: ch.share_ratio ?? null,
+          efficiencyPct: effPct,
+          voltageV,
+          metricText: chMetrics.metricText,
           status: chMetrics.status,
           isHighlighted: false,
           traceRole: "none",
@@ -372,12 +441,17 @@ export function buildPowerGraph(
       rail.id,
       activePowerMode,
     );
+    const estHeight = estimatePowerCardHeight({
+      name: rail.name,
+      hasTags: false,
+      hasBar: metrics.utilizationPct !== null,
+      metricText: metrics.metricText,
+    });
     nodes.push({
       id: rail.id,
       type: "powerRailNode",
       position: { x: 0, y: 0 },
-      width: DEFAULT_RAIL_WIDTH,
-      height: DEFAULT_RAIL_HEIGHT,
+      style: { width: DEFAULT_RAIL_WIDTH },
       data: {
         entityId: rail.id,
         name: rail.name,
@@ -390,6 +464,8 @@ export function buildPowerGraph(
         utilizationPct: metrics.utilizationPct,
         status: metrics.status,
         isRedundant: false,
+        estimatedWidth: DEFAULT_RAIL_WIDTH,
+        estimatedHeight: estHeight,
         isContext: !directVertexIds.has(rail.id),
         isHighlighted: false,
         traceRole: "none",
@@ -419,13 +495,19 @@ export function buildPowerGraph(
         ? `Dual-Fed · Share ${Math.round(ch.share_ratio * 100)}%`
         : "N-1 100%"
       : undefined;
+    const efficiencyPct = eff < 1 ? Math.round(eff * 100) : undefined;
+    const estHeight = estimatePowerCardHeight({
+      name: ch.name,
+      hasTags: Boolean(redundancyLabel || efficiencyPct !== undefined),
+      hasBar: metrics.utilizationPct !== null,
+      metricText: metrics.metricText,
+    });
 
     nodes.push({
       id: ch.id,
       type: "powerChannelNode",
       position: { x: 0, y: 0 },
-      width: DEFAULT_CHANNEL_WIDTH,
-      height: DEFAULT_CHANNEL_HEIGHT,
+      style: { width: DEFAULT_CHANNEL_WIDTH },
       data: {
         entityId: ch.id,
         name: ch.name,
@@ -439,7 +521,9 @@ export function buildPowerGraph(
         status: metrics.status,
         isRedundant,
         redundancyLabel,
-        efficiencyPct: eff < 1 ? Math.round(eff * 100) : undefined,
+        efficiencyPct,
+        estimatedWidth: DEFAULT_CHANNEL_WIDTH,
+        estimatedHeight: estHeight,
         isContext: !directVertexIds.has(ch.id),
         isHighlighted: false,
         traceRole: "none",
@@ -473,13 +557,18 @@ export function buildPowerGraph(
         ? `Dual-Fed (${feeds.length} feeds)`
         : `N-1 Redundant (${feeds.length} feeds)`
       : undefined;
+    const estHeight = estimatePowerCardHeight({
+      name: node.name,
+      hasTags: Boolean(redundancyLabel),
+      hasBar: false,
+      metricText: metrics.metricText,
+    });
 
     nodes.push({
       id: node.id,
       type: "powerConsumerNode",
       position: { x: 0, y: 0 },
-      width: DEFAULT_NODE_WIDTH,
-      height: DEFAULT_NODE_HEIGHT,
+      style: { width: DEFAULT_NODE_WIDTH },
       data: {
         entityId: node.id,
         name: node.name,
@@ -494,6 +583,8 @@ export function buildPowerGraph(
         isRedundant,
         redundancyLabel,
         feedCount: feeds.length,
+        estimatedWidth: DEFAULT_NODE_WIDTH,
+        estimatedHeight: estHeight,
         isContext: !directVertexIds.has(node.id),
         isHighlighted: false,
         traceRole: "none",
@@ -601,6 +692,7 @@ export function applyPowerHighlights(
     return {
       ...edge,
       className: classNames || undefined,
+      markerEnd: makeArrowMarker(stroke),
       style: {
         ...edge.style,
         stroke,
@@ -614,6 +706,7 @@ export function applyPowerHighlights(
       data: data
         ? {
             ...data,
+            metricText: chMetrics.metricText,
             status: chMetrics.status,
             isHighlighted,
             traceRole,
@@ -638,21 +731,27 @@ export async function layoutPowerGraph(
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "DOWN",
-      "elk.spacing.nodeNode": "42",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "78",
-      "elk.layered.nodePlacement.strategy": "SIMPLE",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": "56",
+      "elk.spacing.edgeNode": "28",
+      "elk.spacing.edgeEdge": "18",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "124",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "32",
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
+      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+      "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
       "elk.randomSeed": "1",
     },
     children: graph.nodes.map((node) => ({
       id: node.id,
       width:
         layoutOverride?.nodes[node.id]?.width ??
-        node.width ??
+        node.data.estimatedWidth ??
         DEFAULT_NODE_WIDTH,
       height:
         layoutOverride?.nodes[node.id]?.height ??
-        node.height ??
-        DEFAULT_NODE_HEIGHT,
+        node.data.estimatedHeight ??
+        148,
     })),
     edges: graph.edges.map((edge) => ({
       id: edge.id,
@@ -670,19 +769,31 @@ export async function layoutPowerGraph(
     });
   }
 
-  const positionedNodes: PowerFlowNode[] = graph.nodes.map((node) => {
+  const elkRoutes = extractElkEdgeRoutes(laidOut);
+  const nodeBoxes = new Map<string, RectBox>();
+  const handlesByNode = new Map<string, DynamicHandleSpec[]>();
+
+  const baseNodes: PowerFlowNode[] = graph.nodes.map((node) => {
     const override = layoutOverride?.nodes[node.id];
     const auto = autoCoords.get(node.id) ?? { x: 0, y: 0 };
     const x = override ? override.x : auto.x;
     const y = override ? override.y : auto.y;
-    const width = override?.width ?? node.width;
-    const height = override?.height ?? node.height;
+    const width = override?.width ?? node.data.estimatedWidth;
+    const height = override?.height ?? node.data.estimatedHeight;
+    nodeBoxes.set(node.id, { id: node.id, x, y, width, height });
+    handlesByNode.set(node.id, []);
 
     return {
       ...node,
       position: { x, y },
-      width,
-      height,
+      initialWidth: width,
+      initialHeight: height,
+      style: {
+        ...node.style,
+        width,
+        minHeight: height,
+        ...(override?.height !== undefined ? { height: override.height } : {}),
+      },
       data: {
         ...node.data,
         layoutSource: override ? "override" : "auto",
@@ -692,8 +803,96 @@ export async function layoutPowerGraph(
     };
   });
 
+  const allBoxes = Array.from(nodeBoxes.values());
+  const placedLabels: RoutePoint[] = [];
+
+  const routedEdges: PowerFlowEdge[] = graph.edges.map((edge, idx) => {
+    const srcBox = nodeBoxes.get(edge.source);
+    const tgtBox = nodeBoxes.get(edge.target);
+    if (!srcBox || !tgtBox) {
+      return edge;
+    }
+
+    const srcOverridden = Boolean(layoutOverride?.nodes[edge.source]);
+    const tgtOverridden = Boolean(layoutOverride?.nodes[edge.target]);
+    const obstacles = allBoxes.filter(
+      (b) => b.id !== edge.source && b.id !== edge.target,
+    );
+
+    let routePoints =
+      !srcOverridden && !tgtOverridden ? elkRoutes.get(edge.id) : undefined;
+
+    if (!routePoints || polylineIntersectsObstacles(routePoints, obstacles, 3)) {
+      const startPt: RoutePoint = {
+        x: srcBox.x + srcBox.width / 2,
+        y: srcBox.y + srcBox.height,
+      };
+      const endPt: RoutePoint = {
+        x: tgtBox.x + tgtBox.width / 2,
+        y: tgtBox.y,
+      };
+      routePoints = buildClearOrthogonalRoute(
+        startPt,
+        endPt,
+        Position.Bottom,
+        Position.Top,
+        obstacles,
+        idx,
+      );
+    }
+
+    const startPt = routePoints[0];
+    const endPt = routePoints[routePoints.length - 1];
+    const srcSide = inferSideAndOffset(startPt, srcBox, Position.Bottom);
+    const tgtSide = inferSideAndOffset(endPt, tgtBox, Position.Top);
+
+    const srcHandleId = `ps-${idx}`;
+    const tgtHandleId = `pt-${idx}`;
+    handlesByNode.get(edge.source)?.push({
+      id: srcHandleId,
+      type: "source",
+      position: srcSide.side,
+      offsetPx: srcSide.offsetPx,
+    });
+    handlesByNode.get(edge.target)?.push({
+      id: tgtHandleId,
+      type: "target",
+      position: tgtSide.side,
+      offsetPx: tgtSide.offsetPx,
+    });
+
+    const labelPoint = edge.label
+      ? pickOrthogonalLabelPoint(routePoints, allBoxes, placedLabels)
+      : undefined;
+    if (labelPoint) {
+      placedLabels.push(labelPoint);
+    }
+
+    return {
+      ...edge,
+      type: "orthogonalElk",
+      sourceHandle: srcHandleId,
+      targetHandle: tgtHandleId,
+      data: edge.data
+        ? {
+            ...edge.data,
+            routePoints,
+            labelPoint,
+          }
+        : edge.data,
+    };
+  });
+
+  const positionedNodes = baseNodes.map((node) => ({
+    ...node,
+    data: {
+      ...node.data,
+      handles: handlesByNode.get(node.id) ?? [],
+    },
+  }));
+
   return {
     nodes: positionedNodes,
-    edges: graph.edges,
+    edges: routedEdges,
   };
 }

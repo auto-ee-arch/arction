@@ -4,11 +4,19 @@ import {
   Handle,
   Position,
   ReactFlow,
+  type EdgeTypes,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  computeTooltipPosition,
+  EdgeTooltip,
+  type EdgeTooltipContent,
+  type EdgeTooltipState,
+} from "./EdgeTooltip";
+import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import { statusBadgeClass } from "./format";
 import {
   applyPowerHighlights,
@@ -55,7 +63,27 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      <Handle type="target" position={Position.Top} isConnectable={false} />
+      {(data.handles ?? []).length > 0 ? (
+        (data.handles ?? []).map((h) => (
+          <Handle
+            key={h.id}
+            id={h.id}
+            type={h.type}
+            position={h.position}
+            style={
+              h.position === Position.Left || h.position === Position.Right
+                ? { top: `${h.offsetPx}px` }
+                : { left: `${h.offsetPx}px` }
+            }
+            isConnectable={false}
+          />
+        ))
+      ) : (
+        <>
+          <Handle type="target" position={Position.Top} isConnectable={false} />
+          <Handle type="source" position={Position.Bottom} isConnectable={false} />
+        </>
+      )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
           {data.subtitle}
@@ -63,7 +91,9 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
         </span>
         <span className={statusBadgeClass(data.status)}>{data.status}</span>
       </div>
-      <div className="arction-rf-node__title">{data.name}</div>
+      <div className="arction-rf-node__title" title={data.name}>
+        {data.name}
+      </div>
       <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
       {(data.redundancyLabel || data.efficiencyPct !== undefined) && (
         <div className="arction-power-tags">
@@ -87,7 +117,6 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
         </div>
       )}
       {children}
-      <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
 }
@@ -110,6 +139,43 @@ const NODE_TYPES: NodeTypes = {
   powerConsumerNode: PowerConsumerCard,
 };
 
+const EDGE_TYPES: EdgeTypes = {
+  orthogonalElk: OrthogonalElkEdge,
+};
+
+function buildPowerEdgeTooltip(
+  edge: PowerFlowEdge,
+  activePowerMode: string,
+): EdgeTooltipContent {
+  const data = edge.data;
+  const isRedundant = data?.isRedundant ?? false;
+  const shareRatio = data?.shareRatio;
+  const kindLabel = isRedundant
+    ? shareRatio != null && shareRatio < 1
+      ? `Dual-Fed Power Feed (Share ${Math.round(shareRatio * 100)}%)`
+      : "N-1 Redundant Power Feed (100%)"
+    : "Power Distribution Feed";
+
+  const details: Array<{ label: string; value: string }> = [
+    { label: "Flow", value: `${edge.source} -> ${edge.target}` },
+    { label: `Load (${activePowerMode})`, value: data?.metricText ?? "0.00 W" },
+  ];
+  if (data?.voltageV != null) {
+    details.push({ label: "Voltage", value: `${data.voltageV.toFixed(0)}V` });
+  }
+  if (data?.efficiencyPct !== undefined) {
+    details.push({ label: "Efficiency", value: `${data.efficiencyPct}% (DC-DC)` });
+  }
+
+  return {
+    title: data?.channelName ?? edge.id,
+    id: data?.channelId ?? edge.id,
+    kindLabel,
+    status: data?.status,
+    details,
+  };
+}
+
 export interface PowerTopologyViewProps {
   model: PagesModelBundle;
   filter: FilterCriteria;
@@ -131,6 +197,9 @@ export function PowerTopologyView({
   readonly,
   onSelectEntity,
 }: PowerTopologyViewProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
+
   const powerModes = useMemo(
     () =>
       model.budgets.power.power_modes.length > 0
@@ -211,8 +280,24 @@ export function PowerTopologyView({
       error_pct: model.budgets.power.error_pct,
     };
 
+  const updateTooltipFromEvent = (
+    event: React.MouseEvent,
+    edge: PowerFlowEdge,
+  ) => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    const pos = rect
+      ? computeTooltipPosition(event.clientX, event.clientY, rect)
+      : { x: 16, y: 16 };
+    setEdgeTooltip({
+      content: buildPowerEdgeTooltip(edge, activePowerMode),
+      x: pos.x,
+      y: pos.y,
+    });
+  };
+
   return (
     <div
+      ref={hostRef}
       className="arction-canvas-host arction-canvas-host--with-subbar"
       data-testid="power-topology-view"
       data-power-mode={activePowerMode}
@@ -254,7 +339,9 @@ export function PowerTopologyView({
           nodes={displayedGraph.nodes}
           edges={displayedGraph.edges}
           nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           fitView
+          minZoom={0.15}
           nodesDraggable={!readonly}
           nodesConnectable={!readonly}
           elementsSelectable
@@ -263,11 +350,15 @@ export function PowerTopologyView({
           onEdgeClick={(_event, edge) =>
             onSelectEntity?.(edge.data?.entityId ?? edge.id)
           }
+          onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
+          onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
+          onEdgeMouseLeave={() => setEdgeTooltip(null)}
           onPaneClick={() => onSelectEntity?.(null)}
         >
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
         </ReactFlow>
+        <EdgeTooltip tooltip={edgeTooltip} />
       </div>
     </div>
   );

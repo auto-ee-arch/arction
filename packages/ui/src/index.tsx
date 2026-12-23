@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
+import { ElementExplorer } from "./ElementExplorer";
 import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
-import { statusBadgeClass } from "./format";
 import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
@@ -15,6 +15,7 @@ export * from "./types";
 export * from "./format";
 export * from "./search";
 export * from "./traceability";
+export * from "./EdgeTooltip";
 export * from "./communicationLayout";
 export * from "./logicalLayout";
 export * from "./powerLayout";
@@ -22,6 +23,7 @@ export * from "./allocationLayout";
 export { AllocationLoadView } from "./AllocationLoadView";
 export { BudgetDashboard } from "./BudgetDashboard";
 export { CommunicationTopologyView } from "./CommunicationTopologyView";
+export { ElementExplorer } from "./ElementExplorer";
 export { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 export { LogicalInterfacesView } from "./LogicalInterfacesView";
 export { PowerTopologyView } from "./PowerTopologyView";
@@ -188,46 +190,13 @@ export function ArctionShell({
       </header>
 
       <div className="arction-workspace">
-        <aside className="arction-sidebar" aria-label="Architecture Explorer">
-          <h2>
-            Elements ({filteredEntities.length} / {entityIndex.length})
-          </h2>
-          <ul className="arction-results-list" data-testid="search-results">
-            {filteredEntities.map((item) => (
-              <li
-                key={`${item.kind}-${item.id}`}
-                className={`arction-result-item${
-                  selectedEntityId === item.id ? " arction-result-item--selected" : ""
-                }`}
-                data-entity-id={item.id}
-              >
-                <button
-                  type="button"
-                  className="arction-result-item__btn"
-                  aria-pressed={selectedEntityId === item.id}
-                  onClick={() =>
-                    setSelectedEntityId((prev) => (prev === item.id ? null : item.id))
-                  }
-                >
-                  <div className="arction-result-item__head">
-                    <span className="arction-result-item__name">{item.name}</span>
-                    {item.status && (
-                      <span className={statusBadgeClass(item.status)}>
-                        {item.status}
-                      </span>
-                    )}
-                  </div>
-                  <div className="arction-result-item__meta">
-                    <span className="arction-mono">{item.id}</span>
-                    <span>{item.kind}</span>
-                    {item.domain && <span>{item.domain}</span>}
-                    {item.owner && <span>{item.owner}</span>}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </aside>
+        <ElementExplorer
+          entities={filteredEntities}
+          totalCount={entityIndex.length}
+          hasActiveFilter={hasActiveFilter}
+          selectedEntityId={selectedEntityId}
+          onSelectEntity={setSelectedEntityId}
+        />
 
         <section className="arction-canvas-area" aria-label="Architecture Diagram">
           <div className="arction-view-bar">

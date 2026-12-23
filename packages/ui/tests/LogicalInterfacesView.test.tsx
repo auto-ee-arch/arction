@@ -168,10 +168,11 @@ describe("Logical Interfaces View (React Flow + ELKjs)", () => {
     // Traverses error link link-radar-canfd -> heatmap status is error
     expect(objectEdges[0].data?.status).toBe("error");
 
-    // Intra-node healthy interface stays ok
+    // Intra-node healthy interface stays ok and includes directional arrowhead
     const alertEdge = run1.edges.find((e) => e.data?.entityId === "if-warning-alert");
     expect(alertEdge?.data?.status).toBe("ok");
     expect(String(alertEdge?.label)).toContain("intra-node");
+    expect(alertEdge?.markerEnd).toBeDefined();
 
     // Traceability highlights upstream/downstream across functions & interfaces
     const chain = computeTraceabilityChain(model, "fn-planning");

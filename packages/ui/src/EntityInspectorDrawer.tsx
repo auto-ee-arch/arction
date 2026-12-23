@@ -166,6 +166,35 @@ function resolveInspectedEntity(
       const details: Array<{ label: string; value: string }> = [
         { label: "Hardware Kind", value: node.kind.replace(/_/g, " ") },
       ];
+      if (node.parent_node) {
+        details.push({ label: "Hosted In", value: node.parent_node });
+      }
+      const hostedSwitches = bundle.model.nodes.filter(
+        (n) => n.parent_node === node.id,
+      );
+      if (hostedSwitches.length > 0) {
+        details.push({
+          label: "Integrated Switches",
+          value: hostedSwitches.map((sw) => `${sw.name} (${sw.id})`).join(", "),
+        });
+      }
+      if (node.ports && node.ports.length > 0) {
+        details.push({
+          label: "Communication Ports",
+          value: node.ports
+            .map(
+              (p) =>
+                `${p.name ?? p.id.toUpperCase()}${
+                  p.phy
+                    ? ` (${p.phy})`
+                    : p.max_bandwidth_mbps != null
+                      ? ` (${p.max_bandwidth_mbps} Mbps)`
+                      : ""
+                }`,
+            )
+            .join(", "),
+        });
+      }
       if (node.voltage_v != null) {
         details.push({ label: "Nominal Voltage", value: `${node.voltage_v.toFixed(0)} V` });
       }
@@ -280,7 +309,11 @@ function resolveInspectedEntity(
       details: [
         {
           label: "Endpoints",
-          value: `${link.from_node} -> ${link.to_node ?? link.network ?? "?"}`,
+          value: `${link.from_node}${link.from_port ? `.${link.from_port}` : ""} -> ${
+            link.to_node
+              ? `${link.to_node}${link.to_port ? `.${link.to_port}` : ""}`
+              : (link.network ?? "?")
+          }`,
         },
         {
           label: "Peak Bandwidth",

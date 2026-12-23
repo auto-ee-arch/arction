@@ -382,6 +382,7 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     expect(run1.edges.some((e) => e.source === "node-pdu-primary" && e.target === "ch-pdu-ccu-primary")).toBe(true);
     const ccuFeedEdge = run1.edges.find((e) => e.source === "ch-pdu-ccu-primary" && e.target === "node-ccu");
     expect(ccuFeedEdge?.data?.isRedundant).toBe(true);
+    expect(ccuFeedEdge?.markerEnd).toBeDefined();
 
     // Updating mode to sleep updates rail-48v to warning & dark current synchronously
     const chain = computeTraceabilityChain(model, "node-ccu");

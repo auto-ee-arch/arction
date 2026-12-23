@@ -1,5 +1,10 @@
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
+import {
+  buildClearOrthogonalRoute,
+  type RectBox,
+  type RoutePoint,
+} from "./orthogonalRouting";
 import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
 import {
   getDiagnosticStatus,
@@ -18,14 +23,15 @@ import type {
   ViewLayout,
 } from "./types";
 
-const PAD = 14;
-const GAP = 12;
-const FN_WIDTH = 228;
-const FN_HEIGHT = 76;
+const PAD = 16;
+const GAP = 16;
+const FN_WIDTH = 272;
+const FN_HEIGHT = 104;
 const PART_WIDTH = FN_WIDTH + PAD * 2;
-const BAR_ROW_HEIGHT = 24;
-const CONTAINER_HEADER_HEIGHT = 56;
-const PART_HEADER_HEIGHT = 48;
+const BAR_ROW_HEIGHT = 32;
+const CONTAINER_HEADER_HEIGHT = 86;
+const PART_HEADER_HEIGHT = 82;
+const SWITCH_BLOCK_HEIGHT = 104;
 
 const DIMENSION_ORDER = ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"] as const;
 const DIMENSION_META: Record<string, { label: string; unit: string }> = {
@@ -50,8 +56,15 @@ export interface AllocationDimensionBar {
 export type AllocationRole =
   | "node"
   | "compute_partition"
+  | "integrated_switch"
   | "logical_function"
   | "unallocated_group";
+
+export interface AllocationSwitchPortSummary {
+  id: string;
+  label: string;
+  phy?: string;
+}
 
 export interface AllocationNodeData extends Record<string, unknown> {
   entityId: string;
@@ -65,6 +78,7 @@ export interface AllocationNodeData extends Record<string, unknown> {
   maxUtilizationPct: number | null;
   dimensions: AllocationDimensionBar[];
   demandSummary?: string;
+  switchPorts?: AllocationSwitchPortSummary[];
   isContext: boolean;
   isHighlighted: boolean;
   traceRole: TraceRole;
@@ -76,6 +90,10 @@ export interface AllocationNodeData extends Record<string, unknown> {
 export interface AllocationEdgeData extends Record<string, unknown> {
   entityId: string;
   name: string;
+  interfaceKind: "signal" | "service";
+  peakMbps?: number;
+  routeKind?: "intra_node" | "inferred" | "explicit" | "unrouted";
+  routePoints?: RoutePoint[];
   status: CheckStatus;
   isHighlighted: boolean;
   traceRole: TraceRole;
@@ -92,6 +110,15 @@ export interface AllocationGraphInput {
 export interface AllocationGraphLayout {
   nodes: AllocationFlowNode[];
   edges: AllocationFlowEdge[];
+}
+
+function makeArrowMarker(color: string) {
+  return {
+    type: MarkerType.ArrowClosed,
+    width: 12,
+    height: 12,
+    color,
+  };
 }
 
 function matchesSearchText(
@@ -197,17 +224,34 @@ export function buildAllocationGraph(
     a.id.localeCompare(b.id),
   );
 
+  // Collect integrated switch Nodes grouped by their parent_node host ECU
+  const integratedSwitchesByHost = new Map<string, typeof sortedHardwareNodes>();
+  const integratedSwitchIds = new Set<string>();
   for (const hwNode of sortedHardwareNodes) {
+    if (hwNode.kind === "switch" && hwNode.parent_node) {
+      integratedSwitchIds.add(hwNode.id);
+      const list = integratedSwitchesByHost.get(hwNode.parent_node) ?? [];
+      list.push(hwNode);
+      integratedSwitchesByHost.set(hwNode.parent_node, list);
+    }
+  }
+
+  for (const hwNode of sortedHardwareNodes) {
+    if (integratedSwitchIds.has(hwNode.id)) {
+      continue;
+    }
     const computeUtil = bundle.budgets.compute.nodes[hwNode.id];
     const directFns = fnsByNodeDirect.get(hwNode.id) ?? [];
     const partitionFns = hwNode.partitions.flatMap(
       (p) => fnsByPartition.get(p.id) ?? [],
     );
+    const hostedSwitches = integratedSwitchesByHost.get(hwNode.id) ?? [];
     const hasComputeContent =
       hwNode.partitions.length > 0 ||
       hwNode.compute_capacity != null ||
       directFns.length > 0 ||
       partitionFns.length > 0 ||
+      hostedSwitches.length > 0 ||
       (computeUtil && Object.keys(computeUtil.dimensions).length > 0);
 
     if (!hasComputeContent) {
@@ -238,8 +282,19 @@ export function buildAllocationGraph(
       }
       visiblePartMap.set(part.id, pFns);
     }
+    const visibleHostedSwitches = hostedSwitches.filter(
+      (sw) =>
+        !hasScopeFilter ||
+        nodeMatches ||
+        matchesScope(sw.domain, resolveEntityOwner(sw, bundle), scope),
+    );
 
-    if (!nodeMatches && visibleDirectFns.length === 0 && !anyPartFnMatches) {
+    if (
+      !nodeMatches &&
+      visibleDirectFns.length === 0 &&
+      !anyPartFnMatches &&
+      visibleHostedSwitches.length === 0
+    ) {
       continue;
     }
 
@@ -250,7 +305,7 @@ export function buildAllocationGraph(
     );
     const nodeHeaderBlockHeight =
       CONTAINER_HEADER_HEIGHT +
-      (nodeDims.length > 0 ? nodeDims.length * BAR_ROW_HEIGHT + 10 : 0);
+      (nodeDims.length > 0 ? nodeDims.length * BAR_ROW_HEIGHT + 12 : 0);
 
     // Build child ComputePartition nodes + their child LogicalFunctions
     const childNodes: AllocationFlowNode[] = [];
@@ -275,7 +330,7 @@ export function buildAllocationGraph(
         const hostedFns = visiblePartMap.get(part.id) ?? [];
         const partHeaderBlockHeight =
           PART_HEADER_HEIGHT +
-          (partDims.length > 0 ? partDims.length * BAR_ROW_HEIGHT + 8 : 0);
+          (partDims.length > 0 ? partDims.length * BAR_ROW_HEIGHT + 12 : 0);
         const fnsStackHeight =
           hostedFns.length > 0
             ? hostedFns.length * FN_HEIGHT + (hostedFns.length - 1) * GAP
@@ -403,7 +458,53 @@ export function buildAllocationGraph(
       cursorY = fnY;
     }
 
-    const nodeWidth = Math.max(contentWidth, 272);
+    const nodeWidth = Math.max(contentWidth, 304);
+
+    // Embedded integrated switch hardware sub-blocks hosted inside this ECU (e.g., CCU Ethernet Switch)
+    if (visibleHostedSwitches.length > 0) {
+      const switchWidth = nodeWidth - PAD * 2;
+      for (const swNode of visibleHostedSwitches) {
+        const swOwner = resolveEntityOwner(swNode, bundle);
+        const swStatus = getDiagnosticStatus(bundle, swNode.id);
+        const switchPorts: AllocationSwitchPortSummary[] = (swNode.ports ?? []).map((p) => ({
+          id: p.id,
+          label: (p.name && p.name.trim()) || p.id.toUpperCase(),
+          phy: p.phy ?? (p.max_bandwidth_mbps != null ? `${p.max_bandwidth_mbps}M` : undefined),
+        }));
+        const swHeight = switchPorts.length > 0 ? SWITCH_BLOCK_HEIGHT : 80;
+        childNodes.push({
+          id: swNode.id,
+          type: "integratedSwitchBlock",
+          parentId: hwNode.id,
+          extent: "parent",
+          position: { x: PAD, y: cursorY },
+          width: switchWidth,
+          height: swHeight,
+          style: { width: switchWidth, height: swHeight },
+          data: {
+            entityId: swNode.id,
+            name: swNode.name,
+            role: "integrated_switch",
+            subtitle: "Integrated Switch",
+            parentEntityId: hwNode.id,
+            domain: swNode.domain ?? undefined,
+            owner: swOwner,
+            status: swStatus,
+            maxUtilizationPct: null,
+            dimensions: [],
+            switchPorts,
+            isContext: !nodeMatches,
+            isHighlighted: false,
+            traceRole: "none",
+            layoutSource: "auto",
+            layoutX: PAD,
+            layoutY: cursorY,
+          },
+        });
+        cursorY += swHeight + GAP;
+      }
+    }
+
     const nodeHeight = Math.max(cursorY + PAD, nodeHeaderBlockHeight + PAD * 2);
 
     // Push parent Node container FIRST, followed by its nested partitions and functions
@@ -506,7 +607,7 @@ export function buildAllocationGraph(
     }
   }
 
-  // Add subtle cross-function Interface edges (highlighted brightly during traceability)
+  // Add subtle directed cross-function Interface edges (highlighted brightly during traceability)
   const edges: AllocationFlowEdge[] = [];
   for (const iface of [...bundle.model.interfaces].sort((a, b) =>
     a.id.localeCompare(b.id),
@@ -530,21 +631,27 @@ export function buildAllocationGraph(
       .filter((c) => includedFnIds.has(c))
       .sort((a, b) => a.localeCompare(b));
     const multi = consumers.length > 1;
+    const peakMbps = route?.peak_mbps ?? iface.peak_mbps ?? iface.bandwidth_mbps ?? undefined;
+
     for (const consumer of consumers) {
       edges.push({
         id: multi ? `alloc-${iface.id}::${consumer}` : `alloc-${iface.id}`,
         source: producer,
         target: consumer,
-        type: "smoothstep",
+        type: "orthogonalElk",
+        markerEnd: makeArrowMarker("#64748b"),
         style: {
-          stroke: "#475569",
-          strokeWidth: 1.2,
+          stroke: "#64748b",
+          strokeWidth: 1.5,
           strokeDasharray: "4 4",
-          opacity: 0.35,
+          opacity: 0.65,
         },
         data: {
           entityId: iface.id,
           name: iface.name,
+          interfaceKind: iface.kind,
+          peakMbps,
+          routeKind: route?.kind,
           status,
           isHighlighted: false,
           traceRole: "none",
@@ -561,6 +668,7 @@ export function applyAllocationHighlights(
   query: string,
   selectedEntityId?: string | null,
   traceChain?: TraceabilityChain | null,
+  showAllEdges = true,
 ): AllocationGraphLayout {
   const trimmedQuery = query.trim();
 
@@ -605,7 +713,8 @@ export function applyAllocationHighlights(
     };
   });
 
-  const edges = layout.edges.map((edge) => {
+  const edges: AllocationFlowEdge[] = [];
+  for (const edge of layout.edges) {
     const data = edge.data;
     const entityId = data?.entityId ?? edge.id;
     const traceRole = getEdgeTraceRole(entityId, edge.source, edge.target, traceChain);
@@ -621,11 +730,16 @@ export function applyAllocationHighlights(
     );
     const isHighlighted =
       selectedEntityId === entityId || isTraceActive || isSearchMatch;
+
+    if (!showAllEdges && !isHighlighted) {
+      continue;
+    }
+
     const stroke = isTraceActive
       ? traceStrokeColor(traceRole, "#64748b")
       : isHighlighted
         ? "#38bdf8"
-        : "#475569";
+        : "#64748b";
 
     const classNames = [
       isHighlighted ? "arction-rf-edge--highlighted" : "",
@@ -634,14 +748,15 @@ export function applyAllocationHighlights(
       .filter(Boolean)
       .join(" ");
 
-    return {
+    edges.push({
       ...edge,
       className: classNames || undefined,
+      markerEnd: makeArrowMarker(stroke),
       style: {
         ...edge.style,
         stroke,
-        strokeWidth: isHighlighted ? 2.6 : 1.2,
-        opacity: isHighlighted ? 1 : traceRole === "dimmed" ? 0.12 : 0.35,
+        strokeWidth: isHighlighted ? 2.6 : 1.5,
+        opacity: isHighlighted ? 1 : traceRole === "dimmed" ? 0.14 : 0.65,
       },
       data: data
         ? {
@@ -650,8 +765,8 @@ export function applyAllocationHighlights(
             traceRole,
           }
         : data,
-    };
-  });
+    });
+  }
 
   return { nodes, edges };
 }
@@ -706,14 +821,14 @@ export async function layoutAllocationGraph(
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
-      "elk.spacing.nodeNode": "44",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "72",
+      "elk.spacing.nodeNode": "64",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "124",
       "elk.layered.nodePlacement.strategy": "SIMPLE",
       "elk.randomSeed": "1",
     },
     children: topLevelNodes.map((node) => ({
       id: node.id,
-      width: layoutOverride?.nodes[node.id]?.width ?? node.width ?? 280,
+      width: layoutOverride?.nodes[node.id]?.width ?? node.width ?? 304,
       height: layoutOverride?.nodes[node.id]?.height ?? node.height ?? 180,
     })),
     edges: topEdges,
@@ -758,8 +873,106 @@ export async function layoutAllocationGraph(
     };
   });
 
+  // Compute obstacle-avoiding orthogonal routes for cross-function edges (around unrelated top-level containers & sibling cards)
+  const positionedById = new Map(positionedNodes.map((n) => [n.id, n]));
+  const absRect = (id: string): RectBox | null => {
+    const n = positionedById.get(id);
+    if (!n) return null;
+    let x = n.position.x;
+    let y = n.position.y;
+    let curr = n.parentId;
+    while (curr) {
+      const p = positionedById.get(curr);
+      if (!p) break;
+      x += p.position.x;
+      y += p.position.y;
+      curr = p.parentId;
+    }
+    return {
+      id: n.id,
+      x,
+      y,
+      width: n.width ?? 272,
+      height: n.height ?? 104,
+    };
+  };
+
+  const ancestorSet = (id: string): Set<string> => {
+    const out = new Set<string>([id]);
+    let curr = positionedById.get(id)?.parentId;
+    while (curr) {
+      out.add(curr);
+      curr = positionedById.get(curr)?.parentId;
+    }
+    return out;
+  };
+
+  const topContainerRects: RectBox[] = positionedNodes
+    .filter((n) => !n.parentId)
+    .map((n) => absRect(n.id)!)
+    .filter(Boolean);
+  const partitionRects: RectBox[] = positionedNodes
+    .filter((n) => n.data.role === "compute_partition" || n.data.role === "integrated_switch")
+    .map((n) => absRect(n.id)!)
+    .filter(Boolean);
+  const fnRects: RectBox[] = positionedNodes
+    .filter((n) => n.data.role === "logical_function" || n.data.role === "integrated_switch")
+    .map((n) => absRect(n.id)!)
+    .filter(Boolean);
+
+  const routedEdges: AllocationFlowEdge[] = graph.edges.map((edge, idx) => {
+    const srcRect = absRect(edge.source);
+    const tgtRect = absRect(edge.target);
+    if (!srcRect || !tgtRect) {
+      return edge;
+    }
+
+    const srcAnc = ancestorSet(edge.source);
+    const tgtAnc = ancestorSet(edge.target);
+    const sameContainer = resolveTopContainer(edge.source) === resolveTopContainer(edge.target);
+
+    const obstacles: RectBox[] = sameContainer
+      ? [
+          ...fnRects.filter((r) => r.id !== edge.source && r.id !== edge.target),
+          ...partitionRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
+        ]
+      : [
+          ...topContainerRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
+          ...partitionRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
+        ];
+
+    const startPt: RoutePoint = {
+      x: srcRect.x + srcRect.width,
+      y: srcRect.y + srcRect.height / 2,
+    };
+    const endPt: RoutePoint = {
+      x: tgtRect.x,
+      y: tgtRect.y + tgtRect.height / 2,
+    };
+
+    const routePoints = buildClearOrthogonalRoute(
+      startPt,
+      endPt,
+      Position.Right,
+      Position.Left,
+      obstacles,
+      idx,
+    );
+
+    return {
+      ...edge,
+      type: "orthogonalElk",
+      data: edge.data
+        ? {
+            ...edge.data,
+            routePoints,
+          }
+        : edge.data,
+    };
+  });
+
   return {
     nodes: positionedNodes,
-    edges: graph.edges,
+    edges: routedEdges,
   };
 }

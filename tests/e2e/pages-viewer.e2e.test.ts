@@ -287,13 +287,130 @@ nodes:
           const canfdFront = page.getByTestId("rf-node-net-canfd-front");
           expect(await canfdFront.isVisible()).toBe(true);
           expect(await canfdFront.getAttribute("data-status")).toBe("warning");
+          expect(await canfdFront.getAttribute("data-network-topology")).toBe("bus");
           expect(await canfdFront.textContent()).toContain("76.3%");
 
-          const ethBackbone = page.getByTestId("rf-node-net-eth-backbone");
-          expect(await ethBackbone.getAttribute("data-status")).toBe("ok");
+          // Integrated switch is nested inside node-ccu with multi-rate ports (including spare ports)
+          expect(await ccuNode.getAttribute("data-integrated-host")).toBe("true");
+          const ethSwitch = page.getByTestId("rf-node-node-eth-switch");
+          expect(await ethSwitch.isVisible()).toBe(true);
+          expect(await ethSwitch.getAttribute("data-node-kind")).toBe("switch");
+          expect(await ethSwitch.getAttribute("data-parent-id")).toBe("node-ccu");
+          expect(await ethSwitch.textContent()).toContain("2.5GBASE-T1");
+          expect(await ethSwitch.textContent()).toContain("1000BASE-T1");
+          expect(await ethSwitch.textContent()).toContain("100BASE-T1");
+          expect(await ethSwitch.textContent()).toContain("100BASE-TX");
+
+          // Verify side port handles align directly to the vertical center of their port chips (<= 2.5px)
+          const portAlignment = await page.evaluate(() => {
+            const chips = Array.from(
+              document.querySelectorAll(
+                '[data-testid="communication-topology-view"] .arction-port-chip',
+              ),
+            );
+            const misaligned: Array<{ portId: string; delta: number }> = [];
+            let checked = 0;
+            for (const chip of chips) {
+              const handle = chip.querySelector(".react-flow__handle") as HTMLElement | null;
+              if (!handle) continue;
+              checked += 1;
+              const chipRect = chip.getBoundingClientRect();
+              const handleRect = handle.getBoundingClientRect();
+              const chipCy = chipRect.top + chipRect.height / 2;
+              const handleCy = handleRect.top + handleRect.height / 2;
+              const delta = Math.abs(chipCy - handleCy);
+              if (delta > 2.5) {
+                misaligned.push({
+                  portId: chip.getAttribute("data-port-id") ?? "unknown",
+                  delta,
+                });
+              }
+            }
+            return { checked, misaligned };
+          });
+          expect(portAlignment.checked).toBeGreaterThanOrEqual(8);
+          expect(portAlignment.misaligned).toEqual([]);
 
           // All Links rendered as React Flow edges
           expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
+
+          // Verify Communication Topology edges do not slice through unrelated cards (non-ancestor/non-endpoint)
+          const commCrossings = await page.evaluate(() => {
+            const view = document.querySelector('[data-testid="communication-topology-view"]');
+            if (!view) return ["missing-view"];
+            const cards = Array.from(
+              view.querySelectorAll('[data-node-id]'),
+            )
+              .filter((el) => el.getAttribute("data-integrated-host") !== "true")
+              .map((el) => ({
+                id: el.getAttribute("data-node-id") ?? "",
+                parentId: el.getAttribute("data-parent-id") ?? "",
+                rect: el.getBoundingClientRect(),
+              }));
+            const edges = Array.from(view.querySelectorAll(".react-flow__edge"));
+            const hits: string[] = [];
+            for (const edge of edges) {
+              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
+              if (!path) continue;
+              const len = path.getTotalLength();
+              if (!Number.isFinite(len) || len < 10) continue;
+              const ctm = path.getScreenCTM();
+              if (!ctm) continue;
+              const toScreen = (pt: DOMPoint) => ({
+                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
+                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
+              });
+              const sScr = toScreen(path.getPointAtLength(0));
+              const eScr = toScreen(path.getPointAtLength(len));
+              const endpointCards = new Set(
+                cards
+                  .filter(
+                    (c) =>
+                      (sScr.x >= c.rect.left - 10 &&
+                        sScr.x <= c.rect.right + 10 &&
+                        sScr.y >= c.rect.top - 10 &&
+                        sScr.y <= c.rect.bottom + 10) ||
+                      (eScr.x >= c.rect.left - 10 &&
+                        eScr.x <= c.rect.right + 10 &&
+                        eScr.y >= c.rect.top - 10 &&
+                        eScr.y <= c.rect.bottom + 10),
+                  )
+                  .map((c) => c.id),
+              );
+              const samples = 24;
+              for (let i = 2; i < samples - 1; i += 1) {
+                const pt = toScreen(path.getPointAtLength((len * i) / samples));
+                for (const card of cards) {
+                  if (endpointCards.has(card.id)) continue;
+                  if (
+                    pt.x > card.rect.left + 4 &&
+                    pt.x < card.rect.right - 4 &&
+                    pt.y > card.rect.top + 4 &&
+                    pt.y < card.rect.bottom - 4
+                  ) {
+                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
+                    break;
+                  }
+                }
+              }
+            }
+            return [...new Set(hits)];
+          });
+          expect(commCrossings).toEqual([]);
+
+          // Multi-select Network filter in Communication Topology retains attached direct P2P links
+          const netFilterBar = page.getByTestId("network-filter-bar");
+          await netFilterBar.locator('[data-network-filter-id="net-canfd-front"]').click();
+          await page.waitForFunction(
+            () => !document.querySelector('[data-testid="rf-node-node-eth-switch"]'),
+          );
+          expect(await page.getByTestId("rf-node-net-canfd-front").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-node-zcu-front").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-node-front-camera").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-node-eth-switch").count()).toBe(0);
+          expect(await page.getByTestId("rf-node-net-canfd-rear").count()).toBe(0);
+          await netFilterBar.getByRole("button", { name: /^All/i }).click();
+          await page.waitForSelector('[data-testid="rf-node-node-eth-switch"]');
 
           // Read-only drag check: dragging a node must NOT move it relative to the graph
           const ccuWrapper = page.locator('.react-flow__node[data-id="node-ccu"]');
@@ -436,6 +553,95 @@ nodes:
           );
           expect(await page.locator(".react-flow__edge").count()).toBe(expectedLogicalEdges);
 
+          // Directed arrowheads exist on Logical Interfaces edges and hovering shows edge tooltip
+          const logicalMarkerCount = await page.evaluate(() => {
+            const paths = Array.from(document.querySelectorAll(".react-flow__edge-path"));
+            return paths.filter((p) => p.getAttribute("marker-end")).length;
+          });
+          expect(logicalMarkerCount).toBe(expectedLogicalEdges);
+
+          // Verify Logical Interfaces orthogonal edges do not slice through unrelated function cards
+          const logicalCrossings = await page.evaluate(() => {
+            const cards = Array.from(
+              document.querySelectorAll('[data-testid="logical-interfaces-view"] .arction-rf-node'),
+            ).map((el) => ({
+              id: el.getAttribute("data-node-id") ?? "",
+              rect: el.getBoundingClientRect(),
+            }));
+            const edges = Array.from(
+              document.querySelectorAll('[data-testid="logical-interfaces-view"] .react-flow__edge'),
+            );
+            const hits: string[] = [];
+            for (const edge of edges) {
+              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
+              if (!path) continue;
+              const len = path.getTotalLength();
+              if (!Number.isFinite(len) || len < 10) continue;
+              const startPt = path.getPointAtLength(0);
+              const endPt = path.getPointAtLength(len);
+              const ctm = path.getScreenCTM();
+              if (!ctm) continue;
+              const toScreen = (pt: DOMPoint) => ({
+                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
+                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
+              });
+              const sScr = toScreen(startPt);
+              const eScr = toScreen(endPt);
+              const endpointCards = new Set(
+                cards
+                  .filter(
+                    (c) =>
+                      (sScr.x >= c.rect.left - 8 &&
+                        sScr.x <= c.rect.right + 8 &&
+                        sScr.y >= c.rect.top - 8 &&
+                        sScr.y <= c.rect.bottom + 8) ||
+                      (eScr.x >= c.rect.left - 8 &&
+                        eScr.x <= c.rect.right + 8 &&
+                        eScr.y >= c.rect.top - 8 &&
+                        eScr.y <= c.rect.bottom + 8),
+                  )
+                  .map((c) => c.id),
+              );
+              const samples = 24;
+              for (let i = 2; i < samples - 1; i += 1) {
+                const pt = toScreen(path.getPointAtLength((len * i) / samples));
+                for (const card of cards) {
+                  if (endpointCards.has(card.id)) continue;
+                  if (
+                    pt.x > card.rect.left + 4 &&
+                    pt.x < card.rect.right - 4 &&
+                    pt.y > card.rect.top + 4 &&
+                    pt.y < card.rect.bottom - 4
+                  ) {
+                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
+                    break;
+                  }
+                }
+              }
+            }
+            return [...new Set(hits)];
+          });
+          expect(logicalCrossings).toEqual([]);
+
+          const edgeMidpoint = await page.evaluate(() => {
+            const path = document.querySelector(
+              '[data-testid="logical-interfaces-view"] .react-flow__edge-interaction',
+            ) as SVGPathElement | null;
+            if (!path) return null;
+            const len = path.getTotalLength();
+            const pt = path.getPointAtLength(len / 2);
+            const ctm = path.getScreenCTM();
+            if (!ctm) return null;
+            return {
+              x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
+              y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
+            };
+          });
+          expect(edgeMidpoint).not.toBeNull();
+          await page.mouse.move(edgeMidpoint!.x, edgeMidpoint!.y);
+          expect(await page.getByTestId("edge-tooltip").isVisible()).toBe(true);
+          await page.mouse.move(10, 10);
+
           // Click fn-perception directly on the Logical Interfaces canvas -> opens read-only inspector & highlights upstream/downstream chain
           await page.getByTestId("rf-node-fn-perception").click();
           const inspector = page.getByTestId("entity-inspector");
@@ -486,6 +692,39 @@ nodes:
             await page.getByTestId("rf-node-node-front-camera").getAttribute("data-redundant"),
           ).toBe("false");
 
+          // Verify Power Topology handles align tightly to every card border (<= 2.5px) and edges have directional arrows
+          const powerGeometry = await page.evaluate(() => {
+            const cards = Array.from(
+              document.querySelectorAll('[data-testid="power-topology-view"] .arction-rf-node'),
+            );
+            const misaligned: Array<{ id: string; side: string; delta: number }> = [];
+            for (const card of cards) {
+              const id = card.getAttribute("data-node-id") ?? "unknown";
+              const cardRect = card.getBoundingClientRect();
+              const topHandle = card.querySelector(".react-flow__handle-top");
+              const bottomHandle = card.querySelector(".react-flow__handle-bottom");
+              if (topHandle) {
+                const h = topHandle.getBoundingClientRect();
+                const centerY = h.top + h.height / 2;
+                const delta = Math.abs(centerY - cardRect.top);
+                if (delta > 2.5) misaligned.push({ id, side: "top", delta });
+              }
+              if (bottomHandle) {
+                const h = bottomHandle.getBoundingClientRect();
+                const centerY = h.top + h.height / 2;
+                const delta = Math.abs(centerY - cardRect.bottom);
+                if (delta > 2.5) misaligned.push({ id, side: "bottom", delta });
+              }
+            }
+            const arrowCount = Array.from(
+              document.querySelectorAll('[data-testid="power-topology-view"] .react-flow__edge-path'),
+            ).filter((p) => p.getAttribute("marker-end")).length;
+            return { cardCount: cards.length, misaligned, arrowCount };
+          });
+          expect(powerGeometry.cardCount).toBeGreaterThanOrEqual(30);
+          expect(powerGeometry.misaligned).toEqual([]);
+          expect(powerGeometry.arrowCount).toBeGreaterThan(0);
+
           // Switch PowerMode to sleep (dark current) and then peak
           const powerModeSelect = powerView.getByLabel("Power Mode");
           await powerModeSelect.selectOption("sleep");
@@ -530,11 +769,24 @@ nodes:
           const ccuContainer = page.getByTestId("rf-node-node-ccu");
           const adasPart = page.getByTestId("rf-node-part-adas-soc");
           const perceptionCard = page.getByTestId("rf-node-fn-perception");
+          const allocSwitchBlock = page.getByTestId("rf-node-node-eth-switch");
 
           expect(await ccuContainer.getAttribute("data-status")).toBe("warning");
           expect(await adasPart.getAttribute("data-parent-id")).toBe("node-ccu");
           expect(await adasPart.getAttribute("data-status")).toBe("warning");
           expect(await perceptionCard.getAttribute("data-parent-id")).toBe("part-adas-soc");
+          expect(await allocSwitchBlock.isVisible()).toBe(true);
+          expect(await allocSwitchBlock.getAttribute("data-parent-id")).toBe("node-ccu");
+
+          // Allocation cross-function interface edges default to trace-on-select (0 clutter at rest) and toggle on demand
+          const allocEdgesToggle = page.getByTestId("allocation-edges-toggle");
+          expect(await allocEdgesToggle.getAttribute("aria-pressed")).toBe("false");
+          expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBe(0);
+          await allocEdgesToggle.click();
+          expect(await allocEdgesToggle.getAttribute("aria-pressed")).toBe("true");
+          expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBeGreaterThan(0);
+          await allocEdgesToggle.click();
+          expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBe(0);
 
           // Multi-dimensional compute utilization bars (CPU, RAM, Flash, NPU) on part-adas-soc
           const adasBars = adasPart.getByRole("progressbar");
@@ -546,6 +798,79 @@ nodes:
             "ok",
           );
           expect(await adasPart.textContent()).toContain("76.0%");
+
+          // Verify Allocation & Load has zero text overflow and zero container/header/sibling overlaps
+          const allocGeometry = await page.evaluate(() => {
+            const fnCards = Array.from(
+              document.querySelectorAll('[data-testid="allocation-load-view"] .arction-rf-node--alloc-fn'),
+            );
+            const overflows: Array<{ id: string; sw: number; cw: number; sh: number; ch: number }> = [];
+            for (const card of fnCards) {
+              const body = (card.querySelector(".arction-alloc-fn-body") ?? card) as HTMLElement;
+              if (body.scrollWidth > body.clientWidth + 1 || body.scrollHeight > body.clientHeight + 1) {
+                overflows.push({
+                  id: card.getAttribute("data-node-id") ?? "unknown",
+                  sw: body.scrollWidth,
+                  cw: body.clientWidth,
+                  sh: body.scrollHeight,
+                  ch: body.clientHeight,
+                });
+              }
+            }
+
+            const overlaps: string[] = [];
+            const containers = Array.from(
+              document.querySelectorAll('[data-testid="allocation-load-view"] .arction-alloc-container'),
+            );
+            for (const container of containers) {
+              const parentId = container.getAttribute("data-node-id");
+              if (!parentId) continue;
+              const parentRect = container.getBoundingClientRect();
+              const header = container.querySelector(".arction-alloc-container__header");
+              const headerRect = header?.getBoundingClientRect();
+              const directChildren = Array.from(
+                document.querySelectorAll(
+                  `[data-testid="allocation-load-view"] [data-parent-id="${parentId}"]`,
+                ),
+              );
+              for (const child of directChildren) {
+                const childId = child.getAttribute("data-node-id") ?? "unknown";
+                const childRect = child.getBoundingClientRect();
+                if (headerRect && childRect.top < headerRect.bottom - 1) {
+                  overlaps.push(`header-overlap:${parentId}->${childId}`);
+                }
+                if (childRect.bottom > parentRect.bottom + 1.5) {
+                  overlaps.push(`bottom-overflow:${parentId}->${childId}`);
+                }
+              }
+              for (let i = 0; i < directChildren.length; i += 1) {
+                for (let j = i + 1; j < directChildren.length; j += 1) {
+                  const a = directChildren[i].getBoundingClientRect();
+                  const b = directChildren[j].getBoundingClientRect();
+                  const intersects =
+                    a.left < b.right - 1 &&
+                    a.right > b.left + 1 &&
+                    a.top < b.bottom - 1 &&
+                    a.bottom > b.top + 1;
+                  if (intersects) {
+                    overlaps.push(
+                      `sibling-overlap:${directChildren[i].getAttribute("data-node-id")}<->${directChildren[j].getAttribute("data-node-id")}`,
+                    );
+                  }
+                }
+              }
+            }
+            return { fnCount: fnCards.length, overflows, overlaps };
+          });
+          expect(allocGeometry.fnCount).toBeGreaterThanOrEqual(17);
+          expect(allocGeometry.overflows).toEqual([]);
+          expect(allocGeometry.overlaps).toEqual([]);
+
+          // Verify Hierarchical Elements explorer layers & collapse/search behavior
+          const explorer = page.getByTestId("search-results");
+          expect(await explorer.locator('[data-explorer-layer="logical"]').count()).toBe(1);
+          expect(await explorer.locator('[data-explorer-layer="physical"]').count()).toBe(1);
+          expect(await explorer.locator('[data-explorer-layer="allocation"]').count()).toBe(1);
 
           // Select part-adas-soc from Explorer -> inspector shows compute_partition_budget_warning & highlights node-ccu upstream / fn-perception downstream
           await page.locator('[data-testid="search-results"] [data-entity-id="part-adas-soc"] button').click();

@@ -118,6 +118,7 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
             "zone_controller",
             "ecu",
             "gateway",
+            "switch",
             "sensor",
             "actuator",
             "pdu"
@@ -131,6 +132,10 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
     let networks: Value =
         serde_json::from_str(&fs::read_to_string(out1.join("networks.schema.json")).unwrap())
             .unwrap();
+    assert_eq!(
+        networks["definitions"]["Network"]["properties"]["topology"]["enum"],
+        serde_json::json!(["bus", "switched", "point_to_point"])
+    );
     assert_eq!(
         networks["definitions"]["Network"]["properties"]["max_bandwidth_mbps"]["type"],
         "number"
@@ -218,4 +223,36 @@ fn export_schema_check_verifies_presence_and_staleness_without_modifying_files()
         "expected stale schema report, got:\n{stderr}"
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), stale_content);
+}
+
+#[test]
+fn exported_schemas_include_parent_node_communication_ports_and_link_port_bindings() {
+    let dir = TempDir::new().expect("create tempdir");
+    let schemas_dir = dir.path().join("schemas");
+    assert!(
+        run_arction_cli(&["export-schema", "--out-dir", schemas_dir.to_str().unwrap()])
+            .status
+            .success()
+    );
+
+    let nodes: Value =
+        serde_json::from_str(&fs::read_to_string(schemas_dir.join("nodes.schema.json")).unwrap())
+            .unwrap();
+    let node_props = &nodes["definitions"]["Node"]["properties"];
+    assert_eq!(node_props["parent_node"]["$ref"], "#/definitions/SlugId");
+    assert_eq!(
+        node_props["ports"]["items"]["$ref"],
+        "#/definitions/CommunicationPort"
+    );
+    let port_props = &nodes["definitions"]["CommunicationPort"]["properties"];
+    assert_eq!(port_props["phy"]["type"], "string");
+    assert_eq!(port_props["max_bandwidth_mbps"]["type"], "number");
+
+    let networks: Value = serde_json::from_str(
+        &fs::read_to_string(schemas_dir.join("networks.schema.json")).unwrap(),
+    )
+    .unwrap();
+    let link_props = &networks["definitions"]["Link"]["properties"];
+    assert_eq!(link_props["from_port"]["$ref"], "#/definitions/SlugId");
+    assert_eq!(link_props["to_port"]["$ref"], "#/definitions/SlugId");
 }

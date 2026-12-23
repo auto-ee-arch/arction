@@ -106,16 +106,26 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
   for (const node of bundle.model.nodes) {
     const owner = resolveEntityOwner(node, bundle);
     const computeNode = bundle.budgets.compute.nodes[node.id];
-    push({
-      id: node.id,
-      name: node.name,
-      kind: "Node",
-      layer: "physical",
-      domain: node.domain ?? undefined,
-      owner,
-      description: node.description ?? undefined,
-      status: computeNode?.status,
-    });
+    const portTokens = (node.ports ?? []).flatMap((p) => [
+      p.id,
+      p.name,
+      p.phy,
+      p.technology,
+    ]);
+    push(
+      {
+        id: node.id,
+        name: node.name,
+        kind: "Node",
+        layer: "physical",
+        domain: node.domain ?? undefined,
+        owner,
+        description: node.description ?? undefined,
+        status: computeNode?.status,
+        parentId: node.parent_node ?? undefined,
+      },
+      [node.kind, node.parent_node, ...portTokens],
+    );
     for (const part of node.partitions) {
       const partUtil = computeNode?.partitions[part.id];
       push({

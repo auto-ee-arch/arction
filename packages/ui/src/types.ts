@@ -111,34 +111,74 @@ export type NodeKind =
   | "zone_controller"
   | "ecu"
   | "gateway"
+  | "switch"
   | "sensor"
   | "actuator"
   | "pdu";
+
+export interface CommunicationPort {
+  id: string;
+  name?: string | null;
+  technology?: string | null;
+  phy?: string | null;
+  max_bandwidth_mbps?: number | null;
+  description?: string | null;
+}
 
 export interface NodeEntity extends OwnedBundleFields {
   id: string;
   name: string;
   kind: NodeKind;
+  parent_node?: string | null;
   voltage_v?: number | null;
   power_draw: Record<string, PowerDraw>;
   compute_capacity?: ComputeResources | null;
   partitions: ComputePartition[];
+  ports?: CommunicationPort[];
   description?: string | null;
 }
+
+export type NetworkTopology = "bus" | "switched" | "point_to_point";
 
 export interface NetworkEntity extends OwnedBundleFields {
   id: string;
   name: string;
   technology?: string | null;
+  topology?: NetworkTopology | null;
   max_bandwidth_mbps?: number | null;
   description?: string | null;
+}
+
+export function resolveNetworkTopology(
+  network: Pick<NetworkEntity, "topology" | "technology">,
+): NetworkTopology {
+  if (network.topology) {
+    return network.topology;
+  }
+  const tech = network.technology?.trim().toLowerCase() ?? "";
+  if (tech.includes("ethernet") || tech.includes("eth") || tech.includes("someip")) {
+    return "switched";
+  }
+  if (
+    tech.includes("p2p") ||
+    tech.includes("point_to_point") ||
+    tech.includes("point-to-point") ||
+    tech.includes("lvds") ||
+    tech.includes("gmsl") ||
+    tech.includes("serdes")
+  ) {
+    return "point_to_point";
+  }
+  return "bus";
 }
 
 export interface LinkEntity extends OwnedBundleFields {
   id: string;
   name: string;
   from_node: string;
+  from_port?: string | null;
   to_node?: string | null;
+  to_port?: string | null;
   network?: string | null;
   max_bandwidth_mbps?: number | null;
   description?: string | null;

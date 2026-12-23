@@ -4,11 +4,19 @@ import {
   Handle,
   Position,
   ReactFlow,
+  type EdgeTypes,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  computeTooltipPosition,
+  EdgeTooltip,
+  type EdgeTooltipContent,
+  type EdgeTooltipState,
+} from "./EdgeTooltip";
+import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import { statusBadgeClass } from "./format";
 import {
   applyLogicalHighlights,
@@ -46,20 +54,50 @@ function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      {(data.handles ?? []).length > 0 ? (
+        (data.handles ?? []).map((h) => (
+          <Handle
+            key={h.id}
+            id={h.id}
+            type={h.type}
+            position={h.position}
+            style={
+              h.position === Position.Left || h.position === Position.Right
+                ? { top: `${h.offsetPx}px` }
+                : { left: `${h.offsetPx}px` }
+            }
+            isConnectable={false}
+          />
+        ))
+      ) : (
+        <>
+          <Handle type="target" position={Position.Left} isConnectable={false} />
+          <Handle type="source" position={Position.Right} isConnectable={false} />
+        </>
+      )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
           {data.domain ?? "LogicalFunction"}
         </span>
         <span className={statusBadgeClass(data.status)}>{data.status}</span>
       </div>
-      <div className="arction-rf-node__title">{data.name}</div>
+      <div className="arction-rf-node__title" title={data.name}>
+        {data.name}
+      </div>
       <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
       <div className="arction-rf-node__metric arction-mono">
-        <span>{data.hostLabel}</span>
-        {data.demandSummary && <span>{data.demandSummary}</span>}
+        <span className="arction-ellipsis" title={data.hostLabel}>
+          {data.hostLabel}
+        </span>
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {data.demandSummary && (
+        <div
+          className="arction-rf-node__submetric arction-mono arction-muted"
+          title={data.demandSummary}
+        >
+          {data.demandSummary}
+        </div>
+      )}
     </div>
   );
 }
@@ -67,6 +105,47 @@ function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
 const NODE_TYPES: NodeTypes = {
   logicalFunctionNode: LogicalFunctionCard,
 };
+
+const EDGE_TYPES: EdgeTypes = {
+  orthogonalElk: OrthogonalElkEdge,
+};
+
+function buildLogicalEdgeTooltip(edge: LogicalFlowEdge): EdgeTooltipContent {
+  const data = edge.data;
+  const kindLabel =
+    data?.interfaceKind === "service"
+      ? "Service Interface (Dashed)"
+      : "Signal Interface (Solid)";
+
+  const details: Array<{ label: string; value: string }> = [
+    { label: "Flow", value: `${edge.source} -> ${edge.target}` },
+  ];
+  if (data?.routeKind === "intra_node") {
+    details.push({ label: "Routing", value: "Intra-Node (0 external load)" });
+  } else if (data?.routeKind) {
+    const nets =
+      data.traversedNetworks && data.traversedNetworks.length > 0
+        ? ` via ${data.traversedNetworks.join(", ")}`
+        : "";
+    details.push({ label: "Routing", value: `${data.routeKind}${nets}` });
+  }
+  if (data?.peakMbps !== undefined && data.peakMbps > 0) {
+    const avgPart =
+      data.avgMbps !== undefined ? `avg ${data.avgMbps.toFixed(2)} · ` : "";
+    details.push({
+      label: "Bandwidth",
+      value: `${avgPart}peak ${data.peakMbps.toFixed(2)} Mbps`,
+    });
+  }
+
+  return {
+    title: data?.name ?? edge.id,
+    id: data?.entityId ?? edge.id,
+    kindLabel,
+    status: data?.status,
+    details,
+  };
+}
 
 export interface LogicalInterfacesViewProps {
   model: PagesModelBundle;
@@ -85,6 +164,9 @@ export function LogicalInterfacesView({
   readonly,
   onSelectEntity,
 }: LogicalInterfacesViewProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
+
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
     [filter.domainId, filter.teamId],
@@ -147,8 +229,24 @@ export function LogicalInterfacesView({
     [layoutState, filter.query, selectedEntityId, traceChain],
   );
 
+  const updateTooltipFromEvent = (
+    event: React.MouseEvent,
+    edge: LogicalFlowEdge,
+  ) => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    const pos = rect
+      ? computeTooltipPosition(event.clientX, event.clientY, rect)
+      : { x: 16, y: 16 };
+    setEdgeTooltip({
+      content: buildLogicalEdgeTooltip(edge),
+      x: pos.x,
+      y: pos.y,
+    });
+  };
+
   return (
     <div
+      ref={hostRef}
       className="arction-canvas-host"
       data-testid="logical-interfaces-view"
       data-layout-ready={layoutState.ready ? "true" : "false"}
@@ -162,7 +260,9 @@ export function LogicalInterfacesView({
         nodes={displayedGraph.nodes}
         edges={displayedGraph.edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         fitView
+        minZoom={0.15}
         nodesDraggable={!readonly}
         nodesConnectable={!readonly}
         elementsSelectable
@@ -171,11 +271,15 @@ export function LogicalInterfacesView({
         onEdgeClick={(_event, edge) =>
           onSelectEntity?.(edge.data?.entityId ?? edge.id)
         }
+        onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
+        onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
+        onEdgeMouseLeave={() => setEdgeTooltip(null)}
         onPaneClick={() => onSelectEntity?.(null)}
       >
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />
       </ReactFlow>
+      <EdgeTooltip tooltip={edgeTooltip} />
     </div>
   );
 }

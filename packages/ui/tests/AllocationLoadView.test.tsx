@@ -184,6 +184,7 @@ describe("Allocation & Load View (Nested Node -> ComputePartition -> LogicalFunc
 
     const zoneIo = run1.nodes[idxZoneIo];
     expect(zoneIo.parentId).toBe("node-zcu-front");
+    expect(run1.edges.every((e) => e.markerEnd !== undefined)).toBe(true);
 
     // Traceability highlighting propagates cleanly across nested containers
     const chain = computeTraceabilityChain(model, "fn-perception");
@@ -244,5 +245,56 @@ describe("Allocation & Load View (Nested Node -> ComputePartition -> LogicalFunc
     expect(screen.getByTestId("rf-node-fn-perception").getAttribute("data-trace-role")).toBe("downstream");
     expect(screen.getByTestId("rf-node-node-zcu-front").getAttribute("data-trace-role")).toBe("dimmed");
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
+  });
+
+  it("renders integrated switch hardware sub-block inside host ECU, nests it in Explorer, and toggles cross-function interface edges", async () => {
+    const model = createAllocationFixture();
+    model.model.nodes.push({
+      id: "node-eth-switch",
+      name: "Central Ethernet Switch",
+      kind: "switch",
+      parent_node: "node-ccu",
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      power_draw: {},
+      partitions: [],
+      ports: [
+        { id: "p1", name: "P1", technology: "ethernet", phy: "1000BASE-T1", max_bandwidth_mbps: 1000 },
+        { id: "p2", name: "P2", technology: "ethernet", phy: "100BASE-TX", max_bandwidth_mbps: 100 },
+      ],
+      source_file: "physical/nodes/central-compute.yaml",
+    });
+
+    const graph = buildAllocationGraph(model, { domainId: "", teamId: "" });
+    const laidOut = await layoutAllocationGraph(graph, model.layouts.allocation);
+
+    const idxCcu = laidOut.nodes.findIndex((n) => n.id === "node-ccu");
+    const idxSw = laidOut.nodes.findIndex((n) => n.id === "node-eth-switch");
+    expect(idxSw).toBeGreaterThan(idxCcu);
+    expect(laidOut.nodes[idxSw].parentId).toBe("node-ccu");
+    expect(laidOut.nodes[idxSw].type).toBe("integratedSwitchBlock");
+
+    // Default trace-only mode hides non-highlighted edges when nothing is selected
+    const traceOnly = applyAllocationHighlights(laidOut, "", null, null, false);
+    expect(traceOnly.edges.length).toBe(0);
+    const allShown = applyAllocationHighlights(laidOut, "", null, null, true);
+    expect(allShown.edges.length).toBe(laidOut.edges.length);
+
+    render(<ArctionShell mode="readonly" model={model} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Allocation & Load" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-eth-switch")).toBeTruthy();
+    });
+    const swBlock = screen.getByTestId("rf-node-node-eth-switch");
+    expect(swBlock.getAttribute("data-parent-id")).toBe("node-ccu");
+    expect(swBlock.textContent).toContain("1000BASE-T1");
+    expect(swBlock.textContent).toContain("100BASE-TX");
+
+    // Toggle Interface Edges chip from On Select -> All
+    const edgesToggle = screen.getByTestId("allocation-edges-toggle");
+    expect(edgesToggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(edgesToggle);
+    expect(edgesToggle.getAttribute("aria-pressed")).toBe("true");
   });
 });

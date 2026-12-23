@@ -536,6 +536,13 @@ fn build_traceability_index(
         }
     }
 
+    // Integrated hardware hosting: host Node <-> integrated switch Node
+    for s in &project.nodes {
+        if let Some(parent_id) = s.item.parent_node.as_deref() {
+            tb.add_related(parent_id, &s.item.id);
+        }
+    }
+
     // Physical communication connectivity: Nodes <-> Links <-> Networks
     for s in &project.links {
         let link = &s.item;

@@ -1,5 +1,15 @@
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
+import {
+  buildClearOrthogonalRoute,
+  extractElkEdgeRoutes,
+  inferSideAndOffset,
+  pickOrthogonalLabelPoint,
+  polylineIntersectsObstacles,
+  type DynamicHandleSpec,
+  type RectBox,
+  type RoutePoint,
+} from "./orthogonalRouting";
 import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
 import {
   getDiagnosticStatus,
@@ -12,8 +22,8 @@ import {
 } from "./traceability";
 import type { CheckStatus, PagesModelBundle, ViewLayout } from "./types";
 
-const DEFAULT_FUNCTION_WIDTH = 240;
-const DEFAULT_FUNCTION_HEIGHT = 112;
+const DEFAULT_FUNCTION_WIDTH = 248;
+const DEFAULT_FUNCTION_HEIGHT = 122;
 
 const elk = new ELK();
 
@@ -26,6 +36,9 @@ export interface LogicalNodeData extends Record<string, unknown> {
   hostLabel: string;
   demandSummary?: string;
   status: CheckStatus;
+  estimatedWidth: number;
+  estimatedHeight: number;
+  handles?: DynamicHandleSpec[];
   isContext: boolean;
   isHighlighted: boolean;
   traceRole: TraceRole;
@@ -41,8 +54,12 @@ export interface LogicalEdgeData extends Record<string, unknown> {
   domain?: string;
   owner?: string;
   status: CheckStatus;
+  avgMbps?: number;
   peakMbps?: number;
   routeKind?: "intra_node" | "inferred" | "explicit" | "unrouted";
+  traversedNetworks?: string[];
+  routePoints?: RoutePoint[];
+  labelPoint?: RoutePoint;
   isHighlighted: boolean;
   traceRole: TraceRole;
 }
@@ -58,6 +75,15 @@ export interface LogicalGraphInput {
 export interface LogicalGraphLayout {
   nodes: LogicalFlowNode[];
   edges: LogicalFlowEdge[];
+}
+
+function makeArrowMarker(color: string) {
+  return {
+    type: MarkerType.ArrowClosed,
+    width: 14,
+    height: 14,
+    color,
+  };
 }
 
 function matchesSearchText(
@@ -96,6 +122,22 @@ function formatDemandSummary(
   if (demand.ram_mb != null) parts.push(`${demand.ram_mb}MB`);
   if (demand.npu_tops != null) parts.push(`${demand.npu_tops}T NPU`);
   return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+function formatCompactLogicalLabel(
+  kind: "signal" | "service",
+  routeKind: "intra_node" | "inferred" | "explicit" | "unrouted" | undefined,
+  peakMbps: number | undefined,
+): string {
+  const kindTag = kind === "signal" ? "Signal" : "Service";
+  if (routeKind === "intra_node") {
+    return `${kindTag} · intra-node`;
+  }
+  if (peakMbps !== undefined && peakMbps > 0) {
+    const rate = peakMbps >= 10 ? peakMbps.toFixed(1) : peakMbps.toFixed(2);
+    return `${kindTag} · ${rate} Mbps`;
+  }
+  return kindTag;
 }
 
 export function buildLogicalGraph(
@@ -150,6 +192,7 @@ export function buildLogicalGraph(
       .sort((a, b) => a.localeCompare(b));
 
     const multiConsumer = validConsumers.length > 1;
+    const avgMbps = route?.avg_mbps ?? iface.avg_mbps ?? iface.bandwidth_mbps ?? undefined;
     const peakMbps = route?.peak_mbps ?? iface.peak_mbps ?? iface.bandwidth_mbps ?? undefined;
 
     for (const consumerId of validConsumers) {
@@ -170,17 +213,7 @@ export function buildLogicalGraph(
         contextFnIds.add(consumerId);
       }
 
-      const kindTag = iface.kind === "signal" ? "Signal" : "Service";
-      const ratePart =
-        route?.kind === "intra_node"
-          ? "intra-node"
-          : peakMbps !== undefined && peakMbps > 0
-            ? `${peakMbps.toFixed(2)} Mbps`
-            : "";
-      const label = ratePart
-        ? `${iface.name} (${kindTag}) · ${ratePart}`
-        : `${iface.name} (${kindTag})`;
-
+      const label = formatCompactLogicalLabel(iface.kind, route?.kind, peakMbps);
       const stroke = statusStrokeColor(status);
       const edgeId = multiConsumer ? `${iface.id}::${consumerId}` : iface.id;
 
@@ -188,8 +221,9 @@ export function buildLogicalGraph(
         id: edgeId,
         source: producerId,
         target: consumerId,
-        type: "smoothstep",
+        type: "orthogonalElk",
         label,
+        markerEnd: makeArrowMarker(stroke),
         style: {
           stroke,
           strokeWidth: status === "ok" ? 1.8 : 2.6,
@@ -197,13 +231,15 @@ export function buildLogicalGraph(
         },
         labelStyle: {
           fill: "#e2e8f0",
-          fontSize: 11,
+          fontSize: 10,
           fontFamily: "var(--arction-font-mono)",
         },
         labelBgStyle: {
           fill: "#0f172a",
-          fillOpacity: 0.9,
+          fillOpacity: 0.92,
         },
+        labelBgPadding: [5, 2],
+        labelBgBorderRadius: 4,
         data: {
           entityId: iface.id,
           name: iface.name,
@@ -211,8 +247,10 @@ export function buildLogicalGraph(
           domain: iface.domain ?? undefined,
           owner,
           status,
+          avgMbps,
           peakMbps,
           routeKind: route?.kind,
+          traversedNetworks: route?.traversed_networks,
           isHighlighted: false,
           traceRole: "none",
         },
@@ -220,6 +258,17 @@ export function buildLogicalGraph(
     }
   }
 
+  // Antiparallel edge separation is handled by ELKjs orthogonal port placement
+  return { nodes: buildLogicalNodes(bundle, directFnIds, contextFnIds, ownerById, allocByFn), edges };
+}
+
+function buildLogicalNodes(
+  bundle: PagesModelBundle,
+  directFnIds: Set<string>,
+  contextFnIds: Set<string>,
+  ownerById: Map<string, string | undefined>,
+  allocByFn: Map<string, PagesModelBundle["model"]["function_allocations"][number]>,
+): LogicalFlowNode[] {
   const visibleFnIds = new Set<string>([...directFnIds, ...contextFnIds]);
   const nodes: LogicalFlowNode[] = [];
   const sortedFunctions = [...bundle.model.functions].sort((a, b) =>
@@ -243,13 +292,17 @@ export function buildLogicalGraph(
       ? hostBudget?.partitions[alloc.partition]?.status
       : hostBudget?.status;
     const status = worstStatus(getDiagnosticStatus(bundle, fn.id), hostStatus);
+    const demandSummary = formatDemandSummary(fn.compute_demand);
+    const estimatedHeight =
+      DEFAULT_FUNCTION_HEIGHT +
+      (fn.name.length > 26 ? 22 : 0) +
+      (demandSummary ? 20 : 0);
 
     nodes.push({
       id: fn.id,
       type: "logicalFunctionNode",
       position: { x: 0, y: 0 },
-      width: DEFAULT_FUNCTION_WIDTH,
-      height: DEFAULT_FUNCTION_HEIGHT,
+      style: { width: DEFAULT_FUNCTION_WIDTH },
       data: {
         entityId: fn.id,
         name: fn.name,
@@ -257,8 +310,10 @@ export function buildLogicalGraph(
         domain: fn.domain ?? undefined,
         owner,
         hostLabel,
-        demandSummary: formatDemandSummary(fn.compute_demand),
+        demandSummary,
         status,
+        estimatedWidth: DEFAULT_FUNCTION_WIDTH,
+        estimatedHeight,
         isContext: !directFnIds.has(fn.id),
         isHighlighted: false,
         traceRole: "none",
@@ -269,7 +324,7 @@ export function buildLogicalGraph(
     });
   }
 
-  return { nodes, edges };
+  return nodes;
 }
 
 export function applyLogicalHighlights(
@@ -360,6 +415,7 @@ export function applyLogicalHighlights(
     return {
       ...edge,
       className: classNames || undefined,
+      markerEnd: makeArrowMarker(stroke),
       style: {
         ...edge.style,
         stroke,
@@ -392,20 +448,26 @@ export async function layoutLogicalGraph(
     layoutOptions: {
       "elk.algorithm": "layered",
       "elk.direction": "RIGHT",
-      "elk.spacing.nodeNode": "48",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "120",
-      "elk.layered.nodePlacement.strategy": "SIMPLE",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": "68",
+      "elk.spacing.edgeNode": "28",
+      "elk.spacing.edgeEdge": "18",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "220",
+      "elk.layered.spacing.edgeNodeBetweenLayers": "32",
+      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
+      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+      "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
       "elk.randomSeed": "1",
     },
     children: graph.nodes.map((node) => ({
       id: node.id,
       width:
         layoutOverride?.nodes[node.id]?.width ??
-        node.width ??
+        node.data.estimatedWidth ??
         DEFAULT_FUNCTION_WIDTH,
       height:
         layoutOverride?.nodes[node.id]?.height ??
-        node.height ??
+        node.data.estimatedHeight ??
         DEFAULT_FUNCTION_HEIGHT,
     })),
     edges: graph.edges.map((edge) => ({
@@ -424,19 +486,31 @@ export async function layoutLogicalGraph(
     });
   }
 
-  const positionedNodes: LogicalFlowNode[] = graph.nodes.map((node) => {
+  const elkRoutes = extractElkEdgeRoutes(laidOut);
+  const nodeBoxes = new Map<string, RectBox>();
+  const handlesByNode = new Map<string, DynamicHandleSpec[]>();
+
+  const baseNodes: LogicalFlowNode[] = graph.nodes.map((node) => {
     const override = layoutOverride?.nodes[node.id];
     const auto = autoCoords.get(node.id) ?? { x: 0, y: 0 };
     const x = override ? override.x : auto.x;
     const y = override ? override.y : auto.y;
-    const width = override?.width ?? node.width;
-    const height = override?.height ?? node.height;
+    const width = override?.width ?? node.data.estimatedWidth;
+    const height = override?.height ?? node.data.estimatedHeight;
+    nodeBoxes.set(node.id, { id: node.id, x, y, width, height });
+    handlesByNode.set(node.id, []);
 
     return {
       ...node,
       position: { x, y },
-      width,
-      height,
+      initialWidth: width,
+      initialHeight: height,
+      style: {
+        ...node.style,
+        width,
+        minHeight: height,
+        ...(override?.height !== undefined ? { height: override.height } : {}),
+      },
       data: {
         ...node.data,
         layoutSource: override ? "override" : "auto",
@@ -446,8 +520,96 @@ export async function layoutLogicalGraph(
     };
   });
 
+  const allBoxes = Array.from(nodeBoxes.values());
+  const placedLabels: RoutePoint[] = [];
+
+  const routedEdges: LogicalFlowEdge[] = graph.edges.map((edge, idx) => {
+    const srcBox = nodeBoxes.get(edge.source);
+    const tgtBox = nodeBoxes.get(edge.target);
+    if (!srcBox || !tgtBox) {
+      return edge;
+    }
+
+    const srcOverridden = Boolean(layoutOverride?.nodes[edge.source]);
+    const tgtOverridden = Boolean(layoutOverride?.nodes[edge.target]);
+    const obstacles = allBoxes.filter(
+      (b) => b.id !== edge.source && b.id !== edge.target,
+    );
+
+    let routePoints =
+      !srcOverridden && !tgtOverridden ? elkRoutes.get(edge.id) : undefined;
+
+    if (!routePoints || polylineIntersectsObstacles(routePoints, obstacles, 3)) {
+      const startPt: RoutePoint = {
+        x: srcBox.x + srcBox.width,
+        y: srcBox.y + srcBox.height / 2,
+      };
+      const endPt: RoutePoint = {
+        x: tgtBox.x,
+        y: tgtBox.y + tgtBox.height / 2,
+      };
+      routePoints = buildClearOrthogonalRoute(
+        startPt,
+        endPt,
+        Position.Right,
+        Position.Left,
+        obstacles,
+        idx,
+      );
+    }
+
+    const startPt = routePoints[0];
+    const endPt = routePoints[routePoints.length - 1];
+    const srcSide = inferSideAndOffset(startPt, srcBox, Position.Right);
+    const tgtSide = inferSideAndOffset(endPt, tgtBox, Position.Left);
+
+    const srcHandleId = `s-${idx}`;
+    const tgtHandleId = `t-${idx}`;
+    handlesByNode.get(edge.source)?.push({
+      id: srcHandleId,
+      type: "source",
+      position: srcSide.side,
+      offsetPx: srcSide.offsetPx,
+    });
+    handlesByNode.get(edge.target)?.push({
+      id: tgtHandleId,
+      type: "target",
+      position: tgtSide.side,
+      offsetPx: tgtSide.offsetPx,
+    });
+
+    const labelPoint = pickOrthogonalLabelPoint(
+      routePoints,
+      allBoxes,
+      placedLabels,
+    );
+    placedLabels.push(labelPoint);
+
+    return {
+      ...edge,
+      type: "orthogonalElk",
+      sourceHandle: srcHandleId,
+      targetHandle: tgtHandleId,
+      data: edge.data
+        ? {
+            ...edge.data,
+            routePoints,
+            labelPoint,
+          }
+        : edge.data,
+    };
+  });
+
+  const positionedNodes = baseNodes.map((node) => ({
+    ...node,
+    data: {
+      ...node.data,
+      handles: handlesByNode.get(node.id) ?? [],
+    },
+  }));
+
   return {
     nodes: positionedNodes,
-    edges: graph.edges,
+    edges: routedEdges,
   };
 }

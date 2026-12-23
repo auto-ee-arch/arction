@@ -1,6 +1,13 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::model::{LoadedProject, RuleSeverity};
+use crate::model::{ComputeResources, LoadedProject, RuleSeverity};
 use std::collections::{BTreeMap, BTreeSet};
+
+const MANIFEST_FILENAME: &str = "arction.yaml";
+const CONFIGURABLE_RULES: &[&str] = &[
+    "unowned_element",
+    "domain_missing_default_owner",
+    "interface_no_consumers",
+];
 
 pub struct ValidationOutput {
     pub resolved_owners: BTreeMap<String, String>,
@@ -9,7 +16,9 @@ pub struct ValidationOutput {
 
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     let mut diagnostics = Vec::new();
+    validate_manifest(project, &mut diagnostics);
     validate_ids(project, &mut diagnostics);
+    validate_numeric_fields(project, &mut diagnostics);
     validate_references(project, &mut diagnostics);
     let resolved_owners = resolve_and_validate_owners(project, &mut diagnostics);
     validate_warnings(project, &mut diagnostics);
@@ -17,6 +26,285 @@ pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     ValidationOutput {
         resolved_owners,
         diagnostics,
+    }
+}
+
+fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+    if let Some(meta) = &project.manifest.project {
+        if !is_valid_slug(&meta.id) {
+            diagnostics.push(Diagnostic {
+                code: "invalid_slug_id".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "Project id '{}' in {MANIFEST_FILENAME} is not a valid slug",
+                    meta.id
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: Some(meta.id.clone()),
+            });
+        }
+    }
+
+    for (budget_name, (warn, err)) in [
+        ("network", project.manifest.budgets.network_thresholds()),
+        ("power", project.manifest.budgets.power_thresholds()),
+        ("compute", project.manifest.budgets.compute_thresholds()),
+    ] {
+        if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
+            diagnostics.push(Diagnostic {
+                code: "invalid_budget_threshold".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "budget '{budget_name}' has invalid thresholds (warning_pct={warn}, error_pct={err}); expected finite values with 0 <= warning_pct <= error_pct"
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: None,
+            });
+        }
+    }
+
+    for rule_name in project.manifest.rules.keys() {
+        if !CONFIGURABLE_RULES.contains(&rule_name.as_str()) {
+            diagnostics.push(Diagnostic {
+                code: "unknown_rule_code".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "unknown or non-configurable rule '{rule_name}' in {MANIFEST_FILENAME} (supported: {})",
+                    CONFIGURABLE_RULES.join(", ")
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: None,
+            });
+        }
+    }
+}
+
+fn check_non_negative(
+    diagnostics: &mut Vec<Diagnostic>,
+    file: &str,
+    entity_id: &str,
+    field: &str,
+    value: Option<f64>,
+) {
+    if let Some(v) = value {
+        if !v.is_finite() || v < 0.0 {
+            diagnostics.push(Diagnostic {
+                code: "invalid_numeric_value".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "field '{field}' on '{entity_id}' must be a finite non-negative number (got {v})"
+                ),
+                file: Some(file.to_string()),
+                line: None,
+                entity_id: Some(entity_id.to_string()),
+            });
+        }
+    }
+}
+
+fn check_compute_resources(
+    diagnostics: &mut Vec<Diagnostic>,
+    file: &str,
+    entity_id: &str,
+    prefix: &str,
+    res: &ComputeResources,
+) {
+    check_non_negative(
+        diagnostics,
+        file,
+        entity_id,
+        &format!("{prefix}.cpu_cores"),
+        res.cpu_cores,
+    );
+    check_non_negative(
+        diagnostics,
+        file,
+        entity_id,
+        &format!("{prefix}.ram_mb"),
+        res.ram_mb,
+    );
+    check_non_negative(
+        diagnostics,
+        file,
+        entity_id,
+        &format!("{prefix}.flash_mb"),
+        res.flash_mb,
+    );
+    check_non_negative(
+        diagnostics,
+        file,
+        entity_id,
+        &format!("{prefix}.npu_tops"),
+        res.npu_tops,
+    );
+}
+
+fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+    for s in &project.functions {
+        if let Some(res) = &s.item.compute_demand {
+            check_compute_resources(diagnostics, &s.file, &s.item.id, "compute_demand", res);
+        }
+    }
+    for s in &project.interfaces {
+        check_non_negative(diagnostics, &s.file, &s.item.id, "rate_hz", s.item.rate_hz);
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "overhead_factor",
+            s.item.overhead_factor,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "bandwidth_mbps",
+            s.item.bandwidth_mbps,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "avg_mbps",
+            s.item.avg_mbps,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "peak_mbps",
+            s.item.peak_mbps,
+        );
+    }
+    for s in &project.nodes {
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "voltage_v",
+            s.item.voltage_v,
+        );
+        if let Some(res) = &s.item.compute_capacity {
+            check_compute_resources(diagnostics, &s.file, &s.item.id, "compute_capacity", res);
+        }
+        for (mode, draw) in &s.item.power_draw {
+            check_non_negative(
+                diagnostics,
+                &s.file,
+                &s.item.id,
+                &format!("power_draw.{mode}.power_w"),
+                draw.power_w,
+            );
+            check_non_negative(
+                diagnostics,
+                &s.file,
+                &s.item.id,
+                &format!("power_draw.{mode}.current_a"),
+                draw.current_a,
+            );
+        }
+        for part in &s.item.partitions {
+            if let Some(res) = &part.compute_capacity {
+                check_compute_resources(diagnostics, &s.file, &part.id, "compute_capacity", res);
+            }
+        }
+    }
+    for s in &project.networks {
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_bandwidth_mbps",
+            s.item.max_bandwidth_mbps,
+        );
+    }
+    for s in &project.links {
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_bandwidth_mbps",
+            s.item.max_bandwidth_mbps,
+        );
+    }
+    for s in &project.power_rails {
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "voltage_v",
+            Some(s.item.voltage_v),
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_current_a",
+            s.item.max_current_a,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_power_w",
+            s.item.max_power_w,
+        );
+    }
+    for s in &project.power_channels {
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "voltage_v",
+            s.item.voltage_v,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_current_a",
+            s.item.max_current_a,
+        );
+        check_non_negative(
+            diagnostics,
+            &s.file,
+            &s.item.id,
+            "max_power_w",
+            s.item.max_power_w,
+        );
+        if let Some(eff) = s.item.efficiency {
+            if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_numeric_value".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "field 'efficiency' on '{}' must be in (0.0, 1.0] (got {eff})",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
+        if let Some(ratio) = s.item.share_ratio {
+            if !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_numeric_value".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "field 'share_ratio' on '{}' must be in [0.0, 1.0] (got {ratio})",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
     }
 }
 
@@ -205,16 +493,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         .map(|s| s.item.id.as_str())
         .collect();
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|s| s.item.id.as_str()).collect();
-    let node_partitions: BTreeMap<&str, BTreeSet<&str>> = project
-        .nodes
-        .iter()
-        .map(|s| {
-            (
-                s.item.id.as_str(),
-                s.item.partitions.iter().map(|p| p.id.as_str()).collect(),
-            )
-        })
-        .collect();
+    let mut node_partitions: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for s in &project.nodes {
+        node_partitions
+            .entry(s.item.id.as_str())
+            .or_insert_with(|| s.item.partitions.iter().map(|p| p.id.as_str()).collect());
+    }
     let network_ids: BTreeSet<&str> = project
         .networks
         .iter()
@@ -331,6 +615,19 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 "Node",
                 &s.item.from_node,
             );
+        }
+        if s.item.to_node.is_none() && s.item.network.is_none() {
+            diagnostics.push(Diagnostic {
+                code: "invalid_link_endpoints".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "Link '{}' must specify either 'to_node' or 'network' in addition to 'from_node'",
+                    s.item.id
+                ),
+                file: Some(s.file.clone()),
+                line: None,
+                entity_id: Some(s.item.id.clone()),
+            });
         }
         if let Some(to_node) = s.item.to_node.as_deref() {
             if !node_ids.contains(to_node) {
@@ -487,39 +784,48 @@ fn resolve_and_validate_owners(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> BTreeMap<String, String> {
     let team_ids: BTreeSet<&str> = project.teams.iter().map(|s| s.item.id.as_str()).collect();
-    let domain_defaults: BTreeMap<&str, &str> = project
-        .domains
-        .iter()
-        .filter_map(|d| {
-            d.item
-                .default_owner
-                .as_deref()
-                .filter(|owner| team_ids.contains(*owner))
-                .map(|owner| (d.item.id.as_str(), owner))
-        })
-        .collect();
+    let mut domain_by_id: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for d in &project.domains {
+        domain_by_id
+            .entry(d.item.id.as_str())
+            .or_insert(d.item.default_owner.as_deref());
+    }
 
     let mut resolved = BTreeMap::new();
 
     let mut check_element = |id: &str, file: &str, owner: Option<&str>, domain: Option<&str>| {
         if let Some(explicit) = owner {
             if team_ids.contains(explicit) {
-                resolved.insert(id.to_string(), explicit.to_string());
+                resolved
+                    .entry(id.to_string())
+                    .or_insert_with(|| explicit.to_string());
             }
             return;
         }
         if let Some(dom) = domain {
-            if let Some(default_owner) = domain_defaults.get(dom) {
-                resolved.insert(id.to_string(), (*default_owner).to_string());
-                return;
+            if let Some(Some(default_owner)) = domain_by_id.get(dom) {
+                if team_ids.contains(default_owner) {
+                    resolved
+                        .entry(id.to_string())
+                        .or_insert_with(|| (*default_owner).to_string());
+                    return;
+                }
             }
         }
 
         if let Some(severity) = rule_severity(project, "unowned_element", Severity::Error) {
             let reason = match domain {
-                Some(dom) => format!(
-                    "element '{id}' has no explicit owner and its domain '{dom}' has no default_owner"
-                ),
+                Some(dom) => match domain_by_id.get(dom) {
+                    None => format!(
+                        "element '{id}' has no explicit owner and references unknown domain '{dom}'"
+                    ),
+                    Some(None) => format!(
+                        "element '{id}' has no explicit owner and its domain '{dom}' has no default_owner"
+                    ),
+                    Some(Some(bad_team)) => format!(
+                        "element '{id}' has no explicit owner and its domain '{dom}' references unknown default_owner '{bad_team}'"
+                    ),
+                },
                 None => format!(
                     "element '{id}' has no explicit owner and no domain to inherit a default owner from"
                 ),

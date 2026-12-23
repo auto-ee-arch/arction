@@ -142,7 +142,7 @@ power_rails:
     domain: domain-platform
 power_channels:
   - id: ch-ccu-supply
-    name: CCU Power Feed
+    name: CCU Supply Channel
     source: rail-12v
     targets:
       - node-ccu

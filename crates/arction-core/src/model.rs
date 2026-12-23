@@ -97,52 +97,46 @@ impl Default for ProjectPaths {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThresholdConfig {
-    pub warning_pct: f64,
-    pub error_pct: f64,
+    #[serde(default)]
+    pub warning_pct: Option<f64>,
+    #[serde(default)]
+    pub error_pct: Option<f64>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+impl ThresholdConfig {
+    pub fn resolve(&self, default_warning: f64, default_error: f64) -> (f64, f64) {
+        (
+            self.warning_pct.unwrap_or(default_warning),
+            self.error_pct.unwrap_or(default_error),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetConfig {
-    #[serde(default = "default_network_thresholds")]
+    #[serde(default)]
     pub network: ThresholdConfig,
-    #[serde(default = "default_power_thresholds")]
+    #[serde(default)]
     pub power: ThresholdConfig,
-    #[serde(default = "default_compute_thresholds")]
+    #[serde(default)]
     pub compute: ThresholdConfig,
 }
 
-fn default_network_thresholds() -> ThresholdConfig {
-    ThresholdConfig {
-        warning_pct: 70.0,
-        error_pct: 85.0,
+impl BudgetConfig {
+    pub fn network_thresholds(&self) -> (f64, f64) {
+        self.network.resolve(70.0, 85.0)
     }
-}
 
-fn default_power_thresholds() -> ThresholdConfig {
-    ThresholdConfig {
-        warning_pct: 80.0,
-        error_pct: 95.0,
+    pub fn power_thresholds(&self) -> (f64, f64) {
+        self.power.resolve(80.0, 95.0)
     }
-}
 
-fn default_compute_thresholds() -> ThresholdConfig {
-    ThresholdConfig {
-        warning_pct: 80.0,
-        error_pct: 95.0,
-    }
-}
-
-impl Default for BudgetConfig {
-    fn default() -> Self {
-        Self {
-            network: default_network_thresholds(),
-            power: default_power_thresholds(),
-            compute: default_compute_thresholds(),
-        }
+    pub fn compute_thresholds(&self) -> (f64, f64) {
+        self.compute.resolve(80.0, 95.0)
     }
 }
 

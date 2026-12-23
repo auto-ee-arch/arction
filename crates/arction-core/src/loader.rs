@@ -7,7 +7,7 @@ use crate::validator::validate_project;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
 
@@ -211,16 +211,47 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     )
 }
 
+fn is_unsafe_relative_glob(pattern: &str) -> bool {
+    let p = Path::new(pattern);
+    if p.is_absolute() {
+        return true;
+    }
+    p.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    })
+}
+
 fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
     patterns: &StringOrVec,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<(String, T)> {
     let mut matched_paths: BTreeSet<PathBuf> = BTreeSet::new();
+    let escaped_root = glob::Pattern::escape(&project_root.to_string_lossy());
 
     for pattern in patterns.as_slice_vec() {
-        let full_pattern = project_root.join(pattern);
-        let pattern_str = full_pattern.to_string_lossy();
+        if is_unsafe_relative_glob(pattern) {
+            diagnostics.push(Diagnostic {
+                code: "invalid_glob_pattern".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "glob pattern '{pattern}' must be relative to the Architecture Project root without '..'"
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: None,
+            });
+            continue;
+        }
+
+        let pattern_str = format!(
+            "{}/{}",
+            escaped_root.trim_end_matches(['/', '\\']),
+            pattern.trim_start_matches(['/', '\\'])
+        );
         match glob::glob(&pattern_str) {
             Ok(entries) => {
                 for entry in entries {
@@ -266,8 +297,8 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                     parsed_files.push((rel, T::default()));
                     continue;
                 }
-                match serde_yaml_ng::from_str::<T>(&content) {
-                    Ok(parsed) => parsed_files.push((rel, parsed)),
+                match serde_yaml_ng::from_str::<Option<T>>(&content) {
+                    Ok(parsed) => parsed_files.push((rel, parsed.unwrap_or_default())),
                     Err(err) => diagnostics.push(yaml_error_diagnostic(&rel, &err)),
                 }
             }

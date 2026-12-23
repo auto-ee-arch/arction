@@ -5,7 +5,7 @@ power_rails:
     max_current_a: 150.0
     domain: domain-platform
 power_channels:
-  - id: ch-ccu-feed
+  - id: ch-ccu-supply
     name: CCU Supply Channel
     source: rail-12v-main
     targets:

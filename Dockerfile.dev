@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -g "${GID}" dev \
     && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
-    && mkdir -p /workspace /cache/cargo /cache/pnpm/store /cache/target \
+    && mkdir -p /workspace /cache/cargo /cache/pnpm/store \
     && chown -R "${UID}:${GID}" /workspace /cache
 
 ENV CARGO_HOME=/cache/cargo \

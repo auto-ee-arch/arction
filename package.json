@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@10.6.5",
   "scripts": {
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p tests/tsconfig.json",
     "lint": "eslint packages apps tests",
     "test": "pnpm -r test",
     "test:e2e": "vitest run --config tests/vitest.config.ts",

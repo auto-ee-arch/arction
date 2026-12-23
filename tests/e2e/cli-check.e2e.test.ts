@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -11,19 +10,17 @@ const cliBinary = path.join(
   process.platform === "win32" ? "arction-cli.exe" : "arction-cli",
 );
 
-function ensureCliBuilt(): string {
-  if (!existsSync(cliBinary)) {
-    execFileSync("cargo", ["build", "--bin", "arction-cli"], {
-      cwd: workspaceRoot,
-      stdio: "inherit",
-    });
-  }
+function buildCli(): string {
+  execFileSync("cargo", ["build", "--bin", "arction-cli"], {
+    cwd: workspaceRoot,
+    stdio: "inherit",
+  });
   return cliBinary;
 }
 
 describe("arction-cli check E2E", () => {
   it("validates the shared minimal Architecture Project fixture in JSON mode", () => {
-    const bin = ensureCliBuilt();
+    const bin = buildCli();
     const stdout = execFileSync(bin, ["check", fixtureRoot, "--format", "json"], {
       cwd: workspaceRoot,
       encoding: "utf-8",

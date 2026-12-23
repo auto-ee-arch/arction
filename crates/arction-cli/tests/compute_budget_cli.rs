@@ -747,6 +747,21 @@ function_allocations:
         "warning"
     );
     assert_eq!(
+        warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["npu_tops"]["status"],
+        "warning"
+    );
+    assert_eq!(
+        warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["ram_mb"]["status"],
+        "warning"
+    );
+    assert_approx(
+        warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["max_utilization_pct"]
+            .as_f64()
+            .unwrap(),
+        85.0,
+        "node-ccu max_utilization_pct reflects worst partition utilization",
+    );
+    assert_eq!(
         warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["partitions"]["part-mcu"]["status"],
         "ok"
     );
@@ -848,6 +863,18 @@ functions:
                 && d["message"].as_str().unwrap_or("").contains("ram_mb")
         }),
         "expected explicit node-level envelope breach on node-ccu ram_mb, got: {err_diags:?}"
+    );
+    // Node-level rolled-up npu_tops status reflects overloaded partitions rather than reporting ok
+    assert_eq!(
+        err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["npu_tops"]["status"],
+        "error"
+    );
+    assert_approx(
+        err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["max_utilization_pct"]
+            .as_f64()
+            .unwrap(),
+        100.0,
+        "node-ccu max_utilization_pct reflects worst node/partition utilization",
     );
 
     // 3. Rule severity overrides: turning exceeded off falls through to warning; turning both off silences

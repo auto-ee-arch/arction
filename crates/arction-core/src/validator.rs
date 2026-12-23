@@ -1240,7 +1240,11 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
 
     if let Some(severity) = rule_severity(project, "interface_missing_producer", Severity::Warning)
     {
+        let mut seen_ifaces: BTreeSet<&str> = BTreeSet::new();
         for s in &project.interfaces {
+            if !seen_ifaces.insert(s.item.id.as_str()) {
+                continue;
+            }
             let has_producer = s
                 .item
                 .producer
@@ -1263,7 +1267,11 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
     }
 
     if let Some(severity) = rule_severity(project, "interface_no_consumers", Severity::Warning) {
+        let mut seen_ifaces: BTreeSet<&str> = BTreeSet::new();
         for s in &project.interfaces {
+            if !seen_ifaces.insert(s.item.id.as_str()) {
+                continue;
+            }
             if s.item.consumers.is_empty() {
                 diagnostics.push(Diagnostic {
                     code: "interface_no_consumers".to_string(),

@@ -139,15 +139,16 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
 
     for alloc in &project.function_allocations {
         let fn_id = alloc.item.function.as_str();
-        let node_id = alloc.item.node.as_str();
-        let (Some(func), Some(sourced_node)) =
-            (functions_by_id.get(fn_id), nodes_by_id.get(node_id))
-        else {
+        let Some(func) = functions_by_id.get(fn_id) else {
             continue;
         };
         if !seen_allocated_fns.insert(fn_id) {
             continue;
         }
+        let node_id = alloc.item.node.as_str();
+        let Some(sourced_node) = nodes_by_id.get(node_id) else {
+            continue;
+        };
 
         let node = &sourced_node.item;
         if node.partitions.is_empty() {
@@ -186,6 +187,8 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
 
         let mut partition_reports: BTreeMap<String, ComputePartitionUtilization> = BTreeMap::new();
         let mut node_status = CheckStatus::Ok;
+        let mut node_max_util: Option<f64> = None;
+        let mut partition_dim_worst_status: BTreeMap<&'static str, CheckStatus> = BTreeMap::new();
 
         if let Some(parts) = parts_map {
             for (&part_id, part) in parts {
@@ -221,9 +224,16 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                         part_max_util = Some(part_max_util.map_or(pct, |cur| cur.max(pct)));
                     }
                     part_status = worst_status(part_status, dim_util.status);
+                    partition_dim_worst_status
+                        .entry(dim.name)
+                        .and_modify(|s| *s = worst_status(*s, dim_util.status))
+                        .or_insert(dim_util.status);
                     part_dims.insert(dim.name.to_string(), dim_util);
                 }
 
+                if let Some(pct) = part_max_util {
+                    node_max_util = Some(node_max_util.map_or(pct, |cur| cur.max(pct)));
+                }
                 node_status = worst_status(node_status, part_status);
                 partition_reports.insert(
                     part_id.to_string(),
@@ -240,7 +250,6 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
 
         let node_acc = node_demands.remove(node_id).unwrap_or_default();
         let mut node_dims = BTreeMap::new();
-        let mut node_max_util: Option<f64> = None;
         let node_target = ComputeTarget::Node { node_id };
 
         for dim in &COMPUTE_DIMENSIONS {
@@ -272,7 +281,10 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                 enforce_threshold,
                 thresholds,
             };
-            let dim_util = evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
+            let mut dim_util = evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
+            if let Some(&part_dim_status) = partition_dim_worst_status.get(dim.name) {
+                dim_util.status = worst_status(dim_util.status, part_dim_status);
+            }
             if let Some(pct) = dim_util.utilization_pct {
                 node_max_util = Some(node_max_util.map_or(pct, |cur| cur.max(pct)));
             }

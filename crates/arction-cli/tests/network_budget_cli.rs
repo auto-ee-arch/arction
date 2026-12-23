@@ -1442,4 +1442,462 @@ function_allocations:
     assert_eq!(rep_rule["status"], "error");
     assert_eq!(rep_rule["summary"]["errors"], 1);
     assert_eq!(rep_rule["summary"]["warnings"], 0);
+
+    // 5. Disabling network_budget_exceeded via rules: off must still emit network_budget_warning
+    setup_with_peak(
+        root,
+        90.0,
+        200.0,
+        "rules:\n  network_budget_exceeded: off\n  link_budget_exceeded: off\n",
+    );
+    let out_fallthrough = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
+    assert!(out_fallthrough.status.success());
+    let rep_fallthrough: Value =
+        serde_json::from_slice(&out_fallthrough.stdout).expect("valid JSON");
+    assert_eq!(rep_fallthrough["status"], "warning");
+    assert_eq!(rep_fallthrough["summary"]["errors"], 0);
+    assert_eq!(rep_fallthrough["summary"]["warnings"], 2);
+    assert_eq!(
+        rep_fallthrough["budgets"]["network"]["networks"]["net-backbone"]["status"],
+        "warning"
+    );
+}
+
+#[test]
+fn weighted_hop_inference_compares_shared_networks_and_p2p_links_fairly() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-arch
+    name: Architecture Team
+domains:
+  - id: domain-arch
+    name: Architecture
+    default_owner: team-arch
+"#,
+    );
+    write_file(
+        root,
+        "logical/mixed.yaml",
+        r#"
+functions:
+  - id: fn-a
+    name: Fn A
+    domain: domain-arch
+  - id: fn-b
+    name: Fn B
+    domain: domain-arch
+  - id: fn-c
+    name: Fn C
+    domain: domain-arch
+  - id: fn-d
+    name: Fn D
+    domain: domain-arch
+interfaces:
+  - id: if-bus-vs-detour
+    name: Bus Beats Two-Hop Detour
+    kind: signal
+    domain: domain-arch
+    producer: fn-a
+    consumers:
+      - fn-b
+    bandwidth_mbps: 2.0
+  - id: if-bus-vs-direct-p2p
+    name: Parallel Bus And Direct P2P
+    kind: signal
+    domain: domain-arch
+    producer: fn-c
+    consumers:
+      - fn-d
+    bandwidth_mbps: 2.0
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/mixed.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: central_compute
+    domain: domain-arch
+  - id: node-g
+    name: Gateway G
+    kind: gateway
+    domain: domain-arch
+  - id: node-b
+    name: Node B
+    kind: zone_controller
+    domain: domain-arch
+  - id: node-c
+    name: Node C
+    kind: central_compute
+    domain: domain-arch
+  - id: node-d
+    name: Node D
+    kind: zone_controller
+    domain: domain-arch
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/mixed.yaml",
+        r#"
+networks:
+  - id: net-ab
+    name: Direct Bus AB
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: net-cd
+    name: Direct Bus CD
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+links:
+  - id: link-a-bus
+    name: A to Bus
+    from_node: node-a
+    network: net-ab
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-b-bus
+    name: B to Bus
+    from_node: node-b
+    network: net-ab
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-ag
+    name: A to G
+    from_node: node-a
+    to_node: node-g
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-gb
+    name: G to B
+    from_node: node-g
+    to_node: node-b
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-c-bus
+    name: C to Bus
+    from_node: node-c
+    network: net-cd
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-d-bus
+    name: D to Bus
+    from_node: node-d
+    network: net-cd
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-cd-direct
+    name: Direct C-D P2P
+    from_node: node-c
+    to_node: node-d
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+"#,
+    );
+    write_file(
+        root,
+        "allocations/mixed.yaml",
+        r#"
+function_allocations:
+  - id: alloc-a
+    function: fn-a
+    node: node-a
+    domain: domain-arch
+  - id: alloc-b
+    function: fn-b
+    node: node-b
+    domain: domain-arch
+  - id: alloc-c
+    function: fn-c
+    node: node-c
+    domain: domain-arch
+  - id: alloc-d
+    function: fn-d
+    node: node-d
+    domain: domain-arch
+"#,
+    );
+
+    let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+
+    // 1-hop shared bus uniquely beats 2-hop p2p detour
+    let ab_route = &report["budgets"]["network"]["routes"]["if-bus-vs-detour"];
+    assert_eq!(ab_route["kind"], "inferred");
+    assert_eq!(ab_route["traversed_networks"], serde_json::json!(["net-ab"]));
+    assert_approx(
+        report["budgets"]["network"]["networks"]["net-ab"]["avg_mbps"]
+            .as_f64()
+            .unwrap(),
+        2.0,
+        "net-ab load",
+    );
+    assert_approx(
+        report["budgets"]["network"]["links"]["link-ag"]["avg_mbps"]
+            .as_f64()
+            .unwrap(),
+        0.0,
+        "link-ag unused",
+    );
+
+    // Parallel 1-hop shared bus vs 1-hop direct p2p link is ambiguous
+    let diags = report["diagnostics"].as_array().unwrap();
+    assert!(diags.iter().any(|d| {
+        d["code"] == "ambiguous_network_path" && d["entity_id"] == "if-bus-vs-direct-p2p"
+    }));
+}
+
+#[test]
+fn explicit_p2p_network_hop_multiconsumer_shorthand_unallocated_producer_and_self_loop() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-arch
+    name: Architecture Team
+domains:
+  - id: domain-arch
+    name: Architecture
+    default_owner: team-arch
+"#,
+    );
+    write_file(
+        root,
+        "logical/edge.yaml",
+        r#"
+functions:
+  - id: fn-ccu
+    name: CCU
+    domain: domain-arch
+  - id: fn-fz
+    name: FZ
+    domain: domain-arch
+  - id: fn-rz
+    name: RZ
+    domain: domain-arch
+  - id: fn-unalloc
+    name: Unallocated Producer
+    domain: domain-arch
+interfaces:
+  - id: if-p2p-named-net
+    name: P2P With Named Net
+    kind: signal
+    domain: domain-arch
+    producer: fn-ccu
+    consumers:
+      - fn-rz
+    bandwidth_mbps: 4.0
+  - id: if-multicast-shorthand
+    name: Multicast Shorthand
+    kind: signal
+    domain: domain-arch
+    producer: fn-ccu
+    consumers:
+      - fn-fz
+      - fn-rz
+    bandwidth_mbps: 3.0
+  - id: if-unalloc
+    name: Unallocated Producer Interface
+    kind: signal
+    domain: domain-arch
+    producer: fn-unalloc
+    consumers:
+      - fn-rz
+    bandwidth_mbps: 1.0
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/edge.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: CCU
+    kind: central_compute
+    domain: domain-arch
+  - id: node-fz
+    name: FZ
+    kind: zone_controller
+    domain: domain-arch
+  - id: node-rz
+    name: RZ
+    kind: zone_controller
+    domain: domain-arch
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/edge.yaml",
+        r#"
+networks:
+  - id: net-ring
+    name: Ring Net
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: net-primary
+    name: Primary Bus
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: net-backup
+    name: Backup Bus
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+links:
+  - id: link-ccu-fz
+    name: CCU-FZ P2P
+    from_node: node-ccu
+    to_node: node-fz
+    network: net-ring
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-fz-rz
+    name: FZ-RZ P2P
+    from_node: node-fz
+    to_node: node-rz
+    network: net-ring
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-ccu-p
+    name: CCU Primary
+    from_node: node-ccu
+    network: net-primary
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-fz-p
+    name: FZ Primary
+    from_node: node-fz
+    network: net-primary
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-rz-p
+    name: RZ Primary
+    from_node: node-rz
+    network: net-primary
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-ccu-b
+    name: CCU Backup
+    from_node: node-ccu
+    network: net-backup
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-fz-b
+    name: FZ Backup
+    from_node: node-fz
+    network: net-backup
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-rz-b
+    name: RZ Backup
+    from_node: node-rz
+    network: net-backup
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+  - id: link-self
+    name: Invalid Self Loop
+    from_node: node-ccu
+    to_node: node-ccu
+    max_bandwidth_mbps: 100.0
+    domain: domain-arch
+"#,
+    );
+    write_file(
+        root,
+        "allocations/edge.yaml",
+        r#"
+function_allocations:
+  - id: alloc-ccu
+    function: fn-ccu
+    node: node-ccu
+    domain: domain-arch
+  - id: alloc-fz
+    function: fn-fz
+    node: node-fz
+    domain: domain-arch
+  - id: alloc-rz
+    function: fn-rz
+    node: node-rz
+    domain: domain-arch
+interface_routes:
+  - id: route-p2p-named-net
+    interface: if-p2p-named-net
+    path:
+      - link-ccu-fz
+      - net-ring
+      - link-fz-rz
+    domain: domain-arch
+  - id: route-multicast-shorthand
+    interface: if-multicast-shorthand
+    path:
+      - net-primary
+    domain: domain-arch
+  - id: route-unalloc
+    interface: if-unalloc
+    path:
+      - net-primary
+    domain: domain-arch
+"#,
+    );
+
+    let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    let diags = report["diagnostics"].as_array().unwrap();
+
+    // Valid routes succeeded and charged properly
+    assert_eq!(
+        report["budgets"]["network"]["routes"]["if-p2p-named-net"]["kind"],
+        "explicit"
+    );
+    assert_approx(
+        report["budgets"]["network"]["networks"]["net-ring"]["avg_mbps"]
+            .as_f64()
+            .unwrap(),
+        4.0,
+        "net-ring",
+    );
+    assert_eq!(
+        report["budgets"]["network"]["routes"]["if-multicast-shorthand"]["kind"],
+        "explicit"
+    );
+    for id in ["link-ccu-p", "link-fz-p", "link-rz-p"] {
+        assert_approx(
+            report["budgets"]["network"]["links"][id]["avg_mbps"]
+                .as_f64()
+                .unwrap(),
+            3.0,
+            id,
+        );
+    }
+    assert_approx(
+        report["budgets"]["network"]["networks"]["net-backup"]["avg_mbps"]
+            .as_f64()
+            .unwrap(),
+        0.0,
+        "net-backup unused",
+    );
+
+    // Self-loop and unallocated-producer route emitted errors
+    assert!(diags
+        .iter()
+        .any(|d| d["code"] == "invalid_link_endpoints" && d["entity_id"] == "link-self"));
+    assert!(diags
+        .iter()
+        .any(|d| d["code"] == "invalid_interface_route" && d["entity_id"] == "route-unalloc"));
+    assert_eq!(diags.len(), 2, "expected only the 2 intentional errors: {diags:#?}");
 }

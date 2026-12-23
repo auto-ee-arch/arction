@@ -4,9 +4,67 @@ use crate::diagnostics::{
 };
 use crate::model::{Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced};
 use crate::validator::rule_severity;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 const THRESHOLD_EPSILON: f64 = 1e-9;
+
+#[derive(Debug, Clone, Copy)]
+struct BandwidthDemand {
+    avg_mbps: f64,
+    peak_mbps: f64,
+}
+
+#[derive(Debug, Default, Clone)]
+struct BandwidthLoad {
+    avg_mbps: f64,
+    peak_mbps: f64,
+    interfaces: BTreeSet<String>,
+}
+
+impl BandwidthLoad {
+    fn add(&mut self, iface_id: &str, demand: BandwidthDemand) {
+        self.avg_mbps += demand.avg_mbps;
+        self.peak_mbps += demand.peak_mbps;
+        self.interfaces.insert(iface_id.to_string());
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum BandwidthResourceKind {
+    Network,
+    Link,
+}
+
+impl BandwidthResourceKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Network => "Network",
+            Self::Link => "Link",
+        }
+    }
+
+    fn warn_code(self) -> &'static str {
+        match self {
+            Self::Network => "network_budget_warning",
+            Self::Link => "link_budget_warning",
+        }
+    }
+
+    fn err_code(self) -> &'static str {
+        match self {
+            Self::Network => "network_budget_exceeded",
+            Self::Link => "link_budget_exceeded",
+        }
+    }
+}
+
+struct ResourceSpec<'a> {
+    kind: BandwidthResourceKind,
+    id: &'a str,
+    file: &'a str,
+    max_bandwidth_mbps: Option<f64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Vertex<'a> {
@@ -29,6 +87,9 @@ struct GraphEdge<'a> {
     network_id: Option<&'a str>,
     from: Vertex<'a>,
     to: Vertex<'a>,
+    /// Logical half-hop weight: 1 for Node<->Network attachment (so Node->Net->Node = 2),
+    /// 2 for direct Node<->Node point-to-point Link (so 1 p2p hop == 1 shared-Network hop).
+    weight: usize,
 }
 
 impl<'a> GraphEdge<'a> {
@@ -44,6 +105,9 @@ impl<'a> GraphEdge<'a> {
 }
 
 struct TopologyGraph<'a> {
+    node_ids: BTreeSet<&'a str>,
+    network_ids: BTreeSet<&'a str>,
+    link_ids: BTreeSet<&'a str>,
     edges: Vec<GraphEdge<'a>>,
     adj: BTreeMap<Vertex<'a>, Vec<usize>>,
     edge_by_link: BTreeMap<&'a str, usize>,
@@ -57,6 +121,7 @@ impl<'a> TopologyGraph<'a> {
             .iter()
             .map(|s| s.item.id.as_str())
             .collect();
+        let link_ids: BTreeSet<&str> = project.links.iter().map(|s| s.item.id.as_str()).collect();
 
         let mut edges = Vec::new();
         let mut adj: BTreeMap<Vertex<'a>, Vec<usize>> = BTreeMap::new();
@@ -83,6 +148,7 @@ impl<'a> TopologyGraph<'a> {
                     network_id: net_opt,
                     from: Vertex::Node(link.from_node.as_str()),
                     to: Vertex::Node(to_node),
+                    weight: 2,
                 }
             } else if let Some(net) = link.network.as_deref() {
                 if !network_ids.contains(net) {
@@ -93,6 +159,7 @@ impl<'a> TopologyGraph<'a> {
                     network_id: None,
                     from: Vertex::Node(link.from_node.as_str()),
                     to: Vertex::Network(net),
+                    weight: 1,
                 }
             } else {
                 continue;
@@ -106,6 +173,9 @@ impl<'a> TopologyGraph<'a> {
         }
 
         Self {
+            node_ids,
+            network_ids,
+            link_ids,
             edges,
             adj,
             edge_by_link,
@@ -125,6 +195,33 @@ impl<'a> TopologyGraph<'a> {
             .collect()
     }
 
+    fn resolve_unique_attachment(
+        &self,
+        route_id: &str,
+        node_id: &'a str,
+        network_id: &'a str,
+        used_links: &mut BTreeSet<&'a str>,
+        not_connected_msg: String,
+    ) -> Result<(), String> {
+        let attach = self.attachment_links(node_id, network_id);
+        match attach.as_slice() {
+            [edge_idx] => {
+                let edge = &self.edges[*edge_idx];
+                if !used_links.insert(edge.link_id) {
+                    return Err(format!(
+                        "explicit InterfaceRoute '{route_id}' repeats Link '{}' along its path",
+                        edge.link_id
+                    ));
+                }
+                Ok(())
+            }
+            [] => Err(not_connected_msg),
+            _ => Err(format!(
+                "Node '{node_id}' has multiple parallel Links to Network '{network_id}'; specify the Link explicitly in InterfaceRoute '{route_id}'"
+            )),
+        }
+    }
+
     fn shortest_path(&self, from_node: &'a str, to_node: &'a str) -> PathResult<'a> {
         let start = Vertex::Node(from_node);
         let goal = Vertex::Node(to_node);
@@ -132,14 +229,16 @@ impl<'a> TopologyGraph<'a> {
         let mut dist: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
         let mut path_count: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
         let mut parent: BTreeMap<Vertex<'a>, (Vertex<'a>, usize)> = BTreeMap::new();
-        let mut queue = VecDeque::new();
+        let mut heap: BinaryHeap<Reverse<(usize, Vertex<'a>)>> = BinaryHeap::new();
 
         dist.insert(start, 0);
         path_count.insert(start, 1);
-        queue.push_back(start);
+        heap.push(Reverse((0, start)));
 
-        while let Some(u) = queue.pop_front() {
-            let d = dist[&u];
+        while let Some(Reverse((d, u))) = heap.pop() {
+            if dist.get(&u).copied().unwrap_or(usize::MAX) != d {
+                continue;
+            }
             if let Some(&goal_dist) = dist.get(&goal) {
                 if d >= goal_dist {
                     continue;
@@ -152,13 +251,19 @@ impl<'a> TopologyGraph<'a> {
                     let Some(v) = edge.other(u) else {
                         continue;
                     };
-                    let next_d = d + 1;
+                    let next_d = d + edge.weight;
                     match dist.get(&v) {
                         None => {
                             dist.insert(v, next_d);
                             path_count.insert(v, count_u);
                             parent.insert(v, (u, edge_idx));
-                            queue.push_back(v);
+                            heap.push(Reverse((next_d, v)));
+                        }
+                        Some(&existing_d) if next_d < existing_d => {
+                            dist.insert(v, next_d);
+                            path_count.insert(v, count_u);
+                            parent.insert(v, (u, edge_idx));
+                            heap.push(Reverse((next_d, v)));
                         }
                         Some(&existing_d) if existing_d == next_d => {
                             let entry = path_count.entry(v).or_insert(0);
@@ -196,6 +301,142 @@ impl<'a> TopologyGraph<'a> {
             _ => PathResult::Ambiguous,
         }
     }
+
+    fn validate_explicit_route(
+        &self,
+        sourced_route: &'a Sourced<InterfaceRoute>,
+        iface_id: &str,
+        producer_node: &'a str,
+        remote_consumer_nodes: &BTreeSet<&'a str>,
+    ) -> ExplicitRouteOutcome<'a> {
+        let route = &sourced_route.item;
+        if route.path.is_empty() {
+            return ExplicitRouteOutcome::Invalid(format!(
+                "explicit InterfaceRoute '{}' for Interface '{}' must declare at least one Network or Link hop",
+                route.id, iface_id
+            ));
+        }
+
+        for hop in &route.path {
+            if !self.network_ids.contains(hop.as_str()) && !self.link_ids.contains(hop.as_str()) {
+                return ExplicitRouteOutcome::SkippedDangling;
+            }
+        }
+
+        let mut current = Vertex::Node(producer_node);
+        let mut last_edge_network: Option<&'a str> = None;
+        let mut used_networks: BTreeSet<&'a str> = BTreeSet::new();
+        let mut used_links: BTreeSet<&'a str> = BTreeSet::new();
+        let mut saw_any_link = false;
+
+        for hop in &route.path {
+            let hop_str = hop.as_str();
+            if let Some(&link_id) = self.link_ids.get(hop_str) {
+                saw_any_link = true;
+                let Some(&edge_idx) = self.edge_by_link.get(link_id) else {
+                    return ExplicitRouteOutcome::SkippedDangling;
+                };
+                if !used_links.insert(link_id) {
+                    return ExplicitRouteOutcome::Invalid(format!(
+                        "explicit InterfaceRoute '{}' repeats Link '{}' along its path",
+                        route.id, link_id
+                    ));
+                }
+                let edge = &self.edges[edge_idx];
+                let Some(next) = edge.other(current) else {
+                    return ExplicitRouteOutcome::Invalid(format!(
+                        "hop Link '{}' in InterfaceRoute '{}' is not connected to {}",
+                        link_id, route.id, current
+                    ));
+                };
+                if let Some(net) = edge.network_id {
+                    used_networks.insert(net);
+                }
+                if let Vertex::Network(net) = next {
+                    used_networks.insert(net);
+                }
+                last_edge_network = edge.network_id;
+                current = next;
+            } else if let Some(&net_id) = self.network_ids.get(hop_str) {
+                match current {
+                    Vertex::Network(cur_net) if cur_net == net_id => {
+                        used_networks.insert(net_id);
+                    }
+                    Vertex::Node(_) if last_edge_network == Some(net_id) => {
+                        // Confirms the Network declared on the immediately preceding p2p Link.
+                        used_networks.insert(net_id);
+                        last_edge_network = None;
+                    }
+                    Vertex::Node(cur_node) => {
+                        if let Err(msg) = self.resolve_unique_attachment(
+                            &route.id,
+                            cur_node,
+                            net_id,
+                            &mut used_links,
+                            format!(
+                                "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Node '{}'",
+                                net_id, route.id, cur_node
+                            ),
+                        ) {
+                            return ExplicitRouteOutcome::Invalid(msg);
+                        }
+                        used_networks.insert(net_id);
+                        last_edge_network = None;
+                        current = Vertex::Network(net_id);
+                    }
+                    Vertex::Network(cur_net) => {
+                        return ExplicitRouteOutcome::Invalid(format!(
+                            "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Network '{}' without gateway Links",
+                            net_id, route.id, cur_net
+                        ));
+                    }
+                }
+            }
+        }
+
+        let dest_nodes = match current {
+            Vertex::Node(node_id) => {
+                if !remote_consumer_nodes.contains(node_id) {
+                    return ExplicitRouteOutcome::Invalid(format!(
+                        "InterfaceRoute '{}' ends at Node '{}' which is not a remote consumer Node of Interface '{}'",
+                        route.id, node_id, iface_id
+                    ));
+                }
+                vec![node_id]
+            }
+            Vertex::Network(net_id) if !saw_any_link => {
+                let mut targets = Vec::with_capacity(remote_consumer_nodes.len());
+                for &target_node in remote_consumer_nodes {
+                    if let Err(msg) = self.resolve_unique_attachment(
+                        &route.id,
+                        target_node,
+                        net_id,
+                        &mut used_links,
+                        format!(
+                            "InterfaceRoute '{}' ends at Network '{}' which is not connected to consumer Node '{}'",
+                            route.id, net_id, target_node
+                        ),
+                    ) {
+                        return ExplicitRouteOutcome::Invalid(msg);
+                    }
+                    targets.push(target_node);
+                }
+                targets
+            }
+            Vertex::Network(net_id) => {
+                return ExplicitRouteOutcome::Invalid(format!(
+                    "InterfaceRoute '{}' ends at Network '{}' instead of reaching a consumer Node",
+                    route.id, net_id
+                ));
+            }
+        };
+
+        ExplicitRouteOutcome::Valid {
+            dest_nodes,
+            networks: used_networks,
+            links: used_links,
+        }
+    }
 }
 
 enum PathResult<'a> {
@@ -207,6 +448,16 @@ enum PathResult<'a> {
     Unreachable,
 }
 
+enum ExplicitRouteOutcome<'a> {
+    Valid {
+        dest_nodes: Vec<&'a str>,
+        networks: BTreeSet<&'a str>,
+        links: BTreeSet<&'a str>,
+    },
+    Invalid(String),
+    SkippedDangling,
+}
+
 pub struct NetworkBudgetOutput {
     pub report: NetworkBudgetReport,
     pub diagnostics: Vec<Diagnostic>,
@@ -216,13 +467,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let mut diagnostics = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
-    let node_ids: BTreeSet<&str> = project.nodes.iter().map(|s| s.item.id.as_str()).collect();
-    let network_ids: BTreeSet<&str> = project
-        .networks
-        .iter()
-        .map(|s| s.item.id.as_str())
-        .collect();
-    let link_ids: BTreeSet<&str> = project.links.iter().map(|s| s.item.id.as_str()).collect();
+    let graph = TopologyGraph::build(project);
     let function_ids: BTreeSet<&str> = project
         .functions
         .iter()
@@ -232,7 +477,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let mut fn_to_node: BTreeMap<&str, &str> = BTreeMap::new();
     for s in &project.function_allocations {
         let alloc = &s.item;
-        if function_ids.contains(alloc.function.as_str()) && node_ids.contains(alloc.node.as_str()) {
+        if function_ids.contains(alloc.function.as_str())
+            && graph.node_ids.contains(alloc.node.as_str())
+        {
             fn_to_node
                 .entry(alloc.function.as_str())
                 .or_insert(alloc.node.as_str());
@@ -247,25 +494,23 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             .push(route);
     }
 
-    let graph = TopologyGraph::build(project);
-
-    let mut network_loads: BTreeMap<String, (f64, f64, BTreeSet<String>)> = BTreeMap::new();
+    let mut network_loads: BTreeMap<String, BandwidthLoad> = BTreeMap::new();
     for s in &project.networks {
-        network_loads
-            .entry(s.item.id.clone())
-            .or_insert_with(|| (0.0, 0.0, BTreeSet::new()));
+        network_loads.entry(s.item.id.clone()).or_default();
     }
-    let mut link_loads: BTreeMap<String, (f64, f64, BTreeSet<String>)> = BTreeMap::new();
+    let mut link_loads: BTreeMap<String, BandwidthLoad> = BTreeMap::new();
     for s in &project.links {
-        link_loads
-            .entry(s.item.id.clone())
-            .or_insert_with(|| (0.0, 0.0, BTreeSet::new()));
+        link_loads.entry(s.item.id.clone()).or_default();
     }
 
     let mut routes: BTreeMap<String, ResolvedInterfaceRoute> = BTreeMap::new();
+    let mut seen_interfaces: BTreeSet<&str> = BTreeSet::new();
 
     for iface in &project.interfaces {
-        let Some((avg_mbps, peak_mbps)) = compute_interface_demand(iface, &mut diagnostics) else {
+        if !seen_interfaces.insert(iface.item.id.as_str()) {
+            continue;
+        }
+        let Some(demand) = compute_interface_demand(iface, &mut diagnostics) else {
             continue;
         };
 
@@ -279,7 +524,22 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let mut traversed_links: BTreeSet<&str> = BTreeSet::new();
 
         let kind = match producer_node {
-            None => RouteKind::Unrouted,
+            None => {
+                for route in explicit_routes {
+                    diagnostics.push(Diagnostic {
+                        code: "invalid_interface_route".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "InterfaceRoute '{}' targets Interface '{}' whose producer LogicalFunction '{}' is not allocated to any Node",
+                            route.item.id, iface.item.id, iface.item.producer
+                        ),
+                        file: Some(route.file.clone()),
+                        line: None,
+                        entity_id: Some(route.item.id.clone()),
+                    });
+                }
+                RouteKind::Unrouted
+            }
             Some(p_node) => {
                 let mut saw_intra = false;
                 let mut remote_consumer_nodes: BTreeSet<&str> = BTreeSet::new();
@@ -327,14 +587,11 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     let mut explicit_covered: BTreeSet<&str> = BTreeSet::new();
 
                     for route in explicit_routes {
-                        match validate_explicit_route(
+                        match graph.validate_explicit_route(
                             route,
                             &iface.item.id,
                             p_node,
                             &remote_consumer_nodes,
-                            &graph,
-                            &network_ids,
-                            &link_ids,
                         ) {
                             ExplicitRouteOutcome::SkippedDangling => {
                                 explicit_failed = true;
@@ -351,24 +608,29 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                 });
                             }
                             ExplicitRouteOutcome::Valid {
-                                dest_node,
+                                dest_nodes,
                                 networks,
                                 links,
                             } => {
-                                if !explicit_covered.insert(dest_node) {
-                                    explicit_failed = true;
-                                    diagnostics.push(Diagnostic {
-                                        code: "invalid_interface_route".to_string(),
-                                        severity: Severity::Error,
-                                        message: format!(
-                                            "duplicate InterfaceRoute '{}' for Interface '{}' to consumer Node '{}'",
-                                            route.item.id, iface.item.id, dest_node
-                                        ),
-                                        file: Some(route.file.clone()),
-                                        line: None,
-                                        entity_id: Some(route.item.id.clone()),
-                                    });
-                                } else {
+                                let mut dup = false;
+                                for dest_node in &dest_nodes {
+                                    if !explicit_covered.insert(*dest_node) {
+                                        dup = true;
+                                        explicit_failed = true;
+                                        diagnostics.push(Diagnostic {
+                                            code: "invalid_interface_route".to_string(),
+                                            severity: Severity::Error,
+                                            message: format!(
+                                                "duplicate InterfaceRoute '{}' for Interface '{}' to consumer Node '{}'",
+                                                route.item.id, iface.item.id, dest_node
+                                            ),
+                                            file: Some(route.file.clone()),
+                                            line: None,
+                                            entity_id: Some(route.item.id.clone()),
+                                        });
+                                    }
+                                }
+                                if !dup {
                                     traversed_networks.extend(networks);
                                     traversed_links.extend(links);
                                     saw_explicit = true;
@@ -430,17 +692,13 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         };
 
         for net_id in &traversed_networks {
-            if let Some((avg, peak, ifaces)) = network_loads.get_mut(*net_id) {
-                *avg += avg_mbps;
-                *peak += peak_mbps;
-                ifaces.insert(iface.item.id.clone());
+            if let Some(load) = network_loads.get_mut(*net_id) {
+                load.add(&iface.item.id, demand);
             }
         }
         for link_id in &traversed_links {
-            if let Some((avg, peak, ifaces)) = link_loads.get_mut(*link_id) {
-                *avg += avg_mbps;
-                *peak += peak_mbps;
-                ifaces.insert(iface.item.id.clone());
+            if let Some(load) = link_loads.get_mut(*link_id) {
+                load.add(&iface.item.id, demand);
             }
         }
 
@@ -448,8 +706,8 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             iface.item.id.clone(),
             ResolvedInterfaceRoute {
                 interface_id: iface.item.id.clone(),
-                avg_mbps,
-                peak_mbps,
+                avg_mbps: demand.avg_mbps,
+                peak_mbps: demand.peak_mbps,
                 kind,
                 traversed_networks: traversed_networks.into_iter().map(str::to_string).collect(),
                 traversed_links: traversed_links.into_iter().map(str::to_string).collect(),
@@ -457,11 +715,12 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         );
     }
 
-    let thresholds_valid = warning_pct.is_finite()
+    let thresholds = (warning_pct.is_finite()
         && error_pct.is_finite()
         && warning_pct >= 0.0
         && error_pct >= 0.0
-        && warning_pct <= error_pct;
+        && warning_pct <= error_pct)
+        .then_some((warning_pct, error_pct));
 
     let mut networks = BTreeMap::new();
     for s in &project.networks {
@@ -469,24 +728,14 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if networks.contains_key(id) {
             continue;
         }
-        let (avg_mbps, peak_mbps, ifaces) = network_loads
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| (0.0, 0.0, BTreeSet::new()));
-        let util = build_and_check_utilization(
-            project,
-            "Network",
+        let load = network_loads.get(id).cloned().unwrap_or_default();
+        let spec = ResourceSpec {
+            kind: BandwidthResourceKind::Network,
             id,
-            &s.file,
-            avg_mbps,
-            peak_mbps,
-            s.item.max_bandwidth_mbps,
-            ifaces.into_iter().collect(),
-            thresholds_valid.then_some((warning_pct, error_pct)),
-            "network_budget_warning",
-            "network_budget_exceeded",
-            &mut diagnostics,
-        );
+            file: &s.file,
+            max_bandwidth_mbps: s.item.max_bandwidth_mbps,
+        };
+        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
         networks.insert(id.clone(), util);
     }
 
@@ -496,24 +745,14 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if links.contains_key(id) {
             continue;
         }
-        let (avg_mbps, peak_mbps, ifaces) = link_loads
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| (0.0, 0.0, BTreeSet::new()));
-        let util = build_and_check_utilization(
-            project,
-            "Link",
+        let load = link_loads.get(id).cloned().unwrap_or_default();
+        let spec = ResourceSpec {
+            kind: BandwidthResourceKind::Link,
             id,
-            &s.file,
-            avg_mbps,
-            peak_mbps,
-            s.item.max_bandwidth_mbps,
-            ifaces.into_iter().collect(),
-            thresholds_valid.then_some((warning_pct, error_pct)),
-            "link_budget_warning",
-            "link_budget_exceeded",
-            &mut diagnostics,
-        );
+            file: &s.file,
+            max_bandwidth_mbps: s.item.max_bandwidth_mbps,
+        };
+        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
         links.insert(id.clone(), util);
     }
 
@@ -529,182 +768,16 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     }
 }
 
-enum ExplicitRouteOutcome<'a> {
-    Valid {
-        dest_node: &'a str,
-        networks: BTreeSet<&'a str>,
-        links: BTreeSet<&'a str>,
-    },
-    Invalid(String),
-    SkippedDangling,
-}
-
-fn validate_explicit_route<'a>(
-    sourced_route: &'a Sourced<InterfaceRoute>,
-    iface_id: &str,
-    producer_node: &'a str,
-    remote_consumer_nodes: &BTreeSet<&'a str>,
-    graph: &TopologyGraph<'a>,
-    network_ids: &BTreeSet<&'a str>,
-    link_ids: &BTreeSet<&'a str>,
-) -> ExplicitRouteOutcome<'a> {
-    let route = &sourced_route.item;
-    if route.path.is_empty() {
-        return ExplicitRouteOutcome::Invalid(format!(
-            "explicit InterfaceRoute '{}' for Interface '{}' must declare at least one Network or Link hop",
-            route.id, iface_id
-        ));
-    }
-
-    for hop in &route.path {
-        if !network_ids.contains(hop.as_str()) && !link_ids.contains(hop.as_str()) {
-            return ExplicitRouteOutcome::SkippedDangling;
-        }
-    }
-
-    let mut current = Vertex::Node(producer_node);
-    let mut used_networks: BTreeSet<&'a str> = BTreeSet::new();
-    let mut used_links: BTreeSet<&'a str> = BTreeSet::new();
-    let mut saw_any_link = false;
-
-    for hop in &route.path {
-        let hop_str = hop.as_str();
-        if let Some(&link_id) = link_ids.get(hop_str) {
-            saw_any_link = true;
-            let Some(&edge_idx) = graph.edge_by_link.get(link_id) else {
-                return ExplicitRouteOutcome::SkippedDangling;
-            };
-            if !used_links.insert(link_id) {
-                return ExplicitRouteOutcome::Invalid(format!(
-                    "explicit InterfaceRoute '{}' repeats Link '{}' along its path",
-                    route.id, link_id
-                ));
-            }
-            let edge = &graph.edges[edge_idx];
-            let Some(next) = edge.other(current) else {
-                return ExplicitRouteOutcome::Invalid(format!(
-                    "hop Link '{}' in InterfaceRoute '{}' is not connected to {}",
-                    link_id, route.id, current
-                ));
-            };
-            if let Some(net) = edge.network_id {
-                used_networks.insert(net);
-            }
-            if let Vertex::Network(net) = next {
-                used_networks.insert(net);
-            }
-            current = next;
-        } else if let Some(&net_id) = network_ids.get(hop_str) {
-            match current {
-                Vertex::Network(cur_net) if cur_net == net_id => {
-                    used_networks.insert(net_id);
-                }
-                Vertex::Node(cur_node) => {
-                    let attach = graph.attachment_links(cur_node, net_id);
-                    match attach.as_slice() {
-                        [edge_idx] => {
-                            let edge = &graph.edges[*edge_idx];
-                            if !used_links.insert(edge.link_id) {
-                                return ExplicitRouteOutcome::Invalid(format!(
-                                    "explicit InterfaceRoute '{}' repeats Link '{}' along its path",
-                                    route.id, edge.link_id
-                                ));
-                            }
-                            used_networks.insert(net_id);
-                            current = Vertex::Network(net_id);
-                        }
-                        [] => {
-                            return ExplicitRouteOutcome::Invalid(format!(
-                                "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Node '{}'",
-                                net_id, route.id, cur_node
-                            ));
-                        }
-                        _ => {
-                            return ExplicitRouteOutcome::Invalid(format!(
-                                "Node '{}' has multiple parallel Links to Network '{}'; specify the Link explicitly in InterfaceRoute '{}'",
-                                cur_node, net_id, route.id
-                            ));
-                        }
-                    }
-                }
-                Vertex::Network(cur_net) => {
-                    return ExplicitRouteOutcome::Invalid(format!(
-                        "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Network '{}' without gateway Links",
-                        net_id, route.id, cur_net
-                    ));
-                }
-            }
-        }
-    }
-
-    let dest_node = match current {
-        Vertex::Node(node_id) => node_id,
-        Vertex::Network(net_id) if !saw_any_link && remote_consumer_nodes.len() == 1 => {
-            let target_node = *remote_consumer_nodes.iter().next().unwrap();
-            let attach = graph.attachment_links(target_node, net_id);
-            match attach.as_slice() {
-                [edge_idx] => {
-                    let edge = &graph.edges[*edge_idx];
-                    if !used_links.insert(edge.link_id) {
-                        return ExplicitRouteOutcome::Invalid(format!(
-                            "explicit InterfaceRoute '{}' repeats Link '{}' along its path",
-                            route.id, edge.link_id
-                        ));
-                    }
-                    target_node
-                }
-                [] => {
-                    return ExplicitRouteOutcome::Invalid(format!(
-                        "InterfaceRoute '{}' ends at Network '{}' which is not connected to consumer Node '{}'",
-                        route.id, net_id, target_node
-                    ));
-                }
-                _ => {
-                    return ExplicitRouteOutcome::Invalid(format!(
-                        "consumer Node '{}' has multiple parallel Links to Network '{}'; specify the Link explicitly in InterfaceRoute '{}'",
-                        target_node, net_id, route.id
-                    ));
-                }
-            }
-        }
-        Vertex::Network(net_id) => {
-            return ExplicitRouteOutcome::Invalid(format!(
-                "InterfaceRoute '{}' ends at Network '{}' instead of reaching a consumer Node",
-                route.id, net_id
-            ));
-        }
-    };
-
-    if !remote_consumer_nodes.contains(dest_node) {
-        return ExplicitRouteOutcome::Invalid(format!(
-            "InterfaceRoute '{}' ends at Node '{}' which is not a remote consumer Node of Interface '{}'",
-            route.id, dest_node, iface_id
-        ));
-    }
-
-    ExplicitRouteOutcome::Valid {
-        dest_node,
-        networks: used_networks,
-        links: used_links,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn build_and_check_utilization(
     project: &LoadedProject,
-    kind_label: &str,
-    id: &str,
-    file: &str,
-    avg_mbps: f64,
-    peak_mbps: f64,
-    max_bandwidth_mbps: Option<f64>,
-    interfaces: Vec<String>,
+    spec: &ResourceSpec<'_>,
+    load: BandwidthLoad,
     thresholds: Option<(f64, f64)>,
-    warn_code: &str,
-    err_code: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> BandwidthUtilization {
-    let (avg_utilization_pct, peak_utilization_pct) = match max_bandwidth_mbps {
+    let avg_mbps = load.avg_mbps;
+    let peak_mbps = load.peak_mbps;
+    let (avg_utilization_pct, peak_utilization_pct) = match spec.max_bandwidth_mbps {
         Some(cap) if cap > 0.0 && cap.is_finite() => {
             (Some((avg_mbps / cap) * 100.0), Some((peak_mbps / cap) * 100.0))
         }
@@ -713,19 +786,29 @@ fn build_and_check_utilization(
     };
 
     let mut status = CheckStatus::Ok;
+    let kind_label = spec.kind.label();
+    let id = spec.id;
+    let warn_code = spec.kind.warn_code();
+    let err_code = spec.kind.err_code();
 
     if let Some((warning_pct, error_pct)) = thresholds {
-        if let Some(cap) = max_bandwidth_mbps {
+        if let Some(cap) = spec.max_bandwidth_mbps {
             if cap == 0.0 && (avg_mbps > 0.0 || peak_mbps > 0.0) {
-                if let Some(sev) = rule_severity(project, err_code, Severity::Error) {
+                let alert = rule_severity(project, err_code, Severity::Error)
+                    .map(|sev| (err_code, sev))
+                    .or_else(|| {
+                        rule_severity(project, warn_code, Severity::Warning)
+                            .map(|sev| (warn_code, sev))
+                    });
+                if let Some((code, sev)) = alert {
                     status = severity_to_status(sev);
                     diagnostics.push(Diagnostic {
-                        code: err_code.to_string(),
+                        code: code.to_string(),
                         severity: sev,
                         message: format!(
                             "{kind_label} '{id}' carries load (avg {avg_mbps:.2} Mbps, peak {peak_mbps:.2} Mbps) but has 0.00 Mbps capacity"
                         ),
-                        file: Some(file.to_string()),
+                        file: Some(spec.file.to_string()),
                         line: None,
                         entity_id: Some(id.to_string()),
                     });
@@ -734,34 +817,32 @@ fn build_and_check_utilization(
                 (avg_utilization_pct, peak_utilization_pct)
             {
                 let max_pct = avg_pct.max(peak_pct);
-                if max_pct > error_pct + THRESHOLD_EPSILON {
-                    if let Some(sev) = rule_severity(project, err_code, Severity::Error) {
-                        status = severity_to_status(sev);
-                        diagnostics.push(Diagnostic {
-                            code: err_code.to_string(),
-                            severity: sev,
-                            message: format!(
-                                "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds error threshold {error_pct:.1}%"
-                            ),
-                            file: Some(file.to_string()),
-                            line: None,
-                            entity_id: Some(id.to_string()),
-                        });
-                    }
+                let breach = if max_pct > error_pct + THRESHOLD_EPSILON {
+                    rule_severity(project, err_code, Severity::Error)
+                        .map(|sev| (err_code, sev, "error", error_pct))
+                        .or_else(|| {
+                            rule_severity(project, warn_code, Severity::Warning)
+                                .map(|sev| (warn_code, sev, "warning", warning_pct))
+                        })
                 } else if max_pct > warning_pct + THRESHOLD_EPSILON {
-                    if let Some(sev) = rule_severity(project, warn_code, Severity::Warning) {
-                        status = severity_to_status(sev);
-                        diagnostics.push(Diagnostic {
-                            code: warn_code.to_string(),
-                            severity: sev,
-                            message: format!(
-                                "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds warning threshold {warning_pct:.1}%"
-                            ),
-                            file: Some(file.to_string()),
-                            line: None,
-                            entity_id: Some(id.to_string()),
-                        });
-                    }
+                    rule_severity(project, warn_code, Severity::Warning)
+                        .map(|sev| (warn_code, sev, "warning", warning_pct))
+                } else {
+                    None
+                };
+
+                if let Some((code, sev, level_name, limit_pct)) = breach {
+                    status = severity_to_status(sev);
+                    diagnostics.push(Diagnostic {
+                        code: code.to_string(),
+                        severity: sev,
+                        message: format!(
+                            "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds {level_name} threshold {limit_pct:.1}%"
+                        ),
+                        file: Some(spec.file.to_string()),
+                        line: None,
+                        entity_id: Some(id.to_string()),
+                    });
                 }
             }
         }
@@ -771,11 +852,11 @@ fn build_and_check_utilization(
         id: id.to_string(),
         avg_mbps,
         peak_mbps,
-        max_bandwidth_mbps,
+        max_bandwidth_mbps: spec.max_bandwidth_mbps,
         avg_utilization_pct,
         peak_utilization_pct,
         status,
-        interfaces,
+        interfaces: load.interfaces.into_iter().collect(),
     }
 }
 
@@ -789,9 +870,9 @@ fn severity_to_status(severity: Severity) -> CheckStatus {
 fn compute_interface_demand(
     sourced: &Sourced<Interface>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(f64, f64)> {
+) -> Option<BandwidthDemand> {
     let iface = &sourced.item;
-    let mut invalid = false;
+    let mut has_error = false;
 
     if let Some(overhead) = iface.overhead_factor {
         if overhead.is_finite() && (0.0..1.0).contains(&overhead) {
@@ -806,31 +887,57 @@ fn compute_interface_demand(
                 line: None,
                 entity_id: Some(iface.id.clone()),
             });
-            invalid = true;
+            has_error = true;
         } else if !overhead.is_finite() || overhead < 0.0 {
-            invalid = true;
+            has_error = true;
+        }
+    }
+
+    if let (Some(avg), Some(peak)) = (iface.avg_mbps, iface.peak_mbps) {
+        if avg.is_finite() && avg >= 0.0 && peak.is_finite() && peak >= 0.0 && peak < avg {
+            diagnostics.push(Diagnostic {
+                code: "invalid_interface_bandwidth".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "Interface '{}' has peak_mbps ({peak}) less than avg_mbps ({avg})",
+                    iface.id
+                ),
+                file: Some(sourced.file.clone()),
+                line: None,
+                entity_id: Some(iface.id.clone()),
+            });
+            has_error = true;
         }
     }
 
     match iface.kind {
         InterfaceKind::Signal => {
             if let Some(bw) = iface.bandwidth_mbps {
-                if !bw.is_finite() || bw < 0.0 || invalid {
+                if !bw.is_finite() || bw < 0.0 || has_error {
                     return None;
                 }
-                return Some((bw, bw));
+                return Some(BandwidthDemand {
+                    avg_mbps: bw,
+                    peak_mbps: bw,
+                });
             }
             if iface.avg_mbps.is_some() || iface.peak_mbps.is_some() {
-                return compute_avg_peak(sourced, diagnostics, invalid);
+                if has_error {
+                    return None;
+                }
+                return compute_avg_peak(iface);
             }
             match (iface.payload_bytes, iface.rate_hz) {
                 (Some(bytes), Some(rate)) => {
-                    if !rate.is_finite() || rate < 0.0 || invalid {
+                    if !rate.is_finite() || rate < 0.0 || has_error {
                         return None;
                     }
                     let overhead = iface.overhead_factor.unwrap_or(1.0);
                     let bw = (bytes as f64) * 8.0 * rate * overhead / 1_000_000.0;
-                    Some((bw, bw))
+                    Some(BandwidthDemand {
+                        avg_mbps: bw,
+                        peak_mbps: bw,
+                    })
                 }
                 (Some(_), None) | (None, Some(_)) => {
                     diagnostics.push(Diagnostic {
@@ -846,54 +953,34 @@ fn compute_interface_demand(
                     });
                     None
                 }
-                (None, None) => {
-                    if invalid {
-                        None
-                    } else {
-                        Some((0.0, 0.0))
-                    }
-                }
+                (None, None) => (!has_error).then_some(BandwidthDemand {
+                    avg_mbps: 0.0,
+                    peak_mbps: 0.0,
+                }),
             }
         }
         InterfaceKind::Service => {
             if iface.avg_mbps.is_some() || iface.peak_mbps.is_some() {
-                return compute_avg_peak(sourced, diagnostics, invalid);
-            }
-            if let Some(bw) = iface.bandwidth_mbps {
-                if !bw.is_finite() || bw < 0.0 || invalid {
+                if has_error {
                     return None;
                 }
-                return Some((bw, bw));
+                return compute_avg_peak(iface);
             }
-            if invalid {
-                None
-            } else {
-                Some((0.0, 0.0))
+            if let Some(bw) = iface.bandwidth_mbps {
+                if !bw.is_finite() || bw < 0.0 || has_error {
+                    return None;
+                }
+                return Some(BandwidthDemand {
+                    avg_mbps: bw,
+                    peak_mbps: bw,
+                });
             }
-        }
-    }
-}
-
-fn compute_avg_peak(
-    sourced: &Sourced<Interface>,
-    diagnostics: &mut Vec<Diagnostic>,
-    invalid: bool,
-) -> Option<(f64, f64)> {
-    let iface = &sourced.item;
-    if invalid {
-        return None;
-    }
-    match (iface.avg_mbps, iface.peak_mbps) {
-        (Some(avg), Some(peak)) => {
-            if !avg.is_finite() || avg < 0.0 || !peak.is_finite() || peak < 0.0 {
-                return None;
-            }
-            if peak < avg {
+            if iface.payload_bytes.is_some() || iface.rate_hz.is_some() {
                 diagnostics.push(Diagnostic {
                     code: "invalid_interface_bandwidth".to_string(),
                     severity: Severity::Error,
                     message: format!(
-                        "Interface '{}' has peak_mbps ({peak}) less than avg_mbps ({avg})",
+                        "Service Interface '{}' should declare 'avg_mbps'/'peak_mbps' instead of Signal fields 'payload_bytes'/'rate_hz'",
                         iface.id
                     ),
                     file: Some(sourced.file.clone()),
@@ -902,20 +989,46 @@ fn compute_avg_peak(
                 });
                 return None;
             }
-            Some((avg, peak))
+            (!has_error).then_some(BandwidthDemand {
+                avg_mbps: 0.0,
+                peak_mbps: 0.0,
+            })
+        }
+    }
+}
+
+fn compute_avg_peak(iface: &Interface) -> Option<BandwidthDemand> {
+    match (iface.avg_mbps, iface.peak_mbps) {
+        (Some(avg), Some(peak)) => {
+            if !avg.is_finite() || avg < 0.0 || !peak.is_finite() || peak < 0.0 || peak < avg {
+                return None;
+            }
+            Some(BandwidthDemand {
+                avg_mbps: avg,
+                peak_mbps: peak,
+            })
         }
         (Some(avg), None) => {
             if !avg.is_finite() || avg < 0.0 {
                 return None;
             }
-            Some((avg, avg))
+            Some(BandwidthDemand {
+                avg_mbps: avg,
+                peak_mbps: avg,
+            })
         }
         (None, Some(peak)) => {
             if !peak.is_finite() || peak < 0.0 {
                 return None;
             }
-            Some((0.0, peak))
+            Some(BandwidthDemand {
+                avg_mbps: 0.0,
+                peak_mbps: peak,
+            })
         }
-        (None, None) => Some((0.0, 0.0)),
+        (None, None) => Some(BandwidthDemand {
+            avg_mbps: 0.0,
+            peak_mbps: 0.0,
+        }),
     }
 }

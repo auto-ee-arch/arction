@@ -176,6 +176,10 @@ pub enum RuleSeverity {
     Off,
 }
 
+impl RuleSeverity {
+    pub const VARIANTS: [&'static str; 3] = ["error", "warning", "off"];
+}
+
 fn default_power_modes() -> Vec<String> {
     vec![
         "sleep".to_string(),
@@ -293,6 +297,10 @@ pub enum InterfaceKind {
     Service,
 }
 
+impl InterfaceKind {
+    pub const VARIANTS: [&'static str; 2] = ["signal", "service"];
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interface {
@@ -348,6 +356,18 @@ pub enum NodeKind {
     Sensor,
     Actuator,
     Pdu,
+}
+
+impl NodeKind {
+    pub const VARIANTS: [&'static str; 7] = [
+        "central_compute",
+        "zone_controller",
+        "ecu",
+        "gateway",
+        "sensor",
+        "actuator",
+        "pdu",
+    ];
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

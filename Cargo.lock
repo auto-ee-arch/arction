@@ -68,6 +68,7 @@ version = "0.1.0"
 dependencies = [
  "glob",
  "serde",
+ "serde_json",
  "serde_yaml_ng",
  "tempfile",
 ]

@@ -27,13 +27,13 @@ pub use diagnostics::{
 };
 pub use diff::{
     compute_diff, diff_directories, diff_revisions, BudgetDeltas, BudgetStateChange, ChangeKind,
-    ComputeBudgetDelta, ComputeResourceKind, DiffError, DiffReport, DiffSummary, EntityDiff,
-    EntityKind, EntityLayer, FieldChange, NetworkBudgetDelta, NetworkResourceKind,
+    ComputeBudgetDelta, ComputeResourceKind, DiffError, DiffReport, DiffSide, DiffSummary,
+    EntityDiff, EntityKind, EntityLayer, FieldChange, NetworkBudgetDelta, NetworkResourceKind,
     PowerBudgetDelta, PowerResourceKind,
 };
 pub use diff_markdown::render_diff_markdown;
 pub use impact::{
-    DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam,
+    DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam, TeamRef,
 };
 pub use loader::{check_loaded_project, check_project, load_project, LoadResult};
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};

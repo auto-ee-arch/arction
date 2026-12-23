@@ -1,8 +1,8 @@
 use crate::diagnostics::CheckStatus;
 use crate::diff::{
-    BudgetStateChange, ChangeKind, ComputeResourceKind, DiffReport, EntityLayer, FieldChange,
-    NetworkResourceKind, PowerResourceKind,
+    normalize_zero, BudgetStateChange, ComputeResourceKind, DiffReport, FieldChange,
 };
+use crate::impact::TeamRef;
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -49,11 +49,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
         writeln!(out, "No direct semantic changes detected.").unwrap();
     } else {
         for owner in &report.direct_changes {
-            let team_label = format_team_heading(
-                &owner.team_name,
-                &owner.team_id,
-                owner.github_team.as_deref(),
-            );
+            let team_label = format_team_heading(&owner.team);
             writeln!(out, "- **{team_label}**").unwrap();
             for change in &owner.changes {
                 let name_suffix = change
@@ -64,7 +60,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                 writeln!(
                     out,
                     "  - `{}` {} `{}`{name_suffix}",
-                    change_label(change.change),
+                    change.change.as_str(),
                     change.kind.display_name(),
                     change.id
                 )
@@ -80,14 +76,10 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
     if report.impacted_teams.is_empty() {
         writeln!(out, "No indirectly impacted teams detected.").unwrap();
     } else {
-        for team in &report.impacted_teams {
-            let team_label = format_team_heading(
-                &team.team_name,
-                &team.team_id,
-                team.github_team.as_deref(),
-            );
+        for impacted in &report.impacted_teams {
+            let team_label = format_team_heading(&impacted.team);
             writeln!(out, "- **{team_label}**").unwrap();
-            for reason in &team.reasons {
+            for reason in &impacted.reasons {
                 writeln!(out, "  - {}", reason.reason).unwrap();
             }
         }
@@ -121,10 +113,10 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             writeln!(
                 out,
                 "| {} | {} | `{}` | {} | {} | {} |",
-                layer_label(e.layer),
+                e.layer.display_name(),
                 e.kind.display_name(),
                 escape_table_cell(&e.id),
-                change_label(e.change),
+                e.change.as_str(),
                 escape_table_cell(&owner),
                 escape_table_cell(&details),
             )
@@ -152,22 +144,35 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             .unwrap();
             writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
             for d in &report.budgets.network {
-                let kind = match d.kind {
-                    NetworkResourceKind::Network => "Network",
-                    NetworkResourceKind::Link => "Link",
-                };
-                let avg = format_opt_f64_delta(d.before_avg_mbps, d.after_avg_mbps, d.delta_avg_mbps, "");
-                let peak =
-                    format_opt_f64_delta(d.before_peak_mbps, d.after_peak_mbps, d.delta_peak_mbps, "");
-                let util = format_opt_pct_delta(
+                let avg = format_metric_delta(
+                    d.before_avg_mbps,
+                    d.after_avg_mbps,
+                    Some(d.delta_avg_mbps),
+                    2,
+                    "",
+                    "",
+                );
+                let peak = format_metric_delta(
+                    d.before_peak_mbps,
+                    d.after_peak_mbps,
+                    Some(d.delta_peak_mbps),
+                    2,
+                    "",
+                    "",
+                );
+                let util = format_metric_delta(
                     d.before_peak_utilization_pct,
                     d.after_peak_utilization_pct,
                     d.delta_peak_utilization_pct,
+                    1,
+                    "%",
+                    "pp",
                 );
                 let status = format_state_change(d.before_status, d.after_status, d.state_change);
                 writeln!(
                     out,
-                    "| {kind} | `{}` | {avg} | {peak} | {util} | {status} |",
+                    "| {} | `{}` | {avg} | {peak} | {util} | {status} |",
+                    d.kind.display_name(),
                     escape_table_cell(&d.id)
                 )
                 .unwrap();
@@ -185,26 +190,35 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             .unwrap();
             writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
             for d in &report.budgets.power {
-                let kind = match d.kind {
-                    PowerResourceKind::PowerRail => "PowerRail",
-                    PowerResourceKind::PowerChannel => "PowerChannel",
-                };
-                let power =
-                    format_opt_f64_delta(d.before_power_w, d.after_power_w, d.delta_power_w, "");
-                let current = format_opt_current_delta(
+                let power = format_metric_delta(
+                    d.before_power_w,
+                    d.after_power_w,
+                    Some(d.delta_power_w),
+                    2,
+                    "",
+                    "",
+                );
+                let current = format_metric_delta(
                     d.before_current_a,
                     d.after_current_a,
                     d.delta_current_a,
+                    3,
+                    "",
+                    "",
                 );
-                let util = format_opt_pct_delta(
+                let util = format_metric_delta(
                     d.before_utilization_pct,
                     d.after_utilization_pct,
                     d.delta_utilization_pct,
+                    1,
+                    "%",
+                    "pp",
                 );
                 let status = format_state_change(d.before_status, d.after_status, d.state_change);
                 writeln!(
                     out,
-                    "| {kind} | `{}` | `{}` | {power} | {current} | {util} | {status} |",
+                    "| {} | `{}` | `{}` | {power} | {current} | {util} | {status} |",
+                    d.kind.display_name(),
                     escape_table_cell(&d.id),
                     escape_table_cell(&d.mode)
                 )
@@ -218,7 +232,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             writeln!(out).unwrap();
             writeln!(
                 out,
-                "| Node | Partition | Dimension | Demand | Util | Status |"
+                "| Node | ComputePartition | Dimension | Demand | Util | Status |"
             )
             .unwrap();
             writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
@@ -229,12 +243,21 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                     }
                     _ => "—".to_string(),
                 };
-                let demand =
-                    format_opt_f64_delta(d.before_demand, d.after_demand, d.delta_demand, "");
-                let util = format_opt_pct_delta(
+                let demand = format_metric_delta(
+                    d.before_demand,
+                    d.after_demand,
+                    Some(d.delta_demand),
+                    2,
+                    "",
+                    "",
+                );
+                let util = format_metric_delta(
                     d.before_utilization_pct,
                     d.after_utilization_pct,
                     d.delta_utilization_pct,
+                    1,
+                    "%",
+                    "pp",
                 );
                 let status = format_state_change(d.before_status, d.after_status, d.state_change);
                 writeln!(
@@ -254,17 +277,22 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
     out
 }
 
-fn format_team_heading(team_name: &str, team_id: &str, github_team: Option<&str>) -> String {
-    match github_team.map(str::trim).filter(|s| !s.is_empty()) {
+fn format_team_heading(team: &TeamRef) -> String {
+    match team
+        .github_team
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(handle) => {
             let mention = if handle.starts_with('@') || handle.contains('@') {
                 handle.to_string()
             } else {
                 format!("@{handle}")
             };
-            format!("{team_name} (`{team_id}`, {mention})")
+            format!("{} (`{}`, {mention})", team.team_name, team.team_id)
         }
-        None => format!("{team_name} (`{team_id}`)"),
+        None => format!("{} (`{}`)", team.team_name, team.team_id),
     }
 }
 
@@ -273,23 +301,6 @@ fn status_label(status: CheckStatus) -> &'static str {
         CheckStatus::Ok => "ok",
         CheckStatus::Warning => "warning",
         CheckStatus::Error => "error",
-    }
-}
-
-fn layer_label(layer: EntityLayer) -> &'static str {
-    match layer {
-        EntityLayer::Governance => "Governance",
-        EntityLayer::Logical => "Logical",
-        EntityLayer::Physical => "Physical",
-        EntityLayer::Allocation => "Allocation",
-    }
-}
-
-fn change_label(change: ChangeKind) -> &'static str {
-    match change {
-        ChangeKind::Added => "added",
-        ChangeKind::Modified => "modified",
-        ChangeKind::Removed => "removed",
     }
 }
 
@@ -320,54 +331,27 @@ fn compact_json(v: &Value) -> String {
     }
 }
 
-fn format_opt_f64_delta(before: Option<f64>, after: Option<f64>, delta: f64, unit: &str) -> String {
-    let b = before
-        .map(|v| format!("{v:.2}{unit}"))
-        .unwrap_or_else(|| "—".to_string());
-    let a = after
-        .map(|v| format!("{v:.2}{unit}"))
-        .unwrap_or_else(|| "—".to_string());
-    format!("{b} → {a} ({delta:+.2}{unit})")
-}
-
-fn format_opt_current_delta(
+fn format_metric_delta(
     before: Option<f64>,
     after: Option<f64>,
     delta: Option<f64>,
+    decimals: usize,
+    value_suffix: &str,
+    delta_suffix: &str,
 ) -> String {
-    match (before, after, delta) {
-        (None, None, _) => "—".to_string(),
-        (b, a, d) => {
-            let bs = b.map(|v| format!("{v:.3}")).unwrap_or_else(|| "—".to_string());
-            let as_ = a.map(|v| format!("{v:.3}")).unwrap_or_else(|| "—".to_string());
-            let ds = d
-                .map(|v| format!(" ({v:+.3})"))
-                .unwrap_or_default();
-            format!("{bs} → {as_}{ds}")
-        }
+    if before.is_none() && after.is_none() {
+        return "—".to_string();
     }
-}
-
-fn format_opt_pct_delta(
-    before: Option<f64>,
-    after: Option<f64>,
-    delta: Option<f64>,
-) -> String {
-    match (before, after, delta) {
-        (None, None, _) => "—".to_string(),
-        (b, a, d) => {
-            let bs = b
-                .map(|v| format!("{v:.1}%"))
-                .unwrap_or_else(|| "—".to_string());
-            let as_ = a
-                .map(|v| format!("{v:.1}%"))
-                .unwrap_or_else(|| "—".to_string());
-            let ds = d
-                .map(|v| format!(" ({v:+.1}pp)"))
-                .unwrap_or_default();
-            format!("{bs} → {as_}{ds}")
-        }
-    }
+    let before_text = before
+        .map(|v| format!("{:.decimals$}{value_suffix}", normalize_zero(v)))
+        .unwrap_or_else(|| "—".to_string());
+    let after_text = after
+        .map(|v| format!("{:.decimals$}{value_suffix}", normalize_zero(v)))
+        .unwrap_or_else(|| "—".to_string());
+    let delta_text = delta
+        .map(|v| format!(" ({:+.decimals$}{delta_suffix})", normalize_zero(v)))
+        .unwrap_or_default();
+    format!("{before_text} → {after_text}{delta_text}")
 }
 
 fn format_state_change(

@@ -1,9 +1,12 @@
-use crate::diff::DiffError;
+use crate::diff::{DiffError, DiffSide};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::JoinHandle;
 use tempfile::TempDir;
+
+const MANIFEST_FILENAME: &str = "arction.yaml";
 
 pub(crate) enum ResolvedProjectDir {
     Existing(PathBuf),
@@ -20,63 +23,148 @@ impl ResolvedProjectDir {
 }
 
 pub(crate) fn resolve_target_dir(
-    side: &'static str,
-    spec: &str,
+    side: DiffSide,
+    target: &str,
     repo_root: &Path,
 ) -> Result<ResolvedProjectDir, DiffError> {
-    let as_path = Path::new(spec);
+    let as_path = Path::new(target);
+
+    // 1. Absolute filesystem paths are never Git references.
+    if as_path.is_absolute() {
+        if as_path.is_dir() {
+            return Ok(ResolvedProjectDir::Existing(as_path.to_path_buf()));
+        }
+        return Err(invalid_target(side, target, "directory does not exist"));
+    }
+
+    // 2. Pure dot-paths (`.` / `..`) are always filesystem targets anchored to `repo_root`.
+    if matches!(target, "." | "..") {
+        let candidate = repo_root.join(as_path);
+        if candidate.is_dir() {
+            return Ok(ResolvedProjectDir::Existing(candidate));
+        }
+        return Err(invalid_target(
+            side,
+            target,
+            format!("directory '{}' does not exist", candidate.display()),
+        ));
+    }
+
+    // 3. Relative directory that clearly contains an Architecture Project manifest
+    //    (prefer `repo_root`-relative first, then CWD-relative).
+    let repo_candidate = repo_root.join(as_path);
+    if is_project_dir(&repo_candidate) {
+        return Ok(ResolvedProjectDir::Existing(repo_candidate));
+    }
+    if is_project_dir(as_path) {
+        return Ok(ResolvedProjectDir::Existing(as_path.to_path_buf()));
+    }
+
+    // 4. Try resolving as a Git reference inside `repo_root`.
+    //    This prevents a branch/tag named after a non-project subdirectory (e.g., `logical`,
+    //    `physical`, `allocations`, `docs`) from being hijacked as a local directory.
+    let git_err = if repo_root.is_dir() {
+        match materialize_git_tree(side, target, repo_root) {
+            Ok(temp_dir) => return Ok(ResolvedProjectDir::Temporary(temp_dir)),
+            Err(err) => Some(err),
+        }
+    } else {
+        None
+    };
+
+    // 5. Fallback: if the target is an existing directory without `arction.yaml`
+    //    (and not a valid Git ref), return it so the project loader reports `manifest_not_found`.
+    if repo_candidate.is_dir() {
+        return Ok(ResolvedProjectDir::Existing(repo_candidate));
+    }
     if as_path.is_dir() {
         return Ok(ResolvedProjectDir::Existing(as_path.to_path_buf()));
     }
 
-    if !repo_root.is_dir() {
-        return Err(DiffError::InvalidTarget {
-            side,
-            target: spec.to_string(),
-            reason: format!(
-                "path does not exist and repository directory '{}' does not exist",
-                repo_root.display()
-            ),
-        });
+    if let Some(err) = git_err {
+        return Err(err);
     }
 
-    let temp_dir = materialize_git_tree(side, spec, repo_root)?;
-    Ok(ResolvedProjectDir::Temporary(temp_dir))
+    Err(invalid_target(
+        side,
+        target,
+        format!(
+            "path does not exist and repository directory '{}' does not exist",
+            repo_root.display()
+        ),
+    ))
+}
+
+fn is_project_dir(path: &Path) -> bool {
+    path.is_dir() && path.join(MANIFEST_FILENAME).is_file()
+}
+
+fn invalid_target(side: DiffSide, target: &str, reason: impl Into<String>) -> DiffError {
+    DiffError::InvalidTarget {
+        side,
+        target: target.to_string(),
+        reason: reason.into(),
+    }
+}
+
+fn run_git_output(
+    side: DiffSide,
+    rev: &str,
+    repo_root: &Path,
+    args: &[&str],
+    action: &str,
+) -> Result<Output, DiffError> {
+    Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(args)
+        .output()
+        .map_err(|err| invalid_target(side, rev, format!("failed to {action}: {err}")))
 }
 
 fn materialize_git_tree(
-    side: &'static str,
+    side: DiffSide,
     rev: &str,
     repo_root: &Path,
 ) -> Result<TempDir, DiffError> {
     if rev.is_empty() || rev.starts_with('-') {
-        return Err(DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: "invalid Git reference name".to_string(),
-        });
+        return Err(invalid_target(side, rev, "invalid Git reference name"));
     }
 
-    let prefix_out = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-parse", "--show-prefix"])
-        .output()
-        .map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to execute git: {err}"),
-        })?;
+    let entries = resolve_git_tree_entries(side, rev, repo_root)?;
 
+    let temp_dir = TempDir::new().map_err(|err| {
+        invalid_target(side, rev, format!("failed to create temporary directory: {err}"))
+    })?;
+
+    if !entries.is_empty() {
+        materialize_blobs(side, rev, repo_root, &entries, temp_dir.path())?;
+    }
+
+    Ok(temp_dir)
+}
+
+fn resolve_git_tree_entries(
+    side: DiffSide,
+    rev: &str,
+    repo_root: &Path,
+) -> Result<Vec<(String, PathBuf)>, DiffError> {
+    let prefix_out = run_git_output(
+        side,
+        rev,
+        repo_root,
+        &["rev-parse", "--show-prefix"],
+        "execute git",
+    )?;
     if !prefix_out.status.success() {
-        return Err(DiffError::InvalidTarget {
+        return Err(invalid_target(
             side,
-            target: rev.to_string(),
-            reason: format!(
+            rev,
+            format!(
                 "neither an existing directory nor inside a Git repository at '{}'",
                 repo_root.display()
             ),
-        });
+        ));
     }
 
     let prefix = String::from_utf8_lossy(&prefix_out.stdout)
@@ -90,55 +178,47 @@ fn materialize_git_tree(
         format!("{rev}:{prefix}")
     };
 
-    let verify_out = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-parse", "--verify", "--quiet", &treeish])
-        .output()
-        .map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to execute git rev-parse: {err}"),
-        })?;
-
+    let verify_out = run_git_output(
+        side,
+        rev,
+        repo_root,
+        &["rev-parse", "--verify", "--quiet", &treeish],
+        "execute git rev-parse",
+    )?;
     if !verify_out.status.success() {
-        return Err(DiffError::InvalidTarget {
+        return Err(invalid_target(
             side,
-            target: rev.to_string(),
-            reason: format!(
+            rev,
+            format!(
                 "neither an existing directory nor a valid Git ref in '{}'",
                 repo_root.display()
             ),
-        });
+        ));
     }
 
     let tree_oid = String::from_utf8_lossy(&verify_out.stdout)
         .trim()
         .to_string();
 
-    let ls_out = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["ls-tree", "-r", "-z", &tree_oid])
-        .output()
-        .map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to list Git tree '{tree_oid}': {err}"),
-        })?;
-
+    let ls_out = run_git_output(
+        side,
+        rev,
+        repo_root,
+        &["ls-tree", "-r", "-z", &tree_oid],
+        &format!("list Git tree '{tree_oid}'"),
+    )?;
     if !ls_out.status.success() {
-        return Err(DiffError::InvalidTarget {
+        return Err(invalid_target(
             side,
-            target: rev.to_string(),
-            reason: format!(
+            rev,
+            format!(
                 "git ls-tree failed: {}",
                 String::from_utf8_lossy(&ls_out.stderr).trim()
             ),
-        });
+        ));
     }
 
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+    let mut entries = Vec::new();
     for raw in ls_out.stdout.split(|&b| b == 0) {
         if raw.is_empty() {
             continue;
@@ -147,9 +227,8 @@ fn materialize_git_tree(
             continue;
         };
         let meta = std::str::from_utf8(&raw[..tab_pos]).unwrap_or("");
-        let rel_str = match std::str::from_utf8(&raw[tab_pos + 1..]) {
-            Ok(s) => s,
-            Err(_) => continue,
+        let Ok(rel_str) = std::str::from_utf8(&raw[tab_pos + 1..]) else {
+            continue;
         };
         let mut parts = meta.split_whitespace();
         let mode = parts.next().unwrap_or("");
@@ -160,41 +239,76 @@ fn materialize_git_tree(
             continue;
         }
         let rel_path = PathBuf::from(rel_str);
-        if !is_safe_rel_path(&rel_path) {
-            continue;
+        if is_safe_rel_path(&rel_path) {
+            entries.push((oid.to_string(), rel_path));
         }
-        entries.push((oid.to_string(), rel_path));
     }
 
-    let temp_dir = TempDir::new().map_err(|err| DiffError::InvalidTarget {
-        side,
-        target: rev.to_string(),
-        reason: format!("failed to create temporary directory: {err}"),
-    })?;
+    Ok(entries)
+}
 
-    if entries.is_empty() {
-        return Ok(temp_dir);
+/// Ensures the spawned `git cat-file --batch` child process and its stdin writer
+/// thread are always cleaned up, even on early error returns.
+struct CatFileGuard {
+    child: Option<Child>,
+    writer: Option<JoinHandle<io::Result<()>>>,
+}
+
+impl CatFileGuard {
+    fn finish(mut self, side: DiffSide, rev: &str) -> Result<(), DiffError> {
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        if let Some(mut child) = self.child.take() {
+            let status = child.wait().map_err(|err| {
+                invalid_target(side, rev, format!("failed waiting for git cat-file: {err}"))
+            })?;
+            if !status.success() {
+                return Err(invalid_target(
+                    side,
+                    rev,
+                    "git cat-file exited with non-zero status",
+                ));
+            }
+        }
+        Ok(())
     }
+}
 
+impl Drop for CatFileGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+    }
+}
+
+fn materialize_blobs(
+    side: DiffSide,
+    rev: &str,
+    repo_root: &Path,
+    entries: &[(String, PathBuf)],
+    dest_root: &Path,
+) -> Result<(), DiffError> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(repo_root)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
-        .map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to spawn git cat-file: {err}"),
-        })?;
+        .map_err(|err| invalid_target(side, rev, format!("failed to spawn git cat-file: {err}")))?;
 
     let mut stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
 
     let oids: Vec<String> = entries.iter().map(|(oid, _)| oid.clone()).collect();
-    let write_handle = std::thread::spawn(move || -> std::io::Result<()> {
+    let writer = std::thread::spawn(move || -> io::Result<()> {
         for oid in oids {
             writeln!(stdin, "{oid}")?;
         }
@@ -202,23 +316,26 @@ fn materialize_git_tree(
         Ok(())
     });
 
+    let guard = CatFileGuard {
+        child: Some(child),
+        writer: Some(writer),
+    };
+
     let mut reader = BufReader::new(stdout);
     let mut header = String::new();
     let mut nl_buf = [0u8; 1];
 
-    for (expected_oid, rel_path) in &entries {
+    for (expected_oid, rel_path) in entries {
         header.clear();
-        let read_bytes = reader.read_line(&mut header).map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to read git cat-file header: {err}"),
+        let read_bytes = reader.read_line(&mut header).map_err(|err| {
+            invalid_target(side, rev, format!("failed to read git cat-file header: {err}"))
         })?;
         if read_bytes == 0 {
-            return Err(DiffError::InvalidTarget {
+            return Err(invalid_target(
                 side,
-                target: rev.to_string(),
-                reason: format!("unexpected EOF from git cat-file while reading blob '{expected_oid}'"),
-            });
+                rev,
+                format!("unexpected EOF from git cat-file while reading blob '{expected_oid}'"),
+            ));
         }
 
         let mut parts = header.trim_end_matches(['\r', '\n']).split_whitespace();
@@ -226,64 +343,45 @@ fn materialize_git_tree(
         let obj_type = parts.next().unwrap_or("");
         let size_str = parts.next().unwrap_or("");
         if obj_type != "blob" {
-            return Err(DiffError::InvalidTarget {
+            return Err(invalid_target(
                 side,
-                target: rev.to_string(),
-                reason: format!("expected blob for '{expected_oid}', got '{header}'"),
-            });
+                rev,
+                format!("expected blob for '{expected_oid}', got '{header}'"),
+            ));
         }
-        let size: usize = size_str.parse().map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("invalid blob size '{size_str}': {err}"),
+        let size: usize = size_str.parse().map_err(|err| {
+            invalid_target(side, rev, format!("invalid blob size '{size_str}': {err}"))
         })?;
 
         let mut content = vec![0u8; size];
-        reader
-            .read_exact(&mut content)
-            .map_err(|err| DiffError::InvalidTarget {
-                side,
-                target: rev.to_string(),
-                reason: format!("failed to read blob '{expected_oid}': {err}"),
-            })?;
-        reader
-            .read_exact(&mut nl_buf)
-            .map_err(|err| DiffError::InvalidTarget {
-                side,
-                target: rev.to_string(),
-                reason: format!("failed to read blob delimiter: {err}"),
-            })?;
+        reader.read_exact(&mut content).map_err(|err| {
+            invalid_target(side, rev, format!("failed to read blob '{expected_oid}': {err}"))
+        })?;
+        reader.read_exact(&mut nl_buf).map_err(|err| {
+            invalid_target(side, rev, format!("failed to read blob delimiter: {err}"))
+        })?;
 
-        let dest = temp_dir.path().join(rel_path);
+        let dest = dest_root.join(rel_path);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|err| DiffError::InvalidTarget {
-                side,
-                target: rev.to_string(),
-                reason: format!("failed to create directory '{}': {err}", parent.display()),
+            fs::create_dir_all(parent).map_err(|err| {
+                invalid_target(
+                    side,
+                    rev,
+                    format!("failed to create directory '{}': {err}", parent.display()),
+                )
             })?;
         }
-        fs::write(&dest, &content).map_err(|err| DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: format!("failed to write '{}': {err}", dest.display()),
+        fs::write(&dest, &content).map_err(|err| {
+            invalid_target(
+                side,
+                rev,
+                format!("failed to write '{}': {err}", dest.display()),
+            )
         })?;
     }
 
-    let _ = write_handle.join();
-    let status = child.wait().map_err(|err| DiffError::InvalidTarget {
-        side,
-        target: rev.to_string(),
-        reason: format!("failed waiting for git cat-file: {err}"),
-    })?;
-    if !status.success() {
-        return Err(DiffError::InvalidTarget {
-            side,
-            target: rev.to_string(),
-            reason: "git cat-file exited with non-zero status".to_string(),
-        });
-    }
-
-    Ok(temp_dir)
+    drop(reader);
+    guard.finish(side, rev)
 }
 
 fn is_safe_rel_path(path: &Path) -> bool {

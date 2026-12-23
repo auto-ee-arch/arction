@@ -1,11 +1,20 @@
 use crate::diagnostics::CheckReport;
 use crate::diff::{
-    BudgetDeltas, ChangeKind, ComputeBudgetDelta, ComputeResourceKind, EntityDiff, EntityKind,
-    EntityLayer, NetworkBudgetDelta, NetworkResourceKind, PowerBudgetDelta, PowerResourceKind,
+    opt_f64_changed, BudgetDeltas, ChangeKind, CheckedProject, ComputeBudgetDelta,
+    ComputeResourceKind, EntityDiff, EntityKind, EntityLayer, NetworkBudgetDelta,
+    PowerBudgetDelta, PowerResourceKind, DELTA_EPSILON,
 };
 use crate::model::{Interface, LoadedProject};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct TeamRef {
+    pub team_id: String,
+    pub team_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_team: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct DirectEntityChange {
@@ -19,10 +28,8 @@ pub struct DirectEntityChange {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DirectOwnerChange {
-    pub team_id: String,
-    pub team_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub github_team: Option<String>,
+    #[serde(flatten)]
+    pub team: TeamRef,
     pub changes: Vec<DirectEntityChange>,
 }
 
@@ -46,10 +53,8 @@ pub struct ImpactReason {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ImpactedTeam {
-    pub team_id: String,
-    pub team_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub github_team: Option<String>,
+    #[serde(flatten)]
+    pub team: TeamRef,
     pub reasons: Vec<ImpactReason>,
 }
 
@@ -64,21 +69,19 @@ struct TeamInfo {
 }
 
 pub(crate) fn analyze_impact(
-    base_project: &LoadedProject,
-    base_check: &CheckReport,
-    head_project: &LoadedProject,
-    head_check: &CheckReport,
+    base: CheckedProject<'_>,
+    head: CheckedProject<'_>,
     entities: &[EntityDiff],
     budgets: &BudgetDeltas,
 ) -> ImpactAnalysis {
-    let team_info = collect_team_info(base_project, head_project);
+    let team_info = collect_team_info(base.project, head.project);
     let direct_changes = collect_direct_changes(entities, &team_info);
     let direct_team_ids: BTreeSet<String> = direct_changes
         .iter()
-        .map(|d| d.team_id.clone())
+        .map(|d| d.team.team_id.clone())
         .collect();
 
-    let ctx = ImpactContext::build(base_project, base_check, head_project, head_check);
+    let ctx = ImpactContext::build(base, head);
     let mut reasons_by_team: BTreeMap<String, BTreeSet<ImpactReason>> = BTreeMap::new();
 
     let mut record = |team_id: Option<&str>, reason: ImpactReason| {
@@ -94,43 +97,41 @@ pub(crate) fn analyze_impact(
             .insert(reason);
     };
 
-    // 1. Direct entity changes propagating across logical/physical/allocation relationships
+    propagate_entity_changes(&ctx, entities, &mut record);
+    propagate_network_deltas(&ctx, &budgets.network, &mut record);
+    propagate_power_deltas(&ctx, &budgets.power, &mut record);
+    propagate_compute_deltas(&ctx, &budgets.compute, &mut record);
+
+    let impacted_teams = reasons_by_team
+        .into_iter()
+        .map(|(team_id, reasons)| ImpactedTeam {
+            team: build_team_ref(&team_info, team_id),
+            reasons: reasons.into_iter().collect(),
+        })
+        .collect();
+
+    ImpactAnalysis {
+        direct_changes,
+        impacted_teams,
+    }
+}
+
+fn propagate_entity_changes<F>(ctx: &ImpactContext, entities: &[EntityDiff], record: &mut F)
+where
+    F: FnMut(Option<&str>, ImpactReason),
+{
     for entity in entities {
-        let verb = change_verb(entity.change);
+        let verb = entity.change.as_str();
         match entity.kind {
             EntityKind::Interface => {
-                if let Some(producers) = ctx.interface_producers.get(entity.id.as_str()) {
-                    for fn_id in producers {
-                        record(
-                            ctx.owner_of(fn_id),
-                            ImpactReason {
-                                category: ImpactCategory::LogicalInterface,
-                                affected_entity_id: fn_id.clone(),
-                                via_entity_id: entity.id.clone(),
-                                reason: format!(
-                                    "LogicalFunction '{fn_id}' produces {verb} Interface '{}'",
-                                    entity.id
-                                ),
-                            },
-                        );
-                    }
-                }
-                if let Some(consumers) = ctx.interface_consumers.get(entity.id.as_str()) {
-                    for fn_id in consumers {
-                        record(
-                            ctx.owner_of(fn_id),
-                            ImpactReason {
-                                category: ImpactCategory::LogicalInterface,
-                                affected_entity_id: fn_id.clone(),
-                                via_entity_id: entity.id.clone(),
-                                reason: format!(
-                                    "LogicalFunction '{fn_id}' consumes {verb} Interface '{}'",
-                                    entity.id
-                                ),
-                            },
-                        );
-                    }
-                }
+                notify_interface_participants(
+                    ctx,
+                    &entity.id,
+                    &entity.id,
+                    ImpactCategory::LogicalInterface,
+                    verb,
+                    record,
+                );
             }
             EntityKind::LogicalFunction => {
                 if let Some(ifaces) = ctx.function_interfaces.get(entity.id.as_str()) {
@@ -183,17 +184,70 @@ pub(crate) fn analyze_impact(
                         );
                     }
                 }
+                if node_change_affects_links(entity) {
+                    if let Some(links) = ctx.node_attached_links.get(entity.id.as_str()) {
+                        for link_id in links {
+                            record(
+                                ctx.owner_of(link_id),
+                                ImpactReason {
+                                    category: ImpactCategory::NetworkBudget,
+                                    affected_entity_id: link_id.clone(),
+                                    via_entity_id: entity.id.clone(),
+                                    reason: format!(
+                                        "Link '{link_id}' is attached to {verb} Node '{}'",
+                                        entity.id
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                }
+                if let Some(channels) = ctx.node_downstream_channels.get(entity.id.as_str()) {
+                    for ch_id in channels {
+                        record(
+                            ctx.owner_of(ch_id),
+                            ImpactReason {
+                                category: ImpactCategory::PowerTopology,
+                                affected_entity_id: ch_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "PowerChannel '{ch_id}' is supplied by {verb} Node '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
+                if let Some(nodes) = ctx.node_downstream_nodes.get(entity.id.as_str()) {
+                    for node_id in nodes {
+                        if node_id == &entity.id {
+                            continue;
+                        }
+                        record(
+                            ctx.owner_of(node_id),
+                            ImpactReason {
+                                category: ImpactCategory::PowerTopology,
+                                affected_entity_id: node_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Node '{node_id}' is supplied by {verb} Node '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
             }
             EntityKind::Network => {
                 if let Some(ifaces) = ctx.network_interfaces.get(entity.id.as_str()) {
                     for iface_id in ifaces {
-                        notify_interface_and_endpoints(
-                            &ctx,
+                        notify_interface_and_functions(
+                            ctx,
                             iface_id,
                             &entity.id,
                             ImpactCategory::NetworkBudget,
                             &format!("traverses {verb} Network '{}'", entity.id),
-                            &mut record,
+                            record,
                         );
                     }
                 }
@@ -201,13 +255,13 @@ pub(crate) fn analyze_impact(
             EntityKind::Link => {
                 if let Some(ifaces) = ctx.link_interfaces.get(entity.id.as_str()) {
                     for iface_id in ifaces {
-                        notify_interface_and_endpoints(
-                            &ctx,
+                        notify_interface_and_functions(
+                            ctx,
                             iface_id,
                             &entity.id,
                             ImpactCategory::NetworkBudget,
                             &format!("traverses {verb} Link '{}'", entity.id),
-                            &mut record,
+                            record,
                         );
                     }
                 }
@@ -223,6 +277,22 @@ pub(crate) fn analyze_impact(
                                 via_entity_id: entity.id.clone(),
                                 reason: format!(
                                     "Node '{node_id}' is supplied by {verb} PowerChannel '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
+                if let Some(channels) = ctx.channel_downstream_channels.get(entity.id.as_str()) {
+                    for ch_id in channels {
+                        record(
+                            ctx.owner_of(ch_id),
+                            ImpactReason {
+                                category: ImpactCategory::PowerTopology,
+                                affected_entity_id: ch_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "PowerChannel '{ch_id}' cascades from {verb} PowerChannel '{}'",
                                     entity.id
                                 ),
                             },
@@ -247,57 +317,96 @@ pub(crate) fn analyze_impact(
                         );
                     }
                 }
+                if let Some(channels) = ctx.rail_downstream_channels.get(entity.id.as_str()) {
+                    for ch_id in channels {
+                        record(
+                            ctx.owner_of(ch_id),
+                            ImpactReason {
+                                category: ImpactCategory::PowerTopology,
+                                affected_entity_id: ch_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "PowerChannel '{ch_id}' is supplied by {verb} PowerRail '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
             }
             EntityKind::FunctionAllocation => {
-                if let Some((fn_id, node_id)) = ctx.alloc_targets.get(entity.id.as_str()) {
-                    record(
-                        ctx.owner_of(fn_id),
-                        ImpactReason {
-                            category: ImpactCategory::Allocation,
-                            affected_entity_id: fn_id.clone(),
-                            via_entity_id: entity.id.clone(),
-                            reason: format!(
-                                "LogicalFunction '{fn_id}' allocation '{}' on Node '{node_id}' was {verb}",
-                                entity.id
-                            ),
-                        },
-                    );
-                    record(
-                        ctx.owner_of(node_id),
-                        ImpactReason {
-                            category: ImpactCategory::Allocation,
-                            affected_entity_id: node_id.clone(),
-                            via_entity_id: entity.id.clone(),
-                            reason: format!(
-                                "Node '{node_id}' received {verb} FunctionAllocation '{}' for LogicalFunction '{fn_id}'",
-                                entity.id
-                            ),
-                        },
-                    );
+                if let Some(targets) = ctx.alloc_targets.get(entity.id.as_str()) {
+                    for (fn_id, node_id) in targets {
+                        record(
+                            ctx.owner_of(fn_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: fn_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "LogicalFunction '{fn_id}' allocation '{}' on Node '{node_id}' was {verb}",
+                                    entity.id
+                                ),
+                            },
+                        );
+                        record(
+                            ctx.owner_of(node_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: node_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Node '{node_id}' received {verb} FunctionAllocation '{}' for LogicalFunction '{fn_id}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
                 }
             }
             EntityKind::InterfaceRoute => {
-                if let Some(iface_id) = ctx.route_interfaces.get(entity.id.as_str()) {
-                    notify_interface_and_endpoints(
-                        &ctx,
-                        iface_id,
-                        &entity.id,
-                        ImpactCategory::Allocation,
-                        &format!("has {verb} InterfaceRoute '{}'", entity.id),
-                        &mut record,
-                    );
+                if let Some(ifaces) = ctx.route_interfaces.get(entity.id.as_str()) {
+                    for iface_id in ifaces {
+                        notify_interface_and_functions(
+                            ctx,
+                            iface_id,
+                            &entity.id,
+                            ImpactCategory::Allocation,
+                            &format!("has {verb} InterfaceRoute '{}'", entity.id),
+                            record,
+                        );
+                    }
                 }
             }
             EntityKind::Team | EntityKind::Domain => {}
         }
     }
+}
 
-    // 2. Network & Link budget deltas -> owner + traversing interfaces & their endpoints
-    for delta in &budgets.network {
-        let kind_label = match delta.kind {
-            NetworkResourceKind::Network => "Network",
-            NetworkResourceKind::Link => "Link",
-        };
+fn node_change_affects_links(entity: &EntityDiff) -> bool {
+    if entity.change != ChangeKind::Modified {
+        return true;
+    }
+    entity.field_changes.iter().any(|fc| {
+        let f = fc.field.as_str();
+        !(f == "power_draw"
+            || f.starts_with("power_draw.")
+            || f == "compute_capacity"
+            || f.starts_with("compute_capacity.")
+            || f == "partitions"
+            || f.starts_with("partitions["))
+    })
+}
+
+fn propagate_network_deltas<F>(
+    ctx: &ImpactContext,
+    deltas: &[NetworkBudgetDelta],
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    for delta in deltas {
+        let kind_label = delta.kind.display_name();
         let summary = format_network_delta_summary(delta);
 
         record(
@@ -311,13 +420,13 @@ pub(crate) fn analyze_impact(
         );
 
         let ifaces = match delta.kind {
-            NetworkResourceKind::Network => ctx.network_interfaces.get(delta.id.as_str()),
-            NetworkResourceKind::Link => ctx.link_interfaces.get(delta.id.as_str()),
+            crate::diff::NetworkResourceKind::Network => ctx.network_interfaces.get(delta.id.as_str()),
+            crate::diff::NetworkResourceKind::Link => ctx.link_interfaces.get(delta.id.as_str()),
         };
         if let Some(ifaces) = ifaces {
             for iface_id in ifaces {
-                notify_interface_and_endpoints(
-                    &ctx,
+                notify_interface_and_functions(
+                    ctx,
                     iface_id,
                     &delta.id,
                     ImpactCategory::NetworkBudget,
@@ -325,27 +434,29 @@ pub(crate) fn analyze_impact(
                         "traverses {kind_label} '{}' whose bandwidth changed ({summary})",
                         delta.id
                     ),
-                    &mut record,
+                    record,
                 );
             }
         }
     }
+}
 
-    // 3. Power budget deltas (grouped per PowerChannel/PowerRail across modes)
+fn propagate_power_deltas<F>(ctx: &ImpactContext, deltas: &[PowerBudgetDelta], record: &mut F)
+where
+    F: FnMut(Option<&str>, ImpactReason),
+{
     let mut power_by_res: BTreeMap<(PowerResourceKind, &str), Vec<&PowerBudgetDelta>> =
         BTreeMap::new();
-    for delta in &budgets.power {
+    for delta in deltas {
         power_by_res
             .entry((delta.kind, delta.id.as_str()))
             .or_default()
             .push(delta);
     }
-    for ((kind, res_id), deltas) in power_by_res {
-        let kind_label = match kind {
-            PowerResourceKind::PowerRail => "PowerRail",
-            PowerResourceKind::PowerChannel => "PowerChannel",
-        };
-        let summary = format_power_delta_summary(&deltas);
+
+    for ((kind, res_id), mode_deltas) in power_by_res {
+        let kind_label = kind.display_name();
+        let summary = format_power_delta_summary(&mode_deltas);
 
         record(
             ctx.owner_of(res_id),
@@ -353,15 +464,15 @@ pub(crate) fn analyze_impact(
                 category: ImpactCategory::PowerTopology,
                 affected_entity_id: res_id.to_string(),
                 via_entity_id: res_id.to_string(),
-                reason: format!("{kind_label} '{res_id}' power load changed ({summary})"),
+                reason: format!("{kind_label} '{res_id}' power budget changed ({summary})"),
             },
         );
 
-        let downstream = match kind {
+        let downstream_nodes = match kind {
             PowerResourceKind::PowerRail => ctx.rail_downstream_nodes.get(res_id),
             PowerResourceKind::PowerChannel => ctx.channel_downstream_nodes.get(res_id),
         };
-        if let Some(nodes) = downstream {
+        if let Some(nodes) = downstream_nodes {
             for node_id in nodes {
                 record(
                     ctx.owner_of(node_id),
@@ -370,18 +481,47 @@ pub(crate) fn analyze_impact(
                         affected_entity_id: node_id.clone(),
                         via_entity_id: res_id.to_string(),
                         reason: format!(
-                            "Node '{node_id}' shares {kind_label} '{res_id}' whose power load changed ({summary})"
+                            "Node '{node_id}' shares {kind_label} '{res_id}' whose power budget changed ({summary})"
+                        ),
+                    },
+                );
+            }
+        }
+
+        let downstream_channels = match kind {
+            PowerResourceKind::PowerRail => ctx.rail_downstream_channels.get(res_id),
+            PowerResourceKind::PowerChannel => ctx.channel_downstream_channels.get(res_id),
+        };
+        if let Some(channels) = downstream_channels {
+            for ch_id in channels {
+                record(
+                    ctx.owner_of(ch_id),
+                    ImpactReason {
+                        category: ImpactCategory::PowerTopology,
+                        affected_entity_id: ch_id.clone(),
+                        via_entity_id: res_id.to_string(),
+                        reason: format!(
+                            "PowerChannel '{ch_id}' cascades from {kind_label} '{res_id}' whose power budget changed ({summary})"
                         ),
                     },
                 );
             }
         }
     }
+}
 
-    // 4. Compute budget deltas (grouped per Node or Node+ComputePartition across dimensions)
-    let mut compute_by_target: BTreeMap<(ComputeResourceKind, &str, Option<&str>), Vec<&ComputeBudgetDelta>> =
-        BTreeMap::new();
-    for delta in &budgets.compute {
+fn propagate_compute_deltas<F>(
+    ctx: &ImpactContext,
+    deltas: &[ComputeBudgetDelta],
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    let mut compute_by_target: BTreeMap<
+        (ComputeResourceKind, &str, Option<&str>),
+        Vec<&ComputeBudgetDelta>,
+    > = BTreeMap::new();
+    for delta in deltas {
         compute_by_target
             .entry((
                 delta.kind,
@@ -393,15 +533,14 @@ pub(crate) fn analyze_impact(
     }
 
     let mut notified_partition_fns: BTreeSet<(String, String)> = BTreeSet::new();
-    // Process ComputePartitions first so shared-partition reasons are specific
-    for (&(kind, node_id, part_id), deltas) in &compute_by_target {
+    for (&(kind, node_id, part_id), dim_deltas) in &compute_by_target {
         if kind != ComputeResourceKind::ComputePartition {
             continue;
         }
         let Some(part_id) = part_id else {
             continue;
         };
-        let summary = format_compute_delta_summary(deltas);
+        let summary = format_compute_delta_summary(dim_deltas);
         record(
             ctx.owner_of(node_id),
             ImpactReason {
@@ -409,7 +548,7 @@ pub(crate) fn analyze_impact(
                 affected_entity_id: node_id.to_string(),
                 via_entity_id: format!("{node_id}/{part_id}"),
                 reason: format!(
-                    "ComputePartition '{part_id}' on Node '{node_id}' compute load changed ({summary})"
+                    "ComputePartition '{part_id}' on Node '{node_id}' compute budget changed ({summary})"
                 ),
             },
         );
@@ -426,7 +565,7 @@ pub(crate) fn analyze_impact(
                         affected_entity_id: fn_id.clone(),
                         via_entity_id: format!("{node_id}/{part_id}"),
                         reason: format!(
-                            "LogicalFunction '{fn_id}' shares Node '{node_id}' (ComputePartition '{part_id}') whose compute load changed ({summary})"
+                            "LogicalFunction '{fn_id}' shares Node '{node_id}' (ComputePartition '{part_id}') whose compute budget changed ({summary})"
                         ),
                     },
                 );
@@ -434,19 +573,18 @@ pub(crate) fn analyze_impact(
         }
     }
 
-    // Then Node-level compute deltas
-    for (&(kind, node_id, _), deltas) in &compute_by_target {
+    for (&(kind, node_id, _), dim_deltas) in &compute_by_target {
         if kind != ComputeResourceKind::Node {
             continue;
         }
-        let summary = format_compute_delta_summary(deltas);
+        let summary = format_compute_delta_summary(dim_deltas);
         record(
             ctx.owner_of(node_id),
             ImpactReason {
                 category: ImpactCategory::ComputeNode,
                 affected_entity_id: node_id.to_string(),
                 via_entity_id: node_id.to_string(),
-                reason: format!("Node '{node_id}' compute load changed ({summary})"),
+                reason: format!("Node '{node_id}' compute budget changed ({summary})"),
             },
         );
         if let Some(fns) = ctx.node_functions.get(node_id) {
@@ -461,34 +599,54 @@ pub(crate) fn analyze_impact(
                         affected_entity_id: fn_id.clone(),
                         via_entity_id: node_id.to_string(),
                         reason: format!(
-                            "LogicalFunction '{fn_id}' shares Node '{node_id}' whose compute load changed ({summary})"
+                            "LogicalFunction '{fn_id}' shares Node '{node_id}' whose compute budget changed ({summary})"
                         ),
                     },
                 );
             }
         }
     }
+}
 
-    let impacted_teams = reasons_by_team
-        .into_iter()
-        .map(|(team_id, reasons)| {
-            let (team_name, github_team) = lookup_team_meta(&team_info, &team_id);
-            ImpactedTeam {
-                team_id,
-                team_name,
-                github_team,
-                reasons: reasons.into_iter().collect(),
-            }
-        })
-        .collect();
-
-    ImpactAnalysis {
-        direct_changes,
-        impacted_teams,
+fn notify_interface_participants<F>(
+    ctx: &ImpactContext,
+    iface_id: &str,
+    via_id: &str,
+    category: ImpactCategory,
+    verb: &str,
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    if let Some(producers) = ctx.interface_producers.get(iface_id) {
+        for fn_id in producers {
+            record(
+                ctx.owner_of(fn_id),
+                ImpactReason {
+                    category,
+                    affected_entity_id: fn_id.clone(),
+                    via_entity_id: via_id.to_string(),
+                    reason: format!("LogicalFunction '{fn_id}' produces {verb} Interface '{iface_id}'"),
+                },
+            );
+        }
+    }
+    if let Some(consumers) = ctx.interface_consumers.get(iface_id) {
+        for fn_id in consumers {
+            record(
+                ctx.owner_of(fn_id),
+                ImpactReason {
+                    category,
+                    affected_entity_id: fn_id.clone(),
+                    via_entity_id: via_id.to_string(),
+                    reason: format!("LogicalFunction '{fn_id}' consumes {verb} Interface '{iface_id}'"),
+                },
+            );
+        }
     }
 }
 
-fn notify_interface_and_endpoints<F>(
+fn notify_interface_and_functions<F>(
     ctx: &ImpactContext,
     iface_id: &str,
     via_id: &str,
@@ -562,13 +720,18 @@ fn collect_team_info(
     map
 }
 
-fn lookup_team_meta(
-    team_info: &BTreeMap<String, TeamInfo>,
-    team_id: &str,
-) -> (String, Option<String>) {
-    match team_info.get(team_id) {
-        Some(info) => (info.name.clone(), info.github_team.clone()),
-        None => (team_id.to_string(), None),
+fn build_team_ref(team_info: &BTreeMap<String, TeamInfo>, team_id: String) -> TeamRef {
+    match team_info.get(&team_id) {
+        Some(info) => TeamRef {
+            team_id,
+            team_name: info.name.clone(),
+            github_team: info.github_team.clone(),
+        },
+        None => TeamRef {
+            team_name: team_id.clone(),
+            team_id,
+            github_team: None,
+        },
     }
 }
 
@@ -603,45 +766,138 @@ fn collect_direct_changes(
 
     by_team
         .into_iter()
-        .map(|(team_id, changes)| {
-            let (team_name, github_team) = lookup_team_meta(team_info, &team_id);
-            DirectOwnerChange {
-                team_id,
-                team_name,
-                github_team,
-                changes: changes.into_iter().collect(),
-            }
+        .map(|(team_id, changes)| DirectOwnerChange {
+            team: build_team_ref(team_info, team_id),
+            changes: changes.into_iter().collect(),
         })
         .collect()
 }
 
-fn change_verb(change: ChangeKind) -> &'static str {
-    match change {
-        ChangeKind::Added => "added",
-        ChangeKind::Modified => "modified",
-        ChangeKind::Removed => "removed",
+fn format_opt_limit(v: Option<f64>, decimals: usize, unit: &str) -> String {
+    match v {
+        Some(n) => format!("{n:.decimals$}{unit}"),
+        None => "unbounded".to_string(),
     }
 }
 
 fn format_network_delta_summary(d: &NetworkBudgetDelta) -> String {
-    let before = d.before_peak_mbps.unwrap_or(0.0);
-    let after = d.after_peak_mbps.unwrap_or(0.0);
-    format!(
-        "peak {before:.2} -> {after:.2} Mbps ({:+.2} Mbps)",
-        d.delta_peak_mbps
-    )
+    let mut parts = Vec::new();
+
+    if d.delta_peak_mbps.abs() > DELTA_EPSILON
+        || d.before_peak_mbps.is_none()
+        || d.after_peak_mbps.is_none()
+    {
+        let before = d.before_peak_mbps.unwrap_or(0.0);
+        let after = d.after_peak_mbps.unwrap_or(0.0);
+        parts.push(format!(
+            "peak {before:.2} -> {after:.2} Mbps ({:+.2} Mbps)",
+            d.delta_peak_mbps
+        ));
+    }
+
+    if d.delta_avg_mbps.abs() > DELTA_EPSILON && parts.is_empty() {
+        let before = d.before_avg_mbps.unwrap_or(0.0);
+        let after = d.after_avg_mbps.unwrap_or(0.0);
+        parts.push(format!(
+            "avg {before:.2} -> {after:.2} Mbps ({:+.2} Mbps)",
+            d.delta_avg_mbps
+        ));
+    }
+
+    if opt_f64_changed(d.before_max_bandwidth_mbps, d.after_max_bandwidth_mbps) {
+        parts.push(format!(
+            "max bandwidth {} -> {}",
+            format_opt_limit(d.before_max_bandwidth_mbps, 2, " Mbps"),
+            format_opt_limit(d.after_max_bandwidth_mbps, 2, " Mbps"),
+        ));
+    }
+
+    if parts.is_empty() && (!d.added_interfaces.is_empty() || !d.removed_interfaces.is_empty()) {
+        let mut iface_parts = Vec::new();
+        if !d.added_interfaces.is_empty() {
+            iface_parts.push(format!("added {}", d.added_interfaces.join(", ")));
+        }
+        if !d.removed_interfaces.is_empty() {
+            iface_parts.push(format!("removed {}", d.removed_interfaces.join(", ")));
+        }
+        parts.push(format!("routed interfaces {}", iface_parts.join("; ")));
+    }
+
+    if parts.is_empty() {
+        let before = d.before_peak_mbps.unwrap_or(0.0);
+        let after = d.after_peak_mbps.unwrap_or(0.0);
+        parts.push(format!("peak {before:.2} -> {after:.2} Mbps"));
+    }
+
+    parts.join(", ")
 }
 
 fn format_power_delta_summary(deltas: &[&PowerBudgetDelta]) -> String {
     deltas
         .iter()
         .map(|d| {
-            let before = d.before_power_w.unwrap_or(0.0);
-            let after = d.after_power_w.unwrap_or(0.0);
-            format!(
-                "{}: {before:.2} -> {after:.2} W ({:+.2} W)",
-                d.mode, d.delta_power_w
-            )
+            let mut mode_parts = Vec::new();
+            let power_changed = d.delta_power_w.abs() > DELTA_EPSILON
+                || d.before_power_w.is_none()
+                || d.after_power_w.is_none();
+            let current_changed = d
+                .delta_current_a
+                .map(|v| v.abs() > DELTA_EPSILON)
+                .unwrap_or(false)
+                || (d.before_current_a.is_none() != d.after_current_a.is_none());
+
+            if power_changed && d.delta_power_w.abs() >= 0.005 {
+                let before = d.before_power_w.unwrap_or(0.0);
+                let after = d.after_power_w.unwrap_or(0.0);
+                mode_parts.push(format!(
+                    "{before:.2} -> {after:.2} W ({:+.2} W)",
+                    d.delta_power_w
+                ));
+            } else if current_changed {
+                let before = d
+                    .before_current_a
+                    .map(|v| format!("{v:.3} A"))
+                    .unwrap_or_else(|| "none".to_string());
+                let after = d
+                    .after_current_a
+                    .map(|v| format!("{v:.3} A"))
+                    .unwrap_or_else(|| "none".to_string());
+                let delta_suffix = d
+                    .delta_current_a
+                    .map(|v| format!(" ({v:+.3} A)"))
+                    .unwrap_or_default();
+                mode_parts.push(format!("{before} -> {after}{delta_suffix}"));
+            } else if power_changed {
+                let before = d.before_power_w.unwrap_or(0.0);
+                let after = d.after_power_w.unwrap_or(0.0);
+                mode_parts.push(format!(
+                    "{before:.3} -> {after:.3} W ({:+.3} W)",
+                    d.delta_power_w
+                ));
+            }
+
+            if opt_f64_changed(d.before_max_power_w, d.after_max_power_w) {
+                mode_parts.push(format!(
+                    "max power {} -> {}",
+                    format_opt_limit(d.before_max_power_w, 2, " W"),
+                    format_opt_limit(d.after_max_power_w, 2, " W"),
+                ));
+            }
+            if opt_f64_changed(d.before_max_current_a, d.after_max_current_a) {
+                mode_parts.push(format!(
+                    "max current {} -> {}",
+                    format_opt_limit(d.before_max_current_a, 3, " A"),
+                    format_opt_limit(d.after_max_current_a, 3, " A"),
+                ));
+            }
+
+            if mode_parts.is_empty() {
+                let before = d.before_power_w.unwrap_or(0.0);
+                let after = d.after_power_w.unwrap_or(0.0);
+                mode_parts.push(format!("{before:.2} -> {after:.2} W"));
+            }
+
+            format!("{}: {}", d.mode, mode_parts.join("; "))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -651,12 +907,31 @@ fn format_compute_delta_summary(deltas: &[&ComputeBudgetDelta]) -> String {
     deltas
         .iter()
         .map(|d| {
-            let before = d.before_demand.unwrap_or(0.0);
-            let after = d.after_demand.unwrap_or(0.0);
-            format!(
-                "{}: {before:.2} -> {after:.2} ({:+.2})",
-                d.dimension, d.delta_demand
-            )
+            let mut dim_parts = Vec::new();
+            if d.delta_demand.abs() > DELTA_EPSILON
+                || d.before_demand.is_none()
+                || d.after_demand.is_none()
+            {
+                let before = d.before_demand.unwrap_or(0.0);
+                let after = d.after_demand.unwrap_or(0.0);
+                dim_parts.push(format!(
+                    "{before:.2} -> {after:.2} ({:+.2})",
+                    d.delta_demand
+                ));
+            }
+            if opt_f64_changed(d.before_capacity, d.after_capacity) {
+                dim_parts.push(format!(
+                    "capacity {} -> {}",
+                    format_opt_limit(d.before_capacity, 2, ""),
+                    format_opt_limit(d.after_capacity, 2, ""),
+                ));
+            }
+            if dim_parts.is_empty() {
+                let before = d.before_demand.unwrap_or(0.0);
+                let after = d.after_demand.unwrap_or(0.0);
+                dim_parts.push(format!("{before:.2} -> {after:.2}"));
+            }
+            format!("{}: {}", d.dimension, dim_parts.join("; "))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -670,21 +945,21 @@ struct ImpactContext {
     function_nodes: BTreeMap<String, BTreeSet<String>>,
     node_functions: BTreeMap<String, BTreeSet<String>>,
     partition_functions: BTreeMap<(String, String), BTreeSet<String>>,
+    node_attached_links: BTreeMap<String, BTreeSet<String>>,
     network_interfaces: BTreeMap<String, BTreeSet<String>>,
     link_interfaces: BTreeMap<String, BTreeSet<String>>,
     channel_downstream_nodes: BTreeMap<String, BTreeSet<String>>,
+    channel_downstream_channels: BTreeMap<String, BTreeSet<String>>,
     rail_downstream_nodes: BTreeMap<String, BTreeSet<String>>,
-    alloc_targets: BTreeMap<String, (String, String)>,
-    route_interfaces: BTreeMap<String, String>,
+    rail_downstream_channels: BTreeMap<String, BTreeSet<String>>,
+    node_downstream_nodes: BTreeMap<String, BTreeSet<String>>,
+    node_downstream_channels: BTreeMap<String, BTreeSet<String>>,
+    alloc_targets: BTreeMap<String, BTreeSet<(String, String)>>,
+    route_interfaces: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl ImpactContext {
-    fn build(
-        base_project: &LoadedProject,
-        base_check: &CheckReport,
-        head_project: &LoadedProject,
-        head_check: &CheckReport,
-    ) -> Self {
+    fn build(base: CheckedProject<'_>, head: CheckedProject<'_>) -> Self {
         let mut ctx = Self {
             owners: BTreeMap::new(),
             interface_producers: BTreeMap::new(),
@@ -693,23 +968,28 @@ impl ImpactContext {
             function_nodes: BTreeMap::new(),
             node_functions: BTreeMap::new(),
             partition_functions: BTreeMap::new(),
+            node_attached_links: BTreeMap::new(),
             network_interfaces: BTreeMap::new(),
             link_interfaces: BTreeMap::new(),
             channel_downstream_nodes: BTreeMap::new(),
+            channel_downstream_channels: BTreeMap::new(),
             rail_downstream_nodes: BTreeMap::new(),
+            rail_downstream_channels: BTreeMap::new(),
+            node_downstream_nodes: BTreeMap::new(),
+            node_downstream_channels: BTreeMap::new(),
             alloc_targets: BTreeMap::new(),
             route_interfaces: BTreeMap::new(),
         };
 
-        for (id, owner) in &base_check.resolved_owners {
+        for (id, owner) in &base.check.resolved_owners {
             ctx.owners.insert(id.clone(), owner.clone());
         }
-        for (id, owner) in &head_check.resolved_owners {
+        for (id, owner) in &head.check.resolved_owners {
             ctx.owners.insert(id.clone(), owner.clone());
         }
 
-        ctx.index_project(base_project, base_check);
-        ctx.index_project(head_project, head_check);
+        ctx.index_project(base.project, base.check);
+        ctx.index_project(head.project, head.check);
         ctx
     }
 
@@ -722,11 +1002,26 @@ impl ImpactContext {
             self.index_interface(&s.item);
         }
 
+        for s in &project.links {
+            self.node_attached_links
+                .entry(s.item.from_node.clone())
+                .or_default()
+                .insert(s.item.id.clone());
+            if let Some(to_node) = &s.item.to_node {
+                self.node_attached_links
+                    .entry(to_node.clone())
+                    .or_default()
+                    .insert(s.item.id.clone());
+            }
+        }
+
         for s in &project.function_allocations {
             let fn_id = s.item.function.clone();
             let node_id = s.item.node.clone();
             self.alloc_targets
-                .insert(s.item.id.clone(), (fn_id.clone(), node_id.clone()));
+                .entry(s.item.id.clone())
+                .or_default()
+                .insert((fn_id.clone(), node_id.clone()));
             self.function_nodes
                 .entry(fn_id.clone())
                 .or_default()
@@ -745,7 +1040,9 @@ impl ImpactContext {
 
         for s in &project.interface_routes {
             self.route_interfaces
-                .insert(s.item.id.clone(), s.item.interface.clone());
+                .entry(s.item.id.clone())
+                .or_default()
+                .insert(s.item.interface.clone());
         }
 
         for (net_id, util) in &check.budgets.network.networks {
@@ -808,15 +1105,22 @@ impl ImpactContext {
         }
 
         for ch in &project.power_channels {
-            let reachable = collect_downstream_nodes(
+            let (nodes, mut channels) = collect_downstream_power(
                 &[ch.item.id.as_str()],
                 &targets_by_channel,
                 &channels_by_source,
             );
+            channels.remove(ch.item.id.as_str());
             self.channel_downstream_nodes
                 .entry(ch.item.id.clone())
                 .or_default()
-                .extend(reachable);
+                .extend(nodes);
+            if !channels.is_empty() {
+                self.channel_downstream_channels
+                    .entry(ch.item.id.clone())
+                    .or_default()
+                    .extend(channels);
+            }
         }
 
         for rail in &project.power_rails {
@@ -824,21 +1128,47 @@ impl ImpactContext {
                 .get(rail.item.id.as_str())
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            let reachable =
-                collect_downstream_nodes(start_channels, &targets_by_channel, &channels_by_source);
+            let (nodes, channels) =
+                collect_downstream_power(start_channels, &targets_by_channel, &channels_by_source);
             self.rail_downstream_nodes
                 .entry(rail.item.id.clone())
                 .or_default()
-                .extend(reachable);
+                .extend(nodes);
+            if !channels.is_empty() {
+                self.rail_downstream_channels
+                    .entry(rail.item.id.clone())
+                    .or_default()
+                    .extend(channels);
+            }
+        }
+
+        for node in &project.nodes {
+            let Some(start_channels) = channels_by_source.get(node.item.id.as_str()) else {
+                continue;
+            };
+            let (nodes, channels) =
+                collect_downstream_power(start_channels, &targets_by_channel, &channels_by_source);
+            if !nodes.is_empty() {
+                self.node_downstream_nodes
+                    .entry(node.item.id.clone())
+                    .or_default()
+                    .extend(nodes);
+            }
+            if !channels.is_empty() {
+                self.node_downstream_channels
+                    .entry(node.item.id.clone())
+                    .or_default()
+                    .extend(channels);
+            }
         }
     }
 }
 
-fn collect_downstream_nodes(
+fn collect_downstream_power(
     start_channels: &[&str],
     targets_by_channel: &BTreeMap<&str, Vec<&str>>,
     channels_by_source: &BTreeMap<&str, Vec<&str>>,
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut visited_channels: BTreeSet<&str> = BTreeSet::new();
     let mut visited_nodes: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<&str> = VecDeque::new();
@@ -865,5 +1195,6 @@ fn collect_downstream_nodes(
         }
     }
 
-    visited_nodes
+    let channel_ids = visited_channels.into_iter().map(str::to_string).collect();
+    (visited_nodes, channel_ids)
 }

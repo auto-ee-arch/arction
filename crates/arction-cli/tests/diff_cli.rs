@@ -2011,3 +2011,665 @@ nodes:
         String::from_utf8_lossy(&bad_ref.stderr)
     );
 }
+
+
+#[test]
+fn diff_resolves_repo_dot_head_from_outside_cwd_and_branch_colliding_with_subdir() {
+    let repo_dir = TempDir::new().expect("create temp git repo");
+    let repo = repo_dir.path();
+    let other_cwd_dir = TempDir::new().expect("create external cwd");
+    let other_cwd = other_cwd_dir.path();
+
+    // Put a DIFFERENT Architecture Project in `other_cwd` to prove `--head .` with `--repo <repo>`
+    // resolves to `<repo>`, NOT to `other_cwd`.
+    write_base_project(other_cwd);
+
+    // Initialize `repo` with a base project on `main`.
+    write_base_project(repo);
+    run_git(repo, &["init", "-b", "main"]);
+    run_git(repo, &["config", "user.email", "ci@arction.dev"]);
+    run_git(repo, &["config", "user.name", "Arction CI"]);
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-m", "base architecture on main"]);
+
+    // Create a branch literally named `logical` (collides with `repo/logical/` directory).
+    run_git(repo, &["checkout", "-b", "logical"]);
+    let core_yaml_path = repo.join("logical/core.yaml");
+    let core_yaml = fs::read_to_string(&core_yaml_path).expect("read logical/core.yaml");
+    let updated_core = core_yaml.replacen("peak_mbps: 40.0", "peak_mbps: 55.0", 1);
+    assert_ne!(core_yaml, updated_core, "expected peak_mbps fixture line");
+    fs::write(&core_yaml_path, updated_core).expect("update logical/core.yaml");
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-m", "update interface on branch named logical"]);
+
+    // 1. Inside `repo` (where `logical/` subdirectory exists without arction.yaml),
+    //    `--head logical` must resolve as the Git branch `logical`.
+    let branch_collision = Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .current_dir(repo)
+        .args(["diff", "--base", "main", "--head", "logical", "--format", "json"])
+        .output()
+        .expect("run arction-cli with branch name colliding with subdir");
+    assert!(
+        branch_collision.status.success(),
+        "branch name colliding with subdir failed, stderr: {}",
+        String::from_utf8_lossy(&branch_collision.stderr)
+    );
+    let collision_report: Value =
+        serde_json::from_slice(&branch_collision.stdout).expect("valid JSON");
+    assert_eq!(collision_report["summary"]["modified"], 1);
+    assert_eq!(collision_report["entities"][0]["id"], "if-objects");
+
+    // 2. Make an uncommitted working-tree edit on `node-zone` in `repo`, then run
+    //    `arction-cli diff --repo <repo> --base main --head .` from `other_cwd`.
+    let nodes_yaml_path = repo.join("physical/nodes/nodes.yaml");
+    let nodes_yaml = fs::read_to_string(&nodes_yaml_path).expect("read physical/nodes/nodes.yaml");
+    let updated_nodes = nodes_yaml.replacen("power_w: 15.0", "power_w: 35.0", 1);
+    assert_ne!(nodes_yaml, updated_nodes, "expected node-zone peak power fixture line");
+    fs::write(&nodes_yaml_path, updated_nodes).expect("update physical/nodes/nodes.yaml");
+
+    let from_other_cwd = Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .current_dir(other_cwd)
+        .args([
+            "diff",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--base",
+            "main",
+            "--head",
+            ".",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run arction-cli with --repo and --head . from outside repo");
+    assert!(
+        from_other_cwd.status.success(),
+        "--repo with --head . failed, stderr: {}",
+        String::from_utf8_lossy(&from_other_cwd.stderr)
+    );
+    let repo_dot_report: Value =
+        serde_json::from_slice(&from_other_cwd.stdout).expect("valid JSON");
+    let modified_ids: Vec<&str> = repo_dot_report["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert!(
+        modified_ids.contains(&"node-zone") && modified_ids.contains(&"if-objects"),
+        "expected changes from repo working tree (not external CWD), got: {modified_ids:?}"
+    );
+}
+
+#[test]
+fn diff_nested_field_changes_produce_exact_paths_and_readable_markdown() {
+    let base_dir = TempDir::new().expect("create base dir");
+    let head_dir = TempDir::new().expect("create head dir");
+
+    let write_fixture = |root: &Path, peak_w: f64, part_cpu: f64| {
+        write_file(
+            root,
+            "arction.yaml",
+            r#"
+schema_version: 1
+project:
+  id: nested-diff
+  name: Nested Field Diff
+"#,
+        );
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@auto-ee/adas"
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+        );
+        write_file(
+            root,
+            "logical/adas.yaml",
+            r#"
+functions:
+  - id: fn-adas
+    name: ADAS Function
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 1.5
+"#,
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            &format!(
+                r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      normal:
+        power_w: 10.0
+      peak:
+        power_w: {peak_w}
+    partitions:
+      - id: part-safety
+        name: Safety Partition
+        compute_capacity:
+          cpu_cores: {part_cpu}
+"#
+            ),
+        );
+        write_file(
+            root,
+            "allocations/alloc.yaml",
+            r#"
+function_allocations:
+  - id: alloc-adas
+    function: fn-adas
+    node: node-ccu
+    partition: part-safety
+    domain: domain-adas
+"#,
+        );
+    };
+
+    write_fixture(base_dir.path(), 15.0, 4.0);
+    write_fixture(head_dir.path(), 45.0, 2.0);
+
+    let json_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(json_out.status.success());
+    let report: Value = serde_json::from_slice(&json_out.stdout).expect("valid JSON");
+    let node_diff = report["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "node-ccu")
+        .expect("node-ccu diff");
+    let changes = node_diff["field_changes"].as_array().unwrap();
+    let power_fc = changes
+        .iter()
+        .find(|fc| fc["field"] == "power_draw.peak.power_w")
+        .expect("leaf power_draw.peak.power_w change");
+    assert_approx(power_fc["before"].as_f64().unwrap(), 15.0, "before peak W");
+    assert_approx(power_fc["after"].as_f64().unwrap(), 45.0, "after peak W");
+
+    let part_fc = changes
+        .iter()
+        .find(|fc| fc["field"] == "partitions[part-safety].compute_capacity.cpu_cores")
+        .expect("leaf partition cpu_cores change");
+    assert_approx(part_fc["before"].as_f64().unwrap(), 4.0, "before part cpu");
+    assert_approx(part_fc["after"].as_f64().unwrap(), 2.0, "after part cpu");
+
+    // Verify Markdown renders distinct leaf values and canonical ComputePartition header
+    let md_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(md_out.status.success());
+    let md = String::from_utf8(md_out.stdout).expect("utf-8 markdown");
+    assert!(
+        md.contains("`power_draw.peak.power_w`: 15.0 → 45.0"),
+        "expected exact leaf power diff in markdown, got:\n{md}"
+    );
+    assert!(
+        md.contains("`partitions[part-safety].compute_capacity.cpu_cores`: 4.0 → 2.0"),
+        "expected exact partition leaf diff in markdown, got:\n{md}"
+    );
+    assert!(
+        md.contains("| Node | ComputePartition | Dimension | Demand | Util | Status |"),
+        "expected canonical ComputePartition column header in markdown, got:\n{md}"
+    );
+    // Capacity reduction with unchanged demand should explain capacity change (not "+0.00")
+    let impacted_section = md
+        .split("### Indirectly Impacted Teams")
+        .nth(1)
+        .and_then(|s| s.split("### Semantic Entity Diff").next())
+        .expect("impacted teams section");
+    assert!(
+        impacted_section.contains("capacity 4.00 -> 2.00"),
+        "expected capacity change explanation in impacted teams, got:\n{impacted_section}"
+    );
+    assert!(
+        !impacted_section.contains("(+0.00)"),
+        "must not emit misleading (+0.00) reason for capacity reduction, got:\n{impacted_section}"
+    );
+}
+
+#[test]
+fn diff_preserves_displaced_allocation_targets_cascading_power_and_budget_edge_cases() {
+    let base_dir = TempDir::new().expect("create base dir");
+    let head_dir = TempDir::new().expect("create head dir");
+
+    let write_scenario = |root: &Path, is_head: bool| {
+        write_file(
+            root,
+            "arction.yaml",
+            r#"
+schema_version: 1
+project:
+  id: edge-cases
+  name: Edge Cases
+"#,
+        );
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-change
+    name: Change Team
+    github_team: "@auto-ee/change"
+  - id: team-old-node
+    name: Old Node Team
+    github_team: "@auto-ee/old-node"
+  - id: team-new-node
+    name: New Node Team
+    github_team: "@auto-ee/new-node"
+  - id: team-old-iface
+    name: Old Interface Team
+    github_team: "@auto-ee/old-iface"
+  - id: team-subch
+    name: SubChannel Team
+    github_team: "@auto-ee/subch"
+  - id: team-leaf-node
+    name: Leaf Node Team
+    github_team: "@auto-ee/leaf-node"
+domains:
+  - id: domain-change
+    name: Change
+    default_owner: team-change
+  - id: domain-old-node
+    name: Old Node
+    default_owner: team-old-node
+  - id: domain-new-node
+    name: New Node
+    default_owner: team-new-node
+  - id: domain-old-iface
+    name: Old Interface
+    default_owner: team-old-iface
+  - id: domain-subch
+    name: SubChannel
+    default_owner: team-subch
+  - id: domain-leaf-node
+    name: Leaf Node
+    default_owner: team-leaf-node
+"#,
+        );
+        write_file(
+            root,
+            "logical/funcs.yaml",
+            r#"
+functions:
+  - id: fn-mover
+    name: Mover Function
+    domain: domain-change
+  - id: fn-src
+    name: Source Function
+    domain: domain-old-iface
+  - id: fn-dst
+    name: Dest Function
+    domain: domain-new-node
+interfaces:
+  - id: if-old
+    name: Old Interface
+    kind: service
+    producer: fn-src
+    consumers:
+      - fn-dst
+    avg_mbps: 20.0
+    peak_mbps: 40.0
+    domain: domain-old-iface
+  - id: if-new
+    name: New Interface
+    kind: service
+    producer: fn-mover
+    consumers:
+      - fn-dst
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+    domain: domain-change
+"#,
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            if is_head {
+                r#"
+nodes:
+  - id: node-old
+    name: Old Node
+    kind: ecu
+    domain: domain-old-node
+    voltage_v: 12.0
+  - id: node-new
+    name: New Node
+    kind: ecu
+    domain: domain-new-node
+    voltage_v: 12.0
+  - id: node-pdu
+    name: Front PDU
+    kind: pdu
+    domain: domain-change
+    voltage_v: 12.0
+    description: Updated PDU spec
+  - id: node-leaf
+    name: Leaf Actuator
+    kind: actuator
+    domain: domain-leaf-node
+    voltage_v: 12.0
+"#
+            } else {
+                r#"
+nodes:
+  - id: node-old
+    name: Old Node
+    kind: ecu
+    domain: domain-old-node
+    voltage_v: 12.0
+  - id: node-new
+    name: New Node
+    kind: ecu
+    domain: domain-new-node
+    voltage_v: 12.0
+  - id: node-pdu
+    name: Front PDU
+    kind: pdu
+    domain: domain-change
+    voltage_v: 12.0
+  - id: node-leaf
+    name: Leaf Actuator
+    kind: actuator
+    domain: domain-leaf-node
+    voltage_v: 12.0
+"#
+            },
+        );
+        // Unbounded -> bounded network (`net-main`) + removed 0%-load network (`net-unused`)
+        write_file(
+            root,
+            "physical/networks/nets.yaml",
+            if is_head {
+                r#"
+networks:
+  - id: net-main
+    name: Main Net
+    technology: ethernet
+    max_bandwidth_mbps: 100.0
+    domain: domain-change
+links:
+  - id: link-old
+    name: Old Link
+    from_node: node-old
+    network: net-main
+    domain: domain-change
+  - id: link-new
+    name: New Link
+    from_node: node-new
+    network: net-main
+    domain: domain-change
+"#
+            } else {
+                r#"
+networks:
+  - id: net-main
+    name: Main Net
+    technology: ethernet
+    domain: domain-change
+  - id: net-unused
+    name: Unused Net
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-change
+links:
+  - id: link-old
+    name: Old Link
+    from_node: node-old
+    network: net-main
+    domain: domain-change
+  - id: link-new
+    name: New Link
+    from_node: node-new
+    network: net-main
+    domain: domain-change
+"#
+            },
+        );
+        // Cascading power: rail-12v -> ch-main (team-change) -> node-pdu (team-change)
+        //   -> ch-sub (team-subch) -> node-leaf (team-leaf-node)
+        // Also zero-load channel `ch-zero` changes max_power_w (50W -> 20W).
+        write_file(
+            root,
+            "physical/power/power.yaml",
+            if is_head {
+                r#"
+power_rails:
+  - id: rail-12v
+    name: 12V Rail
+    voltage_v: 12.0
+    max_power_w: 500.0
+    domain: domain-change
+power_channels:
+  - id: ch-main
+    name: Main Feed
+    source: rail-12v
+    targets:
+      - node-pdu
+    max_power_w: 150.0
+    domain: domain-change
+  - id: ch-sub
+    name: Sub Feed
+    source: node-pdu
+    targets:
+      - node-leaf
+    max_power_w: 80.0
+    domain: domain-subch
+  - id: ch-zero
+    name: Zero Load Feed
+    source: rail-12v
+    targets:
+      - node-old
+    max_power_w: 20.0
+    domain: domain-change
+"#
+            } else {
+                r#"
+power_rails:
+  - id: rail-12v
+    name: 12V Rail
+    voltage_v: 12.0
+    max_power_w: 500.0
+    domain: domain-change
+power_channels:
+  - id: ch-main
+    name: Main Feed
+    source: rail-12v
+    targets:
+      - node-pdu
+    max_power_w: 200.0
+    domain: domain-change
+  - id: ch-sub
+    name: Sub Feed
+    source: node-pdu
+    targets:
+      - node-leaf
+    max_power_w: 80.0
+    domain: domain-subch
+  - id: ch-zero
+    name: Zero Load Feed
+    source: rail-12v
+    targets:
+      - node-old
+    max_power_w: 50.0
+    domain: domain-change
+"#
+            },
+        );
+        // Retarget alloc-mover from node-old -> node-new, and route-1 from if-old -> if-new
+        write_file(
+            root,
+            "allocations/alloc.yaml",
+            if is_head {
+                r#"
+function_allocations:
+  - id: alloc-mover
+    function: fn-mover
+    node: node-new
+    domain: domain-change
+  - id: alloc-src
+    function: fn-src
+    node: node-old
+    domain: domain-old-iface
+  - id: alloc-dst
+    function: fn-dst
+    node: node-new
+    domain: domain-new-node
+interface_routes:
+  - id: route-1
+    interface: if-new
+    path:
+      - net-main
+    domain: domain-change
+"#
+            } else {
+                r#"
+function_allocations:
+  - id: alloc-mover
+    function: fn-mover
+    node: node-old
+    domain: domain-change
+  - id: alloc-src
+    function: fn-src
+    node: node-old
+    domain: domain-old-iface
+  - id: alloc-dst
+    function: fn-dst
+    node: node-new
+    domain: domain-new-node
+interface_routes:
+  - id: route-1
+    interface: if-old
+    path:
+      - net-main
+    domain: domain-change
+"#
+            },
+        );
+    };
+
+    write_scenario(base_dir.path(), false);
+    write_scenario(head_dir.path(), true);
+
+    let json_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        json_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&json_out.stdout).expect("valid JSON");
+
+    // 1. Displaced FunctionAllocation node owner (team-old-node), displaced InterfaceRoute
+    //    interface owner (team-old-iface), downstream cascading PowerChannel owner (team-subch),
+    //    and downstream leaf Node owner (team-leaf-node) must all be indirectly impacted.
+    let impacted_ids: Vec<&str> = report["impacted_teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["team_id"].as_str())
+        .collect();
+    for expected in [
+        "team-old-node",
+        "team-new-node",
+        "team-old-iface",
+        "team-subch",
+        "team-leaf-node",
+    ] {
+        assert!(
+            impacted_ids.contains(&expected),
+            "expected '{expected}' in impacted_teams, got: {impacted_ids:?}"
+        );
+    }
+
+    // 2. Unbounded -> bounded net-main must have null delta_peak_utilization_pct (not +40pp)
+    let net_main = report["budgets"]["network"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "net-main")
+        .expect("net-main delta");
+    assert!(net_main["before_peak_utilization_pct"].is_null());
+    assert!(net_main["after_peak_utilization_pct"].as_f64().is_some());
+    assert!(
+        net_main["delta_peak_utilization_pct"].is_null(),
+        "unbounded -> bounded must not fabricate a utilization pp delta"
+    );
+
+    // 3. Zero-load ch-zero max_power_w limit change must produce a PowerBudgetDelta
+    let ch_zero = report["budgets"]["power"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "ch-zero" && d["mode"] == "normal")
+        .expect("ch-zero limit change should emit PowerBudgetDelta");
+    assert_approx(ch_zero["before_max_power_w"].as_f64().unwrap(), 50.0, "ch-zero before max W");
+    assert_approx(ch_zero["after_max_power_w"].as_f64().unwrap(), 20.0, "ch-zero after max W");
+
+    // 4. Markdown must not contain `-0.0` (e.g. from removed 0% net-unused) or misleading `(+0.00 W)`
+    let md_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(md_out.status.success());
+    let md = String::from_utf8(md_out.stdout).expect("utf-8 markdown");
+    assert!(
+        !md.contains("-0.0"),
+        "markdown must not emit negative zero (-0.0), got:\n{md}"
+    );
+    assert!(
+        !md.contains("(+0.00 W)"),
+        "markdown must not emit misleading (+0.00 W) for power limit changes, got:\n{md}"
+    );
+    assert!(
+        md.contains("max power 50.00 W -> 20.00 W"),
+        "expected power limit change explanation in impacted teams, got:\n{md}"
+    );
+}

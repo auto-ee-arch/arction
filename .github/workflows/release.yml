@@ -1,4 +1,4 @@
-name: Release arction-cli
+name: Release Arction
 
 on:
   push:
@@ -7,12 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v0.1.0) for dry-run packaging"
+        description: "Release version tag (e.g. v0.3.0) for dry-run packaging"
         required: true
         type: string
 
 permissions:
   contents: write
+
+env:
+  NODE_VERSION: "22"
 
 jobs:
   build-cli:
@@ -97,9 +100,62 @@ jobs:
           path: dist/arction-cli-${{ steps.version.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
           if-no-files-found: error
 
+  build-pages-ui:
+    name: Build arction-pages-ui static bundle
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          source scripts/release/common.sh
+          version="$(normalize_release_version "${INPUT_VERSION:-$GITHUB_REF_NAME}")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js with pnpm store cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build static Pages viewer bundle
+        run: pnpm --filter @arction/pages build
+
+      - name: Package arction-pages-ui static archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/release/package-pages-ui.sh \
+            --version "${{ steps.version.outputs.version }}" \
+            --dist-dir apps/pages/dist \
+            --out-dir dist
+
+      - name: Upload arction-pages-ui archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arction-pages-ui
+          path: dist/arction-pages-ui-${{ steps.version.outputs.version }}.tar.gz
+          if-no-files-found: error
+
   publish-release:
     name: Generate checksums and publish release
-    needs: [build-cli]
+    needs: [build-cli, build-pages-ui]
     runs-on: ubuntu-24.04
 
     steps:
@@ -113,24 +169,37 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Generate and verify SHA256SUMS manifest
+      - name: Download built Pages UI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: arction-pages-ui
+          path: dist
+
+      - name: Generate and verify SHA256SUMS manifests
         id: checksums
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/release/generate-checksums.sh \
             --version "${{ needs.build-cli.outputs.version }}" \
-            --dir dist
+            --dir dist \
+            --prefix arction-cli
+          bash scripts/release/generate-checksums.sh \
+            --version "${{ needs.build-cli.outputs.version }}" \
+            --dir dist \
+            --prefix arction-pages-ui
           ls -la dist
 
       - name: Upload aggregated release assets
         uses: actions/upload-artifact@v4
         with:
-          name: arction-cli-release-${{ needs.build-cli.outputs.version }}
+          name: arction-release-${{ needs.build-cli.outputs.version }}
           path: |
             dist/arction-cli-*.tar.gz
             dist/arction-cli-*.zip
             dist/arction-cli-*-SHA256SUMS.txt
+            dist/arction-pages-ui-*.tar.gz
+            dist/arction-pages-ui-*-SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -146,6 +215,8 @@ jobs:
             "dist/arction-cli-${RELEASE_TAG}-linux-aarch64.tar.gz"
             "dist/arction-cli-${RELEASE_TAG}-windows-x86_64.zip"
             "dist/arction-cli-${RELEASE_TAG}-SHA256SUMS.txt"
+            "dist/arction-pages-ui-${RELEASE_TAG}.tar.gz"
+            "dist/arction-pages-ui-${RELEASE_TAG}-SHA256SUMS.txt"
           )
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber

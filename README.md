@@ -24,7 +24,7 @@ arction/
 │   ├── pages/          # Static read-only web viewer for GitHub Pages
 │   └── desktop/        # Tauri v2 desktop application (local authoring & live reload)
 ├── scripts/
-│   └── release/        # Cross-platform arction-cli archive packaging and SHA-256 scripts
+│   └── release/        # Cross-platform arction-cli & arction-pages-ui packaging and SHA-256 scripts
 ├── tests/              # Cross-component E2E tests and shared YAML fixtures
 └── .github/            # CI, release pipelines, and reusable workflows
 ```
@@ -54,6 +54,9 @@ cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --che
 # Compile an Architecture Project (plus optional .arction/views/*.layout.yaml overrides) into model.json
 cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out apps/pages/public/model.json
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
+
+# Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v0.3.0.tar.gz --out dist-site
 ```
 
 `arction-cli check` validates an Architecture Project and reports quantitative **Budgets** (human-readable or JSON) with configurable `Warning` / `Error` thresholds and rule severities in `arction.yaml`:
@@ -65,7 +68,7 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pag
 - **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
 - **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and exits non-zero with a line diff in `--check` mode whenever `.github/CODEOWNERS` drifts out of date.
 - **Semantic Diff & Impacted Teams (`diff --base <ref|dir> --head <ref|dir>`)**: Compares two **Architecture Project** revisions (local directories, Git refs, or mixed ref-vs-working-tree via `--repo`) to emit deterministic JSON or PR-ready Markdown reports covering entity additions/modifications/deletions across all four layers, before→after Network/Link, per-**PowerMode** PowerRail/PowerChannel, and Node/ComputePartition **Budget** deltas (highlighting newly introduced or resolved `Warning`/`Error` states), and separated Direct Changes (**Owners**) vs. indirectly Impacted **Teams** with causal explanations.
-- **Static Pages Bundle Compiler (`build-pages [path] --out <file|dir>`)**: Compiles an **Architecture Project** plus any decoupled `.arction/views/*.layout.yaml` coordinate overrides into a deterministic, host-path-free `model.json` bundle containing all four layers, resolved **Owners**, pre-computed Network/Power/Compute **Budgets** across all **PowerModes**, diagnostics, and upstream/downstream traceability indexes.
+- **Static Pages Bundle Compiler (`build-pages [path] [--ui-bundle <dir|tar.gz>] --out <file|dir>`)**: Compiles an **Architecture Project** plus any decoupled `.arction/views/*.layout.yaml` coordinate overrides into a deterministic, host-path-free `model.json` bundle containing all four layers, resolved **Owners**, pre-computed Network/Power/Compute **Budgets** across all **PowerModes**, diagnostics, and upstream/downstream traceability indexes. When `--ui-bundle <path>` is provided (either an unpacked `apps/pages/dist` directory or a release `arction-pages-ui-<tag>.tar.gz` archive), `build-pages` safely unpacks the UI assets into `--out <dir>`, writes the compiled `model.json` and `.nojekyll`, and produces a ready-to-deploy static site that works cleanly under any repository sub-path (e.g., `/<repo-name>/`).
 
 ### Static Read-Only Pages Viewer (`packages/ui` & `apps/pages`)
 
@@ -110,13 +113,48 @@ On each pull request, `pr-review.yml`:
 - Creates or updates a single sticky PR comment showing validation status, highlighted `Warning` and `Error` diagnostics, semantic entity diffs, before→after **Budget** deltas, Direct Changes, and indirectly Impacted **Teams** with `@mention` handles (and optionally calls the GitHub Pull Requests API when `auto_request_reviewers: true`).
 - Fails the check on `Error` diagnostics or stale `CODEOWNERS` (when enabled), while passing with highlighted `Warnings`.
 
-### Prebuilt CLI Releases (`release.yml`)
+### Reusable GitHub Pages Deployment Workflow (`deploy-pages.yml`)
 
-Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which builds and publishes checksummed prebuilt `arction-cli` archives for:
+Consumer architecture repositories can publish an interactive, read-only GitHub Pages site with zero Rust or Node.js toolchain installation by calling `.github/workflows/deploy-pages.yml`:
+
+```yaml
+name: Deploy Architecture Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  arction-pages:
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v0.3.0
+    with:
+      version: v0.3.0
+      project_path: "."
+      # Optional: override for GHES or air-gapped internal artifact mirrors
+      # release_base_url: "https://artifacts.corp.internal/arction/releases"
+```
+
+On each run, `deploy-pages.yml`:
+- Downloads and SHA-256 verifies both the pinned `arction-cli` binary and `arction-pages-ui` static web archive from `<release_base_url>/<version>/` (defaulting to GitHub Releases).
+- Assembles the static GitHub Pages directory via `arction-cli build-pages --ui-bundle <archive> --out <dir>` with relative asset paths so the site loads cleanly under any GitHub Pages repository sub-path (`/<repo-name>/`) with zero external network dependencies.
+- Uploads the assembled site artifact (`actions/upload-pages-artifact`) and deploys to GitHub Pages (`actions/deploy-pages`).
+
+### Prebuilt Releases (`release.yml`)
+
+Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which builds and publishes checksummed prebuilt `arction-cli` binaries and the `arction-pages-ui` static bundle:
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)
 - Windows `x86_64` (`arction-cli-<tag>-windows-x86_64.zip`)
-- Unified SHA-256 manifest (`arction-cli-<tag>-SHA256SUMS.txt`)
+- CLI SHA-256 manifest (`arction-cli-<tag>-SHA256SUMS.txt`)
+- Static Pages UI bundle (`arction-pages-ui-<tag>.tar.gz`)
+- Pages UI SHA-256 manifest (`arction-pages-ui-<tag>-SHA256SUMS.txt`)
 
 ### Continuous Integration (`ci.yml`)
 

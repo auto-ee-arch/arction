@@ -117,11 +117,39 @@ impl ThresholdConfig {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct PowerBudgetConfig {
+    #[serde(default)]
+    pub warning_pct: Option<f64>,
+    #[serde(default)]
+    pub error_pct: Option<f64>,
+    #[serde(default)]
+    pub modes: BTreeMap<String, ThresholdConfig>,
+}
+
+impl PowerBudgetConfig {
+    pub fn base_thresholds(&self) -> (f64, f64) {
+        (
+            self.warning_pct.unwrap_or(80.0),
+            self.error_pct.unwrap_or(95.0),
+        )
+    }
+
+    pub fn mode_thresholds(&self, mode: &str) -> (f64, f64) {
+        let (base_warn, base_err) = self.base_thresholds();
+        match self.modes.get(mode) {
+            Some(cfg) => cfg.resolve(base_warn, base_err),
+            None => (base_warn, base_err),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BudgetConfig {
     #[serde(default)]
     pub network: ThresholdConfig,
     #[serde(default)]
-    pub power: ThresholdConfig,
+    pub power: PowerBudgetConfig,
     #[serde(default)]
     pub compute: ThresholdConfig,
 }
@@ -132,7 +160,7 @@ impl BudgetConfig {
     }
 
     pub fn power_thresholds(&self) -> (f64, f64) {
-        self.power.resolve(80.0, 95.0)
+        self.power.base_thresholds()
     }
 
     pub fn compute_thresholds(&self) -> (f64, f64) {
@@ -386,6 +414,15 @@ pub struct NetworksFile {
     pub links: Vec<Link>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PowerLimit {
+    #[serde(default)]
+    pub max_current_a: Option<f64>,
+    #[serde(default)]
+    pub max_power_w: Option<f64>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PowerRail {
@@ -396,6 +433,8 @@ pub struct PowerRail {
     pub max_current_a: Option<f64>,
     #[serde(default)]
     pub max_power_w: Option<f64>,
+    #[serde(default)]
+    pub mode_limits: BTreeMap<String, PowerLimit>,
     #[serde(default)]
     pub domain: Option<String>,
     #[serde(default)]
@@ -418,6 +457,8 @@ pub struct PowerChannel {
     pub max_current_a: Option<f64>,
     #[serde(default)]
     pub max_power_w: Option<f64>,
+    #[serde(default)]
+    pub mode_limits: BTreeMap<String, PowerLimit>,
     #[serde(default)]
     pub efficiency: Option<f64>,
     #[serde(default)]

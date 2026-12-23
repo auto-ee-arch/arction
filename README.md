@@ -36,6 +36,12 @@ cargo run -p arction-cli -- check tests/fixtures/minimal-project
 cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 ```
 
+`arction-cli check` validates an Architecture Project and reports quantitative **Budgets** (human-readable or JSON) with configurable `Warning` / `Error` thresholds and rule severities in `arction.yaml`:
+
+- **Structure, References & Ownership**: Schema version, slug IDs, cross-file references, and `Domain` → `Team` owner inheritance.
+- **Network Budget**: Intra-`Node` zero-load handling, unique shortest multi-hop path inference across gateways/switches, explicit `path` overrides, and per-`Network`/per-`Link` average & peak bandwidth utilization.
+- **Multi-Mode Power Budget**: Default (`sleep`, `standby`, `normal`, `peak`) or project-customized `power_modes`, per-mode `power_w` / `current_a` draw, arbitrarily nested cascading `PowerChannel` → `PowerRail` rollup with optional DC-DC `efficiency`, N-1 worst-case 100% sizing by default on multi-fed redundant `Nodes` (or explicit `share_ratio`), per-mode capacity limits (`mode_limits`, e.g., `sleep` dark-current budgets), and blocking `Error` diagnostics for power topology cycles and voltage-domain mismatches.
+
 ### Local Development & Verification
 
 Run natively (requires Rust toolchain and `pnpm@10.6.5`):

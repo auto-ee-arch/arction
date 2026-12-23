@@ -4,6 +4,7 @@ use crate::model::{
     Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
 };
 use crate::network_budget::evaluate_network_budget;
+use crate::power_budget::evaluate_power_budget;
 use crate::validator::validate_project;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -195,6 +196,9 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     let network_budget = evaluate_network_budget(&project);
     diagnostics.extend(network_budget.diagnostics);
 
+    let power_budget = evaluate_power_budget(&project);
+    diagnostics.extend(power_budget.diagnostics);
+
     let counts = EntityCounts {
         teams: project.teams.len(),
         domains: project.domains.len(),
@@ -216,6 +220,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
         validation.resolved_owners,
         BudgetReport {
             network: network_budget.report,
+            power: power_budget.report,
         },
         diagnostics,
     )

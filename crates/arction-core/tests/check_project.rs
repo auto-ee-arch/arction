@@ -114,6 +114,28 @@ functions:
     domain: domain-a
 "#,
     );
+    write_file(
+        &root,
+        "physical/nodes/ecu.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: ecu
+    domain: domain-a
+"#,
+    );
+    write_file(
+        &root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - id: alloc-a
+    function: fn-a
+    node: node-a
+    domain: domain-a
+"#,
+    );
 
     let ok_report = check_project(&root);
     assert_eq!(ok_report.status, CheckStatus::Ok);

@@ -275,7 +275,8 @@ pub struct Interface {
     pub id: String,
     pub name: String,
     pub kind: InterfaceKind,
-    pub producer: String,
+    #[serde(default)]
+    pub producer: Option<String>,
     #[serde(default)]
     pub consumers: Vec<String>,
     #[serde(default)]

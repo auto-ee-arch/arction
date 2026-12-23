@@ -6,6 +6,8 @@ const MANIFEST_FILENAME: &str = "arction.yaml";
 const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
+    "unallocated_function",
+    "interface_missing_producer",
     "interface_no_consumers",
     "network_budget_warning",
     "network_budget_exceeded",
@@ -15,6 +17,10 @@ const CONFIGURABLE_RULES: &[&str] = &[
     "power_rail_budget_exceeded",
     "power_channel_budget_warning",
     "power_channel_budget_exceeded",
+    "compute_node_budget_warning",
+    "compute_node_budget_exceeded",
+    "compute_partition_budget_warning",
+    "compute_partition_budget_exceeded",
 ];
 
 pub struct ValidationOutput {
@@ -754,15 +760,17 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
         );
-        if !function_ids.contains(s.item.producer.as_str()) {
-            push_dangling(
-                diagnostics,
-                &s.file,
-                &s.item.id,
-                "producer",
-                "LogicalFunction",
-                &s.item.producer,
-            );
+        if let Some(producer) = s.item.producer.as_deref().filter(|p| !p.trim().is_empty()) {
+            if !function_ids.contains(producer) {
+                push_dangling(
+                    diagnostics,
+                    &s.file,
+                    &s.item.id,
+                    "producer",
+                    "LogicalFunction",
+                    producer,
+                );
+            }
         }
         for consumer in &s.item.consumers {
             if !function_ids.contains(consumer.as_str()) {
@@ -907,6 +915,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         }
     }
 
+    let mut allocated_functions: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for s in &project.function_allocations {
         check_owner_and_domain_refs(
             diagnostics,
@@ -926,6 +935,25 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 "LogicalFunction",
                 &s.item.function,
             );
+        } else if let Some((first_alloc_id, first_file)) =
+            allocated_functions.get(s.item.function.as_str())
+        {
+            diagnostics.push(Diagnostic {
+                code: "duplicate_function_allocation".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "LogicalFunction '{}' is already allocated by FunctionAllocation '{}' in {first_file}",
+                    s.item.function, first_alloc_id
+                ),
+                file: Some(s.file.clone()),
+                line: None,
+                entity_id: Some(s.item.id.clone()),
+            });
+        } else {
+            allocated_functions.insert(
+                s.item.function.as_str(),
+                (s.item.id.as_str(), s.file.as_str()),
+            );
         }
         if !node_ids.contains(s.item.node.as_str()) {
             push_dangling(
@@ -936,19 +964,42 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 "Node",
                 &s.item.node,
             );
-        } else if let Some(partition) = s.item.partition.as_deref() {
-            let valid = node_partitions
-                .get(s.item.node.as_str())
-                .is_some_and(|parts| parts.contains(partition));
-            if !valid {
-                push_dangling(
-                    diagnostics,
-                    &s.file,
-                    &s.item.id,
-                    "partition",
-                    "ComputePartition",
-                    partition,
-                );
+        } else {
+            let parts = node_partitions.get(s.item.node.as_str());
+            match s.item.partition.as_deref() {
+                Some(partition) => {
+                    let valid = parts.is_some_and(|ps| ps.contains(partition));
+                    if !valid {
+                        push_dangling(
+                            diagnostics,
+                            &s.file,
+                            &s.item.id,
+                            "partition",
+                            "ComputePartition",
+                            partition,
+                        );
+                    }
+                }
+                None => {
+                    if let Some(ps) = parts {
+                        if !ps.is_empty() {
+                            let available: Vec<&str> = ps.iter().copied().collect();
+                            diagnostics.push(Diagnostic {
+                                code: "missing_compute_partition".to_string(),
+                                severity: Severity::Error,
+                                message: format!(
+                                    "FunctionAllocation '{}' targets partitioned Node '{}' without specifying a 'partition' (available: {})",
+                                    s.item.id,
+                                    s.item.node,
+                                    available.join(", ")
+                                ),
+                                file: Some(s.file.clone()),
+                                line: None,
+                                entity_id: Some(s.item.id.clone()),
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -1150,6 +1201,57 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                     severity,
                     message: format!(
                         "Domain '{}' has no default_owner; elements in this domain must declare an explicit owner",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
+    }
+
+    if let Some(severity) = rule_severity(project, "unallocated_function", Severity::Warning) {
+        let allocated_fns: BTreeSet<&str> = project
+            .function_allocations
+            .iter()
+            .map(|a| a.item.function.as_str())
+            .collect();
+        let mut seen_fns: BTreeSet<&str> = BTreeSet::new();
+        for s in &project.functions {
+            if !seen_fns.insert(s.item.id.as_str()) {
+                continue;
+            }
+            if !allocated_fns.contains(s.item.id.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "unallocated_function".to_string(),
+                    severity,
+                    message: format!(
+                        "LogicalFunction '{}' is not allocated to any Node",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
+    }
+
+    if let Some(severity) = rule_severity(project, "interface_missing_producer", Severity::Warning)
+    {
+        for s in &project.interfaces {
+            let has_producer = s
+                .item
+                .producer
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty());
+            if !has_producer {
+                diagnostics.push(Diagnostic {
+                    code: "interface_missing_producer".to_string(),
+                    severity,
+                    message: format!(
+                        "Interface '{}' declares no producer LogicalFunction",
                         s.item.id
                     ),
                     file: Some(s.file.clone()),

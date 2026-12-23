@@ -514,7 +514,12 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             continue;
         };
 
-        let producer_node = fn_to_node.get(iface.item.producer.as_str()).copied();
+        let producer_id = iface
+            .item
+            .producer
+            .as_deref()
+            .filter(|p| !p.trim().is_empty());
+        let producer_node = producer_id.and_then(|p| fn_to_node.get(p).copied());
         let explicit_routes = routes_by_interface
             .get(iface.item.id.as_str())
             .map(Vec::as_slice)
@@ -526,13 +531,20 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let kind = match producer_node {
             None => {
                 for route in explicit_routes {
+                    let message = match producer_id {
+                        Some(pid) => format!(
+                            "InterfaceRoute '{}' targets Interface '{}' whose producer LogicalFunction '{}' is not allocated to any Node",
+                            route.item.id, iface.item.id, pid
+                        ),
+                        None => format!(
+                            "InterfaceRoute '{}' targets Interface '{}' which declares no producer LogicalFunction",
+                            route.item.id, iface.item.id
+                        ),
+                    };
                     diagnostics.push(Diagnostic {
                         code: "invalid_interface_route".to_string(),
                         severity: Severity::Error,
-                        message: format!(
-                            "InterfaceRoute '{}' targets Interface '{}' whose producer LogicalFunction '{}' is not allocated to any Node",
-                            route.item.id, iface.item.id, iface.item.producer
-                        ),
+                        message,
                         file: Some(route.file.clone()),
                         line: None,
                         entity_id: Some(route.item.id.clone()),

@@ -666,7 +666,7 @@ interfaces:
     let report: Value = serde_json::from_slice(&out1.stdout).expect("valid JSON");
     assert_eq!(report["status"], "warning");
     assert_eq!(report["summary"]["errors"], 0);
-    assert_eq!(report["summary"]["warnings"], 2);
+    assert_eq!(report["summary"]["warnings"], 3);
 
     let diags = report["diagnostics"].as_array().unwrap();
     assert!(diags.iter().any(|d| {
@@ -681,8 +681,14 @@ interfaces:
             && d["file"] == "model/logical/part1.yaml"
             && d["entity_id"] == "if-unused"
     }));
+    assert!(diags.iter().any(|d| {
+        d["code"] == "unallocated_function"
+            && d["severity"] == "warning"
+            && d["file"] == "model/logical/part1.yaml"
+            && d["entity_id"] == "fn-producer"
+    }));
 
-    // Escalate domain_missing_default_owner to error and silence interface_no_consumers
+    // Escalate domain_missing_default_owner to error and silence interface_no_consumers + unallocated_function
     write_file(
         root,
         "arction.yaml",
@@ -694,6 +700,7 @@ paths:
 rules:
   domain_missing_default_owner: error
   interface_no_consumers: off
+  unallocated_function: off
 "#,
     );
 

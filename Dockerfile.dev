@@ -1,0 +1,31 @@
+FROM rust:1.85-bookworm
+
+ARG UID=1000
+ARG GID=1000
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    pkg-config \
+    libssl-dev \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g pnpm@10.6.5 \
+    && rustup component add rustfmt clippy \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -g "${GID}" dev \
+    && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
+    && mkdir -p /workspace /cache/cargo /cache/pnpm/store /cache/target \
+    && chown -R "${UID}:${GID}" /workspace /cache
+
+ENV CARGO_HOME=/cache/cargo \
+    PNPM_HOME=/cache/pnpm \
+    npm_config_store_dir=/cache/pnpm/store \
+    PATH="/cache/pnpm:/cache/cargo/bin:/usr/local/cargo/bin:${PATH}"
+
+RUN printf 'export PATH="/cache/pnpm:/cache/cargo/bin:/usr/local/cargo/bin:$PATH"\n' > /etc/profile.d/arction-path.sh
+
+USER dev
+WORKDIR /workspace

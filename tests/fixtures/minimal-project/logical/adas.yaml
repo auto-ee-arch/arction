@@ -1,0 +1,17 @@
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+  - id: fn-planning
+    name: Planning
+    domain: domain-adas
+interfaces:
+  - id: if-object-list
+    name: Object List
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 10.0
+    peak_mbps: 20.0

@@ -1,0 +1,13 @@
+networks:
+  - id: net-eth-backbone
+    name: Ethernet Backbone
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+links:
+  - id: link-ccu-eth
+    name: CCU Ethernet Link
+    from_node: node-ccu
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform

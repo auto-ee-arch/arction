@@ -1,0 +1,14 @@
+power_rails:
+  - id: rail-12v-main
+    name: 12V Main Rail
+    voltage_v: 12.0
+    max_current_a: 150.0
+    domain: domain-platform
+power_channels:
+  - id: ch-ccu-feed
+    name: CCU Supply Channel
+    source: rail-12v-main
+    targets:
+      - node-ccu
+    max_current_a: 30.0
+    domain: domain-platform

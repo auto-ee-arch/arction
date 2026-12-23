@@ -1,0 +1,24 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: arction-dev:latest
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - arction_cargo_cache:/cache/cargo
+      - arction_pnpm_cache:/cache/pnpm
+    environment:
+      CARGO_HOME: /cache/cargo
+      PNPM_HOME: /cache/pnpm
+      npm_config_store_dir: /cache/pnpm/store
+    stdin_open: true
+    tty: true
+
+volumes:
+  arction_cargo_cache:
+  arction_pnpm_cache:

@@ -1,0 +1,156 @@
+name: Release arction-cli
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v0.1.0) for dry-run packaging"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-cli:
+    name: Build arction-cli (${{ matrix.os }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            archive_ext: tar.gz
+            binary_name: arction-cli
+          - os: linux
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            archive_ext: tar.gz
+            binary_name: arction-cli
+          - os: windows
+            arch: x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+            binary_name: arction-cli.exe
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          source scripts/release/common.sh
+          version="$(normalize_release_version "${INPUT_VERSION:-$GITHUB_REF_NAME}")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Install musl tools (Linux)
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust toolchain target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "${{ matrix.target }}"
+
+      - name: Build release arction-cli binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${{ matrix.target }}" -p arction-cli
+
+      - name: Package checksummed release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/release/package-cli.sh \
+            --version "${{ steps.version.outputs.version }}" \
+            --os "${{ matrix.os }}" \
+            --arch "${{ matrix.arch }}" \
+            --binary "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" \
+            --out-dir dist
+
+      - name: Upload built archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arction-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/arction-cli-${{ steps.version.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate checksums and publish release
+    needs: [build-cli]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: arction-cli-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate and verify SHA256SUMS manifest
+        id: checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/release/generate-checksums.sh \
+            --version "${{ needs.build-cli.outputs.version }}" \
+            --dir dist
+          ls -la dist
+
+      - name: Upload aggregated release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: arction-cli-release-${{ needs.build-cli.outputs.version }}
+          path: |
+            dist/arction-cli-*.tar.gz
+            dist/arction-cli-*.zip
+            dist/arction-cli-*-SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build-cli.outputs.version }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "dist/arction-cli-${RELEASE_TAG}-linux-x86_64.tar.gz"
+            "dist/arction-cli-${RELEASE_TAG}-linux-aarch64.tar.gz"
+            "dist/arction-cli-${RELEASE_TAG}-windows-x86_64.zip"
+            "dist/arction-cli-${RELEASE_TAG}-SHA256SUMS.txt"
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --title "Arction ${RELEASE_TAG}" \
+              --generate-notes
+          fi

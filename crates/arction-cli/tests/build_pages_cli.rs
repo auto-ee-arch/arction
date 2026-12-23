@@ -566,3 +566,285 @@ fn build_pages_accepts_comment_only_layout_yaml_and_rejects_duplicate_empty_layo
         "expected duplicate layout override error, got: {stderr}"
     );
 }
+
+#[test]
+fn build_pages_supports_switch_nodes_and_explicit_network_topology() {
+    let project = create_pages_fixture_project(false);
+    write_file(
+        project.path(),
+        "physical/nodes/hardware.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.01
+      normal:
+        power_w: 60.0
+    partitions:
+      - id: part-adas
+        name: ADAS SoC
+        compute_capacity:
+          cpu_cores: 8.0
+          ram_mb: 2048.0
+          npu_tops: 100.0
+  - id: node-eth-switch
+    name: Central Ethernet Switch
+    kind: switch
+    domain: domain-platform
+  - id: node-zcu-front
+    name: Front Zone Controller
+    kind: zone_controller
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.005
+      normal:
+        power_w: 20.0
+    compute_capacity:
+      cpu_cores: 4.0
+      ram_mb: 1024.0
+"#,
+    );
+    write_file(
+        project.path(),
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - id: net-eth-backbone
+    name: Ethernet Backbone
+    technology: automotive_ethernet_10g
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: net-canfd-zone
+    name: Zonal CAN-FD Bus
+    technology: can_fd
+    topology: bus
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - id: link-ccu-eth
+    name: CCU to Switch
+    from_node: node-ccu
+    to_node: node-eth-switch
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-zcu-eth
+    name: ZCU to Switch
+    from_node: node-zcu-front
+    to_node: node-eth-switch
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+"#,
+    );
+
+    let out_dir = TempDir::new().expect("out dir");
+    let res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "expected build-pages to succeed with switch node and network topology, stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["summary"]["errors"], 0);
+
+    let nodes = doc["model"]["nodes"].as_array().unwrap();
+    let switch_node = nodes
+        .iter()
+        .find(|n| n["id"] == "node-eth-switch")
+        .expect("switch node in bundle");
+    assert_eq!(switch_node["kind"], "switch");
+
+    let networks = doc["model"]["networks"].as_array().unwrap();
+    let eth_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-eth-backbone")
+        .expect("eth network in bundle");
+    assert_eq!(eth_net["topology"], "switched");
+    let can_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-canfd-zone")
+        .expect("can network in bundle");
+    assert_eq!(can_net["topology"], "bus");
+
+    // Interface routed through node-eth-switch charges both P2P links and net-eth-backbone once
+    assert_eq!(
+        doc["budgets"]["network"]["networks"]["net-eth-backbone"]["peak_mbps"],
+        750.0
+    );
+    assert_eq!(
+        doc["budgets"]["network"]["links"]["link-ccu-eth"]["peak_mbps"],
+        750.0
+    );
+    assert_eq!(
+        doc["budgets"]["network"]["links"]["link-zcu-eth"]["peak_mbps"],
+        750.0
+    );
+}
+
+#[test]
+fn build_pages_serializes_integrated_switch_ports_and_inferred_network_topology() {
+    let project = TempDir::new().expect("project dir");
+    write_file(project.path(), "arction.yaml", "schema_version: 1\n");
+    write_file(
+        project.path(),
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        project.path(),
+        "physical/nodes/hardware.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        phy: 10GBASE-T1
+        max_bandwidth_mbps: 10000.0
+  - id: node-eth-switch
+    name: Integrated Switch
+    kind: switch
+    parent_node: node-ccu
+    domain: domain-platform
+    ports:
+      - id: p0
+        name: P0
+        technology: ethernet
+        phy: 10GBASE-T1
+        max_bandwidth_mbps: 10000.0
+      - id: p1
+        name: P1
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+      - id: p2
+        name: P2-Spare
+        technology: ethernet
+        phy: 100BASE-TX
+        max_bandwidth_mbps: 100.0
+  - id: node-zcu
+    name: Zonal Controller
+    kind: zone_controller
+    domain: domain-platform
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+"#,
+    );
+    write_file(
+        project.path(),
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - id: net-eth-inferred
+    name: Inferred Ethernet
+    technology: automotive_ethernet_10g
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+  - id: net-can-inferred
+    name: Inferred CAN-FD
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - id: link-ccu-sw
+    name: Internal Host Link
+    from_node: node-ccu
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p0
+    network: net-eth-inferred
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+  - id: link-zcu-sw
+    name: ZCU Uplink
+    from_node: node-zcu
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p1
+    network: net-eth-inferred
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+"#,
+    );
+
+    let out_dir = TempDir::new().expect("out dir");
+    let res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages failed: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["summary"]["errors"], 0);
+
+    let nodes = doc["model"]["nodes"].as_array().unwrap();
+    let sw = nodes
+        .iter()
+        .find(|n| n["id"] == "node-eth-switch")
+        .expect("integrated switch");
+    assert_eq!(sw["parent_node"], "node-ccu");
+    assert_eq!(sw["ports"].as_array().unwrap().len(), 3);
+    assert_eq!(sw["ports"][2]["phy"], "100BASE-TX");
+
+    let links = doc["model"]["links"].as_array().unwrap();
+    let internal = links
+        .iter()
+        .find(|l| l["id"] == "link-ccu-sw")
+        .expect("internal link");
+    assert_eq!(internal["from_port"], "eth0");
+    assert_eq!(internal["to_port"], "p0");
+
+    // Networks omitting explicit topology must serialize inferred topology in model.json
+    let networks = doc["model"]["networks"].as_array().unwrap();
+    let eth_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-eth-inferred")
+        .expect("inferred eth");
+    assert_eq!(eth_net["topology"], "switched");
+    let can_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-can-inferred")
+        .expect("inferred can");
+    assert_eq!(can_net["topology"], "bus");
+}

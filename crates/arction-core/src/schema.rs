@@ -1,4 +1,6 @@
-use crate::model::{InterfaceKind, NodeKind, RuleSeverity, SUPPORTED_SCHEMA_VERSION};
+use crate::model::{
+    InterfaceKind, NetworkTopology, NodeKind, RuleSeverity, SUPPORTED_SCHEMA_VERSION,
+};
 use crate::validator::CONFIGURABLE_RULES;
 use serde_json::{json, Value};
 use std::fs;
@@ -589,6 +591,39 @@ fn nodes_schema() -> Value {
                     }
                 }
             },
+            "CommunicationPort": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id"],
+                "description": "Physical or logical communication port on a hardware Node or Switch (e.g., ETH0, P1, CAN0, LIN0).",
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional short display label for the port (e.g., 'P1', 'ETH0', 'CAN0')."
+                    },
+                    "technology": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Communication technology of the port (e.g., ethernet, can_fd, can, lin)."
+                    },
+                    "phy": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional physical-layer standard or speed label (e.g., '100BASE-T1', '100BASE-TX', '1000BASE-T1', '2.5GBASE-T1', '10GBASE-T1')."
+                    },
+                    "max_bandwidth_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum port bandwidth capacity in megabits per second (Mbps)."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the communication port."
+                    }
+                }
+            },
             "Node": {
                 "type": "object",
                 "additionalProperties": false,
@@ -604,6 +639,10 @@ fn nodes_schema() -> Value {
                         "type": "string",
                         "enum": NodeKind::VARIANTS,
                         "description": "Hardware classification of the Node."
+                    },
+                    "parent_node": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional host Node ID when a switch Node is integrated inside a host Node (e.g., central_compute, gateway, zone_controller, or ecu)."
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",
@@ -632,6 +671,11 @@ fn nodes_schema() -> Value {
                         "type": "array",
                         "items": { "$ref": "#/definitions/ComputePartition" },
                         "description": "Optional isolated ComputePartitions hosted inside this Node."
+                    },
+                    "ports": {
+                        "type": "array",
+                        "items": { "$ref": "#/definitions/CommunicationPort" },
+                        "description": "Optional declared communication ports on this Node (including spare/unconnected ports)."
                     },
                     "description": {
                         "type": "string",
@@ -681,6 +725,11 @@ fn networks_schema() -> Value {
                         "minLength": 1,
                         "description": "Network technology (e.g., ethernet, automotive_ethernet_10g, can_fd, can, lin)."
                     },
+                    "topology": {
+                        "type": "string",
+                        "enum": NetworkTopology::VARIANTS,
+                        "description": "Optional communication topology of the Network (bus, switched, or point_to_point). Inferred from technology when omitted."
+                    },
                     "max_bandwidth_mbps": {
                         "type": "number",
                         "minimum": 0.0,
@@ -729,9 +778,17 @@ fn networks_schema() -> Value {
                         "$ref": "#/definitions/SlugId",
                         "description": "Origin Node ID for this Link."
                     },
+                    "from_port": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional CommunicationPort ID on from_node."
+                    },
                     "to_node": {
                         "$ref": "#/definitions/SlugId",
                         "description": "Destination Node ID for a point-to-point Link."
+                    },
+                    "to_port": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional CommunicationPort ID on to_node (valid only when to_node is specified)."
                     },
                     "network": {
                         "$ref": "#/definitions/SlugId",

@@ -135,4 +135,38 @@ describe("ArctionShell", () => {
     expect(within(teamResults).getByText("12V Auxiliary Rail")).toBeTruthy();
     expect(within(teamResults).queryByText("Front 77GHz Radar")).toBeNull();
   });
+
+  it("renders a collapsible hierarchical Elements explorer grouped by Layer -> Kind -> Elements with ComputePartitions nested under Nodes", () => {
+    const model = createFixtureBundle();
+    render(<ArctionShell mode="readonly" model={model} />);
+
+    const results = screen.getByTestId("search-results");
+    const logicalLayer = results.querySelector('[data-explorer-layer="logical"]') as HTMLElement;
+    const physicalLayer = results.querySelector('[data-explorer-layer="physical"]') as HTMLElement;
+    const allocationLayer = results.querySelector('[data-explorer-layer="allocation"]') as HTMLElement;
+
+    expect(logicalLayer).toBeTruthy();
+    expect(physicalLayer).toBeTruthy();
+    expect(allocationLayer).toBeTruthy();
+
+    // ComputePartition is nested inside its parent Node branch
+    const ccuNestedList = within(physicalLayer).getByRole("list", {
+      name: /Central Compute Unit nested elements/i,
+    });
+    expect(within(ccuNestedList).getByText("ADAS SoC")).toBeTruthy();
+
+    // Collapse Physical layer -> hides Nodes and Networks
+    const physicalToggle = within(physicalLayer).getByRole("button", { name: /Physical/i });
+    expect(physicalToggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(physicalToggle);
+    expect(physicalToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(results).queryByText("Central Compute Unit")).toBeNull();
+
+    // Searching auto-expands matching groups even while collapsed, and hides non-matching layers
+    const searchInput = screen.getByRole("searchbox", { name: /search/i });
+    fireEvent.change(searchInput, { target: { value: "ADAS SoC" } });
+    expect(within(results).getByText("ADAS SoC")).toBeTruthy();
+    expect(results.querySelector('[data-explorer-layer="logical"]')).toBeNull();
+    expect(results.querySelector('[data-explorer-layer="allocation"]')).toBeNull();
+  });
 });

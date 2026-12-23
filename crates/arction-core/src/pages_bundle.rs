@@ -387,13 +387,19 @@ fn build_bundle_model(
     project: &LoadedProject,
     resolved_owners: &BTreeMap<String, String>,
 ) -> BundleModel {
+    let mut networks = build_owned_list(&project.networks, resolved_owners);
+    for net in &mut networks {
+        if net.item.topology.is_none() {
+            net.item.topology = Some(net.item.resolved_topology());
+        }
+    }
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
         functions: build_owned_list(&project.functions, resolved_owners),
         interfaces: build_owned_list(&project.interfaces, resolved_owners),
         nodes: build_owned_list(&project.nodes, resolved_owners),
-        networks: build_owned_list(&project.networks, resolved_owners),
+        networks,
         links: build_owned_list(&project.links, resolved_owners),
         power_rails: build_owned_list(&project.power_rails, resolved_owners),
         power_channels: build_owned_list(&project.power_channels, resolved_owners),
@@ -533,6 +539,13 @@ fn build_traceability_index(
         }
         for consumer in &s.item.consumers {
             tb.add_directed(&s.item.id, consumer);
+        }
+    }
+
+    // Integrated hardware hosting: host Node <-> integrated switch Node
+    for s in &project.nodes {
+        if let Some(parent_id) = s.item.parent_node.as_deref() {
+            tb.add_related(parent_id, &s.item.id);
         }
     }
 

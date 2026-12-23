@@ -353,17 +353,19 @@ pub enum NodeKind {
     ZoneController,
     Ecu,
     Gateway,
+    Switch,
     Sensor,
     Actuator,
     Pdu,
 }
 
 impl NodeKind {
-    pub const VARIANTS: [&'static str; 7] = [
+    pub const VARIANTS: [&'static str; 8] = [
         "central_compute",
         "zone_controller",
         "ecu",
         "gateway",
+        "switch",
         "sensor",
         "actuator",
         "pdu",
@@ -392,10 +394,28 @@ pub struct ComputePartition {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct CommunicationPort {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub technology: Option<String>,
+    #[serde(default)]
+    pub phy: Option<String>,
+    #[serde(default)]
+    pub max_bandwidth_mbps: Option<f64>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Node {
     pub id: String,
     pub name: String,
     pub kind: NodeKind,
+    #[serde(default)]
+    pub parent_node: Option<String>,
     #[serde(default)]
     pub domain: Option<String>,
     #[serde(default)]
@@ -409,6 +429,8 @@ pub struct Node {
     #[serde(default)]
     pub partitions: Vec<ComputePartition>,
     #[serde(default)]
+    pub ports: Vec<CommunicationPort>,
+    #[serde(default)]
     pub description: Option<String>,
 }
 
@@ -419,6 +441,38 @@ pub struct NodesFile {
     pub nodes: Vec<Node>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkTopology {
+    Bus,
+    Switched,
+    PointToPoint,
+}
+
+impl NetworkTopology {
+    pub const VARIANTS: [&'static str; 3] = ["bus", "switched", "point_to_point"];
+
+    pub fn infer_from_technology(technology: Option<&str>) -> Self {
+        let Some(tech) = technology else {
+            return Self::Bus;
+        };
+        let lower = tech.trim().to_ascii_lowercase();
+        if lower.contains("ethernet") || lower.contains("eth") || lower.contains("someip") {
+            Self::Switched
+        } else if lower.contains("p2p")
+            || lower.contains("point_to_point")
+            || lower.contains("point-to-point")
+            || lower.contains("lvds")
+            || lower.contains("gmsl")
+            || lower.contains("serdes")
+        {
+            Self::PointToPoint
+        } else {
+            Self::Bus
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
@@ -426,6 +480,8 @@ pub struct Network {
     pub name: String,
     #[serde(default)]
     pub technology: Option<String>,
+    #[serde(default)]
+    pub topology: Option<NetworkTopology>,
     #[serde(default)]
     pub max_bandwidth_mbps: Option<f64>,
     #[serde(default)]
@@ -436,6 +492,13 @@ pub struct Network {
     pub description: Option<String>,
 }
 
+impl Network {
+    pub fn resolved_topology(&self) -> NetworkTopology {
+        self.topology
+            .unwrap_or_else(|| NetworkTopology::infer_from_technology(self.technology.as_deref()))
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
@@ -443,7 +506,11 @@ pub struct Link {
     pub name: String,
     pub from_node: String,
     #[serde(default)]
+    pub from_port: Option<String>,
+    #[serde(default)]
     pub to_node: Option<String>,
+    #[serde(default)]
+    pub to_port: Option<String>,
     #[serde(default)]
     pub network: Option<String>,
     #[serde(default)]
@@ -587,4 +654,85 @@ pub struct LoadedProject {
     pub power_channels: Vec<Sourced<PowerChannel>>,
     pub function_allocations: Vec<Sourced<FunctionAllocation>>,
     pub interface_routes: Vec<Sourced<InterfaceRoute>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_topology_infers_from_technology_and_respects_explicit_override() {
+        assert_eq!(
+            NetworkTopology::infer_from_technology(Some("automotive_ethernet_10g")),
+            NetworkTopology::Switched
+        );
+        assert_eq!(
+            NetworkTopology::infer_from_technology(Some("ethernet")),
+            NetworkTopology::Switched
+        );
+        assert_eq!(
+            NetworkTopology::infer_from_technology(Some("can_fd")),
+            NetworkTopology::Bus
+        );
+        assert_eq!(
+            NetworkTopology::infer_from_technology(Some("lin")),
+            NetworkTopology::Bus
+        );
+        assert_eq!(
+            NetworkTopology::infer_from_technology(Some("gmsl2_serdes")),
+            NetworkTopology::PointToPoint
+        );
+        assert_eq!(
+            NetworkTopology::infer_from_technology(None),
+            NetworkTopology::Bus
+        );
+
+        let explicit = Network {
+            id: "net-custom".to_string(),
+            name: "Custom".to_string(),
+            technology: Some("can_fd".to_string()),
+            topology: Some(NetworkTopology::PointToPoint),
+            max_bandwidth_mbps: Some(5.0),
+            domain: None,
+            owner: None,
+            description: None,
+        };
+        assert_eq!(explicit.resolved_topology(), NetworkTopology::PointToPoint);
+    }
+
+    #[test]
+    fn node_kind_switch_round_trips_in_serde() {
+        let parsed: NodeKind = serde_yaml_ng::from_str("switch").expect("parse switch");
+        assert_eq!(parsed, NodeKind::Switch);
+        assert!(NodeKind::VARIANTS.contains(&"switch"));
+    }
+
+    #[test]
+    fn integrated_switch_and_ports_deserialize_cleanly() {
+        let yaml = r#"
+nodes:
+  - id: node-eth-switch
+    name: Integrated Switch
+    kind: switch
+    parent_node: node-ccu
+    ports:
+      - id: p1
+        name: P1
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+      - id: p2
+        name: P2
+        technology: ethernet
+        phy: 100BASE-T1
+        max_bandwidth_mbps: 100.0
+"#;
+        let parsed: NodesFile = serde_yaml_ng::from_str(yaml).expect("parse integrated switch");
+        assert_eq!(parsed.nodes.len(), 1);
+        let sw = &parsed.nodes[0];
+        assert_eq!(sw.parent_node.as_deref(), Some("node-ccu"));
+        assert_eq!(sw.ports.len(), 2);
+        assert_eq!(sw.ports[0].phy.as_deref(), Some("1000BASE-T1"));
+        assert_eq!(sw.ports[1].max_bandwidth_mbps, Some(100.0));
+    }
 }

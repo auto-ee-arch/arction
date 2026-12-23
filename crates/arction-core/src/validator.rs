@@ -1,5 +1,7 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::model::{ComputeResources, LoadedProject, PowerLimit, RuleSeverity};
+use crate::model::{
+    CommunicationPort, ComputeResources, Link, LoadedProject, NodeKind, PowerLimit, RuleSeverity,
+};
 use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -389,6 +391,15 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                 check_compute_resources(diagnostics, &s.file, &part.id, "compute_capacity", res);
             }
         }
+        for port in &s.item.ports {
+            check_non_negative(
+                diagnostics,
+                &s.file,
+                &s.item.id,
+                &format!("ports.{}.max_bandwidth_mbps", port.id),
+                port.max_bandwidth_mbps,
+            );
+        }
     }
     for s in &project.networks {
         check_non_negative(
@@ -599,6 +610,35 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
                 });
             }
         }
+        let mut seen_ports: BTreeSet<&str> = BTreeSet::new();
+        for port in &s.item.ports {
+            if !is_valid_slug(&port.id) {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_slug_id".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "CommunicationPort id '{}' on Node '{}' is not a valid slug",
+                        port.id, s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+            if !seen_ports.insert(port.id.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "duplicate_id".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "duplicate CommunicationPort id '{}' on Node '{}'",
+                        port.id, s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
     }
     for s in &project.networks {
         register_id(&mut seen, diagnostics, "Network", &s.item.id, &s.file);
@@ -687,11 +727,21 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         .map(|s| s.item.id.as_str())
         .collect();
     let node_ids: BTreeSet<&str> = project.nodes.iter().map(|s| s.item.id.as_str()).collect();
+    let mut node_kinds: BTreeMap<&str, NodeKind> = BTreeMap::new();
+    let mut node_parents: BTreeMap<&str, Option<&str>> = BTreeMap::new();
     let mut node_partitions: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut node_ports: BTreeMap<&str, BTreeMap<&str, &CommunicationPort>> = BTreeMap::new();
     for s in &project.nodes {
+        node_kinds.entry(s.item.id.as_str()).or_insert(s.item.kind);
+        node_parents
+            .entry(s.item.id.as_str())
+            .or_insert(s.item.parent_node.as_deref());
         node_partitions
             .entry(s.item.id.as_str())
             .or_insert_with(|| s.item.partitions.iter().map(|p| p.id.as_str()).collect());
+        node_ports
+            .entry(s.item.id.as_str())
+            .or_insert_with(|| s.item.ports.iter().map(|p| (p.id.as_str(), p)).collect());
     }
     let network_ids: BTreeSet<&str> = project
         .networks
@@ -778,6 +828,53 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
         );
+        if let Some(parent_id) = s.item.parent_node.as_deref() {
+            if !node_ids.contains(parent_id) {
+                push_dangling(
+                    diagnostics,
+                    &s.file,
+                    &s.item.id,
+                    "parent_node",
+                    "Node",
+                    parent_id,
+                );
+            } else if parent_id == s.item.id.as_str() {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_parent_node".to_string(),
+                    severity: Severity::Error,
+                    message: format!("Node '{}' cannot reference itself as 'parent_node'", s.item.id),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            } else if s.item.kind != NodeKind::Switch {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_parent_node".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Node '{}' cannot declare 'parent_node' because only 'switch' Nodes can be integrated inside a host Node",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            } else if node_kinds.get(parent_id) == Some(&NodeKind::Switch)
+                || node_parents.get(parent_id).copied().flatten().is_some()
+            {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_parent_node".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "switch Node '{}' cannot use '{}' as 'parent_node' because the parent must be a top-level non-switch host Node",
+                        s.item.id, parent_id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
     }
 
     for s in &project.networks {
@@ -792,6 +889,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         );
     }
 
+    let mut port_bindings: BTreeMap<(&str, &str), (&str, &str, bool)> = BTreeMap::new();
     for s in &project.links {
         check_owner_and_domain_refs(
             diagnostics,
@@ -802,7 +900,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
         );
-        if !node_ids.contains(s.item.from_node.as_str()) {
+        let from_exists = node_ids.contains(s.item.from_node.as_str());
+        if !from_exists {
             push_dangling(
                 diagnostics,
                 &s.file,
@@ -825,6 +924,20 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 entity_id: Some(s.item.id.clone()),
             });
         }
+        if s.item.to_node.is_none() && s.item.to_port.is_some() {
+            diagnostics.push(Diagnostic {
+                code: "invalid_link_endpoints".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "Link '{}' cannot specify 'to_port' without 'to_node'",
+                    s.item.id
+                ),
+                file: Some(s.file.clone()),
+                line: None,
+                entity_id: Some(s.item.id.clone()),
+            });
+        }
+        let mut to_exists = false;
         if let Some(to_node) = s.item.to_node.as_deref() {
             if !node_ids.contains(to_node) {
                 push_dangling(diagnostics, &s.file, &s.item.id, "to_node", "Node", to_node);
@@ -840,6 +953,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     line: None,
                     entity_id: Some(s.item.id.clone()),
                 });
+            } else {
+                to_exists = true;
             }
         }
         if let Some(network) = s.item.network.as_deref() {
@@ -851,6 +966,40 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     "network",
                     "Network",
                     network,
+                );
+            }
+        }
+        if let Some(from_port_id) = s.item.from_port.as_deref() {
+            if from_exists {
+                validate_link_port(
+                    diagnostics,
+                    &node_ports,
+                    &mut port_bindings,
+                    s.file.as_str(),
+                    &s.item,
+                    LinkPortEndpoint {
+                        field: "from_port",
+                        node_id: s.item.from_node.as_str(),
+                        port_id: from_port_id,
+                    },
+                );
+            }
+        }
+        if let (Some(to_node), Some(to_port_id)) =
+            (s.item.to_node.as_deref(), s.item.to_port.as_deref())
+        {
+            if to_exists {
+                validate_link_port(
+                    diagnostics,
+                    &node_ports,
+                    &mut port_bindings,
+                    s.file.as_str(),
+                    &s.item,
+                    LinkPortEndpoint {
+                        field: "to_port",
+                        node_id: to_node,
+                        port_id: to_port_id,
+                    },
                 );
             }
         }
@@ -1156,6 +1305,78 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                     line: None,
                     entity_id: Some(s.item.id.clone()),
                 });
+            }
+        }
+    }
+}
+
+struct LinkPortEndpoint<'a> {
+    field: &'static str,
+    node_id: &'a str,
+    port_id: &'a str,
+}
+
+fn validate_link_port<'a>(
+    diagnostics: &mut Vec<Diagnostic>,
+    node_ports: &BTreeMap<&'a str, BTreeMap<&'a str, &'a CommunicationPort>>,
+    port_bindings: &mut BTreeMap<(&'a str, &'a str), (&'a str, &'a str, bool)>,
+    file: &'a str,
+    link: &'a Link,
+    endpoint: LinkPortEndpoint<'a>,
+) {
+    let port_opt = node_ports
+        .get(endpoint.node_id)
+        .and_then(|ports| ports.get(endpoint.port_id))
+        .copied();
+    match port_opt {
+        None => push_dangling(
+            diagnostics,
+            file,
+            &link.id,
+            endpoint.field,
+            "CommunicationPort",
+            endpoint.port_id,
+        ),
+        Some(port) => {
+            if let (Some(link_bw), Some(port_bw)) =
+                (link.max_bandwidth_mbps, port.max_bandwidth_mbps)
+            {
+                if link_bw.is_finite() && port_bw.is_finite() && link_bw > port_bw {
+                    diagnostics.push(Diagnostic {
+                        code: "port_bandwidth_mismatch".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "Link '{}' max_bandwidth_mbps ({link_bw}) exceeds port '{}.{}' max_bandwidth_mbps ({port_bw})",
+                            link.id, endpoint.node_id, endpoint.port_id
+                        ),
+                        file: Some(file.to_string()),
+                        line: None,
+                        entity_id: Some(link.id.clone()),
+                    });
+                }
+            }
+            let is_p2p = link.to_node.is_some();
+            match port_bindings.get(&(endpoint.node_id, endpoint.port_id)) {
+                Some(&(other_link_id, other_file, other_is_p2p)) if is_p2p || other_is_p2p => {
+                    diagnostics.push(Diagnostic {
+                        code: "port_conflict".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "Link '{}' reuses port '{}.{}' already bound by Link '{other_link_id}' in {other_file}",
+                            link.id, endpoint.node_id, endpoint.port_id
+                        ),
+                        file: Some(file.to_string()),
+                        line: None,
+                        entity_id: Some(link.id.clone()),
+                    });
+                }
+                None => {
+                    port_bindings.insert(
+                        (endpoint.node_id, endpoint.port_id),
+                        (link.id.as_str(), file, is_p2p),
+                    );
+                }
+                Some(_) => {}
             }
         }
     }

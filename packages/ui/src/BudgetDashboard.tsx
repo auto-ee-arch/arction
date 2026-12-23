@@ -8,6 +8,8 @@ import type {
 
 export interface BudgetDashboardProps {
   model: PagesModelBundle;
+  powerMode?: string;
+  onPowerModeChange?: (mode: string) => void;
 }
 
 function BandwidthBudgetRow({
@@ -51,7 +53,11 @@ function formatPowerMetric(modeUtil: PowerModeUtilization): string {
   return `${powerPart}${currentPart} (${formatPct(modeUtil.utilization_pct)})`;
 }
 
-export function BudgetDashboard({ model }: BudgetDashboardProps) {
+export function BudgetDashboard({
+  model,
+  powerMode,
+  onPowerModeChange,
+}: BudgetDashboardProps) {
   const powerModes =
     model.budgets.power.power_modes.length > 0
       ? model.budgets.power.power_modes
@@ -59,10 +65,19 @@ export function BudgetDashboard({ model }: BudgetDashboardProps) {
   const defaultMode = powerModes.includes("normal")
     ? "normal"
     : (powerModes[0] ?? "normal");
-  const [selectedPowerMode, setSelectedPowerMode] = useState<string>(defaultMode);
-  const activeMode = powerModes.includes(selectedPowerMode)
-    ? selectedPowerMode
+  const [internalPowerMode, setInternalPowerMode] = useState<string>(defaultMode);
+  const candidateMode = powerMode ?? internalPowerMode;
+  const activeMode = powerModes.includes(candidateMode)
+    ? candidateMode
     : defaultMode;
+
+  const handlePowerModeChange = (nextMode: string) => {
+    if (onPowerModeChange) {
+      onPowerModeChange(nextMode);
+    } else {
+      setInternalPowerMode(nextMode);
+    }
+  };
 
   const networkItems = Object.values(model.budgets.network.networks);
   const linkItems = Object.values(model.budgets.network.links);
@@ -127,7 +142,7 @@ export function BudgetDashboard({ model }: BudgetDashboardProps) {
               <select
                 aria-label="Power Mode"
                 value={activeMode}
-                onChange={(e) => setSelectedPowerMode(e.target.value)}
+                onChange={(e) => handlePowerModeChange(e.target.value)}
               >
                 {powerModes.map((mode) => (
                   <option key={mode} value={mode}>

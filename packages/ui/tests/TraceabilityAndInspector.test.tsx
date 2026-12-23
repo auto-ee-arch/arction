@@ -1,0 +1,216 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as communicationLayout from "../src/communicationLayout";
+import {
+  ArctionShell,
+  computeTraceabilityChain,
+  getEntityTraceRole,
+} from "../src/index";
+import { createFixtureBundle } from "./fixtureModel";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function createTraceableBundle() {
+  const model = createFixtureBundle();
+  model.traceability = {
+    "rail-12v": {
+      entity_id: "rail-12v",
+      kind: "power_rail",
+      layer: "physical",
+      upstream: [],
+      downstream: ["ch-ccu"],
+      related: ["ch-ccu"],
+    },
+    "ch-ccu": {
+      entity_id: "ch-ccu",
+      kind: "power_channel",
+      layer: "physical",
+      upstream: ["rail-12v"],
+      downstream: ["node-ccu"],
+      related: ["rail-12v", "node-ccu"],
+    },
+    "node-ccu": {
+      entity_id: "node-ccu",
+      kind: "node",
+      layer: "physical",
+      upstream: ["ch-ccu"],
+      downstream: ["fn-perception", "fn-planning"],
+      related: ["ch-ccu", "link-ccu-eth", "net-eth-backbone", "fn-perception", "fn-planning"],
+    },
+    "node-front-radar": {
+      entity_id: "node-front-radar",
+      kind: "node",
+      layer: "physical",
+      upstream: [],
+      downstream: [],
+      related: ["link-radar-canfd", "net-canfd-front"],
+    },
+    "net-canfd-front": {
+      entity_id: "net-canfd-front",
+      kind: "network",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-objects"],
+      related: ["link-radar-canfd", "node-front-radar", "if-objects"],
+    },
+    "link-radar-canfd": {
+      entity_id: "link-radar-canfd",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-objects"],
+      related: ["node-front-radar", "net-canfd-front", "if-objects"],
+    },
+    "fn-perception": {
+      entity_id: "fn-perception",
+      kind: "logical_function",
+      layer: "logical",
+      upstream: ["node-ccu"],
+      downstream: ["if-objects"],
+      related: ["alloc-perception", "if-objects", "node-ccu"],
+    },
+    "if-objects": {
+      entity_id: "if-objects",
+      kind: "interface",
+      layer: "logical",
+      upstream: ["fn-perception", "link-radar-canfd", "net-canfd-front"],
+      downstream: ["fn-planning"],
+      related: ["fn-perception", "fn-planning", "link-radar-canfd", "net-canfd-front"],
+    },
+    "fn-planning": {
+      entity_id: "fn-planning",
+      kind: "logical_function",
+      layer: "logical",
+      upstream: ["if-objects", "node-ccu"],
+      downstream: [],
+      related: ["alloc-planning", "if-objects", "node-ccu"],
+    },
+  };
+  return model;
+}
+
+describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", () => {
+  it("computes transitive upstream/downstream chains including ComputePartitions and terminates on cycles", () => {
+    const model = createTraceableBundle();
+
+    const fnChain = computeTraceabilityChain(model, "fn-perception");
+    expect(fnChain).not.toBeNull();
+    expect(fnChain!.selectedId).toBe("fn-perception");
+    // Upstream: part-adas-soc -> node-ccu -> ch-ccu -> rail-12v
+    expect(Array.from(fnChain!.upstream).sort()).toEqual([
+      "ch-ccu",
+      "node-ccu",
+      "part-adas-soc",
+      "rail-12v",
+    ]);
+    // Downstream: if-objects -> fn-planning
+    expect(Array.from(fnChain!.downstream).sort()).toEqual([
+      "fn-planning",
+      "if-objects",
+    ]);
+    expect(getEntityTraceRole("fn-perception", fnChain)).toBe("selected");
+    expect(getEntityTraceRole("rail-12v", fnChain)).toBe("upstream");
+    expect(getEntityTraceRole("fn-planning", fnChain)).toBe("downstream");
+    expect(getEntityTraceRole("node-front-radar", fnChain)).toBe("dimmed");
+
+    // ComputePartition selection traces up to parent Node/Power and down to hosted functions/interfaces
+    const partChain = computeTraceabilityChain(model, "part-adas-soc");
+    expect(partChain).not.toBeNull();
+    expect(partChain!.upstream.has("node-ccu")).toBe(true);
+    expect(partChain!.upstream.has("rail-12v")).toBe(true);
+    expect(partChain!.downstream.has("fn-perception")).toBe(true);
+    expect(partChain!.downstream.has("if-objects")).toBe(true);
+
+    // Cycle resilience: artificial cycle between fn-planning -> fn-perception must terminate
+    model.traceability["fn-planning"].downstream.push("fn-perception");
+    model.traceability["fn-perception"].upstream.push("fn-planning");
+    const cyclicChain = computeTraceabilityChain(model, "fn-perception");
+    expect(cyclicChain).not.toBeNull();
+    expect(cyclicChain!.upstream.has("fn-planning")).toBe(true);
+    expect(cyclicChain!.downstream.has("fn-planning")).toBe(true);
+    expect(getEntityTraceRole("fn-planning", cyclicChain)).toBe("both");
+  });
+
+  it("switches seamlessly across all four interactive view tabs", () => {
+    const model = createTraceableBundle();
+    render(<ArctionShell mode="readonly" model={model} />);
+
+    const tablist = screen.getByRole("tablist", { name: /architecture views/i });
+    const logicalTab = within(tablist).getByRole("tab", { name: "Logical Interfaces" });
+    const commTab = within(tablist).getByRole("tab", { name: "Communication Topology" });
+    const powerTab = within(tablist).getByRole("tab", { name: "Power Topology" });
+    const allocTab = within(tablist).getByRole("tab", { name: "Allocation & Load" });
+
+    expect(commTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("communication-topology-view")).toBeTruthy();
+
+    fireEvent.click(logicalTab);
+    expect(logicalTab.getAttribute("aria-selected")).toBe("true");
+    expect(commTab.getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(powerTab);
+    expect(powerTab.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.click(allocTab);
+    expect(allocTab.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.click(commTab);
+    expect(commTab.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("opens read-only Entity Inspector Drawer and highlights upstream/downstream traceability chain on canvas without re-running ELKjs", async () => {
+    const model = createTraceableBundle();
+    const layoutSpy = vi.spyOn(communicationLayout, "layoutCommunicationGraph");
+
+    render(<ArctionShell mode="readonly" model={model} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-net-canfd-front")).toBeTruthy();
+      expect(screen.getByTestId("rf-node-node-ccu")).toBeTruthy();
+    });
+    const layoutCallsBefore = layoutSpy.mock.calls.length;
+
+    // Inspector is closed initially
+    expect(screen.queryByTestId("entity-inspector")).toBeNull();
+
+    // Select an Interface (if-objects) from Explorer -> highlights its upstream Network (net-canfd-front)
+    // and upstream/hosting Node (node-ccu) in Communication Topology
+    fireEvent.click(screen.getByRole("button", { name: /Detected Objects/i }));
+
+    const inspector = screen.getByTestId("entity-inspector");
+    expect(within(inspector).getByText("Detected Objects")).toBeTruthy();
+    expect(within(inspector).getByText("if-objects")).toBeTruthy();
+    expect(within(inspector).getByText("logical/adas.yaml")).toBeTruthy();
+    // Strict read-only: no edit/save/delete controls inside inspector
+    expect(within(inspector).queryByRole("button", { name: /save|edit|delete|add|create/i })).toBeNull();
+
+    // Upstream & downstream chips displayed in inspector
+    const upstreamSection = within(inspector).getByTestId("inspector-upstream");
+    expect(within(upstreamSection).getByRole("button", { name: /net-canfd-front/i })).toBeTruthy();
+    expect(within(upstreamSection).getByRole("button", { name: /fn-perception/i })).toBeTruthy();
+
+    const downstreamSection = within(inspector).getByTestId("inspector-downstream");
+    expect(within(downstreamSection).getByRole("button", { name: /fn-planning/i })).toBeTruthy();
+
+    // Communication Topology nodes reflect upstream traceability roles synchronously (no extra ELKjs run)
+    expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("upstream");
+    expect(screen.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("upstream");
+    expect(screen.getByTestId("rf-node-net-eth-backbone").getAttribute("data-trace-role")).toBe("dimmed");
+    expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
+
+    // Clicking an upstream chip navigates the inspector to that entity (and shows its diagnostics)
+    fireEvent.click(within(upstreamSection).getByRole("button", { name: /net-canfd-front/i }));
+    expect(within(inspector).getByText("Front Zone CAN-FD Bus")).toBeTruthy();
+    expect(within(inspector).getByText(/exceeds warning threshold/i)).toBeTruthy();
+    expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("selected");
+
+    // Closing the inspector clears selection and resets trace roles to "none"
+    fireEvent.click(within(inspector).getByRole("button", { name: /close inspector/i }));
+    expect(screen.queryByTestId("entity-inspector")).toBeNull();
+    expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("none");
+    expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
+  });
+});

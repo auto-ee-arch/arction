@@ -1,0 +1,280 @@
+import type { CheckStatus, PagesModelBundle } from "./types";
+
+export type TraceRole =
+  | "none"
+  | "selected"
+  | "upstream"
+  | "downstream"
+  | "both"
+  | "related"
+  | "dimmed";
+
+export interface TraceabilityChain {
+  selectedId: string;
+  upstream: Set<string>;
+  downstream: Set<string>;
+  related: Set<string>;
+  directUpstream: string[];
+  directDownstream: string[];
+  directRelated: string[];
+}
+
+const STATUS_RANK: Record<CheckStatus, number> = {
+  ok: 0,
+  warning: 1,
+  error: 2,
+};
+
+export function worstStatus(
+  ...statuses: Array<CheckStatus | null | undefined>
+): CheckStatus {
+  let result: CheckStatus = "ok";
+  for (const status of statuses) {
+    if (status && STATUS_RANK[status] > STATUS_RANK[result]) {
+      result = status;
+    }
+  }
+  return result;
+}
+
+const POWER_MODE_BUDGET_DIAG_CODES = new Set([
+  "power_rail_budget_warning",
+  "power_rail_budget_exceeded",
+  "power_channel_budget_warning",
+  "power_channel_budget_exceeded",
+]);
+
+export function getDiagnosticStatus(
+  bundle: PagesModelBundle,
+  entityId: string,
+): CheckStatus {
+  let status: CheckStatus = "ok";
+  for (const diag of bundle.diagnostics) {
+    if (diag.entity_id === entityId) {
+      status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
+    }
+  }
+  return status;
+}
+
+/**
+ * Returns diagnostic severity for a PowerRail/PowerChannel excluding per-PowerMode
+ * budget threshold diagnostics (which are evaluated per active PowerMode from
+ * `budgets.power.*.modes[activePowerMode].status`).
+ */
+export function getNonModePowerDiagnosticStatus(
+  bundle: PagesModelBundle,
+  entityId: string,
+): CheckStatus {
+  let status: CheckStatus = "ok";
+  for (const diag of bundle.diagnostics) {
+    if (diag.entity_id === entityId && !POWER_MODE_BUDGET_DIAG_CODES.has(diag.code)) {
+      status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
+    }
+  }
+  return status;
+}
+
+interface AdjacencyMaps {
+  upstream: Map<string, Set<string>>;
+  downstream: Map<string, Set<string>>;
+  related: Map<string, Set<string>>;
+}
+
+function addSetEdge(map: Map<string, Set<string>>, from: string, to: string) {
+  if (from === to) {
+    return;
+  }
+  let set = map.get(from);
+  if (!set) {
+    set = new Set<string>();
+    map.set(from, set);
+  }
+  set.add(to);
+}
+
+function buildAdjacencyMaps(bundle: PagesModelBundle): AdjacencyMaps {
+  const upstream = new Map<string, Set<string>>();
+  const downstream = new Map<string, Set<string>>();
+  const related = new Map<string, Set<string>>();
+
+  for (const [entityId, entry] of Object.entries(bundle.traceability)) {
+    for (const up of entry.upstream) {
+      addSetEdge(upstream, entityId, up);
+    }
+    for (const down of entry.downstream) {
+      addSetEdge(downstream, entityId, down);
+    }
+    for (const rel of entry.related) {
+      addSetEdge(related, entityId, rel);
+    }
+  }
+
+  // Augment with ComputePartition hierarchy: Node -> ComputePartition -> LogicalFunction
+  for (const node of bundle.model.nodes) {
+    for (const part of node.partitions) {
+      addSetEdge(upstream, part.id, node.id);
+      addSetEdge(downstream, node.id, part.id);
+      addSetEdge(related, part.id, node.id);
+      addSetEdge(related, node.id, part.id);
+    }
+  }
+
+  for (const alloc of bundle.model.function_allocations) {
+    if (alloc.partition) {
+      addSetEdge(upstream, alloc.function, alloc.partition);
+      addSetEdge(downstream, alloc.partition, alloc.function);
+      addSetEdge(related, alloc.partition, alloc.function);
+      addSetEdge(related, alloc.function, alloc.partition);
+      addSetEdge(related, alloc.partition, alloc.id);
+      addSetEdge(related, alloc.id, alloc.partition);
+    }
+  }
+
+  return { upstream, downstream, related };
+}
+
+function collectTransitive(
+  startId: string,
+  adjacency: Map<string, Set<string>>,
+): Set<string> {
+  const visited = new Set<string>();
+  const queue: string[] = [];
+
+  for (const neighbor of adjacency.get(startId) ?? []) {
+    if (neighbor !== startId && !visited.has(neighbor)) {
+      visited.add(neighbor);
+      queue.push(neighbor);
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const next of adjacency.get(current) ?? []) {
+      if (next !== startId && !visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+
+  return visited;
+}
+
+export function computeTraceabilityChain(
+  bundle: PagesModelBundle,
+  selectedEntityId: string | null | undefined,
+): TraceabilityChain | null {
+  if (!selectedEntityId) {
+    return null;
+  }
+
+  const maps = buildAdjacencyMaps(bundle);
+  const directUpSet = maps.upstream.get(selectedEntityId) ?? new Set<string>();
+  const directDownSet = maps.downstream.get(selectedEntityId) ?? new Set<string>();
+  const directRelSet = maps.related.get(selectedEntityId) ?? new Set<string>();
+
+  const upstream = collectTransitive(selectedEntityId, maps.upstream);
+  const downstream = collectTransitive(selectedEntityId, maps.downstream);
+
+  // Related excludes direct/transitive upstream & downstream so related captures
+  // non-directed physical adjacency (e.g., Network <-> Link <-> Node) cleanly
+  const related = new Set<string>();
+  for (const relId of directRelSet) {
+    if (relId !== selectedEntityId && !upstream.has(relId) && !downstream.has(relId)) {
+      related.add(relId);
+    }
+  }
+
+  return {
+    selectedId: selectedEntityId,
+    upstream,
+    downstream,
+    related,
+    directUpstream: Array.from(directUpSet).sort(),
+    directDownstream: Array.from(directDownSet).sort(),
+    directRelated: Array.from(related).sort(),
+  };
+}
+
+export function getEntityTraceRole(
+  entityId: string,
+  chain: TraceabilityChain | null | undefined,
+): TraceRole {
+  if (!chain) {
+    return "none";
+  }
+  if (entityId === chain.selectedId) {
+    return "selected";
+  }
+  const isUp = chain.upstream.has(entityId);
+  const isDown = chain.downstream.has(entityId);
+  if (isUp && isDown) {
+    return "both";
+  }
+  if (isUp) {
+    return "upstream";
+  }
+  if (isDown) {
+    return "downstream";
+  }
+  if (chain.related.has(entityId)) {
+    return "related";
+  }
+  return "dimmed";
+}
+
+export function getEdgeTraceRole(
+  entityId: string,
+  sourceId: string,
+  targetId: string,
+  chain: TraceabilityChain | null | undefined,
+): TraceRole {
+  if (!chain) {
+    return "none";
+  }
+  const directRole = getEntityTraceRole(entityId, chain);
+  if (directRole !== "dimmed") {
+    return directRole;
+  }
+
+  const srcRole = getEntityTraceRole(sourceId, chain);
+  const tgtRole = getEntityTraceRole(targetId, chain);
+  if (srcRole === "dimmed" || tgtRole === "dimmed") {
+    return "dimmed";
+  }
+  if (
+    (srcRole === "upstream" || srcRole === "both") &&
+    (tgtRole === "selected" || tgtRole === "upstream" || tgtRole === "both")
+  ) {
+    return "upstream";
+  }
+  if (
+    (srcRole === "selected" || srcRole === "downstream" || srcRole === "both") &&
+    (tgtRole === "downstream" || tgtRole === "both")
+  ) {
+    return "downstream";
+  }
+  if (srcRole === "related" || tgtRole === "related") {
+    return "related";
+  }
+  return "dimmed";
+}
+
+export function traceStrokeColor(role: TraceRole, fallback: string): string {
+  switch (role) {
+    case "selected":
+      return "#38bdf8";
+    case "upstream":
+      return "#22d3ee";
+    case "downstream":
+      return "#c084fc";
+    case "both":
+      return "#fb7185";
+    case "related":
+      return "#60a5fa";
+    case "dimmed":
+    case "none":
+      return fallback;
+  }
+}

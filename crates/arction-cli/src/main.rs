@@ -1,8 +1,8 @@
 use arction_core::{
     check_project, check_schemas_in_dir, diff_revisions, export_schemas_to_dir,
-    render_diff_markdown, sync_codeowners, BandwidthUtilization, CheckReport, CheckStatus,
-    ComputeDimensionUtilization, PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch,
-    Severity, SyncCodeownersOutcome,
+    render_diff_markdown, sync_codeowners, write_pages_bundle, BandwidthUtilization, CheckReport,
+    CheckStatus, ComputeDimensionUtilization, PowerModeUtilization, SchemaCheckOutcome,
+    SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -69,6 +69,16 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Compile an Architecture Project into a static model.json bundle for the Pages viewer
+    BuildPages {
+        /// Path to the Architecture Project root directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Output directory or .json file path (writes <dir>/model.json for directories)
+        #[arg(short, long, default_value = "model.json")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -99,6 +109,20 @@ fn main() -> ExitCode {
             check,
             output,
         } => run_sync_codeowners(&path, output.as_deref(), check),
+        Commands::BuildPages { path, out } => run_build_pages(&path, &out),
+    }
+}
+
+fn run_build_pages(path: &Path, out: &Path) -> ExitCode {
+    match write_pages_bundle(path, out) {
+        Ok(written_path) => {
+            println!("{}", written_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("ERROR: {err}");
+            ExitCode::from(1)
+        }
     }
 }
 

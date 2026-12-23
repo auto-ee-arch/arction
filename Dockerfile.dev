@@ -9,6 +9,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     pkg-config \
     libssl-dev \
+    libnspr4 \
+    libnss3 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libdbus-1-3 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libasound2 \
+    libpango-1.0-0 \
+    libcairo2 \
+    fonts-liberation \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && npm install -g pnpm@10.6.5 \
@@ -17,11 +34,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -g "${GID}" dev \
     && useradd -m -u "${UID}" -g "${GID}" -s /bin/bash dev \
-    && mkdir -p /workspace /cache/cargo /cache/pnpm/store \
+    && mkdir -p /workspace /cache/cargo /cache/pnpm/store /cache/playwright \
     && chown -R "${UID}:${GID}" /workspace /cache
 
 ENV CARGO_HOME=/cache/cargo \
     PNPM_HOME=/cache/pnpm \
+    PLAYWRIGHT_BROWSERS_PATH=/cache/playwright \
     npm_config_store_dir=/cache/pnpm/store \
     PATH="/cache/pnpm:/cache/cargo/bin:/usr/local/cargo/bin:${PATH}"
 

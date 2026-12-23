@@ -12,9 +12,11 @@ services:
       - .:/workspace
       - arction_cargo_cache:/cache/cargo
       - arction_pnpm_cache:/cache/pnpm
+      - arction_playwright_cache:/cache/playwright
     environment:
       CARGO_HOME: /cache/cargo
       PNPM_HOME: /cache/pnpm
+      PLAYWRIGHT_BROWSERS_PATH: /cache/playwright
       npm_config_store_dir: /cache/pnpm/store
     stdin_open: true
     tty: true
@@ -22,3 +24,4 @@ services:
 volumes:
   arction_cargo_cache:
   arction_pnpm_cache:
+  arction_playwright_cache:

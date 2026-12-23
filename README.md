@@ -36,6 +36,11 @@ arction/
 cargo run -p arction-cli -- check tests/fixtures/minimal-project
 cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 
+# Compare two revisions (local directories or Git refs) for semantic diffs, Budget deltas, and Impacted Teams
+cargo run -p arction-cli -- diff --base main --head HEAD --format markdown
+cargo run -p arction-cli -- diff --base main --head HEAD --format json
+cargo run -p arction-cli -- diff --repo /path/to/arch-repo --base main --head . --format markdown
+
 # Export or verify Draft-07 JSON Schema documents for VS Code YAML IntelliSense & CI validation
 cargo run -p arction-cli -- export-schema --out-dir .arction/schemas
 cargo run -p arction-cli -- export-schema --out-dir .arction/schemas --check
@@ -53,6 +58,7 @@ cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --che
 - **Compute Partition Budget & Orphan Checks**: Single-pool or multi-`ComputePartition` `Nodes` across typed unit-suffixed dimensions (`cpu_cores`, `ram_mb`, `flash_mb`, `npu_tops`), per-`Node` and per-`ComputePartition` utilization reporting against configurable `Warning` / `Error` thresholds, blocking `Error` diagnostics for missing/invalid partition references and duplicate function allocations, and configurable `Warning` diagnostics for unallocated `LogicalFunctions` (`unallocated_function`) and orphaned `Interfaces` (`interface_missing_producer`, `interface_no_consumers`).
 - **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
 - **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and exits non-zero with a line diff in `--check` mode whenever `.github/CODEOWNERS` drifts out of date.
+- **Semantic Diff & Impacted Teams (`diff --base <ref|dir> --head <ref|dir>`)**: Compares two **Architecture Project** revisions (local directories, Git refs, or mixed ref-vs-working-tree via `--repo`) to emit deterministic JSON or PR-ready Markdown reports covering entity additions/modifications/deletions across all four layers, before→after Network/Link, per-**PowerMode** PowerRail/PowerChannel, and Node/ComputePartition **Budget** deltas (highlighting newly introduced or resolved `Warning`/`Error` states), and separated Direct Changes (**Owners**) vs. indirectly Impacted **Teams** with causal explanations.
 
 ### Local Development & Verification
 

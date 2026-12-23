@@ -2,6 +2,10 @@ mod budget_common;
 pub mod codeowners;
 pub mod compute_budget;
 pub mod diagnostics;
+pub mod diff;
+pub mod diff_markdown;
+mod git_snapshot;
+pub mod impact;
 pub mod loader;
 pub mod model;
 pub mod network_budget;
@@ -21,7 +25,17 @@ pub use diagnostics::{
     PowerChannelUtilization, PowerModeThresholds, PowerModeUtilization, PowerRailUtilization,
     ResolvedInterfaceRoute, RouteKind, Severity,
 };
-pub use loader::{check_project, load_project, LoadResult};
+pub use diff::{
+    compute_diff, diff_directories, diff_revisions, BudgetDeltas, BudgetStateChange, ChangeKind,
+    ComputeBudgetDelta, ComputeResourceKind, DiffError, DiffReport, DiffSide, DiffSummary,
+    EntityDiff, EntityKind, EntityLayer, FieldChange, NetworkBudgetDelta, NetworkResourceKind,
+    PowerBudgetDelta, PowerResourceKind,
+};
+pub use diff_markdown::render_diff_markdown;
+pub use impact::{
+    DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam, TeamRef,
+};
+pub use loader::{check_loaded_project, check_project, load_project, LoadResult};
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
 pub use schema::{
     check_schemas_in_dir, export_schemas_to_dir, generate_schemas, ExportedSchema,

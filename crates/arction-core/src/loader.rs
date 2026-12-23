@@ -197,7 +197,6 @@ pub fn load_project(project_root: &Path) -> LoadResult {
 pub fn check_project(project_root: &Path) -> CheckReport {
     let root_display = project_root.to_string_lossy().to_string();
     let loaded = load_project(project_root);
-    let mut diagnostics = loaded.diagnostics;
 
     let Some(project) = loaded.project else {
         return CheckReport::finalize(
@@ -206,20 +205,29 @@ pub fn check_project(project_root: &Path) -> CheckReport {
             EntityCounts::default(),
             BTreeMap::new(),
             BudgetReport::default(),
-            diagnostics,
+            loaded.diagnostics,
         );
     };
 
-    let validation = validate_project(&project);
+    check_loaded_project(&project, loaded.schema_version, root_display, loaded.diagnostics)
+}
+
+pub fn check_loaded_project(
+    project: &LoadedProject,
+    schema_version: u32,
+    root_display: String,
+    mut diagnostics: Vec<Diagnostic>,
+) -> CheckReport {
+    let validation = validate_project(project);
     diagnostics.extend(validation.diagnostics);
 
-    let network_budget = evaluate_network_budget(&project);
+    let network_budget = evaluate_network_budget(project);
     diagnostics.extend(network_budget.diagnostics);
 
-    let power_budget = evaluate_power_budget(&project);
+    let power_budget = evaluate_power_budget(project);
     diagnostics.extend(power_budget.diagnostics);
 
-    let compute_budget = evaluate_compute_budget(&project);
+    let compute_budget = evaluate_compute_budget(project);
     diagnostics.extend(compute_budget.diagnostics);
 
     let counts = EntityCounts {
@@ -237,7 +245,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     };
 
     CheckReport::finalize(
-        loaded.schema_version,
+        schema_version,
         root_display,
         counts,
         validation.resolved_owners,

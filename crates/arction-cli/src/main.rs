@@ -1,7 +1,8 @@
 use arction_core::{
-    check_project, check_schemas_in_dir, export_schemas_to_dir, sync_codeowners,
-    BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
-    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
+    check_project, check_schemas_in_dir, diff_revisions, export_schemas_to_dir,
+    render_diff_markdown, sync_codeowners, BandwidthUtilization, CheckReport, CheckStatus,
+    ComputeDimensionUtilization, PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch,
+    Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,24 @@ enum Commands {
         /// Output format
         #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
         format: OutputFormat,
+    },
+    /// Compare two Architecture Project revisions (directories or Git refs)
+    Diff {
+        /// Base Architecture Project directory or Git reference
+        #[arg(long)]
+        base: String,
+
+        /// Head Architecture Project directory or Git reference
+        #[arg(long)]
+        head: String,
+
+        /// Repository directory used to resolve Git references (defaults to current directory)
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = DiffOutputFormat::Markdown)]
+        format: DiffOutputFormat,
     },
     /// Export or verify JSON Schema documents for arction.yaml and entity YAML files
     ExportSchema {
@@ -58,16 +77,53 @@ enum OutputFormat {
     Json,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DiffOutputFormat {
+    Markdown,
+    Json,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Commands::Check { path, format } => run_check(&path, format),
+        Commands::Diff {
+            base,
+            head,
+            repo,
+            format,
+        } => run_diff(&repo, &base, &head, format),
         Commands::ExportSchema { out_dir, check } => run_export_schema(&out_dir, check),
         Commands::SyncCodeowners {
             path,
             check,
             output,
         } => run_sync_codeowners(&path, output.as_deref(), check),
+    }
+}
+
+fn run_diff(repo: &Path, base: &str, head: &str, format: DiffOutputFormat) -> ExitCode {
+    match diff_revisions(repo, base, head) {
+        Ok(report) => match format {
+            DiffOutputFormat::Json => match serde_json::to_string_pretty(&report) {
+                Ok(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("ERROR: failed to serialize diff report: {err}");
+                    ExitCode::from(1)
+                }
+            },
+            DiffOutputFormat::Markdown => {
+                print!("{}", render_diff_markdown(&report));
+                ExitCode::SUCCESS
+            }
+        },
+        Err(err) => {
+            eprintln!("ERROR: {err}");
+            ExitCode::from(1)
+        }
     }
 }
 

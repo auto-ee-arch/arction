@@ -77,13 +77,9 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
     let iface_props = &logical["definitions"]["Interface"]["properties"];
     assert_eq!(iface_props["payload_bytes"]["type"], "integer");
     assert_eq!(iface_props["payload_bytes"]["minimum"], 0);
-    for field in [
-        "rate_hz",
-        "overhead_factor",
-        "bandwidth_mbps",
-        "avg_mbps",
-        "peak_mbps",
-    ] {
+    assert_eq!(iface_props["overhead_factor"]["type"], "number");
+    assert_eq!(iface_props["overhead_factor"]["minimum"], 1.0);
+    for field in ["rate_hz", "bandwidth_mbps", "avg_mbps", "peak_mbps"] {
         assert_eq!(iface_props[field]["type"], "number");
         assert_eq!(iface_props[field]["minimum"], 0.0);
     }
@@ -91,6 +87,23 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
         iface_props["kind"]["enum"],
         serde_json::json!(["signal", "service"])
     );
+
+    let rules_props = manifest["properties"]["rules"]["properties"]
+        .as_object()
+        .expect("explicit rules properties for VS Code autocomplete");
+    assert!(rules_props.contains_key("network_budget_warning"));
+    assert!(rules_props.contains_key("compute_partition_budget_warning"));
+    assert_eq!(manifest["properties"]["rules"]["additionalProperties"], false);
+
+    let allocations: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("allocations.schema.json")).unwrap())
+            .unwrap();
+    let route_def = &allocations["definitions"]["InterfaceRoute"];
+    assert_eq!(
+        route_def["required"],
+        serde_json::json!(["id", "interface", "path"])
+    );
+    assert_eq!(route_def["properties"]["path"]["minItems"], 1);
 
     let nodes: Value =
         serde_json::from_str(&fs::read_to_string(out1.join("nodes.schema.json")).unwrap())

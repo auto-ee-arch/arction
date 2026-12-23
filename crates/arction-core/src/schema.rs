@@ -180,6 +180,18 @@ fn manifest_schema() -> Value {
         }
     });
 
+    let mut rules_properties = serde_json::Map::new();
+    for rule in CONFIGURABLE_RULES {
+        rules_properties.insert(
+            (*rule).to_string(),
+            json!({
+                "type": "string",
+                "enum": ["error", "warning", "off"],
+                "description": format!("Severity override for validation rule '{rule}'.")
+            }),
+        );
+    }
+
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
         "$id": "https://arction.dev/schemas/v1/arction.schema.json",
@@ -245,14 +257,8 @@ fn manifest_schema() -> Value {
             "rules": {
                 "type": "object",
                 "description": "Project-level severity overrides for configurable validation rules.",
-                "propertyNames": {
-                    "type": "string",
-                    "enum": CONFIGURABLE_RULES
-                },
-                "additionalProperties": {
-                    "type": "string",
-                    "enum": ["error", "warning", "off"]
-                }
+                "additionalProperties": false,
+                "properties": Value::Object(rules_properties)
             }
         },
         "definitions": {
@@ -300,7 +306,8 @@ fn teams_schema() -> Value {
                     "github_team": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "GitHub handle or team slug (e.g., '@org/adas') used for CODEOWNERS and PR notifications."
+                        "pattern": "^[^\\s#]+$",
+                        "description": "GitHub handle or team slug (e.g., '@org/adas') used for CODEOWNERS and PR notifications (must not contain whitespace or '#')."
                     },
                     "email": {
                         "type": "string",
@@ -435,8 +442,8 @@ fn logical_schema() -> Value {
                     },
                     "overhead_factor": {
                         "type": "number",
-                        "minimum": 0.0,
-                        "description": "Protocol framing overhead multiplier applied to payload_bytes * rate_hz (defaults to 1.0)."
+                        "minimum": 1.0,
+                        "description": "Protocol framing overhead multiplier (>= 1.0) applied to payload_bytes * rate_hz (defaults to 1.0)."
                     },
                     "bandwidth_mbps": {
                         "type": "number",
@@ -613,7 +620,7 @@ fn networks_schema() -> Value {
         "properties": {
             "networks": {
                 "type": "array",
-                "description": "Shared communication mediums or switch fabrics carrying routed Interfaces.",
+                "description": "Shared communication mediums or backbones carrying routed Interfaces.",
                 "items": { "$ref": "#/definitions/Network" }
             },
             "links": {
@@ -638,7 +645,7 @@ fn networks_schema() -> Value {
                     "technology": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Bus or fabric technology (e.g., ethernet, automotive_ethernet_10g, can_fd, can, lin)."
+                        "description": "Network technology (e.g., ethernet, automotive_ethernet_10g, can_fd, can, lin)."
                     },
                     "max_bandwidth_mbps": {
                         "type": "number",
@@ -694,7 +701,7 @@ fn networks_schema() -> Value {
                     },
                     "network": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "Attached Network ID for a Node-to-Network link (or underlying fabric for a point-to-point Link)."
+                        "description": "Attached Network ID for a Node-to-Network link (or underlying Network for a point-to-point Link)."
                     },
                     "max_bandwidth_mbps": {
                         "type": "number",
@@ -864,13 +871,13 @@ fn allocations_schema() -> Value {
         "$schema": JSON_SCHEMA_DRAFT_07,
         "$id": "https://arction.dev/schemas/v1/allocations.schema.json",
         "title": "Arction Allocations (allocations/*.yaml)",
-        "description": "Single-source-of-truth mappings deploying LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
+        "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
             "function_allocations": {
                 "type": "array",
-                "description": "Deployments binding LogicalFunctions to physical Nodes or ComputePartitions.",
+                "description": "Allocations placing LogicalFunctions onto physical Nodes or ComputePartitions.",
                 "items": { "$ref": "#/definitions/FunctionAllocation" }
             },
             "interface_routes": {
@@ -889,7 +896,7 @@ fn allocations_schema() -> Value {
                     "id": { "$ref": "#/definitions/SlugId" },
                     "function": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "LogicalFunction ID being deployed."
+                        "description": "LogicalFunction ID being allocated."
                     },
                     "node": {
                         "$ref": "#/definitions/SlugId",
@@ -912,7 +919,7 @@ fn allocations_schema() -> Value {
             "InterfaceRoute": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "interface"],
+                "required": ["id", "interface", "path"],
                 "properties": {
                     "id": { "$ref": "#/definitions/SlugId" },
                     "interface": {
@@ -921,8 +928,9 @@ fn allocations_schema() -> Value {
                     },
                     "path": {
                         "type": "array",
+                        "minItems": 1,
                         "items": { "$ref": "#/definitions/SlugId" },
-                        "description": "Ordered sequence of Network and/or Link IDs traversed from producer Node to consumer Node."
+                        "description": "Ordered non-empty sequence of Network and/or Link IDs traversed from producer Node to consumer Node."
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",

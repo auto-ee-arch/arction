@@ -151,12 +151,39 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(false);
 
-      // Reject invalid slug IDs and negative compute demands
+      // Reject invalid slug IDs, negative compute demands, overhead_factor < 1.0, empty route path, and whitespace in github_team
       expect(
         validators["logical.schema.json"]({
           functions: [
             { id: "Invalid_Slug!", name: "Bad Slug", compute_demand: { cpu_cores: -1 } },
           ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["logical.schema.json"]({
+          interfaces: [
+            {
+              id: "if-bad-overhead",
+              name: "Bad Overhead",
+              kind: "signal",
+              payload_bytes: 64,
+              rate_hz: 100,
+              overhead_factor: 0.5,
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["allocations.schema.json"]({
+          interface_routes: [{ id: "route-empty", interface: "if-a", path: [] }],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["teams.schema.json"]({
+          teams: [{ id: "team-ws", name: "WS", github_team: "@org/has space" }],
         }),
       ).toBe(false);
     } finally {

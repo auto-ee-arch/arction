@@ -33,6 +33,7 @@ pub enum SyncCodeownersOutcome {
 #[derive(Debug)]
 pub enum CodeownersError {
     LoadFailed(Vec<Diagnostic>),
+    DuplicateIdentity(Vec<String>),
     UnresolvedOwners(Vec<String>),
     MissingGithubHandle { team_id: String },
     InvalidGithubHandle { team_id: String, handle: String },
@@ -47,6 +48,16 @@ impl fmt::Display for CodeownersError {
                 for d in diags {
                     let loc = d.file.as_deref().unwrap_or("<project>");
                     writeln!(f, "  [{}] {loc}: {}", d.code, d.message)?;
+                }
+                Ok(())
+            }
+            Self::DuplicateIdentity(issues) => {
+                writeln!(
+                    f,
+                    "cannot derive CODEOWNERS because duplicate Team or Domain IDs exist:"
+                )?;
+                for issue in issues {
+                    writeln!(f, "  {issue}")?;
                 }
                 Ok(())
             }
@@ -66,7 +77,7 @@ impl fmt::Display for CodeownersError {
             ),
             Self::InvalidGithubHandle { team_id, handle } => write!(
                 f,
-                "Team '{team_id}' declares invalid 'github_team' handle '{handle}' (must not contain whitespace)"
+                "Team '{team_id}' declares invalid 'github_team' handle '{handle}' (must be a non-empty GitHub handle/team/email without whitespace or '#')"
             ),
             Self::Io { path, source } => {
                 write!(f, "I/O error accessing {}: {source}", path.display())
@@ -96,17 +107,46 @@ pub fn generate_codeowners(project_root: &Path) -> Result<CodeownersOutput, Code
 pub fn generate_codeowners_for_project(
     project: &LoadedProject,
 ) -> Result<CodeownersOutput, CodeownersError> {
-    let mut teams_by_id: BTreeMap<&str, &Team> = BTreeMap::new();
+    let mut duplicates = Vec::new();
+    let mut teams_by_id: BTreeMap<&str, (&Team, &str)> = BTreeMap::new();
     for s in &project.teams {
-        teams_by_id.entry(s.item.id.as_str()).or_insert(&s.item);
+        if let Some((_, first_file)) = teams_by_id.get(s.item.id.as_str()) {
+            duplicates.push(format!(
+                "{}: duplicate Team id '{}' (already defined in {first_file})",
+                s.file, s.item.id
+            ));
+        } else {
+            teams_by_id.insert(s.item.id.as_str(), (&s.item, s.file.as_str()));
+        }
     }
 
-    let mut domain_default_owner: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    let mut domain_default_owner: BTreeMap<&str, (Option<&str>, &str)> = BTreeMap::new();
     for s in &project.domains {
-        domain_default_owner
-            .entry(s.item.id.as_str())
-            .or_insert(s.item.default_owner.as_deref());
+        if let Some((_, first_file)) = domain_default_owner.get(s.item.id.as_str()) {
+            duplicates.push(format!(
+                "{}: duplicate Domain id '{}' (already defined in {first_file})",
+                s.file, s.item.id
+            ));
+        } else {
+            domain_default_owner.insert(
+                s.item.id.as_str(),
+                (s.item.default_owner.as_deref(), s.file.as_str()),
+            );
+        }
     }
+
+    if !duplicates.is_empty() {
+        return Err(CodeownersError::DuplicateIdentity(duplicates));
+    }
+
+    let teams_lookup: BTreeMap<&str, &Team> = teams_by_id
+        .iter()
+        .map(|(&id, &(team, _))| (id, team))
+        .collect();
+    let domains_lookup: BTreeMap<&str, Option<&str>> = domain_default_owner
+        .iter()
+        .map(|(&id, &(owner, _))| (id, owner))
+        .collect();
 
     let mut file_team_ids: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut unresolved = Vec::new();
@@ -116,8 +156,8 @@ pub fn generate_codeowners_for_project(
         ($list:expr) => {
             for s in $list {
                 match resolve_owner_team(
-                    &teams_by_id,
-                    &domain_default_owner,
+                    &teams_lookup,
+                    &domains_lookup,
                     &s.item.id,
                     &s.file,
                     s.item.owner.as_deref(),
@@ -153,7 +193,7 @@ pub fn generate_codeowners_for_project(
     for (file, team_ids) in file_team_ids {
         let mut handles: BTreeSet<String> = BTreeSet::new();
         for team_id in team_ids {
-            let team = teams_by_id[team_id];
+            let team = teams_lookup[team_id];
             let handle = normalize_github_handle(team_id, team.github_team.as_deref())?;
             handles.insert(handle);
         }
@@ -174,8 +214,7 @@ pub fn sync_codeowners(
 ) -> Result<SyncCodeownersOutcome, CodeownersError> {
     let generated = generate_codeowners(project_root)?;
     let target_path = match output_override {
-        Some(p) if p.is_absolute() => p.to_path_buf(),
-        Some(p) => project_root.join(p),
+        Some(p) => p.to_path_buf(),
         None => project_root.join(DEFAULT_CODEOWNERS_REL_PATH),
     };
 
@@ -284,15 +323,34 @@ fn normalize_github_handle(
             team_id: team_id.to_string(),
         })?;
 
-    if raw.chars().any(char::is_whitespace) {
+    if raw.chars().any(|c| c.is_whitespace() || c == '#') {
         return Err(CodeownersError::InvalidGithubHandle {
             team_id: team_id.to_string(),
             handle: raw.to_string(),
         });
     }
 
-    if raw.starts_with('@') || raw.contains('@') {
+    if let Some(rest) = raw.strip_prefix('@') {
+        if rest.is_empty() || rest.starts_with('/') || rest.ends_with('/') {
+            return Err(CodeownersError::InvalidGithubHandle {
+                team_id: team_id.to_string(),
+                handle: raw.to_string(),
+            });
+        }
         Ok(raw.to_string())
+    } else if raw.contains('@') {
+        if raw.ends_with('@') {
+            return Err(CodeownersError::InvalidGithubHandle {
+                team_id: team_id.to_string(),
+                handle: raw.to_string(),
+            });
+        }
+        Ok(raw.to_string())
+    } else if raw.starts_with('/') || raw.ends_with('/') {
+        Err(CodeownersError::InvalidGithubHandle {
+            team_id: team_id.to_string(),
+            handle: raw.to_string(),
+        })
     } else {
         Ok(format!("@{raw}"))
     }
@@ -303,6 +361,7 @@ fn escape_codeowners_path(rel_path: &str) -> String {
         .trim_start_matches('/')
         .replace('\\', "/")
         .replace(' ', "\\ ")
+        .replace('#', "\\#")
 }
 
 fn render_codeowners(rules: &[CodeownersRule]) -> String {
@@ -385,6 +444,9 @@ pub fn format_line_diff(label: &str, actual: Option<&str>, expected: &str) -> St
                 out.push_str(new_lines[j]);
                 out.push('\n');
                 j += 1;
+            }
+            if actual_str.contains('\r') != expected.contains('\r') {
+                out.push_str("\\ line ending mismatch (CRLF vs LF)\n");
             }
             if actual_str.ends_with('\n') != expected.ends_with('\n') {
                 out.push_str("\\ trailing newline mismatch\n");

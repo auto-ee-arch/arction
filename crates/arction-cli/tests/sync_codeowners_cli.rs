@@ -416,3 +416,74 @@ functions:
     ]);
     assert!(check.status.success());
 }
+
+#[test]
+fn sync_codeowners_rejects_duplicates_malformed_handles_and_reports_crlf_diff() {
+    // 1. Duplicate Team IDs fail cleanly
+    let dup_dir = TempDir::new().expect("create tempdir");
+    write_file(dup_dir.path(), "arction.yaml", "schema_version: 1\n");
+    write_file(
+        dup_dir.path(),
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-dup
+    name: First
+    github_team: "@org/first"
+  - id: team-dup
+    name: Second
+    github_team: "@org/second"
+domains:
+  - id: domain-a
+    name: Domain A
+    default_owner: team-dup
+"#,
+    );
+    write_file(
+        dup_dir.path(),
+        "logical/a.yaml",
+        "functions:\n  - id: fn-a\n    name: A\n    domain: domain-a\n",
+    );
+    let dup_res = run_arction_cli(&["sync-codeowners", dup_dir.path().to_str().unwrap()]);
+    assert!(!dup_res.status.success());
+    assert!(String::from_utf8_lossy(&dup_res.stderr).contains("team-dup"));
+
+    // 2. Bare "@" and "#" handles are rejected
+    for bad_handle in ["@", "@org/a#comment"] {
+        let dir = TempDir::new().expect("create tempdir");
+        write_file(dir.path(), "arction.yaml", "schema_version: 1\n");
+        write_file(
+            dir.path(),
+            "teams.yaml",
+            &format!(
+                "teams:\n  - id: team-x\n    name: X\n    github_team: \"{bad_handle}\"\ndomains:\n  - id: domain-x\n    name: X\n    default_owner: team-x\n"
+            ),
+        );
+        write_file(
+            dir.path(),
+            "logical/x.yaml",
+            "functions:\n  - id: fn-x\n    name: X\n    domain: domain-x\n",
+        );
+        let res = run_arction_cli(&["sync-codeowners", dir.path().to_str().unwrap()]);
+        assert!(
+            !res.status.success(),
+            "expected handle '{bad_handle}' to be rejected"
+        );
+    }
+
+    // 3. CRLF mismatch reports clear line ending diff
+    let project = create_multiteam_project();
+    let root_str = project.path().to_str().unwrap();
+    assert!(run_arction_cli(&["sync-codeowners", root_str]).status.success());
+    let path = project.path().join(".github/CODEOWNERS");
+    let crlf = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
+    fs::write(&path, crlf).expect("write crlf");
+
+    let check = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
+    assert!(!check.status.success());
+    assert!(
+        String::from_utf8_lossy(&check.stderr).contains("CRLF vs LF"),
+        "expected CRLF diff note, got: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}

@@ -186,7 +186,7 @@ fn print_human_report(report: &CheckReport) {
             }
             for part in node.partitions.values() {
                 println!(
-                    "    Partition {} ({} functions) [{}]:",
+                    "    ComputePartition {} ({} functions) [{}]:",
                     part.id,
                     part.functions.len(),
                     status_str(part.status)

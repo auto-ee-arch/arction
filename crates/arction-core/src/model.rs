@@ -247,6 +247,30 @@ pub struct ComputeResources {
     pub npu_tops: Option<f64>,
 }
 
+impl ComputeResources {
+    pub const DIMENSION_NAMES: [&'static str; 4] = ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"];
+
+    pub fn dimensions(&self) -> [(&'static str, Option<f64>); 4] {
+        [
+            ("cpu_cores", self.cpu_cores),
+            ("ram_mb", self.ram_mb),
+            ("flash_mb", self.flash_mb),
+            ("npu_tops", self.npu_tops),
+        ]
+    }
+
+    pub fn valid_dimension(&self, name: &str) -> Option<f64> {
+        let value = match name {
+            "cpu_cores" => self.cpu_cores,
+            "ram_mb" => self.ram_mb,
+            "flash_mb" => self.flash_mb,
+            "npu_tops" => self.npu_tops,
+            _ => None,
+        };
+        value.filter(|v| v.is_finite() && *v >= 0.0)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LogicalFunction {
@@ -297,6 +321,12 @@ pub struct Interface {
     pub peak_mbps: Option<f64>,
     #[serde(default)]
     pub description: Option<String>,
+}
+
+impl Interface {
+    pub fn producer_id(&self) -> Option<&str> {
+        self.producer.as_deref().filter(|p| !p.trim().is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

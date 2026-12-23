@@ -263,34 +263,15 @@ fn check_compute_resources(
     prefix: &str,
     res: &ComputeResources,
 ) {
-    check_non_negative(
-        diagnostics,
-        file,
-        entity_id,
-        &format!("{prefix}.cpu_cores"),
-        res.cpu_cores,
-    );
-    check_non_negative(
-        diagnostics,
-        file,
-        entity_id,
-        &format!("{prefix}.ram_mb"),
-        res.ram_mb,
-    );
-    check_non_negative(
-        diagnostics,
-        file,
-        entity_id,
-        &format!("{prefix}.flash_mb"),
-        res.flash_mb,
-    );
-    check_non_negative(
-        diagnostics,
-        file,
-        entity_id,
-        &format!("{prefix}.npu_tops"),
-        res.npu_tops,
-    );
+    for (dim_name, value) in res.dimensions() {
+        check_non_negative(
+            diagnostics,
+            file,
+            entity_id,
+            &format!("{prefix}.{dim_name}"),
+            value,
+        );
+    }
 }
 
 fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
@@ -760,7 +741,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
         );
-        if let Some(producer) = s.item.producer.as_deref().filter(|p| !p.trim().is_empty()) {
+        if let Some(producer) = s.item.producer_id() {
             if !function_ids.contains(producer) {
                 push_dangling(
                     diagnostics,
@@ -1245,12 +1226,7 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
             if !seen_ifaces.insert(s.item.id.as_str()) {
                 continue;
             }
-            let has_producer = s
-                .item
-                .producer
-                .as_deref()
-                .is_some_and(|p| !p.trim().is_empty());
-            if !has_producer {
+            if s.item.producer_id().is_none() {
                 diagnostics.push(Diagnostic {
                     code: "interface_missing_producer".to_string(),
                     severity,

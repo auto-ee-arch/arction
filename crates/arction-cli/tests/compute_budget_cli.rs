@@ -783,7 +783,7 @@ function_allocations:
         "expected node-ecu compute summary in human output:\n{human_str}"
     );
     assert!(
-        human_str.contains("Partition part-npu") && human_str.contains("npu_tops"),
+        human_str.contains("ComputePartition part-npu") && human_str.contains("npu_tops"),
         "expected part-npu compute summary in human output:\n{human_str}"
     );
 

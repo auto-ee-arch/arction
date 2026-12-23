@@ -1,3 +1,4 @@
+mod budget_common;
 pub mod compute_budget;
 pub mod diagnostics;
 pub mod loader;

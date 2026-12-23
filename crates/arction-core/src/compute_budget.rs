@@ -1,40 +1,15 @@
+use crate::budget_common::{
+    compute_pct, resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status,
+    worst_status, BudgetThresholds,
+};
 use crate::diagnostics::{
     CheckStatus, ComputeBudgetReport, ComputeDimensionUtilization, ComputeNodeUtilization,
-    ComputePartitionUtilization, Diagnostic, Severity,
+    ComputePartitionUtilization, Diagnostic,
 };
 use crate::model::{
     ComputePartition, ComputeResources, LoadedProject, LogicalFunction, Node, Sourced,
 };
-use crate::validator::rule_severity;
 use std::collections::{BTreeMap, BTreeSet};
-
-const THRESHOLD_EPSILON: f64 = 1e-9;
-
-type DimensionGetter = fn(&ComputeResources) -> Option<f64>;
-
-struct ComputeDimension {
-    name: &'static str,
-    getter: DimensionGetter,
-}
-
-const COMPUTE_DIMENSIONS: [ComputeDimension; 4] = [
-    ComputeDimension {
-        name: "cpu_cores",
-        getter: |r| r.cpu_cores,
-    },
-    ComputeDimension {
-        name: "ram_mb",
-        getter: |r| r.ram_mb,
-    },
-    ComputeDimension {
-        name: "flash_mb",
-        getter: |r| r.flash_mb,
-    },
-    ComputeDimension {
-        name: "npu_tops",
-        getter: |r| r.npu_tops,
-    },
-];
 
 #[derive(Debug, Clone, Copy)]
 enum ComputeTarget<'a> {
@@ -89,9 +64,9 @@ impl DemandAccumulator {
     fn add_function(&mut self, func: &LogicalFunction) {
         self.functions.insert(func.id.clone());
         if let Some(demand) = &func.compute_demand {
-            for dim in &COMPUTE_DIMENSIONS {
-                if let Some(val) = (dim.getter)(demand).filter(|v| v.is_finite() && *v >= 0.0) {
-                    *self.totals.entry(dim.name).or_insert(0.0) += val;
+            for (dim_name, value) in demand.dimensions() {
+                if let Some(val) = value.filter(|v| v.is_finite() && *v >= 0.0) {
+                    *self.totals.entry(dim_name).or_insert(0.0) += val;
                 }
             }
         }
@@ -105,12 +80,7 @@ impl DemandAccumulator {
 pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
     let mut diagnostics = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.compute_thresholds();
-    let thresholds = (warning_pct.is_finite()
-        && error_pct.is_finite()
-        && warning_pct >= 0.0
-        && error_pct >= 0.0
-        && warning_pct <= error_pct)
-        .then_some((warning_pct, error_pct));
+    let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 
     let mut functions_by_id: BTreeMap<&str, &Sourced<LogicalFunction>> = BTreeMap::new();
     for s in &project.functions {
@@ -201,20 +171,19 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                 let mut part_status = CheckStatus::Ok;
                 let target = ComputeTarget::Partition { node_id, part_id };
 
-                for dim in &COMPUTE_DIMENSIONS {
-                    let demand = acc.get(dim.name);
+                for dim_name in ComputeResources::DIMENSION_NAMES {
+                    let demand = acc.get(dim_name);
                     let capacity = part
                         .compute_capacity
                         .as_ref()
-                        .and_then(dim.getter)
-                        .filter(|v| v.is_finite() && *v >= 0.0);
+                        .and_then(|res| res.valid_dimension(dim_name));
                     if demand == 0.0 && capacity.is_none() {
                         continue;
                     }
                     let ctx = DimensionEvalContext {
                         target,
                         file: &sourced_node.file,
-                        dim_name: dim.name,
+                        dim_name,
                         enforce_threshold: true,
                         thresholds,
                     };
@@ -225,10 +194,10 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                     }
                     part_status = worst_status(part_status, dim_util.status);
                     partition_dim_worst_status
-                        .entry(dim.name)
+                        .entry(dim_name)
                         .and_modify(|s| *s = worst_status(*s, dim_util.status))
                         .or_insert(dim_util.status);
-                    part_dims.insert(dim.name.to_string(), dim_util);
+                    part_dims.insert(dim_name.to_string(), dim_util);
                 }
 
                 if let Some(pct) = part_max_util {
@@ -252,19 +221,18 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
         let mut node_dims = BTreeMap::new();
         let node_target = ComputeTarget::Node { node_id };
 
-        for dim in &COMPUTE_DIMENSIONS {
-            let demand = node_acc.get(dim.name);
+        for dim_name in ComputeResources::DIMENSION_NAMES {
+            let demand = node_acc.get(dim_name);
             let explicit_cap = node
                 .compute_capacity
                 .as_ref()
-                .and_then(dim.getter)
-                .filter(|v| v.is_finite() && *v >= 0.0);
+                .and_then(|res| res.valid_dimension(dim_name));
 
             let (capacity, enforce_threshold) = match explicit_cap {
                 Some(cap) => (Some(cap), true),
                 None if !node.partitions.is_empty() => (
                     parts_map.and_then(|parts| {
-                        aggregate_partition_capacity(parts, node_id, dim, &partition_demands)
+                        aggregate_partition_capacity(parts, node_id, dim_name, &partition_demands)
                     }),
                     false,
                 ),
@@ -277,19 +245,20 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
             let ctx = DimensionEvalContext {
                 target: node_target,
                 file: &sourced_node.file,
-                dim_name: dim.name,
+                dim_name,
                 enforce_threshold,
                 thresholds,
             };
-            let mut dim_util = evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
-            if let Some(&part_dim_status) = partition_dim_worst_status.get(dim.name) {
+            let mut dim_util =
+                evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
+            if let Some(&part_dim_status) = partition_dim_worst_status.get(dim_name) {
                 dim_util.status = worst_status(dim_util.status, part_dim_status);
             }
             if let Some(pct) = dim_util.utilization_pct {
                 node_max_util = Some(node_max_util.map_or(pct, |cur| cur.max(pct)));
             }
             node_status = worst_status(node_status, dim_util.status);
-            node_dims.insert(dim.name.to_string(), dim_util);
+            node_dims.insert(dim_name.to_string(), dim_util);
         }
 
         node_reports.insert(
@@ -320,7 +289,7 @@ struct DimensionEvalContext<'a> {
     file: &'a str,
     dim_name: &'a str,
     enforce_threshold: bool,
-    thresholds: Option<(f64, f64)>,
+    thresholds: Option<BudgetThresholds>,
 }
 
 fn evaluate_dimension(
@@ -334,18 +303,13 @@ fn evaluate_dimension(
     let mut status = CheckStatus::Ok;
 
     if ctx.enforce_threshold {
-        if let (Some((warning_pct, error_pct)), Some(cap)) = (ctx.thresholds, capacity) {
+        if let (Some(thresholds), Some(cap)) = (ctx.thresholds, capacity) {
             let warn_code = ctx.target.warn_code();
             let err_code = ctx.target.err_code();
 
             if cap == 0.0 && demand > 0.0 {
-                let alert = rule_severity(project, err_code, Severity::Error)
-                    .map(|sev| (err_code, sev))
-                    .or_else(|| {
-                        rule_severity(project, warn_code, Severity::Warning)
-                            .map(|sev| (warn_code, sev))
-                    });
-                if let Some((code, sev)) = alert {
+                if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code)
+                {
                     status = severity_to_status(sev);
                     diagnostics.push(Diagnostic {
                         code: code.to_string(),
@@ -361,29 +325,19 @@ fn evaluate_dimension(
                     });
                 }
             } else if let Some(util_pct) = utilization_pct {
-                let breach = if util_pct > error_pct + THRESHOLD_EPSILON {
-                    rule_severity(project, err_code, Severity::Error)
-                        .map(|sev| (err_code, sev, "error", error_pct))
-                        .or_else(|| {
-                            rule_severity(project, warn_code, Severity::Warning)
-                                .map(|sev| (warn_code, sev, "warning", warning_pct))
-                        })
-                } else if util_pct > warning_pct + THRESHOLD_EPSILON {
-                    rule_severity(project, warn_code, Severity::Warning)
-                        .map(|sev| (warn_code, sev, "warning", warning_pct))
-                } else {
-                    None
-                };
-
-                if let Some((code, sev, level_name, limit_pct)) = breach {
-                    status = severity_to_status(sev);
+                if let Some(breach) =
+                    resolve_utilization_breach(project, util_pct, thresholds, warn_code, err_code)
+                {
+                    status = severity_to_status(breach.severity);
                     diagnostics.push(Diagnostic {
-                        code: code.to_string(),
-                        severity: sev,
+                        code: breach.code.to_string(),
+                        severity: breach.severity,
                         message: format!(
-                            "{} dimension '{}' utilization {util_pct:.1}% ({demand:.2} / {cap:.2}) exceeds {level_name} threshold {limit_pct:.1}%",
+                            "{} dimension '{}' utilization {util_pct:.1}% ({demand:.2} / {cap:.2}) exceeds {} threshold {:.1}%",
                             ctx.target.describe(),
-                            ctx.dim_name
+                            ctx.dim_name,
+                            breach.level_name,
+                            breach.limit_pct
                         ),
                         file: Some(ctx.file.to_string()),
                         line: None,
@@ -405,7 +359,7 @@ fn evaluate_dimension(
 fn aggregate_partition_capacity(
     parts: &BTreeMap<&str, &ComputePartition>,
     node_id: &str,
-    dim: &ComputeDimension,
+    dim_name: &str,
     partition_demands: &BTreeMap<(&str, &str), DemandAccumulator>,
 ) -> Option<f64> {
     let mut sum = 0.0;
@@ -414,8 +368,7 @@ fn aggregate_partition_capacity(
         let cap = part
             .compute_capacity
             .as_ref()
-            .and_then(dim.getter)
-            .filter(|v| v.is_finite() && *v >= 0.0);
+            .and_then(|res| res.valid_dimension(dim_name));
         match cap {
             Some(c) => {
                 sum += c;
@@ -424,7 +377,7 @@ fn aggregate_partition_capacity(
             None => {
                 let part_demand = partition_demands
                     .get(&(node_id, part_id))
-                    .map_or(0.0, |a| a.get(dim.name));
+                    .map_or(0.0, |a| a.get(dim_name));
                 if part_demand > 0.0 {
                     return None;
                 }
@@ -432,27 +385,4 @@ fn aggregate_partition_capacity(
         }
     }
     any_cap.then_some(sum)
-}
-
-fn compute_pct(demand: f64, capacity: Option<f64>) -> Option<f64> {
-    match capacity {
-        Some(c) if c > 0.0 && c.is_finite() => Some((demand / c) * 100.0),
-        Some(c) if c == 0.0 && demand == 0.0 => Some(0.0),
-        _ => None,
-    }
-}
-
-fn severity_to_status(severity: Severity) -> CheckStatus {
-    match severity {
-        Severity::Error => CheckStatus::Error,
-        Severity::Warning => CheckStatus::Warning,
-    }
-}
-
-fn worst_status(a: CheckStatus, b: CheckStatus) -> CheckStatus {
-    match (a, b) {
-        (CheckStatus::Error, _) | (_, CheckStatus::Error) => CheckStatus::Error,
-        (CheckStatus::Warning, _) | (_, CheckStatus::Warning) => CheckStatus::Warning,
-        _ => CheckStatus::Ok,
-    }
 }

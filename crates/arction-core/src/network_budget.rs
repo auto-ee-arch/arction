@@ -1,13 +1,13 @@
+use crate::budget_common::{
+    resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
+};
 use crate::diagnostics::{
     BandwidthUtilization, CheckStatus, Diagnostic, NetworkBudgetReport, ResolvedInterfaceRoute,
     RouteKind, Severity,
 };
 use crate::model::{Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced};
-use crate::validator::rule_severity;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
-
-const THRESHOLD_EPSILON: f64 = 1e-9;
 
 #[derive(Debug, Clone, Copy)]
 struct BandwidthDemand {
@@ -514,11 +514,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             continue;
         };
 
-        let producer_id = iface
-            .item
-            .producer
-            .as_deref()
-            .filter(|p| !p.trim().is_empty());
+        let producer_id = iface.item.producer_id();
         let producer_node = producer_id.and_then(|p| fn_to_node.get(p).copied());
         let explicit_routes = routes_by_interface
             .get(iface.item.id.as_str())
@@ -727,12 +723,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         );
     }
 
-    let thresholds = (warning_pct.is_finite()
-        && error_pct.is_finite()
-        && warning_pct >= 0.0
-        && error_pct >= 0.0
-        && warning_pct <= error_pct)
-        .then_some((warning_pct, error_pct));
+    let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 
     let mut networks = BTreeMap::new();
     for s in &project.networks {
@@ -784,7 +775,7 @@ fn build_and_check_utilization(
     project: &LoadedProject,
     spec: &ResourceSpec<'_>,
     load: BandwidthLoad,
-    thresholds: Option<(f64, f64)>,
+    thresholds: Option<BudgetThresholds>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> BandwidthUtilization {
     let avg_mbps = load.avg_mbps;
@@ -803,16 +794,11 @@ fn build_and_check_utilization(
     let warn_code = spec.kind.warn_code();
     let err_code = spec.kind.err_code();
 
-    if let Some((warning_pct, error_pct)) = thresholds {
+    if let Some(thresholds) = thresholds {
         if let Some(cap) = spec.max_bandwidth_mbps {
             if cap == 0.0 && (avg_mbps > 0.0 || peak_mbps > 0.0) {
-                let alert = rule_severity(project, err_code, Severity::Error)
-                    .map(|sev| (err_code, sev))
-                    .or_else(|| {
-                        rule_severity(project, warn_code, Severity::Warning)
-                            .map(|sev| (warn_code, sev))
-                    });
-                if let Some((code, sev)) = alert {
+                if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code)
+                {
                     status = severity_to_status(sev);
                     diagnostics.push(Diagnostic {
                         code: code.to_string(),
@@ -829,27 +815,16 @@ fn build_and_check_utilization(
                 (avg_utilization_pct, peak_utilization_pct)
             {
                 let max_pct = avg_pct.max(peak_pct);
-                let breach = if max_pct > error_pct + THRESHOLD_EPSILON {
-                    rule_severity(project, err_code, Severity::Error)
-                        .map(|sev| (err_code, sev, "error", error_pct))
-                        .or_else(|| {
-                            rule_severity(project, warn_code, Severity::Warning)
-                                .map(|sev| (warn_code, sev, "warning", warning_pct))
-                        })
-                } else if max_pct > warning_pct + THRESHOLD_EPSILON {
-                    rule_severity(project, warn_code, Severity::Warning)
-                        .map(|sev| (warn_code, sev, "warning", warning_pct))
-                } else {
-                    None
-                };
-
-                if let Some((code, sev, level_name, limit_pct)) = breach {
-                    status = severity_to_status(sev);
+                if let Some(breach) =
+                    resolve_utilization_breach(project, max_pct, thresholds, warn_code, err_code)
+                {
+                    status = severity_to_status(breach.severity);
                     diagnostics.push(Diagnostic {
-                        code: code.to_string(),
-                        severity: sev,
+                        code: breach.code.to_string(),
+                        severity: breach.severity,
                         message: format!(
-                            "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds {level_name} threshold {limit_pct:.1}%"
+                            "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds {} threshold {:.1}%",
+                            breach.level_name, breach.limit_pct
                         ),
                         file: Some(spec.file.to_string()),
                         line: None,
@@ -869,13 +844,6 @@ fn build_and_check_utilization(
         peak_utilization_pct,
         status,
         interfaces: load.interfaces.into_iter().collect(),
-    }
-}
-
-fn severity_to_status(severity: Severity) -> CheckStatus {
-    match severity {
-        Severity::Error => CheckStatus::Error,
-        Severity::Warning => CheckStatus::Warning,
     }
 }
 

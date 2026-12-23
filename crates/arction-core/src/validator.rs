@@ -1,5 +1,5 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::model::{ComputeResources, LoadedProject, RuleSeverity};
+use crate::model::{ComputeResources, LoadedProject, PowerLimit, RuleSeverity};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
@@ -212,6 +212,44 @@ fn check_non_negative(
     }
 }
 
+fn check_mode_limits(
+    diagnostics: &mut Vec<Diagnostic>,
+    declared_modes: &BTreeSet<&str>,
+    kind: &str,
+    file: &str,
+    entity_id: &str,
+    mode_limits: &BTreeMap<String, PowerLimit>,
+) {
+    for (mode, limit) in mode_limits {
+        if !declared_modes.contains(mode.as_str()) {
+            diagnostics.push(Diagnostic {
+                code: "unknown_power_mode".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "mode_limits on {kind} '{entity_id}' references undeclared PowerMode '{mode}'"
+                ),
+                file: Some(file.to_string()),
+                line: None,
+                entity_id: Some(entity_id.to_string()),
+            });
+        }
+        check_non_negative(
+            diagnostics,
+            file,
+            entity_id,
+            &format!("mode_limits.{mode}.max_current_a"),
+            limit.max_current_a,
+        );
+        check_non_negative(
+            diagnostics,
+            file,
+            entity_id,
+            &format!("mode_limits.{mode}.max_power_w"),
+            limit.max_power_w,
+        );
+    }
+}
+
 fn check_compute_resources(
     diagnostics: &mut Vec<Diagnostic>,
     file: &str,
@@ -404,35 +442,14 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             "max_power_w",
             s.item.max_power_w,
         );
-        for (mode, limit) in &s.item.mode_limits {
-            if !declared_modes.contains(mode.as_str()) {
-                diagnostics.push(Diagnostic {
-                    code: "unknown_power_mode".to_string(),
-                    severity: Severity::Error,
-                    message: format!(
-                        "mode_limits on PowerRail '{}' references undeclared PowerMode '{mode}'",
-                        s.item.id
-                    ),
-                    file: Some(s.file.clone()),
-                    line: None,
-                    entity_id: Some(s.item.id.clone()),
-                });
-            }
-            check_non_negative(
-                diagnostics,
-                &s.file,
-                &s.item.id,
-                &format!("mode_limits.{mode}.max_current_a"),
-                limit.max_current_a,
-            );
-            check_non_negative(
-                diagnostics,
-                &s.file,
-                &s.item.id,
-                &format!("mode_limits.{mode}.max_power_w"),
-                limit.max_power_w,
-            );
-        }
+        check_mode_limits(
+            diagnostics,
+            &declared_modes,
+            "PowerRail",
+            &s.file,
+            &s.item.id,
+            &s.item.mode_limits,
+        );
     }
     for s in &project.power_channels {
         check_positive(
@@ -456,35 +473,14 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             "max_power_w",
             s.item.max_power_w,
         );
-        for (mode, limit) in &s.item.mode_limits {
-            if !declared_modes.contains(mode.as_str()) {
-                diagnostics.push(Diagnostic {
-                    code: "unknown_power_mode".to_string(),
-                    severity: Severity::Error,
-                    message: format!(
-                        "mode_limits on PowerChannel '{}' references undeclared PowerMode '{mode}'",
-                        s.item.id
-                    ),
-                    file: Some(s.file.clone()),
-                    line: None,
-                    entity_id: Some(s.item.id.clone()),
-                });
-            }
-            check_non_negative(
-                diagnostics,
-                &s.file,
-                &s.item.id,
-                &format!("mode_limits.{mode}.max_current_a"),
-                limit.max_current_a,
-            );
-            check_non_negative(
-                diagnostics,
-                &s.file,
-                &s.item.id,
-                &format!("mode_limits.{mode}.max_power_w"),
-                limit.max_power_w,
-            );
-        }
+        check_mode_limits(
+            diagnostics,
+            &declared_modes,
+            "PowerChannel",
+            &s.file,
+            &s.item.id,
+            &s.item.mode_limits,
+        );
         if let Some(eff) = s.item.efficiency {
             if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {
                 diagnostics.push(Diagnostic {

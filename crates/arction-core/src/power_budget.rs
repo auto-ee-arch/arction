@@ -38,12 +38,25 @@ impl PowerResourceKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct ChannelPower {
+    output_w: f64,
+    input_w: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PowerMeasurement {
+    power_w: f64,
+    input_power_w: Option<f64>,
+    current_a: Option<f64>,
+}
+
 struct PowerModeEvalContext<'a> {
     kind: PowerResourceKind,
     id: &'a str,
     file: &'a str,
     mode: &'a str,
-    thresholds: Option<(f64, f64)>,
+    thresholds: Option<PowerModeThresholds>,
 }
 
 pub struct PowerBudgetOutput {
@@ -90,9 +103,9 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
         channels_by_id.entry(s.item.id.as_str()).or_insert(s);
     }
 
-    // Deduplicated valid targets per channel and feed count per target node
+    // Deduplicated valid targets per channel and incoming feeds per target node
     let mut channel_targets: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut node_feed_count: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut node_in_channels: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut node_out_channels: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut rail_channels: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
 
@@ -110,7 +123,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
             || nodes_by_id.contains_key(ch.item.source.as_str());
         if has_valid_source {
             for &tgt in &targets {
-                *node_feed_count.entry(tgt).or_insert(0) += 1;
+                node_in_channels.entry(tgt).or_default().push(ch_id);
             }
         }
         channel_targets.insert(ch_id, targets);
@@ -127,6 +140,8 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 .push(ch_id);
         }
     }
+
+    validate_share_ratio_totals(&nodes_by_id, &channels_by_id, &node_in_channels, &mut diagnostics);
 
     // Build node-to-node directed adjacency for cycle detection and topological sort
     let mut indegree: BTreeMap<&str, usize> =
@@ -169,18 +184,9 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
     }
 
     // Top-down voltage propagation & voltage-domain mismatch validation
-    let mut resolved_node_voltage: BTreeMap<&str, f64> = BTreeMap::new();
-    for (&node_id, s) in &nodes_by_id {
-        if let Some(v) = s.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0) {
-            resolved_node_voltage.insert(node_id, v);
-        }
-    }
-
-    let mut resolved_channel_voltage: BTreeMap<&str, f64> = BTreeMap::new();
-    let mut inferred_node_voltages: BTreeMap<&str, Vec<(&str, f64)>> = BTreeMap::new();
+    let mut voltage = VoltageResolver::new(&nodes_by_id, &mut diagnostics);
     let mut checked_channels: BTreeSet<&str> = BTreeSet::new();
 
-    // First process rail-sourced channels
     for (&rail_id, ch_ids) in &rail_channels {
         let rail_v = rails_by_id
             .get(rail_id)
@@ -188,134 +194,37 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
             .filter(|v| v.is_finite() && *v > 0.0);
         for &ch_id in ch_ids {
             checked_channels.insert(ch_id);
-            evaluate_channel_voltage(
-                ch_id,
-                channels_by_id[ch_id],
-                rail_v,
-                &channel_targets[ch_id],
-                &nodes_by_id,
-                &mut resolved_channel_voltage,
-                &mut resolved_node_voltage,
-                &mut inferred_node_voltages,
-                &mut diagnostics,
-            );
+            voltage.evaluate_channel(ch_id, channels_by_id[ch_id], rail_v, &channel_targets[ch_id]);
         }
     }
 
-    // Propagate top-down through acyclic nodes in topological order
     for &node_id in &topo_order {
-        let src_v = resolved_node_voltage.get(node_id).copied();
+        let src_v = voltage.node_voltage(node_id);
         if let Some(ch_ids) = node_out_channels.get(node_id) {
             for &ch_id in ch_ids {
                 checked_channels.insert(ch_id);
-                evaluate_channel_voltage(
+                voltage.evaluate_channel(
                     ch_id,
                     channels_by_id[ch_id],
                     src_v,
                     &channel_targets[ch_id],
-                    &nodes_by_id,
-                    &mut resolved_channel_voltage,
-                    &mut resolved_node_voltage,
-                    &mut inferred_node_voltages,
-                    &mut diagnostics,
                 );
             }
         }
     }
 
-    // Check any remaining channels (e.g., in cyclic components or with dangling source)
     for (&ch_id, ch) in &channels_by_id {
         if checked_channels.contains(ch_id) {
             continue;
         }
-        let src_v = resolved_node_voltage.get(ch.item.source.as_str()).copied();
-        evaluate_channel_voltage(
-            ch_id,
-            ch,
-            src_v,
-            &channel_targets[ch_id],
-            &nodes_by_id,
-            &mut resolved_channel_voltage,
-            &mut resolved_node_voltage,
-            &mut inferred_node_voltages,
-            &mut diagnostics,
-        );
+        let src_v = voltage.node_voltage(ch.item.source.as_str());
+        voltage.evaluate_channel(ch_id, ch, src_v, &channel_targets[ch_id]);
     }
 
-    // Check for conflicting inferred voltages on Nodes without explicit voltage_v
-    for (&node_id, feeds) in &inferred_node_voltages {
-        if let (Some(&(_, first_v)), Some(node)) = (feeds.first(), nodes_by_id.get(node_id)) {
-            if feeds.iter().any(|&(_, v)| (v - first_v).abs() > VOLTAGE_EPSILON) {
-                let summary: Vec<String> = feeds
-                    .iter()
-                    .map(|(ch_id, v)| format!("{ch_id} ({v}V)"))
-                    .collect();
-                diagnostics.push(Diagnostic {
-                    code: "voltage_domain_mismatch".to_string(),
-                    severity: Severity::Error,
-                    message: format!(
-                        "Node '{node_id}' is fed by PowerChannels with conflicting voltages: {}",
-                        summary.join(", ")
-                    ),
-                    file: Some(node.file.clone()),
-                    line: None,
-                    entity_id: Some(node_id.to_string()),
-                });
-            }
-        }
-    }
-
-    // Validate that current-based draws and limits have a resolvable voltage
-    for (&node_id, s) in &nodes_by_id {
-        if resolved_node_voltage.contains_key(node_id) {
-            continue;
-        }
-        let has_current_draw = s.item.power_draw.values().any(|draw| {
-            draw.power_w.is_none()
-                && draw
-                    .current_a
-                    .is_some_and(|i| i.is_finite() && i >= 0.0)
-        });
-        if has_current_draw {
-            diagnostics.push(Diagnostic {
-                code: "missing_power_voltage".to_string(),
-                severity: Severity::Error,
-                message: format!(
-                    "Node '{node_id}' declares 'current_a' power draw but has no 'voltage_v' and no upstream PowerRail/PowerChannel voltage"
-                ),
-                file: Some(s.file.clone()),
-                line: None,
-                entity_id: Some(node_id.to_string()),
-            });
-        }
-    }
-    for (&ch_id, ch) in &channels_by_id {
-        if resolved_channel_voltage.contains_key(ch_id) {
-            continue;
-        }
-        let has_current_limit = ch.item.max_current_a.is_some()
-            || ch
-                .item
-                .mode_limits
-                .values()
-                .any(|l| l.max_current_a.is_some());
-        if has_current_limit {
-            diagnostics.push(Diagnostic {
-                code: "missing_power_voltage".to_string(),
-                severity: Severity::Error,
-                message: format!(
-                    "PowerChannel '{ch_id}' declares 'max_current_a' but its voltage cannot be resolved from its source or 'voltage_v'"
-                ),
-                file: Some(ch.file.clone()),
-                line: None,
-                entity_id: Some(ch_id.to_string()),
-            });
-        }
-    }
+    let (resolved_node_voltage, resolved_channel_voltage) = voltage.finalize(&channels_by_id);
 
     // Bottom-up power rollup per mode (acyclic DAG nodes)
-    let mut channel_out_power: BTreeMap<(&str, &str), f64> = BTreeMap::new();
-    let mut channel_in_power: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+    let mut channel_powers: BTreeMap<(&str, &str), ChannelPower> = BTreeMap::new();
 
     for mode in &power_modes {
         let mode_str = mode.as_str();
@@ -329,54 +238,38 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
 
             if let Some(ch_ids) = node_out_channels.get(node_id) {
                 for &ch_id in ch_ids {
-                    let ch = &channels_by_id[ch_id].item;
-                    let eff = valid_efficiency(ch.efficiency);
-                    let out_p: f64 = channel_targets[ch_id]
-                        .iter()
-                        .map(|&tgt| {
-                            let factor = target_share_factor(
-                                ch.share_ratio,
-                                node_feed_count.get(tgt).copied().unwrap_or(1),
-                            );
-                            node_total_power.get(tgt).copied().unwrap_or(0.0) * factor
-                        })
-                        .sum();
-                    let in_p = out_p / eff;
-                    channel_out_power.insert((ch_id, mode_str), out_p);
-                    channel_in_power.insert((ch_id, mode_str), in_p);
-                    downstream_power += in_p;
+                    let power = compute_channel_power(
+                        &channels_by_id[ch_id].item,
+                        &channel_targets[ch_id],
+                        &node_in_channels,
+                        &node_total_power,
+                    );
+                    channel_powers.insert((ch_id, mode_str), power);
+                    downstream_power += power.input_w;
                 }
             }
 
             node_total_power.insert(node_id, own_power + downstream_power);
         }
 
-        // Compute rail-sourced (and any remaining) channels
         for (&ch_id, ch) in &channels_by_id {
-            if channel_out_power.contains_key(&(ch_id, mode_str)) {
+            if channel_powers.contains_key(&(ch_id, mode_str)) {
                 continue;
             }
-            let eff = valid_efficiency(ch.item.efficiency);
-            let out_p: f64 = channel_targets[ch_id]
-                .iter()
-                .map(|&tgt| {
-                    let factor = target_share_factor(
-                        ch.item.share_ratio,
-                        node_feed_count.get(tgt).copied().unwrap_or(1),
-                    );
-                    node_total_power.get(tgt).copied().unwrap_or(0.0) * factor
-                })
-                .sum();
-            let in_p = out_p / eff;
-            channel_out_power.insert((ch_id, mode_str), out_p);
-            channel_in_power.insert((ch_id, mode_str), in_p);
+            let power = compute_channel_power(
+                &ch.item,
+                &channel_targets[ch_id],
+                &node_in_channels,
+                &node_total_power,
+            );
+            channel_powers.insert((ch_id, mode_str), power);
         }
     }
 
     let mut channel_reports: BTreeMap<String, PowerChannelUtilization> = BTreeMap::new();
     for (&ch_id, ch) in &channels_by_id {
         let output_voltage = resolved_channel_voltage.get(ch_id).copied();
-        let eff = valid_efficiency(ch.item.efficiency);
+        let eff = effective_efficiency(ch.item.efficiency);
         let targets = channel_targets[ch_id]
             .iter()
             .map(|s| (*s).to_string())
@@ -385,16 +278,16 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
         let mut modes_map = BTreeMap::new();
         let mut overall_status = CheckStatus::Ok;
         for mode in &power_modes {
-            let out_power = channel_out_power
+            let power = channel_powers
                 .get(&(ch_id, mode.as_str()))
                 .copied()
-                .unwrap_or(0.0);
-            let in_power = channel_in_power
-                .get(&(ch_id, mode.as_str()))
-                .copied()
-                .unwrap_or(0.0);
-            let current_a = output_voltage.map(|v| out_power / v);
-            let (max_power_w, max_current_a) = resolve_mode_limits(
+                .unwrap_or_default();
+            let measurement = PowerMeasurement {
+                power_w: power.output_w,
+                input_power_w: Some(power.input_w),
+                current_a: output_voltage.map(|v| power.output_w / v),
+            };
+            let limit = resolve_mode_limits(
                 ch.item.max_power_w,
                 ch.item.max_current_a,
                 &ch.item.mode_limits,
@@ -407,16 +300,8 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 mode,
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
-            let util = evaluate_mode_utilization(
-                project,
-                &ctx,
-                out_power,
-                Some(in_power),
-                current_a,
-                max_power_w,
-                max_current_a,
-                &mut diagnostics,
-            );
+            let util =
+                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut diagnostics);
             overall_status = worst_status(overall_status, util.status);
             modes_map.insert(mode.clone(), util);
         }
@@ -447,14 +332,17 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
             let total_power: f64 = ch_list
                 .iter()
                 .map(|&ch_id| {
-                    channel_in_power
+                    channel_powers
                         .get(&(ch_id, mode.as_str()))
-                        .copied()
-                        .unwrap_or(0.0)
+                        .map_or(0.0, |p| p.input_w)
                 })
                 .sum();
-            let current_a = valid_v.then_some(total_power / rail.item.voltage_v);
-            let (max_power_w, max_current_a) = resolve_mode_limits(
+            let measurement = PowerMeasurement {
+                power_w: total_power,
+                input_power_w: None,
+                current_a: valid_v.then_some(total_power / rail.item.voltage_v),
+            };
+            let limit = resolve_mode_limits(
                 rail.item.max_power_w,
                 rail.item.max_current_a,
                 &rail.item.mode_limits,
@@ -467,16 +355,8 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 mode,
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
-            let util = evaluate_mode_utilization(
-                project,
-                &ctx,
-                total_power,
-                None,
-                current_a,
-                max_power_w,
-                max_current_a,
-                &mut diagnostics,
-            );
+            let util =
+                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut diagnostics);
             overall_status = worst_status(overall_status, util.status);
             modes_map.insert(mode.clone(), util);
         }
@@ -506,64 +386,242 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_channel_voltage<'a>(
-    ch_id: &'a str,
-    ch: &'a Sourced<PowerChannel>,
-    source_voltage: Option<f64>,
-    targets: &[&'a str],
+fn validate_share_ratio_totals<'a>(
     nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
-    resolved_channel_voltage: &mut BTreeMap<&'a str, f64>,
-    resolved_node_voltage: &mut BTreeMap<&'a str, f64>,
-    inferred_node_voltages: &mut BTreeMap<&'a str, Vec<(&'a str, f64)>>,
+    channels_by_id: &BTreeMap<&'a str, &'a Sourced<PowerChannel>>,
+    node_in_channels: &BTreeMap<&'a str, Vec<&'a str>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let explicit_ch_v = ch.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0);
+    for (&node_id, feeds) in node_in_channels {
+        if feeds.len() <= 1 {
+            continue;
+        }
+        let mut has_invalid_ratio = false;
+        let mut total_share = 0.0;
+        let mut feed_summary = Vec::with_capacity(feeds.len());
+        for &ch_id in feeds {
+            let ch = &channels_by_id[ch_id].item;
+            match ch.share_ratio {
+                Some(r) if r.is_finite() && (0.0..=1.0).contains(&r) => {
+                    total_share += r;
+                    feed_summary.push(format!("{ch_id} ({r:.2})"));
+                }
+                Some(_) => {
+                    has_invalid_ratio = true;
+                }
+                None => {
+                    total_share += 1.0;
+                    feed_summary.push(format!("{ch_id} (1.00 default)"));
+                }
+            }
+        }
+        if !has_invalid_ratio && total_share < 1.0 - THRESHOLD_EPSILON {
+            if let Some(node) = nodes_by_id.get(node_id) {
+                diagnostics.push(Diagnostic {
+                    code: "power_share_ratio_under_allocated".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "multi-fed Node '{node_id}' has supply PowerChannel share_ratio sum {total_share:.2} < 1.00 ({})",
+                        feed_summary.join(", ")
+                    ),
+                    file: Some(node.file.clone()),
+                    line: None,
+                    entity_id: Some(node_id.to_string()),
+                });
+            }
+        }
+    }
+}
 
-    if let (Some(v_src), Some(v_ch)) = (source_voltage, explicit_ch_v) {
-        if (v_src - v_ch).abs() > VOLTAGE_EPSILON && ch.item.efficiency.is_none() {
-            diagnostics.push(Diagnostic {
-                code: "voltage_domain_mismatch".to_string(),
-                severity: Severity::Error,
-                message: format!(
-                    "PowerChannel '{ch_id}' declares {v_ch}V output from {v_src}V source '{}' without DC-DC conversion (set 'efficiency' to model voltage conversion)",
-                    ch.item.source
-                ),
-                file: Some(ch.file.clone()),
-                line: None,
-                entity_id: Some(ch_id.to_string()),
-            });
+fn compute_channel_power(
+    ch: &PowerChannel,
+    targets: &[&str],
+    node_in_channels: &BTreeMap<&str, Vec<&str>>,
+    node_total_power: &BTreeMap<&str, f64>,
+) -> ChannelPower {
+    let eff = effective_efficiency(ch.efficiency);
+    let output_w: f64 = targets
+        .iter()
+        .map(|&tgt| {
+            let feed_count = node_in_channels.get(tgt).map_or(0, Vec::len);
+            let factor = target_share_factor(ch.share_ratio, feed_count);
+            node_total_power.get(tgt).copied().unwrap_or(0.0) * factor
+        })
+        .sum();
+    ChannelPower {
+        output_w,
+        input_w: output_w / eff,
+    }
+}
+
+struct VoltageResolver<'a, 'd> {
+    nodes_by_id: &'a BTreeMap<&'a str, &'a Sourced<Node>>,
+    resolved_node_voltage: BTreeMap<&'a str, f64>,
+    resolved_channel_voltage: BTreeMap<&'a str, f64>,
+    inferred_node_voltages: BTreeMap<&'a str, Vec<(&'a str, f64)>>,
+    diagnostics: &'d mut Vec<Diagnostic>,
+}
+
+impl<'a, 'd> VoltageResolver<'a, 'd> {
+    fn new(
+        nodes_by_id: &'a BTreeMap<&'a str, &'a Sourced<Node>>,
+        diagnostics: &'d mut Vec<Diagnostic>,
+    ) -> Self {
+        let mut resolved_node_voltage = BTreeMap::new();
+        for (&node_id, s) in nodes_by_id {
+            if let Some(v) = s.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0) {
+                resolved_node_voltage.insert(node_id, v);
+            }
+        }
+        Self {
+            nodes_by_id,
+            resolved_node_voltage,
+            resolved_channel_voltage: BTreeMap::new(),
+            inferred_node_voltages: BTreeMap::new(),
+            diagnostics,
         }
     }
 
-    let output_voltage = explicit_ch_v.or(source_voltage);
-    if let Some(v_out) = output_voltage {
-        resolved_channel_voltage.insert(ch_id, v_out);
-        for &tgt in targets {
-            let Some(node) = nodes_by_id.get(tgt) else {
-                continue;
-            };
-            if let Some(v_tgt) = node.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0) {
-                if (v_out - v_tgt).abs() > VOLTAGE_EPSILON {
-                    diagnostics.push(Diagnostic {
+    fn node_voltage(&self, node_id: &str) -> Option<f64> {
+        self.resolved_node_voltage.get(node_id).copied()
+    }
+
+    fn evaluate_channel(
+        &mut self,
+        ch_id: &'a str,
+        ch: &'a Sourced<PowerChannel>,
+        source_voltage: Option<f64>,
+        targets: &[&'a str],
+    ) {
+        let explicit_ch_v = ch.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0);
+
+        if let (Some(v_src), Some(v_ch)) = (source_voltage, explicit_ch_v) {
+            if (v_src - v_ch).abs() > VOLTAGE_EPSILON && ch.item.efficiency.is_none() {
+                self.diagnostics.push(Diagnostic {
+                    code: "voltage_domain_mismatch".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "PowerChannel '{ch_id}' declares {v_ch}V output from {v_src}V source '{}' without DC-DC conversion (set 'efficiency' to model voltage conversion)",
+                        ch.item.source
+                    ),
+                    file: Some(ch.file.clone()),
+                    line: None,
+                    entity_id: Some(ch_id.to_string()),
+                });
+            }
+        }
+
+        let output_voltage = explicit_ch_v.or(source_voltage);
+        if let Some(v_out) = output_voltage {
+            self.resolved_channel_voltage.insert(ch_id, v_out);
+            for &tgt in targets {
+                let Some(node) = self.nodes_by_id.get(tgt) else {
+                    continue;
+                };
+                if let Some(v_tgt) = node.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0) {
+                    if (v_out - v_tgt).abs() > VOLTAGE_EPSILON {
+                        self.diagnostics.push(Diagnostic {
+                            code: "voltage_domain_mismatch".to_string(),
+                            severity: Severity::Error,
+                            message: format!(
+                                "PowerChannel '{ch_id}' supplies {v_out}V to Node '{tgt}' which expects {v_tgt}V"
+                            ),
+                            file: Some(ch.file.clone()),
+                            line: None,
+                            entity_id: Some(ch_id.to_string()),
+                        });
+                    }
+                } else {
+                    self.inferred_node_voltages
+                        .entry(tgt)
+                        .or_default()
+                        .push((ch_id, v_out));
+                    self.resolved_node_voltage.entry(tgt).or_insert(v_out);
+                }
+            }
+        }
+    }
+
+    fn finalize(
+        self,
+        channels_by_id: &BTreeMap<&'a str, &'a Sourced<PowerChannel>>,
+    ) -> (BTreeMap<&'a str, f64>, BTreeMap<&'a str, f64>) {
+        for (&node_id, feeds) in &self.inferred_node_voltages {
+            if let (Some(&(_, first_v)), Some(node)) =
+                (feeds.first(), self.nodes_by_id.get(node_id))
+            {
+                if feeds
+                    .iter()
+                    .any(|&(_, v)| (v - first_v).abs() > VOLTAGE_EPSILON)
+                {
+                    let summary: Vec<String> = feeds
+                        .iter()
+                        .map(|(ch_id, v)| format!("{ch_id} ({v}V)"))
+                        .collect();
+                    self.diagnostics.push(Diagnostic {
                         code: "voltage_domain_mismatch".to_string(),
                         severity: Severity::Error,
                         message: format!(
-                            "PowerChannel '{ch_id}' supplies {v_out}V to Node '{tgt}' which expects {v_tgt}V"
+                            "Node '{node_id}' is fed by PowerChannels with conflicting voltages: {}",
+                            summary.join(", ")
                         ),
-                        file: Some(ch.file.clone()),
+                        file: Some(node.file.clone()),
                         line: None,
-                        entity_id: Some(ch_id.to_string()),
+                        entity_id: Some(node_id.to_string()),
                     });
                 }
-            } else {
-                inferred_node_voltages
-                    .entry(tgt)
-                    .or_default()
-                    .push((ch_id, v_out));
-                resolved_node_voltage.entry(tgt).or_insert(v_out);
             }
         }
+
+        for (&node_id, s) in self.nodes_by_id {
+            if self.resolved_node_voltage.contains_key(node_id) {
+                continue;
+            }
+            let has_current_draw = s.item.power_draw.values().any(|draw| {
+                draw.power_w.is_none()
+                    && draw
+                        .current_a
+                        .is_some_and(|i| i.is_finite() && i >= 0.0)
+            });
+            if has_current_draw {
+                self.diagnostics.push(Diagnostic {
+                    code: "missing_power_voltage".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Node '{node_id}' declares 'current_a' power draw but has no 'voltage_v' and no upstream PowerRail/PowerChannel voltage"
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(node_id.to_string()),
+                });
+            }
+        }
+
+        for (&ch_id, ch) in channels_by_id {
+            if self.resolved_channel_voltage.contains_key(ch_id) {
+                continue;
+            }
+            let has_current_limit = ch.item.max_current_a.is_some()
+                || ch
+                    .item
+                    .mode_limits
+                    .values()
+                    .any(|l| l.max_current_a.is_some());
+            if has_current_limit {
+                self.diagnostics.push(Diagnostic {
+                    code: "missing_power_voltage".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "PowerChannel '{ch_id}' declares 'max_current_a' but its voltage cannot be resolved from its source or 'voltage_v'"
+                    ),
+                    file: Some(ch.file.clone()),
+                    line: None,
+                    entity_id: Some(ch_id.to_string()),
+                });
+            }
+        }
+
+        (self.resolved_node_voltage, self.resolved_channel_voltage)
     }
 }
 
@@ -675,7 +733,7 @@ fn detect_power_cycles<'a>(
     }
 }
 
-fn valid_efficiency(eff: Option<f64>) -> f64 {
+fn effective_efficiency(eff: Option<f64>) -> f64 {
     eff.filter(|e| e.is_finite() && *e > 0.0 && *e <= 1.0)
         .unwrap_or(1.0)
 }
@@ -717,13 +775,16 @@ fn resolve_mode_limits(
     base_current_a: Option<f64>,
     mode_limits: &BTreeMap<String, PowerLimit>,
     mode: &str,
-) -> (Option<f64>, Option<f64>) {
+) -> PowerLimit {
     if let Some(limit) = mode_limits.get(mode) {
         if limit.max_power_w.is_some() || limit.max_current_a.is_some() {
-            return (limit.max_power_w, limit.max_current_a);
+            return limit.clone();
         }
     }
-    (base_power_w, base_current_a)
+    PowerLimit {
+        max_current_a: base_current_a,
+        max_power_w: base_power_w,
+    }
 }
 
 fn compute_pct(load: f64, cap: Option<f64>) -> Option<f64> {
@@ -734,14 +795,14 @@ fn compute_pct(load: f64, cap: Option<f64>) -> Option<f64> {
     }
 }
 
-fn valid_thresholds(t: Option<&PowerModeThresholds>) -> Option<(f64, f64)> {
-    let t = t?;
+fn valid_thresholds(t: Option<&PowerModeThresholds>) -> Option<PowerModeThresholds> {
+    let &t = t?;
     (t.warning_pct.is_finite()
         && t.error_pct.is_finite()
         && t.warning_pct >= 0.0
         && t.error_pct >= 0.0
         && t.warning_pct <= t.error_pct)
-        .then_some((t.warning_pct, t.error_pct))
+        .then_some(t)
 }
 
 fn severity_to_status(severity: Severity) -> CheckStatus {
@@ -759,19 +820,17 @@ fn worst_status(a: CheckStatus, b: CheckStatus) -> CheckStatus {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_mode_utilization(
     project: &LoadedProject,
     ctx: &PowerModeEvalContext<'_>,
-    power_w: f64,
-    input_power_w: Option<f64>,
-    current_a: Option<f64>,
-    max_power_w: Option<f64>,
-    max_current_a: Option<f64>,
+    measurement: PowerMeasurement,
+    limit: &PowerLimit,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> PowerModeUtilization {
-    let power_utilization_pct = compute_pct(power_w, max_power_w);
-    let current_utilization_pct = current_a.and_then(|i| compute_pct(i, max_current_a));
+    let power_utilization_pct = compute_pct(measurement.power_w, limit.max_power_w);
+    let current_utilization_pct = measurement
+        .current_a
+        .and_then(|i| compute_pct(i, limit.max_current_a));
     let utilization_pct = match (power_utilization_pct, current_utilization_pct) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (Some(a), None) => Some(a),
@@ -780,10 +839,11 @@ fn evaluate_mode_utilization(
     };
 
     let mut status = CheckStatus::Ok;
-    if let Some((warning_pct, error_pct)) = ctx.thresholds {
-        let zero_power_breach = max_power_w.is_some_and(|cap| cap == 0.0) && power_w > 0.0;
-        let zero_current_breach = max_current_a.is_some_and(|cap| cap == 0.0)
-            && current_a.is_some_and(|i| i > 0.0);
+    if let Some(thresholds) = ctx.thresholds {
+        let zero_power_breach =
+            limit.max_power_w.is_some_and(|cap| cap == 0.0) && measurement.power_w > 0.0;
+        let zero_current_breach = limit.max_current_a.is_some_and(|cap| cap == 0.0)
+            && measurement.current_a.is_some_and(|i| i > 0.0);
 
         let kind_label = ctx.kind.label();
         let warn_code = ctx.kind.warn_code();
@@ -802,10 +862,12 @@ fn evaluate_mode_utilization(
                     code: code.to_string(),
                     severity: sev,
                     message: format!(
-                        "{kind_label} '{}' in PowerMode '{}' draws {power_w:.2} W{} against 0.00 capacity",
+                        "{kind_label} '{}' in PowerMode '{}' draws {:.2} W{} against 0.00 capacity",
                         ctx.id,
                         ctx.mode,
-                        current_a
+                        measurement.power_w,
+                        measurement
+                            .current_a
                             .map(|i| format!(" ({i:.3} A)"))
                             .unwrap_or_default()
                     ),
@@ -815,23 +877,23 @@ fn evaluate_mode_utilization(
                 });
             }
         } else if let Some(util_pct) = utilization_pct {
-            let breach = if util_pct > error_pct + THRESHOLD_EPSILON {
+            let breach = if util_pct > thresholds.error_pct + THRESHOLD_EPSILON {
                 rule_severity(project, err_code, Severity::Error)
-                    .map(|sev| (err_code, sev, "error", error_pct))
+                    .map(|sev| (err_code, sev, "error", thresholds.error_pct))
                     .or_else(|| {
                         rule_severity(project, warn_code, Severity::Warning)
-                            .map(|sev| (warn_code, sev, "warning", warning_pct))
+                            .map(|sev| (warn_code, sev, "warning", thresholds.warning_pct))
                     })
-            } else if util_pct > warning_pct + THRESHOLD_EPSILON {
+            } else if util_pct > thresholds.warning_pct + THRESHOLD_EPSILON {
                 rule_severity(project, warn_code, Severity::Warning)
-                    .map(|sev| (warn_code, sev, "warning", warning_pct))
+                    .map(|sev| (warn_code, sev, "warning", thresholds.warning_pct))
             } else {
                 None
             };
 
             if let Some((code, sev, level_name, limit_pct)) = breach {
                 status = severity_to_status(sev);
-                let limit_summary = format_limit_summary(power_w, current_a, max_power_w, max_current_a);
+                let limit_summary = format_limit_summary(measurement, limit);
                 diagnostics.push(Diagnostic {
                     code: code.to_string(),
                     severity: sev,
@@ -848,11 +910,11 @@ fn evaluate_mode_utilization(
     }
 
     PowerModeUtilization {
-        power_w,
-        input_power_w,
-        current_a,
-        max_power_w,
-        max_current_a,
+        power_w: measurement.power_w,
+        input_power_w: measurement.input_power_w,
+        current_a: measurement.current_a,
+        max_power_w: limit.max_power_w,
+        max_current_a: limit.max_current_a,
         power_utilization_pct,
         current_utilization_pct,
         utilization_pct,
@@ -860,19 +922,14 @@ fn evaluate_mode_utilization(
     }
 }
 
-fn format_limit_summary(
-    power_w: f64,
-    current_a: Option<f64>,
-    max_power_w: Option<f64>,
-    max_current_a: Option<f64>,
-) -> String {
+fn format_limit_summary(measurement: PowerMeasurement, limit: &PowerLimit) -> String {
     let mut parts = Vec::new();
-    match max_power_w {
-        Some(cap) => parts.push(format!("{power_w:.2} W / {cap:.2} W")),
-        None => parts.push(format!("{power_w:.2} W")),
+    match limit.max_power_w {
+        Some(cap) => parts.push(format!("{:.2} W / {cap:.2} W", measurement.power_w)),
+        None => parts.push(format!("{:.2} W", measurement.power_w)),
     }
-    if let Some(i) = current_a {
-        match max_current_a {
+    if let Some(i) = measurement.current_a {
+        match limit.max_current_a {
             Some(cap) => parts.push(format!("{i:.3} A / {cap:.3} A")),
             None => parts.push(format!("{i:.3} A")),
         }

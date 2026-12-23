@@ -1452,6 +1452,93 @@ power_channels:
     );
 }
 
+#[test]
+fn multi_fed_share_ratio_summing_below_one_emits_blocking_error() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-power
+    name: Power Team
+domains:
+  - id: domain-power
+    name: Power
+    default_owner: team-power
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/under.yaml",
+        r#"
+nodes:
+  - id: node-under
+    name: Under-Allocated Redundant Node
+    kind: ecu
+    domain: domain-power
+    voltage_v: 12.0
+    power_draw:
+      normal:
+        power_w: 100.0
+"#,
+    );
+    write_file(
+        root,
+        "physical/power/under.yaml",
+        r#"
+power_rails:
+  - id: rail-12v-a
+    name: 12V Rail A
+    voltage_v: 12.0
+    max_power_w: 200.0
+    domain: domain-power
+  - id: rail-12v-b
+    name: 12V Rail B
+    voltage_v: 12.0
+    max_power_w: 200.0
+    domain: domain-power
+power_channels:
+  - id: ch-a
+    name: Feed A (30%)
+    source: rail-12v-a
+    targets:
+      - node-under
+    share_ratio: 0.3
+    domain: domain-power
+  - id: ch-b
+    name: Feed B (30%)
+    source: rail-12v-b
+    targets:
+      - node-under
+    share_ratio: 0.3
+    domain: domain-power
+"#,
+    );
+
+    let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
+    assert!(
+        !out.status.success(),
+        "share_ratio sum < 1.0 must fail with non-zero exit"
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(report["status"], "error");
+    let diags = report["diagnostics"].as_array().unwrap();
+    assert!(
+        diags.iter().any(|d| {
+            d["code"] == "power_share_ratio_under_allocated"
+                && d["severity"] == "error"
+                && d["entity_id"] == "node-under"
+                && d["file"] == "physical/nodes/under.yaml"
+        }),
+        "expected power_share_ratio_under_allocated error on node-under, got: {diags:?}"
+    );
+}
+
+
 
 
 

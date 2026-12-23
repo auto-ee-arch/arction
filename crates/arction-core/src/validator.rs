@@ -7,6 +7,10 @@ const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
     "interface_no_consumers",
+    "network_budget_warning",
+    "network_budget_exceeded",
+    "link_budget_warning",
+    "link_budget_exceeded",
 ];
 
 pub struct ValidationOutput {
@@ -632,6 +636,18 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         if let Some(to_node) = s.item.to_node.as_deref() {
             if !node_ids.contains(to_node) {
                 push_dangling(diagnostics, &s.file, &s.item.id, "to_node", "Node", to_node);
+            } else if to_node == s.item.from_node.as_str() {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_link_endpoints".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Link '{}' cannot connect Node '{}' to itself",
+                        s.item.id, to_node
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
             }
         }
         if let Some(network) = s.item.network.as_deref() {
@@ -770,7 +786,11 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 }
 
-fn rule_severity(project: &LoadedProject, code: &str, default: Severity) -> Option<Severity> {
+pub(crate) fn rule_severity(
+    project: &LoadedProject,
+    code: &str,
+    default: Severity,
+) -> Option<Severity> {
     match project.manifest.rules.get(code) {
         Some(RuleSeverity::Error) => Some(Severity::Error),
         Some(RuleSeverity::Warning) => Some(Severity::Warning),

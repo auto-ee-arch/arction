@@ -1,4 +1,4 @@
-use arction_core::{check_project, CheckReport, CheckStatus, Severity};
+use arction_core::{BandwidthUtilization, check_project, CheckReport, CheckStatus, Severity};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -89,5 +89,51 @@ fn print_human_report(report: &CheckReport) {
             "  {sev}[{}]: {location}{entity_suffix}: {}",
             diag.code, diag.message
         );
+    }
+
+    let net_budget = &report.budgets.network;
+    if !net_budget.networks.is_empty() || !net_budget.links.is_empty() {
+        println!(
+            "Network Budget (warn > {:.1}%, error > {:.1}%):",
+            net_budget.warning_pct, net_budget.error_pct
+        );
+        for util in net_budget.networks.values() {
+            print_bandwidth_line("Network", util);
+        }
+        for util in net_budget.links.values() {
+            print_bandwidth_line("Link", util);
+        }
+    }
+}
+
+fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
+    let status = match util.status {
+        CheckStatus::Ok => "ok",
+        CheckStatus::Warning => "warning",
+        CheckStatus::Error => "error",
+    };
+    match (
+        util.max_bandwidth_mbps,
+        util.avg_utilization_pct,
+        util.peak_utilization_pct,
+    ) {
+        (Some(cap), Some(avg_pct), Some(peak_pct)) => {
+            println!(
+                "  {kind} {}: avg {:.2} Mbps ({avg_pct:.1}%), peak {:.2} Mbps ({peak_pct:.1}%) / {cap:.2} Mbps [{status}]",
+                util.id, util.avg_mbps, util.peak_mbps
+            );
+        }
+        (Some(cap), _, _) => {
+            println!(
+                "  {kind} {}: avg {:.2} Mbps, peak {:.2} Mbps / {cap:.2} Mbps [{status}]",
+                util.id, util.avg_mbps, util.peak_mbps
+            );
+        }
+        (None, _, _) => {
+            println!(
+                "  {kind} {}: avg {:.2} Mbps, peak {:.2} Mbps (unbounded) [{status}]",
+                util.id, util.avg_mbps, util.peak_mbps
+            );
+        }
     }
 }

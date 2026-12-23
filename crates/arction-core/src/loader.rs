@@ -1,8 +1,9 @@
-use crate::diagnostics::{CheckReport, Diagnostic, EntityCounts, Severity};
+use crate::diagnostics::{BudgetReport, CheckReport, Diagnostic, EntityCounts, Severity};
 use crate::model::{
     AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
     Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
 };
+use crate::network_budget::evaluate_network_budget;
 use crate::validator::validate_project;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +33,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
                 root_display,
                 EntityCounts::default(),
                 BTreeMap::new(),
+                BudgetReport::default(),
                 diagnostics,
             );
         }
@@ -46,6 +48,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
                 root_display,
                 EntityCounts::default(),
                 BTreeMap::new(),
+                BudgetReport::default(),
                 diagnostics,
             );
         }
@@ -68,6 +71,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
             root_display,
             EntityCounts::default(),
             BTreeMap::new(),
+            BudgetReport::default(),
             diagnostics,
         );
     }
@@ -188,6 +192,9 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     let validation = validate_project(&project);
     diagnostics.extend(validation.diagnostics);
 
+    let network_budget = evaluate_network_budget(&project);
+    diagnostics.extend(network_budget.diagnostics);
+
     let counts = EntityCounts {
         teams: project.teams.len(),
         domains: project.domains.len(),
@@ -207,6 +214,9 @@ pub fn check_project(project_root: &Path) -> CheckReport {
         root_display,
         counts,
         validation.resolved_owners,
+        BudgetReport {
+            network: network_budget.report,
+        },
         diagnostics,
     )
 }

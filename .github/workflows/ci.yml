@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust Workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check Rust workspace
+        run: cargo check --workspace --all-targets
+
+      - name: Lint Rust workspace with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test Rust workspace
+        run: cargo test --workspace
+
+  frontend:
+    name: Frontend Workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js with pnpm store cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck frontend and E2E suites
+        run: pnpm typecheck
+
+      - name: Lint frontend and E2E suites
+        run: pnpm lint
+
+      - name: Run frontend unit and component tests
+        run: pnpm test
+
+      - name: Build frontend workspaces
+        run: pnpm build
+
+  e2e:
+    name: Cross-Component E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js with pnpm store cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install frontend and E2E dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build arction-cli binary
+        run: cargo build --bin arction-cli
+
+      - name: Typecheck E2E test suite
+        run: pnpm exec tsc -p tests/tsconfig.json
+
+      - name: Build static Pages viewer bundle
+        run: pnpm --filter @arction/pages build
+
+      - name: Install Playwright Chromium browser and OS dependencies
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run cross-component E2E test suites
+        run: pnpm test:e2e
+
+  # Milestone 3: add independent `desktop` job(s) (Linux & Windows) here to verify
+  # Tauri v2 desktop compilation and IPC integration tests without coupling to `rust`,
+  # `frontend`, or `e2e`.

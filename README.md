@@ -117,6 +117,14 @@ Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which bui
 - Windows `x86_64` (`arction-cli-<tag>-windows-x86_64.zip`)
 - Unified SHA-256 manifest (`arction-cli-<tag>-SHA256SUMS.txt`)
 
+### Continuous Integration (`ci.yml`)
+
+Pull requests and pushes to `main` trigger `.github/workflows/ci.yml` with minimal read-only permissions (`contents: read`) and concurrency cancellation for superseded PR runs across three independent jobs (structured so Milestone 3 Tauri desktop checks can be added cleanly):
+
+- **Rust Workspace (`rust`)**: Runs `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` with Cargo caching (`Swatinem/rust-cache`).
+- **Frontend Workspace (`frontend`)**: Installs workspace dependencies with `pnpm install --frozen-lockfile` and `pnpm` store caching, then runs `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
+- **Cross-Component E2E (`e2e`)**: Builds `arction-cli` and `@arction/pages`, typechecks `tests/tsconfig.json`, installs Playwright Chromium with OS dependencies, and runs `pnpm test:e2e` (CLI integration fixtures, reusable workflow contract tests, CI workflow contract tests, and Playwright Pages E2E checks).
+
 ### Local Development & Verification
 
 Run natively (requires Rust toolchain and `pnpm@10.6.5`):

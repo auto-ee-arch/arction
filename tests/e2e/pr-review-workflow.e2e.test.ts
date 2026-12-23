@@ -65,6 +65,27 @@ function parseGithubOutputs(outputFile: string): Record<string, string> {
   return outputs;
 }
 
+const AMBIENT_GITHUB_ENV_VARS = [
+  "GITHUB_STEP_SUMMARY",
+  "GITHUB_ENV",
+  "GITHUB_PATH",
+] as const;
+
+function buildIsolatedStepEnv(
+  outputFile: string,
+  env: Record<string, string>,
+): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of AMBIENT_GITHUB_ENV_VARS) {
+    delete childEnv[key];
+  }
+  return {
+    ...childEnv,
+    GITHUB_OUTPUT: outputFile,
+    ...env,
+  };
+}
+
 function runBashStep(
   script: string,
   env: Record<string, string>,
@@ -76,11 +97,7 @@ function runBashStep(
   try {
     const res = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
       cwd,
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: outputFile,
-        ...env,
-      },
+      env: buildIsolatedStepEnv(outputFile, env),
       encoding: "utf-8",
     });
     return {
@@ -111,11 +128,7 @@ function runBashStepAsync(
 
     const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
       cwd,
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: outputFile,
-        ...env,
-      },
+      env: buildIsolatedStepEnv(outputFile, env),
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -368,8 +381,14 @@ async function runGithubScriptStep(
   context: Record<string, unknown>,
 ): Promise<void> {
   const savedEnv: Record<string, string | undefined> = {};
+  for (const key of AMBIENT_GITHUB_ENV_VARS) {
+    savedEnv[key] = process.env[key];
+    delete process.env[key];
+  }
   for (const [k, v] of Object.entries(env)) {
-    savedEnv[k] = process.env[k];
+    if (!(k in savedEnv)) {
+      savedEnv[k] = process.env[k];
+    }
     process.env[k] = v;
   }
   try {
@@ -1192,28 +1211,44 @@ describe("reusable pr-review.yml workflow contract", () => {
       );
       fs.writeFileSync(codeownersStderr, "ERROR: failed to load arction.yaml: invalid syntax\n");
 
+      const ambientSummaryFile = path.join(tmpDir, "ambient-runner-summary.md");
+      fs.writeFileSync(ambientSummaryFile, "");
+      const prevAmbientSummary = process.env.GITHUB_STEP_SUMMARY;
+      process.env.GITHUB_STEP_SUMMARY = ambientSummaryFile;
+
       const fakeApi = createFakeGithubApi({ failRequestReviewers: true });
-      await runGithubScriptStep(
-        script,
-        {
-          ARCTION_PROJECT_PATH: ".",
-          ARCTION_AUTO_REQUEST_REVIEWERS: "true",
-          ARCTION_CHECK_EXIT_CODE: "0",
-          ARCTION_CODEOWNERS_STATUS: "error",
-          ARCTION_DIFF_EXIT_CODE: "0",
-          ARCTION_HAS_FAILURE: "true",
-          ARCTION_CHECK_JSON_PATH: checkJson,
-          ARCTION_CODEOWNERS_STDERR_PATH: codeownersStderr,
-          ARCTION_DIFF_JSON_PATH: diffJson,
-          ARCTION_DIFF_MD_PATH: diffMd,
-        },
-        fakeApi.github,
-        fakeApi.core,
-        {
-          repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
-          payload: { pull_request: { number: 7, user: { login: "PR-Author" } } },
-        },
-      );
+      try {
+        await runGithubScriptStep(
+          script,
+          {
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_AUTO_REQUEST_REVIEWERS: "true",
+            ARCTION_CHECK_EXIT_CODE: "0",
+            ARCTION_CODEOWNERS_STATUS: "error",
+            ARCTION_DIFF_EXIT_CODE: "0",
+            ARCTION_HAS_FAILURE: "true",
+            ARCTION_CHECK_JSON_PATH: checkJson,
+            ARCTION_CODEOWNERS_STDERR_PATH: codeownersStderr,
+            ARCTION_DIFF_JSON_PATH: diffJson,
+            ARCTION_DIFF_MD_PATH: diffMd,
+          },
+          fakeApi.github,
+          fakeApi.core,
+          {
+            repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
+            payload: { pull_request: { number: 7, user: { login: "PR-Author" } } },
+          },
+        );
+      } finally {
+        if (prevAmbientSummary === undefined) {
+          delete process.env.GITHUB_STEP_SUMMARY;
+        } else {
+          process.env.GITHUB_STEP_SUMMARY = prevAmbientSummary;
+        }
+      }
+
+      // Must NOT leak simulated failure reports into an ambient GitHub Actions runner Job Summary
+      expect(fs.readFileSync(ambientSummaryFile, "utf-8")).toBe("");
 
       // PR author, email handles, and cross-org teams excluded; valid same-org team & user requested
       expect(fakeApi.reviewerRequests).toEqual([

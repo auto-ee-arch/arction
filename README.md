@@ -23,6 +23,8 @@ arction/
 ├── apps/
 │   ├── pages/          # Static read-only web viewer for GitHub Pages
 │   └── desktop/        # Tauri v2 desktop application (local authoring & live reload)
+├── scripts/
+│   └── release/        # Cross-platform arction-cli archive packaging and SHA-256 scripts
 ├── tests/              # Cross-component E2E tests and shared YAML fixtures
 └── .github/            # CI, release pipelines, and reusable workflows
 ```
@@ -59,6 +61,48 @@ cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --che
 - **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
 - **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and exits non-zero with a line diff in `--check` mode whenever `.github/CODEOWNERS` drifts out of date.
 - **Semantic Diff & Impacted Teams (`diff --base <ref|dir> --head <ref|dir>`)**: Compares two **Architecture Project** revisions (local directories, Git refs, or mixed ref-vs-working-tree via `--repo`) to emit deterministic JSON or PR-ready Markdown reports covering entity additions/modifications/deletions across all four layers, before→after Network/Link, per-**PowerMode** PowerRail/PowerChannel, and Node/ComputePartition **Budget** deltas (highlighting newly introduced or resolved `Warning`/`Error` states), and separated Direct Changes (**Owners**) vs. indirectly Impacted **Teams** with causal explanations.
+
+### Reusable PR Review Workflow (`pr-review.yml`)
+
+Consumer architecture repositories can validate pull requests with zero Rust or Node.js toolchain installation by calling `.github/workflows/pr-review.yml`:
+
+```yaml
+name: Architecture PR Review
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  arction-review:
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v0.1.0
+    with:
+      version: v0.1.0
+      project_path: "."
+      check_codeowners: true
+      auto_request_reviewers: false
+      # Optional: override for GHES or air-gapped internal artifact mirrors
+      # release_base_url: "https://artifacts.corp.internal/arction/releases"
+```
+
+On each pull request, `pr-review.yml`:
+- Downloads and SHA-256 verifies the pinned prebuilt `arction-cli` archive from `<release_base_url>/<version>/` (defaulting to GitHub Releases).
+- Runs `arction-cli check`, optional `arction-cli sync-codeowners --check`, and `arction-cli diff`.
+- Creates or updates a single sticky PR comment showing validation status, highlighted `Warning` and `Error` diagnostics, semantic entity diffs, before→after **Budget** deltas, Direct Changes, and indirectly Impacted **Teams** with `@mention` handles (and optionally calls the GitHub Pull Requests API when `auto_request_reviewers: true`).
+- Fails the check on `Error` diagnostics or stale `CODEOWNERS` (when enabled), while passing with highlighted `Warnings`.
+
+### Prebuilt CLI Releases (`release.yml`)
+
+Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which builds and publishes checksummed prebuilt `arction-cli` archives for:
+- Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
+- Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)
+- Windows `x86_64` (`arction-cli-<tag>-windows-x86_64.zip`)
+- Unified SHA-256 manifest (`arction-cli-<tag>-SHA256SUMS.txt`)
 
 ### Local Development & Verification
 

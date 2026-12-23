@@ -1,4 +1,64 @@
-# arction
+# Arction
+
+An offline-first **Architecture-as-Code** IDE, CLI, and GitHub governance suite for automotive Electrical/Electronic (E/E) architectures.
+
+Arction models cross-team E/E architecture contracts in modular, diff-friendly YAML—covering logical functions and interfaces, physical communication and power topologies, allocations, and architecture-level **Budgets** (network bandwidth, multi-mode power distribution, and compute capacity)—without duplicating ECU-internal design tools.
+
+## Highlights
+
+- **Architecture as Code in Git**: Human-readable, layered YAML with strongly typed unit-suffixed fields, JSON Schema support, and clean PR diffs.
+- **Cross-Team PR Governance**: Single Rust engine powering CI validation, semantic diffs, budget deltas, impacted-team detection, and `CODEOWNERS` sync via reusable GitHub Workflows.
+- **Shared Interactive Visualization**: One TypeScript/React frontend rendered both as a read-only GitHub Pages static site and inside a local Tauri desktop IDE (Windows and Linux first; macOS planned).
+- **Offline-First & Zero Telemetry**: Designed for air-gapped enterprise networks and GitHub Enterprise Server (GHES) with no mandatory cloud dependencies.
+
+## Workspace Layout
+
+```text
+arction/
+├── crates/
+│   ├── arction-core/   # Core domain model, YAML loader, validator, budget & diff engine
+│   └── arction-cli/    # Standalone CLI for local use and GitHub Actions
+├── packages/
+│   └── ui/             # Shared TypeScript/React views and dashboard components
+├── apps/
+│   ├── pages/          # Static read-only web viewer for GitHub Pages
+│   └── desktop/        # Tauri v2 desktop application (local authoring & live reload)
+├── tests/              # Cross-component E2E tests and shared YAML fixtures
+└── .github/            # CI, release pipelines, and reusable workflows
+```
+
+## Quick Start
+
+### Run the CLI
+
+```bash
+cargo run -p arction-cli -- check tests/fixtures/minimal-project
+cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
+```
+
+### Local Development & Verification
+
+Run natively (requires Rust toolchain and `pnpm@10.6.5`):
+
+```bash
+# Rust
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Frontend & Cross-Component E2E
+pnpm install
+pnpm typecheck
+pnpm lint
+pnpm test && pnpm build
+pnpm test:e2e
+```
+
+Or run inside the isolated dev container:
+
+```bash
+docker compose run --rm dev bash -lc "cargo test --workspace && pnpm test && pnpm test:e2e"
+```
 
 ## License
 

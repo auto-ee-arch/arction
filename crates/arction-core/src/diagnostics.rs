@@ -88,9 +88,61 @@ pub struct NetworkBudgetReport {
     pub routes: BTreeMap<String, ResolvedInterfaceRoute>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct PowerModeThresholds {
+    pub warning_pct: f64,
+    pub error_pct: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct PowerModeUtilization {
+    pub power_w: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_power_w: Option<f64>,
+    pub current_a: Option<f64>,
+    pub max_power_w: Option<f64>,
+    pub max_current_a: Option<f64>,
+    pub power_utilization_pct: Option<f64>,
+    pub current_utilization_pct: Option<f64>,
+    pub utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct PowerRailUtilization {
+    pub id: String,
+    pub voltage_v: f64,
+    pub modes: BTreeMap<String, PowerModeUtilization>,
+    pub status: CheckStatus,
+    pub channels: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct PowerChannelUtilization {
+    pub id: String,
+    pub source: String,
+    pub targets: Vec<String>,
+    pub voltage_v: Option<f64>,
+    pub efficiency: f64,
+    pub share_ratio: Option<f64>,
+    pub modes: BTreeMap<String, PowerModeUtilization>,
+    pub status: CheckStatus,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct PowerBudgetReport {
+    pub power_modes: Vec<String>,
+    pub warning_pct: f64,
+    pub error_pct: f64,
+    pub mode_thresholds: BTreeMap<String, PowerModeThresholds>,
+    pub rails: BTreeMap<String, PowerRailUtilization>,
+    pub channels: BTreeMap<String, PowerChannelUtilization>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct BudgetReport {
     pub network: NetworkBudgetReport,
+    pub power: PowerBudgetReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

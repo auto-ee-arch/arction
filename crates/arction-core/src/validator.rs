@@ -1,5 +1,5 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::model::{ComputeResources, LoadedProject, RuleSeverity};
+use crate::model::{ComputeResources, LoadedProject, PowerLimit, RuleSeverity};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
@@ -11,6 +11,10 @@ const CONFIGURABLE_RULES: &[&str] = &[
     "network_budget_exceeded",
     "link_budget_warning",
     "link_budget_exceeded",
+    "power_rail_budget_warning",
+    "power_rail_budget_exceeded",
+    "power_channel_budget_warning",
+    "power_channel_budget_exceeded",
 ];
 
 pub struct ValidationOutput {
@@ -50,6 +54,54 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
         }
     }
 
+    if project.manifest.power_modes.is_empty() {
+        diagnostics.push(Diagnostic {
+            code: "invalid_power_modes".to_string(),
+            severity: Severity::Error,
+            message: format!(
+                "'power_modes' in {MANIFEST_FILENAME} must declare at least one PowerMode"
+            ),
+            file: Some(MANIFEST_FILENAME.to_string()),
+            line: None,
+            entity_id: None,
+        });
+    } else {
+        let mut seen_modes: BTreeSet<&str> = BTreeSet::new();
+        for mode in &project.manifest.power_modes {
+            if !is_valid_slug(mode) {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_slug_id".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "PowerMode '{mode}' in {MANIFEST_FILENAME} is not a valid slug"
+                    ),
+                    file: Some(MANIFEST_FILENAME.to_string()),
+                    line: None,
+                    entity_id: Some(mode.clone()),
+                });
+            }
+            if !seen_modes.insert(mode.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_power_modes".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "duplicate PowerMode '{mode}' in {MANIFEST_FILENAME}"
+                    ),
+                    file: Some(MANIFEST_FILENAME.to_string()),
+                    line: None,
+                    entity_id: Some(mode.clone()),
+                });
+            }
+        }
+    }
+
+    let declared_modes: BTreeSet<&str> = project
+        .manifest
+        .power_modes
+        .iter()
+        .map(String::as_str)
+        .collect();
+
     for (budget_name, (warn, err)) in [
         ("network", project.manifest.budgets.network_thresholds()),
         ("power", project.manifest.budgets.power_thresholds()),
@@ -69,6 +121,34 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
         }
     }
 
+    for mode in project.manifest.budgets.power.modes.keys() {
+        if !declared_modes.contains(mode.as_str()) {
+            diagnostics.push(Diagnostic {
+                code: "unknown_power_mode".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "power budget threshold references undeclared PowerMode '{mode}' in {MANIFEST_FILENAME}"
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: Some(mode.clone()),
+            });
+        }
+        let (warn, err) = project.manifest.budgets.power.mode_thresholds(mode);
+        if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
+            diagnostics.push(Diagnostic {
+                code: "invalid_budget_threshold".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "budget 'power.modes.{mode}' has invalid thresholds (warning_pct={warn}, error_pct={err}); expected finite values with 0 <= warning_pct <= error_pct"
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: Some(mode.clone()),
+            });
+        }
+    }
+
     for rule_name in project.manifest.rules.keys() {
         if !CONFIGURABLE_RULES.contains(&rule_name.as_str()) {
             diagnostics.push(Diagnostic {
@@ -81,6 +161,29 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,
                 entity_id: None,
+            });
+        }
+    }
+}
+
+fn check_positive(
+    diagnostics: &mut Vec<Diagnostic>,
+    file: &str,
+    entity_id: &str,
+    field: &str,
+    value: Option<f64>,
+) {
+    if let Some(v) = value {
+        if !v.is_finite() || v <= 0.0 {
+            diagnostics.push(Diagnostic {
+                code: "invalid_numeric_value".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "field '{field}' on '{entity_id}' must be a finite positive number (got {v})"
+                ),
+                file: Some(file.to_string()),
+                line: None,
+                entity_id: Some(entity_id.to_string()),
             });
         }
     }
@@ -106,6 +209,44 @@ fn check_non_negative(
                 entity_id: Some(entity_id.to_string()),
             });
         }
+    }
+}
+
+fn check_mode_limits(
+    diagnostics: &mut Vec<Diagnostic>,
+    declared_modes: &BTreeSet<&str>,
+    kind: &str,
+    file: &str,
+    entity_id: &str,
+    mode_limits: &BTreeMap<String, PowerLimit>,
+) {
+    for (mode, limit) in mode_limits {
+        if !declared_modes.contains(mode.as_str()) {
+            diagnostics.push(Diagnostic {
+                code: "unknown_power_mode".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "mode_limits on {kind} '{entity_id}' references undeclared PowerMode '{mode}'"
+                ),
+                file: Some(file.to_string()),
+                line: None,
+                entity_id: Some(entity_id.to_string()),
+            });
+        }
+        check_non_negative(
+            diagnostics,
+            file,
+            entity_id,
+            &format!("mode_limits.{mode}.max_current_a"),
+            limit.max_current_a,
+        );
+        check_non_negative(
+            diagnostics,
+            file,
+            entity_id,
+            &format!("mode_limits.{mode}.max_power_w"),
+            limit.max_power_w,
+        );
     }
 }
 
@@ -183,8 +324,15 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             s.item.peak_mbps,
         );
     }
+    let declared_modes: BTreeSet<&str> = project
+        .manifest
+        .power_modes
+        .iter()
+        .map(String::as_str)
+        .collect();
+
     for s in &project.nodes {
-        check_non_negative(
+        check_positive(
             diagnostics,
             &s.file,
             &s.item.id,
@@ -195,6 +343,44 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             check_compute_resources(diagnostics, &s.file, &s.item.id, "compute_capacity", res);
         }
         for (mode, draw) in &s.item.power_draw {
+            if !declared_modes.contains(mode.as_str()) {
+                diagnostics.push(Diagnostic {
+                    code: "unknown_power_mode".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "power_draw on Node '{}' references undeclared PowerMode '{mode}'",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+            if draw.power_w.is_some() && draw.current_a.is_some() {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_power_draw".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "power_draw.{mode} on Node '{}' must specify either 'power_w' or 'current_a', not both",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            } else if draw.power_w.is_none() && draw.current_a.is_none() {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_power_draw".to_string(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "power_draw.{mode} on Node '{}' must specify 'power_w' or 'current_a'",
+                        s.item.id
+                    ),
+                    file: Some(s.file.clone()),
+                    line: None,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
             check_non_negative(
                 diagnostics,
                 &s.file,
@@ -235,7 +421,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         );
     }
     for s in &project.power_rails {
-        check_non_negative(
+        check_positive(
             diagnostics,
             &s.file,
             &s.item.id,
@@ -256,9 +442,17 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             "max_power_w",
             s.item.max_power_w,
         );
+        check_mode_limits(
+            diagnostics,
+            &declared_modes,
+            "PowerRail",
+            &s.file,
+            &s.item.id,
+            &s.item.mode_limits,
+        );
     }
     for s in &project.power_channels {
-        check_non_negative(
+        check_positive(
             diagnostics,
             &s.file,
             &s.item.id,
@@ -278,6 +472,14 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             &s.item.id,
             "max_power_w",
             s.item.max_power_w,
+        );
+        check_mode_limits(
+            diagnostics,
+            &declared_modes,
+            "PowerChannel",
+            &s.file,
+            &s.item.id,
+            &s.item.mode_limits,
         );
         if let Some(eff) = s.item.efficiency {
             if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {

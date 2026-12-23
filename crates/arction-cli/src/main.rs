@@ -1,4 +1,6 @@
-use arction_core::{BandwidthUtilization, check_project, CheckReport, CheckStatus, Severity};
+use arction_core::{
+    check_project, BandwidthUtilization, CheckReport, CheckStatus, PowerModeUtilization, Severity,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -104,14 +106,97 @@ fn print_human_report(report: &CheckReport) {
             print_bandwidth_line("Link", util);
         }
     }
+
+    let power_budget = &report.budgets.power;
+    if !power_budget.rails.is_empty() || !power_budget.channels.is_empty() {
+        let mut mode_overrides: Vec<String> = Vec::new();
+        for mode in &power_budget.power_modes {
+            if let Some(t) = power_budget.mode_thresholds.get(mode) {
+                if (t.warning_pct - power_budget.warning_pct).abs() > 1e-9
+                    || (t.error_pct - power_budget.error_pct).abs() > 1e-9
+                {
+                    mode_overrides.push(format!(
+                        "{mode}: warn > {:.1}%, error > {:.1}%",
+                        t.warning_pct, t.error_pct
+                    ));
+                }
+            }
+        }
+        let overrides_suffix = if mode_overrides.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", mode_overrides.join("; "))
+        };
+        println!(
+            "Power Budget (warn > {:.1}%, error > {:.1}%{overrides_suffix}):",
+            power_budget.warning_pct, power_budget.error_pct
+        );
+        for rail in power_budget.rails.values() {
+            println!(
+                "  PowerRail {} ({:.1}V) [{}]:",
+                rail.id,
+                rail.voltage_v,
+                status_str(rail.status)
+            );
+            for mode in &power_budget.power_modes {
+                if let Some(util) = rail.modes.get(mode) {
+                    print_power_mode_line(mode, util);
+                }
+            }
+        }
+        for ch in power_budget.channels.values() {
+            let v_label = ch
+                .voltage_v
+                .map(|v| format!("{v:.1}V"))
+                .unwrap_or_else(|| "unknown V".to_string());
+            println!(
+                "  PowerChannel {} ({v_label}) [{}]:",
+                ch.id,
+                status_str(ch.status)
+            );
+            for mode in &power_budget.power_modes {
+                if let Some(util) = ch.modes.get(mode) {
+                    print_power_mode_line(mode, util);
+                }
+            }
+        }
+    }
 }
 
-fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
-    let status = match util.status {
+fn status_str(status: CheckStatus) -> &'static str {
+    match status {
         CheckStatus::Ok => "ok",
         CheckStatus::Warning => "warning",
         CheckStatus::Error => "error",
+    }
+}
+
+fn print_power_mode_line(mode: &str, util: &PowerModeUtilization) {
+    let current_part = match (util.current_a, util.max_current_a) {
+        (Some(i), Some(cap)) => format!(", {i:.3} A / {cap:.3} A"),
+        (Some(i), None) => format!(", {i:.3} A"),
+        (None, _) => String::new(),
     };
+    let power_cap_part = util
+        .max_power_w
+        .map(|cap| format!(" / {cap:.2} W"))
+        .unwrap_or_default();
+    let pct_part = match util.utilization_pct {
+        Some(pct) => format!(" ({pct:.1}%)"),
+        None if util.max_power_w.is_none() && util.max_current_a.is_none() => {
+            " (unbounded)".to_string()
+        }
+        None => String::new(),
+    };
+    println!(
+        "    {mode}: {:.2} W{power_cap_part}{current_part}{pct_part} [{}]",
+        util.power_w,
+        status_str(util.status)
+    );
+}
+
+fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
+    let status = status_str(util.status);
     match (
         util.max_bandwidth_mbps,
         util.avg_utilization_pct,

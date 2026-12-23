@@ -48,13 +48,59 @@ pub struct CheckSummary {
     pub entities: EntityCounts,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteKind {
+    IntraNode,
+    Inferred,
+    Explicit,
+    Unrouted,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ResolvedInterfaceRoute {
+    pub interface_id: String,
+    pub avg_mbps: f64,
+    pub peak_mbps: f64,
+    pub kind: RouteKind,
+    pub traversed_networks: Vec<String>,
+    pub traversed_links: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct BandwidthUtilization {
+    pub id: String,
+    pub avg_mbps: f64,
+    pub peak_mbps: f64,
+    pub max_bandwidth_mbps: Option<f64>,
+    pub avg_utilization_pct: Option<f64>,
+    pub peak_utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+    pub interfaces: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct NetworkBudgetReport {
+    pub warning_pct: f64,
+    pub error_pct: f64,
+    pub networks: BTreeMap<String, BandwidthUtilization>,
+    pub links: BTreeMap<String, BandwidthUtilization>,
+    pub routes: BTreeMap<String, ResolvedInterfaceRoute>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct BudgetReport {
+    pub network: NetworkBudgetReport,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct CheckReport {
     pub schema_version: u32,
     pub project_root: String,
     pub status: CheckStatus,
     pub summary: CheckSummary,
     pub resolved_owners: BTreeMap<String, String>,
+    pub budgets: BudgetReport,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -64,6 +110,7 @@ impl CheckReport {
         project_root: String,
         entities: EntityCounts,
         resolved_owners: BTreeMap<String, String>,
+        budgets: BudgetReport,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
         diagnostics.sort_by(|a, b| {
@@ -112,6 +159,7 @@ impl CheckReport {
                 entities,
             },
             resolved_owners,
+            budgets,
             diagnostics,
         }
     }

@@ -127,6 +127,12 @@ links:
     network: net-eth-backbone
     max_bandwidth_mbps: 1000.0
     domain: domain-platform
+  - id: link-fz-eth
+    name: Front Zone to Backbone
+    from_node: node-front-zone
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
 "#,
     );
 
@@ -163,8 +169,7 @@ function_allocations:
     domain: domain-adas
   - id: alloc-planning
     function: fn-planning
-    node: node-ccu
-    partition: part-soc
+    node: node-front-zone
     domain: domain-adas
 interface_routes:
   - id: route-objects
@@ -172,6 +177,7 @@ interface_routes:
     path:
       - link-ccu-eth
       - net-eth-backbone
+      - link-fz-eth
     domain: domain-adas
 "#,
     );
@@ -211,7 +217,7 @@ fn check_valid_multifile_project_succeeds_and_resolves_owners() {
     assert_eq!(report["summary"]["entities"]["interfaces"], 1);
     assert_eq!(report["summary"]["entities"]["nodes"], 2);
     assert_eq!(report["summary"]["entities"]["networks"], 1);
-    assert_eq!(report["summary"]["entities"]["links"], 1);
+    assert_eq!(report["summary"]["entities"]["links"], 2);
     assert_eq!(report["summary"]["entities"]["power_rails"], 1);
     assert_eq!(report["summary"]["entities"]["power_channels"], 1);
     assert_eq!(report["summary"]["entities"]["function_allocations"], 2);

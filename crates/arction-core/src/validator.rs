@@ -7,6 +7,10 @@ const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
     "interface_no_consumers",
+    "network_budget_warning",
+    "network_budget_exceeded",
+    "link_budget_warning",
+    "link_budget_exceeded",
 ];
 
 pub struct ValidationOutput {
@@ -770,7 +774,11 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 }
 
-fn rule_severity(project: &LoadedProject, code: &str, default: Severity) -> Option<Severity> {
+pub(crate) fn rule_severity(
+    project: &LoadedProject,
+    code: &str,
+    default: Severity,
+) -> Option<Severity> {
     match project.manifest.rules.get(code) {
         Some(RuleSeverity::Error) => Some(Severity::Error),
         Some(RuleSeverity::Warning) => Some(Severity::Warning),

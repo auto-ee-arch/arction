@@ -37,6 +37,13 @@ export function worstStatus(
   return result;
 }
 
+const POWER_MODE_BUDGET_DIAG_CODES = new Set([
+  "power_rail_budget_warning",
+  "power_rail_budget_exceeded",
+  "power_channel_budget_warning",
+  "power_channel_budget_exceeded",
+]);
+
 export function getDiagnosticStatus(
   bundle: PagesModelBundle,
   entityId: string,
@@ -44,6 +51,24 @@ export function getDiagnosticStatus(
   let status: CheckStatus = "ok";
   for (const diag of bundle.diagnostics) {
     if (diag.entity_id === entityId) {
+      status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
+    }
+  }
+  return status;
+}
+
+/**
+ * Returns diagnostic severity for a PowerRail/PowerChannel excluding per-PowerMode
+ * budget threshold diagnostics (which are evaluated per active PowerMode from
+ * `budgets.power.*.modes[activePowerMode].status`).
+ */
+export function getNonModePowerDiagnosticStatus(
+  bundle: PagesModelBundle,
+  entityId: string,
+): CheckStatus {
+  let status: CheckStatus = "ok";
+  for (const diag of bundle.diagnostics) {
+    if (diag.entity_id === entityId && !POWER_MODE_BUDGET_DIAG_CODES.has(diag.code)) {
       status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
     }
   }

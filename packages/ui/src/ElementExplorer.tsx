@@ -315,9 +315,9 @@ export function ElementExplorer({
                           {!groupCollapsed && (
                             <ul className="arction-results-list arction-tree__items">
                               {group.items.map((item) => {
-                                const childPartitions =
+                                const nestedChildren =
                                   group.nestedByParent.get(item.id) ?? [];
-                                if (childPartitions.length === 0) {
+                                if (nestedChildren.length === 0) {
                                   return renderEntityRow(item, false);
                                 }
                                 return (
@@ -366,10 +366,10 @@ export function ElementExplorer({
                                     </div>
                                     <ul
                                       className="arction-results-list arction-tree__children"
-                                      aria-label={`${item.name} ComputePartitions`}
+                                      aria-label={`${item.name} nested elements`}
                                     >
-                                      {childPartitions.map((part) =>
-                                        renderEntityRow(part, true),
+                                      {nestedChildren.map((child) =>
+                                        renderEntityRow(child, true),
                                       )}
                                     </ul>
                                   </li>

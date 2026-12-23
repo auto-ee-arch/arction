@@ -152,9 +152,9 @@ function buildPowerEdgeTooltip(
   const shareRatio = data?.shareRatio;
   const kindLabel = isRedundant
     ? shareRatio != null && shareRatio < 1
-      ? `Dual-Fed Power Feed (Share ${Math.round(shareRatio * 100)}%)`
-      : "N-1 Redundant Power Feed (100%)"
-    : "Power Distribution Feed";
+      ? `Dual-Fed PowerChannel (Share ${Math.round(shareRatio * 100)}%)`
+      : "N-1 Redundant PowerChannel (100%)"
+    : "PowerChannel";
 
   const details: Array<{ label: string; value: string }> = [
     { label: "Flow", value: `${edge.source} -> ${edge.target}` },

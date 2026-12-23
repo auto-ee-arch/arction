@@ -719,11 +719,72 @@ nodes:
             const arrowCount = Array.from(
               document.querySelectorAll('[data-testid="power-topology-view"] .react-flow__edge-path'),
             ).filter((p) => p.getAttribute("marker-end")).length;
-            return { cardCount: cards.length, misaligned, arrowCount };
+
+            // Verify Power Topology orthogonal edges do not slice through unrelated cards
+            const cardBoxes = cards.map((el) => ({
+              id: el.getAttribute("data-node-id") ?? "",
+              rect: el.getBoundingClientRect(),
+            }));
+            const edges = Array.from(
+              document.querySelectorAll('[data-testid="power-topology-view"] .react-flow__edge'),
+            );
+            const crossings: string[] = [];
+            for (const edge of edges) {
+              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
+              if (!path) continue;
+              const len = path.getTotalLength();
+              if (!Number.isFinite(len) || len < 10) continue;
+              const ctm = path.getScreenCTM();
+              if (!ctm) continue;
+              const toScreen = (pt: DOMPoint) => ({
+                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
+                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
+              });
+              const sScr = toScreen(path.getPointAtLength(0));
+              const eScr = toScreen(path.getPointAtLength(len));
+              const endpointCards = new Set(
+                cardBoxes
+                  .filter(
+                    (c) =>
+                      (sScr.x >= c.rect.left - 8 &&
+                        sScr.x <= c.rect.right + 8 &&
+                        sScr.y >= c.rect.top - 8 &&
+                        sScr.y <= c.rect.bottom + 8) ||
+                      (eScr.x >= c.rect.left - 8 &&
+                        eScr.x <= c.rect.right + 8 &&
+                        eScr.y >= c.rect.top - 8 &&
+                        eScr.y <= c.rect.bottom + 8),
+                  )
+                  .map((c) => c.id),
+              );
+              const samples = 24;
+              for (let i = 2; i < samples - 1; i += 1) {
+                const pt = toScreen(path.getPointAtLength((len * i) / samples));
+                for (const card of cardBoxes) {
+                  if (endpointCards.has(card.id)) continue;
+                  if (
+                    pt.x > card.rect.left + 4 &&
+                    pt.x < card.rect.right - 4 &&
+                    pt.y > card.rect.top + 4 &&
+                    pt.y < card.rect.bottom - 4
+                  ) {
+                    crossings.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
+                    break;
+                  }
+                }
+              }
+            }
+            return {
+              cardCount: cards.length,
+              misaligned,
+              arrowCount,
+              crossings: [...new Set(crossings)],
+            };
           });
           expect(powerGeometry.cardCount).toBeGreaterThanOrEqual(30);
           expect(powerGeometry.misaligned).toEqual([]);
           expect(powerGeometry.arrowCount).toBeGreaterThan(0);
+          expect(powerGeometry.crossings).toEqual([]);
 
           // Switch PowerMode to sleep (dark current) and then peak
           const powerModeSelect = powerView.getByLabel("Power Mode");
@@ -785,6 +846,86 @@ nodes:
           await allocEdgesToggle.click();
           expect(await allocEdgesToggle.getAttribute("aria-pressed")).toBe("true");
           expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBeGreaterThan(0);
+
+          // Verify Allocation & Load cross-function orthogonal edges do not slice through unrelated cards/containers
+          const allocEdgeCrossings = await page.evaluate(() => {
+            const elements = Array.from(
+              document.querySelectorAll(
+                '[data-testid="allocation-load-view"] [data-node-id]',
+              ),
+            ).map((el) => ({
+              id: el.getAttribute("data-node-id") ?? "",
+              parentId: el.getAttribute("data-parent-id") ?? "",
+              role: el.getAttribute("data-node-role") ?? "",
+              rect: el.getBoundingClientRect(),
+            }));
+            const byId = new Map(elements.map((e) => [e.id, e]));
+            const ancestorsOf = (id: string): Set<string> => {
+              const out = new Set<string>([id]);
+              let curr = byId.get(id)?.parentId ?? "";
+              while (curr) {
+                out.add(curr);
+                curr = byId.get(curr)?.parentId ?? "";
+              }
+              return out;
+            };
+            const fnCards = elements.filter((e) => e.role === "logical_function");
+            const edges = Array.from(
+              document.querySelectorAll('[data-testid="allocation-load-view"] .react-flow__edge'),
+            );
+            const hits: string[] = [];
+            for (const edge of edges) {
+              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
+              if (!path) continue;
+              const len = path.getTotalLength();
+              if (!Number.isFinite(len) || len < 10) continue;
+              const ctm = path.getScreenCTM();
+              if (!ctm) continue;
+              const toScreen = (pt: DOMPoint) => ({
+                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
+                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
+              });
+              const sScr = toScreen(path.getPointAtLength(0));
+              const eScr = toScreen(path.getPointAtLength(len));
+              const excluded = new Set<string>();
+              for (const fn of fnCards) {
+                const nearStart =
+                  sScr.x >= fn.rect.left - 10 &&
+                  sScr.x <= fn.rect.right + 10 &&
+                  sScr.y >= fn.rect.top - 10 &&
+                  sScr.y <= fn.rect.bottom + 10;
+                const nearEnd =
+                  eScr.x >= fn.rect.left - 10 &&
+                  eScr.x <= fn.rect.right + 10 &&
+                  eScr.y >= fn.rect.top - 10 &&
+                  eScr.y <= fn.rect.bottom + 10;
+                if (nearStart || nearEnd) {
+                  for (const anc of ancestorsOf(fn.id)) {
+                    excluded.add(anc);
+                  }
+                }
+              }
+              const samples = 28;
+              for (let i = 2; i < samples - 1; i += 1) {
+                const pt = toScreen(path.getPointAtLength((len * i) / samples));
+                for (const box of elements) {
+                  if (excluded.has(box.id)) continue;
+                  if (
+                    pt.x > box.rect.left + 4 &&
+                    pt.x < box.rect.right - 4 &&
+                    pt.y > box.rect.top + 4 &&
+                    pt.y < box.rect.bottom - 4
+                  ) {
+                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${box.id}`);
+                    break;
+                  }
+                }
+              }
+            }
+            return [...new Set(hits)];
+          });
+          expect(allocEdgeCrossings).toEqual([]);
+
           await allocEdgesToggle.click();
           expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBe(0);
 
@@ -866,11 +1007,15 @@ nodes:
           expect(allocGeometry.overflows).toEqual([]);
           expect(allocGeometry.overlaps).toEqual([]);
 
-          // Verify Hierarchical Elements explorer layers & collapse/search behavior
+          // Verify Hierarchical Elements explorer layers, nested integrated switch, & collapse/search behavior
           const explorer = page.getByTestId("search-results");
           expect(await explorer.locator('[data-explorer-layer="logical"]').count()).toBe(1);
           expect(await explorer.locator('[data-explorer-layer="physical"]').count()).toBe(1);
           expect(await explorer.locator('[data-explorer-layer="allocation"]').count()).toBe(1);
+          const nestedSwitchInCcu = await explorer
+            .locator('.arction-tree__node-branch:has([data-entity-id="node-ccu"]) [data-entity-id="node-eth-switch"]')
+            .count();
+          expect(nestedSwitchInCcu).toBe(1);
 
           // Select part-adas-soc from Explorer -> inspector shows compute_partition_budget_warning & highlights node-ccu upstream / fn-perception downstream
           await page.locator('[data-testid="search-results"] [data-entity-id="part-adas-soc"] button').click();

@@ -421,5 +421,12 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     expect(swEl.textContent).toContain("1000BASE-T1");
     expect(swEl.textContent).toContain("100BASE-T1");
     expect(swEl.textContent).toContain("100BASE-TX");
+
+    // Verify hosted switched network budget warning propagates to the integrated switch card status
+    model.budgets.network.networks["net-eth-backbone"].status = "warning";
+    const warnGraph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
+    const warnSw = warnGraph.nodes.find((n) => n.id === "node-eth-switch");
+    expect(warnSw?.data.hostedNetworkStatus).toBe("warning");
+    expect(warnSw?.data.status).toBe("warning");
   });
 });

@@ -1326,8 +1326,9 @@ body,
   left: 18px;
   right: 18px;
   bottom: 10px;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  justify-items: center;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1339,9 +1340,9 @@ body,
 }
 
 .arction-port-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  justify-items: center;
+  align-items: center;
   gap: 6px;
   margin-top: 8px;
 }

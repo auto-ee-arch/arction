@@ -401,7 +401,12 @@ function HardwareNodeCard({ data }: NodeProps<CommunicationFlowNode>) {
         </div>
       )}
       {tbPorts.length > 0 && (
-        <div className="arction-port-row">
+        <div
+          className="arction-port-row"
+          style={{
+            gridTemplateColumns: `repeat(${tbPorts.length}, minmax(0, 1fr))`,
+          }}
+        >
           {tbPorts.map((port) => (
             <PortChip key={port.id} port={port} />
           ))}
@@ -478,9 +483,10 @@ function SwitchNodeCard({ data }: NodeProps<CommunicationFlowNode>) {
 
 function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
   const hostPorts = data.hostPorts ?? [];
+  const externalSidePorts = data.externalSidePorts ?? [];
   const busPorts = data.busPorts ?? [];
   const hostBlockH = data.hostBlockHeight ?? 74;
-  const hostPinTop = 82 + hostBlockH;
+  const hostPinTop = data.hostPinTop ?? 82 + hostBlockH;
 
   const classes = [
     "arction-alloc-container",
@@ -536,6 +542,7 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
           />
         </span>
       ))}
+      {externalSidePorts.length > 0 && <PortHandles ports={externalSidePorts} />}
       {busPorts.length > 0 && <PortHandles ports={busPorts} />}
 
       <div className="arction-integrated-host__header">
@@ -561,7 +568,12 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
             <ChipGlyph />
             <span>Host Compute Complex</span>
           </div>
-          <div className="arction-port-row">
+          <div
+            className="arction-port-row"
+            style={{
+              gridTemplateColumns: `repeat(${hostPorts.length}, minmax(0, 1fr))`,
+            }}
+          >
             {hostPorts.map((port) => (
               <PortChip key={port.id} port={port} />
             ))}
@@ -570,7 +582,12 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
       )}
 
       {busPorts.length > 0 && (
-        <div className="arction-integrated-host__bus-footer">
+        <div
+          className="arction-integrated-host__bus-footer"
+          style={{
+            gridTemplateColumns: `repeat(${busPorts.length}, minmax(0, 1fr))`,
+          }}
+        >
           {busPorts.map((port) => (
             <PortChip key={port.id} port={port} />
           ))}
@@ -1031,7 +1048,7 @@ export function CommunicationTopologyView({
           elementsSelectable
           deleteKeyCode={readonly ? null : "Backspace"}
           onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
-          onEdgeClick={(_event, edge) => onSelectEntity?.(edge.id)}
+          onEdgeClick={(_event, edge) => onSelectEntity?.(edge.data?.linkId ?? edge.id)}
           onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
           onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
           onEdgeMouseLeave={() => setEdgeTooltip(null)}

@@ -16,6 +16,7 @@ import {
   getDiagnosticStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
+  getNonModePowerDiagnosticStatus,
   traceStrokeColor,
   worstStatus,
   type TraceabilityChain,
@@ -195,33 +196,44 @@ function computePowerMetricsForMode(
   entityId: string,
   activePowerMode: string,
 ): { metricText: string; utilizationPct: number | null; status: CheckStatus } {
-  const diagStatus = getDiagnosticStatus(bundle, entityId);
-
   if (role === "power_rail") {
+    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, entityId);
     const railUtil = bundle.budgets.power.rails[entityId];
     const modeUtil = railUtil?.modes[activePowerMode];
     return {
       metricText: formatModeUtilization(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
-      status: worstStatus(modeUtil?.status, diagStatus),
+      status: worstStatus(modeUtil?.status, nonModeDiagStatus),
     };
   }
 
   if (role === "power_channel") {
+    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, entityId);
     const chUtil = bundle.budgets.power.channels[entityId];
     const modeUtil = chUtil?.modes[activePowerMode];
     return {
       metricText: formatModeUtilization(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
-      status: worstStatus(modeUtil?.status, diagStatus),
+      status: worstStatus(modeUtil?.status, nonModeDiagStatus),
     };
   }
 
   return {
     metricText: formatNodeDraw(bundle, entityId, activePowerMode),
     utilizationPct: null,
-    status: diagStatus,
+    status: getDiagnosticStatus(bundle, entityId),
   };
+}
+
+function resolveAllPowerModes(bundle: PagesModelBundle, activePowerMode: string): string[] {
+  const modes =
+    bundle.budgets.power.power_modes.length > 0
+      ? bundle.budgets.power.power_modes
+      : bundle.power_modes;
+  if (modes.includes(activePowerMode)) {
+    return modes;
+  }
+  return [...modes, activePowerMode];
 }
 
 export function buildPowerGraph(
@@ -343,7 +355,7 @@ export function buildPowerGraph(
         id: `edge-src-${ch.id}`,
         source: ch.source,
         target: ch.id,
-        type: "smoothstep",
+        type: "orthogonalElk",
         className: isRedundantFeed ? "arction-rf-edge--redundant" : undefined,
         markerEnd: makeArrowMarker(stroke),
         style: {
@@ -384,7 +396,7 @@ export function buildPowerGraph(
         id: `edge-tgt-${ch.id}-${targetId}`,
         source: ch.id,
         target: targetId,
-        type: "smoothstep",
+        type: "orthogonalElk",
         label: redundancyTag,
         className: isRedundantTarget ? "arction-rf-edge--redundant" : undefined,
         markerEnd: makeArrowMarker(stroke),
@@ -427,6 +439,7 @@ export function buildPowerGraph(
     ...directVertexIds,
     ...contextVertexIds,
   ]);
+  const allPowerModes = resolveAllPowerModes(bundle, activePowerMode);
   const nodes: PowerFlowNode[] = [];
 
   for (const rail of [...bundle.model.power_rails].sort((a, b) =>
@@ -441,12 +454,17 @@ export function buildPowerGraph(
       rail.id,
       activePowerMode,
     );
-    const estHeight = estimatePowerCardHeight({
-      name: rail.name,
-      hasTags: false,
-      hasBar: metrics.utilizationPct !== null,
-      metricText: metrics.metricText,
-    });
+    const estHeight = Math.max(
+      ...allPowerModes.map((mode) => {
+        const modeMetrics = computePowerMetricsForMode(bundle, "power_rail", rail.id, mode);
+        return estimatePowerCardHeight({
+          name: rail.name,
+          hasTags: false,
+          hasBar: modeMetrics.utilizationPct !== null,
+          metricText: modeMetrics.metricText,
+        });
+      }),
+    );
     nodes.push({
       id: rail.id,
       type: "powerRailNode",
@@ -496,12 +514,17 @@ export function buildPowerGraph(
         : "N-1 100%"
       : undefined;
     const efficiencyPct = eff < 1 ? Math.round(eff * 100) : undefined;
-    const estHeight = estimatePowerCardHeight({
-      name: ch.name,
-      hasTags: Boolean(redundancyLabel || efficiencyPct !== undefined),
-      hasBar: metrics.utilizationPct !== null,
-      metricText: metrics.metricText,
-    });
+    const estHeight = Math.max(
+      ...allPowerModes.map((mode) => {
+        const modeMetrics = computePowerMetricsForMode(bundle, "power_channel", ch.id, mode);
+        return estimatePowerCardHeight({
+          name: ch.name,
+          hasTags: Boolean(redundancyLabel || efficiencyPct !== undefined),
+          hasBar: modeMetrics.utilizationPct !== null,
+          metricText: modeMetrics.metricText,
+        });
+      }),
+    );
 
     nodes.push({
       id: ch.id,
@@ -554,15 +577,20 @@ export function buildPowerGraph(
     });
     const redundancyLabel = isRedundant
       ? hasShared
-        ? `Dual-Fed (${feeds.length} feeds)`
-        : `N-1 Redundant (${feeds.length} feeds)`
+        ? `Dual-Fed (${feeds.length} channels)`
+        : `N-1 Redundant (${feeds.length} channels)`
       : undefined;
-    const estHeight = estimatePowerCardHeight({
-      name: node.name,
-      hasTags: Boolean(redundancyLabel),
-      hasBar: false,
-      metricText: metrics.metricText,
-    });
+    const estHeight = Math.max(
+      ...allPowerModes.map((mode) => {
+        const modeMetrics = computePowerMetricsForMode(bundle, "node", node.id, mode);
+        return estimatePowerCardHeight({
+          name: node.name,
+          hasTags: Boolean(redundancyLabel),
+          hasBar: false,
+          metricText: modeMetrics.metricText,
+        });
+      }),
+    );
 
     nodes.push({
       id: node.id,

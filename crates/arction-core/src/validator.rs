@@ -1,6 +1,6 @@
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::model::{
-    CommunicationPort, ComputeResources, LoadedProject, NodeKind, PowerLimit, RuleSeverity,
+    CommunicationPort, ComputeResources, Link, LoadedProject, NodeKind, PowerLimit, RuleSeverity,
 };
 use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
@@ -889,7 +889,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         );
     }
 
-    let mut p2p_port_bindings: BTreeMap<(&str, &str), (&str, &str)> = BTreeMap::new();
+    let mut port_bindings: BTreeMap<(&str, &str), (&str, &str, bool)> = BTreeMap::new();
     for s in &project.links {
         check_owner_and_domain_refs(
             diagnostics,
@@ -969,119 +969,38 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 );
             }
         }
-        let is_p2p = s.item.to_node.is_some();
         if let Some(from_port_id) = s.item.from_port.as_deref() {
             if from_exists {
-                let port_opt = node_ports
-                    .get(s.item.from_node.as_str())
-                    .and_then(|ports| ports.get(from_port_id))
-                    .copied();
-                match port_opt {
-                    None => push_dangling(
-                        diagnostics,
-                        &s.file,
-                        &s.item.id,
-                        "from_port",
-                        "CommunicationPort",
-                        from_port_id,
-                    ),
-                    Some(port) => {
-                        if let (Some(link_bw), Some(port_bw)) =
-                            (s.item.max_bandwidth_mbps, port.max_bandwidth_mbps)
-                        {
-                            if link_bw.is_finite() && port_bw.is_finite() && link_bw > port_bw {
-                                diagnostics.push(Diagnostic {
-                                    code: "port_bandwidth_mismatch".to_string(),
-                                    severity: Severity::Error,
-                                    message: format!(
-                                        "Link '{}' max_bandwidth_mbps ({link_bw}) exceeds port '{}.{}' max_bandwidth_mbps ({port_bw})",
-                                        s.item.id, s.item.from_node, from_port_id
-                                    ),
-                                    file: Some(s.file.clone()),
-                                    line: None,
-                                    entity_id: Some(s.item.id.clone()),
-                                });
-                            }
-                        }
-                        if is_p2p {
-                            if let Some((other_link_id, other_file)) = p2p_port_bindings
-                                .insert(
-                                    (s.item.from_node.as_str(), from_port_id),
-                                    (s.item.id.as_str(), s.file.as_str()),
-                                )
-                            {
-                                diagnostics.push(Diagnostic {
-                                    code: "port_conflict".to_string(),
-                                    severity: Severity::Error,
-                                    message: format!(
-                                        "point-to-point Link '{}' reuses port '{}.{}' already bound by Link '{}' in {other_file}",
-                                        s.item.id, s.item.from_node, from_port_id, other_link_id
-                                    ),
-                                    file: Some(s.file.clone()),
-                                    line: None,
-                                    entity_id: Some(s.item.id.clone()),
-                                });
-                            }
-                        }
-                    }
-                }
+                validate_link_port(
+                    diagnostics,
+                    &node_ports,
+                    &mut port_bindings,
+                    s.file.as_str(),
+                    &s.item,
+                    LinkPortEndpoint {
+                        field: "from_port",
+                        node_id: s.item.from_node.as_str(),
+                        port_id: from_port_id,
+                    },
+                );
             }
         }
         if let (Some(to_node), Some(to_port_id)) =
             (s.item.to_node.as_deref(), s.item.to_port.as_deref())
         {
             if to_exists {
-                let port_opt = node_ports
-                    .get(to_node)
-                    .and_then(|ports| ports.get(to_port_id))
-                    .copied();
-                match port_opt {
-                    None => push_dangling(
-                        diagnostics,
-                        &s.file,
-                        &s.item.id,
-                        "to_port",
-                        "CommunicationPort",
-                        to_port_id,
-                    ),
-                    Some(port) => {
-                        if let (Some(link_bw), Some(port_bw)) =
-                            (s.item.max_bandwidth_mbps, port.max_bandwidth_mbps)
-                        {
-                            if link_bw.is_finite() && port_bw.is_finite() && link_bw > port_bw {
-                                diagnostics.push(Diagnostic {
-                                    code: "port_bandwidth_mismatch".to_string(),
-                                    severity: Severity::Error,
-                                    message: format!(
-                                        "Link '{}' max_bandwidth_mbps ({link_bw}) exceeds port '{to_node}.{to_port_id}' max_bandwidth_mbps ({port_bw})",
-                                        s.item.id
-                                    ),
-                                    file: Some(s.file.clone()),
-                                    line: None,
-                                    entity_id: Some(s.item.id.clone()),
-                                });
-                            }
-                        }
-                        if is_p2p {
-                            if let Some((other_link_id, other_file)) = p2p_port_bindings.insert(
-                                (to_node, to_port_id),
-                                (s.item.id.as_str(), s.file.as_str()),
-                            ) {
-                                diagnostics.push(Diagnostic {
-                                    code: "port_conflict".to_string(),
-                                    severity: Severity::Error,
-                                    message: format!(
-                                        "point-to-point Link '{}' reuses port '{to_node}.{to_port_id}' already bound by Link '{}' in {other_file}",
-                                        s.item.id, other_link_id
-                                    ),
-                                    file: Some(s.file.clone()),
-                                    line: None,
-                                    entity_id: Some(s.item.id.clone()),
-                                });
-                            }
-                        }
-                    }
-                }
+                validate_link_port(
+                    diagnostics,
+                    &node_ports,
+                    &mut port_bindings,
+                    s.file.as_str(),
+                    &s.item,
+                    LinkPortEndpoint {
+                        field: "to_port",
+                        node_id: to_node,
+                        port_id: to_port_id,
+                    },
+                );
             }
         }
     }
@@ -1386,6 +1305,78 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                     line: None,
                     entity_id: Some(s.item.id.clone()),
                 });
+            }
+        }
+    }
+}
+
+struct LinkPortEndpoint<'a> {
+    field: &'static str,
+    node_id: &'a str,
+    port_id: &'a str,
+}
+
+fn validate_link_port<'a>(
+    diagnostics: &mut Vec<Diagnostic>,
+    node_ports: &BTreeMap<&'a str, BTreeMap<&'a str, &'a CommunicationPort>>,
+    port_bindings: &mut BTreeMap<(&'a str, &'a str), (&'a str, &'a str, bool)>,
+    file: &'a str,
+    link: &'a Link,
+    endpoint: LinkPortEndpoint<'a>,
+) {
+    let port_opt = node_ports
+        .get(endpoint.node_id)
+        .and_then(|ports| ports.get(endpoint.port_id))
+        .copied();
+    match port_opt {
+        None => push_dangling(
+            diagnostics,
+            file,
+            &link.id,
+            endpoint.field,
+            "CommunicationPort",
+            endpoint.port_id,
+        ),
+        Some(port) => {
+            if let (Some(link_bw), Some(port_bw)) =
+                (link.max_bandwidth_mbps, port.max_bandwidth_mbps)
+            {
+                if link_bw.is_finite() && port_bw.is_finite() && link_bw > port_bw {
+                    diagnostics.push(Diagnostic {
+                        code: "port_bandwidth_mismatch".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "Link '{}' max_bandwidth_mbps ({link_bw}) exceeds port '{}.{}' max_bandwidth_mbps ({port_bw})",
+                            link.id, endpoint.node_id, endpoint.port_id
+                        ),
+                        file: Some(file.to_string()),
+                        line: None,
+                        entity_id: Some(link.id.clone()),
+                    });
+                }
+            }
+            let is_p2p = link.to_node.is_some();
+            match port_bindings.get(&(endpoint.node_id, endpoint.port_id)) {
+                Some(&(other_link_id, other_file, other_is_p2p)) if is_p2p || other_is_p2p => {
+                    diagnostics.push(Diagnostic {
+                        code: "port_conflict".to_string(),
+                        severity: Severity::Error,
+                        message: format!(
+                            "Link '{}' reuses port '{}.{}' already bound by Link '{other_link_id}' in {other_file}",
+                            link.id, endpoint.node_id, endpoint.port_id
+                        ),
+                        file: Some(file.to_string()),
+                        line: None,
+                        entity_id: Some(link.id.clone()),
+                    });
+                }
+                None => {
+                    port_bindings.insert(
+                        (endpoint.node_id, endpoint.port_id),
+                        (link.id.as_str(), file, is_p2p),
+                    );
+                }
+                Some(_) => {}
             }
         }
     }

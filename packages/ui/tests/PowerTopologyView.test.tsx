@@ -89,6 +89,15 @@ function createCascadingPowerFixture() {
   );
 
   // Give rail-48v sleep warning and peak ok so mode switching visibly updates heatmap status
+  // Include real power_rail_budget_warning diagnostic matching arction-cli build-pages output
+  // to ensure sleep-only warnings do not pollute normal/peak status badges.
+  model.diagnostics.push({
+    code: "power_rail_budget_warning",
+    severity: "warning",
+    message: "PowerRail 'rail-48v' sleep current utilization 85.0% exceeds warning threshold",
+    file: "physical/power/rails.yaml",
+    entity_id: "rail-48v",
+  });
   model.budgets.power.rails["rail-48v"] = {
     id: "rail-48v",
     voltage_v: 48,
@@ -417,10 +426,18 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     expect(ccuCard.getAttribute("data-redundant")).toBe("true");
     expect(ccuCard.textContent).toContain("N-1");
 
-    // Initially normal mode: rail-48v is ok and shows 78.00 W
+    // Initially normal mode: rail-48v is ok and shows 78.00 W (sleep-only diagnostic must not pollute normal)
     const rail48Card = screen.getByTestId("rf-node-rail-48v");
     expect(rail48Card.getAttribute("data-status")).toBe("ok");
     expect(rail48Card.textContent).toContain("78.00 W");
+
+    // Clicking rail-48v in normal mode must also show ok in EntityInspectorDrawer
+    fireEvent.click(rail48Card);
+    const inspectorBadge = () =>
+      screen
+        .getByTestId("entity-inspector")
+        .querySelector(".arction-inspector__badges .arction-badge")?.textContent;
+    expect(inspectorBadge()).toBe("ok");
 
     // Switch PowerMode to sleep inside Power Topology toolbar -> updates loads/status synchronously & syncs dashboard
     const modeSelect = within(powerView).getByLabelText("Power Mode");
@@ -428,6 +445,7 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
 
     expect(screen.getByTestId("rf-node-rail-48v").getAttribute("data-status")).toBe("warning");
     expect(screen.getByTestId("rf-node-rail-48v").textContent).toContain("0.085 A");
+    expect(inspectorBadge()).toBe("warning");
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
 
     // BudgetDashboard Power Mode selector is synced to sleep
@@ -439,7 +457,11 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     ).toBe("sleep");
 
     // Select node-pdu-primary -> highlights rail-48v upstream, ch-pdu-ccu-primary & node-ccu downstream, dims rail-12v
-    fireEvent.click(screen.getByRole("button", { name: /Primary 48V PDU/i }));
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByRole("button", {
+        name: /Primary 48V PDU/i,
+      }),
+    );
     expect(screen.getByTestId("entity-inspector")).toBeTruthy();
     expect(screen.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("selected");
     expect(screen.getByTestId("rf-node-rail-48v").getAttribute("data-trace-role")).toBe("upstream");

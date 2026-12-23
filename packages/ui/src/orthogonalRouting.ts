@@ -215,6 +215,249 @@ export function polylineIntersectsObstacles(
   return false;
 }
 
+function computeSafeStub(
+  pt: RoutePoint,
+  side: Position,
+  desiredStub: number,
+  obstacles: RectBox[],
+  laneIndex: number,
+  margin = 4,
+): RoutePoint {
+  let maxSafe = desiredStub;
+  for (const obs of obstacles) {
+    if (side === Position.Right) {
+      if (pt.y > obs.y - margin && pt.y < obs.y + obs.height + margin && obs.x >= pt.x - 1) {
+        maxSafe = Math.min(maxSafe, obs.x - pt.x - margin);
+      }
+    } else if (side === Position.Left) {
+      const obsRight = obs.x + obs.width;
+      if (pt.y > obs.y - margin && pt.y < obs.y + obs.height + margin && obsRight <= pt.x + 1) {
+        maxSafe = Math.min(maxSafe, pt.x - obsRight - margin);
+      }
+    } else if (side === Position.Bottom) {
+      if (pt.x > obs.x - margin && pt.x < obs.x + obs.width + margin && obs.y >= pt.y - 1) {
+        maxSafe = Math.min(maxSafe, obs.y - pt.y - margin);
+      }
+    } else if (side === Position.Top) {
+      const obsBottom = obs.y + obs.height;
+      if (pt.x > obs.x - margin && pt.x < obs.x + obs.width + margin && obsBottom <= pt.y + 1) {
+        maxSafe = Math.min(maxSafe, pt.y - obsBottom - margin);
+      }
+    }
+  }
+
+  const minStub = 6;
+  let dist: number;
+  if (maxSafe >= minStub) {
+    if (desiredStub > maxSafe) {
+      const span = Math.max(0, maxSafe - minStub);
+      dist = minStub + (span > 0 ? ((laneIndex % 4) / 3) * span : 0);
+    } else {
+      dist = desiredStub;
+    }
+  } else {
+    dist = Math.max(2, maxSafe);
+  }
+  return offsetFromSide(pt, side, dist);
+}
+
+function dedupSortedCoords(raw: number[], pinned: number[]): number[] {
+  const sorted = [...raw].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const val of sorted) {
+    if (!Number.isFinite(val)) continue;
+    const isPinned = pinned.some((p) => Math.abs(p - val) < 0.5);
+    if (out.length === 0) {
+      out.push(val);
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (Math.abs(val - prev) >= 2.5 || isPinned) {
+      if (Math.abs(val - prev) < 0.25) {
+        continue;
+      }
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function routeOnOrthogonalGrid(
+  sOut: RoutePoint,
+  tOut: RoutePoint,
+  obstacles: RectBox[],
+  laneIndex: number,
+  margin = 3,
+): RoutePoint[] | null {
+  let minX = Math.min(sOut.x, tOut.x);
+  let maxX = Math.max(sOut.x, tOut.x);
+  let minY = Math.min(sOut.y, tOut.y);
+  let maxY = Math.max(sOut.y, tOut.y);
+
+  const rawXs: number[] = [sOut.x, tOut.x];
+  const rawYs: number[] = [sOut.y, tOut.y];
+  const pad = 7;
+
+  for (const obs of obstacles) {
+    minX = Math.min(minX, obs.x);
+    maxX = Math.max(maxX, obs.x + obs.width);
+    minY = Math.min(minY, obs.y);
+    maxY = Math.max(maxY, obs.y + obs.height);
+    rawXs.push(obs.x - pad, obs.x + obs.width + pad);
+    rawYs.push(obs.y - pad, obs.y + obs.height + pad);
+  }
+
+  const laneGap = 18 + (laneIndex % 6) * 10;
+  rawXs.push(minX - laneGap, maxX + laneGap);
+  rawYs.push(minY - laneGap, maxY + laneGap);
+
+  const xs = dedupSortedCoords(rawXs, [sOut.x, tOut.x]);
+  const ys = dedupSortedCoords(rawYs, [sOut.y, tOut.y]);
+  const nx = xs.length;
+  const ny = ys.length;
+
+  const findNearestIdx = (arr: number[], target: number): number => {
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < arr.length; i += 1) {
+      const d = Math.abs(arr[i] - target);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const sx = findNearestIdx(xs, sOut.x);
+  const sy = findNearestIdx(ys, sOut.y);
+  const tx = findNearestIdx(xs, tOut.x);
+  const ty = findNearestIdx(ys, tOut.y);
+
+  // State index: ((iy * nx + ix) * 2 + dir), dir 0 = horiz, dir 1 = vert
+  const totalStates = nx * ny * 2;
+  const dist = new Float64Array(totalStates);
+  dist.fill(Infinity);
+  const prev = new Int32Array(totalStates);
+  prev.fill(-1);
+
+  // Simple binary min-heap on (cost, state)
+  const heapStates: number[] = [];
+  const heapCosts: number[] = [];
+  const pushHeap = (state: number, cost: number) => {
+    let i = heapStates.length;
+    heapStates.push(state);
+    heapCosts.push(cost);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heapCosts[parent] <= cost) break;
+      heapStates[i] = heapStates[parent];
+      heapCosts[i] = heapCosts[parent];
+      i = parent;
+    }
+    heapStates[i] = state;
+    heapCosts[i] = cost;
+  };
+  const popHeap = (): [number, number] => {
+    const topState = heapStates[0];
+    const topCost = heapCosts[0];
+    const lastState = heapStates.pop()!;
+    const lastCost = heapCosts.pop()!;
+    if (heapStates.length > 0) {
+      let i = 0;
+      const n = heapStates.length;
+      while (true) {
+        const left = i * 2 + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < n && heapCosts[left] < lastCost) smallest = left;
+        if (
+          right < n &&
+          heapCosts[right] < (smallest === i ? lastCost : heapCosts[smallest])
+        ) {
+          smallest = right;
+        }
+        if (smallest === i) break;
+        heapStates[i] = heapStates[smallest];
+        heapCosts[i] = heapCosts[smallest];
+        i = smallest;
+      }
+      heapStates[i] = lastState;
+      heapCosts[i] = lastCost;
+    }
+    return [topState, topCost];
+  };
+
+  const stateId = (ix: number, iy: number, dir: number) => (iy * nx + ix) * 2 + dir;
+  for (const dir of [0, 1]) {
+    const sid = stateId(sx, sy, dir);
+    dist[sid] = 0;
+    pushHeap(sid, 0);
+  }
+
+  const BEND_PENALTY = 85;
+  let goalState = -1;
+
+  while (heapStates.length > 0) {
+    const [curr, cost] = popHeap();
+    if (cost > dist[curr]) continue;
+
+    const dir = curr & 1;
+    const cell = curr >> 1;
+    const ix = cell % nx;
+    const iy = Math.floor(cell / nx);
+
+    if (ix === tx && iy === ty) {
+      goalState = curr;
+      break;
+    }
+
+    const pA: RoutePoint = { x: xs[ix], y: ys[iy] };
+    const neighbors: Array<[number, number, number]> = [];
+    if (ix > 0) neighbors.push([ix - 1, iy, 0]);
+    if (ix + 1 < nx) neighbors.push([ix + 1, iy, 0]);
+    if (iy > 0) neighbors.push([ix, iy - 1, 1]);
+    if (iy + 1 < ny) neighbors.push([ix, iy + 1, 1]);
+
+    for (const [nix, niy, ndir] of neighbors) {
+      const pB: RoutePoint = { x: xs[nix], y: ys[niy] };
+      let blocked = false;
+      for (const obs of obstacles) {
+        if (segmentIntersectsRect(pA, pB, obs, margin)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      const segLen = Math.abs(pB.x - pA.x) + Math.abs(pB.y - pA.y);
+      const nextCost = cost + segLen + (ndir === dir ? 0 : BEND_PENALTY);
+      const nextState = stateId(nix, niy, ndir);
+      if (nextCost < dist[nextState]) {
+        dist[nextState] = nextCost;
+        prev[nextState] = curr;
+        pushHeap(nextState, nextCost);
+      }
+    }
+  }
+
+  if (goalState === -1) {
+    return null;
+  }
+
+  const pts: RoutePoint[] = [];
+  let cursor = goalState;
+  while (cursor !== -1) {
+    const cell = cursor >> 1;
+    const ix = cell % nx;
+    const iy = Math.floor(cell / nx);
+    pts.push({ x: xs[ix], y: ys[iy] });
+    cursor = prev[cursor];
+  }
+  pts.reverse();
+  return pts;
+}
+
 /**
  * Compute an obstacle-avoiding orthogonal polyline between two points on specified sides
  * when ELK routing is unavailable (e.g. layout overrides or nested child edges).
@@ -227,9 +470,9 @@ export function buildClearOrthogonalRoute(
   obstacles: RectBox[],
   laneIndex = 0,
 ): RoutePoint[] {
-  const stub = 26 + (laneIndex % 6) * 10;
-  const sOut = offsetFromSide(start, sourceSide, stub);
-  const tOut = offsetFromSide(end, targetSide, stub);
+  const desiredStub = 26 + (laneIndex % 6) * 10;
+  const sOut = computeSafeStub(start, sourceSide, desiredStub, obstacles, laneIndex, 4);
+  const tOut = computeSafeStub(end, targetSide, desiredStub, obstacles, laneIndex, 4);
 
   // Candidate 1: Simple 3-segment Z-route through midpoint X (for horizontal) or Y (for vertical)
   const isHorizontal =
@@ -309,35 +552,34 @@ export function buildClearOrthogonalRoute(
           return route;
         }
       }
-
-      // Outer perimeter fallback
-      const outerTopY = minY - laneGap;
-      const outerRightX = Math.max(maxX + laneGap, sOut.x, tOut.x);
-      const outerLeftX = Math.min(minX - laneGap, sOut.x, tOut.x);
-      const sx = sourceSide === Position.Right ? outerRightX : outerLeftX;
-      const tx = targetSide === Position.Right ? outerRightX : outerLeftX;
-      return simplifyOrthogonalPoints([
-        start,
-        { x: sx, y: start.y },
-        { x: sx, y: outerTopY },
-        { x: tx, y: outerTopY },
-        { x: tx, y: end.y },
-        end,
-      ]);
     } else {
       const leftX = minX - laneGap;
       const rightX = maxX + laneGap;
       const avgX = (start.x + end.x) / 2;
-      const corridorX =
-        Math.abs(avgX - leftX) <= Math.abs(avgX - rightX) ? leftX : rightX;
-      return simplifyOrthogonalPoints([
-        start,
-        sOut,
-        { x: corridorX, y: sOut.y },
-        { x: corridorX, y: tOut.y },
-        tOut,
-        end,
-      ]);
+      const orderedX =
+        Math.abs(avgX - leftX) <= Math.abs(avgX - rightX)
+          ? [leftX, rightX]
+          : [rightX, leftX];
+
+      for (const corridorX of orderedX) {
+        const route = simplifyOrthogonalPoints([
+          start,
+          sOut,
+          { x: corridorX, y: sOut.y },
+          { x: corridorX, y: tOut.y },
+          tOut,
+          end,
+        ]);
+        if (!polylineIntersectsObstacles(route, obstacles, 4)) {
+          return route;
+        }
+      }
+    }
+
+    // Candidate 3: Exact shortest obstacle-avoiding orthogonal path on the visibility grid
+    const gridPath = routeOnOrthogonalGrid(sOut, tOut, obstacles, laneIndex, 3);
+    if (gridPath && gridPath.length >= 2) {
+      return simplifyOrthogonalPoints([start, sOut, ...gridPath, tOut, end]);
     }
   }
 

@@ -456,4 +456,83 @@ links:
         codes.contains(&"invalid_link_endpoints"),
         "codes: {codes:?}"
     );
+
+    // Verify P2P link reusing a port already bound to a shared-bus link triggers port_conflict
+    let mixed_dir = TempDir::new().expect("create mixed tempdir");
+    let mixed_root = mixed_dir.path();
+    write_file(mixed_root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        mixed_root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        mixed_root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: p0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+  - id: node-b
+    name: Node B
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: p0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+"#,
+    );
+    write_file(
+        mixed_root,
+        "physical/networks/net.yaml",
+        r#"
+networks:
+  - id: net-can
+    name: Shared CAN
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - id: link-bus
+    name: Bus Drop
+    from_node: node-a
+    from_port: p0
+    network: net-can
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: link-p2p-clash
+    name: P2P Clash
+    from_node: node-a
+    from_port: p0
+    to_node: node-b
+    to_port: p0
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+"#,
+    );
+    let mixed_report = check_project(mixed_root);
+    assert_eq!(mixed_report.status, CheckStatus::Error);
+    assert!(
+        mixed_report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "port_conflict" && d.entity_id.as_deref() == Some("link-p2p-clash")),
+        "expected port_conflict on P2P link clashing with bus port, got: {:?}",
+        mixed_report.diagnostics
+    );
 }

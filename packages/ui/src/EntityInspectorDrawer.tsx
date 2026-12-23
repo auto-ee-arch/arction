@@ -2,6 +2,7 @@ import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
 import { resolveEntityOwner } from "./search";
 import {
   getDiagnosticStatus,
+  getNonModePowerDiagnosticStatus,
   worstStatus,
   type TraceabilityChain,
 } from "./traceability";
@@ -214,7 +215,7 @@ function resolveInspectedEntity(
           label: "Power Redundancy",
           value: hasShared
             ? `Dual-Fed Shared (${feedingChannels.map((c) => c.id).join(", ")})`
-            : `N-1 Redundant (${feedingChannels.length} feeds: ${feedingChannels.map((c) => c.id).join(", ")})`,
+            : `N-1 Redundant (${feedingChannels.length} PowerChannels: ${feedingChannels.map((c) => c.id).join(", ")})`,
         });
       }
       if (node.partitions.length > 0) {
@@ -329,6 +330,7 @@ function resolveInspectedEntity(
   if (rail) {
     const util = bundle.budgets.power.rails[rail.id];
     const modeUtil = util?.modes[activePowerMode];
+    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, rail.id);
     return {
       id: rail.id,
       name: rail.name,
@@ -338,7 +340,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(rail, bundle),
       sourceFile: rail.source_file,
       description: rail.description ?? undefined,
-      status: worstStatus(diagStatus, modeUtil?.status ?? util?.status),
+      status: worstStatus(nonModeDiagStatus, modeUtil?.status ?? util?.status),
       details: [
         { label: "Voltage", value: `${rail.voltage_v.toFixed(0)} V` },
         {
@@ -371,6 +373,7 @@ function resolveInspectedEntity(
     if (ch.share_ratio != null) {
       details.push({ label: "Share Ratio", value: `${(ch.share_ratio * 100).toFixed(0)}%` });
     }
+    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, ch.id);
     return {
       id: ch.id,
       name: ch.name,
@@ -380,7 +383,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(ch, bundle),
       sourceFile: ch.source_file,
       description: ch.description ?? undefined,
-      status: worstStatus(diagStatus, modeUtil?.status ?? util?.status),
+      status: worstStatus(nonModeDiagStatus, modeUtil?.status ?? util?.status),
       details,
     };
   }

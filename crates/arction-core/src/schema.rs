@@ -642,7 +642,7 @@ fn nodes_schema() -> Value {
                     },
                     "parent_node": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "Optional host Node ID when a switch Node is integrated inside a host ECU (e.g., central_compute, gateway, zone_controller, or ecu)."
+                        "description": "Optional host Node ID when a switch Node is integrated inside a host Node (e.g., central_compute, gateway, zone_controller, or ecu)."
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",

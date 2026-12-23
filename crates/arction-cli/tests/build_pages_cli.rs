@@ -697,3 +697,154 @@ links:
         750.0
     );
 }
+
+#[test]
+fn build_pages_serializes_integrated_switch_ports_and_inferred_network_topology() {
+    let project = TempDir::new().expect("project dir");
+    write_file(project.path(), "arction.yaml", "schema_version: 1\n");
+    write_file(
+        project.path(),
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        project.path(),
+        "physical/nodes/hardware.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        phy: 10GBASE-T1
+        max_bandwidth_mbps: 10000.0
+  - id: node-eth-switch
+    name: Integrated Switch
+    kind: switch
+    parent_node: node-ccu
+    domain: domain-platform
+    ports:
+      - id: p0
+        name: P0
+        technology: ethernet
+        phy: 10GBASE-T1
+        max_bandwidth_mbps: 10000.0
+      - id: p1
+        name: P1
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+      - id: p2
+        name: P2-Spare
+        technology: ethernet
+        phy: 100BASE-TX
+        max_bandwidth_mbps: 100.0
+  - id: node-zcu
+    name: Zonal Controller
+    kind: zone_controller
+    domain: domain-platform
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+"#,
+    );
+    write_file(
+        project.path(),
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - id: net-eth-inferred
+    name: Inferred Ethernet
+    technology: automotive_ethernet_10g
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+  - id: net-can-inferred
+    name: Inferred CAN-FD
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - id: link-ccu-sw
+    name: Internal Host Link
+    from_node: node-ccu
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p0
+    network: net-eth-inferred
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+  - id: link-zcu-sw
+    name: ZCU Uplink
+    from_node: node-zcu
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p1
+    network: net-eth-inferred
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+"#,
+    );
+
+    let out_dir = TempDir::new().expect("out dir");
+    let res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages failed: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["summary"]["errors"], 0);
+
+    let nodes = doc["model"]["nodes"].as_array().unwrap();
+    let sw = nodes
+        .iter()
+        .find(|n| n["id"] == "node-eth-switch")
+        .expect("integrated switch");
+    assert_eq!(sw["parent_node"], "node-ccu");
+    assert_eq!(sw["ports"].as_array().unwrap().len(), 3);
+    assert_eq!(sw["ports"][2]["phy"], "100BASE-TX");
+
+    let links = doc["model"]["links"].as_array().unwrap();
+    let internal = links
+        .iter()
+        .find(|l| l["id"] == "link-ccu-sw")
+        .expect("internal link");
+    assert_eq!(internal["from_port"], "eth0");
+    assert_eq!(internal["to_port"], "p0");
+
+    // Networks omitting explicit topology must serialize inferred topology in model.json
+    let networks = doc["model"]["networks"].as_array().unwrap();
+    let eth_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-eth-inferred")
+        .expect("inferred eth");
+    assert_eq!(eth_net["topology"], "switched");
+    let can_net = networks
+        .iter()
+        .find(|n| n["id"] == "net-can-inferred")
+        .expect("inferred can");
+    assert_eq!(can_net["topology"], "bus");
+}

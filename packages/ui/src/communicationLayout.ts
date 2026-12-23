@@ -1,9 +1,7 @@
 import { Position, type Edge, type Node } from "@xyflow/react";
-import ELK from "elkjs/lib/elk.bundled.js";
 import { formatPct } from "./format";
 import {
   buildClearOrthogonalRoute,
-  extractElkEdgeRoutes,
   pickOrthogonalLabelPoint,
   polylineIntersectsObstacles,
   simplifyOrthogonalPoints,
@@ -50,8 +48,6 @@ const PORT_ROW_GAP = 6;
 const CARD_BASE_HEADER_H = 72;
 const SWITCH_BASE_HEADER_H = 72;
 
-const elk = new ELK();
-
 export type CommunicationLinkKind = "bus_tap" | "switched_p2p" | "direct_p2p";
 export type PortProtocolKind = "ethernet" | "can" | "lin" | "other";
 
@@ -91,7 +87,9 @@ export interface CommunicationNodeData extends Record<string, unknown> {
   hostedNetworkLabel?: string;
   hostedNetworkStatus?: CheckStatus;
   hostBlockHeight?: number;
+  hostPinTop?: number;
   hostPorts?: DisplayPort[];
+  externalSidePorts?: DisplayPort[];
   busPorts?: DisplayPort[];
   ports?: DisplayPort[];
   busTapPins?: BusTapPin[];
@@ -501,13 +499,29 @@ function assignPortOffsets(node: CommunicationFlowNode): void {
   }
 
   if (node.type === "integratedHostContainer") {
+    const innerPad = INTEGRATED_HOST_PAD;
+    const innerWidth = Math.max(40, width - innerPad * 2);
     const hostPorts = data.hostPorts ?? [];
     for (let i = 0; i < hostPorts.length; i += 1) {
-      hostPorts[i].offsetPx = Math.round(((i + 1) / (hostPorts.length + 1)) * width);
+      hostPorts[i].offsetPx = Math.round(
+        innerPad + ((i + 0.5) / hostPorts.length) * innerWidth,
+      );
     }
+    const extSidePorts = data.externalSidePorts ?? [];
+    const leftExt = extSidePorts.filter((p) => p.side === "left");
+    const rightExt = extSidePorts.filter((p) => p.side === "right");
+    const sideStartY = (data.hostPinTop ?? INTEGRATED_HOST_HEADER_H) - 18;
+    leftExt.forEach((p, idx) => {
+      p.offsetPx = Math.round(sideStartY + idx * (PORT_ROW_HEIGHT + PORT_ROW_GAP));
+    });
+    rightExt.forEach((p, idx) => {
+      p.offsetPx = Math.round(sideStartY + idx * (PORT_ROW_HEIGHT + PORT_ROW_GAP));
+    });
     const busPorts = data.busPorts ?? [];
     for (let i = 0; i < busPorts.length; i += 1) {
-      busPorts[i].offsetPx = Math.round(((i + 1) / (busPorts.length + 1)) * width);
+      busPorts[i].offsetPx = Math.round(
+        innerPad + ((i + 0.5) / busPorts.length) * innerWidth,
+      );
     }
     return;
   }
@@ -519,16 +533,18 @@ function assignPortOffsets(node: CommunicationFlowNode): void {
     const bottomPorts = data.ports.filter((p) => p.side === "bottom");
 
     const listStartY = CARD_BASE_HEADER_H + titleExtra + 6;
+    const cardPad = 12;
+    const innerWidth = Math.max(40, width - cardPad * 2);
     sidePorts.forEach((p, idx) => {
       p.offsetPx = Math.round(
         listStartY + idx * (PORT_ROW_HEIGHT + PORT_ROW_GAP) + PORT_ROW_HEIGHT / 2,
       );
     });
     topPorts.forEach((p, idx) => {
-      p.offsetPx = Math.round(((idx + 1) / (topPorts.length + 1)) * width);
+      p.offsetPx = Math.round(cardPad + ((idx + 0.5) / topPorts.length) * innerWidth);
     });
     bottomPorts.forEach((p, idx) => {
-      p.offsetPx = Math.round(((idx + 1) / (bottomPorts.length + 1)) * width);
+      p.offsetPx = Math.round(cardPad + ((idx + 0.5) / bottomPorts.length) * innerWidth);
     });
     void height;
   }
@@ -911,12 +927,14 @@ export function buildCommunicationGraph(
     const topology = netTopologyById.get(net.id) ?? "bus";
     const childSwitchIds = switchChildrenByNet.get(net.id) ?? [];
 
-    // When a switched Network's switch is integrated into an ECU (parent_node),
-    // the ECU container hosts the switch and displays the network summary badge directly.
+    // When a switched Network's switch is integrated into a host Node (parent_node),
+    // omit the redundant standalone Network node only if no edges directly target the Network ID.
+    const hasDirectNetEdge = edges.some((e) => e.source === net.id || e.target === net.id);
     if (
       topology === "switched" &&
       childSwitchIds.length === 0 &&
-      switchedNetsHandledByIntegratedSwitch.has(net.id)
+      switchedNetsHandledByIntegratedSwitch.has(net.id) &&
+      !hasDirectNetEdge
     ) {
       continue;
     }
@@ -1095,19 +1113,29 @@ export function buildCommunicationGraph(
     const nodePorts = portsByNode.get(node.id) ?? [];
 
     if (hostedSwitchIds.length > 0) {
-      // Integrated Host ECU container (e.g., Central Compute Unit hosting Central Ethernet Switch)
-      const hostPorts = nodePorts.filter((p) => p.protocolKind !== "can" && p.protocolKind !== "lin");
-      const busPorts = nodePorts.filter((p) => p.protocolKind === "can" || p.protocolKind === "lin");
+      // Integrated Host Node container (e.g., Central Compute Unit hosting Central Ethernet Switch)
+      const hostPorts = nodePorts.filter((p) => p.isInternalHost);
+      const busPorts = nodePorts.filter(
+        (p) => !p.isInternalHost && (p.protocolKind === "can" || p.protocolKind === "lin"),
+      );
+      const externalSidePorts = nodePorts.filter(
+        (p) => !p.isInternalHost && p.protocolKind !== "can" && p.protocolKind !== "lin",
+      );
       for (const hp of hostPorts) {
         hp.side = "bottom";
       }
       for (const bp of busPorts) {
         bp.side = "bottom";
       }
+      externalSidePorts.forEach((ep, idx) => {
+        ep.side = idx % 2 === 0 ? "left" : "right";
+      });
 
       const containerWidth = DEFAULT_SWITCH_WIDTH + INTEGRATED_HOST_PAD * 2;
+      const hostHeaderH = INTEGRATED_HOST_HEADER_H + (node.name.length > 30 ? 18 : 0);
       const hasHostBlock = hostPorts.length > 0;
       const hostBlockH = hasHostBlock ? INTEGRATED_HOST_SUBBLOCK_H : 0;
+      const hostPinTop = hostHeaderH + hostBlockH;
       const internalGap = hasHostBlock ? INTEGRATED_HOST_INTERNAL_GAP : 12;
 
       const childSpecs = hostedSwitchIds.map((swId) => {
@@ -1126,7 +1154,15 @@ export function buildCommunicationGraph(
                 : ""
             }`
           : undefined;
-        const hostedNetworkStatus = primaryNetUtil?.status;
+        const hostedNetworkStatus: CheckStatus | undefined =
+          swNets.length > 0
+            ? worstStatus(
+                ...swNets.flatMap((netId) => [
+                  bundle.budgets.network.networks[netId]?.status,
+                  getDiagnosticStatus(bundle, netId),
+                ]),
+              )
+            : undefined;
 
         // Place internal host uplink port at top, split external ports initially left/right
         const topPorts = swPorts.filter((p) => p.isInternalHost);
@@ -1158,7 +1194,7 @@ export function buildCommunicationGraph(
         Math.max(0, childSpecs.length - 1) * SWITCHED_NET_CHILD_GAP;
       const busFooterH = busPorts.length > 0 ? INTEGRATED_HOST_BUS_FOOTER_H : 0;
       const containerHeight =
-        INTEGRATED_HOST_HEADER_H +
+        hostHeaderH +
         hostBlockH +
         internalGap +
         switchesStackH +
@@ -1180,7 +1216,9 @@ export function buildCommunicationGraph(
           isContainer: true,
           isIntegratedHost: true,
           hostBlockHeight: hostBlockH,
+          hostPinTop,
           hostPorts,
+          externalSidePorts,
           busPorts,
           ports: nodePorts,
           subtitle: node.kind.replace(/_/g, " "),
@@ -1198,13 +1236,14 @@ export function buildCommunicationGraph(
         },
       });
 
-      let childY = INTEGRATED_HOST_HEADER_H + hostBlockH + internalGap;
+      let childY = hostPinTop + internalGap;
       for (const spec of childSpecs) {
         const swOwner = ownerById.get(spec.swNode.id);
         const swCompute = bundle.budgets.compute.nodes[spec.swNode.id];
         const swStatus: CheckStatus = worstStatus(
           swCompute?.status,
           getDiagnosticStatus(bundle, spec.swNode.id),
+          spec.hostedNetworkStatus,
         );
 
         nodes.push({
@@ -1476,10 +1515,22 @@ function getPortAnchorPoint(
     const hp = (node.data.hostPorts ?? []).find((p) => p.handleId === handleId);
     if (hp) {
       const hostBottomY =
-        rect.y + INTEGRATED_HOST_HEADER_H + (node.data.hostBlockHeight ?? INTEGRATED_HOST_SUBBLOCK_H);
+        rect.y +
+        (node.data.hostPinTop ??
+          INTEGRATED_HOST_HEADER_H + (node.data.hostBlockHeight ?? INTEGRATED_HOST_SUBBLOCK_H));
       return {
         point: { x: rect.x + hp.offsetPx, y: hostBottomY },
         side: Position.Bottom,
+      };
+    }
+    const ep = (node.data.externalSidePorts ?? []).find((p) => p.handleId === handleId);
+    if (ep) {
+      return {
+        point: {
+          x: ep.side === "left" ? rect.x : rect.x + rect.width,
+          y: rect.y + ep.offsetPx,
+        },
+        side: ep.side === "left" ? Position.Left : Position.Right,
       };
     }
     const bp = (node.data.busPorts ?? []).find((p) => p.handleId === handleId);
@@ -1777,6 +1828,17 @@ export async function layoutCommunicationGraph(
         n.height = h;
         n.data.estimatedHeight = h;
         n.style = { ...n.style, height: h };
+      } else if (n.type === "integratedHostContainer" && n.data.externalSidePorts) {
+        for (const p of n.data.externalSidePorts) {
+          const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
+          const peerId = link
+            ? link.source === n.id
+              ? resolveTop(link.target)
+              : resolveTop(link.source)
+            : undefined;
+          const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
+          p.side = peerCol < myCol ? "left" : "right";
+        }
       }
     }
 
@@ -1788,7 +1850,8 @@ export async function layoutCommunicationGraph(
         const internalGap = hostBlockH > 0 ? INTEGRATED_HOST_INTERNAL_GAP : 12;
         const busFooterH =
           (parent.data.busPorts?.length ?? 0) > 0 ? INTEGRATED_HOST_BUS_FOOTER_H : 0;
-        let childY = INTEGRATED_HOST_HEADER_H + hostBlockH + internalGap;
+        let childY =
+          (parent.data.hostPinTop ?? INTEGRATED_HOST_HEADER_H + hostBlockH) + internalGap;
         for (const kid of kids) {
           kid.position = { x: INTEGRATED_HOST_PAD, y: childY };
           kid.data.layoutX = INTEGRATED_HOST_PAD;
@@ -1868,43 +1931,6 @@ export async function layoutCommunicationGraph(
       }
       cursorX += colW + COL_GAP;
     }
-  } else if (p2pCandidates.length > 0) {
-    // Fallback ELK layout if no hub could be elected
-    const elkGraph = {
-      id: "comm-fallback",
-      layoutOptions: {
-        "elk.algorithm": "layered",
-        "elk.direction": "RIGHT",
-        "elk.edgeRouting": "ORTHOGONAL",
-        "elk.spacing.nodeNode": "60",
-        "elk.layered.spacing.nodeNodeBetweenLayers": "140",
-        "elk.randomSeed": "1",
-      },
-      children: p2pCandidates.map((n) => ({
-        id: n.id,
-        width: n.width ?? n.data.estimatedWidth,
-        height: n.height ?? n.data.estimatedHeight,
-      })),
-      edges: edges
-        .filter((e) => {
-          const s = resolveTop(e.source);
-          const t = resolveTop(e.target);
-          return s !== t && p2pTopIds.has(s) && p2pTopIds.has(t);
-        })
-        .map((e) => ({
-          id: e.id,
-          sources: [resolveTop(e.source)],
-          targets: [resolveTop(e.target)],
-        })),
-    };
-    const laidOut = await elk.layout(elkGraph);
-    for (const child of laidOut.children ?? []) {
-      autoCoords.set(child.id, {
-        x: Math.round(child.x ?? 0),
-        y: Math.round(child.y ?? 0),
-      });
-    }
-    void extractElkEdgeRoutes(laidOut);
   }
 
   // Apply any layout overrides to P2P upper-tier nodes first so bus rails align with their true X coordinates!

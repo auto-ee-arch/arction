@@ -33,6 +33,29 @@ const CONTAINER_HEADER_HEIGHT = 86;
 const PART_HEADER_HEIGHT = 82;
 const SWITCH_BLOCK_HEIGHT = 104;
 
+function estimateSwitchBlockHeight(
+  switchWidth: number,
+  ports: AllocationSwitchPortSummary[],
+): number {
+  if (ports.length === 0) {
+    return 80;
+  }
+  const innerWidth = Math.max(160, switchWidth - 24);
+  let rows = 1;
+  let rowWidth = 0;
+  for (const port of ports) {
+    const textLen = port.label.length + (port.phy ? port.phy.length + 3 : 0);
+    const chipWidth = Math.min(innerWidth, Math.max(76, Math.ceil(textLen * 7.2 + 22)));
+    if (rowWidth > 0 && rowWidth + 6 + chipWidth > innerWidth) {
+      rows += 1;
+      rowWidth = chipWidth;
+    } else {
+      rowWidth = rowWidth === 0 ? chipWidth : rowWidth + 6 + chipWidth;
+    }
+  }
+  return Math.max(SWITCH_BLOCK_HEIGHT, 74 + rows * 28 + Math.max(0, rows - 1) * 6);
+}
+
 const DIMENSION_ORDER = ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"] as const;
 const DIMENSION_META: Record<string, { label: string; unit: string }> = {
   cpu_cores: { label: "CPU", unit: "cores" },
@@ -471,7 +494,7 @@ export function buildAllocationGraph(
           label: (p.name && p.name.trim()) || p.id.toUpperCase(),
           phy: p.phy ?? (p.max_bandwidth_mbps != null ? `${p.max_bandwidth_mbps}M` : undefined),
         }));
-        const swHeight = switchPorts.length > 0 ? SWITCH_BLOCK_HEIGHT : 80;
+        const swHeight = estimateSwitchBlockHeight(switchWidth, switchPorts);
         childNodes.push({
           id: swNode.id,
           type: "integratedSwitchBlock",
@@ -929,17 +952,12 @@ export async function layoutAllocationGraph(
 
     const srcAnc = ancestorSet(edge.source);
     const tgtAnc = ancestorSet(edge.target);
-    const sameContainer = resolveTopContainer(edge.source) === resolveTopContainer(edge.target);
 
-    const obstacles: RectBox[] = sameContainer
-      ? [
-          ...fnRects.filter((r) => r.id !== edge.source && r.id !== edge.target),
-          ...partitionRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
-        ]
-      : [
-          ...topContainerRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
-          ...partitionRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
-        ];
+    const obstacles: RectBox[] = [
+      ...fnRects.filter((r) => r.id !== edge.source && r.id !== edge.target),
+      ...partitionRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
+      ...topContainerRects.filter((r) => !r.id || (!srcAnc.has(r.id) && !tgtAnc.has(r.id))),
+    ];
 
     const startPt: RoutePoint = {
       x: srcRect.x + srcRect.width,

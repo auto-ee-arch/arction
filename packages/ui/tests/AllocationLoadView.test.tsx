@@ -291,6 +291,13 @@ describe("Allocation & Load View (Nested Node -> ComputePartition -> LogicalFunc
     expect(swBlock.textContent).toContain("1000BASE-T1");
     expect(swBlock.textContent).toContain("100BASE-TX");
 
+    // Verify integrated switch is nested under parent node-ccu inside the left Elements Explorer
+    const explorer = screen.getByTestId("search-results");
+    const ccuExplorerItem = explorer.querySelector('[data-entity-id="node-ccu"]');
+    const ccuBranch = ccuExplorerItem?.closest(".arction-tree__node-branch");
+    expect(ccuBranch).toBeTruthy();
+    expect(ccuBranch?.querySelector('[data-entity-id="node-eth-switch"]')).toBeTruthy();
+
     // Toggle Interface Edges chip from On Select -> All
     const edgesToggle = screen.getByTestId("allocation-edges-toggle");
     expect(edgesToggle.getAttribute("aria-pressed")).toBe("false");

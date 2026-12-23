@@ -150,10 +150,10 @@ describe("ArctionShell", () => {
     expect(allocationLayer).toBeTruthy();
 
     // ComputePartition is nested inside its parent Node branch
-    const ccuPartitionsList = within(physicalLayer).getByRole("list", {
-      name: /Central Compute Unit ComputePartitions/i,
+    const ccuNestedList = within(physicalLayer).getByRole("list", {
+      name: /Central Compute Unit nested elements/i,
     });
-    expect(within(ccuPartitionsList).getByText("ADAS SoC")).toBeTruthy();
+    expect(within(ccuNestedList).getByText("ADAS SoC")).toBeTruthy();
 
     // Collapse Physical layer -> hides Nodes and Networks
     const physicalToggle = within(physicalLayer).getByRole("button", { name: /Physical/i });

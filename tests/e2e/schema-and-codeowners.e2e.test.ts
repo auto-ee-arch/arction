@@ -3,24 +3,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-
-const workspaceRoot = path.resolve(import.meta.dirname, "../..");
-const fixtureRoot = path.join(workspaceRoot, "tests/fixtures/minimal-project");
-const cliBinary = path.join(
-  workspaceRoot,
-  "target/debug",
-  process.platform === "win32" ? "arction-cli.exe" : "arction-cli",
-);
-
-function buildCli(): string {
-  execFileSync("cargo", ["build", "--bin", "arction-cli"], {
-    cwd: workspaceRoot,
-    stdio: "inherit",
-  });
-  return cliBinary;
-}
+import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
 
 function collectYamlFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) {
@@ -87,9 +72,20 @@ function validateProjectWithSchemas(
   return count;
 }
 
+function writeProjectFile(root: string, relPath: string, content: string): void {
+  const dest = path.join(root, relPath);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, content);
+}
+
 describe("arction-cli export-schema & sync-codeowners E2E", () => {
+  let bin: string;
+
+  beforeAll(() => {
+    bin = buildCli();
+  });
+
   it("exports valid Draft-07 JSON Schemas that accept valid YAML and reject typed/unit violations", () => {
-    const bin = buildCli();
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-schema-e2e-"));
     try {
       const schemasDir = path.join(tmpDir, "schemas");
@@ -191,8 +187,282 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
     }
   });
 
+  it("keeps model.rs and exported JSON Schemas in sync across all supported fields", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-drift-e2e-"));
+    try {
+      const schemasDir = path.join(tmpDir, "schemas");
+      const projectDir = path.join(tmpDir, "full-fields-project");
+      execFileSync(bin, ["export-schema", "--out-dir", schemasDir], {
+        cwd: workspaceRoot,
+        encoding: "utf-8",
+      });
+
+      writeProjectFile(
+        projectDir,
+        "arction.yaml",
+        `schema_version: 1
+project:
+  id: full-coverage
+  name: Full Field Coverage Project
+  description: Exercises every model field across both Rust serde and JSON Schema.
+paths:
+  teams: "teams.yaml"
+  logical:
+    - "logical/**/*.yaml"
+  nodes: "physical/nodes/**/*.yaml"
+  networks: "physical/networks/**/*.yaml"
+  power: "physical/power/**/*.yaml"
+  allocations: "allocations/**/*.yaml"
+power_modes:
+  - sleep
+  - normal
+budgets:
+  network:
+    warning_pct: 70.0
+    error_pct: 85.0
+  power:
+    warning_pct: 80.0
+    error_pct: 95.0
+    modes:
+      sleep:
+        warning_pct: 75.0
+        error_pct: 90.0
+  compute:
+    warning_pct: 80.0
+    error_pct: 95.0
+rules:
+  unowned_element: error
+  unallocated_function: warning
+  interface_no_consumers: off
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "teams.yaml",
+        `teams:
+  - id: team-core
+    name: Core Team
+    github_team: "@org/core"
+    email: core@example.invalid
+    description: Core E/E team
+domains:
+  - id: domain-core
+    name: Core Domain
+    default_owner: team-core
+    description: Core vehicle domain
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "logical/core.yaml",
+        `functions:
+  - id: fn-prod
+    name: Producer Function
+    domain: domain-core
+    owner: team-core
+    compute_demand:
+      cpu_cores: 1.0
+      ram_mb: 128.0
+      flash_mb: 64.0
+      npu_tops: 2.0
+    description: Producer
+  - id: fn-cons
+    name: Consumer Function
+    domain: domain-core
+    compute_demand:
+      cpu_cores: 1.0
+      ram_mb: 64.0
+      flash_mb: 32.0
+interfaces:
+  - id: if-sig
+    name: Periodic Signal
+    kind: signal
+    producer: fn-prod
+    consumers:
+      - fn-cons
+    domain: domain-core
+    owner: team-core
+    payload_bytes: 64
+    rate_hz: 100.0
+    overhead_factor: 1.2
+    description: Signal contract
+  - id: if-sig-bw
+    name: Explicit Bandwidth Signal
+    kind: signal
+    producer: fn-prod
+    consumers:
+      - fn-cons
+    domain: domain-core
+    bandwidth_mbps: 0.5
+  - id: if-svc
+    name: Service Stream
+    kind: service
+    producer: fn-prod
+    consumers:
+      - fn-cons
+    domain: domain-core
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+    description: Service contract
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "physical/nodes/nodes.yaml",
+        `nodes:
+  - id: node-a
+    name: Central Node
+    kind: central_compute
+    domain: domain-core
+    owner: team-core
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.01
+      normal:
+        power_w: 24.0
+    compute_capacity:
+      cpu_cores: 8.0
+      ram_mb: 1024.0
+      flash_mb: 512.0
+      npu_tops: 16.0
+    partitions:
+      - id: part-a
+        name: Partition A
+        compute_capacity:
+          cpu_cores: 4.0
+          ram_mb: 512.0
+          flash_mb: 256.0
+          npu_tops: 8.0
+        description: Partition description
+    description: Central node description
+  - id: node-b
+    name: Zone Node
+    kind: zone_controller
+    domain: domain-core
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.01
+      normal:
+        power_w: 12.0
+    compute_capacity:
+      cpu_cores: 4.0
+      ram_mb: 256.0
+      flash_mb: 128.0
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "physical/networks/nets.yaml",
+        `networks:
+  - id: net-eth
+    name: Ethernet
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-core
+    owner: team-core
+    description: Backbone network
+links:
+  - id: link-a-b
+    name: Direct Link
+    from_node: node-a
+    to_node: node-b
+    network: net-eth
+    max_bandwidth_mbps: 1000.0
+    domain: domain-core
+    owner: team-core
+    description: Point-to-point link
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "physical/power/power.yaml",
+        `power_rails:
+  - id: rail-12v
+    name: 12V Rail
+    voltage_v: 12.0
+    max_current_a: 100.0
+    max_power_w: 1200.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.5
+        max_power_w: 6.0
+    domain: domain-core
+    owner: team-core
+    description: Main rail
+power_channels:
+  - id: ch-a
+    name: Channel A
+    source: rail-12v
+    targets:
+      - node-a
+    voltage_v: 12.0
+    max_current_a: 20.0
+    max_power_w: 240.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.1
+        max_power_w: 1.2
+    efficiency: 0.95
+    share_ratio: 1.0
+    domain: domain-core
+    owner: team-core
+    description: Supply A
+  - id: ch-b
+    name: Channel B
+    source: rail-12v
+    targets:
+      - node-b
+    max_current_a: 20.0
+    domain: domain-core
+`,
+      );
+      writeProjectFile(
+        projectDir,
+        "allocations/alloc.yaml",
+        `function_allocations:
+  - id: alloc-prod
+    function: fn-prod
+    node: node-a
+    partition: part-a
+    domain: domain-core
+    owner: team-core
+  - id: alloc-cons
+    function: fn-cons
+    node: node-b
+    domain: domain-core
+interface_routes:
+  - id: route-svc
+    interface: if-svc
+    path:
+      - link-a-b
+    domain: domain-core
+    owner: team-core
+`,
+      );
+
+      // Must pass BOTH ajv strict Draft-07 schema validation AND arction-cli check with 0 errors/warnings
+      const validators = loadValidators(schemasDir);
+      expect(validateProjectWithSchemas(projectDir, validators)).toBe(7);
+
+      const checkOut = execFileSync(bin, ["check", projectDir, "--format", "json"], {
+        cwd: workspaceRoot,
+        encoding: "utf-8",
+      });
+      const report = JSON.parse(checkOut) as {
+        status: string;
+        summary: { errors: number; warnings: number };
+      };
+      expect(report.status).toBe("ok");
+      expect(report.summary.errors).toBe(0);
+      expect(report.summary.warnings).toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("generates and checks .github/CODEOWNERS on an Architecture Project", () => {
-    const bin = buildCli();
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-codeowners-e2e-"));
     try {
       const projectCopy = path.join(tmpDir, "project");
@@ -227,60 +497,45 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
     }
   });
 
-  it("validates ee-arch-example2 (when available) against check, JSON Schema, and sync-codeowners --check", () => {
+  it("validates ee-arch-example2 (when available) against check, export-schema --check, JSON Schema, and sync-codeowners --check", () => {
     const candidate =
       process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
     if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
       return;
     }
 
-    const bin = buildCli();
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-example2-e2e-"));
-    try {
-      const schemasDir = path.join(tmpDir, "schemas");
-      execFileSync(bin, ["export-schema", "--out-dir", schemasDir], {
-        cwd: workspaceRoot,
-        encoding: "utf-8",
-      });
+    const schemasDir = path.join(candidate, ".arction/schemas");
+    const schemaCheck = spawnSync(bin, ["export-schema", "--out-dir", schemasDir, "--check"], {
+      cwd: workspaceRoot,
+      encoding: "utf-8",
+    });
+    expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
 
-      // Ensure committed schemas in ee-arch-example2 match freshly exported schemas
-      for (const file of fs.readdirSync(schemasDir)) {
-        const expected = fs.readFileSync(path.join(schemasDir, file), "utf-8");
-        const committed = fs.readFileSync(
-          path.join(candidate, ".arction/schemas", file),
-          "utf-8",
-        );
-        expect(committed).toBe(expected);
-      }
+    const validators = loadValidators(schemasDir);
+    const validated = validateProjectWithSchemas(candidate, validators);
+    expect(validated).toBeGreaterThanOrEqual(20);
 
-      const validators = loadValidators(schemasDir);
-      const validated = validateProjectWithSchemas(candidate, validators);
-      expect(validated).toBeGreaterThanOrEqual(20);
+    const checkOut = execFileSync(bin, ["check", candidate, "--format", "json"], {
+      cwd: workspaceRoot,
+      encoding: "utf-8",
+    });
+    const report = JSON.parse(checkOut) as {
+      status: string;
+      summary: { errors: number; warnings: number };
+      diagnostics: Array<{ code: string; severity: string; entity_id?: string }>;
+    };
+    expect(report.status).toBe("warning");
+    expect(report.summary.errors).toBe(0);
+    expect(report.summary.warnings).toBe(2);
+    expect(report.diagnostics.map((d) => `${d.code}:${d.entity_id ?? ""}`).sort()).toEqual([
+      "compute_partition_budget_warning:part-adas-soc",
+      "network_budget_warning:net-canfd-front",
+    ]);
 
-      const checkOut = execFileSync(bin, ["check", candidate, "--format", "json"], {
-        cwd: workspaceRoot,
-        encoding: "utf-8",
-      });
-      const report = JSON.parse(checkOut) as {
-        status: string;
-        summary: { errors: number; warnings: number };
-        diagnostics: Array<{ code: string; severity: string; entity_id?: string }>;
-      };
-      expect(report.status).toBe("warning");
-      expect(report.summary.errors).toBe(0);
-      expect(report.summary.warnings).toBe(2);
-      expect(report.diagnostics.map((d) => `${d.code}:${d.entity_id ?? ""}`).sort()).toEqual([
-        "compute_partition_budget_warning:part-adas-soc",
-        "network_budget_warning:net-canfd-front",
-      ]);
-
-      const syncCheck = spawnSync(bin, ["sync-codeowners", candidate, "--check"], {
-        cwd: workspaceRoot,
-        encoding: "utf-8",
-      });
-      expect(syncCheck.status).toBe(0);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    const syncCheck = spawnSync(bin, ["sync-codeowners", candidate, "--check"], {
+      cwd: workspaceRoot,
+      encoding: "utf-8",
+    });
+    expect(syncCheck.status).toBe(0);
   });
 });

@@ -1,5 +1,6 @@
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::model::{ComputeResources, LoadedProject, PowerLimit, RuleSeverity};
+use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
@@ -1037,136 +1038,31 @@ fn resolve_and_validate_owners(
     project: &LoadedProject,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> BTreeMap<String, String> {
-    let team_ids: BTreeSet<&str> = project.teams.iter().map(|s| s.item.id.as_str()).collect();
-    let mut domain_by_id: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    for d in &project.domains {
-        domain_by_id
-            .entry(d.item.id.as_str())
-            .or_insert(d.item.default_owner.as_deref());
-    }
-
+    let resolver = OwnerResolver::from_project(project);
     let mut resolved = BTreeMap::new();
 
-    let mut check_element = |id: &str, file: &str, owner: Option<&str>, domain: Option<&str>| {
-        if let Some(explicit) = owner {
-            if team_ids.contains(explicit) {
-                resolved
-                    .entry(id.to_string())
-                    .or_insert_with(|| explicit.to_string());
+    project.for_each_owned_entity(|entity| match resolver.resolve(entity) {
+        Ok(team_id) => {
+            resolved
+                .entry(entity.id.to_string())
+                .or_insert_with(|| team_id.to_string());
+        }
+        Err(OwnerResolutionIssue::UnknownExplicitOwner { .. }) => {
+            // Already reported as a blocking `dangling_reference` diagnostic in validate_references.
+        }
+        Err(issue) => {
+            if let Some(severity) = rule_severity(project, "unowned_element", Severity::Error) {
+                diagnostics.push(Diagnostic {
+                    code: "unowned_element".to_string(),
+                    severity,
+                    message: issue.describe(entity.id),
+                    file: Some(entity.file.to_string()),
+                    line: None,
+                    entity_id: Some(entity.id.to_string()),
+                });
             }
-            return;
         }
-        if let Some(dom) = domain {
-            if let Some(Some(default_owner)) = domain_by_id.get(dom) {
-                if team_ids.contains(default_owner) {
-                    resolved
-                        .entry(id.to_string())
-                        .or_insert_with(|| (*default_owner).to_string());
-                    return;
-                }
-            }
-        }
-
-        if let Some(severity) = rule_severity(project, "unowned_element", Severity::Error) {
-            let reason = match domain {
-                Some(dom) => match domain_by_id.get(dom) {
-                    None => format!(
-                        "element '{id}' has no explicit owner and references unknown domain '{dom}'"
-                    ),
-                    Some(None) => format!(
-                        "element '{id}' has no explicit owner and its domain '{dom}' has no default_owner"
-                    ),
-                    Some(Some(bad_team)) => format!(
-                        "element '{id}' has no explicit owner and its domain '{dom}' references unknown default_owner '{bad_team}'"
-                    ),
-                },
-                None => format!(
-                    "element '{id}' has no explicit owner and no domain to inherit a default owner from"
-                ),
-            };
-            diagnostics.push(Diagnostic {
-                code: "unowned_element".to_string(),
-                severity,
-                message: reason,
-                file: Some(file.to_string()),
-                line: None,
-                entity_id: Some(id.to_string()),
-            });
-        }
-    };
-
-    for s in &project.functions {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.interfaces {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.nodes {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.networks {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.links {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.power_rails {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.power_channels {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.function_allocations {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
-    for s in &project.interface_routes {
-        check_element(
-            &s.item.id,
-            &s.file,
-            s.item.owner.as_deref(),
-            s.item.domain.as_deref(),
-        );
-    }
+    });
 
     resolved
 }

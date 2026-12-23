@@ -181,3 +181,41 @@ fn export_schema_defaults_to_dot_arction_schemas_and_errors_on_file_target() {
         "expected actionable error message on stderr"
     );
 }
+
+#[test]
+fn export_schema_check_verifies_presence_and_staleness_without_modifying_files() {
+    let dir = TempDir::new().expect("create tempdir");
+    let schemas_dir = dir.path().join("schemas");
+    let dir_str = schemas_dir.to_str().unwrap();
+
+    // Missing directory / files -> non-zero, does not create directory
+    let missing = run_arction_cli(&["export-schema", "--out-dir", dir_str, "--check"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing:"));
+    assert!(!schemas_dir.exists());
+
+    // Export then --check -> succeeds
+    assert!(run_arction_cli(&["export-schema", "--out-dir", dir_str])
+        .status
+        .success());
+    let ok = run_arction_cli(&["export-schema", "--out-dir", dir_str, "--check"]);
+    assert!(
+        ok.status.success(),
+        "expected --check exit 0 when schemas are up to date, stderr: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    // Corrupt one schema file -> non-zero and file remains unmodified
+    let target = schemas_dir.join("arction.schema.json");
+    let stale_content = "{}\n";
+    fs::write(&target, stale_content).expect("corrupt schema file");
+
+    let stale = run_arction_cli(&["export-schema", "--out-dir", dir_str, "--check"]);
+    assert!(!stale.status.success());
+    let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        stderr.contains("stale:") && stderr.contains("arction.schema.json"),
+        "expected stale schema report, got:\n{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), stale_content);
+}

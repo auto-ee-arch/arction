@@ -1,0 +1,207 @@
+use crate::model::{
+    FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject, LogicalFunction, Network,
+    Node, PowerChannel, PowerRail, Sourced, Team,
+};
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub trait OwnedEntity {
+    fn id(&self) -> &str;
+    fn owner(&self) -> Option<&str>;
+    fn domain(&self) -> Option<&str>;
+}
+
+macro_rules! impl_owned_entity {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl OwnedEntity for $ty {
+                fn id(&self) -> &str {
+                    &self.id
+                }
+                fn owner(&self) -> Option<&str> {
+                    self.owner.as_deref()
+                }
+                fn domain(&self) -> Option<&str> {
+                    self.domain.as_deref()
+                }
+            }
+        )*
+    };
+}
+
+impl_owned_entity!(
+    LogicalFunction,
+    Interface,
+    Node,
+    Network,
+    Link,
+    PowerRail,
+    PowerChannel,
+    FunctionAllocation,
+    InterfaceRoute,
+);
+
+#[derive(Debug, Clone, Copy)]
+pub struct OwnedEntityRef<'a> {
+    pub id: &'a str,
+    pub file: &'a str,
+    pub owner: Option<&'a str>,
+    pub domain: Option<&'a str>,
+}
+
+impl LoadedProject {
+    pub fn for_each_owned_entity<'a, F>(&'a self, mut f: F)
+    where
+        F: FnMut(OwnedEntityRef<'a>),
+    {
+        fn visit_slice<'a, T: OwnedEntity>(
+            items: &'a [Sourced<T>],
+            f: &mut impl FnMut(OwnedEntityRef<'a>),
+        ) {
+            for s in items {
+                f(OwnedEntityRef {
+                    id: s.item.id(),
+                    file: s.file.as_str(),
+                    owner: s.item.owner(),
+                    domain: s.item.domain(),
+                });
+            }
+        }
+
+        visit_slice(&self.functions, &mut f);
+        visit_slice(&self.interfaces, &mut f);
+        visit_slice(&self.nodes, &mut f);
+        visit_slice(&self.networks, &mut f);
+        visit_slice(&self.links, &mut f);
+        visit_slice(&self.power_rails, &mut f);
+        visit_slice(&self.power_channels, &mut f);
+        visit_slice(&self.function_allocations, &mut f);
+        visit_slice(&self.interface_routes, &mut f);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerResolutionIssue {
+    UnknownExplicitOwner {
+        team_id: String,
+    },
+    UnknownDomain {
+        domain_id: String,
+    },
+    DomainMissingDefaultOwner {
+        domain_id: String,
+    },
+    DomainUnknownDefaultOwner {
+        domain_id: String,
+        team_id: String,
+    },
+    NoOwnerOrDomain,
+}
+
+impl OwnerResolutionIssue {
+    pub fn describe(&self, entity_id: &str) -> String {
+        match self {
+            Self::UnknownExplicitOwner { team_id } => {
+                format!("element '{entity_id}' references unknown explicit owner Team '{team_id}'")
+            }
+            Self::UnknownDomain { domain_id } => format!(
+                "element '{entity_id}' has no explicit owner and references unknown domain '{domain_id}'"
+            ),
+            Self::DomainMissingDefaultOwner { domain_id } => format!(
+                "element '{entity_id}' has no explicit owner and its domain '{domain_id}' has no default_owner"
+            ),
+            Self::DomainUnknownDefaultOwner { domain_id, team_id } => format!(
+                "element '{entity_id}' has no explicit owner and its domain '{domain_id}' references unknown default_owner '{team_id}'"
+            ),
+            Self::NoOwnerOrDomain => format!(
+                "element '{entity_id}' has no explicit owner and no domain to inherit a default owner from"
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedOwner {
+    pub file: String,
+    pub entity_id: String,
+    pub issue: OwnerResolutionIssue,
+}
+
+impl UnresolvedOwner {
+    pub fn message(&self) -> String {
+        self.issue.describe(&self.entity_id)
+    }
+}
+
+impl fmt::Display for UnresolvedOwner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.file, self.message())
+    }
+}
+
+pub struct OwnerResolver<'a> {
+    teams_by_id: BTreeMap<&'a str, &'a Team>,
+    domain_default_owner: BTreeMap<&'a str, Option<&'a str>>,
+}
+
+impl<'a> OwnerResolver<'a> {
+    pub fn from_project(project: &'a LoadedProject) -> Self {
+        let mut teams_by_id: BTreeMap<&'a str, &'a Team> = BTreeMap::new();
+        for s in &project.teams {
+            teams_by_id.entry(s.item.id.as_str()).or_insert(&s.item);
+        }
+
+        let mut domain_default_owner: BTreeMap<&'a str, Option<&'a str>> = BTreeMap::new();
+        for s in &project.domains {
+            domain_default_owner
+                .entry(s.item.id.as_str())
+                .or_insert(s.item.default_owner.as_deref());
+        }
+
+        Self {
+            teams_by_id,
+            domain_default_owner,
+        }
+    }
+
+    pub fn team(&self, team_id: &str) -> Option<&'a Team> {
+        self.teams_by_id.get(team_id).copied()
+    }
+
+    pub fn resolve(&self, entity: OwnedEntityRef<'a>) -> Result<&'a str, OwnerResolutionIssue> {
+        if let Some(explicit) = entity.owner {
+            if let Some((&team_id, _)) = self.teams_by_id.get_key_value(explicit) {
+                return Ok(team_id);
+            }
+            return Err(OwnerResolutionIssue::UnknownExplicitOwner {
+                team_id: explicit.to_string(),
+            });
+        }
+
+        if let Some(dom) = entity.domain {
+            match self.domain_default_owner.get(dom) {
+                Some(Some(default_team)) => {
+                    if let Some((&team_id, _)) = self.teams_by_id.get_key_value(default_team) {
+                        return Ok(team_id);
+                    }
+                    return Err(OwnerResolutionIssue::DomainUnknownDefaultOwner {
+                        domain_id: dom.to_string(),
+                        team_id: (*default_team).to_string(),
+                    });
+                }
+                Some(None) => {
+                    return Err(OwnerResolutionIssue::DomainMissingDefaultOwner {
+                        domain_id: dom.to_string(),
+                    });
+                }
+                None => {
+                    return Err(OwnerResolutionIssue::UnknownDomain {
+                        domain_id: dom.to_string(),
+                    });
+                }
+            }
+        }
+
+        Err(OwnerResolutionIssue::NoOwnerOrDomain)
+    }
+}

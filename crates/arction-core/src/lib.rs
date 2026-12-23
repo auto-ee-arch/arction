@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod loader;
 pub mod model;
 pub mod network_budget;
+pub mod ownership;
 pub mod power_budget;
 pub mod schema;
 pub mod validator;
@@ -21,4 +22,8 @@ pub use diagnostics::{
     ResolvedInterfaceRoute, RouteKind, Severity,
 };
 pub use loader::{check_project, load_project, LoadResult};
-pub use schema::{export_schemas_to_dir, generate_schemas, ExportedSchema, JSON_SCHEMA_DRAFT_07};
+pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
+pub use schema::{
+    check_schemas_in_dir, export_schemas_to_dir, generate_schemas, ExportedSchema,
+    SchemaCheckOutcome, SchemaMismatch, JSON_SCHEMA_DRAFT_07,
+};

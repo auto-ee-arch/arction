@@ -1,7 +1,7 @@
 use arction_core::{
-    check_project, export_schemas_to_dir, sync_codeowners, BandwidthUtilization, CheckReport,
-    CheckStatus, ComputeDimensionUtilization, PowerModeUtilization, Severity,
-    SyncCodeownersOutcome,
+    check_project, check_schemas_in_dir, export_schemas_to_dir, sync_codeowners,
+    BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
+    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -26,11 +26,15 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
         format: OutputFormat,
     },
-    /// Export JSON Schema documents for arction.yaml and entity YAML files
+    /// Export or verify JSON Schema documents for arction.yaml and entity YAML files
     ExportSchema {
-        /// Output directory where JSON Schema files will be written
+        /// Output directory where JSON Schema files will be written or checked
         #[arg(short, long, default_value = ".arction/schemas")]
         out_dir: PathBuf,
+
+        /// Verify that exported JSON Schema files are up to date without modifying them
+        #[arg(long)]
+        check: bool,
     },
     /// Generate or verify .github/CODEOWNERS from resolved file-level entity Owners
     SyncCodeowners {
@@ -58,7 +62,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Commands::Check { path, format } => run_check(&path, format),
-        Commands::ExportSchema { out_dir } => run_export_schema(&out_dir),
+        Commands::ExportSchema { out_dir, check } => run_export_schema(&out_dir, check),
         Commands::SyncCodeowners {
             path,
             check,
@@ -91,7 +95,44 @@ fn run_sync_codeowners(path: &Path, output: Option<&Path>, check: bool) -> ExitC
     }
 }
 
-fn run_export_schema(out_dir: &Path) -> ExitCode {
+fn run_export_schema(out_dir: &Path, check: bool) -> ExitCode {
+    if check {
+        return match check_schemas_in_dir(out_dir) {
+            Ok(SchemaCheckOutcome::UpToDate { count }) => {
+                println!(
+                    "OK: JSON Schemas in {} are up to date ({count} files)",
+                    out_dir.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Ok(SchemaCheckOutcome::OutOfDate { mismatches }) => {
+                eprintln!(
+                    "ERROR: JSON Schemas in {} are out of date. Run `arction-cli export-schema --out-dir {}` to refresh them:",
+                    out_dir.display(),
+                    out_dir.display()
+                );
+                for mismatch in mismatches {
+                    match mismatch {
+                        SchemaMismatch::Missing(path) => {
+                            eprintln!("  missing: {}", path.display());
+                        }
+                        SchemaMismatch::OutOfDate(path) => {
+                            eprintln!("  stale:   {}", path.display());
+                        }
+                    }
+                }
+                ExitCode::from(1)
+            }
+            Err(err) => {
+                eprintln!(
+                    "ERROR: failed to check JSON Schemas in {}: {err}",
+                    out_dir.display()
+                );
+                ExitCode::from(1)
+            }
+        };
+    }
+
     match export_schemas_to_dir(out_dir) {
         Ok(paths) => {
             for path in &paths {

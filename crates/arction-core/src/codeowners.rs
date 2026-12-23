@@ -1,6 +1,7 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::loader::load_project;
-use crate::model::{LoadedProject, Team};
+use crate::loader::{load_project, normalize_rel_path};
+use crate::model::LoadedProject;
+use crate::ownership::{OwnerResolver, UnresolvedOwner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
@@ -34,7 +35,7 @@ pub enum SyncCodeownersOutcome {
 pub enum CodeownersError {
     LoadFailed(Vec<Diagnostic>),
     DuplicateIdentity(Vec<String>),
-    UnresolvedOwners(Vec<String>),
+    UnresolvedOwners(Vec<UnresolvedOwner>),
     MissingGithubHandle { team_id: String },
     InvalidGithubHandle { team_id: String, handle: String },
     Io { path: PathBuf, source: io::Error },
@@ -108,30 +109,27 @@ pub fn generate_codeowners_for_project(
     project: &LoadedProject,
 ) -> Result<CodeownersOutput, CodeownersError> {
     let mut duplicates = Vec::new();
-    let mut teams_by_id: BTreeMap<&str, (&Team, &str)> = BTreeMap::new();
+    let mut seen_teams: BTreeMap<&str, &str> = BTreeMap::new();
     for s in &project.teams {
-        if let Some((_, first_file)) = teams_by_id.get(s.item.id.as_str()) {
+        if let Some(&first_file) = seen_teams.get(s.item.id.as_str()) {
             duplicates.push(format!(
                 "{}: duplicate Team id '{}' (already defined in {first_file})",
                 s.file, s.item.id
             ));
         } else {
-            teams_by_id.insert(s.item.id.as_str(), (&s.item, s.file.as_str()));
+            seen_teams.insert(s.item.id.as_str(), s.file.as_str());
         }
     }
 
-    let mut domain_default_owner: BTreeMap<&str, (Option<&str>, &str)> = BTreeMap::new();
+    let mut seen_domains: BTreeMap<&str, &str> = BTreeMap::new();
     for s in &project.domains {
-        if let Some((_, first_file)) = domain_default_owner.get(s.item.id.as_str()) {
+        if let Some(&first_file) = seen_domains.get(s.item.id.as_str()) {
             duplicates.push(format!(
                 "{}: duplicate Domain id '{}' (already defined in {first_file})",
                 s.file, s.item.id
             ));
         } else {
-            domain_default_owner.insert(
-                s.item.id.as_str(),
-                (s.item.default_owner.as_deref(), s.file.as_str()),
-            );
+            seen_domains.insert(s.item.id.as_str(), s.file.as_str());
         }
     }
 
@@ -139,51 +137,23 @@ pub fn generate_codeowners_for_project(
         return Err(CodeownersError::DuplicateIdentity(duplicates));
     }
 
-    let teams_lookup: BTreeMap<&str, &Team> = teams_by_id
-        .iter()
-        .map(|(&id, &(team, _))| (id, team))
-        .collect();
-    let domains_lookup: BTreeMap<&str, Option<&str>> = domain_default_owner
-        .iter()
-        .map(|(&id, &(owner, _))| (id, owner))
-        .collect();
-
+    let resolver = OwnerResolver::from_project(project);
     let mut file_team_ids: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut unresolved = Vec::new();
 
-    // Collect every entity's resolved Team ID grouped by its relative file path
-    macro_rules! collect_entities {
-        ($list:expr) => {
-            for s in $list {
-                match resolve_owner_team(
-                    &teams_lookup,
-                    &domains_lookup,
-                    &s.item.id,
-                    &s.file,
-                    s.item.owner.as_deref(),
-                    s.item.domain.as_deref(),
-                ) {
-                    Ok(team_id) => {
-                        file_team_ids
-                            .entry(s.file.as_str())
-                            .or_default()
-                            .insert(team_id);
-                    }
-                    Err(msg) => unresolved.push(msg),
-                }
-            }
-        };
-    }
-
-    collect_entities!(&project.functions);
-    collect_entities!(&project.interfaces);
-    collect_entities!(&project.nodes);
-    collect_entities!(&project.networks);
-    collect_entities!(&project.links);
-    collect_entities!(&project.power_rails);
-    collect_entities!(&project.power_channels);
-    collect_entities!(&project.function_allocations);
-    collect_entities!(&project.interface_routes);
+    project.for_each_owned_entity(|entity| match resolver.resolve(entity) {
+        Ok(team_id) => {
+            file_team_ids
+                .entry(entity.file)
+                .or_default()
+                .insert(team_id);
+        }
+        Err(issue) => unresolved.push(UnresolvedOwner {
+            file: entity.file.to_string(),
+            entity_id: entity.id.to_string(),
+            issue,
+        }),
+    });
 
     if !unresolved.is_empty() {
         return Err(CodeownersError::UnresolvedOwners(unresolved));
@@ -193,7 +163,9 @@ pub fn generate_codeowners_for_project(
     for (file, team_ids) in file_team_ids {
         let mut handles: BTreeSet<String> = BTreeSet::new();
         for team_id in team_ids {
-            let team = teams_lookup[team_id];
+            let team = resolver
+                .team(team_id)
+                .expect("resolved team_id must exist in OwnerResolver");
             let handle = normalize_github_handle(team_id, team.github_team.as_deref())?;
             handles.insert(handle);
         }
@@ -218,11 +190,7 @@ pub fn sync_codeowners(
         None => project_root.join(DEFAULT_CODEOWNERS_REL_PATH),
     };
 
-    let display_path = target_path
-        .strip_prefix(project_root)
-        .unwrap_or(&target_path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let display_path = normalize_rel_path(project_root, &target_path);
 
     let existing = match fs::read_to_string(&target_path) {
         Ok(content) => Some(content),
@@ -265,51 +233,6 @@ pub fn sync_codeowners(
         path: target_path,
         rule_count: generated.rules.len(),
     })
-}
-
-fn resolve_owner_team<'a>(
-    teams_by_id: &BTreeMap<&'a str, &'a Team>,
-    domain_default_owner: &BTreeMap<&'a str, Option<&'a str>>,
-    id: &str,
-    file: &str,
-    owner: Option<&'a str>,
-    domain: Option<&'a str>,
-) -> Result<&'a str, String> {
-    if let Some(explicit) = owner {
-        if let Some((&team_id, _)) = teams_by_id.get_key_value(explicit) {
-            return Ok(team_id);
-        }
-        return Err(format!(
-            "{file}: element '{id}' references unknown explicit owner Team '{explicit}'"
-        ));
-    }
-
-    if let Some(dom) = domain {
-        match domain_default_owner.get(dom) {
-            Some(Some(default_team)) => {
-                if let Some((&team_id, _)) = teams_by_id.get_key_value(default_team) {
-                    return Ok(team_id);
-                }
-                return Err(format!(
-                    "{file}: element '{id}' inherits unknown default_owner Team '{default_team}' from Domain '{dom}'"
-                ));
-            }
-            Some(None) => {
-                return Err(format!(
-                    "{file}: element '{id}' has no explicit owner and Domain '{dom}' has no default_owner"
-                ));
-            }
-            None => {
-                return Err(format!(
-                    "{file}: element '{id}' references unknown Domain '{dom}'"
-                ));
-            }
-        }
-    }
-
-    Err(format!(
-        "{file}: element '{id}' has no explicit owner and no domain to inherit from"
-    ))
 }
 
 fn normalize_github_handle(

@@ -1,4 +1,4 @@
-use crate::model::SUPPORTED_SCHEMA_VERSION;
+use crate::model::{InterfaceKind, NodeKind, RuleSeverity, SUPPORTED_SCHEMA_VERSION};
 use crate::validator::CONFIGURABLE_RULES;
 use serde_json::{json, Value};
 use std::fs;
@@ -48,18 +48,60 @@ pub fn generate_schemas() -> Vec<ExportedSchema> {
     ]
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaMismatch {
+    Missing(PathBuf),
+    OutOfDate(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaCheckOutcome {
+    UpToDate { count: usize },
+    OutOfDate { mismatches: Vec<SchemaMismatch> },
+}
+
+fn render_schema(schema: &Value) -> io::Result<String> {
+    let mut content = serde_json::to_string_pretty(schema)
+        .map_err(|err| io::Error::other(format!("failed to serialize schema: {err}")))?;
+    content.push('\n');
+    Ok(content)
+}
+
 pub fn export_schemas_to_dir(out_dir: &Path) -> io::Result<Vec<PathBuf>> {
     fs::create_dir_all(out_dir)?;
     let mut written = Vec::new();
     for entry in generate_schemas() {
         let dest = out_dir.join(entry.filename);
-        let mut content = serde_json::to_string_pretty(&entry.schema)
-            .map_err(|err| io::Error::other(format!("failed to serialize schema: {err}")))?;
-        content.push('\n');
+        let content = render_schema(&entry.schema)?;
         fs::write(&dest, content)?;
         written.push(dest);
     }
     Ok(written)
+}
+
+pub fn check_schemas_in_dir(out_dir: &Path) -> io::Result<SchemaCheckOutcome> {
+    let schemas = generate_schemas();
+    let mut mismatches = Vec::new();
+    for entry in &schemas {
+        let dest = out_dir.join(entry.filename);
+        let expected = render_schema(&entry.schema)?;
+        match fs::read_to_string(&dest) {
+            Ok(actual) if actual == expected => {}
+            Ok(_) => mismatches.push(SchemaMismatch::OutOfDate(dest)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                mismatches.push(SchemaMismatch::Missing(dest));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    if mismatches.is_empty() {
+        Ok(SchemaCheckOutcome::UpToDate {
+            count: schemas.len(),
+        })
+    } else {
+        Ok(SchemaCheckOutcome::OutOfDate { mismatches })
+    }
 }
 
 fn slug_id_def() -> Value {
@@ -186,7 +228,7 @@ fn manifest_schema() -> Value {
             (*rule).to_string(),
             json!({
                 "type": "string",
-                "enum": ["error", "warning", "off"],
+                "enum": RuleSeverity::VARIANTS,
                 "description": format!("Severity override for validation rule '{rule}'.")
             }),
         );
@@ -410,7 +452,7 @@ fn logical_schema() -> Value {
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["signal", "service"],
+                        "enum": InterfaceKind::VARIANTS,
                         "description": "Communication paradigm: periodic/event 'signal' or service-oriented 'service'."
                     },
                     "producer": {
@@ -560,15 +602,7 @@ fn nodes_schema() -> Value {
                     },
                     "kind": {
                         "type": "string",
-                        "enum": [
-                            "central_compute",
-                            "zone_controller",
-                            "ecu",
-                            "gateway",
-                            "sensor",
-                            "actuator",
-                            "pdu"
-                        ],
+                        "enum": NodeKind::VARIANTS,
                         "description": "Hardware classification of the Node."
                     },
                     "domain": {

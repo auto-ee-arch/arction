@@ -357,7 +357,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
     parsed_files
 }
 
-fn normalize_rel_path(root: &Path, path: &Path) -> String {
+pub(crate) fn normalize_rel_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()

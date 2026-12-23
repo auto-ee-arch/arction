@@ -36,8 +36,9 @@ arction/
 cargo run -p arction-cli -- check tests/fixtures/minimal-project
 cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 
-# Export Draft-07 JSON Schema documents for VS Code YAML IntelliSense & CI validation
+# Export or verify Draft-07 JSON Schema documents for VS Code YAML IntelliSense & CI validation
 cargo run -p arction-cli -- export-schema --out-dir .arction/schemas
+cargo run -p arction-cli -- export-schema --out-dir .arction/schemas --check
 
 # Generate or verify .github/CODEOWNERS from resolved file-level entity Owners
 cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project

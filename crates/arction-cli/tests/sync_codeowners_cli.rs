@@ -1,0 +1,418 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn write_file(root: &Path, rel_path: &str, content: &str) {
+    let path = root.join(rel_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(&path, content).expect("write fixture file");
+}
+
+fn run_arction_cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .args(args)
+        .output()
+        .expect("run arction-cli")
+}
+
+fn create_multiteam_project() -> TempDir {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+project:
+  id: codeowners-demo
+  name: Codeowners Demo
+"#,
+    );
+
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@auto-ee/adas"
+  - id: team-body
+    name: Body Team
+    github_team: "auto-ee/body"
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+
+    // Mixed owners in one file: inherited ADAS + explicit Platform override
+    write_file(
+        root,
+        "logical/adas.yaml",
+        r#"
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+  - id: fn-supervisor
+    name: Safety Supervisor
+    domain: domain-adas
+    owner: team-platform
+interfaces:
+  - id: if-objects
+    name: Objects
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-supervisor
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/nodes/ecu.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: CCU
+    kind: central_compute
+    domain: domain-platform
+    voltage_v: 12.0
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/networks/eth.yaml",
+        r#"
+networks:
+  - id: net-eth
+    name: Ethernet Backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+links:
+  - id: link-ccu-eth
+    name: CCU Link
+    from_node: node-ccu
+    network: net-eth
+    domain: domain-platform
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/power/rails.yaml",
+        r#"
+power_rails:
+  - id: rail-12v
+    name: 12V Rail
+    voltage_v: 12.0
+    domain: domain-platform
+power_channels:
+  - id: ch-ccu
+    name: CCU Supply
+    source: rail-12v
+    targets:
+      - node-ccu
+    domain: domain-platform
+"#,
+    );
+
+    write_file(
+        root,
+        "allocations/shared.yaml",
+        r#"
+function_allocations:
+  - id: alloc-perception
+    function: fn-perception
+    node: node-ccu
+    domain: domain-adas
+  - id: alloc-supervisor
+    function: fn-supervisor
+    node: node-ccu
+    domain: domain-body
+"#,
+    );
+
+    dir
+}
+
+#[test]
+fn sync_codeowners_generates_deterministic_file_and_check_passes_when_in_sync() {
+    let project = create_multiteam_project();
+    let root = project.path();
+    let root_str = root.to_str().unwrap();
+
+    // --check fails when .github/CODEOWNERS does not exist yet
+    let missing = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
+    assert!(
+        !missing.status.success(),
+        "expected --check to fail when CODEOWNERS is missing"
+    );
+    let missing_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&missing.stdout),
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    assert!(
+        missing_out.contains("/logical/adas.yaml"),
+        "expected diff output to list missing rules, got:\n{missing_out}"
+    );
+    assert!(
+        !root.join(".github/CODEOWNERS").exists(),
+        "--check must not create .github/CODEOWNERS"
+    );
+
+    // Sync generates .github/CODEOWNERS
+    let sync1 = run_arction_cli(&["sync-codeowners", root_str]);
+    assert!(
+        sync1.status.success(),
+        "expected sync-codeowners exit 0, stderr: {}",
+        String::from_utf8_lossy(&sync1.stderr)
+    );
+
+    let codeowners_path = root.join(".github/CODEOWNERS");
+    assert!(codeowners_path.is_file());
+    let content1 = fs::read_to_string(&codeowners_path).expect("read CODEOWNERS");
+
+    let expected_lines = [
+        "/allocations/shared.yaml @auto-ee/adas @auto-ee/body",
+        "/logical/adas.yaml @auto-ee/adas @auto-ee/platform",
+        "/physical/networks/eth.yaml @auto-ee/platform",
+        "/physical/nodes/ecu.yaml @auto-ee/platform",
+        "/physical/power/rails.yaml @auto-ee/platform",
+    ];
+    let rule_lines: Vec<&str> = content1
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    assert_eq!(rule_lines, expected_lines);
+    assert!(content1.ends_with('\n'));
+
+    // Re-running sync is byte-for-byte deterministic
+    let sync2 = run_arction_cli(&["sync-codeowners", root_str]);
+    assert!(sync2.status.success());
+    let content2 = fs::read_to_string(&codeowners_path).expect("read CODEOWNERS again");
+    assert_eq!(content1, content2);
+
+    // --check now succeeds
+    let check_ok = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
+    assert!(
+        check_ok.status.success(),
+        "expected --check exit 0 when up to date, stderr: {}",
+        String::from_utf8_lossy(&check_ok.stderr)
+    );
+}
+
+#[test]
+fn sync_codeowners_check_exits_nonzero_with_diff_when_stale() {
+    let project = create_multiteam_project();
+    let root = project.path();
+    let root_str = root.to_str().unwrap();
+
+    let sync = run_arction_cli(&["sync-codeowners", root_str]);
+    assert!(sync.status.success());
+
+    let codeowners_path = root.join(".github/CODEOWNERS");
+    let stale = fs::read_to_string(&codeowners_path)
+        .unwrap()
+        .replace(
+            "/logical/adas.yaml @auto-ee/adas @auto-ee/platform",
+            "/logical/adas.yaml @auto-ee/adas",
+        );
+    fs::write(&codeowners_path, &stale).expect("write stale CODEOWNERS");
+
+    let check_fail = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
+    assert!(
+        !check_fail.status.success(),
+        "expected --check to fail on stale CODEOWNERS"
+    );
+
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check_fail.stdout),
+        String::from_utf8_lossy(&check_fail.stderr)
+    );
+    assert!(
+        combined.contains("-/logical/adas.yaml @auto-ee/adas")
+            && combined.contains("+/logical/adas.yaml @auto-ee/adas @auto-ee/platform"),
+        "expected clear line diff in output, got:\n{combined}"
+    );
+    // --check must not overwrite the file
+    assert_eq!(fs::read_to_string(&codeowners_path).unwrap(), stale);
+}
+
+#[test]
+fn sync_codeowners_fails_when_owner_team_lacks_github_handle_or_element_is_unowned() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-no-gh
+    name: Team Without GitHub Handle
+domains:
+  - id: domain-a
+    name: Domain A
+    default_owner: team-no-gh
+"#,
+    );
+    write_file(
+        root,
+        "logical/a.yaml",
+        r#"
+functions:
+  - id: fn-a
+    name: Function A
+    domain: domain-a
+"#,
+    );
+
+    let res = run_arction_cli(&["sync-codeowners", root.to_str().unwrap()]);
+    assert!(
+        !res.status.success(),
+        "expected non-zero exit when referenced team has no github_team"
+    );
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(
+        stderr.contains("team-no-gh"),
+        "expected stderr to mention team-no-gh, got: {stderr}"
+    );
+    assert!(!root.join(".github/CODEOWNERS").exists());
+
+    // Unowned element also fails cleanly
+    let dir2 = TempDir::new().expect("create tempdir 2");
+    write_file(dir2.path(), "arction.yaml", "schema_version: 1\n");
+    write_file(
+        dir2.path(),
+        "teams.yaml",
+        "teams:\n  - id: team-a\n    name: Team A\n    github_team: \"@org/a\"\n",
+    );
+    write_file(
+        dir2.path(),
+        "logical/unowned.yaml",
+        "functions:\n  - id: fn-orphan\n    name: Orphan\n",
+    );
+    let res2 = run_arction_cli(&["sync-codeowners", dir2.path().to_str().unwrap()]);
+    assert!(!res2.status.success());
+    let stderr2 = String::from_utf8_lossy(&res2.stderr);
+    assert!(
+        stderr2.contains("fn-orphan") && stderr2.contains("logical/unowned.yaml"),
+        "expected unowned error details, got: {stderr2}"
+    );
+
+    // Invalid github_team containing whitespace fails cleanly
+    let dir3 = TempDir::new().expect("create tempdir 3");
+    write_file(dir3.path(), "arction.yaml", "schema_version: 1\n");
+    write_file(
+        dir3.path(),
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-bad
+    name: Bad Handle Team
+    github_team: "@org/bad team"
+domains:
+  - id: domain-bad
+    name: Bad Domain
+    default_owner: team-bad
+"#,
+    );
+    write_file(
+        dir3.path(),
+        "logical/bad.yaml",
+        "functions:\n  - id: fn-bad\n    name: Bad\n    domain: domain-bad\n",
+    );
+    let res3 = run_arction_cli(&["sync-codeowners", dir3.path().to_str().unwrap()]);
+    assert!(!res3.status.success());
+    assert!(String::from_utf8_lossy(&res3.stderr).contains("team-bad"));
+}
+
+#[test]
+fn sync_codeowners_supports_custom_output_and_escapes_spaces_in_paths() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+paths:
+  logical: "model/logical/**/*.yaml"
+"#,
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS
+    github_team: "@org/adas"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+"#,
+    );
+    write_file(
+        root,
+        "model/logical/adas functions.yaml",
+        r#"
+functions:
+  - id: fn-a
+    name: Function A
+    domain: domain-adas
+"#,
+    );
+
+    let custom_out = root.join("custom/CODEOWNERS");
+    let res = run_arction_cli(&[
+        "sync-codeowners",
+        root.to_str().unwrap(),
+        "--output",
+        custom_out.to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let content = fs::read_to_string(&custom_out).expect("read custom CODEOWNERS");
+    assert!(
+        content.contains(r"/model/logical/adas\ functions.yaml @org/adas"),
+        "expected escaped space in path, got:\n{content}"
+    );
+
+    let check = run_arction_cli(&[
+        "sync-codeowners",
+        root.to_str().unwrap(),
+        "--output",
+        custom_out.to_str().unwrap(),
+        "--check",
+    ]);
+    assert!(check.status.success());
+}

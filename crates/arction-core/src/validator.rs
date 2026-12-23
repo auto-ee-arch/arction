@@ -3,7 +3,7 @@ use crate::model::{ComputeResources, LoadedProject, PowerLimit, RuleSeverity};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
-const CONFIGURABLE_RULES: &[&str] = &[
+pub const CONFIGURABLE_RULES: &[&str] = &[
     "unowned_element",
     "domain_missing_default_owner",
     "unallocated_function",

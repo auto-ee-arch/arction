@@ -1,6 +1,7 @@
 use arction_core::{
-    check_project, BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
-    PowerModeUtilization, Severity,
+    check_project, export_schemas_to_dir, sync_codeowners, BandwidthUtilization, CheckReport,
+    CheckStatus, ComputeDimensionUtilization, PowerModeUtilization, Severity,
+    SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,26 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
         format: OutputFormat,
     },
+    /// Export JSON Schema documents for arction.yaml and entity YAML files
+    ExportSchema {
+        /// Output directory where JSON Schema files will be written
+        #[arg(short, long, default_value = ".arction/schemas")]
+        out_dir: PathBuf,
+    },
+    /// Generate or verify .github/CODEOWNERS from resolved file-level entity Owners
+    SyncCodeowners {
+        /// Path to the Architecture Project root directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Verify that .github/CODEOWNERS is up to date without modifying it
+        #[arg(long)]
+        check: bool,
+
+        /// Optional output path (defaults to <path>/.github/CODEOWNERS)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -37,6 +58,51 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Commands::Check { path, format } => run_check(&path, format),
+        Commands::ExportSchema { out_dir } => run_export_schema(&out_dir),
+        Commands::SyncCodeowners {
+            path,
+            check,
+            output,
+        } => run_sync_codeowners(&path, output.as_deref(), check),
+    }
+}
+
+fn run_sync_codeowners(path: &Path, output: Option<&Path>, check: bool) -> ExitCode {
+    match sync_codeowners(path, output, check) {
+        Ok(SyncCodeownersOutcome::UpToDate { path, rule_count }) => {
+            println!("OK: {} is up to date ({rule_count} rules)", path.display());
+            ExitCode::SUCCESS
+        }
+        Ok(SyncCodeownersOutcome::Updated { path, rule_count }) => {
+            println!("Updated {} ({rule_count} rules)", path.display());
+            ExitCode::SUCCESS
+        }
+        Ok(SyncCodeownersOutcome::OutOfDate { path, diff }) => {
+            eprintln!(
+                "ERROR: {} is out of date. Run `arction-cli sync-codeowners` to update it.\n{diff}",
+                path.display()
+            );
+            ExitCode::from(1)
+        }
+        Err(err) => {
+            eprintln!("ERROR: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_export_schema(out_dir: &Path) -> ExitCode {
+    match export_schemas_to_dir(out_dir) {
+        Ok(paths) => {
+            for path in &paths {
+                println!("{}", path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("failed to export JSON Schemas to {}: {err}", out_dir.display());
+            ExitCode::from(1)
+        }
     }
 }
 

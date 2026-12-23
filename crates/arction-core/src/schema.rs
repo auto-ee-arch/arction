@@ -1,0 +1,939 @@
+use crate::model::SUPPORTED_SCHEMA_VERSION;
+use crate::validator::CONFIGURABLE_RULES;
+use serde_json::{json, Value};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const JSON_SCHEMA_DRAFT_07: &str = "http://json-schema.org/draft-07/schema#";
+
+const SLUG_PATTERN: &str = "^[a-z0-9][a-z0-9_-]*$";
+
+#[derive(Debug, Clone)]
+pub struct ExportedSchema {
+    pub filename: &'static str,
+    pub schema: Value,
+}
+
+pub fn generate_schemas() -> Vec<ExportedSchema> {
+    vec![
+        ExportedSchema {
+            filename: "arction.schema.json",
+            schema: manifest_schema(),
+        },
+        ExportedSchema {
+            filename: "teams.schema.json",
+            schema: teams_schema(),
+        },
+        ExportedSchema {
+            filename: "logical.schema.json",
+            schema: logical_schema(),
+        },
+        ExportedSchema {
+            filename: "nodes.schema.json",
+            schema: nodes_schema(),
+        },
+        ExportedSchema {
+            filename: "networks.schema.json",
+            schema: networks_schema(),
+        },
+        ExportedSchema {
+            filename: "power.schema.json",
+            schema: power_schema(),
+        },
+        ExportedSchema {
+            filename: "allocations.schema.json",
+            schema: allocations_schema(),
+        },
+    ]
+}
+
+pub fn export_schemas_to_dir(out_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    fs::create_dir_all(out_dir)?;
+    let mut written = Vec::new();
+    for entry in generate_schemas() {
+        let dest = out_dir.join(entry.filename);
+        let mut content = serde_json::to_string_pretty(&entry.schema)
+            .map_err(|err| io::Error::other(format!("failed to serialize schema: {err}")))?;
+        content.push('\n');
+        fs::write(&dest, content)?;
+        written.push(dest);
+    }
+    Ok(written)
+}
+
+fn slug_id_def() -> Value {
+    json!({
+        "type": "string",
+        "pattern": SLUG_PATTERN,
+        "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit)."
+    })
+}
+
+fn compute_resources_def() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Multi-dimensional compute capacity or demand using strictly typed unit-suffixed numeric fields.",
+        "properties": {
+            "cpu_cores": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "CPU core count (vCPU or physical cores)."
+            },
+            "ram_mb": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Volatile memory in megabytes (MB)."
+            },
+            "flash_mb": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Non-volatile flash storage in megabytes (MB)."
+            },
+            "npu_tops": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Neural processing throughput in TOPS (trillion operations per second)."
+            }
+        }
+    })
+}
+
+fn power_limit_def() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Upper electrical capacity limit for a PowerRail or PowerChannel.",
+        "properties": {
+            "max_current_a": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Maximum allowed electrical current in amperes (A)."
+            },
+            "max_power_w": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Maximum allowed electrical power in watts (W)."
+            }
+        }
+    })
+}
+
+fn manifest_schema() -> Value {
+    let string_or_vec = json!({
+        "oneOf": [
+            {
+                "type": "string",
+                "minLength": 1
+            },
+            {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        ],
+        "description": "A relative glob pattern or list of relative glob patterns from the Architecture Project root."
+    });
+
+    let threshold_config = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Utilization percentage thresholds triggering Warning and Error diagnostics.",
+        "properties": {
+            "warning_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Utilization percentage above which a Warning diagnostic is emitted."
+            },
+            "error_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Utilization percentage above which an Error diagnostic is emitted."
+            }
+        }
+    });
+
+    let power_budget_config = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Power Budget thresholds with optional per-PowerMode overrides.",
+        "properties": {
+            "warning_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Default power utilization warning threshold percentage."
+            },
+            "error_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Default power utilization error threshold percentage."
+            },
+            "modes": {
+                "type": "object",
+                "propertyNames": { "$ref": "#/definitions/SlugId" },
+                "additionalProperties": { "$ref": "#/definitions/ThresholdConfig" },
+                "description": "Optional per-PowerMode warning/error threshold overrides."
+            }
+        }
+    });
+
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/arction.schema.json",
+        "title": "Arction Project Manifest (arction.yaml)",
+        "description": "Root manifest configuring an Arction Architecture Project, layer globs, PowerModes, Budget thresholds, and rule severities.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version"],
+        "properties": {
+            "schema_version": {
+                "type": "integer",
+                "const": SUPPORTED_SCHEMA_VERSION,
+                "description": "Arction Architecture Project schema version (must be 1)."
+            },
+            "project": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "description": "Metadata identifying the Architecture Project.",
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the Architecture Project."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the vehicle E/E architecture baseline."
+                    }
+                }
+            },
+            "paths": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Optional relative glob overrides for architecture layer YAML files.",
+                "properties": {
+                    "teams": { "$ref": "#/definitions/StringOrVec" },
+                    "logical": { "$ref": "#/definitions/StringOrVec" },
+                    "nodes": { "$ref": "#/definitions/StringOrVec" },
+                    "networks": { "$ref": "#/definitions/StringOrVec" },
+                    "power": { "$ref": "#/definitions/StringOrVec" },
+                    "allocations": { "$ref": "#/definitions/StringOrVec" }
+                }
+            },
+            "power_modes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "$ref": "#/definitions/SlugId" },
+                "description": "Declared vehicle electrical PowerModes (defaults to sleep, standby, normal, peak)."
+            },
+            "budgets": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Configurable Warning and Error utilization thresholds for Network, Power, and Compute Budgets.",
+                "properties": {
+                    "network": { "$ref": "#/definitions/ThresholdConfig" },
+                    "power": { "$ref": "#/definitions/PowerBudgetConfig" },
+                    "compute": { "$ref": "#/definitions/ThresholdConfig" }
+                }
+            },
+            "rules": {
+                "type": "object",
+                "description": "Project-level severity overrides for configurable validation rules.",
+                "propertyNames": {
+                    "type": "string",
+                    "enum": CONFIGURABLE_RULES
+                },
+                "additionalProperties": {
+                    "type": "string",
+                    "enum": ["error", "warning", "off"]
+                }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "StringOrVec": string_or_vec,
+            "ThresholdConfig": threshold_config,
+            "PowerBudgetConfig": power_budget_config
+        }
+    })
+}
+
+fn teams_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/teams.schema.json",
+        "title": "Arction Teams and Domains (teams.yaml)",
+        "description": "Organizational Teams (with GitHub handles for CODEOWNERS and PR reviews) and vehicle Domains with default Owners.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "teams": {
+                "type": "array",
+                "description": "Organizational Teams owning Domains or individual architecture elements.",
+                "items": { "$ref": "#/definitions/Team" }
+            },
+            "domains": {
+                "type": "array",
+                "description": "Functional vehicle Domains providing default Owners for their elements.",
+                "items": { "$ref": "#/definitions/Domain" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "Team": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Display name of the Team."
+                    },
+                    "github_team": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "GitHub handle or team slug (e.g., '@org/adas') used for CODEOWNERS and PR notifications."
+                    },
+                    "email": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional contact email address for the Team."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional summary of the Team's responsibilities."
+                    }
+                }
+            },
+            "Domain": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Display name of the vehicle Domain."
+                    },
+                    "default_owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Team ID inherited as the default Owner by elements belonging to this Domain."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the vehicle Domain."
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn logical_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/logical.schema.json",
+        "title": "Arction Logical Layer (logical/*.yaml)",
+        "description": "Hardware-independent LogicalFunctions and cross-team Interfaces (Signals and Services).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "functions": {
+                "type": "array",
+                "description": "LogicalFunctions consuming compute resources and exchanging Interfaces.",
+                "items": { "$ref": "#/definitions/LogicalFunction" }
+            },
+            "interfaces": {
+                "type": "array",
+                "description": "Cross-team Signal and Service Interfaces binding producer and consumer LogicalFunctions.",
+                "items": { "$ref": "#/definitions/Interface" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "ComputeResources": compute_resources_def(),
+            "LogicalFunction": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the LogicalFunction."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this LogicalFunction belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "compute_demand": {
+                        "$ref": "#/definitions/ComputeResources",
+                        "description": "Multi-dimensional compute resource demand for this LogicalFunction."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional functional summary."
+                    }
+                }
+            },
+            "Interface": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "kind"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the Interface."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["signal", "service"],
+                        "description": "Communication paradigm: periodic/event 'signal' or service-oriented 'service'."
+                    },
+                    "producer": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Producer LogicalFunction ID (single source of truth)."
+                    },
+                    "consumers": {
+                        "type": "array",
+                        "items": { "$ref": "#/definitions/SlugId" },
+                        "description": "Consumer LogicalFunction IDs subscribing to this Interface."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this Interface belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "payload_bytes": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Signal payload size in bytes (used with rate_hz to derive bandwidth)."
+                    },
+                    "rate_hz": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Signal transmission frequency in hertz (Hz)."
+                    },
+                    "overhead_factor": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Protocol framing overhead multiplier applied to payload_bytes * rate_hz (defaults to 1.0)."
+                    },
+                    "bandwidth_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Explicit bandwidth demand in megabits per second (Mbps)."
+                    },
+                    "avg_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Average bandwidth profile in megabits per second (Mbps) for Service Interfaces."
+                    },
+                    "peak_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Peak bandwidth profile in megabits per second (Mbps) for Service Interfaces."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional interface contract description."
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn nodes_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/nodes.schema.json",
+        "title": "Arction Physical Nodes (physical/nodes/*.yaml)",
+        "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, and per-PowerMode power draw.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "nodes": {
+                "type": "array",
+                "description": "Hardware Nodes in the vehicle E/E topology.",
+                "items": { "$ref": "#/definitions/Node" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "ComputeResources": compute_resources_def(),
+            "PowerDraw": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Electrical consumption for a single PowerMode (specify either power_w or current_a, not both).",
+                "properties": {
+                    "power_w": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Power consumption in watts (W)."
+                    },
+                    "current_a": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Electrical current draw in amperes (A) at the Node's operating voltage."
+                    }
+                },
+                "oneOf": [
+                    {
+                        "required": ["power_w"],
+                        "properties": {
+                            "power_w": {
+                                "type": "number",
+                                "minimum": 0.0
+                            }
+                        }
+                    },
+                    {
+                        "required": ["current_a"],
+                        "properties": {
+                            "current_a": {
+                                "type": "number",
+                                "minimum": 0.0
+                            }
+                        }
+                    }
+                ]
+            },
+            "ComputePartition": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "description": "Isolated compute resource pool inside a Node (e.g., ADAS SoC, Cockpit SoC, or Safety MCU).",
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the ComputePartition."
+                    },
+                    "compute_capacity": {
+                        "$ref": "#/definitions/ComputeResources",
+                        "description": "Compute resource capacity available within this ComputePartition."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the ComputePartition."
+                    }
+                }
+            },
+            "Node": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "kind"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the hardware Node."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "central_compute",
+                            "zone_controller",
+                            "ecu",
+                            "gateway",
+                            "sensor",
+                            "actuator",
+                            "pdu"
+                        ],
+                        "description": "Hardware classification of the Node."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this Node belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "voltage_v": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Nominal operating input voltage of the Node in volts (V)."
+                    },
+                    "power_draw": {
+                        "type": "object",
+                        "propertyNames": { "$ref": "#/definitions/SlugId" },
+                        "additionalProperties": { "$ref": "#/definitions/PowerDraw" },
+                        "description": "Per-PowerMode electrical consumption keyed by declared PowerMode slug."
+                    },
+                    "compute_capacity": {
+                        "$ref": "#/definitions/ComputeResources",
+                        "description": "Aggregate or single-pool compute resource capacity of the Node."
+                    },
+                    "partitions": {
+                        "type": "array",
+                        "items": { "$ref": "#/definitions/ComputePartition" },
+                        "description": "Optional isolated ComputePartitions hosted inside this Node."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional hardware description."
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn networks_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/networks.schema.json",
+        "title": "Arction Communication Topology (physical/networks/*.yaml)",
+        "description": "Communication Networks (Ethernet, CAN-FD, CAN, LIN) and physical/logical Links connecting Nodes.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "networks": {
+                "type": "array",
+                "description": "Shared communication mediums or switch fabrics carrying routed Interfaces.",
+                "items": { "$ref": "#/definitions/Network" }
+            },
+            "links": {
+                "type": "array",
+                "description": "Communication Links attaching Nodes to a Network or directly to another Node.",
+                "items": { "$ref": "#/definitions/Link" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "Network": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the Network."
+                    },
+                    "technology": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Bus or fabric technology (e.g., ethernet, automotive_ethernet_10g, can_fd, can, lin)."
+                    },
+                    "max_bandwidth_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum bandwidth capacity of the Network in megabits per second (Mbps)."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this Network belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the Network."
+                    }
+                }
+            },
+            "Link": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "from_node"],
+                "anyOf": [
+                    {
+                        "required": ["to_node"],
+                        "properties": {
+                            "to_node": { "$ref": "#/definitions/SlugId" }
+                        }
+                    },
+                    {
+                        "required": ["network"],
+                        "properties": {
+                            "network": { "$ref": "#/definitions/SlugId" }
+                        }
+                    }
+                ],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the Link."
+                    },
+                    "from_node": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Origin Node ID for this Link."
+                    },
+                    "to_node": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Destination Node ID for a point-to-point Link."
+                    },
+                    "network": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Attached Network ID for a Node-to-Network link (or underlying fabric for a point-to-point Link)."
+                    },
+                    "max_bandwidth_mbps": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum link speed in megabits per second (Mbps)."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this Link belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the Link."
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn power_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/power.schema.json",
+        "title": "Arction Power Topology (physical/power/*.yaml)",
+        "description": "Vehicle PowerRails (voltage domains) and cascading or redundant PowerChannels feeding Nodes.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "power_rails": {
+                "type": "array",
+                "description": "Vehicle voltage domains and primary supply buses (e.g., 12V, 48V).",
+                "items": { "$ref": "#/definitions/PowerRail" }
+            },
+            "power_channels": {
+                "type": "array",
+                "description": "Protected power distribution paths (fuses, eFuses, DC-DC outputs) supplying downstream Nodes.",
+                "items": { "$ref": "#/definitions/PowerChannel" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "PowerLimit": power_limit_def(),
+            "PowerRail": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "voltage_v"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the PowerRail."
+                    },
+                    "voltage_v": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Nominal rail voltage in volts (V)."
+                    },
+                    "max_current_a": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum rail current capacity in amperes (A)."
+                    },
+                    "max_power_w": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum rail power capacity in watts (W)."
+                    },
+                    "mode_limits": {
+                        "type": "object",
+                        "propertyNames": { "$ref": "#/definitions/SlugId" },
+                        "additionalProperties": { "$ref": "#/definitions/PowerLimit" },
+                        "description": "Per-PowerMode capacity overrides (e.g., sleep quiescent dark-current limits)."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this PowerRail belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the PowerRail."
+                    }
+                }
+            },
+            "PowerChannel": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "source"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Human-readable name of the PowerChannel."
+                    },
+                    "source": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Upstream PowerRail ID or intermediate Node ID feeding this PowerChannel."
+                    },
+                    "targets": {
+                        "type": "array",
+                        "items": { "$ref": "#/definitions/SlugId" },
+                        "description": "Downstream Node IDs supplied by this PowerChannel."
+                    },
+                    "voltage_v": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Output voltage in volts (V); set alongside efficiency when stepping voltage via DC-DC conversion."
+                    },
+                    "max_current_a": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum protected channel current in amperes (A)."
+                    },
+                    "max_power_w": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Maximum channel power capacity in watts (W)."
+                    },
+                    "mode_limits": {
+                        "type": "object",
+                        "propertyNames": { "$ref": "#/definitions/SlugId" },
+                        "additionalProperties": { "$ref": "#/definitions/PowerLimit" },
+                        "description": "Per-PowerMode capacity overrides (e.g., sleep dark-current limits)."
+                    },
+                    "efficiency": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 1.0,
+                        "description": "Conversion efficiency in (0.0, 1.0] applied when rolling downstream power up to the source."
+                    },
+                    "share_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "description": "Explicit load share ratio in [0.0, 1.0] for multi-fed redundant Nodes (omitting uses N-1 100% sizing)."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this PowerChannel belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional description of the PowerChannel."
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn allocations_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v1/allocations.schema.json",
+        "title": "Arction Allocations (allocations/*.yaml)",
+        "description": "Single-source-of-truth mappings deploying LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "function_allocations": {
+                "type": "array",
+                "description": "Deployments binding LogicalFunctions to physical Nodes or ComputePartitions.",
+                "items": { "$ref": "#/definitions/FunctionAllocation" }
+            },
+            "interface_routes": {
+                "type": "array",
+                "description": "Explicit single-hop or multi-hop Network/Link paths overriding shortest-path inference for Interfaces.",
+                "items": { "$ref": "#/definitions/InterfaceRoute" }
+            }
+        },
+        "definitions": {
+            "SlugId": slug_id_def(),
+            "FunctionAllocation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "function", "node"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "function": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "LogicalFunction ID being deployed."
+                    },
+                    "node": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Target hardware Node ID."
+                    },
+                    "partition": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Target ComputePartition ID (required when the target Node declares partitions)."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this Allocation belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    }
+                }
+            },
+            "InterfaceRoute": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "interface"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "interface": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Interface ID whose communication path is explicitly routed."
+                    },
+                    "path": {
+                        "type": "array",
+                        "items": { "$ref": "#/definitions/SlugId" },
+                        "description": "Ordered sequence of Network and/or Link IDs traversed from producer Node to consumer Node."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Domain ID this InterfaceRoute belongs to."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    }
+                }
+            }
+        }
+    })
+}

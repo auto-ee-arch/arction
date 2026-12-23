@@ -14,8 +14,13 @@ use std::path::{Component, Path, PathBuf};
 
 const MANIFEST_FILENAME: &str = "arction.yaml";
 
-pub fn check_project(project_root: &Path) -> CheckReport {
-    let root_display = project_root.to_string_lossy().to_string();
+pub struct LoadResult {
+    pub project: Option<LoadedProject>,
+    pub schema_version: u32,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn load_project(project_root: &Path) -> LoadResult {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let mut diagnostics = Vec::new();
 
@@ -30,14 +35,11 @@ pub fn check_project(project_root: &Path) -> CheckReport {
                 line: None,
                 entity_id: None,
             });
-            return CheckReport::finalize(
-                SUPPORTED_SCHEMA_VERSION,
-                root_display,
-                EntityCounts::default(),
-                BTreeMap::new(),
-                BudgetReport::default(),
+            return LoadResult {
+                project: None,
+                schema_version: SUPPORTED_SCHEMA_VERSION,
                 diagnostics,
-            );
+            };
         }
     };
 
@@ -45,14 +47,11 @@ pub fn check_project(project_root: &Path) -> CheckReport {
         Ok(m) => m,
         Err(err) => {
             diagnostics.push(yaml_error_diagnostic(MANIFEST_FILENAME, &err));
-            return CheckReport::finalize(
-                SUPPORTED_SCHEMA_VERSION,
-                root_display,
-                EntityCounts::default(),
-                BTreeMap::new(),
-                BudgetReport::default(),
+            return LoadResult {
+                project: None,
+                schema_version: SUPPORTED_SCHEMA_VERSION,
                 diagnostics,
-            );
+            };
         }
     };
 
@@ -68,14 +67,11 @@ pub fn check_project(project_root: &Path) -> CheckReport {
             line: None,
             entity_id: None,
         });
-        return CheckReport::finalize(
-            manifest.schema_version,
-            root_display,
-            EntityCounts::default(),
-            BTreeMap::new(),
-            BudgetReport::default(),
+        return LoadResult {
+            project: None,
+            schema_version: manifest.schema_version,
             diagnostics,
-        );
+        };
     }
 
     let mut project = LoadedProject {
@@ -191,6 +187,29 @@ pub fn check_project(project_root: &Path) -> CheckReport {
             }));
     }
 
+    LoadResult {
+        schema_version: manifest.schema_version,
+        project: Some(project),
+        diagnostics,
+    }
+}
+
+pub fn check_project(project_root: &Path) -> CheckReport {
+    let root_display = project_root.to_string_lossy().to_string();
+    let loaded = load_project(project_root);
+    let mut diagnostics = loaded.diagnostics;
+
+    let Some(project) = loaded.project else {
+        return CheckReport::finalize(
+            loaded.schema_version,
+            root_display,
+            EntityCounts::default(),
+            BTreeMap::new(),
+            BudgetReport::default(),
+            diagnostics,
+        );
+    };
+
     let validation = validate_project(&project);
     diagnostics.extend(validation.diagnostics);
 
@@ -218,7 +237,7 @@ pub fn check_project(project_root: &Path) -> CheckReport {
     };
 
     CheckReport::finalize(
-        manifest.schema_version,
+        loaded.schema_version,
         root_display,
         counts,
         validation.resolved_owners,

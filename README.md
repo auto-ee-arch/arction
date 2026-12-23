@@ -32,8 +32,16 @@ arction/
 ### Run the CLI
 
 ```bash
+# Validate an Architecture Project and report Network, Power, and Compute Budgets
 cargo run -p arction-cli -- check tests/fixtures/minimal-project
 cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
+
+# Export Draft-07 JSON Schema documents for VS Code YAML IntelliSense & CI validation
+cargo run -p arction-cli -- export-schema --out-dir .arction/schemas
+
+# Generate or verify .github/CODEOWNERS from resolved file-level entity Owners
+cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project
+cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --check
 ```
 
 `arction-cli check` validates an Architecture Project and reports quantitative **Budgets** (human-readable or JSON) with configurable `Warning` / `Error` thresholds and rule severities in `arction.yaml`:
@@ -42,6 +50,8 @@ cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 - **Network Budget**: Intra-`Node` zero-load handling, unique shortest multi-hop path inference across gateways/switches, explicit `path` overrides, and per-`Network`/per-`Link` average & peak bandwidth utilization.
 - **Multi-Mode Power Budget**: Default (`sleep`, `standby`, `normal`, `peak`) or project-customized `power_modes`, per-mode `power_w` / `current_a` draw, arbitrarily nested cascading `PowerChannel` → `PowerRail` rollup with optional DC-DC `efficiency`, N-1 worst-case 100% sizing by default on multi-fed redundant `Nodes` (or explicit `share_ratio`), per-mode capacity limits (`mode_limits`, e.g., `sleep` dark-current budgets), and blocking `Error` diagnostics for power topology cycles and voltage-domain mismatches.
 - **Compute Partition Budget & Orphan Checks**: Single-pool or multi-`ComputePartition` `Nodes` across typed unit-suffixed dimensions (`cpu_cores`, `ram_mb`, `flash_mb`, `npu_tops`), per-`Node` and per-`ComputePartition` utilization reporting against configurable `Warning` / `Error` thresholds, blocking `Error` diagnostics for missing/invalid partition references and duplicate function allocations, and configurable `Warning` diagnostics for unallocated `LogicalFunctions` (`unallocated_function`) and orphaned `Interfaces` (`interface_missing_producer`, `interface_no_consumers`).
+- **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
+- **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and exits non-zero with a line diff in `--check` mode whenever `.github/CODEOWNERS` drifts out of date.
 
 ### Local Development & Verification
 

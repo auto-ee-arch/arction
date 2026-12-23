@@ -1,0 +1,170 @@
+use serde_json::Value;
+use std::fs;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn run_arction_cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .args(args)
+        .output()
+        .expect("run arction-cli")
+}
+
+#[test]
+fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
+    let dir1 = TempDir::new().expect("create tempdir 1");
+    let out1 = dir1.path().join("schemas");
+    let dir2 = TempDir::new().expect("create tempdir 2");
+    let out2 = dir2.path().join("schemas");
+
+    let res1 = run_arction_cli(&["export-schema", "--out-dir", out1.to_str().unwrap()]);
+    assert!(
+        res1.status.success(),
+        "expected export-schema exit 0, stderr: {}",
+        String::from_utf8_lossy(&res1.stderr)
+    );
+
+    let res2 = run_arction_cli(&["export-schema", "--out-dir", out2.to_str().unwrap()]);
+    assert!(res2.status.success());
+
+    let expected_files = [
+        "arction.schema.json",
+        "teams.schema.json",
+        "logical.schema.json",
+        "nodes.schema.json",
+        "networks.schema.json",
+        "power.schema.json",
+        "allocations.schema.json",
+    ];
+
+    for filename in expected_files {
+        let p1 = out1.join(filename);
+        let p2 = out2.join(filename);
+        assert!(p1.is_file(), "expected exported schema file {filename}");
+        let raw1 = fs::read_to_string(&p1).expect("read schema 1");
+        let raw2 = fs::read_to_string(&p2).expect("read schema 2");
+        assert_eq!(raw1, raw2, "schema output for {filename} must be deterministic");
+
+        let doc: Value = serde_json::from_str(&raw1).expect("valid JSON schema");
+        assert_eq!(
+            doc["$schema"], "http://json-schema.org/draft-07/schema#",
+            "{filename} must declare JSON Schema Draft-07"
+        );
+        assert_eq!(doc["type"], "object");
+        assert_eq!(doc["additionalProperties"], false);
+        assert!(doc["title"].is_string());
+        assert!(doc["description"].is_string());
+    }
+
+    // Verify key ADR 0008 typed unit-suffixed fields & strict constraints
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("arction.schema.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["properties"]["schema_version"]["const"], 1);
+    assert_eq!(manifest["required"], serde_json::json!(["schema_version"]));
+    let threshold_props = &manifest["definitions"]["ThresholdConfig"]["properties"];
+    assert_eq!(threshold_props["warning_pct"]["type"], "number");
+    assert_eq!(threshold_props["error_pct"]["type"], "number");
+
+    let logical: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("logical.schema.json")).unwrap())
+            .unwrap();
+    let compute_props = &logical["definitions"]["ComputeResources"]["properties"];
+    for field in ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"] {
+        assert_eq!(compute_props[field]["type"], "number");
+        assert_eq!(compute_props[field]["minimum"], 0.0);
+    }
+    let iface_props = &logical["definitions"]["Interface"]["properties"];
+    assert_eq!(iface_props["payload_bytes"]["type"], "integer");
+    assert_eq!(iface_props["payload_bytes"]["minimum"], 0);
+    for field in [
+        "rate_hz",
+        "overhead_factor",
+        "bandwidth_mbps",
+        "avg_mbps",
+        "peak_mbps",
+    ] {
+        assert_eq!(iface_props[field]["type"], "number");
+        assert_eq!(iface_props[field]["minimum"], 0.0);
+    }
+    assert_eq!(
+        iface_props["kind"]["enum"],
+        serde_json::json!(["signal", "service"])
+    );
+
+    let nodes: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("nodes.schema.json")).unwrap())
+            .unwrap();
+    let node_props = &nodes["definitions"]["Node"]["properties"];
+    assert_eq!(node_props["voltage_v"]["type"], "number");
+    assert_eq!(node_props["voltage_v"]["exclusiveMinimum"], 0.0);
+    assert_eq!(
+        node_props["kind"]["enum"],
+        serde_json::json!([
+            "central_compute",
+            "zone_controller",
+            "ecu",
+            "gateway",
+            "sensor",
+            "actuator",
+            "pdu"
+        ])
+    );
+    let power_draw = &nodes["definitions"]["PowerDraw"];
+    assert_eq!(power_draw["properties"]["power_w"]["type"], "number");
+    assert_eq!(power_draw["properties"]["current_a"]["type"], "number");
+    assert!(power_draw["oneOf"].is_array());
+
+    let networks: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("networks.schema.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        networks["definitions"]["Network"]["properties"]["max_bandwidth_mbps"]["type"],
+        "number"
+    );
+    assert_eq!(
+        networks["definitions"]["Link"]["properties"]["max_bandwidth_mbps"]["type"],
+        "number"
+    );
+    assert!(networks["definitions"]["Link"]["anyOf"].is_array());
+
+    let power: Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("power.schema.json")).unwrap())
+            .unwrap();
+    let rail_props = &power["definitions"]["PowerRail"]["properties"];
+    assert_eq!(rail_props["voltage_v"]["type"], "number");
+    assert_eq!(rail_props["voltage_v"]["exclusiveMinimum"], 0.0);
+    assert_eq!(rail_props["max_current_a"]["type"], "number");
+    assert_eq!(rail_props["max_power_w"]["type"], "number");
+    let ch_props = &power["definitions"]["PowerChannel"]["properties"];
+    assert_eq!(ch_props["efficiency"]["exclusiveMinimum"], 0.0);
+    assert_eq!(ch_props["efficiency"]["maximum"], 1.0);
+    assert_eq!(ch_props["share_ratio"]["minimum"], 0.0);
+    assert_eq!(ch_props["share_ratio"]["maximum"], 1.0);
+}
+
+#[test]
+fn export_schema_defaults_to_dot_arction_schemas_and_errors_on_file_target() {
+    let dir = TempDir::new().expect("create tempdir");
+    let res = Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .arg("export-schema")
+        .current_dir(dir.path())
+        .output()
+        .expect("run arction-cli");
+    assert!(
+        res.status.success(),
+        "expected default export-schema exit 0, stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert!(dir.path().join(".arction/schemas/arction.schema.json").is_file());
+    assert!(dir.path().join(".arction/schemas/allocations.schema.json").is_file());
+
+    let blocking_file = dir.path().join("not-a-dir");
+    fs::write(&blocking_file, "occupied").expect("write blocking file");
+    let fail = run_arction_cli(&["export-schema", "--out-dir", blocking_file.to_str().unwrap()]);
+    assert!(!fail.status.success(), "expected non-zero exit when out-dir is a file");
+    assert!(
+        !String::from_utf8_lossy(&fail.stderr).trim().is_empty(),
+        "expected actionable error message on stderr"
+    );
+}

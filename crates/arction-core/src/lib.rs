@@ -10,6 +10,7 @@ pub mod loader;
 pub mod model;
 pub mod network_budget;
 pub mod ownership;
+pub mod pages_bundle;
 pub mod power_budget;
 pub mod schema;
 pub mod validator;
@@ -37,6 +38,11 @@ pub use impact::{
 };
 pub use loader::{check_loaded_project, check_project, load_project, LoadResult};
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
+pub use pages_bundle::{
+    build_pages_bundle, resolve_model_json_path, write_pages_bundle, BuildPagesError,
+    BundleGovernanceEntity, BundleModel, BundleOwnedEntity, NodeLayout, PagesModelBundle,
+    TraceabilityEntry, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR, PAGES_BUNDLE_VERSION,
+};
 pub use schema::{
     check_schemas_in_dir, export_schemas_to_dir, generate_schemas, ExportedSchema,
     SchemaCheckOutcome, SchemaMismatch, JSON_SCHEMA_DRAFT_07,

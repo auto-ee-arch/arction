@@ -1,0 +1,568 @@
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn write_file(root: &Path, rel_path: &str, content: &str) {
+    let path = root.join(rel_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(&path, content).expect("write fixture file");
+}
+
+fn create_pages_fixture_project(with_layout: bool) -> TempDir {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+project:
+  id: demo-zonal
+  name: Demo Zonal Architecture
+  description: Fixture for build-pages compiler tests
+power_modes:
+  - sleep
+  - standby
+  - normal
+  - peak
+budgets:
+  network:
+    warning_pct: 70.0
+    error_pct: 85.0
+  power:
+    warning_pct: 75.0
+    error_pct: 90.0
+  compute:
+    warning_pct: 70.0
+    error_pct: 90.0
+"#,
+    );
+
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@org/adas"
+  - id: team-platform
+    name: Platform Team
+    github_team: "@org/platform"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+
+    write_file(
+        root,
+        "logical/adas.yaml",
+        r#"
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 4.0
+      ram_mb: 1024.0
+      npu_tops: 80.0
+  - id: fn-planning
+    name: Path Planning
+    domain: domain-adas
+    owner: team-platform
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 512.0
+interfaces:
+  - id: if-objects
+    name: Detected Objects
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 600.0
+    peak_mbps: 750.0
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/nodes/hardware.yaml",
+        r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute Unit
+    kind: central_compute
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.02
+      standby:
+        power_w: 10.0
+      normal:
+        power_w: 60.0
+      peak:
+        power_w: 90.0
+    partitions:
+      - id: part-adas
+        name: ADAS SoC
+        compute_capacity:
+          cpu_cores: 8.0
+          ram_mb: 2048.0
+          npu_tops: 100.0
+  - id: node-zcu-front
+    name: Front Zone Controller
+    kind: zone_controller
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.01
+      standby:
+        power_w: 4.0
+      normal:
+        power_w: 20.0
+      peak:
+        power_w: 35.0
+    compute_capacity:
+      cpu_cores: 4.0
+      ram_mb: 1024.0
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - id: net-eth-backbone
+    name: Ethernet Backbone
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+links:
+  - id: link-ccu-eth
+    name: CCU Backbone Link
+    from_node: node-ccu
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-zcu-eth
+    name: Front Zone Backbone Link
+    from_node: node-zcu-front
+    network: net-eth-backbone
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+"#,
+    );
+
+    write_file(
+        root,
+        "physical/power/power.yaml",
+        r#"
+power_rails:
+  - id: rail-12v
+    name: 12V Main Rail
+    voltage_v: 12.0
+    max_current_a: 100.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.2
+    domain: domain-platform
+power_channels:
+  - id: ch-ccu
+    name: CCU Power Channel
+    source: rail-12v
+    targets:
+      - node-ccu
+    max_current_a: 20.0
+    domain: domain-platform
+  - id: ch-zcu
+    name: Front ZCU Power Channel
+    source: rail-12v
+    targets:
+      - node-zcu-front
+    max_current_a: 15.0
+    domain: domain-platform
+"#,
+    );
+
+    write_file(
+        root,
+        "allocations/allocations.yaml",
+        r#"
+function_allocations:
+  - id: alloc-perception
+    function: fn-perception
+    node: node-ccu
+    partition: part-adas
+    domain: domain-adas
+  - id: alloc-planning
+    function: fn-planning
+    node: node-zcu-front
+    domain: domain-adas
+interface_routes:
+  - id: route-objects
+    interface: if-objects
+    path:
+      - link-ccu-eth
+      - net-eth-backbone
+      - link-zcu-eth
+    domain: domain-adas
+"#,
+    );
+
+    if with_layout {
+        write_file(
+            root,
+            ".arction/views/communication.layout.yaml",
+            r#"
+view: communication
+nodes:
+  node-ccu:
+    x: 420.0
+    y: 120.0
+    width: 260.0
+    height: 110.0
+  net-eth-backbone:
+    x: 180.0
+    y: 310.0
+"#,
+        );
+    }
+
+    dir
+}
+
+fn run_arction_cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_arction-cli"))
+        .args(args)
+        .output()
+        .expect("run arction-cli")
+}
+
+#[test]
+fn build_pages_emits_deterministic_model_json_with_layers_owners_budgets_traceability_and_layouts() {
+    let project1 = create_pages_fixture_project(true);
+    let project2 = create_pages_fixture_project(true);
+    let out_dir1 = TempDir::new().expect("out dir 1");
+    let out_dir2 = TempDir::new().expect("out dir 2");
+
+    // --out pointing to a .json file directly
+    let out_file1 = out_dir1.path().join("custom/model.json");
+    let res1 = run_arction_cli(&[
+        "build-pages",
+        project1.path().to_str().unwrap(),
+        "--out",
+        out_file1.to_str().unwrap(),
+    ]);
+    assert!(
+        res1.status.success(),
+        "expected exit 0, stderr: {}",
+        String::from_utf8_lossy(&res1.stderr)
+    );
+    assert!(out_file1.is_file(), "expected output model.json file");
+
+    // --out pointing to a directory writes <dir>/model.json
+    let res2 = run_arction_cli(&[
+        "build-pages",
+        project2.path().to_str().unwrap(),
+        "--out",
+        out_dir2.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res2.status.success(),
+        "expected exit 0, stderr: {}",
+        String::from_utf8_lossy(&res2.stderr)
+    );
+    let out_file2 = out_dir2.path().join("model.json");
+    assert!(out_file2.is_file(), "expected <dir>/model.json file");
+
+    let raw1 = fs::read_to_string(&out_file1).expect("read model.json 1");
+    let raw2 = fs::read_to_string(&out_file2).expect("read model.json 2");
+    assert_eq!(
+        raw1, raw2,
+        "build-pages output must be byte-for-byte deterministic across directories"
+    );
+
+    let doc: Value = serde_json::from_str(&raw1).expect("valid JSON");
+    assert_eq!(doc["bundle_version"], 1);
+    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(doc["project"]["id"], "demo-zonal");
+    assert_eq!(doc["project"]["name"], "Demo Zonal Architecture");
+    assert_eq!(doc["status"], "warning");
+    assert_eq!(doc["summary"]["errors"], 0);
+    // 750/1000 = 75% (>70% warn) on net-eth-backbone, link-ccu-eth, link-zcu-eth + 80/100 = 80% on part-adas NPU
+    assert!(doc["summary"]["warnings"].as_u64().unwrap() >= 4);
+
+    // All four layers present
+    assert_eq!(doc["model"]["teams"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["model"]["domains"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["model"]["functions"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["model"]["interfaces"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["model"]["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["model"]["networks"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["model"]["links"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["model"]["power_rails"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["model"]["power_channels"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        doc["model"]["function_allocations"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        doc["model"]["interface_routes"].as_array().unwrap().len(),
+        1
+    );
+
+    // Resolved owners
+    assert_eq!(doc["resolved_owners"]["fn-perception"], "team-adas");
+    assert_eq!(doc["resolved_owners"]["fn-planning"], "team-platform");
+    assert_eq!(doc["resolved_owners"]["node-ccu"], "team-platform");
+
+    // Pre-computed Budgets across all PowerModes
+    assert_eq!(
+        doc["power_modes"],
+        serde_json::json!(["sleep", "standby", "normal", "peak"])
+    );
+    assert_eq!(
+        doc["budgets"]["network"]["networks"]["net-eth-backbone"]["peak_utilization_pct"],
+        75.0
+    );
+    assert_eq!(
+        doc["budgets"]["network"]["networks"]["net-eth-backbone"]["status"],
+        "warning"
+    );
+    let rail_modes = &doc["budgets"]["power"]["rails"]["rail-12v"]["modes"];
+    for mode in ["sleep", "standby", "normal", "peak"] {
+        assert!(
+            rail_modes[mode]["power_w"].is_number(),
+            "expected pre-computed power budget for mode {mode}"
+        );
+    }
+    assert_eq!(
+        doc["budgets"]["compute"]["nodes"]["node-ccu"]["partitions"]["part-adas"]["dimensions"]
+            ["npu_tops"]["utilization_pct"],
+        80.0
+    );
+
+    // Diagnostics included
+    let diags = doc["diagnostics"].as_array().unwrap();
+    assert!(diags
+        .iter()
+        .any(|d| d["code"] == "network_budget_warning" && d["entity_id"] == "net-eth-backbone"));
+
+    // Traceability index
+    let fn_perc_trace = &doc["traceability"]["fn-perception"];
+    assert_eq!(fn_perc_trace["kind"], "logical_function");
+    assert!(fn_perc_trace["downstream"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("if-objects")));
+    assert!(fn_perc_trace["upstream"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("node-ccu")));
+
+    let rail_trace = &doc["traceability"]["rail-12v"];
+    assert!(rail_trace["downstream"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("ch-ccu")));
+
+    let net_trace = &doc["traceability"]["net-eth-backbone"];
+    assert!(net_trace["downstream"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("if-objects")));
+    assert!(net_trace["related"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("link-ccu-eth")));
+
+    // Layout overrides from .arction/views/*.layout.yaml
+    let ccu_layout = &doc["layouts"]["communication"]["nodes"]["node-ccu"];
+    assert_eq!(ccu_layout["x"], 420.0);
+    assert_eq!(ccu_layout["y"], 120.0);
+    assert_eq!(ccu_layout["width"], 260.0);
+    assert_eq!(ccu_layout["height"], 110.0);
+    let net_layout = &doc["layouts"]["communication"]["nodes"]["net-eth-backbone"];
+    assert_eq!(net_layout["x"], 180.0);
+    assert_eq!(net_layout["y"], 310.0);
+}
+
+#[test]
+fn build_pages_handles_absent_layouts_filename_inferred_views_and_budget_errors() {
+    let project = create_pages_fixture_project(false);
+    // Push network demand past 85% error threshold (900 / 1000 = 90%)
+    write_file(
+        project.path(),
+        "logical/adas.yaml",
+        r#"
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+  - id: fn-planning
+    name: Path Planning
+    domain: domain-adas
+interfaces:
+  - id: if-objects
+    name: Detected Objects
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 600.0
+    peak_mbps: 900.0
+"#,
+    );
+
+    let out_dir = TempDir::new().expect("out dir");
+    let res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages should still emit model.json for loaded projects with budget errors, stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["layouts"], serde_json::json!({}));
+    assert_eq!(doc["status"], "error");
+    assert!(doc["summary"]["errors"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        doc["budgets"]["network"]["networks"]["net-eth-backbone"]["status"],
+        "error"
+    );
+
+    // Layout file omitting explicit `view:` infers view name from filename stem
+    write_file(
+        project.path(),
+        ".arction/views/power.layout.yml",
+        r#"
+nodes:
+  rail-12v:
+    x: 10
+    y: 20
+"#,
+    );
+    let res_inferred = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(res_inferred.status.success());
+    let doc2: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc2["layouts"]["power"]["view"], "power");
+    assert_eq!(doc2["layouts"]["power"]["nodes"]["rail-12v"]["x"], 10.0);
+    assert_eq!(doc2["layouts"]["power"]["nodes"]["rail-12v"]["y"], 20.0);
+}
+
+#[test]
+fn build_pages_fails_cleanly_on_missing_manifest_or_invalid_layout_yaml() {
+    let empty_dir = TempDir::new().expect("empty dir");
+    let out_dir = TempDir::new().expect("out dir");
+
+    let missing = run_arction_cli(&[
+        "build-pages",
+        empty_dir.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("arction.yaml"));
+
+    let bad_layout_project = create_pages_fixture_project(false);
+    write_file(
+        bad_layout_project.path(),
+        ".arction/views/communication.layout.yaml",
+        r#"
+nodes:
+  node-ccu:
+    x: 100
+    y: 200
+    width: -50
+"#,
+    );
+    let bad_layout = run_arction_cli(&[
+        "build-pages",
+        bad_layout_project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(!bad_layout.status.success());
+    let stderr = String::from_utf8_lossy(&bad_layout.stderr);
+    assert!(
+        stderr.contains("communication.layout.yaml") && stderr.contains("width"),
+        "expected actionable layout error, got: {stderr}"
+    );
+}
+
+#[test]
+fn build_pages_accepts_comment_only_layout_yaml_and_rejects_duplicate_empty_layout() {
+    let project = create_pages_fixture_project(true);
+    let out_dir = TempDir::new().expect("out dir");
+
+    // Comment-only layout YAML should parse cleanly as an empty view layout
+    write_file(
+        project.path(),
+        ".arction/views/logical.layout.yaml",
+        "# Baseline auto-layout only — no manual overrides yet\n",
+    );
+    let ok_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        ok_res.status.success(),
+        "expected comment-only layout file to succeed, stderr: {}",
+        String::from_utf8_lossy(&ok_res.stderr)
+    );
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.path().join("model.json")).unwrap())
+            .expect("valid JSON");
+    assert_eq!(doc["layouts"]["logical"]["view"], "logical");
+    assert_eq!(doc["layouts"]["logical"]["nodes"], serde_json::json!({}));
+
+    // An empty duplicate .layout.yml for the same view must fail rather than overwrite .layout.yaml
+    write_file(project.path(), ".arction/views/communication.layout.yml", "");
+    let dup_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--out",
+        out_dir.path().to_str().unwrap(),
+    ]);
+    assert!(
+        !dup_res.status.success(),
+        "expected duplicate empty layout file to fail"
+    );
+    let stderr = String::from_utf8_lossy(&dup_res.stderr);
+    assert!(
+        stderr.contains("duplicate layout override") && stderr.contains("communication"),
+        "expected duplicate layout override error, got: {stderr}"
+    );
+}

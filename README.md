@@ -50,6 +50,10 @@ cargo run -p arction-cli -- export-schema --out-dir .arction/schemas --check
 # Generate or verify .github/CODEOWNERS from resolved file-level entity Owners
 cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project
 cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --check
+
+# Compile an Architecture Project (plus optional .arction/views/*.layout.yaml overrides) into model.json
+cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out apps/pages/public/model.json
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 ```
 
 `arction-cli check` validates an Architecture Project and reports quantitative **Budgets** (human-readable or JSON) with configurable `Warning` / `Error` thresholds and rule severities in `arction.yaml`:
@@ -61,6 +65,15 @@ cargo run -p arction-cli -- sync-codeowners tests/fixtures/minimal-project --che
 - **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
 - **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and exits non-zero with a line diff in `--check` mode whenever `.github/CODEOWNERS` drifts out of date.
 - **Semantic Diff & Impacted Teams (`diff --base <ref|dir> --head <ref|dir>`)**: Compares two **Architecture Project** revisions (local directories, Git refs, or mixed ref-vs-working-tree via `--repo`) to emit deterministic JSON or PR-ready Markdown reports covering entity additions/modifications/deletions across all four layers, before→after Network/Link, per-**PowerMode** PowerRail/PowerChannel, and Node/ComputePartition **Budget** deltas (highlighting newly introduced or resolved `Warning`/`Error` states), and separated Direct Changes (**Owners**) vs. indirectly Impacted **Teams** with causal explanations.
+- **Static Pages Bundle Compiler (`build-pages [path] --out <file|dir>`)**: Compiles an **Architecture Project** plus any decoupled `.arction/views/*.layout.yaml` coordinate overrides into a deterministic, host-path-free `model.json` bundle containing all four layers, resolved **Owners**, pre-computed Network/Power/Compute **Budgets** across all **PowerModes**, diagnostics, and upstream/downstream traceability indexes.
+
+### Static Read-Only Pages Viewer (`packages/ui` & `apps/pages`)
+
+`apps/pages` bundles `@arction/ui` into an offline-safe, zero-CDN static web application (`base: "./"`) that loads `./model.json` and renders in strict read-only mode (no editing, drag-mutating, or save controls):
+
+- **Communication Topology View**: Interactive React Flow (`@xyflow/react`) diagram of **Nodes**, **Networks**, and **Links** laid out deterministically via ELKjs (`elkjs`), overlaid by any `.arction/views/communication.layout.yaml` positions, with live bandwidth utilization and `ok`/`warning`/`error` status badges.
+- **Global Search & Domain/Team Filtering**: Instant search across all Logical and Physical entities alongside **Domain** and **Team** filters that narrow both the element explorer and topology view.
+- **Budget Summary Dashboard**: Live Network, multi-mode Power (with interactive **PowerMode** selector including `sleep` quiescent current), and Compute (including nested **ComputePartitions**) utilization figures, diagnostics, and `Warning`/`Error` counts matching `model.json`.
 
 ### Reusable PR Review Workflow (`pr-review.yml`)
 
@@ -116,6 +129,7 @@ cargo test --workspace
 
 # Frontend & Cross-Component E2E
 pnpm install
+pnpm exec playwright install chromium
 pnpm typecheck
 pnpm lint
 pnpm test && pnpm build

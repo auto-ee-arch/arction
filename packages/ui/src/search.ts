@@ -1,0 +1,238 @@
+import type { CheckStatus, OwnedBundleFields, PagesModelBundle } from "./types";
+
+export type SearchableEntityKind =
+  | "LogicalFunction"
+  | "Interface"
+  | "Node"
+  | "ComputePartition"
+  | "Network"
+  | "Link"
+  | "PowerRail"
+  | "PowerChannel"
+  | "FunctionAllocation"
+  | "InterfaceRoute";
+
+export interface IndexedEntity {
+  id: string;
+  name: string;
+  kind: SearchableEntityKind;
+  layer: "logical" | "physical" | "allocation";
+  domain?: string;
+  owner?: string;
+  description?: string;
+  status?: CheckStatus;
+  parentId?: string;
+  searchText: string;
+}
+
+export interface ScopeCriteria {
+  domainId: string;
+  teamId: string;
+}
+
+export interface FilterCriteria extends ScopeCriteria {
+  query: string;
+}
+
+export function resolveEntityOwner(
+  entity: Pick<OwnedBundleFields, "owner" | "resolved_owner"> & { id: string },
+  bundle: PagesModelBundle,
+): string | undefined {
+  return entity.resolved_owner ?? entity.owner ?? bundle.resolved_owners[entity.id] ?? undefined;
+}
+
+export function matchesScope(
+  domain: string | null | undefined,
+  owner: string | null | undefined,
+  criteria: ScopeCriteria,
+): boolean {
+  const domainId = criteria.domainId.trim();
+  if (domainId.length > 0 && domain !== domainId) {
+    return false;
+  }
+  const teamId = criteria.teamId.trim();
+  if (teamId.length > 0 && owner !== teamId) {
+    return false;
+  }
+  return true;
+}
+
+export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
+  const entries: IndexedEntity[] = [];
+
+  const push = (
+    entry: Omit<IndexedEntity, "searchText">,
+    extraTokens: Array<string | null | undefined> = [],
+  ) => {
+    const searchText = [
+      entry.id,
+      entry.name,
+      entry.kind,
+      entry.layer,
+      entry.domain ?? "",
+      entry.owner ?? "",
+      entry.description ?? "",
+      ...extraTokens.map((t) => t ?? ""),
+    ]
+      .join(" ")
+      .toLowerCase();
+    entries.push({ ...entry, searchText });
+  };
+
+  for (const fn of bundle.model.functions) {
+    push({
+      id: fn.id,
+      name: fn.name,
+      kind: "LogicalFunction",
+      layer: "logical",
+      domain: fn.domain ?? undefined,
+      owner: resolveEntityOwner(fn, bundle),
+      description: fn.description ?? undefined,
+    });
+  }
+
+  for (const iface of bundle.model.interfaces) {
+    push({
+      id: iface.id,
+      name: iface.name,
+      kind: "Interface",
+      layer: "logical",
+      domain: iface.domain ?? undefined,
+      owner: resolveEntityOwner(iface, bundle),
+      description: iface.description ?? undefined,
+    });
+  }
+
+  for (const node of bundle.model.nodes) {
+    const owner = resolveEntityOwner(node, bundle);
+    const computeNode = bundle.budgets.compute.nodes[node.id];
+    push({
+      id: node.id,
+      name: node.name,
+      kind: "Node",
+      layer: "physical",
+      domain: node.domain ?? undefined,
+      owner,
+      description: node.description ?? undefined,
+      status: computeNode?.status,
+    });
+    for (const part of node.partitions) {
+      const partUtil = computeNode?.partitions[part.id];
+      push({
+        id: part.id,
+        name: part.name,
+        kind: "ComputePartition",
+        layer: "physical",
+        domain: node.domain ?? undefined,
+        owner,
+        description: part.description ?? undefined,
+        status: partUtil?.status,
+        parentId: node.id,
+      });
+    }
+  }
+
+  for (const net of bundle.model.networks) {
+    const util = bundle.budgets.network.networks[net.id];
+    push({
+      id: net.id,
+      name: net.name,
+      kind: "Network",
+      layer: "physical",
+      domain: net.domain ?? undefined,
+      owner: resolveEntityOwner(net, bundle),
+      description: net.description ?? undefined,
+      status: util?.status,
+    });
+  }
+
+  for (const link of bundle.model.links) {
+    const util = bundle.budgets.network.links[link.id];
+    push({
+      id: link.id,
+      name: link.name,
+      kind: "Link",
+      layer: "physical",
+      domain: link.domain ?? undefined,
+      owner: resolveEntityOwner(link, bundle),
+      description: link.description ?? undefined,
+      status: util?.status,
+    });
+  }
+
+  for (const rail of bundle.model.power_rails) {
+    const util = bundle.budgets.power.rails[rail.id];
+    push({
+      id: rail.id,
+      name: rail.name,
+      kind: "PowerRail",
+      layer: "physical",
+      domain: rail.domain ?? undefined,
+      owner: resolveEntityOwner(rail, bundle),
+      description: rail.description ?? undefined,
+      status: util?.status,
+    });
+  }
+
+  for (const ch of bundle.model.power_channels) {
+    const util = bundle.budgets.power.channels[ch.id];
+    push({
+      id: ch.id,
+      name: ch.name,
+      kind: "PowerChannel",
+      layer: "physical",
+      domain: ch.domain ?? undefined,
+      owner: resolveEntityOwner(ch, bundle),
+      description: ch.description ?? undefined,
+      status: util?.status,
+    });
+  }
+
+  for (const alloc of bundle.model.function_allocations) {
+    const target = alloc.partition ? `${alloc.node}/${alloc.partition}` : alloc.node;
+    push(
+      {
+        id: alloc.id,
+        name: `${alloc.function} -> ${target}`,
+        kind: "FunctionAllocation",
+        layer: "allocation",
+        domain: alloc.domain ?? undefined,
+        owner: resolveEntityOwner(alloc, bundle),
+      },
+      [alloc.function, alloc.node, alloc.partition],
+    );
+  }
+
+  for (const route of bundle.model.interface_routes) {
+    push(
+      {
+        id: route.id,
+        name: `${route.interface} (${route.path.join(" -> ")})`,
+        kind: "InterfaceRoute",
+        layer: "allocation",
+        domain: route.domain ?? undefined,
+        owner: resolveEntityOwner(route, bundle),
+      },
+      [route.interface, ...route.path],
+    );
+  }
+
+  return entries;
+}
+
+export function filterEntities(
+  index: IndexedEntity[],
+  criteria: FilterCriteria,
+): IndexedEntity[] {
+  const normalizedQuery = criteria.query.trim().toLowerCase();
+
+  return index.filter((item) => {
+    if (!matchesScope(item.domain, item.owner, criteria)) {
+      return false;
+    }
+    if (normalizedQuery.length > 0 && !item.searchText.includes(normalizedQuery)) {
+      return false;
+    }
+    return true;
+  });
+}

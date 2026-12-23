@@ -31,6 +31,7 @@ interface CiWorkflowDoc {
     pull_request?: Record<string, unknown> | null;
   };
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
   concurrency?: {
     group?: string;
     "cancel-in-progress"?: boolean | string;
@@ -39,6 +40,10 @@ interface CiWorkflowDoc {
 }
 
 const ciWorkflowPath = path.join(workspaceRoot, ".github/workflows/ci.yml");
+
+function readJsonFile<T>(relativePath: string): T {
+  return JSON.parse(fs.readFileSync(path.join(workspaceRoot, relativePath), "utf-8")) as T;
+}
 
 function loadCiWorkflow(): CiWorkflowDoc {
   expect(fs.existsSync(ciWorkflowPath), "missing .github/workflows/ci.yml").toBe(true);
@@ -62,6 +67,46 @@ function getRunCommands(job: WorkflowJob): string[] {
 
 function findStepIndex(job: WorkflowJob, predicate: (step: WorkflowStep) => boolean): number {
   return (job.steps ?? []).findIndex(predicate);
+}
+
+function assertRustSetupOrder(
+  job: WorkflowJob,
+  options: { requireClippy?: boolean } = {},
+): number {
+  const checkoutIdx = findStepIndex(job, (s) => (s.uses ?? "").startsWith("actions/checkout@"));
+  const toolchainIdx = findStepIndex(
+    job,
+    (s) =>
+      (s.uses ?? "").startsWith("dtolnay/rust-toolchain@") &&
+      (!options.requireClippy || String(s.with?.components ?? "").includes("clippy")),
+  );
+  const cacheIdx = findStepIndex(job, (s) => (s.uses ?? "").startsWith("Swatinem/rust-cache@"));
+
+  expect(checkoutIdx).toBeGreaterThanOrEqual(0);
+  expect(toolchainIdx).toBeGreaterThan(checkoutIdx);
+  expect(cacheIdx).toBeGreaterThan(toolchainIdx);
+  return cacheIdx;
+}
+
+function assertPnpmSetupOrder(job: WorkflowJob): number {
+  const checkoutIdx = findStepIndex(job, (s) => (s.uses ?? "").startsWith("actions/checkout@"));
+  const pnpmSetupIdx = findStepIndex(job, (s) => (s.uses ?? "").startsWith("pnpm/action-setup@"));
+  const nodeSetupIdx = findStepIndex(
+    job,
+    (s) => (s.uses ?? "").startsWith("actions/setup-node@") && s.with?.cache === "pnpm",
+  );
+  const installIdx = findStepIndex(job, (s) =>
+    (s.run ?? "").includes("pnpm install --frozen-lockfile"),
+  );
+
+  expect(checkoutIdx).toBeGreaterThanOrEqual(0);
+  expect(pnpmSetupIdx).toBeGreaterThan(checkoutIdx);
+  // Avoid conflicting version input when package.json declares packageManager
+  expect(job.steps?.[pnpmSetupIdx]?.with?.version).toBeUndefined();
+  // pnpm/action-setup must precede actions/setup-node with cache: pnpm
+  expect(nodeSetupIdx).toBeGreaterThan(pnpmSetupIdx);
+  expect(installIdx).toBeGreaterThan(nodeSetupIdx);
+  return installIdx;
 }
 
 describe("arction repository CI workflow (ci.yml) contract", () => {
@@ -97,19 +142,7 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     const rustJob = getJob(workflow, "rust");
 
     expect(rustJob["runs-on"]).toMatch(/^ubuntu-/);
-
-    const checkoutIdx = findStepIndex(rustJob, (s) => (s.uses ?? "").startsWith("actions/checkout@"));
-    const toolchainIdx = findStepIndex(
-      rustJob,
-      (s) =>
-        (s.uses ?? "").startsWith("dtolnay/rust-toolchain@") &&
-        String(s.with?.components ?? "").includes("clippy"),
-    );
-    const cacheIdx = findStepIndex(rustJob, (s) => (s.uses ?? "").startsWith("Swatinem/rust-cache@"));
-
-    expect(checkoutIdx).toBeGreaterThanOrEqual(0);
-    expect(toolchainIdx).toBeGreaterThan(checkoutIdx);
-    expect(cacheIdx).toBeGreaterThan(toolchainIdx);
+    const rustCacheIdx = assertRustSetupOrder(rustJob, { requireClippy: true });
 
     const commands = getRunCommands(rustJob).join("\n");
     expect(commands).toContain("cargo check --workspace --all-targets");
@@ -119,42 +152,26 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     const checkIdx = findStepIndex(rustJob, (s) =>
       (s.run ?? "").includes("cargo check --workspace --all-targets"),
     );
-    expect(checkIdx).toBeGreaterThan(cacheIdx);
+    expect(checkIdx).toBeGreaterThan(rustCacheIdx);
   });
 
   it("defines a Frontend CI job with pnpm store caching, frozen lockfile install, and typecheck/lint/test/build steps", () => {
     const workflow = loadCiWorkflow();
     const frontendJob = getJob(workflow, "frontend");
-    const rootPkg = JSON.parse(
-      fs.readFileSync(path.join(workspaceRoot, "package.json"), "utf-8"),
-    ) as { packageManager?: string; scripts?: Record<string, string> };
+    const rootPkg = readJsonFile<{ packageManager?: string; scripts?: Record<string, string> }>(
+      "package.json",
+    );
 
     expect(rootPkg.packageManager).toMatch(/^pnpm@/);
     expect(frontendJob["runs-on"]).toMatch(/^ubuntu-/);
 
-    const checkoutIdx = findStepIndex(frontendJob, (s) =>
-      (s.uses ?? "").startsWith("actions/checkout@"),
-    );
-    const pnpmSetupIdx = findStepIndex(frontendJob, (s) =>
-      (s.uses ?? "").startsWith("pnpm/action-setup@"),
-    );
-    const nodeSetupIdx = findStepIndex(
-      frontendJob,
-      (s) => (s.uses ?? "").startsWith("actions/setup-node@") && s.with?.cache === "pnpm",
-    );
-    const installIdx = findStepIndex(frontendJob, (s) =>
-      (s.run ?? "").includes("pnpm install --frozen-lockfile"),
-    );
+    const installIdx = assertPnpmSetupOrder(frontendJob);
 
-    expect(checkoutIdx).toBeGreaterThanOrEqual(0);
-    expect(pnpmSetupIdx).toBeGreaterThan(checkoutIdx);
-    // pnpm/action-setup must precede actions/setup-node with cache: pnpm
-    expect(nodeSetupIdx).toBeGreaterThan(pnpmSetupIdx);
-    expect(installIdx).toBeGreaterThan(nodeSetupIdx);
-
-    const requiredScripts = ["typecheck", "lint", "test", "build"];
-    for (const scriptName of requiredScripts) {
-      expect(rootPkg.scripts?.[scriptName], `missing root package.json script '${scriptName}'`).toBeTruthy();
+    for (const scriptName of ["typecheck", "lint", "test", "build"]) {
+      expect(
+        rootPkg.scripts?.[scriptName],
+        `missing root package.json script '${scriptName}'`,
+      ).toBeTruthy();
       const stepIdx = findStepIndex(frontendJob, (s) =>
         (s.run ?? "").includes(`pnpm ${scriptName}`),
       );
@@ -164,44 +181,24 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     }
   });
 
-  it("defines an E2E CI job building arction-cli and apps/pages, installing Playwright Chromium, running pnpm test:e2e, and preserving AGENTS.md command parity", () => {
+  it("defines an E2E CI job building arction-cli and apps/pages, typechecking tests, installing Playwright Chromium, and running pnpm test:e2e", () => {
     const workflow = loadCiWorkflow();
     const e2eJob = getJob(workflow, "e2e");
-    const rootPkg = JSON.parse(
-      fs.readFileSync(path.join(workspaceRoot, "package.json"), "utf-8"),
-    ) as { scripts?: Record<string, string> };
-    const pagesPkg = JSON.parse(
-      fs.readFileSync(path.join(workspaceRoot, "apps/pages/package.json"), "utf-8"),
-    ) as { name?: string };
+    const rootPkg = readJsonFile<{ scripts?: Record<string, string> }>("package.json");
+    const pagesPkg = readJsonFile<{ name?: string }>("apps/pages/package.json");
 
     expect(pagesPkg.name).toBe("@arction/pages");
     expect(rootPkg.scripts?.["test:e2e"]).toBeTruthy();
     expect(e2eJob["runs-on"]).toMatch(/^ubuntu-/);
 
-    // Clear, independent job boundaries (Rust, Frontend, E2E) ready for Milestone 3 desktop jobs
-    expect(Object.keys(workflow.jobs ?? {})).toEqual(
-      expect.arrayContaining(["rust", "frontend", "e2e"]),
-    );
+    const rustCacheIdx = assertRustSetupOrder(e2eJob);
+    const installIdx = assertPnpmSetupOrder(e2eJob);
 
-    const checkoutIdx = findStepIndex(e2eJob, (s) => (s.uses ?? "").startsWith("actions/checkout@"));
-    const rustToolchainIdx = findStepIndex(e2eJob, (s) =>
-      (s.uses ?? "").startsWith("dtolnay/rust-toolchain@"),
-    );
-    const rustCacheIdx = findStepIndex(e2eJob, (s) =>
-      (s.uses ?? "").startsWith("Swatinem/rust-cache@"),
-    );
-    const pnpmSetupIdx = findStepIndex(e2eJob, (s) =>
-      (s.uses ?? "").startsWith("pnpm/action-setup@"),
-    );
-    const nodeSetupIdx = findStepIndex(
-      e2eJob,
-      (s) => (s.uses ?? "").startsWith("actions/setup-node@") && s.with?.cache === "pnpm",
-    );
-    const installIdx = findStepIndex(e2eJob, (s) =>
-      (s.run ?? "").includes("pnpm install --frozen-lockfile"),
-    );
     const buildCliIdx = findStepIndex(e2eJob, (s) =>
       (s.run ?? "").includes("cargo build --bin arction-cli"),
+    );
+    const typecheckTestsIdx = findStepIndex(e2eJob, (s) =>
+      (s.run ?? "").includes("pnpm exec tsc -p tests/tsconfig.json"),
     );
     const buildPagesIdx = findStepIndex(
       e2eJob,
@@ -218,54 +215,56 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     );
     const runE2eIdx = findStepIndex(e2eJob, (s) => (s.run ?? "").includes("pnpm test:e2e"));
 
-    expect(checkoutIdx).toBeGreaterThanOrEqual(0);
-    expect(rustToolchainIdx).toBeGreaterThan(checkoutIdx);
-    expect(rustCacheIdx).toBeGreaterThan(rustToolchainIdx);
-    expect(pnpmSetupIdx).toBeGreaterThan(checkoutIdx);
-    expect(nodeSetupIdx).toBeGreaterThan(pnpmSetupIdx);
-    expect(installIdx).toBeGreaterThan(nodeSetupIdx);
     expect(buildCliIdx).toBeGreaterThan(rustCacheIdx);
+    expect(typecheckTestsIdx).toBeGreaterThan(installIdx);
     expect(buildPagesIdx).toBeGreaterThan(installIdx);
     expect(playwrightInstallIdx).toBeGreaterThan(installIdx);
     expect(runE2eIdx).toBeGreaterThan(buildCliIdx);
+    expect(runE2eIdx).toBeGreaterThan(typecheckTestsIdx);
     expect(runE2eIdx).toBeGreaterThan(buildPagesIdx);
     expect(runE2eIdx).toBeGreaterThan(playwrightInstallIdx);
 
-    // Verify all expected E2E test suites are present under tests/e2e/
-    const e2eFiles = fs.readdirSync(path.join(workspaceRoot, "tests/e2e"));
-    expect(e2eFiles).toEqual(
-      expect.arrayContaining([
-        "cli-check.e2e.test.ts",
-        "schema-and-codeowners.e2e.test.ts",
-        "pr-review-workflow.e2e.test.ts",
-        "pages-viewer.e2e.test.ts",
-        "ci-workflow.e2e.test.ts",
-      ]),
-    );
+    // Ensure pnpm test:e2e discovers all suites under tests/e2e/
+    const vitestConfig = fs.readFileSync(path.join(workspaceRoot, "tests/vitest.config.ts"), "utf-8");
+    expect(vitestConfig).toContain("tests/e2e/**/*.e2e.test.ts");
+  });
 
-    // Verify full command parity with root AGENTS.md verification table when present in multi-repo workspace
+  it("keeps Rust, Frontend, and E2E jobs independent and maintains full verification command parity with AGENTS.md", () => {
+    const workflow = loadCiWorkflow();
+
+    // Clear, independent job boundaries so Milestone 3 Tauri desktop checks can be added cleanly
+    for (const jobId of ["rust", "frontend", "e2e"]) {
+      const job = getJob(workflow, jobId);
+      expect(job.needs, `job '${jobId}' should remain independent without cross-job needs`).toBeUndefined();
+    }
+
     const allCiCommands = Object.values(workflow.jobs ?? {})
       .flatMap((job) => getRunCommands(job))
       .join("\n");
 
-    const agentsMdPath = path.resolve(workspaceRoot, "../AGENTS.md");
+    const requiredVerificationCommands = [
+      "cargo check --workspace --all-targets",
+      "cargo clippy --workspace --all-targets -- -D warnings",
+      "cargo test --workspace",
+      "pnpm typecheck",
+      "pnpm lint",
+      "pnpm test",
+      "pnpm build",
+      "cargo build --bin arction-cli",
+      "pnpm exec tsc -p tests/tsconfig.json",
+      "pnpm test:e2e",
+    ];
+
+    for (const cmd of requiredVerificationCommands) {
+      expect(allCiCommands, `expected ci.yml to run verification command '${cmd}'`).toContain(cmd);
+    }
+
+    const agentsMdPath =
+      process.env.ARCTION_AGENTS_MD ?? path.resolve(workspaceRoot, "../AGENTS.md");
     if (fs.existsSync(agentsMdPath)) {
       const agentsMd = fs.readFileSync(agentsMdPath, "utf-8");
-      const tableCommands = [
-        "cargo check --workspace --all-targets",
-        "cargo clippy --workspace --all-targets -- -D warnings",
-        "cargo test --workspace",
-        "pnpm typecheck",
-        "pnpm lint",
-        "pnpm test",
-        "pnpm build",
-        "cargo build --bin arction-cli",
-        "pnpm exec tsc -p tests/tsconfig.json",
-        "pnpm test:e2e",
-      ];
-      for (const cmd of tableCommands) {
+      for (const cmd of requiredVerificationCommands) {
         expect(agentsMd, `expected AGENTS.md to document '${cmd}'`).toContain(cmd);
-        expect(allCiCommands, `expected ci.yml to run AGENTS.md command '${cmd}'`).toContain(cmd);
       }
     }
   });

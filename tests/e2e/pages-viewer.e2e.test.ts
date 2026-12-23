@@ -74,9 +74,12 @@ interface CompiledModelSummary {
   status: string;
   summary: { errors: number; warnings: number };
   model: {
+    functions: Array<{ id: string }>;
+    interfaces: Array<{ id: string; consumers: string[] }>;
     nodes: Array<{ id: string }>;
     networks: Array<{ id: string }>;
     links: Array<{ id: string }>;
+    power_rails: Array<{ id: string }>;
     power_channels: Array<{ id: string }>;
   };
 }
@@ -378,6 +381,192 @@ nodes:
           expect(await page.getByTestId("rf-node-node-front-camera").count()).toBe(0);
 
           // Confirm zero outbound requests even after all interactions
+          expect(outboundRequests).toEqual([]);
+        },
+      );
+    },
+    60_000,
+  );
+
+  it(
+    "verifies all four interactive views, PowerMode switching, N-1 redundancy, nested Allocation bars, inspector drawer, traceability chains, and strict read-only zero-network behavior on ee-arch-example2",
+    async () => {
+      const candidate =
+        process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
+      if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+        return;
+      }
+
+      await withServedPagesSite(
+        {
+          browser,
+          cliBin,
+          tmpPrefix: "arction-pages-4views-",
+          sourceProjectDir: candidate,
+          layoutYaml: `view: communication
+nodes:
+  node-ccu:
+    x: 640
+    y: 180
+`,
+        },
+        async ({ page, compiled, outboundRequests, pageErrors }) => {
+          const tablist = page.getByRole("tablist", { name: /architecture views/i });
+
+          // 1. Switch to Logical Interfaces view
+          await tablist.getByRole("tab", { name: "Logical Interfaces" }).click();
+          await page.waitForSelector(
+            '[data-testid="logical-interfaces-view"][data-layout-ready="true"]',
+          );
+
+          expect(await page.getByTestId("rf-node-fn-camera-capture").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-fn-perception").getAttribute("data-status")).toBe(
+            "warning",
+          );
+          expect(await page.getByTestId("rf-node-fn-cluster-hmi").getAttribute("data-status")).toBe(
+            "ok",
+          );
+          const expectedLogicalEdges = compiled.model.interfaces.reduce(
+            (acc, iface) => acc + iface.consumers.length,
+            0,
+          );
+          await page.waitForFunction(
+            (expected) => document.querySelectorAll(".react-flow__edge").length === expected,
+            expectedLogicalEdges,
+          );
+          expect(await page.locator(".react-flow__edge").count()).toBe(expectedLogicalEdges);
+
+          // Click fn-perception directly on the Logical Interfaces canvas -> opens read-only inspector & highlights upstream/downstream chain
+          await page.getByTestId("rf-node-fn-perception").click();
+          const inspector = page.getByTestId("entity-inspector");
+          expect(await inspector.isVisible()).toBe(true);
+          expect(await inspector.textContent()).toContain("fn-perception");
+          expect(
+            await inspector.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+          ).toBe(0);
+          expect(
+            await page.getByTestId("rf-node-fn-perception").getAttribute("data-trace-role"),
+          ).toBe("selected");
+          expect(
+            await page.getByTestId("rf-node-fn-camera-capture").getAttribute("data-trace-role"),
+          ).toBe("upstream");
+          expect(
+            await page.getByTestId("rf-node-fn-sensor-fusion").getAttribute("data-trace-role"),
+          ).toBe("downstream");
+
+          // Close inspector clears traceability highlight
+          await inspector.getByRole("button", { name: /close inspector/i }).click();
+          expect(await inspector.count()).toBe(0);
+          expect(
+            await page.getByTestId("rf-node-fn-perception").getAttribute("data-trace-role"),
+          ).toBe("none");
+
+          // 2. Switch to Power Topology view
+          await tablist.getByRole("tab", { name: "Power Topology" }).click();
+          await page.waitForSelector(
+            '[data-testid="power-topology-view"][data-layout-ready="true"]',
+          );
+          const powerView = page.getByTestId("power-topology-view");
+
+          // Cascading PowerRail -> PowerChannel -> Node hierarchy & N-1 redundancy indicators
+          expect(await page.getByTestId("rf-node-rail-48v-primary").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-ch-48v-primary-pdu").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-node-pdu-primary").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-ch-zcu-front-adas-12v").isVisible()).toBe(true);
+          expect(await page.getByTestId("rf-node-node-front-camera").isVisible()).toBe(true);
+
+          expect(await page.getByTestId("rf-node-node-ccu").getAttribute("data-redundant")).toBe(
+            "true",
+          );
+          expect(await page.getByTestId("rf-node-node-zcu-front").getAttribute("data-redundant")).toBe(
+            "true",
+          );
+          expect(await page.getByTestId("rf-node-node-zcu-front").textContent()).toContain("N-1");
+          expect(
+            await page.getByTestId("rf-node-node-front-camera").getAttribute("data-redundant"),
+          ).toBe("false");
+
+          // Switch PowerMode to sleep (dark current) and then peak
+          const powerModeSelect = powerView.getByLabel("Power Mode");
+          await powerModeSelect.selectOption("sleep");
+          expect(await powerView.textContent()).toContain("Quiescent / Dark Current");
+          expect(await page.getByTestId("rf-node-rail-48v-primary").textContent()).toContain(
+            "0.021 A",
+          );
+          expect(await page.getByTestId("rf-node-rail-12v-aux").textContent()).toContain("0.018 A");
+
+          await powerModeSelect.selectOption("peak");
+          expect(await page.getByTestId("rf-node-rail-48v-primary").textContent()).toContain(
+            "432.89 W",
+          );
+
+          // Select node-zcu-front from Explorer -> upstream dual 48V rails & PDUs, downstream 12V sensors, dimmed rail-12v-aux
+          await page.locator('[data-testid="search-results"] [data-entity-id="node-zcu-front"] button').click();
+          expect(await inspector.isVisible()).toBe(true);
+          expect(await inspector.textContent()).toContain("N-1 Redundant");
+          expect(
+            await page.getByTestId("rf-node-node-zcu-front").getAttribute("data-trace-role"),
+          ).toBe("selected");
+          expect(
+            await page.getByTestId("rf-node-rail-48v-primary").getAttribute("data-trace-role"),
+          ).toBe("upstream");
+          expect(
+            await page.getByTestId("rf-node-rail-48v-backup").getAttribute("data-trace-role"),
+          ).toBe("upstream");
+          expect(
+            await page.getByTestId("rf-node-node-front-camera").getAttribute("data-trace-role"),
+          ).toBe("downstream");
+          expect(
+            await page.getByTestId("rf-node-rail-12v-aux").getAttribute("data-trace-role"),
+          ).toBe("dimmed");
+          await inspector.getByRole("button", { name: /close inspector/i }).click();
+
+          // 3. Switch to Allocation & Load view
+          await tablist.getByRole("tab", { name: "Allocation & Load" }).click();
+          await page.waitForSelector(
+            '[data-testid="allocation-load-view"][data-layout-ready="true"]',
+          );
+
+          const ccuContainer = page.getByTestId("rf-node-node-ccu");
+          const adasPart = page.getByTestId("rf-node-part-adas-soc");
+          const perceptionCard = page.getByTestId("rf-node-fn-perception");
+
+          expect(await ccuContainer.getAttribute("data-status")).toBe("warning");
+          expect(await adasPart.getAttribute("data-parent-id")).toBe("node-ccu");
+          expect(await adasPart.getAttribute("data-status")).toBe("warning");
+          expect(await perceptionCard.getAttribute("data-parent-id")).toBe("part-adas-soc");
+
+          // Multi-dimensional compute utilization bars (CPU, RAM, Flash, NPU) on part-adas-soc
+          const adasBars = adasPart.getByRole("progressbar");
+          expect(await adasBars.count()).toBe(4);
+          expect(await adasPart.locator('[data-dimension="npu_tops"]').getAttribute("data-status")).toBe(
+            "warning",
+          );
+          expect(await adasPart.locator('[data-dimension="cpu_cores"]').getAttribute("data-status")).toBe(
+            "ok",
+          );
+          expect(await adasPart.textContent()).toContain("76.0%");
+
+          // Select part-adas-soc from Explorer -> inspector shows compute_partition_budget_warning & highlights node-ccu upstream / fn-perception downstream
+          await page.locator('[data-testid="search-results"] [data-entity-id="part-adas-soc"] button').click();
+          expect(await inspector.isVisible()).toBe(true);
+          expect(await inspector.textContent()).toContain("compute_partition_budget_warning");
+          expect(await adasPart.getAttribute("data-trace-role")).toBe("selected");
+          expect(await ccuContainer.getAttribute("data-trace-role")).toBe("upstream");
+          expect(await perceptionCard.getAttribute("data-trace-role")).toBe("downstream");
+          expect(
+            await page.getByTestId("rf-node-node-bms-ecu").getAttribute("data-trace-role"),
+          ).toBe("dimmed");
+
+          // 4. Switch back to Communication Topology & verify strict read-only + zero outbound requests
+          await tablist.getByRole("tab", { name: "Communication Topology" }).click();
+          await page.waitForSelector(
+            '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+          );
+          expect(
+            await page.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+          ).toBe(0);
+          expect(pageErrors).toEqual([]);
           expect(outboundRequests).toEqual([]);
         },
       );

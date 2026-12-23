@@ -19,6 +19,7 @@ import {
 } from "./communicationLayout";
 import { formatBandwidthUtilization, statusBadgeClass } from "./format";
 import type { FilterCriteria } from "./search";
+import type { TraceabilityChain } from "./traceability";
 import type { PagesModelBundle } from "./types";
 
 interface TopologyNodeFrameProps {
@@ -34,6 +35,7 @@ function TopologyNodeFrame({ data, roleClass, children }: TopologyNodeFrameProps
     `arction-rf-node--status-${data.status}`,
     data.isContext ? "arction-rf-node--context" : "",
     data.isHighlighted ? "arction-rf-node--highlighted" : "",
+    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -46,6 +48,7 @@ function TopologyNodeFrame({ data, roleClass, children }: TopologyNodeFrameProps
       data-node-role={data.role}
       data-status={data.status}
       data-highlighted={data.isHighlighted ? "true" : "false"}
+      data-trace-role={data.traceRole}
       data-layout-source={data.layoutSource}
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
@@ -108,6 +111,7 @@ export interface CommunicationTopologyViewProps {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
+  traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
 }
@@ -116,6 +120,7 @@ export function CommunicationTopologyView({
   model,
   filter,
   selectedEntityId = null,
+  traceChain = null,
   readonly,
   onSelectEntity,
 }: CommunicationTopologyViewProps) {
@@ -171,8 +176,14 @@ export function CommunicationTopologyView({
   }, [graphInput, layoutOverride]);
 
   const displayedGraph = useMemo(
-    () => applyCommunicationHighlights(layoutState, filter.query, selectedEntityId),
-    [layoutState, filter.query, selectedEntityId],
+    () =>
+      applyCommunicationHighlights(
+        layoutState,
+        filter.query,
+        selectedEntityId,
+        traceChain,
+      ),
+    [layoutState, filter.query, selectedEntityId, traceChain],
   );
 
   return (
@@ -197,6 +208,7 @@ export function CommunicationTopologyView({
         deleteKeyCode={readonly ? null : "Backspace"}
         onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
         onEdgeClick={(_event, edge) => onSelectEntity?.(edge.id)}
+        onPaneClick={() => onSelectEntity?.(null)}
       >
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />

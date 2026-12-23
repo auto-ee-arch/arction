@@ -1,19 +1,40 @@
 import { useMemo, useState } from "react";
+import { AllocationLoadView } from "./AllocationLoadView";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
+import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 import { statusBadgeClass } from "./format";
+import { LogicalInterfacesView } from "./LogicalInterfacesView";
+import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
+import { computeTraceabilityChain } from "./traceability";
 import type { PagesModelBundle } from "./types";
 import "./styles.css";
 
 export * from "./types";
 export * from "./format";
 export * from "./search";
+export * from "./traceability";
 export * from "./communicationLayout";
+export * from "./logicalLayout";
+export * from "./powerLayout";
+export * from "./allocationLayout";
+export { AllocationLoadView } from "./AllocationLoadView";
 export { BudgetDashboard } from "./BudgetDashboard";
 export { CommunicationTopologyView } from "./CommunicationTopologyView";
+export { EntityInspectorDrawer } from "./EntityInspectorDrawer";
+export { LogicalInterfacesView } from "./LogicalInterfacesView";
+export { PowerTopologyView } from "./PowerTopologyView";
 
 export type ArctionShellMode = "readonly" | "desktop";
+export type ArctionViewId = "logical" | "communication" | "power" | "allocation";
+
+const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
+  { id: "logical", label: "Logical Interfaces" },
+  { id: "communication", label: "Communication Topology" },
+  { id: "power", label: "Power Topology" },
+  { id: "allocation", label: "Allocation & Load" },
+];
 
 export interface ArctionShellProps {
   mode: ArctionShellMode;
@@ -21,6 +42,7 @@ export interface ArctionShellProps {
   model?: PagesModelBundle | null;
   loading?: boolean;
   error?: string | null;
+  initialView?: ArctionViewId;
 }
 
 export function ArctionShell({
@@ -29,11 +51,14 @@ export function ArctionShell({
   model = null,
   loading = false,
   error = null,
+  initialView = "communication",
 }: ArctionShellProps) {
+  const [activeView, setActiveView] = useState<ArctionViewId>(initialView);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDomain, setSelectedDomain] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
 
   const entityIndex = useMemo(
     () => (model ? buildEntityIndex(model) : []),
@@ -53,6 +78,25 @@ export function ArctionShell({
     () => filterEntities(entityIndex, filterCriteria),
     [entityIndex, filterCriteria],
   );
+
+  const traceChain = useMemo(
+    () => (model ? computeTraceabilityChain(model, selectedEntityId) : null),
+    [model, selectedEntityId],
+  );
+
+  const powerModes = useMemo(() => {
+    if (!model) return [];
+    return model.budgets.power.power_modes.length > 0
+      ? model.budgets.power.power_modes
+      : model.power_modes;
+  }, [model]);
+
+  const activePowerMode = useMemo(() => {
+    if (selectedPowerMode && powerModes.includes(selectedPowerMode)) {
+      return selectedPowerMode;
+    }
+    return powerModes.includes("normal") ? "normal" : (powerModes[0] ?? "normal");
+  }, [selectedPowerMode, powerModes]);
 
   const displayName = model?.project.name ?? projectName;
   const modeLabel = mode === "readonly" ? "Read-Only Viewer" : "Desktop IDE";
@@ -187,22 +231,110 @@ export function ArctionShell({
 
         <section className="arction-canvas-area" aria-label="Architecture Diagram">
           <div className="arction-view-bar">
-            <span className="arction-view-tab">Communication Topology</span>
-            <span className="arction-muted">
-              {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
-              {model.model.links.length} Links
+            <div className="arction-view-tabs" role="tablist" aria-label="Architecture Views">
+              {VIEW_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeView === tab.id}
+                  className={`arction-view-tab-btn${
+                    activeView === tab.id ? " arction-view-tab-btn--active" : ""
+                  }`}
+                  onClick={() => setActiveView(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <span className="arction-muted arction-view-stats">
+              {activeView === "logical" && (
+                <>
+                  {model.model.functions.length} LogicalFunctions ·{" "}
+                  {model.model.interfaces.length} Interfaces
+                </>
+              )}
+              {activeView === "communication" && (
+                <>
+                  {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
+                  {model.model.links.length} Links
+                </>
+              )}
+              {activeView === "power" && (
+                <>
+                  {model.model.power_rails.length} PowerRails ·{" "}
+                  {model.model.power_channels.length} PowerChannels
+                </>
+              )}
+              {activeView === "allocation" && (
+                <>
+                  {model.model.nodes.length} Nodes ·{" "}
+                  {model.model.function_allocations.length} Allocations
+                </>
+              )}
             </span>
           </div>
-          <CommunicationTopologyView
-            model={model}
-            filter={filterCriteria}
-            selectedEntityId={selectedEntityId}
-            readonly={mode === "readonly"}
-            onSelectEntity={setSelectedEntityId}
-          />
+
+          {activeView === "communication" && (
+            <CommunicationTopologyView
+              model={model}
+              filter={filterCriteria}
+              selectedEntityId={selectedEntityId}
+              traceChain={traceChain}
+              readonly={mode === "readonly"}
+              onSelectEntity={setSelectedEntityId}
+            />
+          )}
+          {activeView === "logical" && (
+            <LogicalInterfacesView
+              model={model}
+              filter={filterCriteria}
+              selectedEntityId={selectedEntityId}
+              traceChain={traceChain}
+              readonly={mode === "readonly"}
+              onSelectEntity={setSelectedEntityId}
+            />
+          )}
+          {activeView === "power" && (
+            <PowerTopologyView
+              model={model}
+              filter={filterCriteria}
+              activePowerMode={activePowerMode}
+              onPowerModeChange={setSelectedPowerMode}
+              selectedEntityId={selectedEntityId}
+              traceChain={traceChain}
+              readonly={mode === "readonly"}
+              onSelectEntity={setSelectedEntityId}
+            />
+          )}
+          {activeView === "allocation" && (
+            <AllocationLoadView
+              model={model}
+              filter={filterCriteria}
+              selectedEntityId={selectedEntityId}
+              traceChain={traceChain}
+              readonly={mode === "readonly"}
+              onSelectEntity={setSelectedEntityId}
+            />
+          )}
+
+          {selectedEntityId && (
+            <EntityInspectorDrawer
+              model={model}
+              entityId={selectedEntityId}
+              activePowerMode={activePowerMode}
+              traceChain={traceChain}
+              onSelectEntity={setSelectedEntityId}
+              onClose={() => setSelectedEntityId(null)}
+            />
+          )}
         </section>
 
-        <BudgetDashboard model={model} />
+        <BudgetDashboard
+          model={model}
+          powerMode={activePowerMode}
+          onPowerModeChange={setSelectedPowerMode}
+        />
       </div>
     </main>
   );

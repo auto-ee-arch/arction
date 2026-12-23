@@ -1,0 +1,594 @@
+import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import { resolveEntityOwner } from "./search";
+import {
+  getDiagnosticStatus,
+  worstStatus,
+  type TraceabilityChain,
+} from "./traceability";
+import type {
+  CheckStatus,
+  ComputeDimensionUtilization,
+  PagesModelBundle,
+} from "./types";
+
+export interface EntityInspectorDrawerProps {
+  model: PagesModelBundle;
+  entityId: string;
+  activePowerMode: string;
+  traceChain: TraceabilityChain | null;
+  onSelectEntity: (entityId: string) => void;
+  onClose: () => void;
+}
+
+interface InspectedEntityInfo {
+  id: string;
+  name: string;
+  kindLabel: string;
+  layer: string;
+  domain?: string;
+  owner?: string;
+  sourceFile?: string;
+  description?: string;
+  status: CheckStatus;
+  details: Array<{ label: string; value: string }>;
+  computeDimensions?: Record<string, ComputeDimensionUtilization>;
+}
+
+const COMPUTE_DIMENSION_LABELS: Record<string, { label: string; unit: string }> = {
+  cpu_cores: { label: "CPU", unit: "cores" },
+  ram_mb: { label: "RAM", unit: "MB" },
+  flash_mb: { label: "Flash", unit: "MB" },
+  npu_tops: { label: "NPU", unit: "TOPS" },
+};
+
+function findEntityLabel(bundle: PagesModelBundle, id: string): string {
+  const fn = bundle.model.functions.find((item) => item.id === id);
+  if (fn) return fn.name;
+  const iface = bundle.model.interfaces.find((item) => item.id === id);
+  if (iface) return iface.name;
+  for (const node of bundle.model.nodes) {
+    if (node.id === id) return node.name;
+    const part = node.partitions.find((p) => p.id === id);
+    if (part) return part.name;
+  }
+  const net = bundle.model.networks.find((item) => item.id === id);
+  if (net) return net.name;
+  const link = bundle.model.links.find((item) => item.id === id);
+  if (link) return link.name;
+  const rail = bundle.model.power_rails.find((item) => item.id === id);
+  if (rail) return rail.name;
+  const ch = bundle.model.power_channels.find((item) => item.id === id);
+  if (ch) return ch.name;
+  const alloc = bundle.model.function_allocations.find((item) => item.id === id);
+  if (alloc) return alloc.id;
+  const route = bundle.model.interface_routes.find((item) => item.id === id);
+  if (route) return route.id;
+  return id;
+}
+
+function resolveInspectedEntity(
+  bundle: PagesModelBundle,
+  entityId: string,
+  activePowerMode: string,
+): InspectedEntityInfo | null {
+  const diagStatus = getDiagnosticStatus(bundle, entityId);
+
+  const fn = bundle.model.functions.find((item) => item.id === entityId);
+  if (fn) {
+    const alloc = bundle.model.function_allocations.find((a) => a.function === fn.id);
+    const details: Array<{ label: string; value: string }> = [];
+    if (alloc) {
+      details.push({
+        label: "Allocated Host",
+        value: alloc.partition ? `${alloc.node} / ${alloc.partition}` : alloc.node,
+      });
+    } else {
+      details.push({ label: "Allocated Host", value: "Unallocated" });
+    }
+    if (fn.compute_demand) {
+      const demandParts: string[] = [];
+      if (fn.compute_demand.cpu_cores != null) demandParts.push(`${fn.compute_demand.cpu_cores} cores`);
+      if (fn.compute_demand.ram_mb != null) demandParts.push(`${fn.compute_demand.ram_mb} MB RAM`);
+      if (fn.compute_demand.flash_mb != null) demandParts.push(`${fn.compute_demand.flash_mb} MB Flash`);
+      if (fn.compute_demand.npu_tops != null) demandParts.push(`${fn.compute_demand.npu_tops} TOPS NPU`);
+      if (demandParts.length > 0) {
+        details.push({ label: "Compute Demand", value: demandParts.join(" · ") });
+      }
+    }
+    const hostBudget = alloc ? bundle.budgets.compute.nodes[alloc.node] : undefined;
+    const hostStatus = alloc?.partition
+      ? hostBudget?.partitions[alloc.partition]?.status
+      : hostBudget?.status;
+
+    return {
+      id: fn.id,
+      name: fn.name,
+      kindLabel: "LogicalFunction",
+      layer: "logical",
+      domain: fn.domain ?? undefined,
+      owner: resolveEntityOwner(fn, bundle),
+      sourceFile: fn.source_file,
+      description: fn.description ?? undefined,
+      status: worstStatus(diagStatus, hostStatus),
+      details,
+    };
+  }
+
+  const iface = bundle.model.interfaces.find((item) => item.id === entityId);
+  if (iface) {
+    const route = bundle.budgets.network.routes[iface.id];
+    const details: Array<{ label: string; value: string }> = [
+      { label: "Interface Type", value: iface.kind === "signal" ? "Signal" : "Service" },
+      { label: "Producer", value: iface.producer ?? "none" },
+      { label: "Consumers", value: iface.consumers.length > 0 ? iface.consumers.join(", ") : "none" },
+    ];
+    let routeStatus: CheckStatus = "ok";
+    if (route) {
+      details.push({ label: "Routing Mode", value: route.kind.replace(/_/g, " ") });
+      details.push({
+        label: "Traffic Profile",
+        value: `avg ${route.avg_mbps.toFixed(2)} Mbps · peak ${route.peak_mbps.toFixed(2)} Mbps`,
+      });
+      if (route.traversed_networks.length > 0) {
+        details.push({ label: "Traversed Networks", value: route.traversed_networks.join(", ") });
+        for (const netId of route.traversed_networks) {
+          routeStatus = worstStatus(routeStatus, bundle.budgets.network.networks[netId]?.status);
+        }
+      }
+      if (route.traversed_links.length > 0) {
+        details.push({ label: "Traversed Links", value: route.traversed_links.join(", ") });
+        for (const linkId of route.traversed_links) {
+          routeStatus = worstStatus(routeStatus, bundle.budgets.network.links[linkId]?.status);
+        }
+      }
+    }
+    return {
+      id: iface.id,
+      name: iface.name,
+      kindLabel: "Interface",
+      layer: "logical",
+      domain: iface.domain ?? undefined,
+      owner: resolveEntityOwner(iface, bundle),
+      sourceFile: iface.source_file,
+      description: iface.description ?? undefined,
+      status: worstStatus(diagStatus, routeStatus),
+      details,
+    };
+  }
+
+  for (const node of bundle.model.nodes) {
+    if (node.id === entityId) {
+      const computeUtil = bundle.budgets.compute.nodes[node.id];
+      const feedingChannels = bundle.model.power_channels.filter((ch) =>
+        ch.targets.includes(node.id),
+      );
+      const draw = node.power_draw[activePowerMode];
+      const details: Array<{ label: string; value: string }> = [
+        { label: "Hardware Kind", value: node.kind.replace(/_/g, " ") },
+      ];
+      if (node.voltage_v != null) {
+        details.push({ label: "Nominal Voltage", value: `${node.voltage_v.toFixed(0)} V` });
+      }
+      if (draw) {
+        const drawParts: string[] = [];
+        if (draw.power_w != null) drawParts.push(`${draw.power_w.toFixed(2)} W`);
+        if (draw.current_a != null) drawParts.push(`${draw.current_a.toFixed(3)} A`);
+        if (drawParts.length > 0) {
+          details.push({ label: `Power Draw (${activePowerMode})`, value: drawParts.join(" · ") });
+        }
+      }
+      if (feedingChannels.length >= 2) {
+        const hasShared = feedingChannels.some(
+          (ch) => ch.share_ratio != null && ch.share_ratio < 1,
+        );
+        details.push({
+          label: "Power Redundancy",
+          value: hasShared
+            ? `Dual-Fed Shared (${feedingChannels.map((c) => c.id).join(", ")})`
+            : `N-1 Redundant (${feedingChannels.length} feeds: ${feedingChannels.map((c) => c.id).join(", ")})`,
+        });
+      }
+      if (node.partitions.length > 0) {
+        details.push({
+          label: "ComputePartitions",
+          value: node.partitions.map((p) => p.id).join(", "),
+        });
+      }
+
+      return {
+        id: node.id,
+        name: node.name,
+        kindLabel: "Node",
+        layer: "physical",
+        domain: node.domain ?? undefined,
+        owner: resolveEntityOwner(node, bundle),
+        sourceFile: node.source_file,
+        description: node.description ?? undefined,
+        status: worstStatus(diagStatus, computeUtil?.status),
+        details,
+        computeDimensions: computeUtil?.dimensions,
+      };
+    }
+
+    const part = node.partitions.find((p) => p.id === entityId);
+    if (part) {
+      const partUtil = bundle.budgets.compute.nodes[node.id]?.partitions[part.id];
+      return {
+        id: part.id,
+        name: part.name,
+        kindLabel: "ComputePartition",
+        layer: "physical",
+        domain: node.domain ?? undefined,
+        owner: resolveEntityOwner(node, bundle),
+        sourceFile: node.source_file,
+        description: part.description ?? undefined,
+        status: worstStatus(diagStatus, partUtil?.status),
+        details: [
+          { label: "Parent Node", value: `${node.name} (${node.id})` },
+          {
+            label: "Peak Utilization",
+            value: formatPct(partUtil?.max_utilization_pct),
+          },
+        ],
+        computeDimensions: partUtil?.dimensions,
+      };
+    }
+  }
+
+  const net = bundle.model.networks.find((item) => item.id === entityId);
+  if (net) {
+    const util = bundle.budgets.network.networks[net.id];
+    return {
+      id: net.id,
+      name: net.name,
+      kindLabel: "Network",
+      layer: "physical",
+      domain: net.domain ?? undefined,
+      owner: resolveEntityOwner(net, bundle),
+      sourceFile: net.source_file,
+      description: net.description ?? undefined,
+      status: worstStatus(diagStatus, util?.status),
+      details: [
+        { label: "Technology", value: (net.technology ?? "network").replace(/_/g, " ") },
+        {
+          label: "Peak Bandwidth",
+          value: util
+            ? `${util.peak_mbps.toFixed(2)} / ${formatBandwidthLimit(util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
+            : formatBandwidthLimit(net.max_bandwidth_mbps),
+        },
+        {
+          label: "Routed Interfaces",
+          value: util && util.interfaces.length > 0 ? util.interfaces.join(", ") : "none",
+        },
+      ],
+    };
+  }
+
+  const link = bundle.model.links.find((item) => item.id === entityId);
+  if (link) {
+    const util = bundle.budgets.network.links[link.id];
+    return {
+      id: link.id,
+      name: link.name,
+      kindLabel: "Link",
+      layer: "physical",
+      domain: link.domain ?? undefined,
+      owner: resolveEntityOwner(link, bundle),
+      sourceFile: link.source_file,
+      description: link.description ?? undefined,
+      status: worstStatus(diagStatus, util?.status),
+      details: [
+        {
+          label: "Endpoints",
+          value: `${link.from_node} -> ${link.to_node ?? link.network ?? "?"}`,
+        },
+        {
+          label: "Peak Bandwidth",
+          value: util
+            ? `${util.peak_mbps.toFixed(2)} / ${formatBandwidthLimit(util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
+            : formatBandwidthLimit(link.max_bandwidth_mbps),
+        },
+      ],
+    };
+  }
+
+  const rail = bundle.model.power_rails.find((item) => item.id === entityId);
+  if (rail) {
+    const util = bundle.budgets.power.rails[rail.id];
+    const modeUtil = util?.modes[activePowerMode];
+    return {
+      id: rail.id,
+      name: rail.name,
+      kindLabel: "PowerRail",
+      layer: "physical",
+      domain: rail.domain ?? undefined,
+      owner: resolveEntityOwner(rail, bundle),
+      sourceFile: rail.source_file,
+      description: rail.description ?? undefined,
+      status: worstStatus(diagStatus, modeUtil?.status ?? util?.status),
+      details: [
+        { label: "Voltage", value: `${rail.voltage_v.toFixed(0)} V` },
+        {
+          label: `Load (${activePowerMode})`,
+          value: modeUtil
+            ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+            : "n/a",
+        },
+      ],
+    };
+  }
+
+  const ch = bundle.model.power_channels.find((item) => item.id === entityId);
+  if (ch) {
+    const util = bundle.budgets.power.channels[ch.id];
+    const modeUtil = util?.modes[activePowerMode];
+    const details: Array<{ label: string; value: string }> = [
+      { label: "Source", value: ch.source },
+      { label: "Targets", value: ch.targets.join(", ") },
+      {
+        label: `Load (${activePowerMode})`,
+        value: modeUtil
+          ? `${modeUtil.power_w.toFixed(2)} W${modeUtil.current_a != null ? ` · ${modeUtil.current_a.toFixed(3)} A` : ""} (${formatPct(modeUtil.utilization_pct)})`
+          : "n/a",
+      },
+    ];
+    if (ch.efficiency != null && ch.efficiency < 1) {
+      details.push({ label: "DC-DC Efficiency", value: `${(ch.efficiency * 100).toFixed(0)}%` });
+    }
+    if (ch.share_ratio != null) {
+      details.push({ label: "Share Ratio", value: `${(ch.share_ratio * 100).toFixed(0)}%` });
+    }
+    return {
+      id: ch.id,
+      name: ch.name,
+      kindLabel: "PowerChannel",
+      layer: "physical",
+      domain: ch.domain ?? undefined,
+      owner: resolveEntityOwner(ch, bundle),
+      sourceFile: ch.source_file,
+      description: ch.description ?? undefined,
+      status: worstStatus(diagStatus, modeUtil?.status ?? util?.status),
+      details,
+    };
+  }
+
+  const alloc = bundle.model.function_allocations.find((item) => item.id === entityId);
+  if (alloc) {
+    return {
+      id: alloc.id,
+      name: `${alloc.function} -> ${alloc.partition ? `${alloc.node}/${alloc.partition}` : alloc.node}`,
+      kindLabel: "FunctionAllocation",
+      layer: "allocation",
+      domain: alloc.domain ?? undefined,
+      owner: resolveEntityOwner(alloc, bundle),
+      sourceFile: alloc.source_file,
+      status: diagStatus,
+      details: [
+        { label: "LogicalFunction", value: alloc.function },
+        { label: "Target Node", value: alloc.node },
+        ...(alloc.partition ? [{ label: "ComputePartition", value: alloc.partition }] : []),
+      ],
+    };
+  }
+
+  const route = bundle.model.interface_routes.find((item) => item.id === entityId);
+  if (route) {
+    return {
+      id: route.id,
+      name: `${route.interface} Route`,
+      kindLabel: "InterfaceRoute",
+      layer: "allocation",
+      domain: route.domain ?? undefined,
+      owner: resolveEntityOwner(route, bundle),
+      sourceFile: route.source_file,
+      status: diagStatus,
+      details: [
+        { label: "Interface", value: route.interface },
+        { label: "Explicit Path", value: route.path.join(" -> ") },
+      ],
+    };
+  }
+
+  return null;
+}
+
+export function EntityInspectorDrawer({
+  model,
+  entityId,
+  activePowerMode,
+  traceChain,
+  onSelectEntity,
+  onClose,
+}: EntityInspectorDrawerProps) {
+  const info = resolveInspectedEntity(model, entityId, activePowerMode);
+  if (!info) {
+    return null;
+  }
+
+  const diagnostics = model.diagnostics.filter((d) => d.entity_id === entityId);
+  const upstreamIds = traceChain ? Array.from(traceChain.upstream).sort() : [];
+  const downstreamIds = traceChain ? Array.from(traceChain.downstream).sort() : [];
+  const relatedIds = traceChain ? traceChain.directRelated : [];
+  const ownerTeam = info.owner
+    ? model.model.teams.find((t) => t.id === info.owner)
+    : undefined;
+
+  return (
+    <aside
+      className="arction-inspector"
+      data-testid="entity-inspector"
+      data-entity-id={info.id}
+      aria-label="Entity Inspector"
+    >
+      <div className="arction-inspector__header">
+        <div className="arction-inspector__title-block">
+          <div className="arction-inspector__badges">
+            <span className="arction-inspector__kind">{info.kindLabel}</span>
+            <span className={statusBadgeClass(info.status)}>{info.status}</span>
+          </div>
+          <h3>{info.name}</h3>
+          <div className="arction-mono arction-muted arction-inspector__id">{info.id}</div>
+        </div>
+        <button
+          type="button"
+          className="arction-inspector__close"
+          aria-label="Close inspector"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="arction-inspector__body">
+        {info.description && <p className="arction-inspector__desc">{info.description}</p>}
+
+        <dl className="arction-inspector__meta">
+          {info.domain && (
+            <div>
+              <dt>Domain</dt>
+              <dd className="arction-mono">{info.domain}</dd>
+            </div>
+          )}
+          {info.owner && (
+            <div>
+              <dt>Owner</dt>
+              <dd>
+                <span className="arction-mono">{info.owner}</span>
+                {ownerTeam?.github_team ? ` (${ownerTeam.github_team})` : ""}
+              </dd>
+            </div>
+          )}
+          {info.sourceFile && (
+            <div>
+              <dt>Source File</dt>
+              <dd className="arction-mono">{info.sourceFile}</dd>
+            </div>
+          )}
+          {info.details.map((row) => (
+            <div key={row.label}>
+              <dt>{row.label}</dt>
+              <dd className="arction-mono">{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {info.computeDimensions && Object.keys(info.computeDimensions).length > 0 && (
+          <div className="arction-inspector__section">
+            <h4>Compute Utilization</h4>
+            <div className="arction-dim-bars">
+              {Object.entries(info.computeDimensions).map(([dimKey, dim]) => {
+                const meta = COMPUTE_DIMENSION_LABELS[dimKey] ?? { label: dimKey, unit: "" };
+                const pct = dim.utilization_pct ?? 0;
+                return (
+                  <div key={dimKey} className="arction-dim-bar">
+                    <div className="arction-dim-bar__head">
+                      <span>{meta.label}</span>
+                      <span className="arction-mono">
+                        {dim.demand.toFixed(1)}
+                        {dim.capacity != null ? ` / ${dim.capacity.toFixed(1)}` : ""}{" "}
+                        {meta.unit} ({formatPct(dim.utilization_pct)})
+                      </span>
+                    </div>
+                    <div className="arction-dim-bar__track">
+                      <div
+                        className={`arction-dim-bar__fill arction-dim-bar__fill--${dim.status}`}
+                        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {diagnostics.length > 0 && (
+          <div className="arction-inspector__section" data-testid="inspector-diagnostics">
+            <h4>Diagnostics ({diagnostics.length})</h4>
+            <ul className="arction-diagnostics-list">
+              {diagnostics.map((diag, idx) => (
+                <li
+                  key={`${diag.code}-${idx}`}
+                  className={`arction-diag arction-diag--${diag.severity}`}
+                >
+                  <div className="arction-diag__head">
+                    <span
+                      className={statusBadgeClass(
+                        diag.severity === "error" ? "error" : "warning",
+                      )}
+                    >
+                      {diag.severity}
+                    </span>
+                    <span className="arction-mono">{diag.code}</span>
+                  </div>
+                  <p className="arction-diag__msg">{diag.message}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="arction-inspector__section" data-testid="inspector-upstream">
+          <h4>Upstream Dependencies ({upstreamIds.length})</h4>
+          {upstreamIds.length === 0 ? (
+            <p className="arction-muted arction-inspector__empty">No upstream dependencies.</p>
+          ) : (
+            <div className="arction-trace-chips">
+              {upstreamIds.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="arction-trace-chip arction-trace-chip--upstream"
+                  onClick={() => onSelectEntity(id)}
+                >
+                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                  <span className="arction-mono arction-trace-chip__id">{id}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="arction-inspector__section" data-testid="inspector-downstream">
+          <h4>Downstream Impact ({downstreamIds.length})</h4>
+          {downstreamIds.length === 0 ? (
+            <p className="arction-muted arction-inspector__empty">No downstream impact.</p>
+          ) : (
+            <div className="arction-trace-chips">
+              {downstreamIds.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="arction-trace-chip arction-trace-chip--downstream"
+                  onClick={() => onSelectEntity(id)}
+                >
+                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                  <span className="arction-mono arction-trace-chip__id">{id}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {relatedIds.length > 0 && (
+          <div className="arction-inspector__section" data-testid="inspector-related">
+            <h4>Related Elements ({relatedIds.length})</h4>
+            <div className="arction-trace-chips">
+              {relatedIds.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="arction-trace-chip arction-trace-chip--related"
+                  onClick={() => onSelectEntity(id)}
+                >
+                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                  <span className="arction-mono arction-trace-chip__id">{id}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

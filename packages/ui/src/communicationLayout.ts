@@ -2,6 +2,15 @@ import type { Edge, Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
 import { formatPct } from "./format";
 import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
+import {
+  getDiagnosticStatus,
+  getEdgeTraceRole,
+  getEntityTraceRole,
+  traceStrokeColor,
+  worstStatus,
+  type TraceabilityChain,
+  type TraceRole,
+} from "./traceability";
 import type { CheckStatus, PagesModelBundle, ViewLayout } from "./types";
 
 const DEFAULT_NODE_WIDTH = 228;
@@ -25,6 +34,7 @@ export interface CommunicationNodeData extends Record<string, unknown> {
   peakUtilizationPct?: number | null;
   isContext: boolean;
   isHighlighted: boolean;
+  traceRole: TraceRole;
   layoutSource: "auto" | "override";
   layoutX: number;
   layoutY: number;
@@ -41,6 +51,7 @@ export interface CommunicationEdgeData extends Record<string, unknown> {
   maxBandwidthMbps?: number | null;
   peakUtilizationPct?: number | null;
   isHighlighted: boolean;
+  traceRole: TraceRole;
 }
 
 export type CommunicationFlowNode = Node<CommunicationNodeData>;
@@ -156,7 +167,10 @@ export function buildCommunicationGraph(
     }
 
     const util = bundle.budgets.network.links[link.id];
-    const status: CheckStatus = util?.status ?? "ok";
+    const status: CheckStatus = worstStatus(
+      util?.status,
+      getDiagnosticStatus(bundle, link.id),
+    );
     const stroke = statusStrokeColor(status);
 
     edges.push({
@@ -189,6 +203,7 @@ export function buildCommunicationGraph(
         maxBandwidthMbps: util?.max_bandwidth_mbps ?? link.max_bandwidth_mbps ?? null,
         peakUtilizationPct: util?.peak_utilization_pct ?? null,
         isHighlighted: false,
+        traceRole: "none",
       },
     });
   }
@@ -203,7 +218,10 @@ export function buildCommunicationGraph(
     }
     const owner = ownerById.get(node.id);
     const computeUtil = bundle.budgets.compute.nodes[node.id];
-    const status: CheckStatus = computeUtil?.status ?? "ok";
+    const status: CheckStatus = worstStatus(
+      computeUtil?.status,
+      getDiagnosticStatus(bundle, node.id),
+    );
 
     nodes.push({
       id: node.id,
@@ -221,6 +239,7 @@ export function buildCommunicationGraph(
         status,
         isContext: !directVertexIds.has(node.id),
         isHighlighted: false,
+        traceRole: "none",
         layoutSource: "auto",
         layoutX: 0,
         layoutY: 0,
@@ -237,7 +256,10 @@ export function buildCommunicationGraph(
     }
     const owner = ownerById.get(net.id);
     const netUtil = bundle.budgets.network.networks[net.id];
-    const status: CheckStatus = netUtil?.status ?? "ok";
+    const status: CheckStatus = worstStatus(
+      netUtil?.status,
+      getDiagnosticStatus(bundle, net.id),
+    );
 
     nodes.push({
       id: net.id,
@@ -259,6 +281,7 @@ export function buildCommunicationGraph(
         peakUtilizationPct: netUtil?.peak_utilization_pct ?? null,
         isContext: !directVertexIds.has(net.id),
         isHighlighted: false,
+        traceRole: "none",
         layoutSource: "auto",
         layoutX: 0,
         layoutY: 0,
@@ -275,17 +298,29 @@ export function applyCommunicationHighlights(
   layout: CommunicationGraphLayout,
   query: string,
   selectedEntityId?: string | null,
+  traceChain?: TraceabilityChain | null,
 ): CommunicationGraphLayout {
   const trimmedQuery = query.trim();
 
   const nodes = layout.nodes.map((node) => {
+    const traceRole = getEntityTraceRole(node.id, traceChain);
+    const isTraceActive =
+      traceRole === "selected" ||
+      traceRole === "upstream" ||
+      traceRole === "downstream" ||
+      traceRole === "both" ||
+      traceRole === "related";
     const isHighlighted =
       selectedEntityId === node.id ||
+      isTraceActive ||
       matchesSearchText(
         [node.id, node.data.name, node.data.subtitle, node.data.domain, node.data.owner],
         trimmedQuery,
       );
-    if (node.data.isHighlighted === isHighlighted) {
+    if (
+      node.data.isHighlighted === isHighlighted &&
+      node.data.traceRole === traceRole
+    ) {
       return node;
     }
     return {
@@ -293,6 +328,7 @@ export function applyCommunicationHighlights(
       data: {
         ...node.data,
         isHighlighted,
+        traceRole,
       },
     };
   });
@@ -300,24 +336,46 @@ export function applyCommunicationHighlights(
   const edges = layout.edges.map((edge) => {
     const data = edge.data;
     const status: CheckStatus = data?.status ?? "ok";
-    const isHighlighted =
-      selectedEntityId === edge.id ||
-      matchesSearchText(
-        [edge.id, data?.name, edge.source, edge.target, data?.domain, data?.owner],
-        trimmedQuery,
-      );
+    const traceRole = getEdgeTraceRole(edge.id, edge.source, edge.target, traceChain);
+    const isTraceActive =
+      traceRole === "selected" ||
+      traceRole === "upstream" ||
+      traceRole === "downstream" ||
+      traceRole === "both" ||
+      traceRole === "related";
+    const isSearchMatch = matchesSearchText(
+      [edge.id, data?.name, edge.source, edge.target, data?.domain, data?.owner],
+      trimmedQuery,
+    );
+    const isHighlighted = selectedEntityId === edge.id || isTraceActive || isSearchMatch;
+    const baseStroke = statusStrokeColor(status);
+    const stroke = isTraceActive
+      ? traceStrokeColor(traceRole, baseStroke)
+      : isHighlighted
+        ? "#38bdf8"
+        : baseStroke;
+
+    const classNames = [
+      isHighlighted ? "arction-rf-edge--highlighted" : "",
+      traceRole !== "none" ? `arction-rf-edge--trace-${traceRole}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
     return {
       ...edge,
-      className: isHighlighted ? "arction-rf-edge--highlighted" : undefined,
+      className: classNames || undefined,
       style: {
         ...edge.style,
-        stroke: isHighlighted ? "#38bdf8" : statusStrokeColor(status),
+        stroke,
         strokeWidth: isHighlighted ? 3.2 : status === "ok" ? 1.8 : 2.6,
+        opacity: traceRole === "dimmed" && !isSearchMatch ? 0.25 : 1,
       },
       data: data
         ? {
             ...data,
             isHighlighted,
+            traceRole,
           }
         : data,
     };

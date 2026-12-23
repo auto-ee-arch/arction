@@ -1,0 +1,765 @@
+import type { Edge, Node } from "@xyflow/react";
+import ELK from "elkjs/lib/elk.bundled.js";
+import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
+import {
+  getDiagnosticStatus,
+  getEdgeTraceRole,
+  getEntityTraceRole,
+  traceStrokeColor,
+  worstStatus,
+  type TraceabilityChain,
+  type TraceRole,
+} from "./traceability";
+import type {
+  CheckStatus,
+  ComputeDimensionUtilization,
+  LogicalFunction,
+  PagesModelBundle,
+  ViewLayout,
+} from "./types";
+
+const PAD = 14;
+const GAP = 12;
+const FN_WIDTH = 228;
+const FN_HEIGHT = 76;
+const PART_WIDTH = FN_WIDTH + PAD * 2;
+const BAR_ROW_HEIGHT = 24;
+const CONTAINER_HEADER_HEIGHT = 56;
+const PART_HEADER_HEIGHT = 48;
+
+const DIMENSION_ORDER = ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"] as const;
+const DIMENSION_META: Record<string, { label: string; unit: string }> = {
+  cpu_cores: { label: "CPU", unit: "cores" },
+  ram_mb: { label: "RAM", unit: "MB" },
+  flash_mb: { label: "Flash", unit: "MB" },
+  npu_tops: { label: "NPU", unit: "TOPS" },
+};
+
+const elk = new ELK();
+
+export interface AllocationDimensionBar {
+  key: string;
+  label: string;
+  unit: string;
+  demand: number;
+  capacity: number | null;
+  utilizationPct: number | null;
+  status: CheckStatus;
+}
+
+export type AllocationRole =
+  | "node"
+  | "compute_partition"
+  | "logical_function"
+  | "unallocated_group";
+
+export interface AllocationNodeData extends Record<string, unknown> {
+  entityId: string;
+  name: string;
+  role: AllocationRole;
+  subtitle: string;
+  parentEntityId?: string;
+  domain?: string;
+  owner?: string;
+  status: CheckStatus;
+  maxUtilizationPct: number | null;
+  dimensions: AllocationDimensionBar[];
+  demandSummary?: string;
+  isContext: boolean;
+  isHighlighted: boolean;
+  traceRole: TraceRole;
+  layoutSource: "auto" | "override";
+  layoutX: number;
+  layoutY: number;
+}
+
+export interface AllocationEdgeData extends Record<string, unknown> {
+  entityId: string;
+  name: string;
+  status: CheckStatus;
+  isHighlighted: boolean;
+  traceRole: TraceRole;
+}
+
+export type AllocationFlowNode = Node<AllocationNodeData>;
+export type AllocationFlowEdge = Edge<AllocationEdgeData>;
+
+export interface AllocationGraphInput {
+  nodes: AllocationFlowNode[];
+  edges: AllocationFlowEdge[];
+}
+
+export interface AllocationGraphLayout {
+  nodes: AllocationFlowNode[];
+  edges: AllocationFlowEdge[];
+}
+
+function matchesSearchText(
+  parts: Array<string | null | undefined>,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return false;
+  }
+  return parts.join(" ").toLowerCase().includes(q);
+}
+
+function formatDimensions(
+  dims?: Record<string, ComputeDimensionUtilization>,
+): AllocationDimensionBar[] {
+  if (!dims) {
+    return [];
+  }
+  const orderedKeys: string[] = [];
+  for (const key of DIMENSION_ORDER) {
+    if (dims[key]) {
+      orderedKeys.push(key);
+    }
+  }
+  for (const key of Object.keys(dims).sort()) {
+    if (!orderedKeys.includes(key)) {
+      orderedKeys.push(key);
+    }
+  }
+  return orderedKeys.map((key) => {
+    const dim = dims[key];
+    const meta = DIMENSION_META[key] ?? { label: key, unit: "" };
+    return {
+      key,
+      label: meta.label,
+      unit: meta.unit,
+      demand: dim.demand,
+      capacity: dim.capacity,
+      utilizationPct: dim.utilization_pct,
+      status: dim.status,
+    };
+  });
+}
+
+function formatFnDemand(fn: LogicalFunction): string | undefined {
+  const d = fn.compute_demand;
+  if (!d) return undefined;
+  const parts: string[] = [];
+  if (d.cpu_cores != null) parts.push(`${d.cpu_cores}c`);
+  if (d.ram_mb != null) parts.push(`${d.ram_mb}MB`);
+  if (d.flash_mb != null) parts.push(`${d.flash_mb}MB Fl`);
+  if (d.npu_tops != null) parts.push(`${d.npu_tops}T NPU`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+export function buildAllocationGraph(
+  bundle: PagesModelBundle,
+  scope: ScopeCriteria,
+): AllocationGraphInput {
+  const hasScopeFilter =
+    scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
+
+  const fnById = new Map(bundle.model.functions.map((f) => [f.id, f]));
+  const allocByFn = new Map(
+    bundle.model.function_allocations.map((a) => [a.function, a]),
+  );
+
+  // Group allocated functions by node and optional partition
+  const fnsByNodeDirect = new Map<string, LogicalFunction[]>();
+  const fnsByPartition = new Map<string, LogicalFunction[]>();
+  const unallocatedFns: LogicalFunction[] = [];
+
+  for (const fn of [...bundle.model.functions].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  )) {
+    const owner = resolveEntityOwner(fn, bundle);
+    const fnMatches = !hasScopeFilter || matchesScope(fn.domain, owner, scope);
+    const alloc = allocByFn.get(fn.id);
+
+    if (!alloc) {
+      if (fnMatches) {
+        unallocatedFns.push(fn);
+      }
+      continue;
+    }
+
+    if (alloc.partition) {
+      const list = fnsByPartition.get(alloc.partition) ?? [];
+      list.push(fn);
+      fnsByPartition.set(alloc.partition, list);
+    } else {
+      const list = fnsByNodeDirect.get(alloc.node) ?? [];
+      list.push(fn);
+      fnsByNodeDirect.set(alloc.node, list);
+    }
+  }
+
+  const nodes: AllocationFlowNode[] = [];
+  const includedFnIds = new Set<string>();
+
+  const sortedHardwareNodes = [...bundle.model.nodes].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+
+  for (const hwNode of sortedHardwareNodes) {
+    const computeUtil = bundle.budgets.compute.nodes[hwNode.id];
+    const directFns = fnsByNodeDirect.get(hwNode.id) ?? [];
+    const partitionFns = hwNode.partitions.flatMap(
+      (p) => fnsByPartition.get(p.id) ?? [],
+    );
+    const hasComputeContent =
+      hwNode.partitions.length > 0 ||
+      hwNode.compute_capacity != null ||
+      directFns.length > 0 ||
+      partitionFns.length > 0 ||
+      (computeUtil && Object.keys(computeUtil.dimensions).length > 0);
+
+    if (!hasComputeContent) {
+      continue;
+    }
+
+    const nodeOwner = resolveEntityOwner(hwNode, bundle);
+    const nodeMatches =
+      !hasScopeFilter || matchesScope(hwNode.domain, nodeOwner, scope);
+
+    const visibleDirectFns = directFns.filter(
+      (fn) =>
+        !hasScopeFilter ||
+        nodeMatches ||
+        matchesScope(fn.domain, resolveEntityOwner(fn, bundle), scope),
+    );
+    const visiblePartMap = new Map<string, LogicalFunction[]>();
+    let anyPartFnMatches = false;
+    for (const part of hwNode.partitions) {
+      const pFns = (fnsByPartition.get(part.id) ?? []).filter(
+        (fn) =>
+          !hasScopeFilter ||
+          nodeMatches ||
+          matchesScope(fn.domain, resolveEntityOwner(fn, bundle), scope),
+      );
+      if (pFns.length > 0) {
+        anyPartFnMatches = true;
+      }
+      visiblePartMap.set(part.id, pFns);
+    }
+
+    if (!nodeMatches && visibleDirectFns.length === 0 && !anyPartFnMatches) {
+      continue;
+    }
+
+    const nodeDims = formatDimensions(computeUtil?.dimensions);
+    const nodeStatus = worstStatus(
+      computeUtil?.status,
+      getDiagnosticStatus(bundle, hwNode.id),
+    );
+    const nodeHeaderBlockHeight =
+      CONTAINER_HEADER_HEIGHT +
+      (nodeDims.length > 0 ? nodeDims.length * BAR_ROW_HEIGHT + 10 : 0);
+
+    // Build child ComputePartition nodes + their child LogicalFunctions
+    const childNodes: AllocationFlowNode[] = [];
+    const sortedPartitions = [...hwNode.partitions].sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+
+    let cursorY = nodeHeaderBlockHeight + PAD;
+    let contentWidth = FN_WIDTH + PAD * 2;
+
+    if (sortedPartitions.length > 0) {
+      let partX = PAD;
+      let maxPartHeight = 0;
+
+      for (const part of sortedPartitions) {
+        const partUtil = computeUtil?.partitions[part.id];
+        const partDims = formatDimensions(partUtil?.dimensions);
+        const partStatus = worstStatus(
+          partUtil?.status,
+          getDiagnosticStatus(bundle, part.id),
+        );
+        const hostedFns = visiblePartMap.get(part.id) ?? [];
+        const partHeaderBlockHeight =
+          PART_HEADER_HEIGHT +
+          (partDims.length > 0 ? partDims.length * BAR_ROW_HEIGHT + 8 : 0);
+        const fnsStackHeight =
+          hostedFns.length > 0
+            ? hostedFns.length * FN_HEIGHT + (hostedFns.length - 1) * GAP
+            : 28;
+        const partHeight = partHeaderBlockHeight + PAD + fnsStackHeight + PAD;
+
+        childNodes.push({
+          id: part.id,
+          type: "partitionContainer",
+          parentId: hwNode.id,
+          extent: "parent",
+          position: { x: partX, y: cursorY },
+          width: PART_WIDTH,
+          height: partHeight,
+          style: { width: PART_WIDTH, height: partHeight },
+          data: {
+            entityId: part.id,
+            name: part.name,
+            role: "compute_partition",
+            subtitle: "ComputePartition",
+            parentEntityId: hwNode.id,
+            domain: hwNode.domain ?? undefined,
+            owner: nodeOwner,
+            status: partStatus,
+            maxUtilizationPct: partUtil?.max_utilization_pct ?? null,
+            dimensions: partDims,
+            isContext: !nodeMatches,
+            isHighlighted: false,
+            traceRole: "none",
+            layoutSource: "auto",
+            layoutX: partX,
+            layoutY: cursorY,
+          },
+        });
+
+        let fnY = partHeaderBlockHeight + PAD;
+        for (const fn of hostedFns) {
+          includedFnIds.add(fn.id);
+          const fnOwner = resolveEntityOwner(fn, bundle);
+          const fnStatus = worstStatus(
+            getDiagnosticStatus(bundle, fn.id),
+            partStatus,
+          );
+          childNodes.push({
+            id: fn.id,
+            type: "allocatedFunctionNode",
+            parentId: part.id,
+            extent: "parent",
+            position: { x: PAD, y: fnY },
+            width: FN_WIDTH,
+            height: FN_HEIGHT,
+            style: { width: FN_WIDTH, height: FN_HEIGHT },
+            data: {
+              entityId: fn.id,
+              name: fn.name,
+              role: "logical_function",
+              subtitle: fn.domain ?? "LogicalFunction",
+              parentEntityId: part.id,
+              domain: fn.domain ?? undefined,
+              owner: fnOwner,
+              status: fnStatus,
+              maxUtilizationPct: null,
+              dimensions: [],
+              demandSummary: formatFnDemand(fn),
+              isContext: false,
+              isHighlighted: false,
+              traceRole: "none",
+              layoutSource: "auto",
+              layoutX: PAD,
+              layoutY: fnY,
+            },
+          });
+          fnY += FN_HEIGHT + GAP;
+        }
+
+        partX += PART_WIDTH + GAP;
+        maxPartHeight = Math.max(maxPartHeight, partHeight);
+      }
+
+      contentWidth = Math.max(contentWidth, partX - GAP + PAD);
+      cursorY += maxPartHeight + GAP;
+    }
+
+    // Directly allocated LogicalFunctions (no ComputePartition)
+    if (visibleDirectFns.length > 0) {
+      let fnY = cursorY;
+      for (const fn of visibleDirectFns) {
+        includedFnIds.add(fn.id);
+        const fnOwner = resolveEntityOwner(fn, bundle);
+        const fnStatus = worstStatus(
+          getDiagnosticStatus(bundle, fn.id),
+          nodeStatus,
+        );
+        childNodes.push({
+          id: fn.id,
+          type: "allocatedFunctionNode",
+          parentId: hwNode.id,
+          extent: "parent",
+          position: { x: PAD, y: fnY },
+          width: FN_WIDTH,
+          height: FN_HEIGHT,
+          style: { width: FN_WIDTH, height: FN_HEIGHT },
+          data: {
+            entityId: fn.id,
+            name: fn.name,
+            role: "logical_function",
+            subtitle: fn.domain ?? "LogicalFunction",
+            parentEntityId: hwNode.id,
+            domain: fn.domain ?? undefined,
+            owner: fnOwner,
+            status: fnStatus,
+            maxUtilizationPct: null,
+            dimensions: [],
+            demandSummary: formatFnDemand(fn),
+            isContext: false,
+            isHighlighted: false,
+            traceRole: "none",
+            layoutSource: "auto",
+            layoutX: PAD,
+            layoutY: fnY,
+          },
+        });
+        fnY += FN_HEIGHT + GAP;
+      }
+      cursorY = fnY;
+    }
+
+    const nodeWidth = Math.max(contentWidth, 272);
+    const nodeHeight = Math.max(cursorY + PAD, nodeHeaderBlockHeight + PAD * 2);
+
+    // Push parent Node container FIRST, followed by its nested partitions and functions
+    nodes.push({
+      id: hwNode.id,
+      type: "allocationNodeContainer",
+      position: { x: 0, y: 0 },
+      width: nodeWidth,
+      height: nodeHeight,
+      style: { width: nodeWidth, height: nodeHeight },
+      data: {
+        entityId: hwNode.id,
+        name: hwNode.name,
+        role: "node",
+        subtitle: hwNode.kind.replace(/_/g, " "),
+        domain: hwNode.domain ?? undefined,
+        owner: nodeOwner,
+        status: nodeStatus,
+        maxUtilizationPct: computeUtil?.max_utilization_pct ?? null,
+        dimensions: nodeDims,
+        isContext: !nodeMatches,
+        isHighlighted: false,
+        traceRole: "none",
+        layoutSource: "auto",
+        layoutX: 0,
+        layoutY: 0,
+      },
+    });
+    nodes.push(...childNodes);
+  }
+
+  // Group any unallocated LogicalFunctions into a dedicated warning container
+  if (unallocatedFns.length > 0) {
+    const groupId = "__unallocated__";
+    const groupWidth = FN_WIDTH + PAD * 2;
+    const groupHeight =
+      CONTAINER_HEADER_HEIGHT +
+      PAD +
+      unallocatedFns.length * FN_HEIGHT +
+      (unallocatedFns.length - 1) * GAP +
+      PAD;
+
+    nodes.push({
+      id: groupId,
+      type: "unallocatedContainer",
+      position: { x: 0, y: 0 },
+      width: groupWidth,
+      height: groupHeight,
+      style: { width: groupWidth, height: groupHeight },
+      data: {
+        entityId: groupId,
+        name: "Unallocated Functions",
+        role: "unallocated_group",
+        subtitle: "Pending Allocation",
+        status: "warning",
+        maxUtilizationPct: null,
+        dimensions: [],
+        isContext: false,
+        isHighlighted: false,
+        traceRole: "none",
+        layoutSource: "auto",
+        layoutX: 0,
+        layoutY: 0,
+      },
+    });
+
+    let fnY = CONTAINER_HEADER_HEIGHT + PAD;
+    for (const fn of unallocatedFns) {
+      includedFnIds.add(fn.id);
+      nodes.push({
+        id: fn.id,
+        type: "allocatedFunctionNode",
+        parentId: groupId,
+        extent: "parent",
+        position: { x: PAD, y: fnY },
+        width: FN_WIDTH,
+        height: FN_HEIGHT,
+        style: { width: FN_WIDTH, height: FN_HEIGHT },
+        data: {
+          entityId: fn.id,
+          name: fn.name,
+          role: "logical_function",
+          subtitle: fn.domain ?? "LogicalFunction",
+          parentEntityId: groupId,
+          domain: fn.domain ?? undefined,
+          owner: resolveEntityOwner(fn, bundle),
+          status: worstStatus("warning", getDiagnosticStatus(bundle, fn.id)),
+          maxUtilizationPct: null,
+          dimensions: [],
+          demandSummary: formatFnDemand(fn),
+          isContext: false,
+          isHighlighted: false,
+          traceRole: "none",
+          layoutSource: "auto",
+          layoutX: PAD,
+          layoutY: fnY,
+        },
+      });
+      fnY += FN_HEIGHT + GAP;
+    }
+  }
+
+  // Add subtle cross-function Interface edges (highlighted brightly during traceability)
+  const edges: AllocationFlowEdge[] = [];
+  for (const iface of [...bundle.model.interfaces].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  )) {
+    const producer = iface.producer;
+    if (!producer || !includedFnIds.has(producer) || !fnById.has(producer)) {
+      continue;
+    }
+    const route = bundle.budgets.network.routes[iface.id];
+    let status: CheckStatus = getDiagnosticStatus(bundle, iface.id);
+    if (route) {
+      for (const netId of route.traversed_networks) {
+        status = worstStatus(status, bundle.budgets.network.networks[netId]?.status);
+      }
+      for (const linkId of route.traversed_links) {
+        status = worstStatus(status, bundle.budgets.network.links[linkId]?.status);
+      }
+    }
+
+    const consumers = [...iface.consumers]
+      .filter((c) => includedFnIds.has(c))
+      .sort((a, b) => a.localeCompare(b));
+    const multi = consumers.length > 1;
+    for (const consumer of consumers) {
+      edges.push({
+        id: multi ? `alloc-${iface.id}::${consumer}` : `alloc-${iface.id}`,
+        source: producer,
+        target: consumer,
+        type: "smoothstep",
+        style: {
+          stroke: "#475569",
+          strokeWidth: 1.2,
+          strokeDasharray: "4 4",
+          opacity: 0.35,
+        },
+        data: {
+          entityId: iface.id,
+          name: iface.name,
+          status,
+          isHighlighted: false,
+          traceRole: "none",
+        },
+      });
+    }
+  }
+
+  return { nodes, edges };
+}
+
+export function applyAllocationHighlights(
+  layout: AllocationGraphLayout,
+  query: string,
+  selectedEntityId?: string | null,
+  traceChain?: TraceabilityChain | null,
+): AllocationGraphLayout {
+  const trimmedQuery = query.trim();
+
+  const nodes = layout.nodes.map((node) => {
+    const traceRole =
+      node.data.role === "unallocated_group"
+        ? "none"
+        : getEntityTraceRole(node.id, traceChain);
+    const isTraceActive =
+      traceRole === "selected" ||
+      traceRole === "upstream" ||
+      traceRole === "downstream" ||
+      traceRole === "both" ||
+      traceRole === "related";
+    const isHighlighted =
+      selectedEntityId === node.id ||
+      isTraceActive ||
+      matchesSearchText(
+        [
+          node.id,
+          node.data.name,
+          node.data.subtitle,
+          node.data.domain,
+          node.data.owner,
+        ],
+        trimmedQuery,
+      );
+
+    if (
+      node.data.isHighlighted === isHighlighted &&
+      node.data.traceRole === traceRole
+    ) {
+      return node;
+    }
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        isHighlighted,
+        traceRole,
+      },
+    };
+  });
+
+  const edges = layout.edges.map((edge) => {
+    const data = edge.data;
+    const entityId = data?.entityId ?? edge.id;
+    const traceRole = getEdgeTraceRole(entityId, edge.source, edge.target, traceChain);
+    const isTraceActive =
+      traceRole === "selected" ||
+      traceRole === "upstream" ||
+      traceRole === "downstream" ||
+      traceRole === "both" ||
+      traceRole === "related";
+    const isSearchMatch = matchesSearchText(
+      [entityId, data?.name, edge.source, edge.target],
+      trimmedQuery,
+    );
+    const isHighlighted =
+      selectedEntityId === entityId || isTraceActive || isSearchMatch;
+    const stroke = isTraceActive
+      ? traceStrokeColor(traceRole, "#64748b")
+      : isHighlighted
+        ? "#38bdf8"
+        : "#475569";
+
+    const classNames = [
+      isHighlighted ? "arction-rf-edge--highlighted" : "",
+      traceRole !== "none" ? `arction-rf-edge--trace-${traceRole}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    return {
+      ...edge,
+      className: classNames || undefined,
+      style: {
+        ...edge.style,
+        stroke,
+        strokeWidth: isHighlighted ? 2.6 : 1.2,
+        opacity: isHighlighted ? 1 : traceRole === "dimmed" ? 0.12 : 0.35,
+      },
+      data: data
+        ? {
+            ...data,
+            isHighlighted,
+            traceRole,
+          }
+        : data,
+    };
+  });
+
+  return { nodes, edges };
+}
+
+export async function layoutAllocationGraph(
+  graph: AllocationGraphInput,
+  layoutOverride?: ViewLayout | null,
+): Promise<AllocationGraphLayout> {
+  const topLevelNodes = graph.nodes.filter((n) => !n.parentId);
+  if (topLevelNodes.length === 0) {
+    return { nodes: graph.nodes, edges: graph.edges };
+  }
+
+  // Map every node/partition/function to its top-level container so ELKjs groups communicating Nodes near each other
+  const parentMap = new Map<string, string>();
+  for (const node of graph.nodes) {
+    if (node.parentId) {
+      parentMap.set(node.id, node.parentId);
+    }
+  }
+  const resolveTopContainer = (id: string): string => {
+    let curr = id;
+    const seen = new Set<string>();
+    while (parentMap.has(curr) && !seen.has(curr)) {
+      seen.add(curr);
+      curr = parentMap.get(curr)!;
+    }
+    return curr;
+  };
+
+  const topContainerIds = new Set(topLevelNodes.map((n) => n.id));
+  const seenEdgePairs = new Set<string>();
+  const topEdges: Array<{ id: string; sources: string[]; targets: string[] }> = [];
+  for (const edge of graph.edges) {
+    const srcTop = resolveTopContainer(edge.source);
+    const tgtTop = resolveTopContainer(edge.target);
+    if (
+      srcTop !== tgtTop &&
+      topContainerIds.has(srcTop) &&
+      topContainerIds.has(tgtTop)
+    ) {
+      const pairKey = `${srcTop}->${tgtTop}`;
+      if (!seenEdgePairs.has(pairKey)) {
+        seenEdgePairs.add(pairKey);
+        topEdges.push({ id: `top-${pairKey}`, sources: [srcTop], targets: [tgtTop] });
+      }
+    }
+  }
+
+  const elkGraph = {
+    id: "allocation-root",
+    layoutOptions: {
+      "elk.algorithm": "layered",
+      "elk.direction": "RIGHT",
+      "elk.spacing.nodeNode": "44",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "72",
+      "elk.layered.nodePlacement.strategy": "SIMPLE",
+      "elk.randomSeed": "1",
+    },
+    children: topLevelNodes.map((node) => ({
+      id: node.id,
+      width: layoutOverride?.nodes[node.id]?.width ?? node.width ?? 280,
+      height: layoutOverride?.nodes[node.id]?.height ?? node.height ?? 180,
+    })),
+    edges: topEdges,
+  };
+
+  const laidOut = await elk.layout(elkGraph);
+  const autoCoords = new Map<string, { x: number; y: number }>();
+  for (const child of laidOut.children ?? []) {
+    autoCoords.set(child.id, {
+      x: Math.round(child.x ?? 0),
+      y: Math.round(child.y ?? 0),
+    });
+  }
+
+  const positionedNodes: AllocationFlowNode[] = graph.nodes.map((node) => {
+    if (node.parentId) {
+      return node;
+    }
+    const override = layoutOverride?.nodes[node.id];
+    const auto = autoCoords.get(node.id) ?? { x: 0, y: 0 };
+    const x = override ? override.x : auto.x;
+    const y = override ? override.y : auto.y;
+    const width = override?.width ?? node.width;
+    const height = override?.height ?? node.height;
+
+    return {
+      ...node,
+      position: { x, y },
+      width,
+      height,
+      style: {
+        ...node.style,
+        width,
+        height,
+      },
+      data: {
+        ...node.data,
+        layoutSource: override ? "override" : "auto",
+        layoutX: x,
+        layoutY: y,
+      },
+    };
+  });
+
+  return {
+    nodes: positionedNodes,
+    edges: graph.edges,
+  };
+}

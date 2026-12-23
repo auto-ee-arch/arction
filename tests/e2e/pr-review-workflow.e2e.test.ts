@@ -139,6 +139,73 @@ function runBashStepAsync(
   });
 }
 
+function runGit(repoDir: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd: repoDir,
+    encoding: "utf-8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Arction Test",
+      GIT_AUTHOR_EMAIL: "test@arction.invalid",
+      GIT_COMMITTER_NAME: "Arction Test",
+      GIT_COMMITTER_EMAIL: "test@arction.invalid",
+    },
+  }).trim();
+}
+
+function adasYamlWithNpu(npuTops: number): string {
+  return `functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+    compute_demand:
+      npu_tops: ${npuTops.toFixed(1)}
+  - id: fn-planning
+    name: Planning
+    domain: domain-adas
+interfaces:
+  - id: if-object-list
+    name: Object List
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+`;
+}
+
+function gateEnvFromOutputs(outputs: Record<string, string>): Record<string, string> {
+  return {
+    ARCTION_CHECK_EXIT_CODE: outputs.check_exit_code,
+    ARCTION_CODEOWNERS_STATUS: outputs.codeowners_status,
+    ARCTION_DIFF_EXIT_CODE: outputs.diff_exit_code,
+    ARCTION_HAS_FAILURE: outputs.has_failure,
+  };
+}
+
+function publishEnvFromOutputs(
+  outputs: Record<string, string>,
+  overrides: Record<string, string> = {},
+): Record<string, string> {
+  return {
+    ARCTION_PROJECT_PATH: ".",
+    ARCTION_AUTO_REQUEST_REVIEWERS: "false",
+    ARCTION_CHECK_EXIT_CODE: outputs.check_exit_code,
+    ARCTION_CODEOWNERS_STATUS: outputs.codeowners_status,
+    ARCTION_DIFF_EXIT_CODE: outputs.diff_exit_code,
+    ARCTION_HAS_FAILURE: outputs.has_failure,
+    ARCTION_CHECK_JSON_PATH: outputs.check_json_path,
+    ARCTION_CHECK_STDERR_PATH: outputs.check_stderr_path,
+    ARCTION_CODEOWNERS_STDERR_PATH: outputs.codeowners_stderr_path,
+    ARCTION_DIFF_JSON_PATH: outputs.diff_json_path,
+    ARCTION_DIFF_MD_PATH: outputs.diff_md_path,
+    ARCTION_DIFF_STDERR_PATH: outputs.diff_stderr_path,
+    ...overrides,
+  };
+}
+
 function initFixtureGitRepo(bin: string): { repoDir: string; baseSha: string; cleanup: () => void } {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pr-git-"));
   const repoDir = path.join(tmpDir, "arch-repo");
@@ -164,23 +231,10 @@ function initFixtureGitRepo(bin: string): { repoDir: string; baseSha: string; cl
   // Sync CODEOWNERS so base branch starts cleanly up to date
   execFileSync(bin, ["sync-codeowners", repoDir], { encoding: "utf-8" });
 
-  const git = (args: string[]) =>
-    execFileSync("git", args, {
-      cwd: repoDir,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "Arction Test",
-        GIT_AUTHOR_EMAIL: "test@arction.invalid",
-        GIT_COMMITTER_NAME: "Arction Test",
-        GIT_COMMITTER_EMAIL: "test@arction.invalid",
-      },
-    }).trim();
-
-  git(["init", "-b", "main"]);
-  git(["add", "."]);
-  git(["commit", "-m", "base architecture"]);
-  const baseSha = git(["rev-parse", "HEAD"]);
+  runGit(repoDir, ["init", "-b", "main"]);
+  runGit(repoDir, ["add", "."]);
+  runGit(repoDir, ["commit", "-m", "base architecture"]);
+  const baseSha = runGit(repoDir, ["rev-parse", "HEAD"]);
 
   return {
     repoDir,
@@ -194,24 +248,11 @@ function commitFixtureBranch(
   branchName: string,
   mutate: (dir: string) => void,
 ): string {
-  const git = (args: string[]) =>
-    execFileSync("git", args, {
-      cwd: repoDir,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "Arction Test",
-        GIT_AUTHOR_EMAIL: "test@arction.invalid",
-        GIT_COMMITTER_NAME: "Arction Test",
-        GIT_COMMITTER_EMAIL: "test@arction.invalid",
-      },
-    }).trim();
-
-  git(["checkout", "-B", branchName, "main"]);
+  runGit(repoDir, ["checkout", "-B", branchName, "main"]);
   mutate(repoDir);
-  git(["add", "."]);
-  git(["commit", "-m", `branch ${branchName}`]);
-  return git(["rev-parse", "HEAD"]);
+  runGit(repoDir, ["add", "."]);
+  runGit(repoDir, ["commit", "-m", `branch ${branchName}`]);
+  return runGit(repoDir, ["rev-parse", "HEAD"]);
 }
 
 interface FakeComment {
@@ -227,7 +268,10 @@ interface ReviewerRequestCall {
   team_reviewers?: string[];
 }
 
-function createFakeGithubApi(options?: { failRequestReviewers?: boolean }) {
+function createFakeGithubApi(options?: {
+  failRequestReviewers?: boolean;
+  forbidComments?: boolean;
+}) {
   const comments: FakeComment[] = [];
   let nextCommentId = 100;
   let createCalls = 0;
@@ -248,12 +292,26 @@ function createFakeGithubApi(options?: { failRequestReviewers?: boolean }) {
         listComments,
         createComment: async (params: { body: string }) => {
           createCalls += 1;
+          if (options?.forbidComments) {
+            const err = new Error("Resource not accessible by integration") as Error & {
+              status?: number;
+            };
+            err.status = 403;
+            throw err;
+          }
           const created = { id: nextCommentId++, body: params.body };
           comments.push(created);
           return { data: created };
         },
         updateComment: async (params: { comment_id: number; body: string }) => {
           updateCalls += 1;
+          if (options?.forbidComments) {
+            const err = new Error("Resource not accessible by integration") as Error & {
+              status?: number;
+            };
+            err.status = 403;
+            throw err;
+          }
           const existing = comments.find((c) => c.id === params.comment_id);
           if (!existing) {
             throw new Error(`Comment ${params.comment_id} not found`);
@@ -373,6 +431,7 @@ interface ReleaseWorkflowDoc {
   on?: Record<string, unknown>;
   jobs?: {
     "build-cli"?: {
+      outputs?: Record<string, string>;
       strategy?: {
         matrix?: {
           include?: WorkflowMatrixEntry[];
@@ -381,7 +440,7 @@ interface ReleaseWorkflowDoc {
     };
     "publish-release"?: {
       needs?: string | string[];
-      steps?: Array<{ id?: string; run?: string; uses?: string }>;
+      steps?: Array<{ id?: string; name?: string; if?: string; run?: string; uses?: string }>;
     };
   };
 }
@@ -409,12 +468,27 @@ describe("arction-cli release packaging and workflow contract", () => {
       "windows/x86_64:zip",
     ]);
 
+    expect(workflow.jobs?.["build-cli"]?.outputs?.version).toContain("steps.version.outputs.version");
     expect(workflow.jobs?.["publish-release"]?.needs).toContain("build-cli");
+
+    const publishStep = workflow.jobs?.["publish-release"]?.steps?.find(
+      (s) => s.name === "Publish GitHub Release",
+    );
+    expect(publishStep?.if).toContain("github.event_name == 'push'");
+    expect(publishStep?.if).toContain("startsWith(github.ref, 'refs/tags/v')");
 
     const packageScript = path.join(workspaceRoot, "scripts/release/package-cli.sh");
     const checksumsScript = path.join(workspaceRoot, "scripts/release/generate-checksums.sh");
     expect(fs.existsSync(packageScript)).toBe(true);
     expect(fs.existsSync(checksumsScript)).toBe(true);
+
+    // Reject unpinned 'LATEST' case-insensitively
+    const latestRejection = spawnSync(
+      "bash",
+      [packageScript, "--version", "LATEST", "--os", "linux", "--arch", "x86_64", "--binary", bin, "--out-dir", os.tmpdir()],
+      { cwd: workspaceRoot, encoding: "utf-8" },
+    );
+    expect(latestRejection.status).not.toBe(0);
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-release-pkg-"));
     try {
@@ -491,6 +565,8 @@ describe("arction-cli release packaging and workflow contract", () => {
       for (const file of [linuxX64Archive, linuxArm64Archive, windowsX64Archive, checksumsFile]) {
         expect(fs.existsSync(path.join(distDir, file)), `missing ${file}`).toBe(true);
       }
+      // No unused per-archive .sha256 sidecars left behind
+      expect(fs.readdirSync(distDir).filter((f) => f.endsWith(".sha256"))).toEqual([]);
 
       // Checksums verify cleanly via sha256sum -c
       const shaCheck = spawnSync("sha256sum", ["-c", checksumsFile], {
@@ -524,6 +600,77 @@ describe("arction-cli release packaging and workflow contract", () => {
       fs.mkdirSync(extractWinDir, { recursive: true });
       execFileSync("unzip", ["-q", path.join(distDir, windowsX64Archive), "-d", extractWinDir]);
       expect(fs.existsSync(path.join(extractWinDir, "arction-cli.exe"))).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("prefers powershell.exe with cygpath-converted paths over a failing python3 stub when zip is absent", () => {
+    const packageScript = path.join(workspaceRoot, "scripts/release/package-cli.sh");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-win-zip-fallback-"));
+    try {
+      const fakeBinDir = path.join(tmpDir, "fake-bin");
+      const distDir = path.join(tmpDir, "dist");
+      const psLog = path.join(tmpDir, "ps.log");
+      fs.mkdirSync(fakeBinDir, { recursive: true });
+
+      // Expose core POSIX utilities needed by package-cli.sh, intentionally omitting `zip`
+      for (const tool of ["bash", "tr", "mkdir", "mktemp", "cp", "rm", "dirname", "chmod"]) {
+        const resolved = execFileSync("which", [tool], { encoding: "utf-8" }).trim();
+        fs.symlinkSync(resolved, path.join(fakeBinDir, tool));
+      }
+
+      // Simulate Windows Store python3 App Execution Alias stub that exits non-zero
+      fs.writeFileSync(
+        path.join(fakeBinDir, "python3"),
+        "#!/usr/bin/env bash\necho 'Python was not found' >&2\nexit 49\n",
+        { mode: 0o755 },
+      );
+
+      // Simulate cygpath -w returning Windows-formatted paths
+      fs.writeFileSync(
+        path.join(fakeBinDir, "cygpath"),
+        '#!/usr/bin/env bash\nshift\nprintf "C:\\\\msys%s" "$1"\n',
+        { mode: 0o755 },
+      );
+
+      // Simulate powershell.exe capturing the Compress-Archive command
+      fs.writeFileSync(
+        path.join(fakeBinDir, "powershell.exe"),
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${psLog}"\n`,
+        { mode: 0o755 },
+      );
+
+      const fakeWinBin = path.join(tmpDir, "arction-cli.exe");
+      fs.writeFileSync(fakeWinBin, "win-stub");
+
+      const res = spawnSync(
+        "bash",
+        [
+          packageScript,
+          "--version",
+          "v0.1.0",
+          "--os",
+          "windows",
+          "--arch",
+          "x86_64",
+          "--binary",
+          fakeWinBin,
+          "--out-dir",
+          distDir,
+        ],
+        {
+          cwd: workspaceRoot,
+          env: { PATH: fakeBinDir, TMPDIR: tmpDir },
+          encoding: "utf-8",
+        },
+      );
+
+      expect(res.status, res.stderr).toBe(0);
+      expect(fs.existsSync(psLog)).toBe(true);
+      const psCmd = fs.readFileSync(psLog, "utf-8");
+      expect(psCmd).toContain("Compress-Archive");
+      expect(psCmd).toContain("C:\\msys");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -617,6 +764,7 @@ describe("reusable pr-review.yml workflow contract", () => {
     const resolveStep = getReviewStep(workflow, "resolve-artifact");
     const installStep = getReviewStep(workflow, "install-cli");
     expect(installStep.run).toBeDefined();
+    expect(installStep.run).toContain("cygpath -w");
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-mirror-e2e-"));
     const mirrorRoot = path.join(tmpDir, "mirror");
@@ -706,29 +854,7 @@ describe("reusable pr-review.yml workflow contract", () => {
     try {
       // 1. Warning-only PR branch (85% NPU on part-soc > 80% warning, < 95% error)
       const warnSha = commitFixtureBranch(fixture.repoDir, "feat/warning-npu", (dir) => {
-        fs.writeFileSync(
-          path.join(dir, "logical/adas.yaml"),
-          `functions:
-  - id: fn-perception
-    name: Perception
-    domain: domain-adas
-    compute_demand:
-      npu_tops: 85.0
-  - id: fn-planning
-    name: Planning
-    domain: domain-adas
-interfaces:
-  - id: if-object-list
-    name: Object List
-    kind: service
-    domain: domain-adas
-    producer: fn-perception
-    consumers:
-      - fn-planning
-    avg_mbps: 10.0
-    peak_mbps: 20.0
-`,
-        );
+        fs.writeFileSync(path.join(dir, "logical/adas.yaml"), adasYamlWithNpu(85.0));
       });
 
       const warnOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-warn-out-"));
@@ -749,6 +875,7 @@ interfaces:
         expect(warnAnalysis.outputs.check_exit_code).toBe("0");
         expect(warnAnalysis.outputs.codeowners_status).toBe("ok");
         expect(warnAnalysis.outputs.diff_exit_code).toBe("0");
+        expect(warnAnalysis.outputs.has_failure).toBe("false");
         expect(fs.existsSync(warnAnalysis.outputs.check_json_path)).toBe(true);
         expect(fs.existsSync(warnAnalysis.outputs.diff_json_path)).toBe(true);
         expect(fs.existsSync(warnAnalysis.outputs.diff_md_path)).toBe(true);
@@ -760,11 +887,7 @@ interfaces:
         expect(warnCheckReport.summary.errors).toBe(0);
         expect(warnCheckReport.summary.warnings).toBe(1);
 
-        const warnGate = runBashStep(gateStep.run!, {
-          ARCTION_CHECK_EXIT_CODE: warnAnalysis.outputs.check_exit_code,
-          ARCTION_CODEOWNERS_STATUS: warnAnalysis.outputs.codeowners_status,
-          ARCTION_DIFF_EXIT_CODE: warnAnalysis.outputs.diff_exit_code,
-        });
+        const warnGate = runBashStep(gateStep.run!, gateEnvFromOutputs(warnAnalysis.outputs));
         expect(warnGate.status, warnGate.stderr).toBe(0);
       } finally {
         fs.rmSync(warnOutDir, { recursive: true, force: true });
@@ -772,29 +895,7 @@ interfaces:
 
       // 2. Error PR branch (110% NPU on part-soc > 95% error) -> analysis completes, gate fails!
       const errSha = commitFixtureBranch(fixture.repoDir, "feat/error-npu", (dir) => {
-        fs.writeFileSync(
-          path.join(dir, "logical/adas.yaml"),
-          `functions:
-  - id: fn-perception
-    name: Perception
-    domain: domain-adas
-    compute_demand:
-      npu_tops: 110.0
-  - id: fn-planning
-    name: Planning
-    domain: domain-adas
-interfaces:
-  - id: if-object-list
-    name: Object List
-    kind: service
-    domain: domain-adas
-    producer: fn-perception
-    consumers:
-      - fn-planning
-    avg_mbps: 10.0
-    peak_mbps: 20.0
-`,
-        );
+        fs.writeFileSync(path.join(dir, "logical/adas.yaml"), adasYamlWithNpu(110.0));
       });
 
       const errOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-err-out-"));
@@ -814,18 +915,15 @@ interfaces:
         expect(errAnalysis.status, errAnalysis.stderr).toBe(0);
         expect(errAnalysis.outputs.check_exit_code).not.toBe("0");
         expect(errAnalysis.outputs.diff_exit_code).toBe("0");
+        expect(errAnalysis.outputs.has_failure).toBe("true");
 
-        const errGate = runBashStep(gateStep.run!, {
-          ARCTION_CHECK_EXIT_CODE: errAnalysis.outputs.check_exit_code,
-          ARCTION_CODEOWNERS_STATUS: errAnalysis.outputs.codeowners_status,
-          ARCTION_DIFF_EXIT_CODE: errAnalysis.outputs.diff_exit_code,
-        });
+        const errGate = runBashStep(gateStep.run!, gateEnvFromOutputs(errAnalysis.outputs));
         expect(errGate.status).not.toBe(0);
       } finally {
         fs.rmSync(errOutDir, { recursive: true, force: true });
       }
 
-      // 3. Stale CODEOWNERS branch -> fails when check_codeowners=true, passes when check_codeowners=false
+      // 3. Stale CODEOWNERS branch -> fails with out_of_date when check_codeowners=true, passes when check_codeowners=false
       const staleSha = commitFixtureBranch(fixture.repoDir, "feat/stale-codeowners", (dir) => {
         fs.writeFileSync(path.join(dir, ".github/CODEOWNERS"), "# stale\n");
       });
@@ -845,14 +943,11 @@ interfaces:
           fixture.repoDir,
         );
         expect(enforced.status, enforced.stderr).toBe(0);
-        expect(enforced.outputs.codeowners_status).toBe("error");
-        expect(
-          runBashStep(gateStep.run!, {
-            ARCTION_CHECK_EXIT_CODE: enforced.outputs.check_exit_code,
-            ARCTION_CODEOWNERS_STATUS: enforced.outputs.codeowners_status,
-            ARCTION_DIFF_EXIT_CODE: enforced.outputs.diff_exit_code,
-          }).status,
-        ).not.toBe(0);
+        expect(enforced.outputs.codeowners_status).toBe("out_of_date");
+        expect(enforced.outputs.has_failure).toBe("true");
+        const enforcedGate = runBashStep(gateStep.run!, gateEnvFromOutputs(enforced.outputs));
+        expect(enforcedGate.status).not.toBe(0);
+        expect(enforcedGate.stdout).toContain("CODEOWNERS is out of date");
 
         const skipped = runBashStep(
           analysisStep.run!,
@@ -868,15 +963,39 @@ interfaces:
         );
         expect(skipped.status, skipped.stderr).toBe(0);
         expect(skipped.outputs.codeowners_status).toBe("skipped");
-        expect(
-          runBashStep(gateStep.run!, {
-            ARCTION_CHECK_EXIT_CODE: skipped.outputs.check_exit_code,
-            ARCTION_CODEOWNERS_STATUS: skipped.outputs.codeowners_status,
-            ARCTION_DIFF_EXIT_CODE: skipped.outputs.diff_exit_code,
-          }).status,
-        ).toBe(0);
+        expect(skipped.outputs.has_failure).toBe("false");
+        expect(runBashStep(gateStep.run!, gateEnvFromOutputs(skipped.outputs)).status).toBe(0);
       } finally {
         fs.rmSync(staleOutDir, { recursive: true, force: true });
+      }
+
+      // 4. Non-drift sync-codeowners execution error (e.g. malformed manifest) -> codeowners_status=error (NOT out_of_date)
+      const brokenSha = commitFixtureBranch(fixture.repoDir, "feat/broken-manifest", (dir) => {
+        fs.writeFileSync(path.join(dir, "arction.yaml"), "schema_version: [\n");
+      });
+      const brokenOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-broken-out-"));
+      try {
+        const broken = runBashStep(
+          analysisStep.run!,
+          {
+            ARCTION_CLI: bin,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_CHECK_CODEOWNERS: "true",
+            ARCTION_BASE_REF: fixture.baseSha,
+            ARCTION_HEAD_REF: brokenSha,
+            ARCTION_OUT_DIR: brokenOutDir,
+          },
+          fixture.repoDir,
+        );
+        expect(broken.status, broken.stderr).toBe(0);
+        expect(broken.outputs.codeowners_status).toBe("error");
+        expect(broken.outputs.has_failure).toBe("true");
+        const brokenGate = runBashStep(gateStep.run!, gateEnvFromOutputs(broken.outputs));
+        expect(brokenGate.status).not.toBe(0);
+        expect(brokenGate.stdout).toContain("sync-codeowners --check failed");
+        expect(brokenGate.stdout).not.toContain("CODEOWNERS is out of date");
+      } finally {
+        fs.rmSync(brokenOutDir, { recursive: true, force: true });
       }
     } finally {
       fixture.cleanup();
@@ -911,29 +1030,7 @@ interfaces:
     try {
       // 1. First push on PR: warning-only change, auto_request_reviewers=false
       const warnSha = commitFixtureBranch(fixture.repoDir, "feat/warning-comment", (dir) => {
-        fs.writeFileSync(
-          path.join(dir, "logical/adas.yaml"),
-          `functions:
-  - id: fn-perception
-    name: Perception
-    domain: domain-adas
-    compute_demand:
-      npu_tops: 85.0
-  - id: fn-planning
-    name: Planning
-    domain: domain-adas
-interfaces:
-  - id: if-object-list
-    name: Object List
-    kind: service
-    domain: domain-adas
-    producer: fn-perception
-    consumers:
-      - fn-planning
-    avg_mbps: 10.0
-    peak_mbps: 20.0
-`,
-        );
+        fs.writeFileSync(path.join(dir, "logical/adas.yaml"), adasYamlWithNpu(85.0));
       });
 
       const warnOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-comment-warn-"));
@@ -956,20 +1053,10 @@ interfaces:
 
         await runGithubScriptStep(
           script,
-          {
+          publishEnvFromOutputs(warnAnalysis.outputs, {
             GITHUB_STEP_SUMMARY: summaryFile,
-            ARCTION_PROJECT_PATH: ".",
             ARCTION_AUTO_REQUEST_REVIEWERS: "false",
-            ARCTION_CHECK_EXIT_CODE: warnAnalysis.outputs.check_exit_code,
-            ARCTION_CODEOWNERS_STATUS: warnAnalysis.outputs.codeowners_status,
-            ARCTION_DIFF_EXIT_CODE: warnAnalysis.outputs.diff_exit_code,
-            ARCTION_CHECK_JSON_PATH: warnAnalysis.outputs.check_json_path,
-            ARCTION_CHECK_STDERR_PATH: warnAnalysis.outputs.check_stderr_path,
-            ARCTION_CODEOWNERS_STDERR_PATH: warnAnalysis.outputs.codeowners_stderr_path,
-            ARCTION_DIFF_JSON_PATH: warnAnalysis.outputs.diff_json_path,
-            ARCTION_DIFF_MD_PATH: warnAnalysis.outputs.diff_md_path,
-            ARCTION_DIFF_STDERR_PATH: warnAnalysis.outputs.diff_stderr_path,
-          },
+          }),
           fakeApi.github,
           fakeApi.core,
           prContext,
@@ -1000,29 +1087,7 @@ interfaces:
 
       // 2. Second push on SAME PR: error + stale CODEOWNERS + auto_request_reviewers=true
       const errSha = commitFixtureBranch(fixture.repoDir, "feat/error-comment", (dir) => {
-        fs.writeFileSync(
-          path.join(dir, "logical/adas.yaml"),
-          `functions:
-  - id: fn-perception
-    name: Perception
-    domain: domain-adas
-    compute_demand:
-      npu_tops: 110.0
-  - id: fn-planning
-    name: Planning
-    domain: domain-adas
-interfaces:
-  - id: if-object-list
-    name: Object List
-    kind: service
-    domain: domain-adas
-    producer: fn-perception
-    consumers:
-      - fn-planning
-    avg_mbps: 10.0
-    peak_mbps: 20.0
-`,
-        );
+        fs.writeFileSync(path.join(dir, "logical/adas.yaml"), adasYamlWithNpu(110.0));
         fs.writeFileSync(path.join(dir, ".github/CODEOWNERS"), "# stale\n");
       });
 
@@ -1044,19 +1109,9 @@ interfaces:
 
         await runGithubScriptStep(
           script,
-          {
-            ARCTION_PROJECT_PATH: ".",
+          publishEnvFromOutputs(errAnalysis.outputs, {
             ARCTION_AUTO_REQUEST_REVIEWERS: "true",
-            ARCTION_CHECK_EXIT_CODE: errAnalysis.outputs.check_exit_code,
-            ARCTION_CODEOWNERS_STATUS: errAnalysis.outputs.codeowners_status,
-            ARCTION_DIFF_EXIT_CODE: errAnalysis.outputs.diff_exit_code,
-            ARCTION_CHECK_JSON_PATH: errAnalysis.outputs.check_json_path,
-            ARCTION_CHECK_STDERR_PATH: errAnalysis.outputs.check_stderr_path,
-            ARCTION_CODEOWNERS_STDERR_PATH: errAnalysis.outputs.codeowners_stderr_path,
-            ARCTION_DIFF_JSON_PATH: errAnalysis.outputs.diff_json_path,
-            ARCTION_DIFF_MD_PATH: errAnalysis.outputs.diff_md_path,
-            ARCTION_DIFF_STDERR_PATH: errAnalysis.outputs.diff_stderr_path,
-          },
+          }),
           fakeApi.github,
           fakeApi.core,
           prContext,
@@ -1093,7 +1148,7 @@ interfaces:
     }
   });
 
-  it("handles individual user handles, PR author exclusion, and reviewer API errors gracefully", async () => {
+  it("filters email and cross-org handles, excludes PR author, and handles API errors, fork 403s, and non-drift CODEOWNERS errors gracefully", async () => {
     const workflow = loadPrReviewWorkflow();
     const commentStep = getReviewStep(workflow, "publish-comment");
     const script = String(commentStep.with?.script ?? "");
@@ -1103,6 +1158,7 @@ interfaces:
       const checkJson = path.join(tmpDir, "check.json");
       const diffJson = path.join(tmpDir, "diff.json");
       const diffMd = path.join(tmpDir, "diff.md");
+      const codeownersStderr = path.join(tmpDir, "codeowners.stderr");
       fs.writeFileSync(
         checkJson,
         JSON.stringify({
@@ -1123,6 +1179,8 @@ interfaces:
           direct_changes: [],
           impacted_teams: [
             { team_id: "t-org", team_name: "Org Team", github_team: "@auto-ee-arch/power", reasons: [] },
+            { team_id: "t-cross", team_name: "External Org", github_team: "@other-org/power", reasons: [] },
+            { team_id: "t-email", team_name: "Email Team", github_team: "power@corp.com", reasons: [] },
             { team_id: "t-user", team_name: "Alice", github_team: "@alice", reasons: [] },
             { team_id: "t-author", team_name: "Author", github_team: "@pr-author", reasons: [] },
           ],
@@ -1132,6 +1190,7 @@ interfaces:
         diffMd,
         "## Arction Architecture Impact Report\n\n### Indirectly Impacted Teams\n\n- **Org Team (`t-org`, @auto-ee-arch/power)**\n- **Alice (`t-user`, @alice)**\n",
       );
+      fs.writeFileSync(codeownersStderr, "ERROR: failed to load arction.yaml: invalid syntax\n");
 
       const fakeApi = createFakeGithubApi({ failRequestReviewers: true });
       await runGithubScriptStep(
@@ -1140,9 +1199,11 @@ interfaces:
           ARCTION_PROJECT_PATH: ".",
           ARCTION_AUTO_REQUEST_REVIEWERS: "true",
           ARCTION_CHECK_EXIT_CODE: "0",
-          ARCTION_CODEOWNERS_STATUS: "ok",
+          ARCTION_CODEOWNERS_STATUS: "error",
           ARCTION_DIFF_EXIT_CODE: "0",
+          ARCTION_HAS_FAILURE: "true",
           ARCTION_CHECK_JSON_PATH: checkJson,
+          ARCTION_CODEOWNERS_STDERR_PATH: codeownersStderr,
           ARCTION_DIFF_JSON_PATH: diffJson,
           ARCTION_DIFF_MD_PATH: diffMd,
         },
@@ -1154,7 +1215,7 @@ interfaces:
         },
       );
 
-      // PR author (@pr-author) excluded case-insensitively; individual user & team slug requested
+      // PR author, email handles, and cross-org teams excluded; valid same-org team & user requested
       expect(fakeApi.reviewerRequests).toEqual([
         {
           owner: "auto-ee-arch",
@@ -1164,10 +1225,46 @@ interfaces:
           team_reviewers: ["power"],
         },
       ]);
-      // 422 API error logged as warning and comment still posted cleanly
-      expect(fakeApi.warnings.length).toBe(1);
+      // Cross-org skip + 422 API error logged as warnings and comment still posted cleanly
+      expect(fakeApi.warnings.some((w) => w.includes("cross-organization"))).toBe(true);
+      expect(fakeApi.warnings.some((w) => w.includes("Failed to request PR reviewers"))).toBe(true);
       expect(fakeApi.comments).toHaveLength(1);
       expect(fakeApi.comments[0].body).toContain("could not be completed");
+      expect(fakeApi.comments[0].body).toContain("power@corp.com (email)");
+      expect(fakeApi.comments[0].body).toContain("@other-org/power (cross-org)");
+      // Non-drift CODEOWNERS execution error rendered distinctly from drift
+      expect(fakeApi.comments[0].body).toContain("#### CODEOWNERS Check Error");
+      expect(fakeApi.comments[0].body).not.toContain("#### CODEOWNERS Drift");
+      expect(fakeApi.comments[0].body).toContain("```text\nERROR: failed to load arction.yaml");
+
+      // Fork PR with read-only token (403 on createComment) degrades to warning + Job Summary without throwing
+      const summaryFile = path.join(tmpDir, "fork-summary.md");
+      fs.writeFileSync(summaryFile, "");
+      const forkApi = createFakeGithubApi({ forbidComments: true });
+      await runGithubScriptStep(
+        script,
+        {
+          GITHUB_STEP_SUMMARY: summaryFile,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_AUTO_REQUEST_REVIEWERS: "false",
+          ARCTION_CHECK_EXIT_CODE: "0",
+          ARCTION_CODEOWNERS_STATUS: "ok",
+          ARCTION_DIFF_EXIT_CODE: "0",
+          ARCTION_HAS_FAILURE: "false",
+          ARCTION_CHECK_JSON_PATH: checkJson,
+          ARCTION_DIFF_JSON_PATH: diffJson,
+          ARCTION_DIFF_MD_PATH: diffMd,
+        },
+        forkApi.github,
+        forkApi.core,
+        {
+          repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
+          payload: { pull_request: { number: 8, user: { login: "fork-contributor" } } },
+        },
+      );
+      expect(forkApi.comments).toHaveLength(0);
+      expect(forkApi.warnings.some((w) => w.includes("fork PR"))).toBe(true);
+      expect(fs.readFileSync(summaryFile, "utf-8")).toContain("Arction Architecture Review");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1231,11 +1328,7 @@ interfaces:
       expect(analysis.outputs.codeowners_status).toBe("ok");
       expect(analysis.outputs.diff_exit_code).toBe("0");
 
-      const gate = runBashStep(gateStep.run!, {
-        ARCTION_CHECK_EXIT_CODE: analysis.outputs.check_exit_code,
-        ARCTION_CODEOWNERS_STATUS: analysis.outputs.codeowners_status,
-        ARCTION_DIFF_EXIT_CODE: analysis.outputs.diff_exit_code,
-      });
+      const gate = runBashStep(gateStep.run!, gateEnvFromOutputs(analysis.outputs));
       expect(gate.status, gate.stderr).toBe(0);
     } finally {
       fs.rmSync(outDir, { recursive: true, force: true });

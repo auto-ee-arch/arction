@@ -172,7 +172,9 @@ jobs:
             if command -v unzip >/dev/null 2>&1; then
               unzip -q "${dl_dir}/${ARCTION_ASSET_NAME}" -d "$extract_dir"
             else
-              powershell.exe -NoProfile -Command "Expand-Archive -Path '${dl_dir}/${ARCTION_ASSET_NAME}' -DestinationPath '${extract_dir}' -Force"
+              win_archive="$(cygpath -w "${dl_dir}/${ARCTION_ASSET_NAME}" 2>/dev/null || printf '%s' "${dl_dir}/${ARCTION_ASSET_NAME}")"
+              win_extract="$(cygpath -w "$extract_dir" 2>/dev/null || printf '%s' "$extract_dir")"
+              powershell.exe -NoProfile -Command "Expand-Archive -Path '${win_archive}' -DestinationPath '${win_extract}' -Force"
             fi
             cli_path="${extract_dir}/arction-cli.exe"
           else
@@ -235,6 +237,8 @@ jobs:
             set -e
             if [[ $codeowners_rc -eq 0 ]]; then
               codeowners_status="ok"
+            elif grep -Fq 'is out of date. Run `arction-cli sync-codeowners` to update it.' "$codeowners_stderr_path"; then
+              codeowners_status="out_of_date"
             else
               codeowners_status="error"
             fi
@@ -260,10 +264,16 @@ jobs:
             diff_exit_code=0
           fi
 
+          has_failure="false"
+          if [[ "$check_exit_code" != "0" || "$codeowners_status" == "out_of_date" || "$codeowners_status" == "error" || "$diff_exit_code" != "0" ]]; then
+            has_failure="true"
+          fi
+
           {
             echo "check_exit_code=${check_exit_code}"
             echo "codeowners_status=${codeowners_status}"
             echo "diff_exit_code=${diff_exit_code}"
+            echo "has_failure=${has_failure}"
             echo "check_json_path=${check_json_path}"
             echo "check_stderr_path=${check_stderr_path}"
             echo "codeowners_stdout_path=${codeowners_stdout_path}"
@@ -282,6 +292,7 @@ jobs:
           ARCTION_CHECK_EXIT_CODE: ${{ steps.run-analysis.outputs.check_exit_code }}
           ARCTION_CODEOWNERS_STATUS: ${{ steps.run-analysis.outputs.codeowners_status }}
           ARCTION_DIFF_EXIT_CODE: ${{ steps.run-analysis.outputs.diff_exit_code }}
+          ARCTION_HAS_FAILURE: ${{ steps.run-analysis.outputs.has_failure }}
           ARCTION_CHECK_JSON_PATH: ${{ steps.run-analysis.outputs.check_json_path }}
           ARCTION_CHECK_STDERR_PATH: ${{ steps.run-analysis.outputs.check_stderr_path }}
           ARCTION_CODEOWNERS_STDERR_PATH: ${{ steps.run-analysis.outputs.codeowners_stderr_path }}
@@ -306,119 +317,41 @@ jobs:
                 .replace(/\|/g, "\\|")
                 .replace(/[\r\n]+/g, " ");
 
-            const projectPath = process.env.ARCTION_PROJECT_PATH || ".";
-            const autoRequestReviewers = process.env.ARCTION_AUTO_REQUEST_REVIEWERS === "true";
-            const checkExitCode = Number(process.env.ARCTION_CHECK_EXIT_CODE ?? "1");
-            const codeownersStatus = process.env.ARCTION_CODEOWNERS_STATUS || "skipped";
-            const diffExitCode = Number(process.env.ARCTION_DIFF_EXIT_CODE ?? "0");
-
-            const checkReport = parseJsonSafe(readFileIfExists(process.env.ARCTION_CHECK_JSON_PATH));
-            const checkStderr = readFileIfExists(process.env.ARCTION_CHECK_STDERR_PATH).trim();
-            const codeownersStderr = readFileIfExists(process.env.ARCTION_CODEOWNERS_STDERR_PATH).trim();
-            const diffReport = parseJsonSafe(readFileIfExists(process.env.ARCTION_DIFF_JSON_PATH));
-            const diffMdRaw = readFileIfExists(process.env.ARCTION_DIFF_MD_PATH).trim();
-            const diffStderr = readFileIfExists(process.env.ARCTION_DIFF_STDERR_PATH).trim();
-
-            const errorCount = checkReport?.summary?.errors ?? (checkExitCode !== 0 ? 1 : 0);
-            const warningCount = checkReport?.summary?.warnings ?? 0;
-            const hasFailure =
-              checkExitCode !== 0 || codeownersStatus === "error" || diffExitCode !== 0;
-
-            const statusBadge = hasFailure
-              ? "❌ Failed"
-              : warningCount > 0
-                ? "⚠️ Passed with Warnings"
-                : "✅ Passed";
-
-            const checkSummaryLabel = checkReport
-              ? `\`${checkReport.status}\` (${errorCount} error(s), ${warningCount} warning(s))`
-              : `\`error\` (exit code ${checkExitCode})`;
-
-            const codeownersLabel =
-              codeownersStatus === "ok"
-                ? "`ok`"
-                : codeownersStatus === "error"
-                  ? "`out of date` (blocking)"
-                  : "`skipped`";
-
-            const marker = `<!-- arction-pr-review:${projectPath} -->`;
-            const sections = [
-              marker,
-              `## Arction Architecture Review — ${statusBadge}`,
-              "",
-              `- **Project Path:** \`${projectPath}\``,
-              `- **Architecture Validation (\`arction-cli check\`):** ${checkSummaryLabel}`,
-              `- **CODEOWNERS Check (\`arction-cli sync-codeowners --check\`):** ${codeownersLabel}`,
-            ];
-
-            const diagnostics = Array.isArray(checkReport?.diagnostics) ? checkReport.diagnostics : [];
-            if (diagnostics.length > 0 || checkStderr || codeownersStatus === "error") {
-              sections.push("", "### Validation Diagnostics", "");
-              if (diagnostics.length > 0) {
-                sections.push(
-                  "| Severity | Code | Location | Entity | Message |",
-                  "| :--- | :--- | :--- | :--- | :--- |",
-                );
-                for (const d of diagnostics) {
-                  const sev = d.severity === "error" ? "❌ `error`" : "⚠️ `warning`";
-                  const loc = d.file
-                    ? d.line != null
-                      ? `\`${escapeCell(d.file)}:${d.line}\``
-                      : `\`${escapeCell(d.file)}\``
-                    : "`<project>`";
-                  const entity = d.entity_id ? `\`${escapeCell(d.entity_id)}\`` : "—";
-                  sections.push(
-                    `| ${sev} | \`${escapeCell(d.code)}\` | ${loc} | ${entity} | ${escapeCell(d.message)} |`,
-                  );
-                }
-              } else if (checkStderr) {
-                sections.push("```text", checkStderr, "```");
+            async function requestImpactedReviewers({ autoRequestReviewers, pr, diffReport }) {
+              if (!autoRequestReviewers || !pr?.number || !Array.isArray(diffReport?.impacted_teams)) {
+                return "";
               }
-
-              if (codeownersStatus === "error") {
-                sections.push(
-                  "",
-                  "#### CODEOWNERS Drift",
-                  "",
-                  "`.github/CODEOWNERS` is out of date. Run `arction-cli sync-codeowners` to update it.",
-                );
-                if (codeownersStderr) {
-                  sections.push("", "```diff", codeownersStderr, "```");
-                }
-              }
-            }
-
-            if (diffMdRaw) {
-              const strippedDiffMd = diffMdRaw
-                .replace(/^##\s+Arction Architecture Impact Report\s*\r?\n+/, "")
-                .trim();
-              sections.push("", strippedDiffMd);
-            } else if (diffExitCode !== 0) {
-              sections.push(
-                "",
-                "### Semantic Diff",
-                "",
-                "`arction-cli diff` failed to compute a diff against the base revision:",
-              );
-              if (diffStderr) {
-                sections.push("", "```text", diffStderr, "```");
-              }
-            }
-
-            const pr = context.payload?.pull_request;
-            let requestedNote = "";
-            if (autoRequestReviewers && pr?.number && Array.isArray(diffReport?.impacted_teams)) {
               const prAuthor = String(pr.user?.login ?? "").toLowerCase();
+              const repoOwner = String(context.repo.owner ?? "").toLowerCase();
               const users = new Set();
               const teams = new Set();
+              const skippedHandles = [];
+
               for (const impacted of diffReport.impacted_teams) {
                 const rawHandle = String(impacted?.github_team ?? "").trim();
                 if (!rawHandle) continue;
                 const cleaned = rawHandle.replace(/^@+/, "");
                 if (!cleaned) continue;
+
+                // Email addresses are valid in CODEOWNERS/mentions but rejected by pulls.requestReviewers
+                if (cleaned.includes("@")) {
+                  skippedHandles.push(`${rawHandle} (email)`);
+                  continue;
+                }
+
                 if (cleaned.includes("/")) {
-                  const slug = cleaned.split("/").slice(1).join("/").trim();
-                  if (slug) teams.add(slug);
+                  const slashIdx = cleaned.indexOf("/");
+                  const org = cleaned.slice(0, slashIdx).trim();
+                  const slug = cleaned.slice(slashIdx + 1).trim();
+                  if (!slug) continue;
+                  if (org.toLowerCase() !== repoOwner) {
+                    core.warning(
+                      `Skipping reviewer request for cross-organization team '${rawHandle}' (repository owner is '${context.repo.owner}').`,
+                    );
+                    skippedHandles.push(`${rawHandle} (cross-org)`);
+                    continue;
+                  }
+                  teams.add(slug);
                 } else if (cleaned.toLowerCase() !== prAuthor) {
                   users.add(cleaned);
                 }
@@ -426,6 +359,8 @@ jobs:
 
               const reviewers = Array.from(users).sort();
               const teamReviewers = Array.from(teams).sort();
+              const notes = [];
+
               if (reviewers.length > 0 || teamReviewers.length > 0) {
                 const payload = {
                   owner: context.repo.owner,
@@ -441,26 +376,230 @@ jobs:
                     ...teamReviewers.map((t) => `\`${t}\``),
                     ...reviewers.map((u) => `@${u}`),
                   ].join(", ");
-                  requestedNote = `Automatically requested PR reviews from impacted teams/reviewers: ${requestedList}.`;
+                  notes.push(`Automatically requested PR reviews from impacted teams/reviewers: ${requestedList}.`);
                 } catch (err) {
                   const msg = err?.message ?? String(err);
                   core.warning(`Failed to request PR reviewers automatically: ${msg}`);
-                  requestedNote = `Automatic reviewer request could not be completed (${msg}). Impacted teams remain \`@mentioned\` above.`;
+                  notes.push(
+                    `Automatic reviewer request could not be completed (${msg}). Impacted teams remain \`@mentioned\` above.`,
+                  );
                 }
+              }
+
+              if (skippedHandles.length > 0) {
+                notes.push(
+                  `Skipped automatic reviewer requests for unsupported handles: ${skippedHandles.map((h) => `\`${h}\``).join(", ")}.`,
+                );
+              }
+
+              return notes.join(" ");
+            }
+
+            function buildReviewComment({
+              projectPath,
+              checkExitCode,
+              codeownersStatus,
+              diffExitCode,
+              hasFailure,
+              checkReport,
+              checkStderr,
+              codeownersStderr,
+              diffMdRaw,
+              diffStderr,
+              requestedNote,
+            }) {
+              const errorCount = checkReport?.summary?.errors ?? (checkExitCode !== 0 ? 1 : 0);
+              const warningCount = checkReport?.summary?.warnings ?? 0;
+
+              const statusBadge = hasFailure
+                ? "❌ Failed"
+                : warningCount > 0
+                  ? "⚠️ Passed with Warnings"
+                  : "✅ Passed";
+
+              const checkSummaryLabel = checkReport
+                ? `\`${checkReport.status}\` (${errorCount} error(s), ${warningCount} warning(s))`
+                : `\`error\` (exit code ${checkExitCode})`;
+
+              const codeownersLabel =
+                codeownersStatus === "ok"
+                  ? "`ok`"
+                  : codeownersStatus === "out_of_date"
+                    ? "`out of date` (blocking)"
+                    : codeownersStatus === "error"
+                      ? "`error` (blocking)"
+                      : "`skipped`";
+
+              const marker = `<!-- arction-pr-review:${projectPath} -->`;
+              const sections = [
+                marker,
+                `## Arction Architecture Review — ${statusBadge}`,
+                "",
+                `- **Project Path:** \`${projectPath}\``,
+                `- **Architecture Validation (\`arction-cli check\`):** ${checkSummaryLabel}`,
+                `- **CODEOWNERS Check (\`arction-cli sync-codeowners --check\`):** ${codeownersLabel}`,
+              ];
+
+              const diagnostics = Array.isArray(checkReport?.diagnostics) ? checkReport.diagnostics : [];
+              const codeownersFailed = codeownersStatus === "out_of_date" || codeownersStatus === "error";
+              if (diagnostics.length > 0 || checkStderr || codeownersFailed) {
+                sections.push("", "### Validation Diagnostics", "");
+                if (diagnostics.length > 0) {
+                  sections.push(
+                    "| Severity | Code | Location | Entity | Message |",
+                    "| :--- | :--- | :--- | :--- | :--- |",
+                  );
+                  for (const d of diagnostics) {
+                    const sev = d.severity === "error" ? "❌ `error`" : "⚠️ `warning`";
+                    const loc = d.file
+                      ? d.line != null
+                        ? `\`${escapeCell(d.file)}:${d.line}\``
+                        : `\`${escapeCell(d.file)}\``
+                      : "`<project>`";
+                    const entity = d.entity_id ? `\`${escapeCell(d.entity_id)}\`` : "—";
+                    sections.push(
+                      `| ${sev} | \`${escapeCell(d.code)}\` | ${loc} | ${entity} | ${escapeCell(d.message)} |`,
+                    );
+                  }
+                } else if (checkStderr) {
+                  sections.push("```text", checkStderr, "```");
+                }
+
+                if (codeownersStatus === "out_of_date") {
+                  sections.push(
+                    "",
+                    "#### CODEOWNERS Drift",
+                    "",
+                    "`.github/CODEOWNERS` is out of date. Run `arction-cli sync-codeowners` to update it.",
+                  );
+                  if (codeownersStderr) {
+                    sections.push("", "```diff", codeownersStderr, "```");
+                  }
+                } else if (codeownersStatus === "error") {
+                  sections.push(
+                    "",
+                    "#### CODEOWNERS Check Error",
+                    "",
+                    "`arction-cli sync-codeowners --check` failed to verify `.github/CODEOWNERS`:",
+                  );
+                  if (codeownersStderr) {
+                    sections.push("", "```text", codeownersStderr, "```");
+                  }
+                }
+              }
+
+              if (diffMdRaw) {
+                const strippedDiffMd = diffMdRaw
+                  .replace(/^##\s+Arction Architecture Impact Report\s*\r?\n+/, "")
+                  .trim();
+                sections.push("", strippedDiffMd);
+              } else if (diffExitCode !== 0) {
+                sections.push(
+                  "",
+                  "### Semantic Diff",
+                  "",
+                  "`arction-cli diff` failed to compute a diff against the base revision:",
+                );
+                if (diffStderr) {
+                  sections.push("", "```text", diffStderr, "```");
+                }
+              }
+
+              if (requestedNote) {
+                sections.push("", "### Reviewer Requests", "", requestedNote);
+              }
+
+              let body = sections.join("\n") + "\n";
+              const maxChars = 60000;
+              if (body.length > maxChars) {
+                body =
+                  body.slice(0, maxChars) +
+                  "\n\n---\n_Output truncated to fit GitHub PR comment size limits. See the workflow run logs for the full report._\n";
+              }
+              return { marker, body };
+            }
+
+            async function upsertStickyComment({ prNumber, marker, body }) {
+              try {
+                const existingComments = await github.paginate(github.rest.issues.listComments, {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: prNumber,
+                  per_page: 100,
+                });
+                const existing = existingComments.find(
+                  (c) => typeof c.body === "string" && c.body.includes(marker),
+                );
+
+                if (existing) {
+                  await github.rest.issues.updateComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    comment_id: existing.id,
+                    body,
+                  });
+                  core.info(`Updated existing Arction PR review comment #${existing.id}.`);
+                } else {
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: prNumber,
+                    body,
+                  });
+                  core.info(`Created Arction PR review comment on PR #${prNumber}.`);
+                }
+              } catch (err) {
+                const status = err?.status ?? err?.response?.status;
+                const msg = err?.message ?? String(err);
+                if (status === 403 || /resource not accessible|forbidden/i.test(msg)) {
+                  core.warning(
+                    `Unable to post or update PR comment (insufficient pull-requests write permission, e.g. fork PR): ${msg}. Full report was written to the workflow Job Summary.`,
+                  );
+                  return;
+                }
+                throw err;
               }
             }
 
-            if (requestedNote) {
-              sections.push("", "### Reviewer Requests", "", requestedNote);
-            }
+            const projectPath = process.env.ARCTION_PROJECT_PATH || ".";
+            const autoRequestReviewers = process.env.ARCTION_AUTO_REQUEST_REVIEWERS === "true";
+            const checkExitCode = Number(process.env.ARCTION_CHECK_EXIT_CODE ?? "1");
+            const codeownersStatus = process.env.ARCTION_CODEOWNERS_STATUS || "error";
+            const diffExitCode = Number(process.env.ARCTION_DIFF_EXIT_CODE ?? "0");
+            const hasFailure =
+              process.env.ARCTION_HAS_FAILURE !== undefined && process.env.ARCTION_HAS_FAILURE !== ""
+                ? process.env.ARCTION_HAS_FAILURE === "true"
+                : checkExitCode !== 0 ||
+                  codeownersStatus === "out_of_date" ||
+                  codeownersStatus === "error" ||
+                  diffExitCode !== 0;
 
-            let body = sections.join("\n") + "\n";
-            const maxChars = 60000;
-            if (body.length > maxChars) {
-              body =
-                body.slice(0, maxChars) +
-                "\n\n---\n_Output truncated to fit GitHub PR comment size limits. See the workflow run logs for the full report._\n";
-            }
+            const checkReport = parseJsonSafe(readFileIfExists(process.env.ARCTION_CHECK_JSON_PATH));
+            const checkStderr = readFileIfExists(process.env.ARCTION_CHECK_STDERR_PATH).trim();
+            const codeownersStderr = readFileIfExists(process.env.ARCTION_CODEOWNERS_STDERR_PATH).trim();
+            const diffReport = parseJsonSafe(readFileIfExists(process.env.ARCTION_DIFF_JSON_PATH));
+            const diffMdRaw = readFileIfExists(process.env.ARCTION_DIFF_MD_PATH).trim();
+            const diffStderr = readFileIfExists(process.env.ARCTION_DIFF_STDERR_PATH).trim();
+
+            const pr = context.payload?.pull_request;
+            const requestedNote = await requestImpactedReviewers({
+              autoRequestReviewers,
+              pr,
+              diffReport,
+            });
+            const { marker, body } = buildReviewComment({
+              projectPath,
+              checkExitCode,
+              codeownersStatus,
+              diffExitCode,
+              hasFailure,
+              checkReport,
+              checkStderr,
+              codeownersStderr,
+              diffMdRaw,
+              diffStderr,
+              requestedNote,
+            });
 
             if (process.env.GITHUB_STEP_SUMMARY) {
               fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
@@ -471,33 +610,7 @@ jobs:
               return;
             }
 
-            const existingComments = await github.paginate(github.rest.issues.listComments, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-              per_page: 100,
-            });
-            const existing = existingComments.find(
-              (c) => typeof c.body === "string" && c.body.includes(marker),
-            );
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-              core.info(`Updated existing Arction PR review comment #${existing.id}.`);
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: pr.number,
-                body,
-              });
-              core.info(`Created Arction PR review comment on PR #${pr.number}.`);
-            }
+            await upsertStickyComment({ prNumber: pr.number, marker, body });
 
       - name: Enforce check and CODEOWNERS status gate
         id: gate-status
@@ -506,6 +619,7 @@ jobs:
           ARCTION_CHECK_EXIT_CODE: ${{ steps.run-analysis.outputs.check_exit_code }}
           ARCTION_CODEOWNERS_STATUS: ${{ steps.run-analysis.outputs.codeowners_status }}
           ARCTION_DIFF_EXIT_CODE: ${{ steps.run-analysis.outputs.diff_exit_code }}
+          ARCTION_HAS_FAILURE: ${{ steps.run-analysis.outputs.has_failure }}
         run: |
           set -euo pipefail
 
@@ -514,12 +628,24 @@ jobs:
             echo "::error::arction-cli check reported blocking Error diagnostics (exit code ${ARCTION_CHECK_EXIT_CODE:-1})."
             failed=1
           fi
-          if [[ "${ARCTION_CODEOWNERS_STATUS:-error}" == "error" ]]; then
-            echo "::error::.github/CODEOWNERS is out of date. Run 'arction-cli sync-codeowners' to update it."
-            failed=1
-          fi
+          case "${ARCTION_CODEOWNERS_STATUS:-error}" in
+            ok|skipped)
+              ;;
+            out_of_date)
+              echo "::error::.github/CODEOWNERS is out of date. Run 'arction-cli sync-codeowners' to update it."
+              failed=1
+              ;;
+            *)
+              echo "::error::arction-cli sync-codeowners --check failed (status: ${ARCTION_CODEOWNERS_STATUS:-error})."
+              failed=1
+              ;;
+          esac
           if [[ "${ARCTION_DIFF_EXIT_CODE:-0}" != "0" ]]; then
             echo "::error::arction-cli diff failed (exit code ${ARCTION_DIFF_EXIT_CODE})."
+            failed=1
+          fi
+          if [[ "${ARCTION_HAS_FAILURE:-false}" == "true" && $failed -eq 0 ]]; then
+            echo "::error::Arction PR review reported a blocking failure."
             failed=1
           fi
 

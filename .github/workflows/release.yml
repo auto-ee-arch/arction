@@ -18,6 +18,8 @@ jobs:
   build-cli:
     name: Build arction-cli (${{ matrix.os }}-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,16 +55,9 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          raw="${INPUT_VERSION:-$GITHUB_REF_NAME}"
-          raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
-          if [[ "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
-            raw="v${raw}"
-          fi
-          if [[ -z "$raw" || "$raw" == "latest" ]]; then
-            echo "ERROR: unable to determine pinned release version" >&2
-            exit 1
-          fi
-          echo "version=${raw}" >> "$GITHUB_OUTPUT"
+          source scripts/release/common.sh
+          version="$(normalize_release_version "${INPUT_VERSION:-$GITHUB_REF_NAME}")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install musl tools (Linux)
         if: matrix.os == 'linux'
@@ -99,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: arction-cli-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/arction-cli-*
+          path: dist/arction-cli-${{ steps.version.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
           if-no-files-found: error
 
   publish-release:
@@ -110,21 +105,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Resolve release version
-        id: version
-        shell: bash
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          raw="${INPUT_VERSION:-$GITHUB_REF_NAME}"
-          raw="$(printf '%s' "$raw" | tr -d '[:space:]')"
-          if [[ "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
-            raw="v${raw}"
-          fi
-          echo "version=${raw}" >> "$GITHUB_OUTPUT"
 
       - name: Download built CLI archives
         uses: actions/download-artifact@v4
@@ -139,14 +119,14 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/release/generate-checksums.sh \
-            --version "${{ steps.version.outputs.version }}" \
+            --version "${{ needs.build-cli.outputs.version }}" \
             --dir dist
           ls -la dist
 
       - name: Upload aggregated release assets
         uses: actions/upload-artifact@v4
         with:
-          name: arction-cli-release-${{ steps.version.outputs.version }}
+          name: arction-cli-release-${{ needs.build-cli.outputs.version }}
           path: |
             dist/arction-cli-*.tar.gz
             dist/arction-cli-*.zip
@@ -154,11 +134,11 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ needs.build-cli.outputs.version }}
         run: |
           set -euo pipefail
           assets=(

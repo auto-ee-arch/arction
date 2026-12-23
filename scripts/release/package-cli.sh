@@ -43,14 +43,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="$(printf '%s' "$VERSION" | tr -d '[:space:]')"
-if [[ -z "$VERSION" || "$VERSION" == "latest" ]]; then
-  echo "ERROR: --version must be a pinned release tag (e.g. v0.1.0), got '${VERSION}'" >&2
-  exit 1
-fi
-if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
-  VERSION="v${VERSION}"
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
+VERSION="$(normalize_release_version "$VERSION")"
 
 case "${TARGET_OS}/${TARGET_ARCH}" in
   linux/x86_64|linux/aarch64)
@@ -76,9 +74,6 @@ if [[ -z "$OUT_DIR" ]]; then
   echo "ERROR: --out-dir is required" >&2
   exit 1
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 mkdir -p "$OUT_DIR"
 OUT_DIR_ABS="$(cd "$OUT_DIR" && pwd)"
@@ -111,8 +106,20 @@ else
       cd "$STAGE_DIR"
       zip -q "$ARCHIVE_PATH" ./*
     )
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 - "$STAGE_DIR" "$ARCHIVE_PATH" <<'PY'
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    WIN_STAGE="$(to_windows_path "$STAGE_DIR")"
+    WIN_ARCHIVE="$(to_windows_path "$ARCHIVE_PATH")"
+    powershell.exe -NoProfile -Command "Compress-Archive -Path '${WIN_STAGE}\*' -DestinationPath '${WIN_ARCHIVE}' -Force"
+  elif command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+    PY_STAGE="$STAGE_DIR"
+    PY_ARCHIVE="$ARCHIVE_PATH"
+    case "$(uname -s)" in
+      MINGW*|MSYS*|CYGWIN*)
+        PY_STAGE="$(to_windows_path "$STAGE_DIR")"
+        PY_ARCHIVE="$(to_windows_path "$ARCHIVE_PATH")"
+        ;;
+    esac
+    python3 - "$PY_STAGE" "$PY_ARCHIVE" <<'PY'
 import os
 import sys
 import zipfile
@@ -124,26 +131,10 @@ with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         if os.path.isfile(full):
             zf.write(full, arcname=entry)
 PY
-  elif command -v powershell.exe >/dev/null 2>&1; then
-    WIN_STAGE="$(cygpath -w "$STAGE_DIR" 2>/dev/null || printf '%s' "$STAGE_DIR")"
-    WIN_ARCHIVE="$(cygpath -w "$ARCHIVE_PATH" 2>/dev/null || printf '%s' "$ARCHIVE_PATH")"
-    powershell.exe -NoProfile -Command "Compress-Archive -Path '${WIN_STAGE}\*' -DestinationPath '${WIN_ARCHIVE}' -Force"
   else
-    echo "ERROR: no zip archiver found (need zip, python3, or powershell.exe)" >&2
+    echo "ERROR: no zip archiver found (need zip, powershell.exe, or python3)" >&2
     exit 1
   fi
 fi
-
-(
-  cd "$OUT_DIR_ABS"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$ASSET_NAME" > "${ASSET_NAME}.sha256"
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$ASSET_NAME" > "${ASSET_NAME}.sha256"
-  else
-    echo "ERROR: neither sha256sum nor shasum found" >&2
-    exit 1
-  fi
-)
 
 echo "Packaged ${ARCHIVE_PATH}"

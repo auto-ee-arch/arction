@@ -28,14 +28,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-VERSION="$(printf '%s' "$VERSION" | tr -d '[:space:]')"
-if [[ -z "$VERSION" || "$VERSION" == "latest" ]]; then
-  echo "ERROR: --version must be a pinned release tag (e.g. v0.1.0), got '${VERSION}'" >&2
-  exit 1
-fi
-if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
-  VERSION="v${VERSION}"
-fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
+VERSION="$(normalize_release_version "$VERSION")"
 
 if [[ -z "$DIST_DIR" || ! -d "$DIST_DIR" ]]; then
   echo "ERROR: directory not found: '${DIST_DIR}'" >&2

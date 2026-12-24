@@ -131,6 +131,10 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
 jobs:
   arction-pages:
     uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v0.3.0
@@ -142,9 +146,9 @@ jobs:
 ```
 
 On each run, `deploy-pages.yml`:
-- Downloads and SHA-256 verifies both the pinned `arction-cli` binary and `arction-pages-ui` static web archive from `<release_base_url>/<version>/` (defaulting to GitHub Releases).
+- Downloads and SHA-256 verifies both the pinned `arction-cli` binary and `arction-pages-ui` static web archive from `<release_base_url>/<version>/` (defaulting to GitHub Releases) on Linux `x86_64`/`aarch64` runners.
 - Assembles the static GitHub Pages directory via `arction-cli build-pages --ui-bundle <archive> --out <dir>` with relative asset paths so the site loads cleanly under any GitHub Pages repository sub-path (`/<repo-name>/`) with zero external network dependencies.
-- Uploads the assembled site artifact (`actions/upload-pages-artifact`) and deploys to GitHub Pages (`actions/deploy-pages`).
+- Uploads the assembled site artifact (`actions/upload-pages-artifact`) and deploys to GitHub Pages (`actions/deploy-pages`), while leaving the `pages` concurrency group to the caller workflow to avoid caller/callee concurrency conflicts.
 
 ### Prebuilt Releases (`release.yml`)
 

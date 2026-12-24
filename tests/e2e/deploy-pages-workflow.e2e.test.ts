@@ -378,12 +378,14 @@ describe("arction-pages-ui release packaging and release.yml contract", () => {
       expect(checksumLines).toHaveLength(1);
       expect(checksumLines[0].trim().split(/\s+/)[1]).toBe(archiveName);
 
-      // Extract and verify contents: index.html and assets/ present, stale dev model.json excluded
+      // Extract and verify contents: index.html, assets/, and license files present; stale dev model.json excluded
       const extractDir = path.join(tmpDir, "extract");
       fs.mkdirSync(extractDir, { recursive: true });
       execFileSync("tar", ["-xzf", path.join(distDir, archiveName), "-C", extractDir]);
       expect(fs.existsSync(path.join(extractDir, "index.html"))).toBe(true);
       expect(fs.existsSync(path.join(extractDir, "assets"))).toBe(true);
+      expect(fs.existsSync(path.join(extractDir, "LICENSE"))).toBe(true);
+      expect(fs.existsSync(path.join(extractDir, "COMMERCIAL_LICENSE.md"))).toBe(true);
       expect(fs.existsSync(path.join(extractDir, "model.json"))).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -414,8 +416,8 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       pages: "write",
       "id-token": "write",
     });
-    expect(workflow.concurrency?.group).toBe("pages");
-    expect(workflow.concurrency?.["cancel-in-progress"]).toBe(false);
+    // Caller workflows own the `pages` concurrency group to avoid caller/callee group collisions
+    expect(workflow.concurrency).toBeUndefined();
 
     // Zero Rust or Node.js toolchain installation in consumer repositories
     const allUses = Object.values(workflow.jobs ?? {})
@@ -494,6 +496,15 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       ARCTION_TARGET_ARCH: "x86_64",
     });
     expect(unpinned.status).not.toBe(0);
+
+    // Reject non-Linux runners (upload-pages-artifact requires Linux/Unix tar environment)
+    const windowsRunner = runBashStep(resolveStep.run!, {
+      ARCTION_VERSION: "v0.3.0",
+      ARCTION_RELEASE_BASE_URL: "https://ghes.corp.internal/mirrors/arction",
+      ARCTION_TARGET_OS: "windows",
+      ARCTION_TARGET_ARCH: "x86_64",
+    });
+    expect(windowsRunner.status).not.toBe(0);
   });
 
   it("downloads and verifies arction-cli and arction-pages-ui from a custom mirror, assembles the static site, and rejects tampered archives", async () => {
@@ -578,7 +589,6 @@ describe("reusable deploy-pages.yml workflow contract", () => {
 
       const downloaded = await runBashStepAsync(downloadStep.run!, {
         RUNNER_TEMP: runnerTemp,
-        ARCTION_OS: resolved.outputs.os,
         ARCTION_CLI_ASSET_NAME: resolved.outputs.cli_asset_name,
         ARCTION_CLI_CHECKSUMS_NAME: resolved.outputs.cli_checksums_name,
         ARCTION_CLI_ARCHIVE_URL: resolved.outputs.cli_archive_url,
@@ -623,7 +633,6 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       fs.mkdirSync(runnerTempBadUi, { recursive: true });
       const badUi = await runBashStepAsync(downloadStep.run!, {
         RUNNER_TEMP: runnerTempBadUi,
-        ARCTION_OS: resolved.outputs.os,
         ARCTION_CLI_ASSET_NAME: resolved.outputs.cli_asset_name,
         ARCTION_CLI_CHECKSUMS_NAME: resolved.outputs.cli_checksums_name,
         ARCTION_CLI_ARCHIVE_URL: resolved.outputs.cli_archive_url,
@@ -642,7 +651,6 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       fs.mkdirSync(runnerTempBadCli, { recursive: true });
       const badCli = await runBashStepAsync(downloadStep.run!, {
         RUNNER_TEMP: runnerTempBadCli,
-        ARCTION_OS: resolved.outputs.os,
         ARCTION_CLI_ASSET_NAME: resolved.outputs.cli_asset_name,
         ARCTION_CLI_CHECKSUMS_NAME: resolved.outputs.cli_checksums_name,
         ARCTION_CLI_ARCHIVE_URL: resolved.outputs.cli_archive_url,
@@ -659,10 +667,11 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     }
   });
 
-  it("verifies ee-arch-example2 caller workflow references deploy-pages.yml with valid permissions and inputs", () => {
+  it("verifies ee-arch-example2 caller workflow references deploy-pages.yml with valid permissions, concurrency, and inputs", (ctx) => {
     const candidate =
       process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
     if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+      ctx.skip();
       return;
     }
 
@@ -678,6 +687,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     const caller = parseYaml(fs.readFileSync(callerPath, "utf-8")) as {
       on?: Record<string, unknown>;
       permissions?: Record<string, string>;
+      concurrency?: { group?: string; "cancel-in-progress"?: boolean };
       jobs?: Record<string, { uses?: string; with?: Record<string, unknown> }>;
     };
 
@@ -688,6 +698,8 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       pages: "write",
       "id-token": "write",
     });
+    expect(caller.concurrency?.group).toBe("pages");
+    expect(caller.concurrency?.["cancel-in-progress"]).toBe(false);
 
     const deployCallerJob = Object.values(caller.jobs ?? {}).find(
       (j) =>
@@ -811,10 +823,11 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
 
   it(
     "loads ee-arch-example2 assembled via deploy-pages.yml under /ee-arch-example2/ sub-path with all four views working and zero external requests",
-    async () => {
+    async (ctx) => {
       const candidate =
         process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
       if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+        ctx.skip();
         return;
       }
 

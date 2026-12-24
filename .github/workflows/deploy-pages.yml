@@ -33,10 +33,6 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   build:
     name: Build Arction Static Pages Site
@@ -76,11 +72,8 @@ jobs:
             Linux|linux)
               os="linux"
               ;;
-            MINGW*|MSYS*|CYGWIN*|Windows_NT|windows)
-              os="windows"
-              ;;
             *)
-              echo "ERROR: unsupported runner OS '${raw_os}'" >&2
+              echo "ERROR: unsupported runner OS '${raw_os}' (deploy-pages.yml requires a Linux x86_64 or aarch64 runner)" >&2
               exit 1
               ;;
           esac
@@ -102,9 +95,6 @@ jobs:
           case "${os}/${arch}" in
             linux/x86_64|linux/aarch64)
               cli_archive_ext="tar.gz"
-              ;;
-            windows/x86_64)
-              cli_archive_ext="zip"
               ;;
             *)
               echo "ERROR: unsupported target '${os}/${arch}'" >&2
@@ -140,7 +130,6 @@ jobs:
         id: download-artifacts
         shell: bash
         env:
-          ARCTION_OS: ${{ steps.resolve-artifacts.outputs.os }}
           ARCTION_CLI_ASSET_NAME: ${{ steps.resolve-artifacts.outputs.cli_asset_name }}
           ARCTION_CLI_CHECKSUMS_NAME: ${{ steps.resolve-artifacts.outputs.cli_checksums_name }}
           ARCTION_CLI_ARCHIVE_URL: ${{ steps.resolve-artifacts.outputs.cli_archive_url }}
@@ -189,20 +178,9 @@ jobs:
           curl -fsSL --retry 3 --retry-delay 2 "$ARCTION_UI_CHECKSUMS_URL" -o "${dl_dir}/${ARCTION_UI_CHECKSUMS_NAME}"
           verify_sha256 "$dl_dir" "$ARCTION_UI_ASSET_NAME" "$ARCTION_UI_CHECKSUMS_NAME"
 
-          if [[ "$ARCTION_OS" == "windows" ]]; then
-            if command -v unzip >/dev/null 2>&1; then
-              unzip -q "${dl_dir}/${ARCTION_CLI_ASSET_NAME}" -d "$cli_extract_dir"
-            else
-              win_archive="$(cygpath -w "${dl_dir}/${ARCTION_CLI_ASSET_NAME}" 2>/dev/null || printf '%s' "${dl_dir}/${ARCTION_CLI_ASSET_NAME}")"
-              win_extract="$(cygpath -w "$cli_extract_dir" 2>/dev/null || printf '%s' "$cli_extract_dir")"
-              powershell.exe -NoProfile -Command "Expand-Archive -Path '${win_archive}' -DestinationPath '${win_extract}' -Force"
-            fi
-            cli_path="${cli_extract_dir}/arction-cli.exe"
-          else
-            tar -xzf "${dl_dir}/${ARCTION_CLI_ASSET_NAME}" -C "$cli_extract_dir"
-            cli_path="${cli_extract_dir}/arction-cli"
-            chmod +x "$cli_path"
-          fi
+          tar -xzf "${dl_dir}/${ARCTION_CLI_ASSET_NAME}" -C "$cli_extract_dir"
+          cli_path="${cli_extract_dir}/arction-cli"
+          chmod +x "$cli_path"
 
           if [[ ! -f "$cli_path" ]]; then
             echo "ERROR: extracted arction-cli binary not found at '${cli_path}'" >&2

@@ -34,6 +34,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 # shellcheck source=scripts/release/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
@@ -66,9 +67,15 @@ cp -R "${DIST_DIR}/." "$STAGE_DIR/"
 # Exclude any development placeholder model.json so consumer sites always compile fresh model.json
 rm -f "${STAGE_DIR}/model.json"
 
+for doc in LICENSE COMMERCIAL_LICENSE.md; do
+  if [[ -f "${REPO_ROOT}/${doc}" ]]; then
+    cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
+  fi
+done
+
 (
   cd "$STAGE_DIR"
-  tar -czf "$ARCHIVE_PATH" ./*
+  tar -czf "$ARCHIVE_PATH" .
 )
 
 echo "Packaged ${ARCHIVE_PATH}"

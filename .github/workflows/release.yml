@@ -103,8 +103,6 @@ jobs:
   build-pages-ui:
     name: Build arction-pages-ui static bundle
     runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Checkout repository

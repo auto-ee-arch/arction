@@ -187,12 +187,21 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     })
 }
 
+fn has_json_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+}
+
+fn serialize_pages_bundle(bundle: &PagesModelBundle) -> Result<String, BuildPagesError> {
+    let mut json = serde_json::to_string_pretty(bundle)
+        .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
+    json.push('\n');
+    Ok(json)
+}
+
 pub fn resolve_model_json_path(out: &Path) -> PathBuf {
-    let is_json_file = !out.is_dir()
-        && out
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    let is_json_file = !out.is_dir() && has_json_extension(out);
     if is_json_file {
         out.to_path_buf()
     } else {
@@ -214,9 +223,7 @@ pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, Bu
         }
     }
 
-    let mut json = serde_json::to_string_pretty(&bundle)
-        .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
-    json.push('\n');
+    let json = serialize_pages_bundle(&bundle)?;
 
     fs::write(&target_file, json).map_err(|err| {
         BuildPagesError::IoError(format!(
@@ -239,49 +246,58 @@ pub fn assemble_pages_site(
             ui_bundle.display()
         )));
     }
-    if out_dir.is_file()
-        || out_dir
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-    {
+    if out_dir.is_file() || has_json_extension(out_dir) {
         return Err(BuildPagesError::UiBundleError(format!(
             "output path '{}' must be a directory when --ui-bundle is specified",
             out_dir.display()
         )));
     }
 
-    let bundle = build_pages_bundle(project_root)?;
-    let mut json = serde_json::to_string_pretty(&bundle)
-        .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
-    json.push('\n');
-
-    fs::create_dir_all(out_dir).map_err(|err| {
-        BuildPagesError::IoError(format!(
-            "failed to create output directory '{}': {err}",
-            out_dir.display()
-        ))
-    })?;
-
-    if ui_bundle.is_dir() {
-        copy_dir_recursive(ui_bundle, out_dir)?;
-    } else if is_tar_gz_path(ui_bundle) {
-        extract_tar_gz_bundle(ui_bundle, out_dir)?;
-    } else {
+    let bundle_is_dir = ui_bundle.is_dir();
+    if !bundle_is_dir && !is_tar_gz_path(ui_bundle) {
         return Err(BuildPagesError::UiBundleError(format!(
             "unsupported UI bundle '{}' (expected a directory or .tar.gz archive)",
             ui_bundle.display()
         )));
     }
 
-    if !out_dir.join("index.html").is_file() {
+    let abs_out = normalize_path_for_overlap(out_dir)?;
+    if abs_out.parent().is_none() {
+        return Err(BuildPagesError::UiBundleError(format!(
+            "output directory '{}' cannot be a filesystem root",
+            out_dir.display()
+        )));
+    }
+
+    if bundle_is_dir {
+        let abs_src = normalize_path_for_overlap(ui_bundle)?;
+        if abs_out == abs_src || abs_out.starts_with(&abs_src) || abs_src.starts_with(&abs_out) {
+            return Err(BuildPagesError::UiBundleError(format!(
+                "UI bundle directory '{}' and output directory '{}' must not overlap",
+                ui_bundle.display(),
+                out_dir.display()
+            )));
+        }
+    }
+
+    let bundle = build_pages_bundle(project_root)?;
+    let json = serialize_pages_bundle(&bundle)?;
+
+    let staging = create_staging_dir(&abs_out)?;
+    if bundle_is_dir {
+        copy_dir_recursive(ui_bundle, staging.path())?;
+    } else {
+        extract_tar_gz_bundle(ui_bundle, staging.path())?;
+    }
+
+    if !staging.path().join("index.html").is_file() {
         return Err(BuildPagesError::UiBundleError(format!(
             "UI bundle '{}' did not contain a root 'index.html'",
             ui_bundle.display()
         )));
     }
 
-    let model_path = out_dir.join("model.json");
+    let model_path = staging.path().join("model.json");
     fs::write(&model_path, json).map_err(|err| {
         BuildPagesError::IoError(format!(
             "failed to write '{}': {err}",
@@ -289,7 +305,7 @@ pub fn assemble_pages_site(
         ))
     })?;
 
-    let nojekyll_path = out_dir.join(".nojekyll");
+    let nojekyll_path = staging.path().join(".nojekyll");
     fs::write(&nojekyll_path, "").map_err(|err| {
         BuildPagesError::IoError(format!(
             "failed to write '{}': {err}",
@@ -297,7 +313,183 @@ pub fn assemble_pages_site(
         ))
     })?;
 
+    commit_staging_dir(staging, out_dir)?;
     Ok(out_dir.to_path_buf())
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn normalize_path_for_overlap(path: &Path) -> Result<PathBuf, BuildPagesError> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|err| {
+                BuildPagesError::IoError(format!("failed to resolve current directory: {err}"))
+            })?
+            .join(path)
+    };
+    let lexical = normalize_lexical_path(&abs);
+
+    let mut existing = lexical.as_path();
+    let mut trailing = Vec::new();
+    while !existing.exists() {
+        if let Some(name) = existing.file_name() {
+            trailing.push(name.to_os_string());
+        }
+        match existing.parent() {
+            Some(parent) => existing = parent,
+            None => break,
+        }
+    }
+
+    let mut resolved = if existing.exists() {
+        fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf())
+    } else {
+        existing.to_path_buf()
+    };
+    for part in trailing.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+fn create_staging_dir(abs_out: &Path) -> Result<tempfile::TempDir, BuildPagesError> {
+    if let Some(parent) = abs_out.parent() {
+        if parent.is_dir() {
+            if let Ok(dir) = tempfile::Builder::new()
+                .prefix(".arction-pages-staging-")
+                .tempdir_in(parent)
+            {
+                return Ok(dir);
+            }
+        }
+    }
+    tempfile::Builder::new()
+        .prefix("arction-pages-staging-")
+        .tempdir()
+        .map_err(|err| {
+            BuildPagesError::IoError(format!("failed to create temporary staging directory: {err}"))
+        })
+}
+
+fn clear_dir_contents(dir: &Path) -> Result<(), BuildPagesError> {
+    let entries = fs::read_dir(dir).map_err(|err| {
+        BuildPagesError::IoError(format!("failed to read directory '{}': {err}", dir.display()))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to iterate directory '{}': {err}",
+                dir.display()
+            ))
+        })?;
+        let path = entry.path();
+        let file_type = entry.file_type().map_err(|err| {
+            BuildPagesError::IoError(format!("failed to inspect '{}': {err}", path.display()))
+        })?;
+        if file_type.is_dir() {
+            fs::remove_dir_all(&path).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to remove stale directory '{}': {err}",
+                    path.display()
+                ))
+            })?;
+        } else {
+            fs::remove_file(&path).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to remove stale file '{}': {err}",
+                    path.display()
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn move_dir_contents(src: &Path, dst: &Path) -> Result<(), BuildPagesError> {
+    let entries = fs::read_dir(src).map_err(|err| {
+        BuildPagesError::IoError(format!("failed to read directory '{}': {err}", src.display()))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to iterate directory '{}': {err}",
+                src.display()
+            ))
+        })?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if fs::rename(&from, &to).is_ok() {
+            continue;
+        }
+        let file_type = entry.file_type().map_err(|err| {
+            BuildPagesError::IoError(format!("failed to inspect '{}': {err}", from.display()))
+        })?;
+        if file_type.is_dir() {
+            fs::create_dir_all(&to).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to create directory '{}': {err}",
+                    to.display()
+                ))
+            })?;
+            copy_dir_recursive(&from, &to)?;
+        } else if file_type.is_file() {
+            fs::copy(&from, &to).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to copy '{}' to '{}': {err}",
+                    from.display(),
+                    to.display()
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn commit_staging_dir(staging: tempfile::TempDir, out_dir: &Path) -> Result<(), BuildPagesError> {
+    if out_dir.exists() {
+        clear_dir_contents(out_dir)?;
+        move_dir_contents(staging.path(), out_dir)?;
+        return Ok(());
+    }
+
+    if let Some(parent) = out_dir.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| {
+                BuildPagesError::IoError(format!(
+                    "failed to create output directory '{}': {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+    }
+
+    if fs::rename(staging.path(), out_dir).is_ok() {
+        let _ = staging.keep();
+        return Ok(());
+    }
+
+    fs::create_dir_all(out_dir).map_err(|err| {
+        BuildPagesError::IoError(format!(
+            "failed to create output directory '{}': {err}",
+            out_dir.display()
+        ))
+    })?;
+    copy_dir_recursive(staging.path(), out_dir)?;
+    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), BuildPagesError> {
@@ -337,6 +529,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), BuildPagesError> {
                     target.display()
                 ))
             })?;
+        } else {
+            return Err(BuildPagesError::UiBundleError(format!(
+                "unsupported file type in UI bundle directory at '{}' (symlinks and special files are not allowed)",
+                entry.path().display()
+            )));
         }
     }
     Ok(())

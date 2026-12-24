@@ -1047,4 +1047,129 @@ fn build_pages_with_ui_bundle_tar_gz_assembles_site_and_rejects_invalid_or_unsaf
         tmp.path().join("site-missing").to_str().unwrap(),
     ]);
     assert!(!missing_res.status.success());
+
+    // 6. Reject archive missing index.html even when --out already contains a stale index.html,
+    //    and leave existing --out directory untouched on failure
+    write_file(&site_dir, "assets/stale-old.js", "console.log('stale');\n");
+    let broken_into_existing = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--ui-bundle",
+        missing_index.to_str().unwrap(),
+        "--out",
+        site_dir.to_str().unwrap(),
+    ]);
+    assert!(
+        !broken_into_existing.status.success(),
+        "stale index.html in --out must not mask missing index.html in UI bundle"
+    );
+    assert!(
+        String::from_utf8_lossy(&broken_into_existing.stderr).contains("index.html"),
+        "expected index.html error, got: {}",
+        String::from_utf8_lossy(&broken_into_existing.stderr)
+    );
+    assert!(
+        site_dir.join("assets/stale-old.js").is_file(),
+        "failed assembly must leave existing output directory untouched"
+    );
+
+    // 7. Rebuilding with a valid bundle into an existing --out directory clears stale assets
+    let rebuild_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--ui-bundle",
+        valid_archive.to_str().unwrap(),
+        "--out",
+        site_dir.to_str().unwrap(),
+    ]);
+    assert!(
+        rebuild_res.status.success(),
+        "expected rebuild into existing --out to succeed, stderr: {}",
+        String::from_utf8_lossy(&rebuild_res.stderr)
+    );
+    assert!(
+        !site_dir.join("assets/stale-old.js").exists(),
+        "successful rebuild must clear stale assets from existing output directory"
+    );
+    assert!(site_dir.join("assets/index.js").is_file());
+    assert!(site_dir.join("model.json").is_file());
+}
+
+#[test]
+fn build_pages_with_ui_bundle_directory_rejects_overlapping_paths_and_symlinks() {
+    let project = create_pages_fixture_project(true);
+    let tmp = TempDir::new().expect("tmp dir");
+    let bundle_dir = tmp.path().join("dist");
+    write_file(&bundle_dir, "index.html", "<!doctype html><html></html>\n");
+    write_file(&bundle_dir, "assets/app.js", "console.log('ok');\n");
+
+    // Same directory as --ui-bundle and --out
+    let same_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--ui-bundle",
+        bundle_dir.to_str().unwrap(),
+        "--out",
+        bundle_dir.to_str().unwrap(),
+    ]);
+    assert!(!same_res.status.success());
+    assert!(String::from_utf8_lossy(&same_res.stderr).contains("overlap"));
+
+    // --out nested inside --ui-bundle
+    let nested_out = bundle_dir.join("site");
+    let nested_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--ui-bundle",
+        bundle_dir.to_str().unwrap(),
+        "--out",
+        nested_out.to_str().unwrap(),
+    ]);
+    assert!(!nested_res.status.success());
+    assert!(String::from_utf8_lossy(&nested_res.stderr).contains("overlap"));
+    assert!(!nested_out.exists());
+
+    // --out as parent directory containing --ui-bundle
+    let parent_res = run_arction_cli(&[
+        "build-pages",
+        project.path().to_str().unwrap(),
+        "--ui-bundle",
+        bundle_dir.to_str().unwrap(),
+        "--out",
+        tmp.path().to_str().unwrap(),
+    ]);
+    assert!(!parent_res.status.success());
+    assert!(String::from_utf8_lossy(&parent_res.stderr).contains("overlap"));
+    assert!(bundle_dir.join("index.html").is_file());
+
+    // Reject symlinks inside directory UI bundles (consistent with tar.gz extraction)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let sym_bundle = tmp.path().join("dist-with-symlink");
+        write_file(&sym_bundle, "index.html", "<!doctype html><html></html>\n");
+        let outside_file = tmp.path().join("secret.txt");
+        fs::write(&outside_file, "secret").expect("write outside file");
+        symlink(&outside_file, sym_bundle.join("leak.txt")).expect("create symlink");
+
+        let sym_out = tmp.path().join("site-symlink");
+        let sym_res = run_arction_cli(&[
+            "build-pages",
+            project.path().to_str().unwrap(),
+            "--ui-bundle",
+            sym_bundle.to_str().unwrap(),
+            "--out",
+            sym_out.to_str().unwrap(),
+        ]);
+        assert!(!sym_res.status.success());
+        assert!(
+            String::from_utf8_lossy(&sym_res.stderr).contains("symlink"),
+            "expected symlink rejection error, got: {}",
+            String::from_utf8_lossy(&sym_res.stderr)
+        );
+        assert!(
+            !sym_out.exists(),
+            "failed symlink bundle must not create output directory"
+        );
+    }
 }

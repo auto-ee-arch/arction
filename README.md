@@ -80,6 +80,27 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 - **Global Search & Domain/Team Filtering**: Instant search across all Logical, Physical, and Allocation entities alongside **Domain** and **Team** filters that narrow both the element explorer and active diagram view.
 - **Budget Summary Dashboard**: Live Network, multi-mode Power (synchronized with the Power Topology **PowerMode** selector), and Compute (including nested **ComputePartitions**) utilization figures, diagnostics, and `Warning`/`Error` counts matching `model.json`.
 
+### Offline-First Tauri v2 Desktop IDE (`apps/desktop`)
+
+`apps/desktop` wraps `@arction/ui` and `arction-core` in a Tauri v2 desktop application (Linux and Windows first) engineered for 100% offline execution with strict self-only CSP and zero telemetry:
+
+- **Local Architecture Project Loader**: Open any local **Architecture Project** directory via the native folder picker, direct path input, or a CLI path argument (`arction-desktop /path/to/project` or `--project /path/to/project`) over Tauri IPC (`open_project`, `reload_project`, `get_git_status`, `close_project`).
+- **Debounced Live File Reload**: A recursive filesystem watcher monitors YAML files (`*.yaml`/`*.yml`), `.arction/views/*.layout.yaml` overrides, and Git metadata (`.git/HEAD`, `.git/index`, `.git/refs/**`) so edits saved from external editors (such as VS Code) automatically reload the model, diagnostics, and active diagram while preserving the active view and selected entity context whenever the entity still exists.
+- **Read-Only Git Status Bar**: Displays the current Git branch (including detached `HEAD`) and modified file count using read-only `git --no-optional-locks` queries, and degrades gracefully (`Not a Git repository`) when opening a non-Git folder.
+
+Run or verify the Tauri desktop backend locally (Linux requires `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, and `patchelf`):
+
+```bash
+# Build desktop frontend assets and verify the Tauri v2 backend & IPC integration tests
+pnpm --filter @arction/desktop build
+cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
+cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+# Launch the desktop shell against a local Architecture Project
+cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml -- /path/to/ee-arch-example2
+```
+
 ### Reusable PR Review Workflow (`pr-review.yml`)
 
 Consumer architecture repositories can validate pull requests with zero Rust or Node.js toolchain installation by calling `.github/workflows/pr-review.yml`:
@@ -163,18 +184,19 @@ Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which bui
 
 ### Continuous Integration (`ci.yml`)
 
-Pull requests and pushes to `main` trigger `.github/workflows/ci.yml` with minimal read-only permissions (`contents: read`) and concurrency cancellation for superseded PR runs across three independent jobs (structured so Milestone 3 Tauri desktop checks can be added cleanly):
+Pull requests and pushes to `main` trigger `.github/workflows/ci.yml` with minimal read-only permissions (`contents: read`) and concurrency cancellation for superseded PR runs across four independent jobs:
 
 - **Rust Workspace (`rust`)**: Runs `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` with Cargo caching (`Swatinem/rust-cache`).
 - **Frontend Workspace (`frontend`)**: Installs workspace dependencies with `pnpm install --frozen-lockfile` and `pnpm` store caching, then runs `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
-- **Cross-Component E2E (`e2e`)**: Builds `arction-cli` and `@arction/pages`, typechecks `tests/tsconfig.json`, installs Playwright Chromium with OS dependencies, and runs `pnpm test:e2e` (CLI integration fixtures, reusable workflow contract tests, CI workflow contract tests, and Playwright Pages E2E checks).
+- **Cross-Component E2E (`e2e`)**: Builds `arction-cli` and the frontend bundles (`@arction/pages` and `@arction/desktop`), typechecks `tests/tsconfig.json`, installs Playwright Chromium with OS dependencies, and runs `pnpm test:e2e` (CLI integration fixtures, reusable workflow contract tests, CI workflow contract tests, Playwright Pages E2E checks, and Playwright Desktop offline zero-network checks).
+- **Tauri Desktop (`desktop`)**: Runs a Linux (`ubuntu-24.04`) and Windows (`windows-latest`) matrix that installs Tauri v2 system libraries on Linux, builds `@arction/desktop`, and verifies `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets`, `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings`, and `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`.
 
 ### Local Development & Verification
 
-Run natively (requires Rust toolchain and `pnpm@10.6.5`):
+Run natively (requires Rust toolchain and `pnpm@10.6.5`; Linux Tauri builds also require WebKit2GTK/GTK3 dev packages):
 
 ```bash
-# Rust
+# Rust workspace
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -186,6 +208,11 @@ pnpm typecheck
 pnpm lint
 pnpm test && pnpm build
 pnpm test:e2e
+
+# Tauri Desktop backend & IPC tests
+cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
+cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
 Or run inside the isolated dev container:

@@ -1,5 +1,317 @@
-import { ArctionShell } from "@arction/ui";
+import { ArctionShell, type Diagnostic } from "@arction/ui";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  createTauriBackend,
+  formatDesktopError,
+  type DesktopBackend,
+  type DesktopProjectSnapshot,
+  type DesktopReloadEvent,
+  type GitStatus,
+} from "./ipc";
+import "./desktop.css";
 
-export function App() {
-  return <ArctionShell mode="desktop" projectName="Arction Desktop" />;
+export interface DesktopAppProps {
+  backend?: DesktopBackend;
+}
+
+interface ReloadBannerState {
+  message: string;
+  diagnostics: Diagnostic[];
+  changedPaths: string[];
+}
+
+function formatGitStatusLabel(git: GitStatus): string {
+  if (!git.is_git_repo) {
+    return "Not a Git repository";
+  }
+  const branchLabel = git.branch ?? "HEAD";
+  const dirtyLabel =
+    git.modified_files === 0
+      ? "clean"
+      : `${git.modified_files} modified`;
+  return `Git: ${branchLabel} · ${dirtyLabel}`;
+}
+
+export function App({ backend }: DesktopAppProps) {
+  const resolvedBackend = useMemo(
+    () => backend ?? createTauriBackend(),
+    [backend],
+  );
+
+  const [snapshot, setSnapshot] = useState<DesktopProjectSnapshot | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [openError, setOpenError] = useState<{
+    message: string;
+    diagnostics: Diagnostic[];
+  } | null>(null);
+  const [reloadError, setReloadError] = useState<ReloadBannerState | null>(null);
+  const [lastChangedPaths, setLastChangedPaths] = useState<string[]>([]);
+  const [pathInput, setPathInput] = useState<string>("");
+
+  const openProjectAtPath = useCallback(
+    async (projectPath: string) => {
+      const trimmed = projectPath.trim();
+      if (!trimmed) {
+        return;
+      }
+      setLoading(true);
+      setOpenError(null);
+      setReloadError(null);
+
+      try {
+        const nextSnapshot = await resolvedBackend.openProject(trimmed);
+        setSnapshot(nextSnapshot);
+        setGitStatus(nextSnapshot.git_status);
+        setPathInput(nextSnapshot.project_path);
+        setLastChangedPaths([]);
+      } catch (err: unknown) {
+        setOpenError(formatDesktopError(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [resolvedBackend],
+  );
+
+  const handlePickFolder = useCallback(async () => {
+    try {
+      const selected = await resolvedBackend.pickProjectDirectory();
+      if (selected) {
+        await openProjectAtPath(selected);
+      }
+    } catch (err: unknown) {
+      setOpenError(formatDesktopError(err));
+    }
+  }, [resolvedBackend, openProjectAtPath]);
+
+  const handleManualReload = useCallback(async () => {
+    if (!snapshot) {
+      return;
+    }
+    setReloadError(null);
+    try {
+      const nextSnapshot = await resolvedBackend.reloadProject();
+      setSnapshot(nextSnapshot);
+      setGitStatus(nextSnapshot.git_status);
+    } catch (err: unknown) {
+      const formatted = formatDesktopError(err);
+      setReloadError({
+        message: formatted.message,
+        diagnostics: formatted.diagnostics,
+        changedPaths: [],
+      });
+    }
+  }, [resolvedBackend, snapshot]);
+
+  const handlePathSubmit = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      void openProjectAtPath(pathInput);
+    },
+    [openProjectAtPath, pathInput],
+  );
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    const handleReloadEvent = (event: DesktopReloadEvent) => {
+      if (!active) {
+        return;
+      }
+      if (event.kind === "reloaded") {
+        setSnapshot(event.snapshot);
+        setGitStatus(event.snapshot.git_status);
+        setReloadError(null);
+        setOpenError(null);
+        setLastChangedPaths(event.changed_paths);
+      } else {
+        setGitStatus(event.git_status);
+        setReloadError({
+          message: event.message,
+          diagnostics: event.diagnostics,
+          changedPaths: event.changed_paths,
+        });
+      }
+    };
+
+    void resolvedBackend.onProjectReloaded(handleReloadEvent).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    void resolvedBackend.getInitialProjectPath().then((initialPath) => {
+      if (active && initialPath) {
+        void openProjectAtPath(initialPath);
+      }
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [resolvedBackend, openProjectAtPath]);
+
+  const headerActions = (
+    <>
+      <button
+        type="button"
+        className="arction-desktop-btn"
+        onClick={() => void handlePickFolder()}
+        disabled={loading}
+      >
+        Open Folder…
+      </button>
+      {snapshot && (
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          onClick={() => void handleManualReload()}
+          disabled={loading}
+        >
+          Reload
+        </button>
+      )}
+    </>
+  );
+
+  const noticeBanner = reloadError ? (
+    <div
+      className="arction-desktop-reload-banner"
+      role="alert"
+      data-testid="desktop-reload-error-banner"
+    >
+      <div>
+        <strong>Live reload error:</strong> {reloadError.message}
+        {reloadError.diagnostics.length > 0 && (
+          <span>
+            {" "}
+            ({reloadError.diagnostics.map((d) => d.message).join("; ")})
+          </span>
+        )}
+      </div>
+      <button
+        type="button"
+        className="arction-desktop-btn arction-desktop-btn--secondary"
+        onClick={() => void handleManualReload()}
+      >
+        Retry Reload
+      </button>
+    </div>
+  ) : null;
+
+  const emptyState = (
+    <div className="arction-desktop-empty">
+      <h2>Open an Architecture Project</h2>
+      <p>
+        Browse all four interactive views, quantitative Budgets, diagnostics,
+        and live YAML updates 100% offline with zero telemetry.
+      </p>
+      <div>
+        <button
+          type="button"
+          className="arction-desktop-btn"
+          onClick={() => void handlePickFolder()}
+          disabled={loading}
+        >
+          Open Project Folder…
+        </button>
+      </div>
+      <form className="arction-desktop-path-form" onSubmit={handlePathSubmit}>
+        <input
+          type="text"
+          aria-label="Architecture Project Path"
+          placeholder="/path/to/architecture-project"
+          value={pathInput}
+          onChange={(e) => setPathInput(e.target.value)}
+        />
+        <button
+          type="submit"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          disabled={loading || pathInput.trim().length === 0}
+        >
+          Open Path
+        </button>
+      </form>
+      {openError && (
+        <div className="arction-desktop-error-box" role="alert">
+          <div>{openError.message}</div>
+          {openError.diagnostics.length > 0 && (
+            <ul>
+              {openError.diagnostics.map((diag, idx) => (
+                <li key={`${diag.code}-${idx}`}>
+                  <code>{diag.code}</code>: {diag.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const activeGitStatus = gitStatus ?? snapshot?.git_status ?? null;
+  const statusBar = (
+    <footer
+      className="arction-desktop-status-bar"
+      role="status"
+      aria-label="Desktop Status Bar"
+      data-testid="desktop-status-bar"
+    >
+      <div className="arction-desktop-status-bar__group">
+        <span className="arction-mono" data-testid="status-project-path">
+          {snapshot ? snapshot.project_path : "No Architecture Project open"}
+        </span>
+        {snapshot && (
+          <span
+            className="arction-desktop-status-pill"
+            data-testid="status-live-reload"
+          >
+            {lastChangedPaths.length > 0
+              ? `Live reloaded (${lastChangedPaths.join(", ")})`
+              : "Live reload active"}
+          </span>
+        )}
+      </div>
+
+      <div className="arction-desktop-status-bar__group">
+        {activeGitStatus && (
+          <span
+            className={`arction-desktop-status-pill${
+              activeGitStatus.is_git_repo && activeGitStatus.modified_files > 0
+                ? " arction-desktop-status-pill--git-dirty"
+                : ""
+            }`}
+            data-testid="status-git"
+          >
+            {formatGitStatusLabel(activeGitStatus)}
+          </span>
+        )}
+        <span
+          className="arction-desktop-status-pill arction-desktop-status-pill--offline"
+          data-testid="status-offline"
+        >
+          Offline · Zero Telemetry
+        </span>
+      </div>
+    </footer>
+  );
+
+  return (
+    <ArctionShell
+      mode="desktop"
+      projectName="Arction Desktop"
+      model={snapshot?.bundle ?? null}
+      loading={loading}
+      error={openError?.message ?? null}
+      headerActions={headerActions}
+      noticeBanner={noticeBanner}
+      emptyState={emptyState}
+      statusBar={statusBar}
+    />
+  );
 }

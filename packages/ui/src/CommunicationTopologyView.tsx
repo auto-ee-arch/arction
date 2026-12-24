@@ -1,6 +1,7 @@
 import {
   Background,
   Controls,
+  ConnectionMode,
   Handle,
   Position,
   ReactFlow,
@@ -10,6 +11,11 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  type FlowActions,
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
 import {
   applyCommunicationHighlights,
   buildCommunicationGraph,
@@ -30,7 +36,10 @@ import { formatBandwidthUtilization, formatPct, statusBadgeClass } from "./forma
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import { resolveNetworkTopology, type PagesModelBundle } from "./types";
+import {
+  resolveNetworkTopology,
+  type PagesModelBundle,
+} from "./types";
 
 function SwitchGlyph() {
   return (
@@ -196,24 +205,13 @@ function PortChip({
       title={`${port.label}${port.phy ? ` (${port.phy})` : ""}${port.isSpare ? " · unused" : ""}`}
     >
       {showLeftHandle && (
-        <>
-          <Handle
-            id={port.handleId}
-            type="source"
-            position={Position.Left}
-            style={{ left: "-13.5px", top: "50%" }}
-            className={handleClass}
-            isConnectable={false}
-          />
-          <Handle
-            id={port.handleId}
-            type="target"
-            position={Position.Left}
-            style={{ left: "-13.5px", top: "50%" }}
-            className={handleClass}
-            isConnectable={false}
-          />
-        </>
+        <Handle
+          id={port.handleId}
+          type="source"
+          position={Position.Left}
+          style={{ left: "-13.5px", top: "50%" }}
+          className={handleClass}
+        />
       )}
       <PortProtocolIcon kind={port.protocolKind} />
       <span className="arction-port-chip__label arction-mono">{port.label}</span>
@@ -221,24 +219,13 @@ function PortChip({
         <span className="arction-port-chip__phy arction-mono">{port.phy}</span>
       )}
       {showRightHandle && (
-        <>
-          <Handle
-            id={port.handleId}
-            type="source"
-            position={Position.Right}
-            style={{ right: "-13.5px", top: "50%" }}
-            className={handleClass}
-            isConnectable={false}
-          />
-          <Handle
-            id={port.handleId}
-            type="target"
-            position={Position.Right}
-            style={{ right: "-13.5px", top: "50%" }}
-            className={handleClass}
-            isConnectable={false}
-          />
-        </>
+        <Handle
+          id={port.handleId}
+          type="source"
+          position={Position.Right}
+          style={{ right: "-13.5px", top: "50%" }}
+          className={handleClass}
+        />
       )}
     </div>
   );
@@ -270,17 +257,6 @@ function PortHandles({ ports }: { ports: DisplayPort[] }) {
               className={`arction-port-handle arction-port-handle--${port.protocolKind}${
                 port.isSpare ? " arction-port-handle--spare" : ""
               }`}
-              isConnectable={false}
-            />
-            <Handle
-              id={port.handleId}
-              type="target"
-              position={position}
-              style={style}
-              className={`arction-port-handle arction-port-handle--${port.protocolKind}${
-                port.isSpare ? " arction-port-handle--spare" : ""
-              }`}
-              isConnectable={false}
             />
           </span>
         );
@@ -292,10 +268,8 @@ function PortHandles({ ports }: { ports: DisplayPort[] }) {
 function FallbackHandles() {
   return (
     <>
-      <Handle id="left-target" type="target" position={Position.Left} isConnectable={false} />
-      <Handle id="left-source" type="source" position={Position.Left} isConnectable={false} />
-      <Handle id="right-target" type="target" position={Position.Right} isConnectable={false} />
-      <Handle id="right-source" type="source" position={Position.Right} isConnectable={false} />
+      <Handle id="left-source" type="source" position={Position.Left} />
+      <Handle id="right-source" type="source" position={Position.Right} />
     </>
   );
 }
@@ -514,6 +488,7 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
+      {hostPorts.length + externalSidePorts.length + busPorts.length === 0 && <FallbackHandles />}
       {hostPorts.map((port) => (
         <span key={port.handleId}>
           <Handle
@@ -526,19 +501,6 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
               bottom: "auto",
             }}
             className="arction-port-handle arction-port-handle--ethernet"
-            isConnectable={false}
-          />
-          <Handle
-            id={port.handleId}
-            type="target"
-            position={Position.Bottom}
-            style={{
-              left: `${port.offsetPx}px`,
-              top: `${hostPinTop}px`,
-              bottom: "auto",
-            }}
-            className="arction-port-handle arction-port-handle--ethernet"
-            isConnectable={false}
           />
         </span>
       ))}
@@ -634,19 +596,10 @@ function BusNetworkRail({ data }: NodeProps<CommunicationFlowNode>) {
             <span key={pin.handleId}>
               <Handle
                 id={pin.handleId}
-                type="target"
-                position={position}
-                style={{ left: `${pin.offsetX}px` }}
-                className={`arction-bus-tap-handle arction-bus-tap-handle--${pin.status}`}
-                isConnectable={false}
-              />
-              <Handle
-                id={pin.handleId}
                 type="source"
                 position={position}
                 style={{ left: `${pin.offsetX}px` }}
                 className={`arction-bus-tap-handle arction-bus-tap-handle--${pin.status}`}
-                isConnectable={false}
               />
               <span
                 className={`arction-bus-rail__junction arction-bus-rail__junction--${pin.status}`}
@@ -852,7 +805,7 @@ function buildCommunicationEdgeTooltip(
   };
 }
 
-export interface CommunicationTopologyViewProps {
+export interface CommunicationTopologyViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
@@ -868,6 +821,8 @@ export function CommunicationTopologyView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: CommunicationTopologyViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
@@ -913,11 +868,25 @@ export function CommunicationTopologyView({
     edges: CommunicationFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<CommunicationFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -925,39 +894,55 @@ export function CommunicationTopologyView({
     void layoutCommunicationGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyCommunicationHighlights(
-        layoutState,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-      ),
-    [layoutState, filter.query, selectedEntityId, traceChain],
-  );
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyCommunicationHighlights(
+      layoutState,
+      filter.query,
+      selectedEntityId,
+      traceChain,
+    );
+    const nodes = decorateNodes(
+      highlighted.nodes,
+      (node) => !readonly && !node.parentId,
+    );
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
+  }, [
+    layoutState,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    readonly,
+    decorateNodes,
+    decorateEdgesForDrag,
+  ]);
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -1044,9 +1029,13 @@ export function CommunicationTopologyView({
           fitView
           minZoom={0.15}
           nodesDraggable={!readonly}
+          connectionMode={ConnectionMode.Loose}
           nodesConnectable={!readonly}
           elementsSelectable
-          deleteKeyCode={readonly ? null : "Backspace"}
+          deleteKeyCode={null}
+          onNodesChange={handleNodesChange}
+          onNodeDragStop={handleNodeDragStop}
+          onConnect={handleConnect}
           onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
           onEdgeClick={(_event, edge) => onSelectEntity?.(edge.data?.linkId ?? edge.id)}
           onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
@@ -1056,6 +1045,10 @@ export function CommunicationTopologyView({
         >
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
+          <NodeInternalsSync
+            nodes={layoutState.nodes}
+            revision={layoutState.revision}
+          />
         </ReactFlow>
         <EdgeTooltip tooltip={edgeTooltip} />
       </div>

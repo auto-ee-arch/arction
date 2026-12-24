@@ -1,6 +1,8 @@
 import type { CheckStatus, OwnedBundleFields, PagesModelBundle } from "./types";
 
 export type SearchableEntityKind =
+  | "Team"
+  | "Domain"
   | "LogicalFunction"
   | "Interface"
   | "Node"
@@ -16,7 +18,7 @@ export interface IndexedEntity {
   id: string;
   name: string;
   kind: SearchableEntityKind;
-  layer: "logical" | "physical" | "allocation";
+  layer: "governance" | "logical" | "physical" | "allocation";
   domain?: string;
   owner?: string;
   description?: string;
@@ -227,6 +229,14 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
     );
   }
 
+  for (const team of bundle.model.teams) {
+    push({ id: team.id, name: team.name, kind: "Team", layer: "governance",
+      owner: team.id, description: team.description ?? undefined }, [team.github_team, team.email]);
+  }
+  for (const domain of bundle.model.domains) {
+    push({ id: domain.id, name: domain.name, kind: "Domain", layer: "governance",
+      domain: domain.id, owner: domain.default_owner ?? undefined, description: domain.description ?? undefined });
+  }
   return entries;
 }
 

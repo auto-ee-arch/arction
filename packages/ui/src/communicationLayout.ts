@@ -318,7 +318,7 @@ function resolveNodePorts(
         maxBandwidthMbps: p.max_bandwidth_mbps ?? null,
         protocolKind,
         side: protocolKind === "can" || protocolKind === "lin" ? "bottom" : "right",
-        handleId: `port-${p.id}`,
+        handleId: portHandleId(p.id),
         offsetPx: 0,
         connectedLinkIds: [],
         isSpare: true,
@@ -381,7 +381,7 @@ function resolveNodePorts(
           maxBandwidthMbps: inc.link.max_bandwidth_mbps ?? inc.network?.max_bandwidth_mbps ?? null,
           protocolKind: wantKind,
           side: wantKind === "can" || wantKind === "lin" ? "bottom" : "right",
-          handleId: `port-${sid}`,
+          handleId: portHandleId(sid),
           offsetPx: 0,
           connectedLinkIds: [inc.link.id],
           isSpare: false,
@@ -429,7 +429,7 @@ function resolveNodePorts(
       maxBandwidthMbps: inc.link.max_bandwidth_mbps ?? inc.network?.max_bandwidth_mbps ?? null,
       protocolKind: proto,
       side: proto === "can" || proto === "lin" ? "bottom" : "right",
-      handleId: `port-${pid}`,
+      handleId: portHandleId(pid),
       offsetPx: 0,
       connectedLinkIds: [inc.link.id],
       isSpare: false,
@@ -2403,4 +2403,15 @@ export async function layoutCommunicationGraph(
   }
 
   return { nodes, edges };
+}
+
+
+function portHandleId(id: string) {
+  return `port-${id}`;
+}
+
+/** Layout-only placeholder ports must never become semantic Link bindings. */
+export function resolvePortId(model: PagesModelBundle, nodeId: string, handle?: string | null) {
+  return model.model.nodes.find((n) => n.id === nodeId)?.ports
+    ?.find((port) => portHandleId(port.id) === handle)?.id;
 }

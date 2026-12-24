@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import type { CanvasConnection } from "./flowInteraction";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
@@ -8,7 +9,7 @@ import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { NodeLayout, PagesModelBundle } from "./types";
 import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
@@ -32,6 +33,17 @@ export { PowerTopologyView } from "./PowerTopologyView";
 export type ArctionShellMode = "readonly" | "desktop";
 export type ArctionViewId = "logical" | "communication" | "power" | "allocation";
 
+export type { CanvasConnection };
+export interface CanvasConnectRequest extends CanvasConnection {
+  view: ArctionViewId;
+}
+
+export interface InspectorAuthoringContext {
+  model: PagesModelBundle;
+  entityId: string;
+  activePowerMode: string;
+}
+
 const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
   { id: "logical", label: "Logical Interfaces" },
   { id: "communication", label: "Communication Topology" },
@@ -50,6 +62,16 @@ export interface ArctionShellProps {
   noticeBanner?: ReactNode;
   emptyState?: ReactNode;
   statusBar?: ReactNode;
+  bottomPane?: ReactNode;
+  selectedEntityId?: string | null;
+  onSelectedEntityChange?: (entityId: string | null) => void;
+  renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
+  renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
+  onSaveNodeLayouts?: (
+    view: ArctionViewId,
+    updates: Record<string, NodeLayout>,
+  ) => void;
+  onCanvasConnect?: (request: CanvasConnectRequest) => void;
 }
 
 export function ArctionShell({
@@ -63,13 +85,40 @@ export function ArctionShell({
   noticeBanner,
   emptyState,
   statusBar,
+  bottomPane,
+  selectedEntityId: controlledSelectedEntityId,
+  onSelectedEntityChange,
+  renderViewToolbarActions,
+  renderInspectorAuthoring,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: ArctionShellProps) {
   const [activeView, setActiveView] = useState<ArctionViewId>(initialView);
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [showBudget, setShowBudget] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDomain, setSelectedDomain] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("");
-  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
+    useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+
+  const isSelectionControlled = controlledSelectedEntityId !== undefined;
+  const selectedEntityId = isSelectionControlled
+    ? controlledSelectedEntityId
+    : uncontrolledSelectedEntityId;
+
+  const setSelectedEntityId = (nextId: string | null) => {
+    if (nextId && nextId === selectedEntityId) {
+      setDockOpen(true);
+      setShowBudget(false);
+    }
+    if (!isSelectionControlled) {
+      setUncontrolledSelectedEntityId(nextId);
+    }
+    onSelectedEntityChange?.(nextId);
+  };
 
   const entityIndex = useMemo(
     () => (model ? buildEntityIndex(model) : []),
@@ -84,6 +133,27 @@ export function ArctionShell({
       ? selectedEntityId
       : null;
   }, [selectedEntityId, model, entityIndex]);
+
+  useEffect(() => {
+    if (selectedEntityId !== effectiveSelectedEntityId) {
+      if (!isSelectionControlled) {
+        setUncontrolledSelectedEntityId(effectiveSelectedEntityId);
+      }
+      onSelectedEntityChange?.(effectiveSelectedEntityId);
+    }
+  }, [
+    selectedEntityId,
+    effectiveSelectedEntityId,
+    isSelectionControlled,
+    onSelectedEntityChange,
+  ]);
+
+  useEffect(() => {
+    if (effectiveSelectedEntityId) {
+      setDockOpen(true);
+      setShowBudget(false);
+    }
+  }, [effectiveSelectedEntityId]);
 
   const effectiveSelectedDomain = useMemo(() => {
     if (!selectedDomain || !model) {
@@ -147,7 +217,7 @@ export function ArctionShell({
         width={26}
         height={26}
       />
-      <h1>{displayName}</h1>
+      <h1 title={displayName}>{displayName}</h1>
       <p className="arction-mode-pill">Mode: {modeLabel}</p>
     </div>
   );
@@ -176,6 +246,22 @@ export function ArctionShell({
     );
   }
 
+  const editable = mode === "desktop";
+  const flowProps = {
+    model,
+    filter: filterCriteria,
+    selectedEntityId: effectiveSelectedEntityId,
+    traceChain,
+    readonly: !editable,
+    onSelectEntity: setSelectedEntityId,
+    onSaveNodeLayouts: editable && onSaveNodeLayouts
+      ? (updates: Record<string, NodeLayout>) => onSaveNodeLayouts(activeView, updates)
+      : undefined,
+    onCanvasConnect: editable && onCanvasConnect
+      ? (request: CanvasConnection) => onCanvasConnect({ ...request, view: activeView })
+      : undefined,
+  };
+
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
     effectiveSelectedDomain.length > 0 ||
@@ -191,7 +277,7 @@ export function ArctionShell({
           <input
             type="search"
             aria-label="Search architecture"
-            placeholder="Search nodes, networks, functions…"
+            placeholder="Search architecture…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -240,124 +326,123 @@ export function ArctionShell({
 
       {noticeBanner}
 
-      <div className="arction-workspace">
-        <ElementExplorer
-          entities={filteredEntities}
-          totalCount={entityIndex.length}
-          hasActiveFilter={hasActiveFilter}
-          selectedEntityId={effectiveSelectedEntityId}
-          onSelectEntity={setSelectedEntityId}
-        />
-
-        <section className="arction-canvas-area" aria-label="Architecture Diagram">
-          <div className="arction-view-bar">
-            <div className="arction-view-tabs" role="tablist" aria-label="Architecture Views">
-              {VIEW_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === tab.id}
-                  className={`arction-view-tab-btn${
-                    activeView === tab.id ? " arction-view-tab-btn--active" : ""
-                  }`}
-                  onClick={() => setActiveView(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-            <span className="arction-muted arction-view-stats">
-              {activeView === "logical" && (
-                <>
-                  {model.model.functions.length} LogicalFunctions ·{" "}
-                  {model.model.interfaces.length} Interfaces
-                </>
-              )}
-              {activeView === "communication" && (
-                <>
-                  {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
-                  {model.model.links.length} Links
-                </>
-              )}
-              {activeView === "power" && (
-                <>
-                  {model.model.power_rails.length} PowerRails ·{" "}
-                  {model.model.power_channels.length} PowerChannels
-                </>
-              )}
-              {activeView === "allocation" && (
-                <>
-                  {model.model.nodes.length} Nodes ·{" "}
-                  {model.model.function_allocations.length} Allocations
-                </>
-              )}
-            </span>
-          </div>
-
-          {activeView === "communication" && (
-            <CommunicationTopologyView
-              model={model}
-              filter={filterCriteria}
-              selectedEntityId={effectiveSelectedEntityId}
-              traceChain={traceChain}
-              readonly={mode === "readonly"}
-              onSelectEntity={setSelectedEntityId}
-            />
-          )}
-          {activeView === "logical" && (
-            <LogicalInterfacesView
-              model={model}
-              filter={filterCriteria}
-              selectedEntityId={effectiveSelectedEntityId}
-              traceChain={traceChain}
-              readonly={mode === "readonly"}
-              onSelectEntity={setSelectedEntityId}
-            />
-          )}
-          {activeView === "power" && (
-            <PowerTopologyView
-              model={model}
-              filter={filterCriteria}
-              activePowerMode={activePowerMode}
-              onPowerModeChange={setSelectedPowerMode}
-              selectedEntityId={effectiveSelectedEntityId}
-              traceChain={traceChain}
-              readonly={mode === "readonly"}
-              onSelectEntity={setSelectedEntityId}
-            />
-          )}
-          {activeView === "allocation" && (
-            <AllocationLoadView
-              model={model}
-              filter={filterCriteria}
-              selectedEntityId={effectiveSelectedEntityId}
-              traceChain={traceChain}
-              readonly={mode === "readonly"}
-              onSelectEntity={setSelectedEntityId}
-            />
-          )}
-
-          {effectiveSelectedEntityId && (
-            <EntityInspectorDrawer
-              model={model}
-              entityId={effectiveSelectedEntityId}
-              activePowerMode={activePowerMode}
-              traceChain={traceChain}
-              onSelectEntity={setSelectedEntityId}
-              onClose={() => setSelectedEntityId(null)}
-            />
-          )}
-        </section>
-
-        <BudgetDashboard
-          model={model}
-          powerMode={activePowerMode}
-          onPowerModeChange={setSelectedPowerMode}
-        />
+      <div className="arction-view-bar">
+        <button type="button" className="arction-view-tab-btn" aria-expanded={explorerOpen} onClick={() => setExplorerOpen(!explorerOpen)}>Explorer</button>
+        <div className="arction-view-tabs" role="tablist" aria-label="Architecture Views">
+          {VIEW_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeView === tab.id}
+              className={`arction-view-tab-btn${
+                activeView === tab.id ? " arction-view-tab-btn--active" : ""
+              }`}
+              onClick={() => setActiveView(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="arction-view-bar__right">
+          {mode === "desktop" && renderViewToolbarActions?.(activeView)}
+          <button type="button" className="arction-view-tab-btn" aria-expanded={dockOpen} onClick={() => setDockOpen(!dockOpen)}>Details</button>
+        </div>
       </div>
 
-      {statusBar}
+      <div className="arction-workspace">
+        {explorerOpen && (
+          <ElementExplorer
+            entities={filteredEntities}
+            totalCount={entityIndex.length}
+            hasActiveFilter={hasActiveFilter}
+            selectedEntityId={effectiveSelectedEntityId}
+            onSelectEntity={setSelectedEntityId}
+          />
+        )}
+
+        <section className="arction-canvas-area" aria-label="Architecture Diagram">
+          {activeView === "communication" && <CommunicationTopologyView {...flowProps} />}
+          {activeView === "logical" && <LogicalInterfacesView {...flowProps} />}
+          {activeView === "power" && (
+            <PowerTopologyView
+              {...flowProps}
+              activePowerMode={activePowerMode}
+              onPowerModeChange={setSelectedPowerMode}
+            />
+          )}
+          {activeView === "allocation" && <AllocationLoadView {...flowProps} />}
+        </section>
+
+        <div className="arction-dock" hidden={!dockOpen}>
+          {effectiveSelectedEntityId && (
+            <div className="arction-dock-tabs">
+              <button type="button" className="arction-view-tab-btn" aria-pressed={showBudget} onClick={() => setShowBudget(true)}>Budget</button>
+              <button type="button" className="arction-view-tab-btn" aria-pressed={!showBudget} onClick={() => setShowBudget(false)}>Inspector</button>
+            </div>
+          )}
+          {effectiveSelectedEntityId && (
+            <div className="arction-dock-content" hidden={showBudget}>
+              <EntityInspectorDrawer
+                model={model}
+                entityId={effectiveSelectedEntityId}
+                activePowerMode={activePowerMode}
+                traceChain={traceChain}
+                onSelectEntity={setSelectedEntityId}
+                onClose={() => setSelectedEntityId(null)}
+                authoringContent={
+                  mode === "desktop" && renderInspectorAuthoring
+                    ? renderInspectorAuthoring({
+                        model,
+                        entityId: effectiveSelectedEntityId,
+                        activePowerMode,
+                      })
+                    : undefined
+                }
+              />
+            </div>
+          )}
+          <div className="arction-dock-content" hidden={!!effectiveSelectedEntityId && !showBudget}>
+            <BudgetDashboard
+              model={model}
+              powerMode={activePowerMode}
+              onPowerModeChange={setSelectedPowerMode}
+            />
+          </div>
+        </div>
+      </div>
+
+      {mode === "desktop" && bottomPane}
+
+      <div className="arction-footer">
+        {statusBar}
+        <span className="arction-muted arction-view-stats">
+          {activeView === "logical" && (
+            <>
+              {model.model.functions.length} LogicalFunctions ·{" "}
+              {model.model.interfaces.length} Interfaces
+            </>
+          )}
+          {activeView === "communication" && (
+            <>
+              {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
+              {model.model.links.length} Links
+            </>
+          )}
+          {activeView === "power" && (
+            <>
+              {model.model.power_rails.length} PowerRails ·{" "}
+              {model.model.power_channels.length} PowerChannels
+            </>
+          )}
+          {activeView === "allocation" && (
+            <>
+              {model.model.nodes.length} Nodes ·{" "}
+              {model.model.function_allocations.length} Allocations
+            </>
+          )}
+        </span>
+      </div>
     </main>
   );
 }

@@ -105,6 +105,7 @@ pub(crate) fn load_project_with_layout_error(
         function_allocations: Vec::new(),
         interface_routes: Vec::new(),
         layouts: BTreeMap::new(),
+        partition_spans: BTreeMap::new(),
     };
 
     fn wrap_sourced<T>(
@@ -130,10 +131,10 @@ pub(crate) fn load_project_with_layout_error(
     {
         project
             .teams
-            .extend(wrap_sourced(file.teams, &rel, &spans, "teams"));
+            .extend(wrap_sourced(file.teams, &rel, &spans.sections, "teams"));
         project
             .domains
-            .extend(wrap_sourced(file.domains, &rel, &spans, "domains"));
+            .extend(wrap_sourced(file.domains, &rel, &spans.sections, "domains"));
     }
 
     for (rel, file, spans) in
@@ -141,18 +142,26 @@ pub(crate) fn load_project_with_layout_error(
     {
         project
             .functions
-            .extend(wrap_sourced(file.functions, &rel, &spans, "functions"));
+            .extend(wrap_sourced(file.functions, &rel, &spans.sections, "functions"));
         project
             .interfaces
-            .extend(wrap_sourced(file.interfaces, &rel, &spans, "interfaces"));
+            .extend(wrap_sourced(file.interfaces, &rel, &spans.sections, "interfaces"));
     }
 
     for (rel, file, spans) in
         load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut diagnostics)
     {
-        project
-            .nodes
-            .extend(wrap_sourced(file.nodes, &rel, &spans, "nodes"));
+        let nodes = wrap_sourced(file.nodes, &rel, &spans.sections, "nodes");
+        for (node, ranges) in nodes.iter().zip(spans.partitions) {
+            // Inline nodes can share a line with other nodes and all their partitions.
+            let inline = node.span.filter(|span| span.start_line == span.end_line);
+            for (index, part) in node.item.partitions.iter().enumerate() {
+                if let Some(span) = inline.or_else(|| ranges.get(index).copied()) {
+                    project.partition_spans.insert(part.id.clone(), span);
+                }
+            }
+        }
+        project.nodes.extend(nodes);
     }
 
     for (rel, file, spans) in
@@ -160,10 +169,10 @@ pub(crate) fn load_project_with_layout_error(
     {
         project
             .networks
-            .extend(wrap_sourced(file.networks, &rel, &spans, "networks"));
+            .extend(wrap_sourced(file.networks, &rel, &spans.sections, "networks"));
         project
             .links
-            .extend(wrap_sourced(file.links, &rel, &spans, "links"));
+            .extend(wrap_sourced(file.links, &rel, &spans.sections, "links"));
     }
 
     for (rel, file, spans) in
@@ -172,13 +181,13 @@ pub(crate) fn load_project_with_layout_error(
         project.power_rails.extend(wrap_sourced(
             file.power_rails,
             &rel,
-            &spans,
+            &spans.sections,
             "power_rails",
         ));
         project.power_channels.extend(wrap_sourced(
             file.power_channels,
             &rel,
-            &spans,
+            &spans.sections,
             "power_channels",
         ));
     }
@@ -191,13 +200,13 @@ pub(crate) fn load_project_with_layout_error(
         project.function_allocations.extend(wrap_sourced(
             file.function_allocations,
             &rel,
-            &spans,
+            &spans.sections,
             "function_allocations",
         ));
         project.interface_routes.extend(wrap_sourced(
             file.interface_routes,
             &rel,
-            &spans,
+            &spans.sections,
             "interface_routes",
         ));
     }
@@ -316,11 +325,17 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+#[derive(Default)]
+struct FileSpans {
+    sections: BTreeMap<String, Vec<SourceSpan>>,
+    partitions: Vec<Vec<SourceSpan>>,
+}
+
 fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
     patterns: &StringOrVec,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<(String, T, BTreeMap<String, Vec<SourceSpan>>)> {
+) -> Vec<(String, T, FileSpans)> {
     let mut matched_paths: BTreeSet<PathBuf> = BTreeSet::new();
     let normalized_root = strip_windows_verbatim_prefix(project_root);
     let escaped_root = glob::Pattern::escape(&normalized_root.to_string_lossy());
@@ -387,12 +402,19 @@ fn load_layer_files<T: DeserializeOwned + Default>(
         match fs::read_to_string(&path) {
             Ok(content) => {
                 if content.trim().is_empty() {
-                    parsed_files.push((rel, T::default(), BTreeMap::new()));
+                    parsed_files.push((rel, T::default(), FileSpans::default()));
                     continue;
                 }
                 match serde_yaml_ng::from_str::<Option<T>>(&content) {
                     Ok(parsed) => {
-                        let spans = extract_section_item_spans(&content);
+                        let sections = extract_section_item_spans(&content);
+                        let partitions = sections
+                            .get("nodes")
+                            .map(|nodes| {
+                                crate::yaml_edit::nested_sequence_spans(&content, nodes, "partitions")
+                            })
+                            .unwrap_or_default();
+                        let spans = FileSpans { sections, partitions };
                         parsed_files.push((rel, parsed.unwrap_or_default(), spans));
                     }
                     Err(err) => diagnostics.push(yaml_error_diagnostic(&rel, &err)),

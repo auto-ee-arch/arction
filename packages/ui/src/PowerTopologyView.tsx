@@ -16,6 +16,11 @@ import {
   type EdgeTooltipContent,
   type EdgeTooltipState,
 } from "./EdgeTooltip";
+import {
+  type FlowActions,
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import { statusBadgeClass } from "./format";
 import {
@@ -63,26 +68,25 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      {(data.handles ?? []).length > 0 ? (
-        (data.handles ?? []).map((h) => (
-          <Handle
-            key={h.id}
-            id={h.id}
-            type={h.type}
-            position={h.position}
-            style={
-              h.position === Position.Left || h.position === Position.Right
-                ? { top: `${h.offsetPx}px` }
-                : { left: `${h.offsetPx}px` }
-            }
-            isConnectable={false}
-          />
-        ))
-      ) : (
-        <>
-          <Handle type="target" position={Position.Top} isConnectable={false} />
-          <Handle type="source" position={Position.Bottom} isConnectable={false} />
-        </>
+      {(data.handles ?? []).map((h) => (
+        <Handle
+          isConnectable={data.role === "power_channel" ? false : undefined}
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          style={
+            h.position === Position.Left || h.position === Position.Right
+              ? { top: `${h.offsetPx}px` }
+              : { left: `${h.offsetPx}px` }
+          }
+        />
+      ))}
+      {data.role === "node" && !data.handles?.some((h) => h.type === "target") && (
+        <Handle type="target" position={Position.Top} />
+      )}
+      {data.role !== "power_channel" && !data.handles?.some((h) => h.type === "source") && (
+        <Handle type="source" position={Position.Bottom} />
       )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
@@ -176,7 +180,7 @@ function buildPowerEdgeTooltip(
   };
 }
 
-export interface PowerTopologyViewProps {
+export interface PowerTopologyViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   activePowerMode: string;
@@ -196,6 +200,8 @@ export function PowerTopologyView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: PowerTopologyViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
@@ -216,8 +222,8 @@ export function PowerTopologyView({
   // Build structural power graph only when model or Domain/Team scope changes;
   // PowerMode updates are applied synchronously without re-running ELKjs.
   const graphInput = useMemo(
-    () => buildPowerGraph(model, scope, powerModes[0] ?? "normal"),
-    [model, scope, powerModes],
+    () => buildPowerGraph(model, scope, powerModes[0] ?? "normal", !readonly),
+    [model, scope, powerModes, readonly],
   );
 
   const layoutOverride = model.layouts.power ?? null;
@@ -226,11 +232,25 @@ export function PowerTopologyView({
     edges: PowerFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<PowerFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -238,41 +258,55 @@ export function PowerTopologyView({
     void layoutPowerGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyPowerHighlights(
-        layoutState,
-        model,
-        activePowerMode,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-      ),
-    [layoutState, model, activePowerMode, filter.query, selectedEntityId, traceChain],
-  );
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyPowerHighlights(
+      layoutState,
+      model,
+      activePowerMode,
+      filter.query,
+      selectedEntityId,
+      traceChain,
+    );
+    const nodes = decorateNodes(highlighted.nodes);
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
+  }, [
+    layoutState,
+    model,
+    activePowerMode,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    decorateNodes,
+    decorateEdgesForDrag,
+  ]);
 
   const modeThreshold =
     model.budgets.power.mode_thresholds[activePowerMode] ?? {
@@ -345,7 +379,10 @@ export function PowerTopologyView({
           nodesDraggable={!readonly}
           nodesConnectable={!readonly}
           elementsSelectable
-          deleteKeyCode={readonly ? null : "Backspace"}
+          deleteKeyCode={null}
+          onNodesChange={handleNodesChange}
+          onNodeDragStop={handleNodeDragStop}
+          onConnect={handleConnect}
           onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
           onEdgeClick={(_event, edge) =>
             onSelectEntity?.(edge.data?.entityId ?? edge.id)
@@ -357,6 +394,10 @@ export function PowerTopologyView({
         >
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
+          <NodeInternalsSync
+            nodes={layoutState.nodes}
+            revision={layoutState.revision}
+          />
         </ReactFlow>
         <EdgeTooltip tooltip={edgeTooltip} />
       </div>

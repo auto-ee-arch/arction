@@ -16,6 +16,11 @@ import {
   type EdgeTooltipContent,
   type EdgeTooltipState,
 } from "./EdgeTooltip";
+import {
+  type FlowActions,
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import { statusBadgeClass } from "./format";
 import {
@@ -54,26 +59,24 @@ function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      {(data.handles ?? []).length > 0 ? (
-        (data.handles ?? []).map((h) => (
-          <Handle
-            key={h.id}
-            id={h.id}
-            type={h.type}
-            position={h.position}
-            style={
-              h.position === Position.Left || h.position === Position.Right
-                ? { top: `${h.offsetPx}px` }
-                : { left: `${h.offsetPx}px` }
-            }
-            isConnectable={false}
-          />
-        ))
-      ) : (
-        <>
-          <Handle type="target" position={Position.Left} isConnectable={false} />
-          <Handle type="source" position={Position.Right} isConnectable={false} />
-        </>
+      {(data.handles ?? []).map((h) => (
+        <Handle
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          style={
+            h.position === Position.Left || h.position === Position.Right
+              ? { top: `${h.offsetPx}px` }
+              : { left: `${h.offsetPx}px` }
+          }
+        />
+      ))}
+      {!data.handles?.some((h) => h.type === "target") && (
+        <Handle type="target" position={Position.Left} />
+      )}
+      {!data.handles?.some((h) => h.type === "source") && (
+        <Handle type="source" position={Position.Right} />
       )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
@@ -147,7 +150,7 @@ function buildLogicalEdgeTooltip(edge: LogicalFlowEdge): EdgeTooltipContent {
   };
 }
 
-export interface LogicalInterfacesViewProps {
+export interface LogicalInterfacesViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
@@ -163,6 +166,8 @@ export function LogicalInterfacesView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: LogicalInterfacesViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
@@ -183,11 +188,25 @@ export function LogicalInterfacesView({
     edges: LogicalFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<LogicalFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -195,39 +214,51 @@ export function LogicalInterfacesView({
     void layoutLogicalGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyLogicalHighlights(
-        layoutState,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-      ),
-    [layoutState, filter.query, selectedEntityId, traceChain],
-  );
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyLogicalHighlights(
+      layoutState,
+      filter.query,
+      selectedEntityId,
+      traceChain,
+    );
+    const nodes = decorateNodes(highlighted.nodes);
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
+  }, [
+    layoutState,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    decorateNodes,
+    decorateEdgesForDrag,
+  ]);
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -266,7 +297,10 @@ export function LogicalInterfacesView({
         nodesDraggable={!readonly}
         nodesConnectable={!readonly}
         elementsSelectable
-        deleteKeyCode={readonly ? null : "Backspace"}
+        deleteKeyCode={null}
+        onNodesChange={handleNodesChange}
+        onNodeDragStop={handleNodeDragStop}
+        onConnect={handleConnect}
         onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
         onEdgeClick={(_event, edge) =>
           onSelectEntity?.(edge.data?.entityId ?? edge.id)
@@ -278,6 +312,10 @@ export function LogicalInterfacesView({
       >
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />
+        <NodeInternalsSync
+          nodes={layoutState.nodes}
+          revision={layoutState.revision}
+        />
       </ReactFlow>
       <EdgeTooltip tooltip={edgeTooltip} />
     </div>

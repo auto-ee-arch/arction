@@ -11,6 +11,11 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type FlowActions,
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
+import {
   applyAllocationHighlights,
   buildAllocationGraph,
   layoutAllocationGraph,
@@ -97,6 +102,7 @@ function AllocationNodeContainer({ data }: NodeProps<AllocationFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
+      <Handle id="alloc-target" type="target" position={Position.Left} />
       <div className="arction-alloc-container__header">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind">{data.subtitle}</span>
@@ -136,6 +142,7 @@ function PartitionContainer({ data }: NodeProps<AllocationFlowNode>) {
       data-highlighted={data.isHighlighted ? "true" : "false"}
       data-trace-role={data.traceRole}
     >
+      <Handle id="alloc-target" type="target" position={Position.Left} />
       <div className="arction-alloc-container__header">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind">ComputePartition</span>
@@ -196,7 +203,7 @@ function AllocatedFunctionCard({ data }: NodeProps<AllocationFlowNode>) {
       data-highlighted={data.isHighlighted ? "true" : "false"}
       data-trace-role={data.traceRole}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle type="target" position={Position.Left} />
       <div className="arction-alloc-fn-body">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind arction-ellipsis">{data.subtitle}</span>
@@ -217,7 +224,7 @@ function AllocatedFunctionCard({ data }: NodeProps<AllocationFlowNode>) {
           </div>
         )}
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      <Handle type="source" position={Position.Right} />
     </div>
   );
 }
@@ -335,7 +342,7 @@ function buildAllocationEdgeTooltip(
   };
 }
 
-export interface AllocationLoadViewProps {
+export interface AllocationLoadViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
@@ -351,6 +358,8 @@ export function AllocationLoadView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: AllocationLoadViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
@@ -372,11 +381,25 @@ export function AllocationLoadView({
     edges: AllocationFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<AllocationFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -384,46 +407,58 @@ export function AllocationLoadView({
     void layoutAllocationGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyAllocationHighlights(
-        layoutState,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-        showAllInterfaceEdges,
-      ),
-    [
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyAllocationHighlights(
       layoutState,
       filter.query,
       selectedEntityId,
       traceChain,
       showAllInterfaceEdges,
-    ],
-  );
+    );
+    const nodes = decorateNodes(
+      highlighted.nodes,
+      (node) =>
+        !readonly && !node.parentId && node.data.role !== "unallocated_group",
+    );
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
+  }, [
+    layoutState,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    showAllInterfaceEdges,
+    readonly,
+    decorateNodes,
+    decorateEdgesForDrag,
+  ]);
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -486,7 +521,10 @@ export function AllocationLoadView({
           nodesDraggable={!readonly}
           nodesConnectable={!readonly}
           elementsSelectable
-          deleteKeyCode={readonly ? null : "Backspace"}
+          deleteKeyCode={null}
+          onNodesChange={handleNodesChange}
+          onNodeDragStop={handleNodeDragStop}
+          onConnect={handleConnect}
           onNodeClick={(_event, node) => {
             if (node.data.role !== "unallocated_group") {
               onSelectEntity?.(node.id);
@@ -502,6 +540,10 @@ export function AllocationLoadView({
         >
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
+          <NodeInternalsSync
+            nodes={layoutState.nodes}
+            revision={layoutState.revision}
+          />
         </ReactFlow>
         <EdgeTooltip tooltip={edgeTooltip} />
       </div>

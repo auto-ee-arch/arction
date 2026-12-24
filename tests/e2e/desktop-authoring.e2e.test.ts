@@ -1,0 +1,478 @@
+import { createInterface } from "node:readline";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { chromium, type Locator, type Page, type Browser } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  buildCli,
+  fixtureRoot,
+  startStaticServer,
+  workspaceRoot,
+  type StaticServer,
+} from "./helpers";
+
+const desktopDistDir = path.join(workspaceRoot, "apps/desktop/dist");
+const tauriConfPath = path.join(
+  workspaceRoot,
+  "apps/desktop/src-tauri/tauri.conf.json",
+);
+
+function runGit(cwd: string, args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf-8",
+  });
+}
+
+function copyDirRecursive(src: string, dst: string): void {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const dstPath = path.join(dst, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, dstPath);
+    } else {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+const desktop = path.join(workspaceRoot, "apps/desktop/src-tauri");
+
+function startIpcBridge() {
+  const executable = process.platform === "win32" ? "ipc_bridge.exe" : "ipc_bridge";
+  const child = spawn(path.join(desktop, "target/debug/examples", executable), [], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  return {
+    async invoke(cmd: string, args: Record<string, unknown> = {}) {
+      child.stdin.write(JSON.stringify([cmd, args]) + "\n");
+      const line = await lines.next();
+      if (line.done) throw new Error("Desktop IPC bridge stopped");
+      const result = JSON.parse(line.value);
+      if ("Err" in result) throw new Error(result.Err.message);
+      return result.Ok;
+    },
+    close() { child.stdin.end(); },
+  };
+}
+
+async function connect(page: Page, source: Locator, target: Locator) {
+  // Wait for React Flow to finish measuring and fitting the nodes before pressing.
+  await target.hover({ trial: true });
+  await source.hover();
+  await page.mouse.down();
+  const to = (await target.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
+  await page.mouse.up();
+}
+
+describe("Arction Desktop bidirectional authoring E2E against a real temporary Git repository", () => {
+  let browser: Browser;
+  let cliBin: string;
+
+  beforeAll(async () => {
+    cliBin = buildCli();
+    // Cold Tauri builds can exceed Vitest's worker RPC timeout. Keep the event loop responsive.
+    const build = spawn("cargo", ["build", "--example", "ipc_bridge"], {
+      cwd: desktop,
+      stdio: "inherit",
+    });
+    const [code, signal] = await once(build, "close");
+    if (code !== 0) {
+      throw new Error(`Failed to build ipc_bridge (${signal ?? `exit code ${code}`})`);
+    }
+    expect(
+      fs.existsSync(path.join(desktopDistDir, "index.html")),
+      "apps/desktop/dist must be built before running desktop authoring E2E tests",
+    ).toBe(true);
+    browser = await chromium.launch({ headless: true });
+  }, 600_000);
+
+  afterAll(async () => {
+    if (browser) {
+      await browser.close();
+    }
+  });
+
+  it("verifies round-trip form edits, canvas drag layout save/reset, relation creation, CodeMirror 6 YAML editing, zero visual coords in semantic YAML, and clean minimal git diff", async () => {
+    const tmpRepo = fs.mkdtempSync(
+      path.join(os.tmpdir(), "arction-authoring-git-e2e-"),
+    );
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, tmpRepo);
+      const nodesPath = path.join(tmpRepo, "physical/nodes/compute.yaml");
+      fs.appendFileSync(nodesPath, `
+    ports:
+      - id: eth0
+        technology: ethernet
+      - id: eth1
+        phy: 100BASE-T1 # existing port order
+        technology: ethernet
+  - id: node-spare
+    name: Spare ECU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: port-a
+        technology: ethernet
+`);
+      const adasPath = path.join(tmpRepo, "logical/adas.yaml");
+      const commentedAdas = [
+        "# ADAS logical contracts (must be preserved)",
+        "functions:",
+        "  # Perception pipeline",
+        "  - id: fn-perception",
+        "    name: Perception",
+        "    domain: domain-adas",
+        "  - id: fn-planning",
+        "    name: Planning",
+        "    domain: domain-adas",
+        "interfaces:",
+        "  - id: if-object-list",
+        "    name: Object List",
+        "    kind: service",
+        "    domain: domain-adas",
+        "    producer: fn-perception",
+        "    consumers:",
+        "      - fn-planning",
+        "    avg_mbps: 10.0",
+        "    peak_mbps: 20.0",
+        "",
+      ].join("\n");
+      fs.writeFileSync(adasPath, commentedAdas, "utf-8");
+
+      runGit(tmpRepo, ["init", "-b", "main"]);
+      runGit(tmpRepo, ["config", "user.email", "architect@example.com"]);
+      runGit(tmpRepo, ["config", "user.name", "E/E Architect"]);
+      runGit(tmpRepo, ["add", "."]);
+      runGit(tmpRepo, ["commit", "-m", "Baseline architecture"]);
+
+      const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
+        app?: { security?: { csp?: string } };
+      };
+      const configuredCsp = conf.app?.security?.csp ?? "";
+
+      server = await startStaticServer(desktopDistDir, {
+        "content-security-policy": configuredCsp,
+      });
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+
+      const outboundRequests: string[] = [];
+      const pageErrors: string[] = [];
+      const cspViolations: string[] = [];
+
+      page.on("request", (req) => {
+        const url = req.url();
+        if (
+          !url.startsWith(server!.baseUrl) &&
+          !url.startsWith("data:") &&
+          !url.startsWith("blob:")
+        ) {
+          outboundRequests.push(url);
+        }
+      });
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (
+          msg.type() === "error" &&
+          /content security policy/i.test(msg.text())
+        ) {
+          cspViolations.push(msg.text());
+        }
+      });
+
+      await page.exposeFunction("__arctionE2eInvoke", bridge.invoke);
+
+      await page.addInitScript(() => {
+        const win = window as unknown as Record<string, unknown>;
+        win.__TAURI_INTERNALS__ = {
+          transformCallback: () => 1,
+          unregisterCallback: () => {},
+          invoke: async (cmd: string, args?: Record<string, unknown>) => {
+            if (cmd.startsWith("plugin:event|")) {
+              return 1;
+            }
+            const bridge = win.__arctionE2eInvoke as (
+              cmd: string,
+              args?: Record<string, unknown>,
+            ) => Promise<unknown>;
+            return bridge(cmd, args ?? {});
+          },
+        };
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      const welcome = (await page.locator(".arction-desktop-empty").boundingBox())!;
+      expect(welcome.x + welcome.width / 2).toBeCloseTo(720);
+      expect(Math.abs(welcome.y + welcome.height / 2 - 450)).toBeLessThan(30);
+      const footer = (await page.getByTestId("desktop-status-bar").boundingBox())!;
+      expect(footer.y + footer.height).toBeCloseTo(900);
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page
+        .getByRole("heading", { name: "Minimal Zonal E/E Fixture" })
+        .waitFor();
+
+      // 1) Round-trip Inspector Form edit on if-object-list -> minimal diff & comments preserved
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Object List/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("peak_mbps").fill("36.5");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+
+      await page.waitForFunction(() => {
+        const status = document.querySelector('[data-testid="status-git"]');
+        return status?.textContent?.includes("1 modified") ?? false;
+      });
+
+      const afterFormYaml = fs.readFileSync(adasPath, "utf-8");
+      expect(afterFormYaml).toBe(commentedAdas.replace("peak_mbps: 20.0", "peak_mbps: 36.5"));
+      expect(afterFormYaml).toContain("# Perception pipeline");
+      expect(afterFormYaml).toContain("peak_mbps: 36.5");
+      expect(afterFormYaml).not.toMatch(/^\s*(x|y|width|height):/m);
+      expect(runGit(tmpRepo, ["diff", "--name-only"]).trim()).toBe(
+        "logical/adas.yaml",
+      );
+
+      // 2) Switch to Logical Interfaces, drag fn-perception node -> saves ONLY .arction/views/logical.layout.yaml
+      await page.getByRole("tab", { name: "Logical Interfaces" }).click();
+      const perceptionNode = page.getByTestId("rf-node-fn-perception");
+      await perceptionNode.waitFor();
+      await page.locator(".react-flow__edge-path").first().waitFor({
+        state: "attached",
+      });
+      const edgeCountBeforeDrag = await page
+        .locator(".react-flow__edge-path")
+        .count();
+      expect(edgeCountBeforeDrag).toBeGreaterThan(0);
+
+      const box = await perceptionNode.boundingBox();
+      expect(box).not.toBeNull();
+
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(box!.x + box!.width / 2 + 120, box!.y + 90, {
+        steps: 8,
+      });
+      // Edges MUST stay visible even mid-drag!
+      expect(
+        await page.locator(".react-flow__edge-path").count(),
+      ).toBe(edgeCountBeforeDrag);
+      await page.mouse.up();
+
+      const logicalLayoutPath = path.join(
+        tmpRepo,
+        ".arction/views/logical.layout.yaml",
+      );
+      await page.waitForFunction(() => {
+        const el = document.querySelector(
+          '[data-testid="rf-node-fn-perception"]',
+        );
+        return el?.getAttribute("data-layout-source") === "override";
+      });
+      // Edges MUST remain visible immediately after drag without switching tabs!
+      expect(
+        await page.locator(".react-flow__edge-path").count(),
+      ).toBe(edgeCountBeforeDrag);
+      const pathD = await page
+        .locator(".react-flow__edge-path")
+        .first()
+        .getAttribute("d");
+      expect(pathD).toBeTruthy();
+      expect(fs.existsSync(logicalLayoutPath)).toBe(true);
+      const layoutYaml = fs.readFileSync(logicalLayoutPath, "utf-8");
+      expect(layoutYaml).toContain("fn-perception:");
+      // Semantic YAML files still have ZERO visual coordinates
+      expect(fs.readFileSync(adasPath, "utf-8")).not.toMatch(
+        /^\s*(x|y|width|height):/m,
+      );
+
+      // Reset Auto-Layout removes .arction/views/logical.layout.yaml
+      await page.getByTestId("reset-layout-logical").click();
+      await page.waitForFunction(() => {
+        const btn = document.querySelector(
+          '[data-testid="reset-layout-logical"]',
+        ) as HTMLButtonElement | null;
+        return btn?.disabled === true;
+      });
+      expect(fs.existsSync(logicalLayoutPath)).toBe(false);
+
+      // 3) Create a new Interface relation directly in the UI
+      await connect(page,
+        page.getByTestId("rf-node-fn-planning").locator(".source").first(),
+        perceptionNode.locator(".target").first(),
+      );
+      const dialog = page.getByRole("dialog", { name: "Create Interface" });
+      await dialog.waitFor();
+      const modal = await dialog.boundingBox();
+      expect(modal!.y).toBeGreaterThanOrEqual(0);
+      expect(modal!.y + modal!.height).toBeLessThanOrEqual(900);
+      await dialog.getByLabel("id", { exact: true }).fill("if-trajectory");
+      await dialog.getByLabel("name", { exact: true }).fill("Planned Trajectory");
+      expect(await dialog.getByLabel("producer", { exact: true }).inputValue()).toBe("fn-planning");
+      expect(await dialog.getByLabel(/consumer/i).inputValue()).toBe("fn-perception");
+      await dialog.getByLabel("avg_mbps").fill("4");
+      await dialog.getByLabel("peak_mbps").fill("8");
+      await dialog.getByRole("button", { name: "Create" }).click();
+
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Planned Trajectory/i })
+        .waitFor();
+
+      // 4) Open linked CodeMirror 6 YAML pane from inspector -> highlights entity line & allows direct YAML edit
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /^Perception/i })
+        .click();
+      await page
+        .getByTestId("entity-inspector")
+        .getByRole("button", { name: "View in YAML" })
+        .click();
+
+      const yamlPane = page.getByTestId("yaml-source-pane");
+      await yamlPane.locator(".cm-editor").waitFor();
+      await page.setViewportSize({ width: 1024, height: 640 });
+      const canvas = await page.locator(".react-flow").boundingBox();
+      expect(canvas!.height).toBeGreaterThan(180);
+      expect(canvas!.width).toBeGreaterThan(430);
+      expect(canvas!.y + canvas!.height).toBeLessThanOrEqual((await yamlPane.boundingBox())!.y + 1);
+      const resize = (await page.getByRole("separator", { name: "Resize YAML editor" }).boundingBox())!;
+      await page.mouse.move(400, resize.y + 2);
+      await page.mouse.down();
+      await page.mouse.move(400, resize.y - 35, { steps: 4 });
+      await page.mouse.up();
+      expect((await page.locator(".react-flow").boundingBox())!.height).toBeLessThan(canvas!.height - 20);
+      await page.getByRole("button", { name: "Explorer", exact: true }).click();
+      expect((await page.locator(".react-flow").boundingBox())!.width).toBeGreaterThan(canvas!.width);
+      await page.getByRole("button", { name: "Explorer", exact: true }).click();
+      await yamlPane.locator(".arction-cm-entity-line").first().waitFor();
+      expect(await yamlPane.getByTestId("yaml-active-span").textContent()).toContain(
+        "L4",
+      );
+
+      // Direct edit inside CodeMirror 6 and Save YAML
+      const cmContent = yamlPane.locator(".cm-content");
+      await cmContent.click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" # edited-in-cm");
+      await yamlPane.getByRole("button", { name: "Save YAML" }).click();
+
+      await page.waitForFunction(() => {
+        return !document.querySelector('[data-testid="yaml-dirty-indicator"]');
+      });
+
+      const finalAdasYaml = fs.readFileSync(adasPath, "utf-8");
+      expect(finalAdasYaml).toContain("# edited-in-cm");
+      expect(finalAdasYaml).toContain("id: if-trajectory");
+
+      // Validate the mutated real Git repository with arction-cli check
+      const checkOut = execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], {
+        cwd: workspaceRoot,
+        encoding: "utf-8",
+      });
+      const checkReport = JSON.parse(checkOut) as { status: string };
+      expect(checkReport.status).toBe("ok");
+
+      // Clean minimal git diff: only logical/adas.yaml modified, zero visual coordinates anywhere
+      expect(runGit(tmpRepo, ["diff", "--name-only"]).trim()).toBe(
+        "logical/adas.yaml",
+      );
+      await page.getByTestId("search-results").getByRole("button", { name: /Application SoC/ }).click();
+      await page.getByText("part-soc · L8–L9").waitFor();
+      await page.locator(".arction-cm-entity-line").filter({ hasText: "part-soc" }).waitFor();
+      await page.getByTestId("yaml-source-pane").getByRole("button", { name: "YAML Source" }).click();
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // Appending a port follows the adjacent port's field order, including custom layouts.
+      const beforePort = fs.readFileSync(nodesPath, "utf-8");
+      await page.getByTestId("search-results").getByRole("button", { name: /Central Compute Unit/ }).click();
+      await form.getByRole("button", { name: "Add port" }).click();
+      await form.getByLabel("port.id", { exact: true }).last().fill("eth2");
+      await form.getByLabel("port.technology", { exact: true }).last().fill("ethernet");
+      await form.getByLabel("port.phy", { exact: true }).last().fill("1000BASE-T1");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      expect(fs.readFileSync(nodesPath, "utf-8")).toBe(beforePort.replace(
+        "  - id: node-spare",
+        "      - id: eth2\n        phy: 1000BASE-T1\n        technology: ethernet\n  - id: node-spare",
+      ));
+
+      const node = (id: string) => page.getByTestId(`rf-node-${id}`);
+      const modalFor = (name: string) => page.getByRole("dialog", { name: `Create ${name}` });
+      const field = (name: string) => page.getByRole("dialog").getByLabel(name, { exact: true });
+      const submit = async (id: string, name?: string) => {
+        await field("id").fill(id);
+        if (name) await field("name").fill(name);
+        await page.getByRole("dialog").getByText("Create", { exact: true }).click();
+        await page.getByRole("dialog").waitFor({ state: "detached" });
+        await page.getByTestId("entity-inspector").getByText(id, { exact: true }).first().waitFor();
+      };
+      await page.getByRole("tab", { name: "Communication Topology" }).click();
+      const spare = node("node-spare").locator('[data-handleid="port-port-a"]');
+      await connect(page, node("net-eth-backbone").locator(".source").first(), spare);
+      await modalFor("Link").waitFor();
+      expect(await field("network").inputValue()).toBe("net-eth-backbone");
+      expect(await field("from_node").inputValue()).toBe("node-spare");
+      expect(await field("from_port").inputValue()).toBe("port-a");
+      await page.keyboard.press("Escape");
+      await modalFor("Link").waitFor({ state: "detached" });
+      await connect(page, node("node-ccu").locator('[data-handleid="port-eth1"]'), spare);
+      expect(await field("from_port").inputValue()).toBe("eth1");
+      expect(await field("to_port").inputValue()).toBe("port-a");
+      await submit("link-spare", "Spare Link");
+
+      await page.getByRole("tab", { name: "Power Topology" }).click();
+      await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());
+      expect(await field("source").inputValue()).toBe("node-ccu");
+      expect(await field("targets").inputValue()).toBe("node-spare");
+      await submit("ch-spare", "Spare Feed");
+
+      // Free the original allocation before reconnecting this function.
+      await page.getByTestId("search-results").getByRole("button", { name: /alloc-planning/ }).click();
+      await page.getByRole("button", { name: "Delete", exact: true }).click();
+      await page.getByRole("button", { name: "Confirm Delete" }).click();
+      await page.getByTestId("entity-inspector").waitFor({ state: "detached" });
+      await page.getByRole("tab", { name: "Allocation & Load" }).click();
+      await connect(page, node("fn-planning").locator(".source"), node("part-soc").locator(".target"));
+      expect(await field("LogicalFunction").inputValue()).toBe("fn-planning");
+      expect(await field("ComputePartition").inputValue()).toBe("part-soc");
+      await submit("alloc-spare");
+      const changes = runGit(tmpRepo, ["diff"]);
+      expect(changes).toContain("from_port: eth1");
+      expect(changes).toContain("to_port: port-a");
+      expect(changes).toContain("source: node-ccu");
+      expect(changes).toContain("id: alloc-spare");
+      expect(changes).not.toMatch(/^\+\s*(x|y|width|height):/m);
+      const finalCheck = JSON.parse(execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], {
+        encoding: "utf-8",
+      }));
+      expect(finalCheck.summary.errors).toBe(0);
+      expect(cspViolations).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+
+      await context.close();
+    } finally {
+      bridge.close();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+});

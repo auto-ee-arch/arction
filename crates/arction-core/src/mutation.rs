@@ -235,12 +235,28 @@ struct LocatedEntity {
     record: EntityRecord,
 }
 
+/// A desktop watcher can register the exact output before any on-disk change.
+/// File names are project relative, including for custom layout paths.
+pub trait WriteObserver {
+    fn before_write(&self, file: &str, content: &[u8]);
+    fn before_remove(&self, file: &str);
+}
+
 /// Create a new architecture entity in `target_file` (relative to `project_root`) using format-
 /// and comment-preserving YAML insertion.
 pub fn create_entity(
     project_root: &Path,
     target_file: &str,
     entity: &EntityRecord,
+) -> Result<MutationOutcome, MutationError> {
+    create_entity_observed(project_root, target_file, entity, None)
+}
+
+pub fn create_entity_observed(
+    project_root: &Path,
+    target_file: &str,
+    entity: &EntityRecord,
+    observer: Option<&dyn WriteObserver>,
 ) -> Result<MutationOutcome, MutationError> {
     let normalized_rel = validate_target_file_path(target_file)?;
     let loaded = load_project(project_root);
@@ -284,6 +300,9 @@ pub fn create_entity(
         entity.id(),
     )?;
 
+    if let Some(observer) = observer {
+        observer.before_write(&normalized_rel, updated.as_bytes());
+    }
     if let Some(parent) = abs_file.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|err| {
@@ -317,6 +336,14 @@ pub fn delete_entity(
     project_root: &Path,
     entity_id: &str,
 ) -> Result<DeleteOutcome, MutationError> {
+    delete_entity_observed(project_root, entity_id, None)
+}
+
+pub fn delete_entity_observed(
+    project_root: &Path,
+    entity_id: &str,
+    observer: Option<&dyn WriteObserver>,
+) -> Result<DeleteOutcome, MutationError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
         return Err(MutationError::ProjectLoadFailed(loaded.diagnostics));
@@ -341,6 +368,9 @@ pub fn delete_entity(
         located.index_in_file_section,
     )?;
 
+    if let Some(observer) = observer {
+        observer.before_write(&located.file, updated.as_bytes());
+    }
     fs::write(&abs_file, &updated).map_err(|err| {
         MutationError::IoError(format!("failed to write '{}': {err}", located.file))
     })?;
@@ -353,6 +383,17 @@ pub fn delete_entity(
 }
 
 fn validate_target_file_path(target_file: &str) -> Result<String, MutationError> {
+    let rel = validate_project_yaml_path(target_file)?;
+    if rel == ".arction" || rel.starts_with(".arction/") {
+        return Err(MutationError::InvalidTargetPath {
+            path: target_file.to_string(),
+            message: "semantic entities cannot be written under '.arction/'".to_string(),
+        });
+    }
+    Ok(rel)
+}
+
+pub fn validate_project_yaml_path(target_file: &str) -> Result<String, MutationError> {
     let trimmed = target_file.trim();
     if trimmed.is_empty() {
         return Err(MutationError::InvalidTargetPath {
@@ -389,12 +430,6 @@ fn validate_target_file_path(target_file: &str) -> Result<String, MutationError>
         });
     }
     let rel = clean_parts.join("/");
-    if rel == ".arction" || rel.starts_with(".arction/") {
-        return Err(MutationError::InvalidTargetPath {
-            path: target_file.to_string(),
-            message: "semantic entities cannot be written under '.arction/'".to_string(),
-        });
-    }
     let lower = rel.to_ascii_lowercase();
     if !(lower.ends_with(".yaml") || lower.ends_with(".yml")) {
         return Err(MutationError::InvalidTargetPath {
@@ -403,6 +438,51 @@ fn validate_target_file_path(target_file: &str) -> Result<String, MutationError>
         });
     }
     Ok(rel)
+}
+
+pub fn validate_project_yaml_content(rel: &str, content: &str) -> Result<(), MutationError> {
+    let clean = validate_project_yaml_path(rel)?;
+    let value: Value =
+        serde_yaml_ng::from_str(content).map_err(|err| MutationError::InvalidPatch {
+            message: format!("YAML syntax error in '{clean}': {err}"),
+        })?;
+    if !clean.starts_with(".arction/") {
+        check_no_forbidden_visual_keys_in_value(&value)?;
+    }
+    Ok(())
+}
+
+/// Prefer an existing file in the same layer. For empty layers expand ordinary
+/// manifest globs into a deterministic filename and check the result against the manifest.
+pub fn default_target_file(
+    project: &LoadedProject,
+    kind: EntityKind,
+) -> Result<String, MutationError> {
+    if let Some(location) = project
+        .entity_locations()
+        .into_values()
+        .filter(|loc| loc.layer == kind.layer())
+        .filter(|loc| validate_target_file_matches_layer(project, kind, &loc.file).is_ok())
+        .min_by(|a, b| (a.kind != kind, &a.file).cmp(&(b.kind != kind, &b.file)))
+    {
+        return Ok(location.file);
+    }
+    for pattern in layer_patterns_for_kind(project, kind).as_slice_vec() {
+        let candidate = pattern
+            .replace('\\', "/")
+            .replace("**/", "")
+            .replace('*', kind.section_key());
+        if !candidate.contains(['?', '[', ']'])
+            && validate_target_file_path(&candidate).is_ok()
+            && validate_target_file_matches_layer(project, kind, &candidate).is_ok()
+        {
+            return Ok(candidate);
+        }
+    }
+    Err(MutationError::InvalidTargetPath {
+        path: kind.section_key().to_string(),
+        message: "no unambiguous YAML filename matches the configured layer paths".into(),
+    })
 }
 
 fn layer_patterns_for_kind(project: &LoadedProject, kind: EntityKind) -> &StringOrVec {
@@ -444,11 +524,72 @@ fn validate_target_file_matches_layer(
     Ok(())
 }
 
+/// IPC object order is unreliable. Keep each existing port's own order. For a new
+/// port prefer an id-first example with the most fields in common, breaking ties
+/// in document order so previously appended, alphabetized entries do not take over.
+fn order_port_fields(src: &str, node_index: usize, ports: &[Value]) -> Result<Value, MutationError> {
+    let doc: Value = serde_yaml_ng::from_str(src).map_err(|err| MutationError::InvalidPatch {
+        message: format!("failed to read port field order: {err}"),
+    })?;
+    let existing = doc["nodes"][node_index]["ports"]
+        .as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut result = ports.to_vec();
+    for port in &mut result {
+        let Some(fields) = port.as_mapping_mut() else {
+            continue;
+        };
+        let template = existing
+            .iter()
+            .rev()
+            .filter_map(Value::as_mapping)
+            .max_by_key(|old| {
+                (
+                    old.get("id") == fields.get("id"),
+                    old.keys().next().and_then(Value::as_str) == Some("id"),
+                    old.keys().filter(|key| fields.contains_key(*key)).count(),
+                )
+            });
+        // Fields absent from the template keep their CommunicationPort positions.
+        let mut order = [
+            "id", "name", "technology", "phy", "max_bandwidth_mbps", "description",
+        ];
+        if let Some(template) = template {
+            let mut keys = template.keys().filter_map(Value::as_str);
+            for slot in &mut order {
+                if template.contains_key(*slot) {
+                    *slot = keys.next().unwrap_or(*slot);
+                }
+            }
+        }
+        let mut ordered = serde_yaml_ng::Mapping::new();
+        for key in order {
+            if let Some(value) = fields.remove(key) {
+                ordered.insert(Value::from(key), value);
+            }
+        }
+        // Keep unknown fields for normal validation and preserve numeric scalar types.
+        ordered.extend(std::mem::take(fields));
+        *fields = ordered;
+    }
+    Ok(Value::Sequence(result))
+}
+
 /// Apply targeted format- and comment-preserving field patches to an existing entity on disk.
 pub fn patch_entity(
     project_root: &Path,
     entity_id: &str,
     patches: &[FieldPatch],
+) -> Result<MutationOutcome, MutationError> {
+    patch_entity_observed(project_root, entity_id, patches, None)
+}
+
+pub fn patch_entity_observed(
+    project_root: &Path,
+    entity_id: &str,
+    patches: &[FieldPatch],
+    observer: Option<&dyn WriteObserver>,
 ) -> Result<MutationOutcome, MutationError> {
     if patches.is_empty() {
         return Err(MutationError::InvalidPatch {
@@ -503,10 +644,30 @@ pub fn patch_entity(
 
     let mut current = original.clone();
     for patch in patches {
+        let ordered_ports;
         let val_opt = match &patch.op {
+            PatchOp::Set(Value::Sequence(ports))
+                if located.kind == EntityKind::Node && patch.path == ["ports"] =>
+            {
+                ordered_ports = order_port_fields(&current, located.index_in_file_section, ports)?;
+                Some(&ordered_ports)
+            }
             PatchOp::Set(v) => Some(v),
             PatchOp::Remove => None,
         };
+        // A single list patch can use the same sibling-preserving edits as update_entity.
+        // Repeated edits to the same field must instead apply to the intermediate document.
+        if let ([key], Some(Value::Sequence(items))) = (patch.path.as_slice(), val_opt) {
+            if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
+                let old = located.record.to_raw_yaml_value()?;
+                if let Some(op) = old.get(key).and_then(Value::as_sequence)
+                    .and_then(|previous| plan_incremental_sequence_diff(key, previous, items))
+                {
+                    apply_diff_ops(&mut current, section_key, located.index_in_file_section, [op])?;
+                    continue;
+                }
+            }
+        }
         current = apply_entity_field_edit(
             &current,
             section_key,
@@ -527,6 +688,9 @@ pub fn patch_entity(
     )?;
 
     if current != original {
+        if let Some(observer) = observer {
+            observer.before_write(&located.file, current.as_bytes());
+        }
         fs::write(&abs_file, &current).map_err(|err| {
             MutationError::IoError(format!("failed to write '{}': {err}", located.file))
         })?;
@@ -550,6 +714,14 @@ pub fn patch_entity(
 pub fn update_entity(
     project_root: &Path,
     entity: &EntityRecord,
+) -> Result<MutationOutcome, MutationError> {
+    update_entity_observed(project_root, entity, None)
+}
+
+pub fn update_entity_observed(
+    project_root: &Path,
+    entity: &EntityRecord,
+    observer: Option<&dyn WriteObserver>,
 ) -> Result<MutationOutcome, MutationError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
@@ -587,6 +759,9 @@ pub fn update_entity(
     )?;
 
     if current != original {
+        if let Some(observer) = observer {
+            observer.before_write(&located.file, current.as_bytes());
+        }
         fs::write(&abs_file, &current).map_err(|err| {
             MutationError::IoError(format!("failed to write '{}': {err}", located.file))
         })?;
@@ -621,6 +796,15 @@ fn apply_minimal_mapping_diff(
     let mut ops: Vec<DiffOp> = Vec::new();
     collect_mapping_diff_ops(old_map, new_map, Vec::new(), &mut ops);
 
+    apply_diff_ops(src, section_key, item_index, ops)
+}
+
+fn apply_diff_ops(
+    src: &mut String,
+    section_key: &str,
+    item_index: usize,
+    ops: impl IntoIterator<Item = DiffOp>,
+) -> Result<(), MutationError> {
     for op in ops {
         match op {
             DiffOp::TopLevel { path, value } => {
@@ -1096,6 +1280,7 @@ pub(crate) fn check_no_forbidden_visual_keys_in_value(val: &Value) -> Result<(),
             }
             Ok(())
         }
+        Value::Tagged(tag) => check_no_forbidden_visual_keys_in_value(&tag.value),
         _ => Ok(()),
     }
 }

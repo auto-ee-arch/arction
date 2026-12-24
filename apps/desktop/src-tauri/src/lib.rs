@@ -1,5 +1,11 @@
+mod authoring;
 mod git;
 mod watcher;
+
+pub use authoring::{
+    EntityDeleteResponse, EntityMutationResponse, IpcFieldPatch, IpcPatchOp,
+    LayoutMutationResponse, LayoutResetResponse, ProjectFileContent, ProjectFileWriteResponse,
+};
 
 use arction_core::{build_pages_bundle, BuildPagesError, Diagnostic, PagesModelBundle};
 use serde::{Deserialize, Serialize};
@@ -49,6 +55,8 @@ pub enum DesktopErrorCode {
     InvalidProjectPath,
     ProjectLoadFailed,
     LayoutError,
+    MutationError,
+    FileError,
     StateLockError,
     NoProjectOpen,
     WatcherInitFailed,
@@ -89,7 +97,7 @@ impl DesktopCommandError {
 
 struct ActiveProject {
     project_path: PathBuf,
-    _watcher: ProjectWatcher,
+    watcher: ProjectWatcher,
 }
 
 struct DesktopStateInner {
@@ -137,6 +145,26 @@ impl DesktopState {
                 "No Architecture Project is currently open",
             )
         })
+    }
+
+    pub fn require_active_project_context(
+        &self,
+    ) -> Result<(PathBuf, watcher::SelfWriteTracker), DesktopCommandError> {
+        let guard = self.inner.active.lock().map_err(|_| {
+            DesktopCommandError::new(
+                DesktopErrorCode::StateLockError,
+                "Desktop state lock poisoned",
+            )
+        })?;
+        guard
+            .as_ref()
+            .map(|p| (p.project_path.clone(), p.watcher.self_write_tracker()))
+            .ok_or_else(|| {
+                DesktopCommandError::new(
+                    DesktopErrorCode::NoProjectOpen,
+                    "No Architecture Project is currently open",
+                )
+            })
     }
 
     fn replace_active(&self, next: ActiveProject) -> Result<(), DesktopCommandError> {
@@ -309,6 +337,24 @@ where
         })?
 }
 
+async fn run_project_write<T, F>(
+    state: tauri::State<'_, DesktopState>,
+    write: F,
+) -> Result<T, DesktopCommandError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Path, &dyn arction_core::mutation::WriteObserver) -> Result<T, DesktopCommandError>
+        + Send
+        + 'static,
+{
+    let state = state.inner().clone();
+    run_blocking(move || {
+        let (root, tracker) = state.require_active_project_context()?;
+        tracker.track(|observer| write(&root, observer))
+    })
+    .await
+}
+
 mod commands {
     use super::*;
 
@@ -333,7 +379,7 @@ mod commands {
             let watcher = ProjectWatcher::start(canonical.clone(), state.debounce(), app)?;
             state.replace_active(ActiveProject {
                 project_path: canonical,
-                _watcher: watcher,
+                watcher,
             })?;
 
             Ok(snapshot)
@@ -376,6 +422,118 @@ mod commands {
         let state = state.inner().clone();
         run_blocking(move || state.clear_active()).await
     }
+
+    #[tauri::command]
+    pub async fn patch_entity_fields(
+        entity_id: String,
+        patches: Vec<IpcFieldPatch>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<EntityMutationResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::apply_entity_field_patches(
+                project_path,
+                &entity_id,
+                &patches,
+                Some(tracker),
+            )
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn update_compute_partition(
+        node_id: String,
+        partition: arction_core::model::ComputePartition,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<EntityMutationResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::update_node_compute_partition(
+                project_path,
+                &node_id,
+                partition,
+                Some(tracker),
+            )
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn create_entity(
+        kind: arction_core::EntityKind,
+        target_file: Option<String>,
+        data: serde_json::Value,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<EntityMutationResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::create_project_entity(
+                project_path,
+                kind,
+                target_file.as_deref(),
+                data,
+                Some(tracker),
+            )
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn delete_entity(
+        entity_id: String,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<EntityDeleteResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::delete_project_entity(project_path, &entity_id, Some(tracker))
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn upsert_view_layout(
+        view: String,
+        nodes: std::collections::BTreeMap<String, arction_core::NodeLayout>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<LayoutMutationResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::save_view_node_layouts(project_path, &view, nodes, Some(tracker))
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn reset_view_layout(
+        view: String,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<LayoutResetResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::clear_view_layout(project_path, &view, Some(tracker))
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn read_project_file(
+        rel_path: String,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<ProjectFileContent, DesktopCommandError> {
+        let state = state.inner().clone();
+        run_blocking(move || {
+            let project_path = state.require_active_project_path()?;
+            authoring::read_project_yaml_file(&project_path, &rel_path)
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn write_project_file(
+        rel_path: String,
+        content: String,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<ProjectFileWriteResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::write_project_yaml_file(project_path, &rel_path, &content, Some(tracker))
+        })
+        .await
+    }
 }
 
 pub fn configure_builder<R: tauri::Runtime>(
@@ -388,6 +546,14 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::reload_project,
         commands::get_git_status,
         commands::close_project,
+        commands::patch_entity_fields,
+        commands::update_compute_partition,
+        commands::create_entity,
+        commands::delete_entity,
+        commands::upsert_view_layout,
+        commands::reset_view_layout,
+        commands::read_project_file,
+        commands::write_project_file,
     ])
 }
 

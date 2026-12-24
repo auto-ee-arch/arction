@@ -1,4 +1,13 @@
-import type { Diagnostic, PagesModelBundle } from "@arction/ui";
+import type {
+  ArctionViewId,
+  ComputePartition,
+  Diagnostic,
+  EntityKind,
+  NodeLayout,
+  PagesModelBundle,
+  SourceSpan,
+  ViewLayout,
+} from "@arction/ui";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -38,6 +47,8 @@ export type DesktopErrorCode =
   | "invalid_project_path"
   | "project_load_failed"
   | "layout_error"
+  | "mutation_error"
+  | "file_error"
   | "state_lock_error"
   | "no_project_open"
   | "watcher_init_failed"
@@ -45,6 +56,58 @@ export type DesktopErrorCode =
   | "watcher_thread_failed"
   | "task_join_error"
   | "tauri_runtime_unavailable";
+
+export type IpcPatchOp = "set" | "remove";
+
+export interface IpcFieldPatch {
+  path: string[];
+  op: IpcPatchOp;
+  value?: unknown;
+}
+
+export interface MutationOutcome {
+  entity_id: string;
+  kind: EntityKind;
+  file: string;
+  span?: SourceSpan | null;
+}
+
+export interface DeleteOutcome {
+  entity_id: string;
+  kind: EntityKind;
+  file: string;
+}
+
+export interface EntityMutationResponse {
+  outcome: MutationOutcome;
+  snapshot: DesktopProjectSnapshot;
+}
+
+export interface EntityDeleteResponse {
+  outcome: DeleteOutcome;
+  snapshot: DesktopProjectSnapshot;
+}
+
+export interface LayoutMutationResponse {
+  layout: ViewLayout;
+  snapshot: DesktopProjectSnapshot;
+}
+
+export interface LayoutResetResponse {
+  removed: boolean;
+  snapshot: DesktopProjectSnapshot;
+}
+
+export interface ProjectFileContent {
+  rel_path: string;
+  content: string;
+}
+
+export interface ProjectFileWriteResponse {
+  rel_path: string;
+  content: string;
+  snapshot: DesktopProjectSnapshot;
+}
 
 export interface DesktopCommandError {
   code: DesktopErrorCode;
@@ -67,6 +130,30 @@ export interface DesktopBackend {
   onProjectReloaded(
     handler: (event: DesktopReloadEvent) => void,
   ): Promise<() => void>;
+  patchEntityFields(
+    entityId: string,
+    patches: IpcFieldPatch[],
+  ): Promise<EntityMutationResponse>;
+  updateComputePartition(
+    nodeId: string,
+    partition: ComputePartition,
+  ): Promise<EntityMutationResponse>;
+  createEntity(
+    kind: EntityKind,
+    data: Record<string, unknown>,
+    targetFile?: string | null,
+  ): Promise<EntityMutationResponse>;
+  deleteEntity(entityId: string): Promise<EntityDeleteResponse>;
+  upsertViewLayout(
+    view: ArctionViewId,
+    nodes: Record<string, NodeLayout>,
+  ): Promise<LayoutMutationResponse>;
+  resetViewLayout(view: ArctionViewId): Promise<LayoutResetResponse>;
+  readProjectFile(relPath: string): Promise<ProjectFileContent>;
+  writeProjectFile(
+    relPath: string,
+    content: string,
+  ): Promise<ProjectFileWriteResponse>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -172,6 +259,62 @@ export function createTauriBackend(): DesktopBackend {
         },
       );
       return unlisten;
+    },
+
+    async patchEntityFields(entityId, patches) {
+      assertTauriRuntime();
+      return invoke<EntityMutationResponse>("patch_entity_fields", {
+        entityId,
+        patches,
+      });
+    },
+
+    async updateComputePartition(nodeId, partition) {
+      assertTauriRuntime();
+      return invoke<EntityMutationResponse>("update_compute_partition", {
+        nodeId,
+        partition,
+      });
+    },
+
+    async createEntity(kind, data, targetFile = null) {
+      assertTauriRuntime();
+      return invoke<EntityMutationResponse>("create_entity", {
+        kind,
+        targetFile,
+        data,
+      });
+    },
+
+    async deleteEntity(entityId) {
+      assertTauriRuntime();
+      return invoke<EntityDeleteResponse>("delete_entity", { entityId });
+    },
+
+    async upsertViewLayout(view, nodes) {
+      assertTauriRuntime();
+      return invoke<LayoutMutationResponse>("upsert_view_layout", {
+        view,
+        nodes,
+      });
+    },
+
+    async resetViewLayout(view) {
+      assertTauriRuntime();
+      return invoke<LayoutResetResponse>("reset_view_layout", { view });
+    },
+
+    async readProjectFile(relPath) {
+      assertTauriRuntime();
+      return invoke<ProjectFileContent>("read_project_file", { relPath });
+    },
+
+    async writeProjectFile(relPath, content) {
+      assertTauriRuntime();
+      return invoke<ProjectFileWriteResponse>("write_project_file", {
+        relPath,
+        content,
+      });
     },
   };
 }

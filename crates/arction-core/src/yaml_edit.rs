@@ -531,6 +531,37 @@ pub(crate) fn apply_entity_field_edit(
     edit_mapping_range(src, start_idx, end_idx, path, new_value)
 }
 
+/// Index nested entries in document order before the bundle sorts its nodes.
+pub(crate) fn nested_sequence_spans(
+    src: &str,
+    parents: &[SourceSpan],
+    key: &str,
+) -> Vec<Vec<SourceSpan>> {
+    let lines = split_lines(src);
+    parents
+        .iter()
+        .map(|parent| {
+            let start = parent.start_line - 1;
+            let entries = parse_mapping_entries(&lines, start, parent.end_line - 1);
+            let Some(entry) = entries.iter().find(|e| e.key == key) else {
+                return Vec::new();
+            };
+            let idx = entry.key_line_idx;
+            if entry.is_flow_value {
+                let rest = &lines[idx].content[entry.colon_byte_in_line + 1..];
+                return parse_flow_sequence_item_spans(&lines, idx, rest).0;
+            }
+            parse_sequence_items(&lines, idx + 1, entry.end_line_idx)
+                .into_iter()
+                .map(|range| SourceSpan {
+                    start_line: range.start_line_idx + 1,
+                    end_line: range.end_line_idx + 1,
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Apply a path-based field edit inside a nested sequence item (e.g., `partitions[i]` or `ports[i]`)
 /// of an entity at `(section_key, item_index)`.
 pub(crate) fn apply_nested_seq_item_field_edit(

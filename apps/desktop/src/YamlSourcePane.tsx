@@ -19,6 +19,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { yaml } from "@codemirror/lang-yaml";
 import { tags } from "@lezer/highlight";
+import { allEntityLists, findEntity } from "./entitySources";
 import type { PagesModelBundle, SourceSpan } from "@arction/ui";
 
 export interface EntitySourceTarget {
@@ -31,7 +32,7 @@ export interface YamlSourcePaneProps {
   modelRevision: number;
   selectedEntityId: string | null;
   expanded: boolean;
-  jumpRequest?: { file: string; span: SourceSpan | null; seq: number } | null;
+  jumpRequest?: number;
   onToggleExpanded: () => void;
   onReadFile: (relPath: string) => Promise<string>;
   onSaveFile: (relPath: string, content: string) => Promise<void>;
@@ -132,64 +133,19 @@ export function resolveEntitySourceTarget(
 ): EntitySourceTarget | null {
   if (!entityId) return null;
 
-  const lists: Array<
-    Array<{ id: string; source_file: string; source_span?: SourceSpan | null }>
-  > = [
-    model.model.teams,
-    model.model.domains,
-    model.model.functions,
-    model.model.interfaces,
-    model.model.nodes,
-    model.model.networks,
-    model.model.links,
-    model.model.power_rails,
-    model.model.power_channels,
-    model.model.function_allocations,
-    model.model.interface_routes,
-  ];
-
-  for (const list of lists) {
-    const found = list.find((item) => item.id === entityId);
-    if (found) {
-      return {
-        file: found.source_file,
-        span: found.source_span ?? null,
-      };
-    }
+  const entity = findEntity(model, entityId);
+  if (!entity) return null;
+  if (entity.kind === "ComputePartition") {
+    return { file: entity.node.source_file, span: model.partition_spans?.[entityId] ?? null };
   }
-
-  for (const node of model.model.nodes) {
-    if (node.partitions.some((p) => p.id === entityId)) {
-      return {
-        file: node.source_file,
-        span: node.source_span ?? null,
-      };
-    }
-  }
-
-  return null;
+  return { file: entity.item.source_file, span: entity.item.source_span ?? null };
 }
 
 export function collectProjectYamlFiles(model: PagesModelBundle): string[] {
   const files = new Set<string>(["arction.yaml"]);
-  const lists: Array<Array<{ source_file: string }>> = [
-    model.model.teams,
-    model.model.domains,
-    model.model.functions,
-    model.model.interfaces,
-    model.model.nodes,
-    model.model.networks,
-    model.model.links,
-    model.model.power_rails,
-    model.model.power_channels,
-    model.model.function_allocations,
-    model.model.interface_routes,
-  ];
-  for (const list of lists) {
-    for (const item of list) {
-      if (item.source_file) {
-        files.add(item.source_file);
-      }
+  for (const { items } of allEntityLists(model)) {
+    for (const item of items) {
+      if (item.source_file) files.add(item.source_file);
     }
   }
   for (const view of Object.keys(model.layouts)) {
@@ -208,6 +164,7 @@ export function YamlSourcePane({
   onReadFile,
   onSaveFile,
 }: YamlSourcePaneProps) {
+  const [paneHeight, setPaneHeight] = useState<number>();
   const availableFiles = useMemo(() => collectProjectYamlFiles(model), [model]);
   const selectedTarget = useMemo(
     () => resolveEntitySourceTarget(model, selectedEntityId),
@@ -217,9 +174,9 @@ export function YamlSourcePane({
   const [activeFile, setActiveFile] = useState<string>(
     () => selectedTarget?.file ?? availableFiles[0] ?? "arction.yaml",
   );
-  const [highlightSpan, setHighlightSpan] = useState<SourceSpan | null>(
-    () => selectedTarget?.span ?? null,
-  );
+  const highlightSpan = selectedTarget?.file === activeFile ? selectedTarget.span : null;
+  const highlightRef = useRef(highlightSpan);
+  const draftRef = useRef<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadingFile, setLoadingFile] = useState(false);
@@ -234,7 +191,10 @@ export function YamlSourcePane({
   const loadedFileRef = useRef<string | null>(null);
   const isDirtyRef = useRef<boolean>(false);
   const activeFileRef = useRef<string>(activeFile);
-  const loadSeqRef = useRef<number>(0);
+  const loadSeqRef = useRef(0);
+  const invalidateRead = useCallback(() => {
+    loadSeqRef.current += 1;
+  }, []);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
@@ -265,7 +225,7 @@ export function YamlSourcePane({
   }, []);
 
   const loadFileIntoEditor = useCallback(
-    async (relPath: string, spanToHighlight: SourceSpan | null) => {
+    async (relPath: string) => {
       const seq = ++loadSeqRef.current;
       setLoadingFile(true);
       setErrorMessage(null);
@@ -274,6 +234,10 @@ export function YamlSourcePane({
       try {
         const content = await onReadFile(relPath);
         if (seq !== loadSeqRef.current) return;
+        if (isDirtyRef.current) {
+          setDiskChangedNotice(true);
+          return;
+        }
         savedContentRef.current = content;
         loadedFileRef.current = relPath;
         setIsDirty(false);
@@ -286,7 +250,7 @@ export function YamlSourcePane({
               annotations: ProgrammaticSync.of(true),
             });
           }
-          applyHighlightAndScroll(spanToHighlight);
+          applyHighlightAndScroll(highlightRef.current);
         }
       } catch (err: unknown) {
         if (seq !== loadSeqRef.current) return;
@@ -302,7 +266,7 @@ export function YamlSourcePane({
 
   const handleSave = useCallback(async () => {
     const view = editorViewRef.current;
-    if (!view || saving) return;
+    if (!view || saving || !isDirtyRef.current || loadedFileRef.current !== activeFileRef.current) return;
     const fileToSave = activeFileRef.current;
     const content = view.state.doc.toString();
     setSaving(true);
@@ -311,7 +275,8 @@ export function YamlSourcePane({
     try {
       await onSaveFile(fileToSave, content);
       savedContentRef.current = content;
-      setIsDirty(false);
+      isDirtyRef.current = (editorViewRef.current?.state.doc.toString() ?? draftRef.current ?? content) !== content;
+      setIsDirty(isDirtyRef.current);
       setDiskChangedNotice(false);
       setSwitchWarning(null);
       setStatusMessage(`Saved ${fileToSave}`);
@@ -335,7 +300,7 @@ export function YamlSourcePane({
 
     const view = new EditorView({
       state: EditorState.create({
-        doc: savedContentRef.current,
+        doc: draftRef.current ?? savedContentRef.current,
         extensions: [
           lineNumbers(),
           highlightActiveLineGutter(),
@@ -365,6 +330,7 @@ export function YamlSourcePane({
             }
             const nextText = update.state.doc.toString();
             const dirty = nextText !== savedContentRef.current;
+            isDirtyRef.current = dirty;
             setIsDirty(dirty);
             setStatusMessage(null);
           }),
@@ -374,101 +340,50 @@ export function YamlSourcePane({
     });
 
     editorViewRef.current = view;
-    void loadFileIntoEditor(activeFileRef.current, highlightSpan);
-
     return () => {
+      draftRef.current = isDirtyRef.current ? view.state.doc.toString() : null;
       view.destroy();
       editorViewRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
 
-  // Sync active file & highlight when selected entity changes
+  // A jump is an intent, never a cached copy of the pre-save source span.
+  const selectedFile = selectedTarget?.file;
   useEffect(() => {
-    if (!selectedTarget) {
-      setHighlightSpan(null);
-      if (expanded) {
-        applyHighlightAndScroll(null);
-      }
-      return;
-    }
-
-    if (selectedTarget.file === activeFileRef.current) {
-      setHighlightSpan(selectedTarget.span);
-      if (expanded) {
-        applyHighlightAndScroll(selectedTarget.span);
-      }
-      return;
-    }
-
+    if (!selectedFile || activeFileRef.current === selectedFile) return;
     if (isDirtyRef.current) {
-      setSwitchWarning(
-        `Unsaved changes in ${activeFileRef.current}. Save or Discard to jump to ${selectedTarget.file}.`,
-      );
+      setSwitchWarning(`Unsaved changes in ${activeFileRef.current}. Save or Discard to jump to ${selectedFile}.`);
       return;
     }
+    setActiveFile(selectedFile);
+  }, [selectedEntityId, selectedFile, jumpRequest]);
 
-    setActiveFile(selectedTarget.file);
-    setHighlightSpan(selectedTarget.span);
-    if (expanded) {
-      void loadFileIntoEditor(selectedTarget.file, selectedTarget.span);
-    }
-  }, [selectedTarget, expanded, loadFileIntoEditor, applyHighlightAndScroll]);
-
-  // Handle explicit jump requests (e.g., "View in YAML" button in inspector)
   useEffect(() => {
-    if (!jumpRequest) return;
-    if (jumpRequest.file !== activeFileRef.current && isDirtyRef.current) {
-      setSwitchWarning(
-        `Unsaved changes in ${activeFileRef.current}. Save or Discard to jump to ${jumpRequest.file}.`,
-      );
-      return;
+    highlightRef.current = highlightSpan;
+    if (expanded && loadedFileRef.current === activeFile && !isDirtyRef.current) {
+      applyHighlightAndScroll(highlightSpan);
     }
-    setActiveFile(jumpRequest.file);
-    setHighlightSpan(jumpRequest.span);
-    if (expanded) {
-      if (loadedFileRef.current === jumpRequest.file) {
-        applyHighlightAndScroll(jumpRequest.span);
-      } else {
-        void loadFileIntoEditor(jumpRequest.file, jumpRequest.span);
-      }
-    }
-  }, [jumpRequest, expanded, loadFileIntoEditor, applyHighlightAndScroll]);
+  }, [highlightSpan, activeFile, expanded, jumpRequest, applyHighlightAndScroll]);
 
-  // Refresh open file cleanly when the model reloads from external edits or form saves
-  const prevRevisionRef = useRef<number>(modelRevision);
+  const prevRevisionRef = useRef(modelRevision);
   useEffect(() => {
-    if (prevRevisionRef.current === modelRevision) {
-      return;
-    }
+    if (!expanded) return;
+    const revised = prevRevisionRef.current !== modelRevision;
     prevRevisionRef.current = modelRevision;
-    if (!expanded) {
-      return;
-    }
     if (isDirtyRef.current) {
-      setDiskChangedNotice(true);
+      if (revised) setDiskChangedNotice(true);
       return;
     }
-    void loadFileIntoEditor(activeFileRef.current, highlightSpan);
-  }, [modelRevision, expanded, highlightSpan, loadFileIntoEditor]);
+    void loadFileIntoEditor(activeFile);
+    return invalidateRead;
+  }, [activeFile, modelRevision, expanded, loadFileIntoEditor, invalidateRead]);
 
   const handleSelectFile = (nextFile: string) => {
-    if (nextFile === activeFile) return;
     if (isDirtyRef.current) {
-      setSwitchWarning(
-        `Unsaved changes in ${activeFile}. Save or Discard before switching to ${nextFile}.`,
-      );
+      setSwitchWarning(`Unsaved changes in ${activeFile}. Save or Discard before switching to ${nextFile}.`);
       return;
     }
     setActiveFile(nextFile);
-    const nextSpan =
-      selectedTarget && selectedTarget.file === nextFile
-        ? selectedTarget.span
-        : null;
-    setHighlightSpan(nextSpan);
-    if (expanded) {
-      void loadFileIntoEditor(nextFile, nextSpan);
-    }
   };
 
   const handleDiscard = () => {
@@ -480,6 +395,7 @@ export function YamlSourcePane({
         annotations: ProgrammaticSync.of(true),
       });
     }
+    isDirtyRef.current = false;
     setIsDirty(false);
     setSwitchWarning(null);
     setErrorMessage(null);
@@ -496,9 +412,31 @@ export function YamlSourcePane({
       className={`arction-yaml-pane${
         expanded ? " arction-yaml-pane--expanded" : " arction-yaml-pane--collapsed"
       }`}
+      style={expanded ? { height: paneHeight } : undefined}
       data-testid="yaml-source-pane"
       aria-label="YAML Source Editor"
     >
+      {expanded && (
+        <div
+          className="arction-yaml-resizer"
+          role="separator"
+          aria-label="Resize YAML editor"
+          tabIndex={0}
+          onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              setPaneHeight(event.currentTarget.parentElement!.getBoundingClientRect().bottom - event.clientY);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              setPaneHeight(event.currentTarget.parentElement!.offsetHeight + (event.key === "ArrowUp" ? 20 : -20));
+            }
+          }}
+          onDoubleClick={() => setPaneHeight(undefined)}
+        />
+      )}
       <div className="arction-yaml-pane__header">
         <div className="arction-yaml-pane__left">
           <button
@@ -563,7 +501,7 @@ export function YamlSourcePane({
               <button
                 type="button"
                 className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-                onClick={() => void loadFileIntoEditor(activeFile, highlightSpan)}
+                onClick={() => { handleDiscard(); void loadFileIntoEditor(activeFile); }}
               >
                 Reload from Disk
               </button>

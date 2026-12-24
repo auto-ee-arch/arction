@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArctionShell,
+  resolvePortId,
   type ArctionViewId,
   type CanvasConnectRequest,
   type ComputePartition,
   type EntityKind,
   type InspectorAuthoringContext,
   type NodeLayout,
-  type SourceSpan,
 } from "@arction/ui";
 import { EntityAuthoringForm } from "./EntityAuthoringForm";
 import {
@@ -26,6 +26,13 @@ import {
   type RelationDraftSeed,
 } from "./RelationComposerModal";
 import { YamlSourcePane } from "./YamlSourcePane";
+
+const relationByView: Record<ArctionViewId, { label: string; kind: RelationDraftKind }> = {
+  logical: { label: "+ Add Interface", kind: "interface" },
+  communication: { label: "+ Add Link", kind: "link" },
+  power: { label: "+ Add PowerChannel", kind: "power_channel" },
+  allocation: { label: "+ Add Allocation", kind: "function_allocation" },
+};
 
 export interface AppProps {
   backend?: DesktopBackend;
@@ -67,12 +74,7 @@ export function App({ backend }: AppProps) {
   );
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [modelRevision, setModelRevision] = useState<number>(0);
-  const [yamlJumpRequest, setYamlJumpRequest] = useState<{
-    file: string;
-    span: SourceSpan | null;
-    seq: number;
-  } | null>(null);
-  const jumpSeqRef = useRef<number>(0);
+  const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
 
   const activeProjectPathRef = useRef<string | null>(null);
   const openRequestSeqRef = useRef<number>(0);
@@ -102,7 +104,7 @@ export function App({ backend }: AppProps) {
         setSelectedEntityId(null);
         setRelationDraft(null);
         setAuthoringError(null);
-        setYamlJumpRequest(null);
+        setYamlJumpRequest(0);
         setModelRevision((r) => r + 1);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
@@ -268,38 +270,30 @@ export function App({ backend }: AppProps) {
   );
 
   const handleCanvasConnect = useCallback((req: CanvasConnectRequest) => {
-    const extractPort = (handle?: string | null): string | undefined => {
-      if (!handle) return undefined;
-      if (handle.startsWith("port:")) return handle.slice("port:".length);
-      return undefined;
-    };
-    const kind: RelationDraftKind =
-      req.view === "logical"
-        ? "interface"
-        : req.view === "communication"
-          ? "link"
-          : req.view === "power"
-            ? "power_channel"
-            : "function_allocation";
+    if (!snapshot) return;
+    const model = snapshot.bundle;
+    const { kind } = relationByView[req.view];
+    let { sourceId, targetId, sourceHandle, targetHandle } = req;
+    if (kind === "link" && model.model.networks.some((net) => net.id === sourceId)) {
+      [sourceId, targetId] = [targetId, sourceId];
+      [sourceHandle, targetHandle] = [targetHandle, sourceHandle];
+    }
+    const nodeExists = (id: string) => model.model.nodes.some((node) => node.id === id);
+    if (kind === "link" && !nodeExists(sourceId)) return;
+    if (kind === "power_channel" && (!nodeExists(targetId) ||
+      !(nodeExists(sourceId) || model.model.power_rails.some((r) => r.id === sourceId)))) return;
+    if (kind === "function_allocation" && !model.model.nodes.some((node) =>
+      node.id === targetId || node.partitions.some((part) => part.id === targetId))) return;
     setRelationDraft({
-      kind,
-      sourceId: req.sourceId,
-      targetId: req.targetId,
-      sourcePort: extractPort(req.sourceHandle),
-      targetPort: extractPort(req.targetHandle),
+      kind, sourceId, targetId,
+      sourcePort: resolvePortId(model, sourceId, sourceHandle),
+      targetPort: resolvePortId(model, targetId, targetHandle),
     });
-  }, []);
+  }, [snapshot]);
 
   const renderViewToolbarActions = useCallback(
     (view: ArctionViewId) => {
-      const addConfig: { label: string; kind: RelationDraftKind } =
-        view === "logical"
-          ? { label: "+ Add Interface", kind: "interface" }
-          : view === "communication"
-            ? { label: "+ Add Link", kind: "link" }
-            : view === "power"
-              ? { label: "+ Add PowerChannel", kind: "power_channel" }
-              : { label: "+ Add Allocation", kind: "function_allocation" };
+      const addConfig = relationByView[view];
       const hasCustomLayout = Boolean(
         snapshot?.bundle.layouts[view] &&
           Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,
@@ -314,6 +308,7 @@ export function App({ backend }: AppProps) {
           >
             {addConfig.label}
           </button>
+          {hasCustomLayout && <span className="arction-muted">Custom layout · saved</span>}
           <button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -329,46 +324,10 @@ export function App({ backend }: AppProps) {
     [snapshot, authoringBusy, handleResetViewLayout],
   );
 
-  const handleJumpToYaml = useCallback(
-    (sourceFile: string, startLine?: number) => {
-      setYamlPaneExpanded(true);
-      const span =
-        startLine != null
-          ? { start_line: startLine, end_line: startLine }
-          : null;
-      const entitySpan =
-        snapshot?.bundle && selectedEntityId
-          ? (() => {
-              const allLists = [
-                snapshot.bundle.model.teams,
-                snapshot.bundle.model.domains,
-                snapshot.bundle.model.functions,
-                snapshot.bundle.model.interfaces,
-                snapshot.bundle.model.nodes,
-                snapshot.bundle.model.networks,
-                snapshot.bundle.model.links,
-                snapshot.bundle.model.power_rails,
-                snapshot.bundle.model.power_channels,
-                snapshot.bundle.model.function_allocations,
-                snapshot.bundle.model.interface_routes,
-              ];
-              for (const list of allLists) {
-                const match = list.find((item) => item.id === selectedEntityId);
-                if (match?.source_span) {
-                  return match.source_span;
-                }
-              }
-              return span;
-            })()
-          : span;
-      setYamlJumpRequest({
-        file: sourceFile,
-        span: entitySpan,
-        seq: ++jumpSeqRef.current,
-      });
-    },
-    [snapshot, selectedEntityId],
-  );
+  const handleJumpToYaml = useCallback(() => {
+    setYamlPaneExpanded(true);
+    setYamlJumpRequest(seq => seq + 1);
+  }, []);
 
   const handleReadProjectFile = useCallback(
     async (relPath: string) => {
@@ -397,6 +356,7 @@ export function App({ backend }: AppProps) {
   const renderInspectorAuthoring = useCallback(
     (ctx: InspectorAuthoringContext) => (
       <EntityAuthoringForm
+        key={ctx.entityId}
         model={ctx.model}
         entityId={ctx.entityId}
         activePowerMode={ctx.activePowerMode}
@@ -655,6 +615,7 @@ export function App({ backend }: AppProps) {
       </div>
 
       <div className="arction-desktop-status-bar__group">
+        {yamlPaneExpanded && <span>Ctrl/Cmd+S · Save YAML</span>}
         {activeGitStatus && (
           <span
             className={`arction-desktop-status-pill${

@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import type { PagesModelBundle } from "@arction/ui";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
+import { YamlSourcePane } from "../src/YamlSourcePane";
 import { App } from "../src/App";
 import type {
   DesktopBackend,
@@ -415,10 +417,112 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
   });
 
+  it("rebinds partitions to the draft node and removes obsolete Interface rates", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.model.nodes[1].partitions = [{ id: "part-radar", name: "Radar DSP" }];
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    const explorer = within(await screen.findByTestId("search-results"));
+    fireEvent.click(explorer.getByRole("button", { name: /alloc-perception/ }));
+    const form = () => within(screen.getByTestId("entity-authoring-form"));
+    const change = (label: string, value: string) =>
+      fireEvent.change(form().getByLabelText(label), { target: { value } });
+    const save = () => fireEvent.click(form().getByText("Save Changes"));
+    change("node", "node-front-radar");
+    expect((form().getByLabelText("partition") as HTMLSelectElement).value).toBe("");
+    expect(form().queryByText(/ADAS SoC/)).toBeNull();
+    change("partition", "part-radar");
+    save();
+    await screen.findByText("Saved minimal YAML diff.");
+    expect(patchEntityFields).toHaveBeenCalledWith("alloc-perception", [
+      { path: ["node"], op: "set", value: "node-front-radar" },
+      { path: ["partition"], op: "set", value: "part-radar" },
+    ]);
+
+    fireEvent.click(explorer.getByRole("button", { name: /Detected Objects/ }));
+    change("kind", "service");
+    change("avg_mbps", "3");
+    save();
+    await screen.findByText("Saved minimal YAML diff.");
+    expect(patchEntityFields).toHaveBeenCalledWith("if-objects", expect.arrayContaining([
+      { path: ["kind"], op: "set", value: "service" },
+      { path: ["payload_bytes"], op: "remove" },
+      { path: ["rate_hz"], op: "remove" },
+      { path: ["avg_mbps"], op: "set", value: 3 },
+    ]));
+  });
+
+  it("validates dependent inputs and edits governance, hardware and mode-specific fields", async () => {
+    const { backend, patchEntityFields } = createAuthoringBackend(createAuthoringFixtureBundle());
+    render(<App backend={backend} />);
+    const explorer = within(await screen.findByTestId("search-results"));
+    const open = (id: string) => {
+      fireEvent.click(explorer.getByText(id, { selector: ".arction-mono" }));
+      return within(screen.getByTestId("entity-authoring-form"));
+    };
+    const change = (label: string, value: string) =>
+      fireEvent.change(within(screen.getByTestId("entity-authoring-form")).getByLabelText(label), { target: { value } });
+    const save = () => fireEvent.click(screen.getByText("Save Changes"));
+    open("node-ccu");
+    expect(screen.queryByText("Delete")).toBeNull();
+    change("current_a (normal)", "2");
+    save();
+    expect(screen.getByRole("alert").textContent).toContain("power_w");
+    open("link-ccu-eth");
+    change("network", "");
+    save();
+    expect(screen.getByRole("alert").textContent).toContain("to_node");
+    expect(patchEntityFields).not.toHaveBeenCalled();
+
+    for (const [id, label, value, path, expected] of [
+      ["team-adas", "email", "adas@example.org", ["email"], "adas@example.org"],
+      ["domain-adas", "default_owner", "team-platform", ["default_owner"], "team-platform"],
+      ["rail-12v", "max_current_a (normal)", "3", ["mode_limits", "normal", "max_current_a"], 3],
+      ["ch-ccu", "max_power_w (normal)", "22", ["mode_limits", "normal", "max_power_w"], 22],
+    ] as const) {
+      open(id);
+      change(label, value);
+      save();
+      await screen.findByText("Saved minimal YAML diff.");
+      expect(patchEntityFields).toHaveBeenLastCalledWith(id, [{ path, op: "set", value: expected }]);
+    }
+    const form = open("node-front-radar");
+    change("kind", "switch");
+    change("parent_node", "node-ccu");
+    fireEvent.click(form.getByText("Add port"));
+    change("port.id", "eth0");
+    change("port.max_bandwidth_mbps", "100");
+    save();
+    await screen.findByText("Saved minimal YAML diff.");
+    expect(patchEntityFields).toHaveBeenLastCalledWith("node-front-radar", [
+      { path: ["kind"], op: "set", value: "switch" },
+      { path: ["parent_node"], op: "set", value: "node-ccu" },
+      { path: ["ports"], op: "set", value: [{ id: "eth0", max_bandwidth_mbps: 100 }] },
+    ]);
+  });
+
+  it("keeps the newest source span when a previous revision finishes loading late", async () => {
+    const model = createAuthoringFixtureBundle();
+    const reads: Array<(content: string) => void> = [];
+    const props = {
+      selectedEntityId: "fn-perception", expanded: true, onToggleExpanded: vi.fn(),
+      onReadFile: () => new Promise<string>(resolve => reads.push(resolve)),
+      onSaveFile: async () => {},
+    };
+    const { rerender, container } = render(<YamlSourcePane {...props} model={model} modelRevision={1} />);
+    const next = structuredClone(model);
+    next.model.functions[0].source_span = { start_line: 4, end_line: 4 };
+    rerender(<YamlSourcePane {...props} model={next} modelRevision={2} />);
+    await act(async () => reads[1]("# header\nfunctions:\n  # offset\n  - id: fn-perception\n"));
+    await act(async () => reads[0]("# header\nfunctions:\n  - id: old\n"));
+    expect(container.querySelector(".arction-cm-entity-line")?.textContent).toContain("fn-perception");
+    expect(screen.getByTestId("yaml-active-span").textContent).toContain("L4");
+  });
+
   it("creates and deletes Links, PowerChannels, Interfaces, and Allocations directly in the UI with live Budget updates", async () => {
-    const { backend, createEntity, deleteEntity } = createAuthoringBackend(
-      createAuthoringFixtureBundle(),
-    );
+    const bundle = createAuthoringFixtureBundle();
+    bundle.model.functions.find(fn => fn.id === "fn-planning")!.domain = "domain-platform";
+    const { backend, createEntity, deleteEntity } = createAuthoringBackend(bundle);
     render(<App backend={backend} />);
 
     await waitFor(() => {
@@ -505,6 +609,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     // Delete the newly created Interface from the inspector
     const inspector = await screen.findByTestId("entity-inspector");
     fireEvent.click(within(inspector).getByRole("button", { name: /delete/i }));
+    expect(deleteEntity).not.toHaveBeenCalled();
+    fireEvent.click(within(inspector).getByRole("button", { name: /confirm delete/i }));
     await waitFor(() => {
       expect(deleteEntity).toHaveBeenCalledWith("if-control-cmd");
     });
@@ -577,6 +683,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
         "function_allocation",
         expect.objectContaining({
           id: "alloc-backup",
+          domain: "domain-platform",
           function: "fn-planning",
           node: "node-ccu",
           partition: "part-adas-soc",
@@ -699,9 +806,9 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       "name: Front Perception",
       "name: Front Perception Edited In YAML",
     );
-    cmView!.dispatch({
+    act(() => cmView!.dispatch({
       changes: { from: 0, to: docText.length, insert: updatedText },
-    });
+    }));
 
     await waitFor(() => {
       expect(within(pane).getByTestId("yaml-dirty-indicator")).toBeTruthy();

@@ -1,13 +1,15 @@
 import {
   useUpdateNodeInternals,
+  useStore,
   type Edge,
+  type Connection,
   type Node,
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useState } from "react";
 
 export interface NodeInternalsSyncProps {
-  nodeIds: string[];
+  nodes: Node[];
   revision: number;
 }
 
@@ -16,26 +18,62 @@ export interface NodeInternalsSyncProps {
  * repositions dynamic handles (e.g. orthogonal ELK ports or bus rail tap pins)
  * without changing a node's outer DOM dimensions.
  */
-export function NodeInternalsSync({ nodeIds, revision }: NodeInternalsSyncProps) {
+export function NodeInternalsSync({ nodes, revision }: NodeInternalsSyncProps) {
   const updateNodeInternals = useUpdateNodeInternals();
+  const host = useStore(state => state.domNode);
+  const zoom = useStore(state => state.transform[2]);
+
+  // Keep the hover target visible at fit-to-view zoom without moving edge anchors.
+  useEffect(() => {
+    host?.style.setProperty("--arction-handle-size", `${Math.max(10, 10 / zoom)}px`);
+  }, [host, zoom]);
 
   useEffect(() => {
     if (
       revision === 0 ||
-      nodeIds.length === 0 ||
+      nodes.length === 0 ||
       typeof window === "undefined" ||
       typeof window.DOMMatrixReadOnly !== "function"
     ) {
       return;
     }
-    updateNodeInternals(nodeIds);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, updateNodeInternals]);
+    updateNodeInternals(nodes.map((node) => node.id));
+  }, [nodes, revision, updateNodeInternals]);
 
   return null;
 }
 
-export function useInteractiveFlowNodes<TNode extends Node>(readonly: boolean) {
+export interface CanvasConnection {
+  sourceId: string;
+  targetId: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+export interface FlowActions {
+  onSaveNodeLayouts?: (updates: Record<string, { x: number; y: number }>) => void;
+  onCanvasConnect?: (connection: CanvasConnection) => void;
+}
+
+export function useInteractiveFlowNodes<TNode extends Node>(
+  readonly: boolean,
+  nodes: TNode[],
+  { onSaveNodeLayouts, onCanvasConnect }: FlowActions,
+) {
+  const handleNodeDragStop = (_event: unknown, node: TNode) => {
+    if (readonly || node.parentId || !node.draggable || !onSaveNodeLayouts) return;
+    const x = Math.round(node.position.x);
+    const y = Math.round(node.position.y);
+    const baseline = nodes.find((n) => n.id === node.id);
+    if (baseline && Math.round(baseline.position.x) === x && Math.round(baseline.position.y) === y) return;
+    onSaveNodeLayouts({ [node.id]: { x, y } });
+  };
+
+  const handleConnect = ({ source, target, sourceHandle, targetHandle }: Connection) => {
+    if (readonly || !source || !target || source === target) return;
+    onCanvasConnect?.({ sourceId: source, targetId: target, sourceHandle, targetHandle });
+  };
+
   const [measuredById, setMeasuredById] = useState<
     Record<string, { width: number; height: number }>
   >({});
@@ -193,6 +231,8 @@ export function useInteractiveFlowNodes<TNode extends Node>(readonly: boolean) {
   );
 
   return {
+    handleConnect,
+    handleNodeDragStop,
     handleNodesChange,
     resetDragState,
     decorateNodes,

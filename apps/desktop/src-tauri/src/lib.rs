@@ -97,7 +97,7 @@ impl DesktopCommandError {
 
 struct ActiveProject {
     project_path: PathBuf,
-    _watcher: ProjectWatcher,
+    watcher: ProjectWatcher,
 }
 
 struct DesktopStateInner {
@@ -158,7 +158,7 @@ impl DesktopState {
         })?;
         guard
             .as_ref()
-            .map(|p| (p.project_path.clone(), p._watcher.self_write_tracker()))
+            .map(|p| (p.project_path.clone(), p.watcher.self_write_tracker()))
             .ok_or_else(|| {
                 DesktopCommandError::new(
                     DesktopErrorCode::NoProjectOpen,
@@ -361,7 +361,7 @@ mod commands {
             let watcher = ProjectWatcher::start(canonical.clone(), state.debounce(), app)?;
             state.replace_active(ActiveProject {
                 project_path: canonical,
-                _watcher: watcher,
+                watcher,
             })?;
 
             Ok(snapshot)

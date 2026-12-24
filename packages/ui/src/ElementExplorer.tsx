@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { statusBadgeClass } from "./format";
 import type { IndexedEntity, SearchableEntityKind } from "./search";
 
-type ArchitectureLayer = "logical" | "physical" | "allocation";
+type ArchitectureLayer = IndexedEntity["layer"];
 
 interface LayerSpec {
   id: ArchitectureLayer;
@@ -36,6 +36,14 @@ const LAYER_SPECS: LayerSpec[] = [
     kinds: [
       { kind: "FunctionAllocation", label: "FunctionAllocations" },
       { kind: "InterfaceRoute", label: "InterfaceRoutes" },
+    ],
+  },
+  {
+    id: "governance",
+    label: "Governance",
+    kinds: [
+      { kind: "Team", label: "Teams" },
+      { kind: "Domain", label: "Domains" },
     ],
   },
 ];

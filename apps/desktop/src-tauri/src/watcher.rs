@@ -33,15 +33,15 @@ pub struct SelfWriteTracker {
     entries: Arc<Mutex<HashMap<String, SuppressedEntry>>>,
 }
 
-impl SelfWriteTracker {
-    pub fn record_file(&self, rel_path: &str, bytes: Vec<u8>) {
+impl arction_core::mutation::WriteObserver for SelfWriteTracker {
+    fn before_write(&self, rel_path: &str, bytes: &[u8]) {
         let normalized = rel_path.replace('\\', "/");
         if let Ok(mut guard) = self.entries.lock() {
             let expires_at = Instant::now() + SELF_WRITE_TTL;
             guard.insert(
                 normalized.clone(),
                 SuppressedEntry {
-                    expectation: SuppressedExpectation::Bytes(bytes),
+                    expectation: SuppressedExpectation::Bytes(bytes.to_vec()),
                     expires_at,
                 },
             );
@@ -64,7 +64,7 @@ impl SelfWriteTracker {
         }
     }
 
-    pub fn record_removed(&self, rel_path: &str) {
+    fn before_remove(&self, rel_path: &str) {
         let normalized = rel_path.replace('\\', "/");
         if let Ok(mut guard) = self.entries.lock() {
             guard.insert(
@@ -76,7 +76,9 @@ impl SelfWriteTracker {
             );
         }
     }
+}
 
+impl SelfWriteTracker {
     fn filter_external_paths(&self, project_root: &Path, paths: Vec<String>) -> Vec<String> {
         let now = Instant::now();
         let Ok(mut guard) = self.entries.lock() else {

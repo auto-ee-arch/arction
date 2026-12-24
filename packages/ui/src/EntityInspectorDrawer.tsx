@@ -74,6 +74,20 @@ function resolveInspectedEntity(
   activePowerMode: string,
 ): InspectedEntityInfo | null {
   const diagStatus = getDiagnosticStatus(bundle, entityId);
+  const team = bundle.model.teams.find(t => t.id === entityId);
+  const domain = bundle.model.domains.find(d => d.id === entityId);
+  const governance = team ?? domain;
+  if (governance) {
+    return {
+      id: entityId, name: governance.name, kindLabel: team ? "Team" : "Domain",
+      layer: "governance", status: diagStatus, sourceFile: governance.source_file,
+      description: governance.description ?? undefined,
+      details: team ? [
+        { label: "GitHub Team", value: team.github_team ?? "—" },
+        { label: "Email", value: team.email ?? "—" },
+      ] : [{ label: "Default Owner", value: domain?.default_owner ?? "—" }],
+    };
+  }
 
   const fn = bundle.model.functions.find((item) => item.id === entityId);
   if (fn) {

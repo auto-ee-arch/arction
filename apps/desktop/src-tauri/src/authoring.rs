@@ -1,22 +1,25 @@
-use crate::watcher::SelfWriteTracker;
 use crate::{
     load_project_snapshot, normalize_path, DesktopCommandError, DesktopErrorCode,
     DesktopProjectSnapshot,
 };
+use arction_core::layout::{reset_view_layout_observed, upsert_view_node_layouts_observed};
 use arction_core::model::{
     ComputePartition, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, Team,
+    LogicalFunction, Network, Node, PowerChannel, PowerRail, Team,
+};
+use arction_core::mutation::{
+    create_entity_observed, default_target_file, delete_entity_observed, patch_entity_observed,
+    update_entity_observed, validate_project_yaml_content, validate_project_yaml_path,
+    WriteObserver,
 };
 use arction_core::{
-    create_entity as core_create_entity, delete_entity as core_delete_entity, load_project,
-    patch_entity, reset_view_layout as core_reset_view_layout, resolve_view_layout_path,
-    update_entity as core_update_entity, upsert_view_node_layouts, DeleteOutcome, EntityRecord,
-    FieldPatch, LayoutError, MutationError, MutationOutcome, NodeLayout, ViewLayout,
+    load_project, DeleteOutcome, EntityRecord, FieldPatch, LayoutError, MutationError,
+    MutationOutcome, NodeLayout, ViewLayout,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,79 +73,26 @@ pub struct ProjectFileWriteResponse {
     pub snapshot: DesktopProjectSnapshot,
 }
 
-fn record_disk_file_write(
-    project_root: &Path,
-    rel_path: &str,
-    tracker: Option<&SelfWriteTracker>,
-) {
-    let Some(tracker) = tracker else {
-        return;
-    };
-    let abs = project_root.join(rel_path);
-    if let Ok(bytes) = fs::read(&abs) {
-        tracker.record_file(rel_path, bytes);
-    }
-}
-
-fn validate_project_yaml_rel_path(rel_path: &str) -> Result<String, DesktopCommandError> {
-    let trimmed = rel_path.trim();
-    if trimmed.is_empty() {
-        return Err(DesktopCommandError::new(
-            DesktopErrorCode::FileError,
-            "File path must not be empty",
-        ));
-    }
-    let normalized = trimmed.replace('\\', "/");
-    let path = Path::new(&normalized);
-    if path.is_absolute() {
-        return Err(DesktopCommandError::new(
-            DesktopErrorCode::FileError,
-            format!("File path '{rel_path}' must be relative to the Architecture Project root"),
-        ));
-    }
-    let mut parts = Vec::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(DesktopCommandError::new(
-                    DesktopErrorCode::FileError,
-                    format!("File path '{rel_path}' must not traverse outside the project root"),
-                ));
-            }
-        }
-    }
-    if parts.is_empty() {
-        return Err(DesktopCommandError::new(
-            DesktopErrorCode::FileError,
-            "File path must point to a YAML file",
-        ));
-    }
-    let clean = parts.join("/");
-    let lower = clean.to_ascii_lowercase();
-    if !(lower.ends_with(".yaml") || lower.ends_with(".yml")) {
-        return Err(DesktopCommandError::new(
-            DesktopErrorCode::FileError,
-            format!("Only YAML files (.yaml / .yml) can be accessed: '{clean}'"),
-        ));
-    }
-    Ok(clean)
+fn map_file_error(err: MutationError) -> DesktopCommandError {
+    DesktopCommandError::new(DesktopErrorCode::FileError, err.to_string())
 }
 
 fn resolve_safe_project_file(
     project_root: &Path,
     rel_path: &str,
 ) -> Result<(String, PathBuf), DesktopCommandError> {
-    let clean = validate_project_yaml_rel_path(rel_path)?;
+    let clean = validate_project_yaml_path(rel_path).map_err(map_file_error)?;
     let abs_root = project_root
         .canonicalize()
         .map(|p| normalize_path(&p))
         .unwrap_or_else(|_| normalize_path(project_root));
     let candidate = abs_root.join(&clean);
 
-    if candidate.exists() {
-        let resolved = candidate
+    for ancestor in candidate.ancestors() {
+        if ancestor.symlink_metadata().is_err() {
+            continue;
+        }
+        let resolved = ancestor
             .canonicalize()
             .map(|p| normalize_path(&p))
             .map_err(|err| {
@@ -157,38 +107,10 @@ fn resolve_safe_project_file(
                 format!("File '{clean}' resolves outside the Architecture Project root"),
             ));
         }
+        break;
     }
 
     Ok((clean, candidate))
-}
-
-fn check_no_forbidden_visual_keys(val: &serde_yaml_ng::Value) -> Result<(), DesktopCommandError> {
-    const FORBIDDEN: [&str; 4] = ["x", "y", "width", "height"];
-    match val {
-        serde_yaml_ng::Value::Mapping(map) => {
-            for (k, v) in map {
-                if let serde_yaml_ng::Value::String(ks) = k {
-                    if FORBIDDEN.iter().any(|f| f.eq_ignore_ascii_case(ks)) {
-                        return Err(DesktopCommandError::new(
-                            DesktopErrorCode::FileError,
-                            format!(
-                                "Visual coordinate field '{ks}' is forbidden in semantic YAML (store layout overrides in .arction/views/<view>.layout.yaml)"
-                            ),
-                        ));
-                    }
-                }
-                check_no_forbidden_visual_keys(v)?;
-            }
-            Ok(())
-        }
-        serde_yaml_ng::Value::Sequence(seq) => {
-            for item in seq {
-                check_no_forbidden_visual_keys(item)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
 }
 
 fn map_layout_error(err: LayoutError) -> DesktopCommandError {
@@ -213,7 +135,7 @@ pub fn apply_entity_field_patches(
     project_root: &Path,
     entity_id: &str,
     patches: &[IpcFieldPatch],
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<EntityMutationResponse, DesktopCommandError> {
     let mut core_patches = Vec::with_capacity(patches.len());
     for patch in patches {
@@ -235,9 +157,8 @@ pub fn apply_entity_field_patches(
         core_patches.push(converted);
     }
 
-    let outcome =
-        patch_entity(project_root, entity_id, &core_patches).map_err(map_mutation_error)?;
-    record_disk_file_write(project_root, &outcome.file, tracker);
+    let outcome = patch_entity_observed(project_root, entity_id, &core_patches, tracker)
+        .map_err(map_mutation_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityMutationResponse { outcome, snapshot })
 }
@@ -246,7 +167,7 @@ pub fn update_node_compute_partition(
     project_root: &Path,
     node_id: &str,
     partition: ComputePartition,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<EntityMutationResponse, DesktopCommandError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
@@ -273,9 +194,8 @@ pub fn update_node_compute_partition(
     };
     *slot = partition;
 
-    let outcome = core_update_entity(project_root, &EntityRecord::Node(updated_node))
+    let outcome = update_entity_observed(project_root, &EntityRecord::Node(updated_node), tracker)
         .map_err(map_mutation_error)?;
-    record_disk_file_write(project_root, &outcome.file, tracker);
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityMutationResponse { outcome, snapshot })
 }
@@ -327,56 +247,12 @@ fn deserialize_entity_record(
     }
 }
 
-fn resolve_default_target_file(project: &LoadedProject, kind: EntityKind) -> String {
-    let mut existing = BTreeSet::<String>::new();
-    match kind {
-        EntityKind::Team | EntityKind::Domain => {
-            existing.extend(project.teams.iter().map(|s| s.file.clone()));
-            existing.extend(project.domains.iter().map(|s| s.file.clone()));
-        }
-        EntityKind::LogicalFunction | EntityKind::Interface => {
-            existing.extend(project.functions.iter().map(|s| s.file.clone()));
-            existing.extend(project.interfaces.iter().map(|s| s.file.clone()));
-        }
-        EntityKind::Node => {
-            existing.extend(project.nodes.iter().map(|s| s.file.clone()));
-        }
-        EntityKind::Network | EntityKind::Link => {
-            existing.extend(project.networks.iter().map(|s| s.file.clone()));
-            existing.extend(project.links.iter().map(|s| s.file.clone()));
-        }
-        EntityKind::PowerRail | EntityKind::PowerChannel => {
-            existing.extend(project.power_rails.iter().map(|s| s.file.clone()));
-            existing.extend(project.power_channels.iter().map(|s| s.file.clone()));
-        }
-        EntityKind::FunctionAllocation | EntityKind::InterfaceRoute => {
-            existing.extend(project.function_allocations.iter().map(|s| s.file.clone()));
-            existing.extend(project.interface_routes.iter().map(|s| s.file.clone()));
-        }
-    }
-
-    if let Some(first) = existing.into_iter().next() {
-        return first;
-    }
-
-    match kind {
-        EntityKind::Team | EntityKind::Domain => "teams.yaml".to_string(),
-        EntityKind::LogicalFunction | EntityKind::Interface => "logical/logical.yaml".to_string(),
-        EntityKind::Node => "physical/nodes/nodes.yaml".to_string(),
-        EntityKind::Network | EntityKind::Link => "physical/networks/networks.yaml".to_string(),
-        EntityKind::PowerRail | EntityKind::PowerChannel => "physical/power/power.yaml".to_string(),
-        EntityKind::FunctionAllocation | EntityKind::InterfaceRoute => {
-            "allocations/allocations.yaml".to_string()
-        }
-    }
-}
-
 pub fn create_project_entity(
     project_root: &Path,
     kind: EntityKind,
     target_file: Option<&str>,
     data: serde_json::Value,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<EntityMutationResponse, DesktopCommandError> {
     let record = deserialize_entity_record(kind, data)?;
     let resolved_target = match target_file.map(str::trim).filter(|s| !s.is_empty()) {
@@ -388,13 +264,12 @@ pub fn create_project_entity(
                     loaded.diagnostics,
                 )));
             };
-            resolve_default_target_file(&project, kind)
+            default_target_file(&project, kind).map_err(map_mutation_error)?
         }
     };
 
-    let outcome = core_create_entity(project_root, &resolved_target, &record)
+    let outcome = create_entity_observed(project_root, &resolved_target, &record, tracker)
         .map_err(map_mutation_error)?;
-    record_disk_file_write(project_root, &outcome.file, tracker);
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityMutationResponse { outcome, snapshot })
 }
@@ -402,10 +277,10 @@ pub fn create_project_entity(
 pub fn delete_project_entity(
     project_root: &Path,
     entity_id: &str,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<EntityDeleteResponse, DesktopCommandError> {
-    let outcome = core_delete_entity(project_root, entity_id).map_err(map_mutation_error)?;
-    record_disk_file_write(project_root, &outcome.file, tracker);
+    let outcome =
+        delete_entity_observed(project_root, entity_id, tracker).map_err(map_mutation_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityDeleteResponse { outcome, snapshot })
 }
@@ -414,15 +289,10 @@ pub fn save_view_node_layouts(
     project_root: &Path,
     view: &str,
     nodes: BTreeMap<String, NodeLayout>,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<LayoutMutationResponse, DesktopCommandError> {
-    let layout = upsert_view_node_layouts(project_root, view, nodes).map_err(map_layout_error)?;
-    if let Ok(path) = resolve_view_layout_path(project_root, view) {
-        if let Ok(rel) = path.strip_prefix(project_root) {
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            record_disk_file_write(project_root, &rel_str, tracker);
-        }
-    }
+    let layout = upsert_view_node_layouts_observed(project_root, view, nodes, tracker)
+        .map_err(map_layout_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(LayoutMutationResponse { layout, snapshot })
 }
@@ -430,19 +300,10 @@ pub fn save_view_node_layouts(
 pub fn clear_view_layout(
     project_root: &Path,
     view: &str,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<LayoutResetResponse, DesktopCommandError> {
-    let existing_rel = resolve_view_layout_path(project_root, view)
-        .ok()
-        .and_then(|p| p.strip_prefix(project_root).ok().map(|r| r.to_path_buf()))
-        .map(|r| r.to_string_lossy().replace('\\', "/"));
-
-    let removed = core_reset_view_layout(project_root, view).map_err(map_layout_error)?;
-    if removed {
-        if let (Some(tracker), Some(rel)) = (tracker, existing_rel) {
-            tracker.record_removed(&rel);
-        }
-    }
+    let removed =
+        reset_view_layout_observed(project_root, view, tracker).map_err(map_layout_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(LayoutResetResponse { removed, snapshot })
 }
@@ -468,22 +329,25 @@ pub fn write_project_yaml_file(
     project_root: &Path,
     rel_path: &str,
     content: &str,
-    tracker: Option<&SelfWriteTracker>,
+    tracker: Option<&dyn WriteObserver>,
 ) -> Result<ProjectFileWriteResponse, DesktopCommandError> {
     let (clean, abs_path) = resolve_safe_project_file(project_root, rel_path)?;
 
-    let parsed = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(content).map_err(|err| {
-        DesktopCommandError::new(
-            DesktopErrorCode::FileError,
-            format!("YAML syntax error in '{clean}': {err}"),
-        )
-    })?;
+    validate_project_yaml_content(&clean, content).map_err(map_file_error)?;
 
-    if !clean.starts_with(".arction/") {
-        check_no_forbidden_visual_keys(&parsed)?;
+    let previous = match fs::read(&abs_path) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(DesktopCommandError::new(
+                DesktopErrorCode::FileError,
+                format!("Failed to read '{clean}' before saving: {err}"),
+            ))
+        }
+    };
+    if let Some(tracker) = tracker {
+        tracker.before_write(&clean, content.as_bytes());
     }
-
-    let previous = fs::read_to_string(&abs_path).ok();
     if let Some(parent) = abs_path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             DesktopCommandError::new(
@@ -493,9 +357,6 @@ pub fn write_project_yaml_file(
         })?;
     }
 
-    if let Some(tracker) = tracker {
-        tracker.record_file(&clean, content.as_bytes().to_vec());
-    }
     fs::write(&abs_path, content).map_err(|err| {
         DesktopCommandError::new(
             DesktopErrorCode::FileError,
@@ -512,9 +373,14 @@ pub fn write_project_yaml_file(
         Err(err) => {
             if let Some(prev) = previous {
                 if let Some(tracker) = tracker {
-                    tracker.record_file(&clean, prev.as_bytes().to_vec());
+                    tracker.before_write(&clean, &prev);
                 }
                 let _ = fs::write(&abs_path, prev);
+            } else {
+                if let Some(tracker) = tracker {
+                    tracker.before_remove(&clean);
+                }
+                let _ = fs::remove_file(&abs_path);
             }
             Err(err)
         }

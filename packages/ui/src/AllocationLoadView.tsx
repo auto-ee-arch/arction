@@ -4,7 +4,6 @@ import {
   Handle,
   Position,
   ReactFlow,
-  type Connection,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
@@ -12,6 +11,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  type FlowActions,
   NodeInternalsSync,
   useInteractiveFlowNodes,
 } from "./flowInteraction";
@@ -33,7 +33,7 @@ import { formatPct, statusBadgeClass } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { NodeLayout, PagesModelBundle } from "./types";
+import type { PagesModelBundle } from "./types";
 
 function ComputeDimensionBars({ bars }: { bars: AllocationDimensionBar[] }) {
   if (bars.length === 0) {
@@ -342,20 +342,13 @@ function buildAllocationEdgeTooltip(
   };
 }
 
-export interface AllocationLoadViewProps {
+export interface AllocationLoadViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
-  onSaveNodeLayouts?: (updates: Record<string, NodeLayout>) => void;
-  onCanvasConnect?: (connection: {
-    sourceId: string;
-    targetId: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-  }) => void;
 }
 
 export function AllocationLoadView({
@@ -371,12 +364,6 @@ export function AllocationLoadView({
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
   const [showAllInterfaceEdges, setShowAllInterfaceEdges] = useState(false);
-  const {
-    handleNodesChange,
-    resetDragState,
-    decorateNodes,
-    decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<AllocationFlowNode>(readonly);
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -401,6 +388,18 @@ export function AllocationLoadView({
     ready: false,
     error: null,
     revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<AllocationFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -460,44 +459,6 @@ export function AllocationLoadView({
     decorateNodes,
     decorateEdgesForDrag,
   ]);
-
-  const handleNodeDragStop = (
-    _event: unknown,
-    node: AllocationFlowNode,
-  ) => {
-    if (
-      readonly ||
-      node.parentId ||
-      node.data.role === "unallocated_group" ||
-      !onSaveNodeLayouts
-    ) {
-      return;
-    }
-    const x = Math.round(node.position.x);
-    const y = Math.round(node.position.y);
-    const baseline = layoutState.nodes.find((n) => n.id === node.id);
-    if (
-      baseline &&
-      Math.round(baseline.position.x) === x &&
-      Math.round(baseline.position.y) === y
-    ) {
-      return;
-    }
-    onSaveNodeLayouts({ [node.id]: { x, y } });
-  };
-
-  const handleConnect = (connection: Connection) => {
-    if (readonly || !onCanvasConnect) return;
-    if (!connection.source || !connection.target || connection.source === connection.target) {
-      return;
-    }
-    onCanvasConnect({
-      sourceId: connection.source,
-      targetId: connection.target,
-      sourceHandle: connection.sourceHandle,
-      targetHandle: connection.targetHandle,
-    });
-  };
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -580,7 +541,7 @@ export function AllocationLoadView({
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
           <NodeInternalsSync
-            nodeIds={layoutState.nodes.map((n) => n.id)}
+            nodes={layoutState.nodes}
             revision={layoutState.revision}
           />
         </ReactFlow>

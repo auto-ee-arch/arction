@@ -4,7 +4,6 @@ import {
   Handle,
   Position,
   ReactFlow,
-  type Connection,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
@@ -18,6 +17,7 @@ import {
   type EdgeTooltipState,
 } from "./EdgeTooltip";
 import {
+  type FlowActions,
   NodeInternalsSync,
   useInteractiveFlowNodes,
 } from "./flowInteraction";
@@ -32,7 +32,7 @@ import {
 } from "./logicalLayout";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { NodeLayout, PagesModelBundle } from "./types";
+import type { PagesModelBundle } from "./types";
 
 function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
   const classes = [
@@ -59,25 +59,24 @@ function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      {(data.handles ?? []).length > 0 ? (
-        (data.handles ?? []).map((h) => (
-          <Handle
-            key={h.id}
-            id={h.id}
-            type={h.type}
-            position={h.position}
-            style={
-              h.position === Position.Left || h.position === Position.Right
-                ? { top: `${h.offsetPx}px` }
-                : { left: `${h.offsetPx}px` }
-            }
-          />
-        ))
-      ) : (
-        <>
-          <Handle type="target" position={Position.Left} />
-          <Handle type="source" position={Position.Right} />
-        </>
+      {(data.handles ?? []).map((h) => (
+        <Handle
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          style={
+            h.position === Position.Left || h.position === Position.Right
+              ? { top: `${h.offsetPx}px` }
+              : { left: `${h.offsetPx}px` }
+          }
+        />
+      ))}
+      {!data.handles?.some((h) => h.type === "target") && (
+        <Handle type="target" position={Position.Left} />
+      )}
+      {!data.handles?.some((h) => h.type === "source") && (
+        <Handle type="source" position={Position.Right} />
       )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
@@ -151,20 +150,13 @@ function buildLogicalEdgeTooltip(edge: LogicalFlowEdge): EdgeTooltipContent {
   };
 }
 
-export interface LogicalInterfacesViewProps {
+export interface LogicalInterfacesViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   selectedEntityId?: string | null;
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
-  onSaveNodeLayouts?: (updates: Record<string, NodeLayout>) => void;
-  onCanvasConnect?: (connection: {
-    sourceId: string;
-    targetId: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-  }) => void;
 }
 
 export function LogicalInterfacesView({
@@ -179,12 +171,6 @@ export function LogicalInterfacesView({
 }: LogicalInterfacesViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
-  const {
-    handleNodesChange,
-    resetDragState,
-    decorateNodes,
-    decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<LogicalFlowNode>(readonly);
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -209,6 +195,18 @@ export function LogicalInterfacesView({
     ready: false,
     error: null,
     revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<LogicalFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -261,37 +259,6 @@ export function LogicalInterfacesView({
     decorateNodes,
     decorateEdgesForDrag,
   ]);
-
-  const handleNodeDragStop = (
-    _event: unknown,
-    node: LogicalFlowNode,
-  ) => {
-    if (readonly || node.parentId || !onSaveNodeLayouts) return;
-    const x = Math.round(node.position.x);
-    const y = Math.round(node.position.y);
-    const baseline = layoutState.nodes.find((n) => n.id === node.id);
-    if (
-      baseline &&
-      Math.round(baseline.position.x) === x &&
-      Math.round(baseline.position.y) === y
-    ) {
-      return;
-    }
-    onSaveNodeLayouts({ [node.id]: { x, y } });
-  };
-
-  const handleConnect = (connection: Connection) => {
-    if (readonly || !onCanvasConnect) return;
-    if (!connection.source || !connection.target || connection.source === connection.target) {
-      return;
-    }
-    onCanvasConnect({
-      sourceId: connection.source,
-      targetId: connection.target,
-      sourceHandle: connection.sourceHandle,
-      targetHandle: connection.targetHandle,
-    });
-  };
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -346,7 +313,7 @@ export function LogicalInterfacesView({
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />
         <NodeInternalsSync
-          nodeIds={layoutState.nodes.map((n) => n.id)}
+          nodes={layoutState.nodes}
           revision={layoutState.revision}
         />
       </ReactFlow>

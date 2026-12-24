@@ -1,4 +1,5 @@
 import type {
+  ArctionViewId,
   ComputePartition,
   Diagnostic,
   EntityKind,
@@ -144,10 +145,10 @@ export interface DesktopBackend {
   ): Promise<EntityMutationResponse>;
   deleteEntity(entityId: string): Promise<EntityDeleteResponse>;
   upsertViewLayout(
-    view: string,
+    view: ArctionViewId,
     nodes: Record<string, NodeLayout>,
   ): Promise<LayoutMutationResponse>;
-  resetViewLayout(view: string): Promise<LayoutResetResponse>;
+  resetViewLayout(view: ArctionViewId): Promise<LayoutResetResponse>;
   readProjectFile(relPath: string): Promise<ProjectFileContent>;
   writeProjectFile(
     relPath: string,

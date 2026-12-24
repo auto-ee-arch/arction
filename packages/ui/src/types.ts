@@ -389,6 +389,7 @@ export interface ViewLayout {
 }
 
 export interface PagesModelBundle {
+  partition_spans?: Record<string, SourceSpan>;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

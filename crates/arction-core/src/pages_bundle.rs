@@ -121,6 +121,8 @@ pub struct PagesModelBundle {
     pub diagnostics: Vec<Diagnostic>,
     pub traceability: BTreeMap<String, TraceabilityEntry>,
     pub layouts: BTreeMap<String, ViewLayout>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub partition_spans: BTreeMap<String, SourceSpan>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -165,6 +167,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         budgets: report.budgets,
         diagnostics: report.diagnostics,
         traceability,
+        partition_spans: project.partition_spans,
         layouts,
     })
 }

@@ -4,7 +4,6 @@ import {
   Handle,
   Position,
   ReactFlow,
-  type Connection,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
@@ -18,6 +17,7 @@ import {
   type EdgeTooltipState,
 } from "./EdgeTooltip";
 import {
+  type FlowActions,
   NodeInternalsSync,
   useInteractiveFlowNodes,
 } from "./flowInteraction";
@@ -33,7 +33,7 @@ import {
 } from "./powerLayout";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { NodeLayout, PagesModelBundle } from "./types";
+import type { PagesModelBundle } from "./types";
 
 interface PowerCardFrameProps {
   data: PowerNodeData;
@@ -68,25 +68,25 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
-      {(data.handles ?? []).length > 0 ? (
-        (data.handles ?? []).map((h) => (
-          <Handle
-            key={h.id}
-            id={h.id}
-            type={h.type}
-            position={h.position}
-            style={
-              h.position === Position.Left || h.position === Position.Right
-                ? { top: `${h.offsetPx}px` }
-                : { left: `${h.offsetPx}px` }
-            }
-          />
-        ))
-      ) : (
-        <>
-          <Handle type="target" position={Position.Top} />
-          <Handle type="source" position={Position.Bottom} />
-        </>
+      {(data.handles ?? []).map((h) => (
+        <Handle
+          isConnectable={data.role === "power_channel" ? false : undefined}
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          style={
+            h.position === Position.Left || h.position === Position.Right
+              ? { top: `${h.offsetPx}px` }
+              : { left: `${h.offsetPx}px` }
+          }
+        />
+      ))}
+      {data.role === "node" && !data.handles?.some((h) => h.type === "target") && (
+        <Handle type="target" position={Position.Top} />
+      )}
+      {data.role !== "power_channel" && !data.handles?.some((h) => h.type === "source") && (
+        <Handle type="source" position={Position.Bottom} />
       )}
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind">
@@ -180,7 +180,7 @@ function buildPowerEdgeTooltip(
   };
 }
 
-export interface PowerTopologyViewProps {
+export interface PowerTopologyViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
   activePowerMode: string;
@@ -189,13 +189,6 @@ export interface PowerTopologyViewProps {
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
-  onSaveNodeLayouts?: (updates: Record<string, NodeLayout>) => void;
-  onCanvasConnect?: (connection: {
-    sourceId: string;
-    targetId: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-  }) => void;
 }
 
 export function PowerTopologyView({
@@ -212,12 +205,6 @@ export function PowerTopologyView({
 }: PowerTopologyViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
-  const {
-    handleNodesChange,
-    resetDragState,
-    decorateNodes,
-    decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<PowerFlowNode>(readonly);
 
   const powerModes = useMemo(
     () =>
@@ -235,8 +222,8 @@ export function PowerTopologyView({
   // Build structural power graph only when model or Domain/Team scope changes;
   // PowerMode updates are applied synchronously without re-running ELKjs.
   const graphInput = useMemo(
-    () => buildPowerGraph(model, scope, powerModes[0] ?? "normal"),
-    [model, scope, powerModes],
+    () => buildPowerGraph(model, scope, powerModes[0] ?? "normal", !readonly),
+    [model, scope, powerModes, readonly],
   );
 
   const layoutOverride = model.layouts.power ?? null;
@@ -252,6 +239,18 @@ export function PowerTopologyView({
     ready: false,
     error: null,
     revision: 0,
+  });
+
+  const {
+    handleNodesChange,
+    handleConnect,
+    handleNodeDragStop,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<PowerFlowNode>(readonly, layoutState.nodes, {
+    onSaveNodeLayouts,
+    onCanvasConnect,
   });
 
   useEffect(() => {
@@ -308,37 +307,6 @@ export function PowerTopologyView({
     decorateNodes,
     decorateEdgesForDrag,
   ]);
-
-  const handleNodeDragStop = (
-    _event: unknown,
-    node: PowerFlowNode,
-  ) => {
-    if (readonly || node.parentId || !onSaveNodeLayouts) return;
-    const x = Math.round(node.position.x);
-    const y = Math.round(node.position.y);
-    const baseline = layoutState.nodes.find((n) => n.id === node.id);
-    if (
-      baseline &&
-      Math.round(baseline.position.x) === x &&
-      Math.round(baseline.position.y) === y
-    ) {
-      return;
-    }
-    onSaveNodeLayouts({ [node.id]: { x, y } });
-  };
-
-  const handleConnect = (connection: Connection) => {
-    if (readonly || !onCanvasConnect) return;
-    if (!connection.source || !connection.target || connection.source === connection.target) {
-      return;
-    }
-    onCanvasConnect({
-      sourceId: connection.source,
-      targetId: connection.target,
-      sourceHandle: connection.sourceHandle,
-      targetHandle: connection.targetHandle,
-    });
-  };
 
   const modeThreshold =
     model.budgets.power.mode_thresholds[activePowerMode] ?? {
@@ -427,7 +395,7 @@ export function PowerTopologyView({
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
           <NodeInternalsSync
-            nodeIds={layoutState.nodes.map((n) => n.id)}
+            nodes={layoutState.nodes}
             revision={layoutState.revision}
           />
         </ReactFlow>

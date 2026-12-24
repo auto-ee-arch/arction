@@ -240,6 +240,7 @@ export function buildPowerGraph(
   bundle: PagesModelBundle,
   scope: ScopeCriteria,
   activePowerMode: string,
+  includeUnpowered = false,
 ): PowerGraphInput {
   const hasScopeFilter =
     scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
@@ -295,7 +296,7 @@ export function buildPowerGraph(
   }
 
   for (const node of bundle.model.nodes) {
-    if (!connectedPowerNodes.has(node.id)) {
+    if (!includeUnpowered && !connectedPowerNodes.has(node.id)) {
       continue;
     }
     const owner = resolveEntityOwner(node, bundle);

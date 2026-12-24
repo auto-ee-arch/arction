@@ -1,3 +1,4 @@
+use crate::mutation::WriteObserver;
 use crate::loader::normalize_rel_path;
 use crate::yaml_edit::format_yaml_key;
 use serde::{Deserialize, Serialize};
@@ -292,6 +293,12 @@ pub fn resolve_view_layout_path(project_root: &Path, view: &str) -> Result<PathB
 
 /// Write a complete `ViewLayout` to `.arction/views/<view>.layout.yaml` with deterministic key sorting.
 pub fn write_view_layout(project_root: &Path, layout: &ViewLayout) -> Result<PathBuf, LayoutError> {
+    write_view_layout_observed(project_root, layout, None)
+}
+
+pub fn write_view_layout_observed(project_root: &Path, layout: &ViewLayout,
+    observer: Option<&dyn WriteObserver>,
+) -> Result<PathBuf, LayoutError> {
     validate_view_name(&layout.view)?;
     let target = resolve_view_layout_path(project_root, &layout.view)?;
     let rel = normalize_rel_path(project_root, &target);
@@ -300,6 +307,10 @@ pub fn write_view_layout(project_root: &Path, layout: &ViewLayout) -> Result<Pat
         validate_node_layout(&rel, node_id, pos)?;
     }
 
+    let rendered = serialize_view_layout(layout);
+    if let Some(observer) = observer {
+        observer.before_write(&rel, rendered.as_bytes());
+    }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             LayoutError::IoError(format!(
@@ -309,7 +320,6 @@ pub fn write_view_layout(project_root: &Path, layout: &ViewLayout) -> Result<Pat
         })?;
     }
 
-    let rendered = serialize_view_layout(layout);
     fs::write(&target, rendered).map_err(|err| {
         LayoutError::IoError(format!("failed to write layout file '{rel}': {err}"))
     })?;
@@ -323,6 +333,15 @@ pub fn upsert_view_node_layouts(
     project_root: &Path,
     view: &str,
     updates: BTreeMap<String, NodeLayout>,
+) -> Result<ViewLayout, LayoutError> {
+    upsert_view_node_layouts_observed(project_root, view, updates, None)
+}
+
+pub fn upsert_view_node_layouts_observed(
+    project_root: &Path,
+    view: &str,
+    updates: BTreeMap<String, NodeLayout>,
+    observer: Option<&dyn WriteObserver>,
 ) -> Result<ViewLayout, LayoutError> {
     validate_view_name(view)?;
     let target = resolve_view_layout_path(project_root, view)?;
@@ -340,7 +359,7 @@ pub fn upsert_view_node_layouts(
         layout.nodes.insert(node_id, pos);
     }
 
-    write_view_layout(project_root, &layout)?;
+    write_view_layout_observed(project_root, &layout, observer)?;
     Ok(layout)
 }
 
@@ -367,6 +386,12 @@ pub fn remove_view_node_layouts(
 /// declaring `view`) so the view falls back cleanly to auto-layout.
 /// Returns `true` if at least one file was deleted.
 pub fn reset_view_layout(project_root: &Path, view: &str) -> Result<bool, LayoutError> {
+    reset_view_layout_observed(project_root, view, None)
+}
+
+pub fn reset_view_layout_observed(project_root: &Path, view: &str,
+    observer: Option<&dyn WriteObserver>,
+) -> Result<bool, LayoutError> {
     validate_view_name(view)?;
     let mut targets: std::collections::BTreeSet<PathBuf> =
         find_existing_files_for_view(project_root, view)?
@@ -383,6 +408,9 @@ pub fn reset_view_layout(project_root: &Path, view: &str) -> Result<bool, Layout
     let mut removed = false;
     for path in targets {
         if path.exists() {
+            if let Some(observer) = observer {
+                observer.before_remove(&normalize_rel_path(project_root, &path));
+            }
             fs::remove_file(&path).map_err(|err| {
                 LayoutError::IoError(format!(
                     "failed to remove layout file '{}': {err}",

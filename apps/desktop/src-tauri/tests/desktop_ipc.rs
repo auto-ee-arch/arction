@@ -1,7 +1,7 @@
 use arction_core::CheckStatus;
 use arction_desktop_lib::{
-    configure_builder, normalize_path, parse_initial_project_arg, DesktopCommandError,
-    DesktopErrorCode, DesktopProjectSnapshot, DesktopReloadEvent, DesktopState, GitStatus,
+    normalize_path, parse_initial_project_arg, DesktopCommandError,
+    DesktopErrorCode, DesktopProjectSnapshot, DesktopReloadEvent, GitStatus,
     PROJECT_RELOADED_EVENT,
 };
 use serde_json::json;
@@ -10,12 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
-use tauri::webview::InvokeRequest;
-use tauri::{
-    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
-    Listener, WebviewWindowBuilder,
-};
+mod common;
+use common::{build_test_app, invoke_ipc};
+use tauri::Listener;
 use tempfile::TempDir;
 
 fn fixture_minimal_project() -> PathBuf {
@@ -67,51 +64,6 @@ fn run_git(dir: &Path, args: &[&str]) {
         args,
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-fn invoke_ipc(
-    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
-    cmd: &str,
-    payload: serde_json::Value,
-) -> Result<serde_json::Value, serde_json::Value> {
-    let body = InvokeBody::Json(payload);
-    let response = get_ipc_response(
-        webview,
-        InvokeRequest {
-            cmd: cmd.to_string(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: webview.url().expect("webview url"),
-            body,
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        },
-    );
-    match response {
-        Ok(InvokeResponseBody::Json(raw)) => {
-            Ok(serde_json::from_str(&raw).expect("valid IPC JSON response"))
-        }
-        Ok(InvokeResponseBody::Raw(bytes)) => {
-            Ok(serde_json::from_slice(&bytes).expect("valid IPC raw JSON response"))
-        }
-        Err(err) => Err(err),
-    }
-}
-
-fn build_test_app(
-    initial_project: Option<String>,
-) -> (
-    tauri::App<tauri::test::MockRuntime>,
-    tauri::WebviewWindow<tauri::test::MockRuntime>,
-) {
-    let state = DesktopState::new(initial_project, Duration::from_millis(60));
-    let app = configure_builder(mock_builder(), state)
-        .build(tauri::generate_context!())
-        .expect("build mock tauri app");
-    let webview = WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .expect("build mock webview");
-    (app, webview)
 }
 
 #[test]
@@ -908,6 +860,13 @@ fn upsert_and_reset_view_layout_only_touch_decoupled_layout_files_never_semantic
     assert_eq!(logical_layout.nodes["fn-perception"].y, 260.0);
     assert_eq!(logical_layout.nodes["fn-planning"].x, 520.0);
 
+    for view in ["communication", "allocation", "power"] {
+        let saved = invoke_ipc(&webview, "upsert_view_layout",
+            json!({"view": view, "nodes": {"node-ccu": {"x": 42.0, "y": 17.0}}})).unwrap();
+        assert_eq!(saved["snapshot"]["bundle"]["layouts"][view]["nodes"]["node-ccu"]["x"], 42.0);
+        invoke_ipc(&webview, "reset_view_layout", json!({"view": view})).unwrap();
+    }
+
     // Semantic YAML files remain 100% untouched in git status/diff
     assert_eq!(git_stdout(tmp.path(), &["diff", "--name-only"]).trim(), "");
     let untracked = git_stdout(tmp.path(), &["status", "--porcelain"]);
@@ -1057,4 +1016,107 @@ fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while
     assert!(matches!(reloaded, DesktopReloadEvent::Reloaded { .. }));
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn desktop_reports_partition_spans_and_resolves_custom_empty_layer_paths() {
+    let tmp = create_temp_project(true);
+    let manifest = tmp.path().join("arction.yaml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        format!("{original}\npaths:\n  allocations: deployment/**/*.yml\n"),
+    )
+    .unwrap();
+    let (_app, webview) = build_test_app(None);
+    let snapshot = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(
+        snapshot["bundle"]["partition_spans"]["part-soc"],
+        json!({"start_line": 8, "end_line": 9})
+    );
+    let created = invoke_ipc(&webview, "create_entity", json!({
+        "kind": "function_allocation",
+        "data": {"id": "alloc-test", "function": "fn-perception", "node": "node-ccu", "domain": "domain-adas"}
+    })).unwrap();
+    assert_eq!(
+        created["outcome"]["file"],
+        "deployment/function_allocations.yml"
+    );
+}
+
+#[test]
+fn reset_suppresses_every_removed_layout_including_custom_stems() {
+    let tmp = create_temp_project(true);
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    invoke_ipc(
+        &webview,
+        "upsert_view_layout",
+        json!({"view":"logical","nodes":{"fn-perception":{"x":1.0,"y":2.0}}}),
+    )
+    .unwrap();
+    let dir = tmp.path().join(".arction/views");
+    for name in ["logical.layout.yml", "custom.layout.yaml"] {
+        fs::copy(dir.join("logical.layout.yaml"), dir.join(name)).unwrap();
+    }
+    invoke_ipc(&webview, "reset_view_layout", json!({"view":"logical"})).unwrap();
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+#[test]
+fn patching_ports_preserves_sibling_comments_and_nested_partition_locations() {
+    let tmp = create_temp_project(true);
+    let path = tmp.path().join("physical/nodes/compute.yaml");
+    let source = "nodes:
+  - id: node-ccu
+    name: CCU
+    kind: central_compute
+    partitions: [{id: part-soc, name: SoC},
+                 {id: part-mcu, name: MCU}]
+    ports:
+      - id: lan1 # untouched
+        name: First
+      - id: lan2
+        max_bandwidth_mbps: 100 # cable limit
+";
+    fs::write(&path, source).unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    let result = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "node-ccu",
+            "patches": [{"path": ["ports"], "op":"set", "value": [
+                {"id":"lan1","name":"First"}, {"id":"lan2","max_bandwidth_mbps":1000}
+            ]}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        source.replace("100 #", "1000 #")
+    );
+    assert_eq!(
+        result["snapshot"]["bundle"]["partition_spans"]["part-mcu"],
+        json!({"start_line":6, "end_line":6})
+    );
+}
+
+#[test]
+fn single_line_nodes_share_their_line_with_inline_partitions() {
+    let tmp = create_temp_project(true);
+    let path = tmp.path().join("physical/nodes/compute.yaml");
+    fs::write(path, "nodes: [{id: node-ccu, name: CCU, kind: central_compute, partitions: [{id: part-soc, name: SoC}]}]\n").unwrap();
+    let (_app, webview) = build_test_app(None);
+    let snapshot = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(
+        snapshot["bundle"]["partition_spans"]["part-soc"],
+        json!({"start_line":1,"end_line":1})
+    );
 }

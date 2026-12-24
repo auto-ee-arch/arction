@@ -767,6 +767,7 @@ pub struct LoadedProject {
     pub function_allocations: Vec<Sourced<FunctionAllocation>>,
     pub interface_routes: Vec<Sourced<InterfaceRoute>>,
     pub layouts: BTreeMap<String, ViewLayout>,
+    pub partition_spans: BTreeMap<String, SourceSpan>,
 }
 
 impl LoadedProject {

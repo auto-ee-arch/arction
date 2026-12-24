@@ -161,11 +161,9 @@ jobs:
           - os: linux
             arch: x86_64
             runner: ubuntu-24.04
-            bundles: appimage,deb
           - os: windows
             arch: x86_64
             runner: windows-latest
-            bundles: msi,nsis
 
     steps:
       - uses: actions/checkout@v5
@@ -195,11 +193,13 @@ jobs:
           set -euo pipefail
           source scripts/release/common.sh
           version="$(normalize_release_version "$RELEASE_VERSION")"
-          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || exit 1
+          targets="$(desktop_installers | awk -v os="${{ matrix.os }}" -v arch="${{ matrix.arch }}" \
+            '$1 == os && $2 == arch { print $3 }' | paste -sd, -)"
+          test -n "$targets"
           (
             cd apps/desktop
-            printf '{"version":"%s"}\n' "${version#v}" > release.conf.json
-            pnpm exec tauri build --bundles "${{ matrix.bundles }}" --config release.conf.json
+            desktop_version_config "$version" > release.conf.json
+            pnpm exec tauri build --bundles "$targets" --config release.conf.json
           )
           bash scripts/release/package-desktop.sh "$version" "${{ matrix.os }}" "${{ matrix.arch }}" \
             apps/desktop/src-tauri/target/release/bundle dist
@@ -286,12 +286,11 @@ jobs:
             "dist/arction-cli-${RELEASE_TAG}-SHA256SUMS.txt"
             "dist/arction-pages-ui-${RELEASE_TAG}.tar.gz"
             "dist/arction-pages-ui-${RELEASE_TAG}-SHA256SUMS.txt"
-            "dist/arction-desktop-${RELEASE_TAG}-linux-x86_64.AppImage"
-            "dist/arction-desktop-${RELEASE_TAG}-linux-x86_64.deb"
-            "dist/arction-desktop-${RELEASE_TAG}-windows-x86_64.msi"
-            "dist/arction-desktop-${RELEASE_TAG}-windows-x86_64.exe"
             "dist/arction-desktop-${RELEASE_TAG}-SHA256SUMS.txt"
           )
+          while read -r _ installer; do
+            assets+=("dist/$installer")
+          done < "dist/arction-desktop-${RELEASE_TAG}-SHA256SUMS.txt"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else

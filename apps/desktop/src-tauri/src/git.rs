@@ -1,6 +1,6 @@
 use crate::{normalize_path, GitStatus};
+use arction_core::GitAccess;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 impl GitStatus {
     pub fn not_a_repo() -> Self {
@@ -14,20 +14,24 @@ impl GitStatus {
 }
 
 fn run_git_readonly(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = Command::new("git");
-    cmd.env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(dir)
-        .args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.output().ok()
+    GitAccess::Offline.command(dir).args(args).output().ok()
+}
+
+/// SHA and revision expressions have no symbolic ref. Keep the original in that case.
+pub fn full_ref(dir: &Path, base: &str) -> Option<String> {
+    let output = run_git_readonly(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--symbolic-full-name",
+            "--end-of-options",
+            base,
+        ],
+    )?;
+    let name = String::from_utf8(output.stdout).ok()?;
+    let name = name.trim();
+    (output.status.success() && name.starts_with("refs/")).then(|| name.to_owned())
 }
 
 /// Resolves any Git metadata directories (`.git` dir and common dir for worktrees)

@@ -50,21 +50,42 @@ pub(crate) fn resolve_target_dir(
         ));
     }
 
-    // 3. Relative directory that clearly contains an Architecture Project manifest
-    //    (prefer `repo_root`-relative first, then CWD-relative).
+    // 3. A bare name shared by a ref and a project means the ref, as in
+    // Desktop. An explicit ./path or ../path always selects the directory.
     let repo_candidate = repo_root.join(as_path);
-    if is_project_dir(&repo_candidate) {
-        return Ok(ResolvedProjectDir::Existing(repo_candidate));
-    }
-    if is_project_dir(as_path) {
-        return Ok(ResolvedProjectDir::Existing(as_path.to_path_buf()));
+    let project = [repo_candidate.as_path(), as_path]
+        .into_iter()
+        .find(|path| is_project_dir(path))
+        .map(Path::to_path_buf);
+    if let Some(path) = project {
+        let explicit = matches!(
+            as_path.components().next(),
+            Some(Component::CurDir | Component::ParentDir)
+        );
+        let is_ref = !explicit
+            && GitAccess::Inherit
+                .command(repo_root)
+                .args([
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &format!("{target}^{{tree}}"),
+                ])
+                .output()
+                .is_ok_and(|out| out.status.success());
+        if !is_ref {
+            return Ok(ResolvedProjectDir::Existing(path));
+        }
+        return materialize_git_tree(side, target, repo_root, GitAccess::Inherit)
+            .map(ResolvedProjectDir::Temporary);
     }
 
     // 4. Try resolving as a Git reference inside `repo_root`.
     //    This prevents a branch/tag named after a non-project subdirectory (e.g., `logical`,
     //    `physical`, `allocations`, `docs`) from being hijacked as a local directory.
     let git_err = if repo_root.is_dir() {
-        match materialize_git_tree(side, target, repo_root) {
+        match materialize_git_tree(side, target, repo_root, GitAccess::Inherit) {
             Ok(temp_dir) => return Ok(ResolvedProjectDir::Temporary(temp_dir)),
             Err(err) => Some(err),
         }
@@ -107,31 +128,43 @@ fn invalid_target(side: DiffSide, target: &str, reason: impl Into<String>) -> Di
     }
 }
 
-fn snapshot_command(repo_root: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    // Partial clones can fetch even on read. Block transports on older Git
-    // versions that don't understand GIT_NO_LAZY_FETCH.
-    cmd.env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .arg("-C")
-        .arg(repo_root);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+/// Controls whether Git may use its configured transports for missing objects.
+#[derive(Clone, Copy)]
+pub enum GitAccess {
+    Inherit,
+    Offline,
+}
+
+impl GitAccess {
+    pub fn command(self, repo_root: &Path) -> Command {
+        let mut cmd = Command::new("git");
+        if matches!(self, Self::Offline) {
+            // Older Git versions don't understand GIT_NO_LAZY_FETCH.
+            cmd.env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "")
+                .arg("--no-optional-locks");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+        }
+        cmd.arg("-C").arg(repo_root);
+        cmd
     }
-    cmd
 }
 
 fn run_git_output(
     side: DiffSide,
     rev: &str,
     repo_root: &Path,
+    access: GitAccess,
     args: &[&str],
     action: &str,
 ) -> Result<Output, DiffError> {
-    snapshot_command(repo_root)
+    access
+        .command(repo_root)
         .args(args)
         .output()
         .map_err(|err| invalid_target(side, rev, format!("failed to {action}: {err}")))
@@ -141,19 +174,20 @@ pub(crate) fn materialize_git_tree(
     side: DiffSide,
     rev: &str,
     repo_root: &Path,
+    access: GitAccess,
 ) -> Result<TempDir, DiffError> {
     if rev.is_empty() || rev.starts_with('-') {
         return Err(invalid_target(side, rev, "invalid Git reference name"));
     }
 
-    let entries = resolve_git_tree_entries(side, rev, repo_root)?;
+    let entries = resolve_git_tree_entries(side, rev, repo_root, access)?;
 
     let temp_dir = TempDir::new().map_err(|err| {
         invalid_target(side, rev, format!("failed to create temporary directory: {err}"))
     })?;
 
     if !entries.is_empty() {
-        materialize_blobs(side, rev, repo_root, &entries, temp_dir.path())?;
+        materialize_blobs(side, rev, repo_root, access, &entries, temp_dir.path())?;
     }
 
     Ok(temp_dir)
@@ -163,11 +197,13 @@ fn resolve_git_tree_entries(
     side: DiffSide,
     rev: &str,
     repo_root: &Path,
+    access: GitAccess,
 ) -> Result<Vec<(String, PathBuf)>, DiffError> {
     let prefix_out = run_git_output(
         side,
         rev,
         repo_root,
+        access,
         &["rev-parse", "--show-prefix"],
         "execute git",
     )?;
@@ -197,6 +233,7 @@ fn resolve_git_tree_entries(
         side,
         rev,
         repo_root,
+        access,
         &["rev-parse", "--verify", "--quiet", &treeish],
         "execute git rev-parse",
     )?;
@@ -219,6 +256,7 @@ fn resolve_git_tree_entries(
         side,
         rev,
         repo_root,
+        access,
         &["ls-tree", "--full-tree", "-r", "-z", &tree_oid],
         &format!("list Git tree '{tree_oid}'"),
     )?;
@@ -306,10 +344,12 @@ fn materialize_blobs(
     side: DiffSide,
     rev: &str,
     repo_root: &Path,
+    access: GitAccess,
     entries: &[(String, PathBuf)],
     dest_root: &Path,
 ) -> Result<(), DiffError> {
-    let mut child = snapshot_command(repo_root)
+    let mut child = access
+        .command(repo_root)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -347,7 +387,7 @@ fn materialize_blobs(
             return Err(invalid_target(
                 side,
                 rev,
-                format!("Git blob '{expected_oid}' unavailable offline. Fetch missing objects outside Arction."),
+                format!("Git could not read blob '{expected_oid}'. Fetch missing objects outside Arction."),
             ));
         }
 

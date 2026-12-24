@@ -1,36 +1,44 @@
 import { useEffect, useRef, useState } from "react";
-import { formatDesktopError, type DesktopBackend, type DiffReport } from "./ipc";
+import { formatDesktopError, type BudgetMetric, type DesktopBackend, type DiffReport, type Measurements } from "./ipc";
 
-const metricLabels: Record<string, string> = {
+const metricLabels: Record<BudgetMetric, string> = {
   avg_mbps: "Average (Mbps)", peak_mbps: "Peak (Mbps)", max_bandwidth_mbps: "Limit (Mbps)",
   avg_utilization_pct: "Average (%)", peak_utilization_pct: "Peak (%)",
   power_w: "Power (W)", current_a: "Current (A)", max_power_w: "Limit (W)", max_current_a: "Limit (A)",
-  demand: "Demand", capacity: "Capacity", utilization_pct: "Utilization (%)", status: "Status",
+  demand: "Demand", capacity: "Capacity", utilization_pct: "Utilization (%)",
 };
 
+type BudgetDelta = DiffReport["budgets"][keyof DiffReport["budgets"]][number];
+
 function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
-  return Object.values(budgets).flat().map(budget => {
-    const resource = [budget.id, budget.node_id, budget.partition_id, budget.mode, budget.dimension]
-      .filter(Boolean).join(" / ");
+  const changes: BudgetDelta[] = [...budgets.network, ...budgets.power, ...budgets.compute];
+  return changes.map(budget => {
+    const resource = "node_id" in budget
+      ? [budget.node_id, budget.partition_id, budget.dimension].filter(Boolean).join(" / ")
+      : "mode" in budget ? `${budget.id} / ${budget.mode}` : budget.id;
+    const values: Partial<Measurements<BudgetMetric>> = budget;
     return (
       <article key={budget.kind + resource}>
         <strong>{resource}</strong> · {budget.kind} · {budget.state_change.replaceAll("_", " ")}
         <div className="impact-metrics">
-          {Object.entries(metricLabels).map(([field, label]) => {
-            const before = budget[`before_${field}`];
-            const after = budget[`after_${field}`];
+          {(Object.keys(metricLabels) as BudgetMetric[]).map(field => {
+            const before = values[`before_${field}`];
+            const after = values[`after_${field}`];
             if (before == null && after == null) return null;
-            const delta = budget[`delta_${field}`];
+            const delta = values[`delta_${field}`];
             return (
               <span key={field}>
-                {label} {before ?? "—"} → {after ?? "—"}
+                {metricLabels[field]} {before ?? "—"} → {after ?? "—"}
                 {typeof delta === "number" && ` (${delta > 0 ? "+" : ""}${delta})`}
               </span>
             );
           })}
+          <span>Status {budget.before_status ?? "—"} → {budget.after_status ?? "—"}</span>
         </div>
-        {budget.added_interfaces && <div>Added interfaces · {budget.added_interfaces.join(", ")}</div>}
-        {budget.removed_interfaces && <div>Removed interfaces · {budget.removed_interfaces.join(", ")}</div>}
+        {"added_interfaces" in budget && budget.added_interfaces &&
+          <div>Added interfaces · {budget.added_interfaces.join(", ")}</div>}
+        {"removed_interfaces" in budget && budget.removed_interfaces &&
+          <div>Removed interfaces · {budget.removed_interfaces.join(", ")}</div>}
       </article>
     );
   });
@@ -41,11 +49,20 @@ function Report({ report }: { report: DiffReport }) {
   return (
     <>
       <div className="impact-summary">
-        <strong>{report.base} ({report.base_status}) → Working tree ({report.head_status})</strong>
+        <strong>
+          <code>{report.base}</code>
+          {report.full_ref && report.full_ref !== report.base && <> · <code>{report.full_ref}</code></>}
+          {" "}({report.base_status}) → Working tree ({report.head_status})
+        </strong>
+        {report.base_status !== report.head_status && (
+          <strong className="impact-change" data-change={report.head_status}>
+            Validation changed · {report.base_status} → {report.head_status}
+          </strong>
+        )}
         <span>{summary.added} added · {summary.modified} modified · {summary.removed} removed</span>
         <span>{summary.budget_changes} budget changes</span>
       </div>
-      {entities.length === 0 && !summary.budget_changes && <p>No semantic changes.</p>}
+      {entities.length === 0 && !summary.budget_changes && <p>No entity or budget changes.</p>}
       {entities.length > 0 && <h3>Entity changes</h3>}
       {entities.map(entity => (
         <article key={entity.kind + entity.id}>

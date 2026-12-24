@@ -96,9 +96,11 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 
 With Git on your PATH, open a project in a Git working tree and choose **Local Impact Preview** in the status bar. It compares `HEAD` with the files saved on disk, including staged and unstaged changes and new project files. Save any pending form or YAML edits first. Enter a local ref such as `main` or `origin/main` and press **Compare** or Enter to change the baseline. The report refreshes on project reload. **Refresh** also reads the current working tree on demand.
 
-Review the entity fields, network, power and compute Budget deltas, direct owners and reasons for indirect Team impacts. To reproduce the report with the CLI, run `arction-cli diff --repo /path/to/project --base origin/main --head . --format json`. Use the same base ref in both places. If a directory containing another project shares a branch name, use the full ref (for example `refs/heads/main`) in the CLI.
+Review the entity fields, network, power and compute Budget deltas, direct owners and reasons for indirect Team impacts. To reproduce the report with the CLI, run `arction-cli diff --repo /path/to/project --base origin/main --head . --format json`. The preview shows the full Git ref when available. Both tools resolve a bare name such as `main` to a Git ref first, even when a project directory has the same name. To compare a directory in the CLI, specify `./main` or an absolute path.
 
-Remote-tracking refs use the last locally available version. Fetch missing objects or refs with your own Git client before going offline. Arction leaves commits, pushes, branch management and merges to that client. Projects outside Git still support editing and validation.
+A change to validation rules can change the project status even when entity and Budget changes are empty. The preview highlights this transition separately.
+
+Remote-tracking refs use the last locally available version. Desktop blocks Git transports, including automatic downloads in partial clones. Fetch missing objects or refs with your Git client before going offline. The standalone CLI follows your Git configuration and can retrieve missing objects on demand. Arction leaves commits, pushes, branch management and merges to that client. Projects outside Git still support editing and validation.
 
 Run or verify the Tauri desktop backend locally (Linux requires `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, and `patchelf`):
 
@@ -200,7 +202,9 @@ Push a version tag such as `v0.3.0` to build and publish the following assets vi
 
 Verify the downloaded installer against the matching manifest before transferring it offline. On Linux, run `sha256sum --ignore-missing -c arction-desktop-<tag>-SHA256SUMS.txt` from the download directory and check that your file reports `OK`. Make the AppImage executable with `chmod +x` before launch. For a disconnected Debian install, pre-stage GTK 3 and WebKitGTK 4.1 runtime dependencies. On Windows, compare `Get-FileHash <installer> -Algorithm SHA256` with the manifest. Both Windows installers include the offline WebView2 installer. Git is a separate prerequisite for Git status and impact preview.
 
-To build native installers after installing development dependencies, run `pnpm exec tauri build --bundles appimage,deb` on Linux or `pnpm exec tauri build --bundles msi,nsis` on Windows from `apps/desktop`. The build may download bundling tools. Outputs are under `src-tauri/target/release/bundle/`. The release matrix selects the native targets. macOS packaging is deferred.
+To build native installers after installing development dependencies, run `pnpm exec tauri build --bundles appimage,deb` on Linux or `pnpm exec tauri build --bundles msi,nsis` on Windows from `apps/desktop`. The build may download bundling tools. Outputs are under `src-tauri/target/release/bundle/`. The release matrix selects runners. The `desktop_installers` table in `scripts/release/common.sh` maps each platform to its Tauri targets and asset extensions. Publishing requires every listed installer and uses the verified SHA-256 manifest to select the files. macOS packaging is deferred.
+
+Release filenames keep the original `v*` tag. The internal installer version uses the numeric major, minor and patch components, filling missing components with zero. For example, `v1.2` produces version `1.2.0`. Tags with no numeric version use the version in `tauri.conf.json`. Use a distinct three-part version for each production upgrade because tag suffixes alone do not change the installer version.
 
 ### Continuous Integration (`ci.yml`)
 
@@ -208,12 +212,12 @@ Pull requests and pushes to `main` trigger `.github/workflows/ci.yml` with minim
 
 - **Rust Workspace (`rust`)**: Runs `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` with Cargo caching (`Swatinem/rust-cache`).
 - **Frontend Workspace (`frontend`)**: Installs workspace dependencies with `pnpm install --frozen-lockfile` and `pnpm` store caching, then runs `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
-- **Cross-Component E2E (`e2e`)**: Builds `arction-cli` and the frontend bundles (`@arction/pages` and `@arction/desktop`), typechecks `tests/tsconfig.json`, installs Playwright Chromium with OS dependencies, and runs `pnpm test:e2e` (CLI integration fixtures, reusable workflow contract tests, CI workflow contract tests, Playwright Pages E2E checks, and Playwright Desktop offline zero-network checks). The desktop authoring suite builds the Rust `ipc_bridge` example and forwards browser requests to the desktop command handlers through Tauri’s mock runtime. It requires the desktop build dependencies and checks the resulting files in a temporary Git repository.
+- **Cross-Component E2E (`e2e`)**: Builds `arction-cli` and the frontend bundles (`@arction/pages` and `@arction/desktop`), typechecks `tests/tsconfig.json`, installs Playwright Chromium with OS dependencies, and runs `pnpm test:e2e` (CLI integration fixtures, reusable workflow contract tests, CI workflow contract tests, Playwright Pages E2E checks, and Playwright Desktop offline zero-network checks). The desktop authoring suite builds the Rust `ipc_bridge` example and forwards browser requests to the desktop command handlers through Tauri’s mock runtime. It checks files and validation diagnostics in a temporary Git repository with Chromium offline. On Linux, `strace -f` also follows the Rust bridge and its child processes, including Git. The tests fail on IPv4 or IPv6 socket attempts, including failed connections.
 - **Tauri Desktop (`desktop`)**: Runs a Linux (`ubuntu-24.04`) and Windows (`windows-latest`) matrix that installs Tauri v2 system libraries on Linux, builds `@arction/desktop`, and verifies `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets`, `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings`, and `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`.
 
 ### Local Development & Verification
 
-Run natively (requires Rust toolchain and `pnpm@10.6.5`; Linux Tauri builds also require WebKit2GTK/GTK3 dev packages):
+Run natively (requires Rust toolchain and `pnpm@10.6.5`; Linux Tauri builds also require WebKit2GTK/GTK3 dev packages and Linux E2E tests require `strace`):
 
 ```bash
 # Rust workspace
@@ -235,10 +239,11 @@ cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- 
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-Or run inside the isolated dev container:
+Rebuild the dev container after changes to `Dockerfile.dev` so it includes `strace`. To verify inside the container, run
 
 ```bash
-docker compose run --rm dev bash -lc "cargo test --workspace && pnpm test && pnpm test:e2e"
+docker compose build dev
+docker compose run --rm dev bash -lc "cargo test --workspace && pnpm test && pnpm build && pnpm test:e2e"
 ```
 
 ## License

@@ -59,8 +59,18 @@ CHECKSUMS_FILE="${PREFIX}-${VERSION}-SHA256SUMS.txt"
     "${PREFIX}-${VERSION}.zip"
     "${PREFIX}-${VERSION}-"*.tar.gz
     "${PREFIX}-${VERSION}-"*.zip
-    "${PREFIX}-${VERSION}-"*.{AppImage,deb,msi,exe}
   )
+  if [[ "$PREFIX" == arction-desktop ]]; then
+    candidates=()
+    while read -r platform arch _ ext; do
+      asset="$(desktop_asset_name "$VERSION" "$platform" "$arch" "$ext")"
+      if [[ ! -s "$asset" ]]; then
+        echo "ERROR: missing or empty installer: $asset" >&2
+        exit 1
+      fi
+      candidates+=("$asset")
+    done < <(desktop_installers)
+  fi
   archives=()
   for candidate in "${candidates[@]}"; do
     if [[ -f "$candidate" ]]; then

@@ -483,7 +483,7 @@
 .impact-field { display: grid; grid-template-columns: 30% 1fr; gap: 10px; margin-top: 6px; }
 .impact-field code:first-child { color: var(--arction-accent); }
 .impact-change { margin-right: 10px; color: #fde68a; }
-.impact-change[data-change="added"] { color: #a7f3d0; }
-.impact-change[data-change="removed"] { color: #fecaca; }
+.impact-change[data-change="ok"], .impact-change[data-change="added"] { color: #a7f3d0; }
+.impact-change[data-change="error"], .impact-change[data-change="removed"] { color: #fecaca; }
 .impact-reason { margin-top: 6px; }
 .impact-preview [role="alert"] { white-space: pre-wrap; }

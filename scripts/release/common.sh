@@ -25,3 +25,29 @@ to_windows_path() {
     printf '%s' "$input_path"
   fi
 }
+
+# Preserve the original tag for asset names. Tauri needs a numeric version
+# even for legacy tags. For non-numeric tags retain tauri.conf.json's version.
+desktop_version_config() {
+  local tag="$1"
+  if [[ "$tag" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?(\.(0|[1-9][0-9]*))?([-+].+)?$ ]]; then
+    printf '{"version":"%s.%s.%s"}\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]:-0}" "${BASH_REMATCH[5]:-0}"
+  else
+    printf '{}\n'
+  fi
+}
+
+# One row per required desktop installer, shared by Tauri, staging and checksums.
+# Columns are OS, architecture, Tauri bundle target and asset extension.
+desktop_installers() {
+  cat <<'TARGETS'
+linux x86_64 appimage AppImage
+linux x86_64 deb deb
+windows x86_64 msi msi
+windows x86_64 nsis exe
+TARGETS
+}
+
+desktop_asset_name() {
+  printf 'arction-desktop-%s-%s-%s.%s\n' "$1" "$2" "$3" "$4"
+}

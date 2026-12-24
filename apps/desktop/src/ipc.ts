@@ -1,8 +1,11 @@
 import type {
   ArctionViewId,
+  CheckStatus,
   ComputePartition,
+  ComputeResources,
   Diagnostic,
   EntityKind,
+  EntityLayer,
   NodeLayout,
   PagesModelBundle,
   SourceSpan,
@@ -128,31 +131,54 @@ interface Team {
 }
 
 interface EntityChange {
-  layer: string;
-  kind: string;
+  layer: EntityLayer;
+  kind: EntityKind;
   id: string;
   name?: string;
   change: "added" | "modified" | "removed";
 }
 
-interface BudgetDelta {
-  kind: string;
-  id?: string;
-  mode?: string;
-  node_id?: string;
-  partition_id?: string;
-  dimension?: string;
-  state_change: string;
+type NetworkMetric = "avg_mbps" | "peak_mbps" | "max_bandwidth_mbps"
+  | "avg_utilization_pct" | "peak_utilization_pct";
+type PowerMetric = "power_w" | "current_a" | "max_power_w" | "max_current_a" | "utilization_pct";
+type ComputeMetric = "demand" | "capacity" | "utilization_pct";
+export type BudgetMetric = NetworkMetric | PowerMetric | ComputeMetric;
+
+export type Measurements<M extends BudgetMetric> =
+  Record<`before_${M}` | `after_${M}`, number | null>
+  & Partial<Record<`delta_${M}`, number | null>>;
+
+interface BudgetStatus {
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: "unchanged" | "introduced_warning" | "introduced_error"
+    | "resolved_warning" | "resolved_error" | "downgraded_to_warning";
+}
+
+type NetworkDelta = BudgetStatus & Measurements<NetworkMetric> & {
+  kind: "network" | "link";
+  id: string;
   added_interfaces?: string[];
   removed_interfaces?: string[];
-  [metric: `before_${string}` | `after_${string}` | `delta_${string}`]: number | string | null;
-}
+};
+type PowerDelta = BudgetStatus & Measurements<PowerMetric> & {
+  kind: "power_rail" | "power_channel";
+  id: string;
+  mode: string;
+};
+type ComputeDelta = BudgetStatus & Measurements<ComputeMetric> & {
+  kind: "node" | "compute_partition";
+  node_id: string;
+  partition_id?: string;
+  dimension: keyof ComputeResources;
+};
 
 export interface DiffReport {
   base: string;
+  full_ref?: string;
   head: string;
-  base_status: string;
-  head_status: string;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
   summary: {
     added: number;
     modified: number;
@@ -170,7 +196,7 @@ export interface DiffReport {
     head_file?: string;
     field_changes?: { field: string; before: unknown; after: unknown }[];
   })[];
-  budgets: Record<"network" | "power" | "compute", BudgetDelta[]>;
+  budgets: { network: NetworkDelta[]; power: PowerDelta[]; compute: ComputeDelta[] };
   direct_changes: (Team & { changes: EntityChange[] })[];
   impacted_teams: (Team & {
     reasons: { category: string; affected_entity_id: string; via_entity_id: string; reason: string }[];
@@ -289,7 +315,7 @@ export function createTauriBackend(): DesktopBackend {
 
     async previewImpact(base) {
       assertTauriRuntime();
-      return invoke<DiffReport>("preview_impact", { base });
+      return invoke<DiffReport>("preview_impact", { base, expandRef: true });
     },
 
     async getGitStatus(path?: string) {

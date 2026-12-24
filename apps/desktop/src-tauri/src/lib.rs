@@ -400,17 +400,32 @@ mod commands {
         .await
     }
 
+    #[derive(Serialize)]
+    pub struct ImpactPreview {
+        #[serde(flatten)]
+        report: arction_core::DiffReport,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        full_ref: Option<String>,
+    }
+
     #[tauri::command]
     pub async fn preview_impact(
         base: Option<String>,
+        expand_ref: Option<bool>,
         state: tauri::State<'_, DesktopState>,
-    ) -> Result<arction_core::DiffReport, DesktopCommandError> {
+    ) -> Result<ImpactPreview, DesktopCommandError> {
         let project = state.require_active_project_path()?;
         run_blocking(move || {
             let base = base.as_deref().unwrap_or("HEAD").trim();
-            arction_core::diff::diff_working_tree(&project, base).map_err(|err| {
+            let report = arction_core::diff::diff_working_tree(&project, base).map_err(|err| {
                 DesktopCommandError::new(DesktopErrorCode::ImpactPreviewFailed, err.to_string())
-            })
+            })?;
+            let full_ref = if expand_ref.unwrap_or(false) {
+                git::full_ref(&project, base)
+            } else {
+                None
+            };
+            Ok(ImpactPreview { report, full_ref })
         })
         .await
     }

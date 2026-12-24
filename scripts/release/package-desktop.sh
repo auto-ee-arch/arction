@@ -21,20 +21,17 @@ stage_installer() {
     echo "Expected exactly one non-empty .$ext installer in $bundles/$target" >&2
     exit 1
   fi
-  cp "${files[0]}" "$out/arction-desktop-$version-$platform-$arch.$ext"
+  cp "${files[0]}" "$out/$(desktop_asset_name "$version" "$platform" "$arch" "$ext")"
 }
 
-case "$platform" in
-  linux)
-    stage_installer appimage AppImage
-    stage_installer deb deb
-    ;;
-  windows)
-    stage_installer msi msi
-    stage_installer nsis exe
-    ;;
-  *)
-    echo "Unsupported desktop platform: $platform" >&2
-    exit 2
-    ;;
-esac
+found=false
+while read -r os cpu target ext; do
+  if [[ "$os" == "$platform" && "$cpu" == "$arch" ]]; then
+    stage_installer "$target" "$ext"
+    found=true
+  fi
+done < <(desktop_installers)
+if [[ "$found" != true ]]; then
+  echo "Unsupported desktop platform: $platform/$arch" >&2
+  exit 2
+fi

@@ -6,14 +6,18 @@ pub mod diff;
 pub mod diff_markdown;
 mod git_snapshot;
 pub mod impact;
+pub mod layout;
 pub mod loader;
 pub mod model;
+pub mod mutation;
 pub mod network_budget;
 pub mod ownership;
 pub mod pages_bundle;
 pub mod power_budget;
 pub mod schema;
 pub mod validator;
+mod yaml_cst;
+mod yaml_edit;
 
 pub use codeowners::{
     generate_codeowners, generate_codeowners_for_project, sync_codeowners, CodeownersError,
@@ -36,13 +40,22 @@ pub use diff_markdown::render_diff_markdown;
 pub use impact::{
     DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam, TeamRef,
 };
+pub use layout::{
+    load_view_layout, load_view_layouts, remove_view_node_layouts, reset_view_layout,
+    resolve_view_layout_path, upsert_view_node_layouts, validate_view_name, write_view_layout,
+    LayoutError, NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR,
+};
 pub use loader::{check_loaded_project, check_project, load_project, LoadResult};
+pub use model::{EntityLocation, SourceSpan};
+pub use mutation::{
+    create_entity, delete_entity, patch_entity, update_entity, DeleteOutcome, EntityRecord,
+    FieldPatch, MutationError, MutationOutcome, PatchOp,
+};
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
 pub use pages_bundle::{
     assemble_pages_site, build_pages_bundle, resolve_model_json_path, write_pages_bundle,
-    BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, NodeLayout,
-    PagesModelBundle, TraceabilityEntry, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR,
-    PAGES_BUNDLE_VERSION,
+    BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, PagesModelBundle,
+    TraceabilityEntry, PAGES_BUNDLE_VERSION,
 };
 pub use schema::{
     check_schemas_in_dir, export_schemas_to_dir, generate_schemas, ExportedSchema,

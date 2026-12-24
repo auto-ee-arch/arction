@@ -1,3 +1,4 @@
+use crate::layout::{NodeLayout, ViewLayout};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -634,10 +635,26 @@ pub struct AllocationsFile {
     pub interface_routes: Vec<InterfaceRoute>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SourceSpan {
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct EntityLocation {
+    pub entity_id: String,
+    pub kind: crate::diff::EntityKind,
+    pub layer: crate::diff::EntityLayer,
+    pub file: String,
+    pub span: SourceSpan,
+}
+
 #[derive(Debug, Clone)]
 pub struct Sourced<T> {
     pub item: T,
     pub file: String,
+    pub span: Option<SourceSpan>,
 }
 
 #[derive(Debug, Clone)]
@@ -654,6 +671,89 @@ pub struct LoadedProject {
     pub power_channels: Vec<Sourced<PowerChannel>>,
     pub function_allocations: Vec<Sourced<FunctionAllocation>>,
     pub interface_routes: Vec<Sourced<InterfaceRoute>>,
+    pub layouts: BTreeMap<String, ViewLayout>,
+}
+
+impl LoadedProject {
+    /// Look up an optional decoupled visual layout override for an entity in a given view.
+    pub fn entity_layout(&self, view: &str, entity_id: &str) -> Option<&NodeLayout> {
+        self.layouts.get(view)?.nodes.get(entity_id)
+    }
+
+    /// Look up the exact source file and 1-indexed line span of any parsed entity by ID.
+    pub fn entity_location(&self, entity_id: &str) -> Option<EntityLocation> {
+        self.entity_locations().remove(entity_id)
+    }
+
+    /// Return a deterministic map of every parsed entity ID to its exact source file and line span.
+    pub fn entity_locations(&self) -> BTreeMap<String, EntityLocation> {
+        use crate::diff::EntityKind;
+
+        let mut map = BTreeMap::new();
+        fn collect<T>(
+            items: &[Sourced<T>],
+            kind: EntityKind,
+            id_of: impl Fn(&T) -> &str,
+            out: &mut BTreeMap<String, EntityLocation>,
+        ) {
+            for s in items {
+                if let Some(span) = s.span {
+                    let id = id_of(&s.item).to_string();
+                    out.entry(id.clone()).or_insert(EntityLocation {
+                        entity_id: id,
+                        kind,
+                        layer: kind.layer(),
+                        file: s.file.clone(),
+                        span,
+                    });
+                }
+            }
+        }
+
+        collect(&self.teams, EntityKind::Team, |t| &t.id, &mut map);
+        collect(&self.domains, EntityKind::Domain, |d| &d.id, &mut map);
+        collect(
+            &self.functions,
+            EntityKind::LogicalFunction,
+            |f| &f.id,
+            &mut map,
+        );
+        collect(
+            &self.interfaces,
+            EntityKind::Interface,
+            |i| &i.id,
+            &mut map,
+        );
+        collect(&self.nodes, EntityKind::Node, |n| &n.id, &mut map);
+        collect(&self.networks, EntityKind::Network, |n| &n.id, &mut map);
+        collect(&self.links, EntityKind::Link, |l| &l.id, &mut map);
+        collect(
+            &self.power_rails,
+            EntityKind::PowerRail,
+            |r| &r.id,
+            &mut map,
+        );
+        collect(
+            &self.power_channels,
+            EntityKind::PowerChannel,
+            |c| &c.id,
+            &mut map,
+        );
+        collect(
+            &self.function_allocations,
+            EntityKind::FunctionAllocation,
+            |a| &a.id,
+            &mut map,
+        );
+        collect(
+            &self.interface_routes,
+            EntityKind::InterfaceRoute,
+            |r| &r.id,
+            &mut map,
+        );
+
+        map
+    }
 }
 
 #[cfg(test)]

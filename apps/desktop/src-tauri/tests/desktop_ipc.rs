@@ -114,6 +114,21 @@ fn build_test_app(
 }
 
 #[test]
+fn default_context_serves_embedded_offline_assets_instead_of_dev_server() {
+    let (_app, webview) = build_test_app(None);
+    let url = webview.url().expect("webview url");
+    assert_ne!(
+        url.port(),
+        Some(1420),
+        "default desktop binary must serve embedded assets, not devUrl ({url})"
+    );
+    assert!(
+        url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"),
+        "expected embedded Tauri asset origin, got {url}"
+    );
+}
+
+#[test]
 fn open_project_ipc_loads_model_budgets_and_git_status_for_git_repo() {
     let tmp = create_temp_project(true);
     // Modify one tracked file so Git reports 1 modified file

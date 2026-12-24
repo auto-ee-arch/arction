@@ -11,6 +11,10 @@ description = "Arction offline-first desktop IDE for automotive E/E Architecture
 name = "arction_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

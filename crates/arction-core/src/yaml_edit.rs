@@ -117,15 +117,11 @@ fn is_safe_plain_scalar(s: &str) -> bool {
     ) {
         return false;
     }
-    if s.contains(": ")
+    !(s.contains(": ")
         || s.contains(":\t")
         || s.ends_with(':')
         || s.contains(" #")
-        || s.contains("\t#")
-    {
-        return false;
-    }
-    true
+        || s.contains("\t#"))
 }
 
 /// Render a `key: value` mapping entry at `indent` using `eol`.
@@ -241,10 +237,7 @@ fn should_render_as_block_scalar(s: &str) -> bool {
     // indentation indicators vary across sequence-dash vs mapping-line parents; double-quoting
     // round-trips leading whitespace losslessly across all YAML 1.2 parsers.
     let first_non_empty = s.split('\n').find(|l| !l.is_empty());
-    if first_non_empty.is_some_and(|l| l.starts_with(' ') || l.starts_with('\t')) {
-        return false;
-    }
-    true
+    !first_non_empty.is_some_and(|l| l.starts_with(' ') || l.starts_with('\t'))
 }
 
 fn render_key_value_with_prefix(

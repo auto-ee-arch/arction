@@ -59,6 +59,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

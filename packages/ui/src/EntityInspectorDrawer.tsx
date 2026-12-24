@@ -19,6 +19,7 @@ export interface EntityInspectorDrawerProps {
   traceChain: TraceabilityChain | null;
   onSelectEntity: (entityId: string) => void;
   onClose: () => void;
+  authoringContent?: import("react").ReactNode;
 }
 
 interface InspectedEntityInfo {
@@ -435,6 +436,7 @@ export function EntityInspectorDrawer({
   traceChain,
   onSelectEntity,
   onClose,
+  authoringContent,
 }: EntityInspectorDrawerProps) {
   const info = resolveInspectedEntity(model, entityId, activePowerMode);
   if (!info) {
@@ -476,6 +478,7 @@ export function EntityInspectorDrawer({
       </div>
 
       <div className="arction-inspector__body">
+        {authoringContent}
         {info.description && <p className="arction-inspector__desc">{info.description}</p>}
 
         <dl className="arction-inspector__meta">

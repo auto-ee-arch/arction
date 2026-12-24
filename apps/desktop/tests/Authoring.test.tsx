@@ -1,0 +1,740 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EditorView } from "@codemirror/view";
+import type { PagesModelBundle } from "@arction/ui";
+import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
+import { App } from "../src/App";
+import type {
+  DesktopBackend,
+  DesktopProjectSnapshot,
+  IpcFieldPatch,
+} from "../src/ipc";
+
+function createAuthoringFixtureBundle(): PagesModelBundle {
+  const base = createFixtureBundle();
+  base.model.functions[0].source_span = { start_line: 3, end_line: 5 };
+  base.model.interfaces[0].kind = "signal";
+  base.model.interfaces[0].payload_bytes = 64;
+  base.model.interfaces[0].rate_hz = 20;
+  base.model.interfaces[0].source_span = { start_line: 11, end_line: 19 };
+  base.model.nodes[0].source_span = { start_line: 2, end_line: 20 };
+  base.model.links[0].source_span = { start_line: 10, end_line: 17 };
+  base.model.power_channels[0].source_span = { start_line: 10, end_line: 18 };
+  return base;
+}
+
+function createAuthoringBackend(initialBundle: PagesModelBundle) {
+  let currentSnapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/authoring-arch",
+    bundle: structuredClone(initialBundle),
+    git_status: {
+      is_git_repo: true,
+      branch: "main",
+      modified_files: 0,
+      repo_root: "/workspace/authoring-arch",
+    },
+    loaded_at_ms: 1735036800000,
+  };
+
+  const patchEntityFields = vi.fn(
+    async (entityId: string, patches: IpcFieldPatch[]) => {
+      const next = structuredClone(currentSnapshot.bundle);
+      const iface = next.model.interfaces.find((i) => i.id === entityId);
+      if (iface) {
+        for (const p of patches) {
+          if (p.path.length === 1 && p.path[0] === "name" && p.op === "set") {
+            iface.name = String(p.value);
+          }
+          if (
+            p.path.length === 1 &&
+            p.path[0] === "payload_bytes" &&
+            p.op === "set"
+          ) {
+            iface.payload_bytes = Number(p.value);
+          }
+          if (p.path.length === 1 && p.path[0] === "rate_hz" && p.op === "set") {
+            iface.rate_hz = Number(p.value);
+          }
+        }
+      }
+      const fn = next.model.functions.find((f) => f.id === entityId);
+      if (fn) {
+        for (const p of patches) {
+          if (p.path.length === 1 && p.path[0] === "name" && p.op === "set") {
+            fn.name = String(p.value);
+          }
+          if (
+            p.path[0] === "compute_demand" &&
+            p.path[1] === "cpu_cores" &&
+            p.op === "set"
+          ) {
+            fn.compute_demand = {
+              ...(fn.compute_demand ?? {}),
+              cpu_cores: Number(p.value),
+            };
+          }
+        }
+      }
+      currentSnapshot = {
+        ...currentSnapshot,
+        bundle: next,
+        git_status: { ...currentSnapshot.git_status, modified_files: 1 },
+      };
+      return {
+        outcome: {
+          entity_id: entityId,
+          kind: "interface" as const,
+          file: "logical/adas.yaml",
+          span: { start_line: 15, end_line: 24 },
+        },
+        snapshot: currentSnapshot,
+      };
+    },
+  );
+
+  const createEntity = vi.fn(
+    async (
+      kind:
+        | "link"
+        | "power_channel"
+        | "interface"
+        | "function_allocation"
+        | "node"
+        | "network"
+        | "power_rail"
+        | "logical_function"
+        | "interface_route"
+        | "team"
+        | "domain",
+      data: Record<string, unknown>,
+    ) => {
+      const next = structuredClone(currentSnapshot.bundle);
+      if (kind === "interface") {
+        next.model.interfaces.push({
+          id: String(data.id),
+          name: String(data.name),
+          kind: (data.kind as "signal" | "service") ?? "service",
+          producer: String(data.producer ?? ""),
+          consumers: Array.isArray(data.consumers)
+            ? data.consumers.map(String)
+            : [],
+          avg_mbps:
+            typeof data.avg_mbps === "number" ? data.avg_mbps : undefined,
+          peak_mbps:
+            typeof data.peak_mbps === "number" ? data.peak_mbps : undefined,
+          domain: typeof data.domain === "string" ? data.domain : undefined,
+          source_file: "logical/adas.yaml",
+          source_span: { start_line: 26, end_line: 35 },
+        });
+      } else if (kind === "link") {
+        next.model.links.push({
+          id: String(data.id),
+          name: String(data.name),
+          from_node: String(data.from_node),
+          to_node: typeof data.to_node === "string" ? data.to_node : null,
+          network: typeof data.network === "string" ? data.network : null,
+          max_bandwidth_mbps:
+            typeof data.max_bandwidth_mbps === "number"
+              ? data.max_bandwidth_mbps
+              : null,
+          domain: typeof data.domain === "string" ? data.domain : undefined,
+          source_file: "physical/networks/eth.yaml",
+          source_span: { start_line: 20, end_line: 27 },
+        });
+        next.budgets.network.links[String(data.id)] = {
+          id: String(data.id),
+          avg_mbps: 10,
+          peak_mbps: 82,
+          max_bandwidth_mbps:
+            typeof data.max_bandwidth_mbps === "number"
+              ? data.max_bandwidth_mbps
+              : 100,
+          avg_utilization_pct: 10,
+          peak_utilization_pct: 82,
+          status: "warning",
+          interfaces: [],
+        };
+      } else if (kind === "power_channel") {
+        next.model.power_channels.push({
+          id: String(data.id),
+          name: String(data.name),
+          source: String(data.source),
+          targets: Array.isArray(data.targets) ? data.targets.map(String) : [],
+          max_current_a:
+            typeof data.max_current_a === "number" ? data.max_current_a : null,
+          mode_limits: {},
+          domain: typeof data.domain === "string" ? data.domain : undefined,
+          source_file: "physical/power/rails.yaml",
+          source_span: { start_line: 20, end_line: 27 },
+        });
+      } else if (kind === "function_allocation") {
+        next.model.function_allocations.push({
+          id: String(data.id),
+          function: String(data.function),
+          node: String(data.node),
+          partition:
+            typeof data.partition === "string" ? data.partition : null,
+          domain: typeof data.domain === "string" ? data.domain : undefined,
+          source_file: "allocations/compute.yaml",
+          source_span: { start_line: 15, end_line: 20 },
+        });
+      }
+      currentSnapshot = {
+        ...currentSnapshot,
+        bundle: next,
+        git_status: {
+          ...currentSnapshot.git_status,
+          modified_files: currentSnapshot.git_status.modified_files + 1,
+        },
+      };
+      return {
+        outcome: {
+          entity_id: String(data.id),
+          kind,
+          file: "logical/adas.yaml",
+          span: { start_line: 26, end_line: 35 },
+        },
+        snapshot: currentSnapshot,
+      };
+    },
+  );
+
+  const deleteEntity = vi.fn(async (entityId: string) => {
+    const next = structuredClone(currentSnapshot.bundle);
+    next.model.interfaces = next.model.interfaces.filter(
+      (i) => i.id !== entityId,
+    );
+    next.model.links = next.model.links.filter((l) => l.id !== entityId);
+    next.model.power_channels = next.model.power_channels.filter(
+      (c) => c.id !== entityId,
+    );
+    next.model.function_allocations = next.model.function_allocations.filter(
+      (a) => a.id !== entityId,
+    );
+    currentSnapshot = {
+      ...currentSnapshot,
+      bundle: next,
+    };
+    return {
+      outcome: {
+        entity_id: entityId,
+        kind: "interface" as const,
+        file: "logical/adas.yaml",
+      },
+      snapshot: currentSnapshot,
+    };
+  });
+
+  const updateComputePartition = vi.fn(async (nodeId, partition) => {
+    const next = structuredClone(currentSnapshot.bundle);
+    const node = next.model.nodes.find((n) => n.id === nodeId);
+    if (node) {
+      const idx = node.partitions.findIndex((p) => p.id === partition.id);
+      if (idx >= 0) {
+        node.partitions[idx] = partition;
+      }
+    }
+    currentSnapshot = { ...currentSnapshot, bundle: next };
+    return {
+      outcome: {
+        entity_id: nodeId,
+        kind: "node" as const,
+        file: "physical/nodes/compute.yaml",
+        span: { start_line: 2, end_line: 20 },
+      },
+      snapshot: currentSnapshot,
+    };
+  });
+
+  const upsertViewLayout = vi.fn(async (view, nodes) => {
+    const next = structuredClone(currentSnapshot.bundle);
+    next.layouts[view] = {
+      view,
+      nodes: { ...(next.layouts[view]?.nodes ?? {}), ...nodes },
+    };
+    currentSnapshot = { ...currentSnapshot, bundle: next };
+    return { layout: next.layouts[view], snapshot: currentSnapshot };
+  });
+
+  const resetViewLayout = vi.fn(async (view) => {
+    const next = structuredClone(currentSnapshot.bundle);
+    delete next.layouts[view];
+    currentSnapshot = { ...currentSnapshot, bundle: next };
+    return { removed: true, snapshot: currentSnapshot };
+  });
+
+  const files = new Map<string, string>([
+    [
+      "arction.yaml",
+      "schema_version: 1\nproject:\n  id: demo-zonal\n  name: Demo Zonal Vehicle E/E\n",
+    ],
+    [
+      "logical/adas.yaml",
+      [
+        "# ADAS logical contracts",
+        "functions:",
+        "  - id: fn-perception",
+        "    name: Front Perception",
+        "    domain: domain-adas",
+        "  - id: fn-planning",
+        "    name: Path Planning",
+        "    domain: domain-adas",
+        "",
+        "interfaces:",
+        "  - id: if-objects",
+        "    name: Detected Objects",
+        "    kind: signal",
+        "    domain: domain-adas",
+        "    producer: fn-perception",
+        "    consumers:",
+        "      - fn-planning",
+        "    payload_bytes: 64",
+        "    rate_hz: 20",
+        "",
+      ].join("\n"),
+    ],
+    [
+      "physical/nodes/compute.yaml",
+      "nodes:\n  - id: node-ccu\n    name: Central Compute Unit\n    kind: central_compute\n",
+    ],
+  ]);
+
+  const readProjectFile = vi.fn(async (relPath: string) => ({
+    rel_path: relPath,
+    content: files.get(relPath) ?? `# ${relPath}\n`,
+  }));
+
+  const writeProjectFile = vi.fn(async (relPath: string, content: string) => {
+    files.set(relPath, content);
+    const next = structuredClone(currentSnapshot.bundle);
+    const nameMatch = content.match(/name:\s*(.+)/);
+    if (relPath === "logical/adas.yaml" && nameMatch) {
+      next.model.functions[0].name = nameMatch[1].trim();
+    }
+    currentSnapshot = {
+      ...currentSnapshot,
+      bundle: next,
+      git_status: {
+        ...currentSnapshot.git_status,
+        modified_files: currentSnapshot.git_status.modified_files + 1,
+      },
+    };
+    return {
+      rel_path: relPath,
+      content,
+      snapshot: currentSnapshot,
+    };
+  });
+
+  const backend: DesktopBackend = {
+    getInitialProjectPath: vi.fn(async () => "/workspace/authoring-arch"),
+    pickProjectDirectory: vi.fn(async () => null),
+    openProject: vi.fn(async () => currentSnapshot),
+    reloadProject: vi.fn(async () => currentSnapshot),
+    getGitStatus: vi.fn(async () => currentSnapshot.git_status),
+    closeProject: vi.fn(async () => {}),
+    onProjectReloaded: vi.fn(async () => () => {}),
+    patchEntityFields,
+    updateComputePartition,
+    createEntity,
+    deleteEntity,
+    upsertViewLayout,
+    resetViewLayout,
+    readProjectFile,
+    writeProjectFile,
+  };
+
+  return {
+    backend,
+    patchEntityFields,
+    updateComputePartition,
+    createEntity,
+    deleteEntity,
+    upsertViewLayout,
+    resetViewLayout,
+    readProjectFile,
+    writeProjectFile,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
+  it("opens an editable structured inspector form with typed unit-suffixed fields, validates inputs, and sends minimal field patches via IPC", async () => {
+    const { backend, patchEntityFields } = createAuthoringBackend(
+      createAuthoringFixtureBundle(),
+    );
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // Select Interface if-objects from Explorer
+    const explorer = screen.getByTestId("search-results");
+    fireEvent.click(
+      within(explorer).getByRole("button", { name: /Detected Objects/i }),
+    );
+
+    const inspector = screen.getByTestId("entity-inspector");
+    const form = within(inspector).getByTestId("entity-authoring-form");
+
+    // Validation rejects negative unit-suffixed value without calling IPC
+    const rateInput = within(form).getByLabelText(/rate_hz/i) as HTMLInputElement;
+    fireEvent.change(rateInput, { target: { value: "-5" } });
+    fireEvent.click(within(form).getByRole("button", { name: /save changes/i }));
+
+    expect(within(form).getByRole("alert").textContent).toMatch(/rate_hz/i);
+    expect(patchEntityFields).not.toHaveBeenCalled();
+
+    // Valid edit sends ONLY changed typed unit-suffixed fields via patchEntityFields
+    fireEvent.change(rateInput, { target: { value: "50" } });
+    const payloadInput = within(form).getByLabelText(
+      /payload_bytes/i,
+    ) as HTMLInputElement;
+    fireEvent.change(payloadInput, { target: { value: "128" } });
+    fireEvent.click(within(form).getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("if-objects", [
+        { path: ["payload_bytes"], op: "set", value: 128 },
+        { path: ["rate_hz"], op: "set", value: 50 },
+      ]);
+    });
+  });
+
+  it("creates and deletes Links, PowerChannels, Interfaces, and Allocations directly in the UI with live Budget updates", async () => {
+    const { backend, createEntity, deleteEntity } = createAuthoringBackend(
+      createAuthoringFixtureBundle(),
+    );
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // 1) Communication Topology: create a Link -> Budget dashboard updates immediately
+    fireEvent.click(screen.getByRole("button", { name: /\+ add link/i }));
+    const linkDialog = screen.getByRole("dialog", { name: /create link/i });
+    fireEvent.change(within(linkDialog).getByLabelText(/^id$/i), {
+      target: { value: "link-radar-eth" },
+    });
+    fireEvent.change(within(linkDialog).getByLabelText(/^name$/i), {
+      target: { value: "Radar Direct Ethernet" },
+    });
+    fireEvent.change(within(linkDialog).getByLabelText(/from_node/i), {
+      target: { value: "node-front-radar" },
+    });
+    fireEvent.change(within(linkDialog).getByLabelText(/to_node/i), {
+      target: { value: "node-ccu" },
+    });
+    fireEvent.change(within(linkDialog).getByLabelText(/max_bandwidth_mbps/i), {
+      target: { value: "100" },
+    });
+    fireEvent.click(within(linkDialog).getByRole("button", { name: /create/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "link",
+        expect.objectContaining({
+          id: "link-radar-eth",
+          from_node: "node-front-radar",
+          to_node: "node-ccu",
+          max_bandwidth_mbps: 100,
+        }),
+      );
+    });
+
+    // Live Budget dashboard immediately shows the newly created warning link
+    const dashboard = screen.getByTestId("budget-dashboard");
+    await waitFor(() => {
+      expect(within(dashboard).getByText("link-radar-eth")).toBeTruthy();
+    });
+
+    // 2) Logical Interfaces: create an Interface, then delete it from the inspector
+    fireEvent.click(screen.getByRole("tab", { name: "Logical Interfaces" }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add interface/i }));
+    const ifaceDialog = screen.getByRole("dialog", {
+      name: /create interface/i,
+    });
+    fireEvent.change(within(ifaceDialog).getByLabelText(/^id$/i), {
+      target: { value: "if-control-cmd" },
+    });
+    fireEvent.change(within(ifaceDialog).getByLabelText(/^name$/i), {
+      target: { value: "Control Command" },
+    });
+    fireEvent.change(within(ifaceDialog).getByLabelText(/producer/i), {
+      target: { value: "fn-planning" },
+    });
+    fireEvent.change(within(ifaceDialog).getByLabelText(/consumer/i), {
+      target: { value: "fn-perception" },
+    });
+    fireEvent.change(within(ifaceDialog).getByLabelText(/peak_mbps/i), {
+      target: { value: "12.5" },
+    });
+    fireEvent.click(
+      within(ifaceDialog).getByRole("button", { name: /create/i }),
+    );
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "interface",
+        expect.objectContaining({
+          id: "if-control-cmd",
+          producer: "fn-planning",
+          consumers: ["fn-perception"],
+          peak_mbps: 12.5,
+        }),
+      );
+    });
+
+    // Delete the newly created Interface from the inspector
+    const inspector = await screen.findByTestId("entity-inspector");
+    fireEvent.click(within(inspector).getByRole("button", { name: /delete/i }));
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("if-control-cmd");
+    });
+
+    // 3) Power Topology: create a PowerChannel
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /\+ add powerchannel/i }),
+    );
+    const powerDialog = screen.getByRole("dialog", {
+      name: /create powerchannel/i,
+    });
+    fireEvent.change(within(powerDialog).getByLabelText(/^id$/i), {
+      target: { value: "ch-radar-aux" },
+    });
+    fireEvent.change(within(powerDialog).getByLabelText(/^name$/i), {
+      target: { value: "Radar Aux Supply" },
+    });
+    fireEvent.change(within(powerDialog).getByLabelText(/source/i), {
+      target: { value: "rail-12v" },
+    });
+    fireEvent.change(within(powerDialog).getByLabelText(/target/i), {
+      target: { value: "node-front-radar" },
+    });
+    fireEvent.change(within(powerDialog).getByLabelText(/max_current_a/i), {
+      target: { value: "5" },
+    });
+    fireEvent.click(
+      within(powerDialog).getByRole("button", { name: /create/i }),
+    );
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "power_channel",
+        expect.objectContaining({
+          id: "ch-radar-aux",
+          source: "rail-12v",
+          targets: ["node-front-radar"],
+          max_current_a: 5,
+        }),
+      );
+    });
+
+    // 4) Allocation & Load: create a FunctionAllocation (LogicalFunction -> Node/ComputePartition)
+    fireEvent.click(screen.getByRole("tab", { name: "Allocation & Load" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /\+ add allocation/i }),
+    );
+    const allocDialog = screen.getByRole("dialog", {
+      name: /create allocation/i,
+    });
+    fireEvent.change(within(allocDialog).getByLabelText(/^id$/i), {
+      target: { value: "alloc-backup" },
+    });
+    fireEvent.change(within(allocDialog).getByLabelText(/logicalfunction/i), {
+      target: { value: "fn-planning" },
+    });
+    fireEvent.change(within(allocDialog).getByLabelText(/target node/i), {
+      target: { value: "node-ccu" },
+    });
+    fireEvent.change(within(allocDialog).getByLabelText(/computepartition/i), {
+      target: { value: "part-adas-soc" },
+    });
+    fireEvent.click(
+      within(allocDialog).getByRole("button", { name: /create/i }),
+    );
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "function_allocation",
+        expect.objectContaining({
+          id: "alloc-backup",
+          function: "fn-planning",
+          node: "node-ccu",
+          partition: "part-adas-soc",
+        }),
+      );
+    });
+  });
+
+  it("edits a ComputePartition via updateComputePartition and resets decoupled view layout without touching semantic YAML", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.layouts.communication = {
+      view: "communication",
+      nodes: {
+        "node-ccu": { x: 240, y: 180 },
+      },
+    };
+    const {
+      backend,
+      updateComputePartition,
+      patchEntityFields,
+      resetViewLayout,
+    } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // Reset Auto-Layout button is enabled because communication has layout overrides
+    const resetBtn = screen.getByTestId(
+      "reset-layout-communication",
+    ) as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(false);
+
+    fireEvent.click(resetBtn);
+    await waitFor(() => {
+      expect(resetViewLayout).toHaveBeenCalledWith("communication");
+    });
+    expect(patchEntityFields).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("reset-layout-communication") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+
+    // Edit nested ComputePartition part-adas-soc
+    const explorer = screen.getByTestId("search-results");
+    fireEvent.click(
+      within(explorer).getByRole("button", { name: /ADAS SoC/i }),
+    );
+    const form = screen.getByTestId("entity-authoring-form");
+    fireEvent.change(within(form).getByLabelText(/cpu_cores/i), {
+      target: { value: "16" },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", { name: /save changes/i }),
+    );
+
+    await waitFor(() => {
+      expect(updateComputePartition).toHaveBeenCalledWith(
+        "node-ccu",
+        expect.objectContaining({
+          id: "part-adas-soc",
+          compute_capacity: expect.objectContaining({ cpu_cores: 16 }),
+        }),
+      );
+    });
+  });
+
+  it("opens collapsible CodeMirror 6 YAML pane synced to selected entity source file and line, saves direct YAML edits, and avoids reload loops", async () => {
+    const { backend, readProjectFile, writeProjectFile } =
+      createAuthoringBackend(createAuthoringFixtureBundle());
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // YAML pane is collapsed by default
+    expect(screen.queryByTestId("yaml-editor-surface")).toBeNull();
+
+    // Select Interface if-objects and click "View in YAML"
+    const explorer = screen.getByTestId("search-results");
+    fireEvent.click(
+      within(explorer).getByRole("button", { name: /Detected Objects/i }),
+    );
+    const inspector = screen.getByTestId("entity-inspector");
+    fireEvent.click(
+      within(inspector).getByRole("button", { name: /view in yaml/i }),
+    );
+
+    // CodeMirror 6 YAML pane opens on logical/adas.yaml highlighting lines 11-19
+    const pane = await screen.findByTestId("yaml-source-pane");
+    expect(within(pane).getByTestId("yaml-editor-surface")).toBeTruthy();
+    await waitFor(() => {
+      expect(readProjectFile).toHaveBeenCalledWith("logical/adas.yaml");
+      expect(within(pane).getByTestId("yaml-active-span").textContent).toContain(
+        "L11–L19",
+      );
+    });
+
+    // CodeMirror rendered the YAML content and highlighted the active entity lines
+    expect(pane.querySelector(".cm-editor")).toBeTruthy();
+    await waitFor(() => {
+      expect(pane.querySelectorAll(".arction-cm-entity-line").length).toBeGreaterThan(0);
+    });
+
+    // Directly edit YAML inside CodeMirror 6 and click Save YAML
+    const cmContent = pane.querySelector(".cm-content") as HTMLElement;
+    expect(cmContent.textContent).toContain("id: if-objects");
+    const cmView = EditorView.findFromDOM(cmContent);
+    expect(cmView).not.toBeNull();
+    const docText = cmView!.state.doc.toString();
+    const updatedText = docText.replace(
+      "name: Front Perception",
+      "name: Front Perception Edited In YAML",
+    );
+    cmView!.dispatch({
+      changes: { from: 0, to: docText.length, insert: updatedText },
+    });
+
+    await waitFor(() => {
+      expect(within(pane).getByTestId("yaml-dirty-indicator")).toBeTruthy();
+    });
+    const saveYamlBtn = within(pane).getByRole("button", {
+      name: /save yaml/i,
+    }) as HTMLButtonElement;
+    expect(saveYamlBtn.disabled).toBe(false);
+    fireEvent.click(saveYamlBtn);
+
+    await waitFor(() => {
+      expect(writeProjectFile).toHaveBeenCalledTimes(1);
+      expect(writeProjectFile).toHaveBeenCalledWith(
+        "logical/adas.yaml",
+        updatedText,
+      );
+    });
+    // Canvas/Explorer immediately reflects the saved YAML edit
+    expect(
+      within(explorer).getByText("Front Perception Edited In YAML"),
+    ).toBeTruthy();
+    expect(within(pane).queryByTestId("yaml-dirty-indicator")).toBeNull();
+
+    // Collapse and re-expand via the YAML pane toggle button
+    const paneToggle = within(pane).getByRole("button", {
+      name: /yaml source/i,
+    });
+    fireEvent.click(paneToggle);
+    expect(screen.queryByTestId("yaml-editor-surface")).toBeNull();
+    fireEvent.click(paneToggle);
+    await screen.findByTestId("yaml-editor-surface");
+
+    // Ensure no additional writes happened after save/toggle (zero reload loops)
+    expect(writeProjectFile).toHaveBeenCalledTimes(1);
+  });
+});

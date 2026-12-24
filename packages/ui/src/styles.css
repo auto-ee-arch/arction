@@ -193,6 +193,13 @@ body,
   font-weight: 600;
 }
 
+.arction-view-bar__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .arction-view-stats {
   font-size: 12px;
 }

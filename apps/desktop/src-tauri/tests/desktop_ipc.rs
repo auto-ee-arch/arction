@@ -569,3 +569,492 @@ fn live_reload_observes_parent_git_repo_branch_switch_for_nested_project() {
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
+
+fn git_stdout(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn patch_entity_fields_preserves_comments_produces_minimal_git_diff_and_rejects_visual_coords() {
+    let tmp = create_temp_project(true);
+    // Add human comments to logical/adas.yaml and commit baseline
+    let adas_path = tmp.path().join("logical/adas.yaml");
+    let commented = "# ADAS logical contracts\nfunctions:\n  # Core perception pipeline\n  - id: fn-perception\n    name: Perception # inline comment\n    domain: domain-adas\n  - id: fn-planning\n    name: Planning\n    domain: domain-adas\ninterfaces:\n  - id: if-object-list\n    name: Object List\n    kind: service\n    domain: domain-adas\n    producer: fn-perception\n    consumers:\n      - fn-planning\n    avg_mbps: 10.0\n    peak_mbps: 20.0\n";
+    fs::write(&adas_path, commented).unwrap();
+    run_git(tmp.path(), &["add", "."]);
+    run_git(tmp.path(), &["commit", "-m", "Add comments to adas.yaml"]);
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .expect("open_project should succeed");
+
+    // Patch typed unit-suffixed fields on if-object-list via IPC
+    let res = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "if-object-list",
+            "patches": [
+                { "path": ["peak_mbps"], "op": "set", "value": 45.5 },
+                { "path": ["description"], "op": "set", "value": "High-rate object list" }
+            ]
+        }),
+    )
+    .expect("patch_entity_fields should succeed");
+
+    let snapshot: DesktopProjectSnapshot =
+        serde_json::from_value(res["snapshot"].clone()).expect("valid snapshot in mutation response");
+    assert_eq!(res["outcome"]["entity_id"], json!("if-object-list"));
+    assert_eq!(res["outcome"]["file"], json!("logical/adas.yaml"));
+    assert_eq!(snapshot.git_status.modified_files, 1);
+
+    let updated_iface = snapshot
+        .bundle
+        .model
+        .interfaces
+        .iter()
+        .find(|i| i.item.id == "if-object-list")
+        .expect("updated interface present");
+    assert_eq!(updated_iface.item.peak_mbps, Some(45.5));
+    assert_eq!(
+        updated_iface.item.description.as_deref(),
+        Some("High-rate object list")
+    );
+
+    // Verify comments preserved and git diff only touches logical/adas.yaml with minimal lines
+    let disk_yaml = fs::read_to_string(&adas_path).unwrap();
+    assert!(disk_yaml.contains("# ADAS logical contracts"));
+    assert!(disk_yaml.contains("# Core perception pipeline"));
+    assert!(disk_yaml.contains("# inline comment"));
+    assert!(!disk_yaml.contains("\n    x:"));
+
+    let changed_files = git_stdout(tmp.path(), &["diff", "--name-only"]);
+    assert_eq!(changed_files.trim(), "logical/adas.yaml");
+    let diff = git_stdout(tmp.path(), &["diff", "--unified=0"]);
+    assert!(diff.contains("-    peak_mbps: 20.0"));
+    assert!(diff.contains("+    peak_mbps: 45.5"));
+    assert!(diff.contains("+    description: High-rate object list"));
+    assert!(!diff.contains("fn-perception"));
+
+    // Reject visual coordinate fields in semantic YAML
+    let err_raw = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "fn-perception",
+            "patches": [
+                { "path": ["x"], "op": "set", "value": 100 }
+            ]
+        }),
+    )
+    .expect_err("visual coordinates must be rejected in semantic YAML");
+    let err: DesktopCommandError =
+        serde_json::from_value(err_raw).expect("structured DesktopCommandError");
+    assert_eq!(err.code, DesktopErrorCode::MutationError);
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn create_delete_relations_and_update_partition_recalculate_budgets_with_minimal_diff() {
+    let tmp = create_temp_project(true);
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .expect("open_project should succeed");
+
+    // 1) Update ComputePartition capacity on node-ccu/part-soc & patch fn-perception demand -> compute budget updates
+    let part_res = invoke_ipc(
+        &webview,
+        "update_compute_partition",
+        json!({
+            "nodeId": "node-ccu",
+            "partition": {
+                "id": "part-soc",
+                "name": "Application SoC v2",
+                "compute_capacity": { "cpu_cores": 8.0, "ram_mb": 16384.0 }
+            }
+        }),
+    )
+    .expect("update_compute_partition should succeed");
+    let part_snap: DesktopProjectSnapshot =
+        serde_json::from_value(part_res["snapshot"].clone()).unwrap();
+    let ccu_node = part_snap
+        .bundle
+        .model
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-ccu")
+        .unwrap();
+    assert_eq!(ccu_node.item.partitions[0].name, "Application SoC v2");
+    assert_eq!(
+        ccu_node.item.partitions[0]
+            .compute_capacity
+            .as_ref()
+            .and_then(|c| c.cpu_cores),
+        Some(8.0)
+    );
+
+    // 2) Create a new Node so we can create cross-node Link, PowerChannel, Interface, and Allocation
+    let create_node = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "node",
+            "data": {
+                "id": "node-zone-front",
+                "name": "Front Zone Controller",
+                "kind": "zone_controller",
+                "domain": "domain-platform",
+                "voltage_v": 12.0,
+                "power_draw": {
+                    "normal": { "power_w": 24.0 }
+                }
+            }
+        }),
+    )
+    .expect("create node should succeed");
+    assert_eq!(
+        create_node["outcome"]["file"],
+        json!("physical/nodes/compute.yaml")
+    );
+
+    // 3) Create a Link connecting node-zone-front -> net-eth-backbone
+    let create_link = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "link",
+            "data": {
+                "id": "link-zone-front-eth",
+                "name": "Front Zone Ethernet Link",
+                "from_node": "node-zone-front",
+                "network": "net-eth-backbone",
+                "max_bandwidth_mbps": 100.0,
+                "domain": "domain-platform"
+            }
+        }),
+    )
+    .expect("create link should succeed");
+    assert_eq!(
+        create_link["outcome"]["file"],
+        json!("physical/networks/backbone.yaml")
+    );
+
+    // 4) Create a PowerChannel feeding node-zone-front -> power budget updates immediately
+    let create_ch = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "power_channel",
+            "data": {
+                "id": "ch-zone-front",
+                "name": "Front Zone Supply",
+                "source": "rail-12v-main",
+                "targets": ["node-zone-front"],
+                "max_current_a": 10.0,
+                "domain": "domain-platform"
+            }
+        }),
+    )
+    .expect("create power_channel should succeed");
+    let power_snap: DesktopProjectSnapshot =
+        serde_json::from_value(create_ch["snapshot"].clone()).unwrap();
+    let ch_util = power_snap
+        .bundle
+        .budgets
+        .power
+        .channels
+        .get("ch-zone-front")
+        .expect("new power channel should appear in recalculated power budget");
+    assert_eq!(ch_util.modes["normal"].power_w, 24.0);
+
+    // 5) Create a LogicalFunction, allocate it to node-zone-front, and create an Interface -> network budget updates
+    invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "logical_function",
+            "data": {
+                "id": "fn-radar-drv",
+                "name": "Radar Driver",
+                "domain": "domain-adas",
+                "compute_demand": { "cpu_cores": 2.0, "ram_mb": 512.0 }
+            }
+        }),
+    )
+    .expect("create logical_function should succeed");
+
+    invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "function_allocation",
+            "data": {
+                "id": "alloc-radar-drv",
+                "function": "fn-radar-drv",
+                "node": "node-zone-front",
+                "domain": "domain-adas"
+            }
+        }),
+    )
+    .expect("create function_allocation should succeed");
+
+    let create_iface = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "interface",
+            "data": {
+                "id": "if-radar-detections",
+                "name": "Radar Detections",
+                "kind": "service",
+                "producer": "fn-radar-drv",
+                "consumers": ["fn-perception"],
+                "avg_mbps": 40.0,
+                "peak_mbps": 80.0,
+                "domain": "domain-adas"
+            }
+        }),
+    )
+    .expect("create interface should succeed");
+    let iface_snap: DesktopProjectSnapshot =
+        serde_json::from_value(create_iface["snapshot"].clone()).unwrap();
+    let link_util = iface_snap
+        .bundle
+        .budgets
+        .network
+        .links
+        .get("link-zone-front-eth")
+        .expect("link utilization should be computed");
+    assert_eq!(link_util.peak_mbps, 80.0);
+    assert_eq!(link_util.status, CheckStatus::Warning);
+
+    // 6) Delete the created Interface -> link bandwidth drops back to 0 and status returns to Ok
+    let delete_iface = invoke_ipc(
+        &webview,
+        "delete_entity",
+        json!({ "entityId": "if-radar-detections" }),
+    )
+    .expect("delete_entity should succeed");
+    assert_eq!(delete_iface["outcome"]["entity_id"], json!("if-radar-detections"));
+    let post_delete_snap: DesktopProjectSnapshot =
+        serde_json::from_value(delete_iface["snapshot"].clone()).unwrap();
+    let link_util_after = post_delete_snap
+        .bundle
+        .budgets
+        .network
+        .links
+        .get("link-zone-front-eth")
+        .unwrap();
+    assert_eq!(link_util_after.peak_mbps, 0.0);
+    assert_eq!(link_util_after.status, CheckStatus::Ok);
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn upsert_and_reset_view_layout_only_touch_decoupled_layout_files_never_semantic_yaml() {
+    let tmp = create_temp_project(true);
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .expect("open_project should succeed");
+
+    // Save coordinates across logical and communication views
+    let upsert_res = invoke_ipc(
+        &webview,
+        "upsert_view_layout",
+        json!({
+            "view": "logical",
+            "nodes": {
+                "fn-perception": { "x": 140.0, "y": 260.0 },
+                "fn-planning": { "x": 520.0, "y": 260.0 }
+            }
+        }),
+    )
+    .expect("upsert_view_layout should succeed");
+
+    let snap: DesktopProjectSnapshot =
+        serde_json::from_value(upsert_res["snapshot"].clone()).unwrap();
+    let logical_layout = snap
+        .bundle
+        .layouts
+        .get("logical")
+        .expect("logical layout should be loaded in snapshot");
+    assert_eq!(logical_layout.nodes["fn-perception"].x, 140.0);
+    assert_eq!(logical_layout.nodes["fn-perception"].y, 260.0);
+    assert_eq!(logical_layout.nodes["fn-planning"].x, 520.0);
+
+    // Semantic YAML files remain 100% untouched in git status/diff
+    assert_eq!(git_stdout(tmp.path(), &["diff", "--name-only"]).trim(), "");
+    let untracked = git_stdout(tmp.path(), &["status", "--porcelain"]);
+    assert!(
+        untracked.contains(".arction/"),
+        "expected only .arction layout file to be created, got: {untracked}"
+    );
+    assert!(tmp.path().join(".arction/views/logical.layout.yaml").is_file());
+
+    // Reset auto-layout removes .arction/views/logical.layout.yaml
+    let reset_res = invoke_ipc(
+        &webview,
+        "reset_view_layout",
+        json!({ "view": "logical" }),
+    )
+    .expect("reset_view_layout should succeed");
+    assert_eq!(reset_res["removed"], json!(true));
+    let after_reset: DesktopProjectSnapshot =
+        serde_json::from_value(reset_res["snapshot"].clone()).unwrap();
+    assert!(!after_reset.bundle.layouts.contains_key("logical"));
+    assert!(!tmp.path().join(".arction/views/logical.layout.yaml").exists());
+    assert_eq!(git_stdout(tmp.path(), &["diff", "--name-only"]).trim(), "");
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while_preserving_external_reload() {
+    let tmp = create_temp_project(true);
+    let (app, webview) = build_test_app(None);
+
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        if let Ok(parsed) = serde_json::from_str::<DesktopReloadEvent>(event.payload()) {
+            let _ = tx.send(parsed);
+        }
+    });
+
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .expect("open_project should succeed");
+
+    // 1) Reject path traversal outside project root
+    let traversal_err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "read_project_file",
+            json!({ "relPath": "../outside.yaml" }),
+        )
+        .expect_err("path traversal must fail"),
+    )
+    .unwrap();
+    assert_eq!(traversal_err.code, DesktopErrorCode::FileError);
+
+    // 2) Read logical/adas.yaml via IPC
+    let read_res = invoke_ipc(
+        &webview,
+        "read_project_file",
+        json!({ "relPath": "logical/adas.yaml" }),
+    )
+    .expect("read_project_file should succeed");
+    assert_eq!(read_res["rel_path"], json!("logical/adas.yaml"));
+    let original_yaml = read_res["content"].as_str().unwrap().to_string();
+    assert!(original_yaml.contains("id: fn-perception"));
+
+    // 3) Reject syntactically invalid YAML on write_project_file without corrupting disk
+    let syntax_err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "write_project_file",
+            json!({
+                "relPath": "logical/adas.yaml",
+                "content": "functions:\n  - id: [unclosed\n"
+            }),
+        )
+        .expect_err("invalid YAML syntax must fail"),
+    )
+    .unwrap();
+    assert_eq!(syntax_err.code, DesktopErrorCode::FileError);
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("logical/adas.yaml")).unwrap(),
+        original_yaml
+    );
+
+    // 4) Direct valid YAML edit via write_project_file updates model immediately AND suppresses watcher echo
+    let edited_yaml = original_yaml.replace("name: Perception", "name: Front Perception Direct");
+    let write_res = invoke_ipc(
+        &webview,
+        "write_project_file",
+        json!({
+            "relPath": "logical/adas.yaml",
+            "content": edited_yaml
+        }),
+    )
+    .expect("write_project_file should succeed");
+    let write_snap: DesktopProjectSnapshot =
+        serde_json::from_value(write_res["snapshot"].clone()).unwrap();
+    assert!(write_snap
+        .bundle
+        .model
+        .functions
+        .iter()
+        .any(|f| f.item.id == "fn-perception" && f.item.name == "Front Perception Direct"));
+
+    // Also perform a patch_entity_fields + upsert_view_layout self-write
+    invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "fn-planning",
+            "patches": [{ "path": ["name"], "op": "set", "value": "Motion Planning" }]
+        }),
+    )
+    .expect("patch_entity_fields should succeed");
+    invoke_ipc(
+        &webview,
+        "upsert_view_layout",
+        json!({
+            "view": "logical",
+            "nodes": { "fn-perception": { "x": 88.0, "y": 144.0 } }
+        }),
+    )
+    .expect("upsert_view_layout should succeed");
+
+    // Wait past debounce window (60ms in test app): self-writes must NOT emit reload loop events!
+    assert!(
+        rx.recv_timeout(Duration::from_millis(250)).is_err(),
+        "desktop self-writes must not echo back as live reload events"
+    );
+
+    // 5) An external editor modifying the SAME file still triggers live reload immediately!
+    let external_yaml = fs::read_to_string(tmp.path().join("logical/adas.yaml"))
+        .unwrap()
+        .replace("name: Front Perception Direct", "name: Perception From VS Code");
+    fs::write(tmp.path().join("logical/adas.yaml"), &external_yaml).unwrap();
+
+    let reloaded = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(
+            ev,
+            DesktopReloadEvent::Reloaded { snapshot, .. }
+                if snapshot.bundle.model.functions.iter().any(|f| f.item.name == "Perception From VS Code")
+        )
+    });
+    assert!(matches!(reloaded, DesktopReloadEvent::Reloaded { .. }));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

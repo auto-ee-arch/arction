@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
@@ -8,7 +8,7 @@ import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { NodeLayout, PagesModelBundle } from "./types";
 import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
@@ -32,6 +32,21 @@ export { PowerTopologyView } from "./PowerTopologyView";
 export type ArctionShellMode = "readonly" | "desktop";
 export type ArctionViewId = "logical" | "communication" | "power" | "allocation";
 
+export interface CanvasConnectRequest {
+  view: ArctionViewId;
+  sourceId: string;
+  targetId: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+export interface InspectorAuthoringContext {
+  model: PagesModelBundle;
+  entityId: string;
+  activePowerMode: string;
+  onSelectEntity: (entityId: string | null) => void;
+}
+
 const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
   { id: "logical", label: "Logical Interfaces" },
   { id: "communication", label: "Communication Topology" },
@@ -50,6 +65,17 @@ export interface ArctionShellProps {
   noticeBanner?: ReactNode;
   emptyState?: ReactNode;
   statusBar?: ReactNode;
+  bottomPane?: ReactNode;
+  selectedEntityId?: string | null;
+  onSelectedEntityChange?: (entityId: string | null) => void;
+  onActiveViewChange?: (view: ArctionViewId) => void;
+  renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
+  renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
+  onSaveNodeLayouts?: (
+    view: ArctionViewId,
+    updates: Record<string, NodeLayout>,
+  ) => void;
+  onCanvasConnect?: (request: CanvasConnectRequest) => void;
 }
 
 export function ArctionShell({
@@ -63,13 +89,34 @@ export function ArctionShell({
   noticeBanner,
   emptyState,
   statusBar,
+  bottomPane,
+  selectedEntityId: controlledSelectedEntityId,
+  onSelectedEntityChange,
+  onActiveViewChange,
+  renderViewToolbarActions,
+  renderInspectorAuthoring,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: ArctionShellProps) {
   const [activeView, setActiveView] = useState<ArctionViewId>(initialView);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDomain, setSelectedDomain] = useState("");
   const [selectedTeam, setSelectedTeam] = useState("");
-  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
+    useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+
+  const isSelectionControlled = controlledSelectedEntityId !== undefined;
+  const selectedEntityId = isSelectionControlled
+    ? controlledSelectedEntityId
+    : uncontrolledSelectedEntityId;
+
+  const setSelectedEntityId = (nextId: string | null) => {
+    if (!isSelectionControlled) {
+      setUncontrolledSelectedEntityId(nextId);
+    }
+    onSelectedEntityChange?.(nextId);
+  };
 
   const entityIndex = useMemo(
     () => (model ? buildEntityIndex(model) : []),
@@ -84,6 +131,24 @@ export function ArctionShell({
       ? selectedEntityId
       : null;
   }, [selectedEntityId, model, entityIndex]);
+
+  useEffect(() => {
+    if (selectedEntityId !== effectiveSelectedEntityId) {
+      if (!isSelectionControlled) {
+        setUncontrolledSelectedEntityId(effectiveSelectedEntityId);
+      }
+      onSelectedEntityChange?.(effectiveSelectedEntityId);
+    }
+  }, [
+    selectedEntityId,
+    effectiveSelectedEntityId,
+    isSelectionControlled,
+    onSelectedEntityChange,
+  ]);
+
+  useEffect(() => {
+    onActiveViewChange?.(activeView);
+  }, [activeView, onActiveViewChange]);
 
   const effectiveSelectedDomain = useMemo(() => {
     if (!selectedDomain || !model) {
@@ -267,32 +332,35 @@ export function ArctionShell({
                 </button>
               ))}
             </div>
-            <span className="arction-muted arction-view-stats">
-              {activeView === "logical" && (
-                <>
-                  {model.model.functions.length} LogicalFunctions ·{" "}
-                  {model.model.interfaces.length} Interfaces
-                </>
-              )}
-              {activeView === "communication" && (
-                <>
-                  {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
-                  {model.model.links.length} Links
-                </>
-              )}
-              {activeView === "power" && (
-                <>
-                  {model.model.power_rails.length} PowerRails ·{" "}
-                  {model.model.power_channels.length} PowerChannels
-                </>
-              )}
-              {activeView === "allocation" && (
-                <>
-                  {model.model.nodes.length} Nodes ·{" "}
-                  {model.model.function_allocations.length} Allocations
-                </>
-              )}
-            </span>
+            <div className="arction-view-bar__right">
+              {mode === "desktop" && renderViewToolbarActions?.(activeView)}
+              <span className="arction-muted arction-view-stats">
+                {activeView === "logical" && (
+                  <>
+                    {model.model.functions.length} LogicalFunctions ·{" "}
+                    {model.model.interfaces.length} Interfaces
+                  </>
+                )}
+                {activeView === "communication" && (
+                  <>
+                    {model.model.nodes.length} Nodes · {model.model.networks.length} Networks ·{" "}
+                    {model.model.links.length} Links
+                  </>
+                )}
+                {activeView === "power" && (
+                  <>
+                    {model.model.power_rails.length} PowerRails ·{" "}
+                    {model.model.power_channels.length} PowerChannels
+                  </>
+                )}
+                {activeView === "allocation" && (
+                  <>
+                    {model.model.nodes.length} Nodes ·{" "}
+                    {model.model.function_allocations.length} Allocations
+                  </>
+                )}
+              </span>
+            </div>
           </div>
 
           {activeView === "communication" && (
@@ -303,6 +371,16 @@ export function ArctionShell({
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
+              onSaveNodeLayouts={
+                mode === "desktop" && onSaveNodeLayouts
+                  ? (updates) => onSaveNodeLayouts("communication", updates)
+                  : undefined
+              }
+              onCanvasConnect={
+                mode === "desktop" && onCanvasConnect
+                  ? (req) => onCanvasConnect({ ...req, view: "communication" })
+                  : undefined
+              }
             />
           )}
           {activeView === "logical" && (
@@ -313,6 +391,16 @@ export function ArctionShell({
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
+              onSaveNodeLayouts={
+                mode === "desktop" && onSaveNodeLayouts
+                  ? (updates) => onSaveNodeLayouts("logical", updates)
+                  : undefined
+              }
+              onCanvasConnect={
+                mode === "desktop" && onCanvasConnect
+                  ? (req) => onCanvasConnect({ ...req, view: "logical" })
+                  : undefined
+              }
             />
           )}
           {activeView === "power" && (
@@ -325,6 +413,16 @@ export function ArctionShell({
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
+              onSaveNodeLayouts={
+                mode === "desktop" && onSaveNodeLayouts
+                  ? (updates) => onSaveNodeLayouts("power", updates)
+                  : undefined
+              }
+              onCanvasConnect={
+                mode === "desktop" && onCanvasConnect
+                  ? (req) => onCanvasConnect({ ...req, view: "power" })
+                  : undefined
+              }
             />
           )}
           {activeView === "allocation" && (
@@ -335,6 +433,16 @@ export function ArctionShell({
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
+              onSaveNodeLayouts={
+                mode === "desktop" && onSaveNodeLayouts
+                  ? (updates) => onSaveNodeLayouts("allocation", updates)
+                  : undefined
+              }
+              onCanvasConnect={
+                mode === "desktop" && onCanvasConnect
+                  ? (req) => onCanvasConnect({ ...req, view: "allocation" })
+                  : undefined
+              }
             />
           )}
 
@@ -346,6 +454,16 @@ export function ArctionShell({
               traceChain={traceChain}
               onSelectEntity={setSelectedEntityId}
               onClose={() => setSelectedEntityId(null)}
+              authoringContent={
+                mode === "desktop" && renderInspectorAuthoring
+                  ? renderInspectorAuthoring({
+                      model,
+                      entityId: effectiveSelectedEntityId,
+                      activePowerMode,
+                      onSelectEntity: setSelectedEntityId,
+                    })
+                  : undefined
+              }
             />
           )}
         </section>
@@ -356,6 +474,8 @@ export function ArctionShell({
           onPowerModeChange={setSelectedPowerMode}
         />
       </div>
+
+      {mode === "desktop" && bottomPane}
 
       {statusBar}
     </main>

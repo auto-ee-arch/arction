@@ -4,13 +4,112 @@ use crate::{
     DesktopReloadEvent, PROJECT_RELOADED_EVENT,
 };
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
+
+const SELF_WRITE_TTL: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone)]
+enum SuppressedExpectation {
+    Bytes(Vec<u8>),
+    Removed,
+    Directory,
+}
+
+#[derive(Debug, Clone)]
+struct SuppressedEntry {
+    expectation: SuppressedExpectation,
+    expires_at: Instant,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SelfWriteTracker {
+    entries: Arc<Mutex<HashMap<String, SuppressedEntry>>>,
+}
+
+impl SelfWriteTracker {
+    pub fn record_file(&self, rel_path: &str, bytes: Vec<u8>) {
+        let normalized = rel_path.replace('\\', "/");
+        if let Ok(mut guard) = self.entries.lock() {
+            let expires_at = Instant::now() + SELF_WRITE_TTL;
+            guard.insert(
+                normalized.clone(),
+                SuppressedEntry {
+                    expectation: SuppressedExpectation::Bytes(bytes),
+                    expires_at,
+                },
+            );
+            if normalized.starts_with(".arction/") {
+                guard.insert(
+                    ".arction".to_string(),
+                    SuppressedEntry {
+                        expectation: SuppressedExpectation::Directory,
+                        expires_at,
+                    },
+                );
+                guard.insert(
+                    ".arction/views".to_string(),
+                    SuppressedEntry {
+                        expectation: SuppressedExpectation::Directory,
+                        expires_at,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn record_removed(&self, rel_path: &str) {
+        let normalized = rel_path.replace('\\', "/");
+        if let Ok(mut guard) = self.entries.lock() {
+            guard.insert(
+                normalized,
+                SuppressedEntry {
+                    expectation: SuppressedExpectation::Removed,
+                    expires_at: Instant::now() + SELF_WRITE_TTL,
+                },
+            );
+        }
+    }
+
+    fn filter_external_paths(&self, project_root: &Path, paths: Vec<String>) -> Vec<String> {
+        let now = Instant::now();
+        let Ok(mut guard) = self.entries.lock() else {
+            return paths;
+        };
+        guard.retain(|_, entry| entry.expires_at > now);
+        if guard.is_empty() {
+            return paths;
+        }
+
+        let mut external = Vec::with_capacity(paths.len());
+        for rel in paths {
+            let normalized = rel.replace('\\', "/");
+            if let Some(entry) = guard.get(&normalized) {
+                let abs = project_root.join(&normalized);
+                let matches_self_write = match &entry.expectation {
+                    SuppressedExpectation::Bytes(expected) => {
+                        fs::read(&abs).ok().as_deref() == Some(expected.as_slice())
+                    }
+                    SuppressedExpectation::Removed => !abs.exists(),
+                    SuppressedExpectation::Directory => abs.is_dir(),
+                };
+                if matches_self_write {
+                    continue;
+                }
+                // Content diverged from our self-write: treat as an external edit and drop stale entry
+                guard.remove(&normalized);
+            }
+            external.push(rel);
+        }
+        external
+    }
+}
 
 enum WatcherSignal {
     Changed(Vec<String>),
@@ -22,6 +121,7 @@ pub struct ProjectWatcher {
     stopped: Arc<AtomicBool>,
     signal_tx: mpsc::Sender<WatcherSignal>,
     worker: Option<JoinHandle<()>>,
+    self_writes: SelfWriteTracker,
 }
 
 impl ProjectWatcher {
@@ -76,11 +176,20 @@ impl ProjectWatcher {
             let _ = watcher.watch(git_dir, RecursiveMode::Recursive);
         }
 
+        let self_writes = SelfWriteTracker::default();
+        let worker_self_writes = self_writes.clone();
         let worker_stopped = Arc::clone(&stopped);
         let worker = thread::Builder::new()
             .name("arction-project-watcher".to_string())
             .spawn(move || {
-                run_debounce_loop(project_root, debounce, signal_rx, worker_stopped, app_handle);
+                run_debounce_loop(
+                    project_root,
+                    debounce,
+                    signal_rx,
+                    worker_stopped,
+                    worker_self_writes,
+                    app_handle,
+                );
             })
             .map_err(|err| {
                 DesktopCommandError::new(
@@ -94,7 +203,12 @@ impl ProjectWatcher {
             stopped,
             signal_tx,
             worker: Some(worker),
+            self_writes,
         })
+    }
+
+    pub fn self_write_tracker(&self) -> SelfWriteTracker {
+        self.self_writes.clone()
     }
 }
 
@@ -114,6 +228,7 @@ fn run_debounce_loop<R: Runtime>(
     debounce: Duration,
     signal_rx: mpsc::Receiver<WatcherSignal>,
     stopped: Arc<AtomicBool>,
+    self_writes: SelfWriteTracker,
     app_handle: AppHandle<R>,
 ) {
     let mut pending_paths = BTreeSet::<String>::new();
@@ -127,7 +242,13 @@ fn run_debounce_loop<R: Runtime>(
         if let Some(target_deadline) = deadline {
             let now = Instant::now();
             if now >= target_deadline {
-                emit_reload(&project_root, &mut pending_paths, &stopped, &app_handle);
+                emit_reload(
+                    &project_root,
+                    &mut pending_paths,
+                    &stopped,
+                    &self_writes,
+                    &app_handle,
+                );
                 deadline = None;
                 continue;
             }
@@ -139,7 +260,13 @@ fn run_debounce_loop<R: Runtime>(
                 }
                 Ok(WatcherSignal::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    emit_reload(&project_root, &mut pending_paths, &stopped, &app_handle);
+                    emit_reload(
+                        &project_root,
+                        &mut pending_paths,
+                        &stopped,
+                        &self_writes,
+                        &app_handle,
+                    );
                     deadline = None;
                 }
             }
@@ -159,12 +286,17 @@ fn emit_reload<R: Runtime>(
     project_root: &Path,
     pending_paths: &mut BTreeSet<String>,
     stopped: &AtomicBool,
+    self_writes: &SelfWriteTracker,
     app_handle: &AppHandle<R>,
 ) {
     if pending_paths.is_empty() || stopped.load(Ordering::SeqCst) {
         return;
     }
-    let changed_paths: Vec<String> = std::mem::take(pending_paths).into_iter().collect();
+    let raw_changed_paths: Vec<String> = std::mem::take(pending_paths).into_iter().collect();
+    let changed_paths = self_writes.filter_external_paths(project_root, raw_changed_paths);
+    if changed_paths.is_empty() || stopped.load(Ordering::SeqCst) {
+        return;
+    }
 
     let payload = match load_project_snapshot(project_root) {
         Ok(snapshot) => DesktopReloadEvent::Reloaded {

@@ -4,7 +4,9 @@ import {
   Handle,
   Position,
   ReactFlow,
+  type Connection,
   type EdgeTypes,
+  type NodeChange,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
@@ -28,7 +30,7 @@ import {
 } from "./powerLayout";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { NodeLayout, PagesModelBundle } from "./types";
 
 interface PowerCardFrameProps {
   data: PowerNodeData;
@@ -75,13 +77,12 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
                 ? { top: `${h.offsetPx}px` }
                 : { left: `${h.offsetPx}px` }
             }
-            isConnectable={false}
           />
         ))
       ) : (
         <>
-          <Handle type="target" position={Position.Top} isConnectable={false} />
-          <Handle type="source" position={Position.Bottom} isConnectable={false} />
+          <Handle type="target" position={Position.Top} />
+          <Handle type="source" position={Position.Bottom} />
         </>
       )}
       <div className="arction-rf-node__header">
@@ -185,6 +186,13 @@ export interface PowerTopologyViewProps {
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
+  onSaveNodeLayouts?: (updates: Record<string, NodeLayout>) => void;
+  onCanvasConnect?: (connection: {
+    sourceId: string;
+    targetId: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }) => void;
 }
 
 export function PowerTopologyView({
@@ -196,9 +204,14 @@ export function PowerTopologyView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: PowerTopologyViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
+  const [dragPositions, setDragPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({});
 
   const powerModes = useMemo(
     () =>
@@ -238,6 +251,7 @@ export function PowerTopologyView({
     void layoutPowerGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
+          setDragPositions({});
           setLayoutState({
             nodes: result.nodes,
             edges: result.edges,
@@ -248,6 +262,7 @@ export function PowerTopologyView({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setDragPositions({});
           setLayoutState({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
@@ -261,18 +276,87 @@ export function PowerTopologyView({
     };
   }, [graphInput, layoutOverride]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyPowerHighlights(
-        layoutState,
-        model,
-        activePowerMode,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-      ),
-    [layoutState, model, activePowerMode, filter.query, selectedEntityId, traceChain],
-  );
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyPowerHighlights(
+      layoutState,
+      model,
+      activePowerMode,
+      filter.query,
+      selectedEntityId,
+      traceChain,
+    );
+    if (readonly || Object.keys(dragPositions).length === 0) {
+      return highlighted;
+    }
+    return {
+      ...highlighted,
+      nodes: highlighted.nodes.map((node) => {
+        const pos = dragPositions[node.id];
+        if (!pos) return node;
+        return {
+          ...node,
+          position: pos,
+          data: { ...node.data, layoutX: pos.x, layoutY: pos.y },
+        };
+      }),
+    };
+  }, [
+    layoutState,
+    model,
+    activePowerMode,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    readonly,
+    dragPositions,
+  ]);
+
+  const handleNodesChange = (changes: NodeChange<PowerFlowNode>[]) => {
+    if (readonly) return;
+    const positionUpdates: Record<string, { x: number; y: number }> = {};
+    for (const change of changes) {
+      if (change.type === "position" && change.position) {
+        positionUpdates[change.id] = {
+          x: Math.round(change.position.x),
+          y: Math.round(change.position.y),
+        };
+      }
+    }
+    if (Object.keys(positionUpdates).length > 0) {
+      setDragPositions((prev) => ({ ...prev, ...positionUpdates }));
+    }
+  };
+
+  const handleNodeDragStop = (
+    _event: unknown,
+    node: PowerFlowNode,
+  ) => {
+    if (readonly || node.parentId || !onSaveNodeLayouts) return;
+    const x = Math.round(node.position.x);
+    const y = Math.round(node.position.y);
+    const baseline = layoutState.nodes.find((n) => n.id === node.id);
+    if (
+      baseline &&
+      Math.round(baseline.position.x) === x &&
+      Math.round(baseline.position.y) === y
+    ) {
+      return;
+    }
+    onSaveNodeLayouts({ [node.id]: { x, y } });
+  };
+
+  const handleConnect = (connection: Connection) => {
+    if (readonly || !onCanvasConnect) return;
+    if (!connection.source || !connection.target || connection.source === connection.target) {
+      return;
+    }
+    onCanvasConnect({
+      sourceId: connection.source,
+      targetId: connection.target,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+    });
+  };
 
   const modeThreshold =
     model.budgets.power.mode_thresholds[activePowerMode] ?? {
@@ -345,7 +429,10 @@ export function PowerTopologyView({
           nodesDraggable={!readonly}
           nodesConnectable={!readonly}
           elementsSelectable
-          deleteKeyCode={readonly ? null : "Backspace"}
+          deleteKeyCode={null}
+          onNodesChange={handleNodesChange}
+          onNodeDragStop={handleNodeDragStop}
+          onConnect={handleConnect}
           onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
           onEdgeClick={(_event, edge) =>
             onSelectEntity?.(edge.data?.entityId ?? edge.id)

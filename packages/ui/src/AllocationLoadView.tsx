@@ -4,7 +4,9 @@ import {
   Handle,
   Position,
   ReactFlow,
+  type Connection,
   type EdgeTypes,
+  type NodeChange,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
@@ -28,7 +30,7 @@ import { formatPct, statusBadgeClass } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { NodeLayout, PagesModelBundle } from "./types";
 
 function ComputeDimensionBars({ bars }: { bars: AllocationDimensionBar[] }) {
   if (bars.length === 0) {
@@ -97,6 +99,7 @@ function AllocationNodeContainer({ data }: NodeProps<AllocationFlowNode>) {
       data-x={String(data.layoutX)}
       data-y={String(data.layoutY)}
     >
+      <Handle id="alloc-target" type="target" position={Position.Left} />
       <div className="arction-alloc-container__header">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind">{data.subtitle}</span>
@@ -136,6 +139,7 @@ function PartitionContainer({ data }: NodeProps<AllocationFlowNode>) {
       data-highlighted={data.isHighlighted ? "true" : "false"}
       data-trace-role={data.traceRole}
     >
+      <Handle id="alloc-target" type="target" position={Position.Left} />
       <div className="arction-alloc-container__header">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind">ComputePartition</span>
@@ -196,7 +200,7 @@ function AllocatedFunctionCard({ data }: NodeProps<AllocationFlowNode>) {
       data-highlighted={data.isHighlighted ? "true" : "false"}
       data-trace-role={data.traceRole}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle type="target" position={Position.Left} />
       <div className="arction-alloc-fn-body">
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind arction-ellipsis">{data.subtitle}</span>
@@ -217,7 +221,7 @@ function AllocatedFunctionCard({ data }: NodeProps<AllocationFlowNode>) {
           </div>
         )}
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      <Handle type="source" position={Position.Right} />
     </div>
   );
 }
@@ -342,6 +346,13 @@ export interface AllocationLoadViewProps {
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
   onSelectEntity?: (entityId: string | null) => void;
+  onSaveNodeLayouts?: (updates: Record<string, NodeLayout>) => void;
+  onCanvasConnect?: (connection: {
+    sourceId: string;
+    targetId: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+  }) => void;
 }
 
 export function AllocationLoadView({
@@ -351,10 +362,15 @@ export function AllocationLoadView({
   traceChain = null,
   readonly,
   onSelectEntity,
+  onSaveNodeLayouts,
+  onCanvasConnect,
 }: AllocationLoadViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
   const [showAllInterfaceEdges, setShowAllInterfaceEdges] = useState(false);
+  const [dragPositions, setDragPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({});
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -384,6 +400,7 @@ export function AllocationLoadView({
     void layoutAllocationGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
+          setDragPositions({});
           setLayoutState({
             nodes: result.nodes,
             edges: result.edges,
@@ -394,6 +411,7 @@ export function AllocationLoadView({
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          setDragPositions({});
           setLayoutState({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
@@ -407,23 +425,95 @@ export function AllocationLoadView({
     };
   }, [graphInput, layoutOverride]);
 
-  const displayedGraph = useMemo(
-    () =>
-      applyAllocationHighlights(
-        layoutState,
-        filter.query,
-        selectedEntityId,
-        traceChain,
-        showAllInterfaceEdges,
-      ),
-    [
+  const displayedGraph = useMemo(() => {
+    const highlighted = applyAllocationHighlights(
       layoutState,
       filter.query,
       selectedEntityId,
       traceChain,
       showAllInterfaceEdges,
-    ],
-  );
+    );
+    return {
+      ...highlighted,
+      nodes: highlighted.nodes.map((node) => {
+        const draggable =
+          !readonly && !node.parentId && node.data.role !== "unallocated_group";
+        const pos = !readonly ? dragPositions[node.id] : undefined;
+        return {
+          ...node,
+          draggable,
+          ...(pos
+            ? {
+                position: pos,
+                data: { ...node.data, layoutX: pos.x, layoutY: pos.y },
+              }
+            : {}),
+        };
+      }),
+    };
+  }, [
+    layoutState,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    showAllInterfaceEdges,
+    readonly,
+    dragPositions,
+  ]);
+
+  const handleNodesChange = (changes: NodeChange<AllocationFlowNode>[]) => {
+    if (readonly) return;
+    const positionUpdates: Record<string, { x: number; y: number }> = {};
+    for (const change of changes) {
+      if (change.type === "position" && change.position) {
+        positionUpdates[change.id] = {
+          x: Math.round(change.position.x),
+          y: Math.round(change.position.y),
+        };
+      }
+    }
+    if (Object.keys(positionUpdates).length > 0) {
+      setDragPositions((prev) => ({ ...prev, ...positionUpdates }));
+    }
+  };
+
+  const handleNodeDragStop = (
+    _event: unknown,
+    node: AllocationFlowNode,
+  ) => {
+    if (
+      readonly ||
+      node.parentId ||
+      node.data.role === "unallocated_group" ||
+      !onSaveNodeLayouts
+    ) {
+      return;
+    }
+    const x = Math.round(node.position.x);
+    const y = Math.round(node.position.y);
+    const baseline = layoutState.nodes.find((n) => n.id === node.id);
+    if (
+      baseline &&
+      Math.round(baseline.position.x) === x &&
+      Math.round(baseline.position.y) === y
+    ) {
+      return;
+    }
+    onSaveNodeLayouts({ [node.id]: { x, y } });
+  };
+
+  const handleConnect = (connection: Connection) => {
+    if (readonly || !onCanvasConnect) return;
+    if (!connection.source || !connection.target || connection.source === connection.target) {
+      return;
+    }
+    onCanvasConnect({
+      sourceId: connection.source,
+      targetId: connection.target,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+    });
+  };
 
   const updateTooltipFromEvent = (
     event: React.MouseEvent,
@@ -486,7 +576,10 @@ export function AllocationLoadView({
           nodesDraggable={!readonly}
           nodesConnectable={!readonly}
           elementsSelectable
-          deleteKeyCode={readonly ? null : "Backspace"}
+          deleteKeyCode={null}
+          onNodesChange={handleNodesChange}
+          onNodeDragStop={handleNodeDragStop}
+          onConnect={handleConnect}
           onNodeClick={(_event, node) => {
             if (node.data.role !== "unallocated_group") {
               onSelectEntity?.(node.id);

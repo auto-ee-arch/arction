@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArctionShell } from "@arction/ui";
+import {
+  ArctionShell,
+  type ArctionViewId,
+  type CanvasConnectRequest,
+  type ComputePartition,
+  type EntityKind,
+  type InspectorAuthoringContext,
+  type NodeLayout,
+  type SourceSpan,
+} from "@arction/ui";
+import { EntityAuthoringForm } from "./EntityAuthoringForm";
 import {
   createTauriBackend,
   formatDesktopError,
@@ -8,7 +18,14 @@ import {
   type DesktopProjectSnapshot,
   type DesktopReloadEvent,
   type GitStatus,
+  type IpcFieldPatch,
 } from "./ipc";
+import {
+  RelationComposerModal,
+  type RelationDraftKind,
+  type RelationDraftSeed,
+} from "./RelationComposerModal";
+import { YamlSourcePane } from "./YamlSourcePane";
 
 export interface AppProps {
   backend?: DesktopBackend;
@@ -42,6 +59,20 @@ export function App({ backend }: AppProps) {
   const [reloadError, setReloadError] = useState<ReloadBannerState | null>(null);
   const [lastChangedPaths, setLastChangedPaths] = useState<string[]>([]);
   const [pathInput, setPathInput] = useState<string>("");
+  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const [authoringBusy, setAuthoringBusy] = useState<boolean>(false);
+  const [authoringError, setAuthoringError] = useState<string | null>(null);
+  const [relationDraft, setRelationDraft] = useState<RelationDraftSeed | null>(
+    null,
+  );
+  const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
+  const [modelRevision, setModelRevision] = useState<number>(0);
+  const [yamlJumpRequest, setYamlJumpRequest] = useState<{
+    file: string;
+    span: SourceSpan | null;
+    seq: number;
+  } | null>(null);
+  const jumpSeqRef = useRef<number>(0);
 
   const activeProjectPathRef = useRef<string | null>(null);
   const openRequestSeqRef = useRef<number>(0);
@@ -68,6 +99,11 @@ export function App({ backend }: AppProps) {
         setGitStatus(nextSnapshot.git_status);
         setPathInput(nextSnapshot.project_path);
         setLastChangedPaths([]);
+        setSelectedEntityId(null);
+        setRelationDraft(null);
+        setAuthoringError(null);
+        setYamlJumpRequest(null);
+        setModelRevision((r) => r + 1);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
           return;
@@ -104,6 +140,7 @@ export function App({ backend }: AppProps) {
       activeProjectPathRef.current = nextSnapshot.project_path;
       setSnapshot(nextSnapshot);
       setGitStatus(nextSnapshot.git_status);
+      setModelRevision((r) => r + 1);
     } catch (err: unknown) {
       const formatted = formatDesktopError(err);
       setReloadError({
@@ -120,6 +157,263 @@ export function App({ backend }: AppProps) {
       void openProjectAtPath(pathInput);
     },
     [openProjectAtPath, pathInput],
+  );
+
+  const applyUpdatedSnapshot = useCallback((nextSnapshot: DesktopProjectSnapshot) => {
+    activeProjectPathRef.current = nextSnapshot.project_path;
+    setSnapshot(nextSnapshot);
+    setGitStatus(nextSnapshot.git_status);
+    setReloadError(null);
+    setAuthoringError(null);
+    setModelRevision((r) => r + 1);
+  }, []);
+
+  const handlePatchFields = useCallback(
+    async (entityId: string, patches: IpcFieldPatch[]) => {
+      setAuthoringBusy(true);
+      try {
+        const res = await resolvedBackend.patchEntityFields(entityId, patches);
+        applyUpdatedSnapshot(res.snapshot);
+      } catch (err: unknown) {
+        const formatted = formatDesktopError(err);
+        throw new Error(formatted.message);
+      } finally {
+        setAuthoringBusy(false);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const handleUpdatePartition = useCallback(
+    async (nodeId: string, partition: ComputePartition) => {
+      setAuthoringBusy(true);
+      try {
+        const res = await resolvedBackend.updateComputePartition(
+          nodeId,
+          partition,
+        );
+        applyUpdatedSnapshot(res.snapshot);
+      } catch (err: unknown) {
+        const formatted = formatDesktopError(err);
+        throw new Error(formatted.message);
+      } finally {
+        setAuthoringBusy(false);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const handleCreateEntity = useCallback(
+    async (kind: EntityKind, data: Record<string, unknown>) => {
+      setAuthoringBusy(true);
+      try {
+        const res = await resolvedBackend.createEntity(kind, data);
+        applyUpdatedSnapshot(res.snapshot);
+        setSelectedEntityId(res.outcome.entity_id);
+      } catch (err: unknown) {
+        const formatted = formatDesktopError(err);
+        throw new Error(formatted.message);
+      } finally {
+        setAuthoringBusy(false);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const handleDeleteEntity = useCallback(
+    async (entityId: string) => {
+      setAuthoringBusy(true);
+      setAuthoringError(null);
+      try {
+        const res = await resolvedBackend.deleteEntity(entityId);
+        applyUpdatedSnapshot(res.snapshot);
+        if (selectedEntityId === entityId) {
+          setSelectedEntityId(null);
+        }
+      } catch (err: unknown) {
+        setAuthoringError(formatDesktopError(err).message);
+      } finally {
+        setAuthoringBusy(false);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot, selectedEntityId],
+  );
+
+  const handleSaveNodeLayouts = useCallback(
+    async (view: ArctionViewId, updates: Record<string, NodeLayout>) => {
+      try {
+        const res = await resolvedBackend.upsertViewLayout(view, updates);
+        applyUpdatedSnapshot(res.snapshot);
+      } catch (err: unknown) {
+        setAuthoringError(formatDesktopError(err).message);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const handleResetViewLayout = useCallback(
+    async (view: ArctionViewId) => {
+      setAuthoringBusy(true);
+      setAuthoringError(null);
+      try {
+        const res = await resolvedBackend.resetViewLayout(view);
+        applyUpdatedSnapshot(res.snapshot);
+      } catch (err: unknown) {
+        setAuthoringError(formatDesktopError(err).message);
+      } finally {
+        setAuthoringBusy(false);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const handleCanvasConnect = useCallback((req: CanvasConnectRequest) => {
+    const extractPort = (handle?: string | null): string | undefined => {
+      if (!handle) return undefined;
+      if (handle.startsWith("port:")) return handle.slice("port:".length);
+      return undefined;
+    };
+    const kind: RelationDraftKind =
+      req.view === "logical"
+        ? "interface"
+        : req.view === "communication"
+          ? "link"
+          : req.view === "power"
+            ? "power_channel"
+            : "function_allocation";
+    setRelationDraft({
+      kind,
+      sourceId: req.sourceId,
+      targetId: req.targetId,
+      sourcePort: extractPort(req.sourceHandle),
+      targetPort: extractPort(req.targetHandle),
+    });
+  }, []);
+
+  const renderViewToolbarActions = useCallback(
+    (view: ArctionViewId) => {
+      const addConfig: { label: string; kind: RelationDraftKind } =
+        view === "logical"
+          ? { label: "+ Add Interface", kind: "interface" }
+          : view === "communication"
+            ? { label: "+ Add Link", kind: "link" }
+            : view === "power"
+              ? { label: "+ Add PowerChannel", kind: "power_channel" }
+              : { label: "+ Add Allocation", kind: "function_allocation" };
+      const hasCustomLayout = Boolean(
+        snapshot?.bundle.layouts[view] &&
+          Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,
+      );
+      return (
+        <div className="arction-desktop-view-actions">
+          <button
+            type="button"
+            className="arction-desktop-btn arction-desktop-btn--sm"
+            disabled={authoringBusy}
+            onClick={() => setRelationDraft({ kind: addConfig.kind })}
+          >
+            {addConfig.label}
+          </button>
+          <button
+            type="button"
+            className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+            disabled={authoringBusy || !hasCustomLayout}
+            data-testid={`reset-layout-${view}`}
+            onClick={() => void handleResetViewLayout(view)}
+          >
+            Reset Auto-Layout
+          </button>
+        </div>
+      );
+    },
+    [snapshot, authoringBusy, handleResetViewLayout],
+  );
+
+  const handleJumpToYaml = useCallback(
+    (sourceFile: string, startLine?: number) => {
+      setYamlPaneExpanded(true);
+      const span =
+        startLine != null
+          ? { start_line: startLine, end_line: startLine }
+          : null;
+      const entitySpan =
+        snapshot?.bundle && selectedEntityId
+          ? (() => {
+              const allLists = [
+                snapshot.bundle.model.teams,
+                snapshot.bundle.model.domains,
+                snapshot.bundle.model.functions,
+                snapshot.bundle.model.interfaces,
+                snapshot.bundle.model.nodes,
+                snapshot.bundle.model.networks,
+                snapshot.bundle.model.links,
+                snapshot.bundle.model.power_rails,
+                snapshot.bundle.model.power_channels,
+                snapshot.bundle.model.function_allocations,
+                snapshot.bundle.model.interface_routes,
+              ];
+              for (const list of allLists) {
+                const match = list.find((item) => item.id === selectedEntityId);
+                if (match?.source_span) {
+                  return match.source_span;
+                }
+              }
+              return span;
+            })()
+          : span;
+      setYamlJumpRequest({
+        file: sourceFile,
+        span: entitySpan,
+        seq: ++jumpSeqRef.current,
+      });
+    },
+    [snapshot, selectedEntityId],
+  );
+
+  const handleReadProjectFile = useCallback(
+    async (relPath: string) => {
+      try {
+        const res = await resolvedBackend.readProjectFile(relPath);
+        return res.content;
+      } catch (err: unknown) {
+        throw new Error(formatDesktopError(err).message);
+      }
+    },
+    [resolvedBackend],
+  );
+
+  const handleSaveProjectFile = useCallback(
+    async (relPath: string, content: string) => {
+      try {
+        const res = await resolvedBackend.writeProjectFile(relPath, content);
+        applyUpdatedSnapshot(res.snapshot);
+      } catch (err: unknown) {
+        throw new Error(formatDesktopError(err).message);
+      }
+    },
+    [resolvedBackend, applyUpdatedSnapshot],
+  );
+
+  const renderInspectorAuthoring = useCallback(
+    (ctx: InspectorAuthoringContext) => (
+      <EntityAuthoringForm
+        model={ctx.model}
+        entityId={ctx.entityId}
+        activePowerMode={ctx.activePowerMode}
+        busy={authoringBusy}
+        onPatchFields={handlePatchFields}
+        onUpdatePartition={handleUpdatePartition}
+        onDeleteEntity={handleDeleteEntity}
+        onJumpToYaml={handleJumpToYaml}
+      />
+    ),
+    [
+      authoringBusy,
+      handlePatchFields,
+      handleUpdatePartition,
+      handleDeleteEntity,
+      handleJumpToYaml,
+    ],
   );
 
   useEffect(() => {
@@ -148,6 +442,7 @@ export function App({ backend }: AppProps) {
         setReloadError(null);
         setOpenError(null);
         setLastChangedPaths(event.changed_paths);
+        setModelRevision((r) => r + 1);
       } else {
         setGitStatus(event.git_status);
         setReloadError({
@@ -189,14 +484,24 @@ export function App({ backend }: AppProps) {
         Open Folder…
       </button>
       {snapshot && (
-        <button
-          type="button"
-          className="arction-desktop-btn arction-desktop-btn--secondary"
-          onClick={() => void handleManualReload()}
-          disabled={loading}
-        >
-          Reload
-        </button>
+        <>
+          <button
+            type="button"
+            className="arction-desktop-btn arction-desktop-btn--secondary"
+            aria-pressed={yamlPaneExpanded}
+            onClick={() => setYamlPaneExpanded((prev) => !prev)}
+          >
+            YAML Source
+          </button>
+          <button
+            type="button"
+            className="arction-desktop-btn arction-desktop-btn--secondary"
+            onClick={() => void handleManualReload()}
+            disabled={loading}
+          >
+            Reload
+          </button>
+        </>
       )}
     </>
   );
@@ -226,6 +531,25 @@ export function App({ backend }: AppProps) {
           onClick={() => void handleManualReload()}
         >
           Retry Reload
+        </button>
+      </div>
+    </div>
+  ) : authoringError ? (
+    <div
+      className="arction-desktop-reload-banner"
+      role="alert"
+      data-testid="desktop-authoring-error-banner"
+    >
+      <div>
+        <strong>Authoring error:</strong> {authoringError}
+      </div>
+      <div className="arction-desktop-banner-actions">
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          onClick={() => setAuthoringError(null)}
+        >
+          Dismiss
         </button>
       </div>
     </div>
@@ -354,16 +678,47 @@ export function App({ backend }: AppProps) {
   );
 
   return (
-    <ArctionShell
-      key={snapshot?.project_path ?? "empty"}
-      mode="desktop"
-      projectName="Arction Desktop"
-      model={snapshot?.bundle ?? null}
-      loading={loading}
-      headerActions={headerActions}
-      noticeBanner={noticeBanner}
-      emptyState={emptyState}
-      statusBar={statusBar}
-    />
+    <>
+      <ArctionShell
+        key={snapshot?.project_path ?? "empty"}
+        mode="desktop"
+        projectName="Arction Desktop"
+        model={snapshot?.bundle ?? null}
+        loading={loading}
+        headerActions={headerActions}
+        noticeBanner={noticeBanner}
+        emptyState={emptyState}
+        statusBar={statusBar}
+        bottomPane={
+          snapshot ? (
+            <YamlSourcePane
+              model={snapshot.bundle}
+              modelRevision={modelRevision}
+              selectedEntityId={selectedEntityId}
+              expanded={yamlPaneExpanded}
+              jumpRequest={yamlJumpRequest}
+              onToggleExpanded={() => setYamlPaneExpanded((prev) => !prev)}
+              onReadFile={handleReadProjectFile}
+              onSaveFile={handleSaveProjectFile}
+            />
+          ) : null
+        }
+        selectedEntityId={selectedEntityId}
+        onSelectedEntityChange={setSelectedEntityId}
+        renderViewToolbarActions={renderViewToolbarActions}
+        renderInspectorAuthoring={renderInspectorAuthoring}
+        onSaveNodeLayouts={(view, updates) => void handleSaveNodeLayouts(view, updates)}
+        onCanvasConnect={handleCanvasConnect}
+      />
+      {snapshot && relationDraft && (
+        <RelationComposerModal
+          model={snapshot.bundle}
+          seed={relationDraft}
+          busy={authoringBusy}
+          onCreate={handleCreateEntity}
+          onClose={() => setRelationDraft(null)}
+        />
+      )}
+    </>
   );
 }

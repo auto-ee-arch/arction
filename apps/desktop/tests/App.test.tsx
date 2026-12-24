@@ -72,6 +72,58 @@ function createFakeBackend(options: {
         listener = null;
       };
     }),
+    patchEntityFields: vi.fn(async (entityId) => ({
+      outcome: {
+        entity_id: entityId,
+        kind: "logical_function" as const,
+        file: "logical/adas.yaml",
+        span: { start_line: 1, end_line: 5 },
+      },
+      snapshot: currentSnapshot,
+    })),
+    updateComputePartition: vi.fn(async (nodeId) => ({
+      outcome: {
+        entity_id: nodeId,
+        kind: "node" as const,
+        file: "physical/nodes/compute.yaml",
+        span: { start_line: 1, end_line: 10 },
+      },
+      snapshot: currentSnapshot,
+    })),
+    createEntity: vi.fn(async (kind, data) => ({
+      outcome: {
+        entity_id: String(data.id ?? "new-entity"),
+        kind,
+        file: "logical/adas.yaml",
+        span: { start_line: 1, end_line: 5 },
+      },
+      snapshot: currentSnapshot,
+    })),
+    deleteEntity: vi.fn(async (entityId) => ({
+      outcome: {
+        entity_id: entityId,
+        kind: "interface" as const,
+        file: "logical/adas.yaml",
+      },
+      snapshot: currentSnapshot,
+    })),
+    upsertViewLayout: vi.fn(async (view, nodes) => ({
+      layout: { view, nodes },
+      snapshot: currentSnapshot,
+    })),
+    resetViewLayout: vi.fn(async () => ({
+      removed: true,
+      snapshot: currentSnapshot,
+    })),
+    readProjectFile: vi.fn(async (relPath) => ({
+      rel_path: relPath,
+      content: "functions:\n  - id: fn-perception\n    name: Front Perception\n",
+    })),
+    writeProjectFile: vi.fn(async (relPath, content) => ({
+      rel_path: relPath,
+      content,
+      snapshot: currentSnapshot,
+    })),
   };
 
   return {

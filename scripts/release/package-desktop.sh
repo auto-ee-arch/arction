@@ -1,37 +1,81 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 5 ]]; then
-  echo "Usage: package-desktop.sh <version> <os> <arch> <bundle-dir> <out-dir>" >&2
+usage() {
+  cat <<'EOF' >&2
+Usage: package-desktop.sh --version <tag> --os <linux|windows> --arch <x86_64> --bundle-dir <dir> --out-dir <dir>
+EOF
   exit 2
+}
+
+VERSION=""
+TARGET_OS=""
+TARGET_ARCH=""
+BUNDLE_DIR=""
+OUT_DIR=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version)
+      VERSION="${2:-}"
+      shift 2
+      ;;
+    --os)
+      TARGET_OS="${2:-}"
+      shift 2
+      ;;
+    --arch)
+      TARGET_ARCH="${2:-}"
+      shift 2
+      ;;
+    --bundle-dir)
+      BUNDLE_DIR="${2:-}"
+      shift 2
+      ;;
+    --out-dir)
+      OUT_DIR="${2:-}"
+      shift 2
+      ;;
+    *)
+      echo "ERROR: unknown argument: $1" >&2
+      usage
+      ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
+VERSION="$(normalize_release_version "$VERSION")"
+
+if [[ -z "$TARGET_OS" || -z "$TARGET_ARCH" || -z "$BUNDLE_DIR" || -z "$OUT_DIR" ]]; then
+  echo "ERROR: --version, --os, --arch, --bundle-dir, and --out-dir are required" >&2
+  usage
 fi
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-version="$(normalize_release_version "$1")"
-platform="$2"
-arch="$3"
-bundles="$4"
-out="$5"
-mkdir -p "$out"
+
+mkdir -p "$OUT_DIR"
 shopt -s nullglob
 
 stage_installer() {
   local target="$1" ext="$2"
-  local files=("$bundles/$target/"*."$ext")
+  local files=("$BUNDLE_DIR/$target/"*."$ext")
   if [[ ${#files[@]} != 1 || ! -s "${files[0]}" ]]; then
-    echo "Expected exactly one non-empty .$ext installer in $bundles/$target" >&2
+    echo "Expected exactly one non-empty .$ext installer in $BUNDLE_DIR/$target" >&2
     exit 1
   fi
-  cp "${files[0]}" "$out/$(desktop_asset_name "$version" "$platform" "$arch" "$ext")"
+  cp "${files[0]}" "$OUT_DIR/$(desktop_asset_name "$VERSION" "$TARGET_OS" "$TARGET_ARCH" "$ext")"
 }
 
 found=false
 while read -r os cpu target ext; do
-  if [[ "$os" == "$platform" && "$cpu" == "$arch" ]]; then
+  ext="${ext%$'\r'}"
+  if [[ "$os" == "$TARGET_OS" && "$cpu" == "$TARGET_ARCH" ]]; then
     stage_installer "$target" "$ext"
     found=true
   fi
-done < <(desktop_installers)
+done < <(desktop_installers | tr -d '\r')
 if [[ "$found" != true ]]; then
-  echo "Unsupported desktop platform: $platform/$arch" >&2
+  echo "Unsupported desktop platform: $TARGET_OS/$TARGET_ARCH" >&2
   exit 2
 fi

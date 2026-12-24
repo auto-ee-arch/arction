@@ -173,6 +173,13 @@ type ComputeDelta = BudgetStatus & Measurements<ComputeMetric> & {
   dimension: keyof ComputeResources;
 };
 
+export type ImpactCategory =
+  | "logical_interface"
+  | "network_budget"
+  | "power_topology"
+  | "compute_node"
+  | "allocation";
+
 export interface DiffReport {
   base: string;
   full_ref?: string;
@@ -199,7 +206,12 @@ export interface DiffReport {
   budgets: { network: NetworkDelta[]; power: PowerDelta[]; compute: ComputeDelta[] };
   direct_changes: (Team & { changes: EntityChange[] })[];
   impacted_teams: (Team & {
-    reasons: { category: string; affected_entity_id: string; via_entity_id: string; reason: string }[];
+    reasons: {
+      category: ImpactCategory;
+      affected_entity_id: string;
+      via_entity_id: string;
+      reason: string;
+    }[];
   })[];
 }
 
@@ -208,6 +220,7 @@ export interface DesktopBackend {
   pickProjectDirectory(): Promise<string | null>;
   openProject(path: string): Promise<DesktopProjectSnapshot>;
   reloadProject(): Promise<DesktopProjectSnapshot>;
+  listGitRefs(): Promise<string[]>;
   previewImpact(base: string): Promise<DiffReport>;
   getGitStatus(path?: string): Promise<GitStatus>;
   closeProject(): Promise<void>;
@@ -313,9 +326,16 @@ export function createTauriBackend(): DesktopBackend {
       return invoke<DesktopProjectSnapshot>("reload_project");
     },
 
+    async listGitRefs() {
+      if (!isTauriRuntime()) {
+        return [];
+      }
+      return invoke<string[]>("list_git_refs");
+    },
+
     async previewImpact(base) {
       assertTauriRuntime();
-      return invoke<DiffReport>("preview_impact", { base, expandRef: true });
+      return invoke<DiffReport>("preview_impact", { base });
     },
 
     async getGitStatus(path?: string) {

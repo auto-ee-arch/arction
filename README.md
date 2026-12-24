@@ -94,7 +94,7 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 
 #### Local Impact Preview
 
-With Git on your PATH, open a project in a Git working tree and choose **Local Impact Preview** in the status bar. It compares `HEAD` with the files saved on disk, including staged and unstaged changes and new project files. Save any pending form or YAML edits first. Enter a local ref such as `main` or `origin/main` and press **Compare** or Enter to change the baseline. The report refreshes on project reload. **Refresh** also reads the current working tree on demand.
+With Git on your PATH, open a project in a Git working tree and choose **Local Impact Preview** in the status bar. It compares `HEAD` with the files saved on disk, including staged and unstaged changes and new project files. Save any pending form or YAML edits first. Pick a local or remote-tracking branch from the **Branch** selector (such as `HEAD`, `main`, or `origin/main`), or enter any Git ref or commit expression and press **Compare** or Enter to change the baseline. The report refreshes on project reload. **Refresh** also reads the current working tree on demand.
 
 Review the entity fields, network, power and compute Budget deltas, direct owners and reasons for indirect Team impacts. To reproduce the report with the CLI, run `arction-cli diff --repo /path/to/project --base origin/main --head . --format json`. The preview shows the full Git ref when available. Both tools resolve a bare name such as `main` to a Git ref first, even when a project directory has the same name. To compare a directory in the CLI, specify `./main` or an absolute path.
 

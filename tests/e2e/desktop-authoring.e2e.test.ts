@@ -27,6 +27,22 @@ function runGit(cwd: string, args: string[]): string {
   });
 }
 
+function runCliDiff(cliBin: string, repo: string, base: string) {
+  return JSON.parse(
+    execFileSync(cliBin, [
+      "diff",
+      "--repo",
+      repo,
+      "--base",
+      base,
+      "--head",
+      ".",
+      "--format",
+      "json",
+    ], { encoding: "utf8" }),
+  );
+}
+
 function commitBaseline(repo: string) {
   runGit(repo, ["init", "-b", "main"]);
   runGit(repo, ["config", "user.email", "architect@example.com"]);
@@ -102,6 +118,82 @@ async function connect(page: Page, source: Locator, target: Locator) {
   await page.mouse.up();
 }
 
+async function openOfflineDesktopSession(
+  browser: Browser,
+  bridge: ReturnType<typeof startIpcBridge>,
+) {
+  const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
+    app?: { security?: { csp?: string } };
+  };
+  const configuredCsp = conf.app?.security?.csp ?? "";
+
+  const server = await startStaticServer(desktopDistDir, {
+    "content-security-policy": configuredCsp,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+
+  const outboundRequests: string[] = [];
+  const pageErrors: string[] = [];
+  const cspViolations: string[] = [];
+
+  page.on("request", (req) => {
+    const url = req.url();
+    if (
+      !url.startsWith(server.baseUrl) &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      outboundRequests.push(url);
+    }
+  });
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (
+      msg.type() === "error" &&
+      /content security policy/i.test(msg.text())
+    ) {
+      cspViolations.push(msg.text());
+    }
+  });
+
+  await page.exposeFunction("__arctionE2eInvoke", bridge.invoke);
+  await page.addInitScript(() => {
+    const win = window as unknown as Record<string, unknown>;
+    win.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd.startsWith("plugin:event|")) {
+          return 1;
+        }
+        const invokeBridge = win.__arctionE2eInvoke as (
+          cmd: string,
+          args?: Record<string, unknown>,
+        ) => Promise<unknown>;
+        return invokeBridge(cmd, args ?? {});
+      },
+    };
+  });
+
+  await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+  await context.setOffline(true);
+
+  return {
+    server,
+    context,
+    page,
+    assertCleanOffline() {
+      expect(cspViolations).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+    },
+  };
+}
+
 describe("Arction Desktop bidirectional authoring E2E against a real temporary Git repository", () => {
   let browser: Browser;
   let cliBin: string;
@@ -158,17 +250,22 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         ["main", "refs/heads/main"],
         ["origin/main", "refs/remotes/origin/main"],
       ]) {
-        const expected = JSON.parse(execFileSync(cliBin, [
-          "diff", "--repo", repo, "--base", base, "--head", ".", "--format", "json",
-        ], { encoding: "utf8" }));
+        const expected = runCliDiff(cliBin, repo, base);
         expect(expected.budgets.compute.length).toBeGreaterThan(0);
         expect(expected.impacted_teams.length).toBeGreaterThan(0);
-        expect(await bridge.invoke("preview_impact", base === "HEAD" ? {} : { base })).toEqual(expected);
-        // Requesting a full name for display must not rewrite the CLI report.
-        const { full_ref, ...displayReport } = await bridge.invoke("preview_impact", { base, expandRef: true });
-        expect(displayReport).toEqual(expected);
+        const { full_ref, ...report } = await bridge.invoke(
+          "preview_impact",
+          base === "HEAD" ? {} : { base },
+        );
+        expect(report).toEqual(expected);
         expect(full_ref).toBe(fullName);
       }
+      expect(await bridge.invoke("list_git_refs")).toEqual([
+        "HEAD",
+        "experiment",
+        "main",
+        "origin/main",
+      ]);
       expect(gitState()).toEqual(before);
     } finally {
       await bridge.closeAndCheckOffline();
@@ -187,15 +284,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       const file = path.join(other, "logical/adas.yaml");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("name: Perception", "name: Other"));
       await bridge.invoke("open_project", { path: repo });
-      const diff = (base: string) => JSON.parse(execFileSync(cliBin, [
-        "diff", "--repo", repo, "--base", base, "--head", ".", "--format", "json",
-      ], { encoding: "utf8" }));
       for (const base of ["main", "refs/heads/main"]) {
-        const preview = await bridge.invoke("preview_impact", { base });
+        const { full_ref, ...preview } = await bridge.invoke("preview_impact", { base });
+        expect(full_ref).toBe("refs/heads/main");
         expect(preview.entities).toEqual([]);
-        expect(diff(base)).toEqual(preview);
+        expect(runCliDiff(cliBin, repo, base)).toEqual(preview);
       }
-      expect(diff("./main").entities[0].id).toBe("fn-perception");
+      expect(runCliDiff(cliBin, repo, "./main").entities[0].id).toBe("fn-perception");
     } finally {
       await bridge.closeAndCheckOffline();
       fs.rmSync(repo, { recursive: true, force: true });
@@ -219,14 +314,145 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       fs.unlinkSync(blob);
       await bridge.invoke("open_project", { path: repo });
       await expect(bridge.invoke("preview_impact")).rejects.toThrow(/missing|blob|offline/i);
-      const report = JSON.parse(execFileSync(cliBin, [
-        "diff", "--repo", repo, "--base", "HEAD", "--head", ".", "--format", "json",
-      ], { encoding: "utf8" }));
+      const report = runCliDiff(cliBin, repo, "HEAD");
       expect(report.entities).toEqual([]);
-      expect(await bridge.invoke("preview_impact")).toEqual(report);
+      const { full_ref, ...preview } = await bridge.invoke("preview_impact");
+      expect(full_ref).toBe("refs/heads/main");
+      expect(preview).toEqual(report);
     } finally {
       await bridge.closeAndCheckOffline();
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies Local Impact Preview UI (branch selector, budget deltas, rules-only transitions, and error handling) offline", async () => {
+    const tmpRepo = fs.mkdtempSync(
+      path.join(os.tmpdir(), "arction-impact-ui-e2e-"),
+    );
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, tmpRepo);
+      const adasPath = path.join(tmpRepo, "logical/adas.yaml");
+      const baseAdas = [
+        "# ADAS logical contracts",
+        "functions:",
+        "  - id: fn-perception",
+        "    name: Perception",
+        "    compute_demand: { cpu_cores: 5 }",
+        "    domain: domain-adas",
+        "  - id: fn-planning",
+        "    name: Planning",
+        "    domain: domain-adas",
+        "interfaces:",
+        "  - id: if-object-list",
+        "    name: Object List",
+        "    kind: service",
+        "    domain: domain-adas",
+        "    producer: fn-perception",
+        "    consumers:",
+        "      - fn-planning",
+        "    avg_mbps: 10.0",
+        "    peak_mbps: 20.0",
+        "",
+      ].join("\n");
+      fs.writeFileSync(adasPath, baseAdas.replace("cpu_cores: 5", "cpu_cores: 2"));
+      const manifestPath = path.join(tmpRepo, "arction.yaml");
+      const manifest = fs.readFileSync(manifestPath, "utf8") + "\nrules:\n  unallocated_function: off\n";
+      fs.writeFileSync(manifestPath, manifest);
+      fs.writeFileSync(
+        path.join(tmpRepo, "logical/spare.yaml"),
+        "functions:\n  - id: fn-spare\n    name: Spare function\n    domain: domain-adas\n",
+      );
+      commitBaseline(tmpRepo);
+      fs.writeFileSync(adasPath, baseAdas);
+      runGit(tmpRepo, ["commit", "-am", "Local baseline"]);
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
+
+      // Rules-only edit transitions validation status without touching entities or budgets.
+      const reload = page.getByRole("button", { name: "Reload", exact: true });
+      const diagnostics = page.getByTestId("diagnostics-section");
+      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      fs.writeFileSync(manifestPath, manifest.replace("function: off", "function: error"));
+      await reload.click();
+      await diagnostics.getByText("unallocated_function").waitFor();
+      expect(await page.getByTestId("summary-error-count").textContent()).toBe("1");
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const rulesPreview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      await rulesPreview.getByText(/Working tree .error./).waitFor();
+      expect(await rulesPreview.textContent()).toContain("No entity or budget changes.");
+      await rulesPreview.getByRole("button", { name: "Close" }).click();
+      fs.writeFileSync(manifestPath, manifest);
+      await reload.click();
+      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      expect(await page.getByTestId("summary-error-count").textContent()).toBe("0");
+
+      // Modify an interface via the form and inspect Local Impact Preview across branches
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Object List/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("peak_mbps").fill("36.5");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await page.waitForFunction(() => {
+        const status = document.querySelector('[data-testid="status-git"]');
+        return status?.textContent?.includes("1 modified") ?? false;
+      });
+
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      const branchSelect = preview.getByLabel("Choose Git branch");
+      await expect
+        .poll(async () =>
+          branchSelect.locator("option").evaluateAll((opts) => opts.map((o) => o.textContent)),
+        )
+        .toEqual(["HEAD", "main", "origin/main"]);
+
+      const base = preview.getByLabel("Git base ref");
+      expect(await base.inputValue()).toBe("HEAD");
+      await preview.getByText("peak_mbps").waitFor();
+      await preview.getByText("20 → 36.5").waitFor();
+      await preview.getByRole("heading", { name: "Direct Changes" }).waitFor();
+      await preview.getByText("ADAS Team", { exact: true }).waitFor();
+
+      // Select origin/main from the branch dropdown
+      await branchSelect.selectOption("origin/main");
+      expect(await base.inputValue()).toBe("origin/main");
+      await preview.getByRole("heading", { name: "Budget deltas" }).waitFor();
+      await preview.getByText("Demand 2 → 5 (+3)").first().waitFor();
+      expect(await preview.textContent()).toContain("refs/remotes/origin/main");
+      await preview.getByRole("heading", { name: "Impacted Teams" }).waitFor();
+      await preview.getByText("Platform Team", { exact: true }).waitFor();
+      await preview.getByText(/hosts modified LogicalFunction 'fn-perception'/).waitFor();
+
+      // Entering an unknown ref shows an accurate ref-only error and clears stale report
+      await base.fill("unknown-ref");
+      await base.press("Enter");
+      const alert = preview.getByRole("alert").filter({ hasText: "unknown-ref" });
+      await alert.waitFor();
+      expect(await alert.textContent()).not.toContain("neither an existing directory");
+      expect(await preview.getByText("peak_mbps").count()).toBe(0);
+
+      await page.keyboard.press("Escape");
+      await preview.waitFor({ state: "detached" });
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
 
@@ -279,77 +505,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "    peak_mbps: 20.0",
         "",
       ].join("\n");
-      fs.writeFileSync(adasPath, commentedAdas.replace("cpu_cores: 5", "cpu_cores: 2"));
-
-      const manifestPath = path.join(tmpRepo, "arction.yaml");
-      const manifest = fs.readFileSync(manifestPath, "utf8") + "\nrules:\n  unallocated_function: off\n";
-      fs.writeFileSync(manifestPath, manifest);
-      fs.writeFileSync(path.join(tmpRepo, "logical/spare.yaml"),
-        "functions:\n  - id: fn-spare\n    name: Spare function\n    domain: domain-adas\n");
-      commitBaseline(tmpRepo);
       fs.writeFileSync(adasPath, commentedAdas);
-      runGit(tmpRepo, ["commit", "-am", "Local baseline"]);
+      commitBaseline(tmpRepo);
 
-      const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
-        app?: { security?: { csp?: string } };
-      };
-      const configuredCsp = conf.app?.security?.csp ?? "";
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
 
-      server = await startStaticServer(desktopDistDir, {
-        "content-security-policy": configuredCsp,
-      });
-      const context = await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-      });
-      const page = await context.newPage();
-      page.setDefaultTimeout(8000);
-
-      const outboundRequests: string[] = [];
-      const pageErrors: string[] = [];
-      const cspViolations: string[] = [];
-
-      page.on("request", (req) => {
-        const url = req.url();
-        if (
-          !url.startsWith(server!.baseUrl) &&
-          !url.startsWith("data:") &&
-          !url.startsWith("blob:")
-        ) {
-          outboundRequests.push(url);
-        }
-      });
-      page.on("pageerror", (err) => pageErrors.push(err.message));
-      page.on("console", (msg) => {
-        if (
-          msg.type() === "error" &&
-          /content security policy/i.test(msg.text())
-        ) {
-          cspViolations.push(msg.text());
-        }
-      });
-
-      await page.exposeFunction("__arctionE2eInvoke", bridge.invoke);
-
-      await page.addInitScript(() => {
-        const win = window as unknown as Record<string, unknown>;
-        win.__TAURI_INTERNALS__ = {
-          transformCallback: () => 1,
-          unregisterCallback: () => {},
-          invoke: async (cmd: string, args?: Record<string, unknown>) => {
-            if (cmd.startsWith("plugin:event|")) {
-              return 1;
-            }
-            const bridge = win.__arctionE2eInvoke as (
-              cmd: string,
-              args?: Record<string, unknown>,
-            ) => Promise<unknown>;
-            return bridge(cmd, args ?? {});
-          },
-        };
-      });
-
-      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
-      await context.setOffline(true);
       const welcome = (await page.locator(".arction-desktop-empty").boundingBox())!;
       expect(welcome.x + welcome.width / 2).toBeCloseTo(720);
       expect(Math.abs(welcome.y + welcome.height / 2 - 450)).toBeLessThan(30);
@@ -360,24 +522,6 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page
         .getByRole("heading", { name: "Minimal Zonal E/E Fixture" })
         .waitFor();
-
-      // A rules-only edit changes validation status without touching entities or budgets.
-      const reload = page.getByRole("button", { name: "Reload", exact: true });
-      const diagnostics = page.getByTestId("diagnostics-section");
-      await diagnostics.getByText("No validation errors or warnings.").waitFor();
-      fs.writeFileSync(manifestPath, manifest.replace("function: off", "function: error"));
-      await reload.click();
-      await diagnostics.getByText("unallocated_function").waitFor();
-      expect(await page.getByTestId("summary-error-count").textContent()).toBe("1");
-      await page.getByRole("button", { name: "Local Impact Preview" }).click();
-      const rulesPreview = page.getByRole("dialog", { name: "Local Impact Preview" });
-      await rulesPreview.getByText(/Working tree .error./).waitFor();
-      expect(await rulesPreview.textContent()).toContain("No entity or budget changes.");
-      await rulesPreview.getByRole("button", { name: "Close" }).click();
-      fs.writeFileSync(manifestPath, manifest);
-      await reload.click();
-      await diagnostics.getByText("No validation errors or warnings.").waitFor();
-      expect(await page.getByTestId("summary-error-count").textContent()).toBe("0");
 
       // 1) Round-trip Inspector Form edit on if-object-list -> minimal diff & comments preserved
       await page
@@ -401,29 +545,6 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(runGit(tmpRepo, ["diff", "--name-only"]).trim()).toBe(
         "logical/adas.yaml",
       );
-
-      await page.getByRole("button", { name: "Local Impact Preview" }).click();
-      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
-      const base = preview.getByLabel("Git base ref");
-      expect(await base.inputValue()).toBe("HEAD");
-      await preview.getByText("peak_mbps").waitFor();
-      await preview.getByText("20 → 36.5").waitFor();
-      await preview.getByRole("heading", { name: "Direct Changes" }).waitFor();
-      await preview.getByText("ADAS Team", { exact: true }).waitFor();
-      await base.fill("origin/main");
-      await base.press("Enter");
-      await preview.getByRole("heading", { name: "Budget deltas" }).waitFor();
-      await preview.getByText("Demand 2 → 5 (+3)").first().waitFor();
-      expect(await preview.textContent()).toContain("refs/remotes/origin/main");
-      await preview.getByRole("heading", { name: "Impacted Teams" }).waitFor();
-      await preview.getByText("Platform Team", { exact: true }).waitFor();
-      await preview.getByText(/hosts modified LogicalFunction 'fn-perception'/).waitFor();
-      await base.fill("unknown-ref");
-      await base.press("Enter");
-      await preview.getByRole("alert").filter({ hasText: "unknown-ref" }).waitFor();
-      expect(await preview.getByText("peak_mbps").count()).toBe(0);
-      await page.keyboard.press("Escape");
-      await preview.waitFor({ state: "detached" });
 
       // 2) Switch to Logical Interfaces, drag fn-perception node -> saves ONLY .arction/views/logical.layout.yaml
       await page.getByRole("tab", { name: "Logical Interfaces" }).click();
@@ -639,9 +760,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         encoding: "utf-8",
       }));
       expect(finalCheck.summary.errors).toBe(0);
-      expect(cspViolations).toEqual([]);
-      expect(pageErrors).toEqual([]);
-      expect(outboundRequests).toEqual([]);
+      session.assertCleanOffline();
 
       await context.close();
     } finally {

@@ -193,7 +193,7 @@ jobs:
           set -euo pipefail
           source scripts/release/common.sh
           version="$(normalize_release_version "$RELEASE_VERSION")"
-          targets="$(desktop_installers | awk -v os="${{ matrix.os }}" -v arch="${{ matrix.arch }}" \
+          targets="$(desktop_installers | tr -d '\r' | awk -v os="${{ matrix.os }}" -v arch="${{ matrix.arch }}" \
             '$1 == os && $2 == arch { print $3 }' | paste -sd, -)"
           test -n "$targets"
           (
@@ -201,8 +201,12 @@ jobs:
             desktop_version_config "$version" > release.conf.json
             pnpm exec tauri build --bundles "$targets" --config release.conf.json
           )
-          bash scripts/release/package-desktop.sh "$version" "${{ matrix.os }}" "${{ matrix.arch }}" \
-            apps/desktop/src-tauri/target/release/bundle dist
+          bash scripts/release/package-desktop.sh \
+            --version "$version" \
+            --os "${{ matrix.os }}" \
+            --arch "${{ matrix.arch }}" \
+            --bundle-dir apps/desktop/src-tauri/target/release/bundle \
+            --out-dir dist
 
       - uses: actions/upload-artifact@v4
         with:

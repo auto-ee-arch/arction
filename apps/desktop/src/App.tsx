@@ -74,6 +74,7 @@ export function App({ backend }: AppProps) {
     null,
   );
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState<number>(0);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [modelRevision, setModelRevision] = useState<number>(0);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -108,6 +109,7 @@ export function App({ backend }: AppProps) {
         setAuthoringError(null);
         setYamlJumpRequest(0);
         setModelRevision((r) => r + 1);
+        setPreviewRevision((r) => r + 1);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
           return;
@@ -145,6 +147,7 @@ export function App({ backend }: AppProps) {
       setSnapshot(nextSnapshot);
       setGitStatus(nextSnapshot.git_status);
       setModelRevision((r) => r + 1);
+      setPreviewRevision((r) => r + 1);
     } catch (err: unknown) {
       const formatted = formatDesktopError(err);
       setReloadError({
@@ -152,6 +155,7 @@ export function App({ backend }: AppProps) {
         diagnostics: formatted.diagnostics,
         changedPaths: [],
       });
+      setPreviewRevision((r) => r + 1);
     }
   }, [resolvedBackend, snapshot]);
 
@@ -170,6 +174,7 @@ export function App({ backend }: AppProps) {
     setReloadError(null);
     setAuthoringError(null);
     setModelRevision((r) => r + 1);
+    setPreviewRevision((r) => r + 1);
   }, []);
 
   const handlePatchFields = useCallback(
@@ -405,6 +410,7 @@ export function App({ backend }: AppProps) {
         setOpenError(null);
         setLastChangedPaths(event.changed_paths);
         setModelRevision((r) => r + 1);
+        setPreviewRevision((r) => r + 1);
       } else {
         setGitStatus(event.git_status);
         setReloadError({
@@ -412,6 +418,7 @@ export function App({ backend }: AppProps) {
           diagnostics: event.diagnostics,
           changedPaths: event.changed_paths,
         });
+        setPreviewRevision((r) => r + 1);
       }
     };
 
@@ -687,7 +694,7 @@ export function App({ backend }: AppProps) {
         <ImpactPreview
           key={snapshot.project_path}
           backend={resolvedBackend}
-          revision={reloadError ?? snapshot}
+          refreshRevision={previewRevision}
           onClose={() => setPreviewOpen(false)}
         />
       )}

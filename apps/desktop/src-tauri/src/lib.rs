@@ -411,7 +411,6 @@ mod commands {
     #[tauri::command]
     pub async fn preview_impact(
         base: Option<String>,
-        expand_ref: Option<bool>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<ImpactPreview, DesktopCommandError> {
         let project = state.require_active_project_path()?;
@@ -420,14 +419,18 @@ mod commands {
             let report = arction_core::diff::diff_working_tree(&project, base).map_err(|err| {
                 DesktopCommandError::new(DesktopErrorCode::ImpactPreviewFailed, err.to_string())
             })?;
-            let full_ref = if expand_ref.unwrap_or(false) {
-                git::full_ref(&project, base)
-            } else {
-                None
-            };
+            let full_ref = git::full_ref(&project, base);
             Ok(ImpactPreview { report, full_ref })
         })
         .await
+    }
+
+    #[tauri::command]
+    pub async fn list_git_refs(
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<Vec<String>, DesktopCommandError> {
+        let project = state.require_active_project_path()?;
+        run_blocking(move || Ok(git::list_refs(&project))).await
     }
 
     #[tauri::command]
@@ -576,6 +579,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::open_project,
         commands::reload_project,
         commands::get_git_status,
+        commands::list_git_refs,
         commands::preview_impact,
         commands::close_project,
         commands::patch_entity_fields,

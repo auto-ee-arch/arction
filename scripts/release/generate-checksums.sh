@@ -63,13 +63,14 @@ CHECKSUMS_FILE="${PREFIX}-${VERSION}-SHA256SUMS.txt"
   if [[ "$PREFIX" == arction-desktop ]]; then
     candidates=()
     while read -r platform arch _ ext; do
+      ext="${ext%$'\r'}"
       asset="$(desktop_asset_name "$VERSION" "$platform" "$arch" "$ext")"
       if [[ ! -s "$asset" ]]; then
         echo "ERROR: missing or empty installer: $asset" >&2
         exit 1
       fi
       candidates+=("$asset")
-    done < <(desktop_installers)
+    done < <(desktop_installers | tr -d '\r')
   fi
   archives=()
   for candidate in "${candidates[@]}"; do

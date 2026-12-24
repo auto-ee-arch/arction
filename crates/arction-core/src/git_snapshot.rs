@@ -22,6 +22,280 @@ impl ResolvedProjectDir {
     }
 }
 
+/// Execution policy for Git child processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GitCommandPolicy {
+    /// Block Git transport fetches (including lazy partial-clone downloads).
+    pub offline: bool,
+    /// Pass `--no-optional-locks` so read-only queries never contend with index locks.
+    pub read_only: bool,
+    /// Hide console windows when spawning Git from a GUI app on Windows.
+    pub suppress_window: bool,
+}
+
+impl GitCommandPolicy {
+    pub const fn inherit() -> Self {
+        Self {
+            offline: false,
+            read_only: false,
+            suppress_window: false,
+        }
+    }
+
+    pub const fn desktop_offline() -> Self {
+        Self {
+            offline: true,
+            read_only: true,
+            suppress_window: true,
+        }
+    }
+
+    pub fn command(self, repo_root: &Path) -> Command {
+        let mut cmd = Command::new("git");
+        if self.offline {
+            // Older Git versions don't understand GIT_NO_LAZY_FETCH.
+            cmd.env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_ALLOW_PROTOCOL", "");
+        }
+        if self.read_only {
+            cmd.arg("--no-optional-locks");
+        }
+        #[cfg(windows)]
+        if self.suppress_window {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd.arg("-C").arg(repo_root);
+        cmd
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TargetOrigin {
+    PathOrRef,
+    GitRefOnly,
+}
+
+struct GitSnapshotContext<'a> {
+    side: DiffSide,
+    rev: &'a str,
+    repo_root: &'a Path,
+    policy: GitCommandPolicy,
+    origin: TargetOrigin,
+}
+
+impl<'a> GitSnapshotContext<'a> {
+    fn invalid_target(&self, reason: impl Into<String>) -> DiffError {
+        invalid_target(self.side, self.rev, reason)
+    }
+
+    fn run_git_output(&self, args: &[&str], action: &str) -> Result<Output, DiffError> {
+        self.policy
+            .command(self.repo_root)
+            .args(args)
+            .output()
+            .map_err(|err| self.invalid_target(format!("failed to {action}: {err}")))
+    }
+
+    fn resolve_tree_oid(&self) -> Result<String, DiffError> {
+        if self.rev.is_empty() || self.rev.starts_with('-') {
+            return Err(self.invalid_target("invalid Git reference name"));
+        }
+
+        let prefix_out = self.run_git_output(&["rev-parse", "--show-prefix"], "execute git")?;
+        if !prefix_out.status.success() {
+            let reason = match self.origin {
+                TargetOrigin::PathOrRef => format!(
+                    "neither an existing directory nor inside a Git repository at '{}'",
+                    self.repo_root.display()
+                ),
+                TargetOrigin::GitRefOnly => format!(
+                    "project directory '{}' is not inside a Git repository",
+                    self.repo_root.display()
+                ),
+            };
+            return Err(self.invalid_target(reason));
+        }
+
+        let prefix = String::from_utf8_lossy(&prefix_out.stdout)
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+
+        let treeish = if prefix.is_empty() {
+            format!("{}^{{tree}}", self.rev)
+        } else {
+            format!("{}:{prefix}", self.rev)
+        };
+
+        let verify_out = self.run_git_output(
+            &["rev-parse", "--verify", "--quiet", "--end-of-options", &treeish],
+            "execute git rev-parse",
+        )?;
+        if !verify_out.status.success() {
+            let reason = match self.origin {
+                TargetOrigin::PathOrRef => format!(
+                    "neither an existing directory nor a valid Git ref in '{}'",
+                    self.repo_root.display()
+                ),
+                TargetOrigin::GitRefOnly => format!(
+                    "not a valid Git ref in '{}'",
+                    self.repo_root.display()
+                ),
+            };
+            return Err(self.invalid_target(reason));
+        }
+
+        Ok(String::from_utf8_lossy(&verify_out.stdout)
+            .trim()
+            .to_string())
+    }
+
+    fn resolve_git_tree_entries(&self, tree_oid: &str) -> Result<Vec<(String, PathBuf)>, DiffError> {
+        let ls_out = self.run_git_output(
+            &["ls-tree", "--full-tree", "-r", "-z", tree_oid],
+            &format!("list Git tree '{tree_oid}'"),
+        )?;
+        if !ls_out.status.success() {
+            return Err(self.invalid_target(format!(
+                "git ls-tree failed: {}",
+                String::from_utf8_lossy(&ls_out.stderr).trim()
+            )));
+        }
+
+        let mut entries = Vec::new();
+        for raw in ls_out.stdout.split(|&b| b == 0) {
+            if raw.is_empty() {
+                continue;
+            }
+            let Some(tab_pos) = raw.iter().position(|&b| b == b'\t') else {
+                continue;
+            };
+            let meta = std::str::from_utf8(&raw[..tab_pos]).unwrap_or("");
+            let Ok(rel_str) = std::str::from_utf8(&raw[tab_pos + 1..]) else {
+                continue;
+            };
+            let mut parts = meta.split_whitespace();
+            let mode = parts.next().unwrap_or("");
+            let kind = parts.next().unwrap_or("");
+            let oid = parts.next().unwrap_or("");
+
+            if kind != "blob" || (mode != "100644" && mode != "100755") {
+                continue;
+            }
+            let rel_path = PathBuf::from(rel_str);
+            if is_safe_rel_path(&rel_path) {
+                entries.push((oid.to_string(), rel_path));
+            }
+        }
+
+        Ok(entries)
+    }
+
+    fn materialize_tree_oid(&self, tree_oid: &str) -> Result<TempDir, DiffError> {
+        let entries = self.resolve_git_tree_entries(tree_oid)?;
+        let temp_dir = TempDir::new().map_err(|err| {
+            self.invalid_target(format!("failed to create temporary directory: {err}"))
+        })?;
+        if !entries.is_empty() {
+            self.materialize_blobs(&entries, temp_dir.path())?;
+        }
+        Ok(temp_dir)
+    }
+
+    fn materialize(&self) -> Result<TempDir, DiffError> {
+        let tree_oid = self.resolve_tree_oid()?;
+        self.materialize_tree_oid(&tree_oid)
+    }
+
+    fn materialize_blobs(
+        &self,
+        entries: &[(String, PathBuf)],
+        dest_root: &Path,
+    ) -> Result<(), DiffError> {
+        let mut child = self
+            .policy
+            .command(self.repo_root)
+            .args(["cat-file", "--batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| self.invalid_target(format!("failed to spawn git cat-file: {err}")))?;
+
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let stdout = child.stdout.take().expect("piped stdout");
+
+        let oids: Vec<String> = entries.iter().map(|(oid, _)| oid.clone()).collect();
+        let writer = std::thread::spawn(move || -> io::Result<()> {
+            for oid in oids {
+                writeln!(stdin, "{oid}")?;
+            }
+            stdin.flush()?;
+            Ok(())
+        });
+
+        let guard = CatFileGuard {
+            child: Some(child),
+            writer: Some(writer),
+        };
+
+        let mut reader = BufReader::new(stdout);
+        let mut header = String::new();
+        let mut nl_buf = [0u8; 1];
+
+        for (expected_oid, rel_path) in entries {
+            header.clear();
+            let read_bytes = reader.read_line(&mut header).map_err(|err| {
+                self.invalid_target(format!("failed to read git cat-file header: {err}"))
+            })?;
+            if read_bytes == 0 {
+                return Err(self.invalid_target(format!(
+                    "Git could not read blob '{expected_oid}'. Fetch missing objects outside Arction."
+                )));
+            }
+
+            let mut parts = header.trim_end_matches(['\r', '\n']).split_whitespace();
+            let _oid = parts.next().unwrap_or("");
+            let obj_type = parts.next().unwrap_or("");
+            let size_str = parts.next().unwrap_or("");
+            if obj_type != "blob" {
+                return Err(self.invalid_target(format!(
+                    "expected blob for '{expected_oid}', got '{header}'"
+                )));
+            }
+            let size: usize = size_str.parse().map_err(|err| {
+                self.invalid_target(format!("invalid blob size '{size_str}': {err}"))
+            })?;
+
+            let mut content = vec![0u8; size];
+            reader.read_exact(&mut content).map_err(|err| {
+                self.invalid_target(format!("failed to read blob '{expected_oid}': {err}"))
+            })?;
+            reader.read_exact(&mut nl_buf).map_err(|err| {
+                self.invalid_target(format!("failed to read blob delimiter: {err}"))
+            })?;
+
+            let dest = dest_root.join(rel_path);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(|err| {
+                    self.invalid_target(format!(
+                        "failed to create directory '{}': {err}",
+                        parent.display()
+                    ))
+                })?;
+            }
+            fs::write(&dest, &content).map_err(|err| {
+                self.invalid_target(format!("failed to write '{}': {err}", dest.display()))
+            })?;
+        }
+
+        drop(reader);
+        guard.finish(self.side, self.rev)
+    }
+}
+
 pub(crate) fn resolve_target_dir(
     side: DiffSide,
     target: &str,
@@ -50,6 +324,14 @@ pub(crate) fn resolve_target_dir(
         ));
     }
 
+    let snapshot_ctx = GitSnapshotContext {
+        side,
+        rev: target,
+        repo_root,
+        policy: GitCommandPolicy::inherit(),
+        origin: TargetOrigin::PathOrRef,
+    };
+
     // 3. A bare name shared by a ref and a project means the ref, as in
     // Desktop. An explicit ./path or ../path always selects the directory.
     let repo_candidate = repo_root.join(as_path);
@@ -62,30 +344,21 @@ pub(crate) fn resolve_target_dir(
             as_path.components().next(),
             Some(Component::CurDir | Component::ParentDir)
         );
-        let is_ref = !explicit
-            && GitAccess::Inherit
-                .command(repo_root)
-                .args([
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    "--end-of-options",
-                    &format!("{target}^{{tree}}"),
-                ])
-                .output()
-                .is_ok_and(|out| out.status.success());
-        if !is_ref {
-            return Ok(ResolvedProjectDir::Existing(path));
+        if !explicit {
+            if let Ok(tree_oid) = snapshot_ctx.resolve_tree_oid() {
+                return snapshot_ctx
+                    .materialize_tree_oid(&tree_oid)
+                    .map(ResolvedProjectDir::Temporary);
+            }
         }
-        return materialize_git_tree(side, target, repo_root, GitAccess::Inherit)
-            .map(ResolvedProjectDir::Temporary);
+        return Ok(ResolvedProjectDir::Existing(path));
     }
 
     // 4. Try resolving as a Git reference inside `repo_root`.
     //    This prevents a branch/tag named after a non-project subdirectory (e.g., `logical`,
     //    `physical`, `allocations`, `docs`) from being hijacked as a local directory.
     let git_err = if repo_root.is_dir() {
-        match materialize_git_tree(side, target, repo_root, GitAccess::Inherit) {
+        match snapshot_ctx.materialize() {
             Ok(temp_dir) => return Ok(ResolvedProjectDir::Temporary(temp_dir)),
             Err(err) => Some(err),
         }
@@ -116,6 +389,22 @@ pub(crate) fn resolve_target_dir(
     ))
 }
 
+pub(crate) fn materialize_git_ref(
+    side: DiffSide,
+    rev: &str,
+    repo_root: &Path,
+    policy: GitCommandPolicy,
+) -> Result<TempDir, DiffError> {
+    GitSnapshotContext {
+        side,
+        rev,
+        repo_root,
+        policy,
+        origin: TargetOrigin::GitRefOnly,
+    }
+    .materialize()
+}
+
 fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(MANIFEST_FILENAME).is_file()
 }
@@ -126,178 +415,6 @@ fn invalid_target(side: DiffSide, target: &str, reason: impl Into<String>) -> Di
         target: target.to_string(),
         reason: reason.into(),
     }
-}
-
-/// Controls whether Git may use its configured transports for missing objects.
-#[derive(Clone, Copy)]
-pub enum GitAccess {
-    Inherit,
-    Offline,
-}
-
-impl GitAccess {
-    pub fn command(self, repo_root: &Path) -> Command {
-        let mut cmd = Command::new("git");
-        if matches!(self, Self::Offline) {
-            // Older Git versions don't understand GIT_NO_LAZY_FETCH.
-            cmd.env("GIT_NO_LAZY_FETCH", "1")
-                .env("GIT_ALLOW_PROTOCOL", "")
-                .arg("--no-optional-locks");
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
-        }
-        cmd.arg("-C").arg(repo_root);
-        cmd
-    }
-}
-
-fn run_git_output(
-    side: DiffSide,
-    rev: &str,
-    repo_root: &Path,
-    access: GitAccess,
-    args: &[&str],
-    action: &str,
-) -> Result<Output, DiffError> {
-    access
-        .command(repo_root)
-        .args(args)
-        .output()
-        .map_err(|err| invalid_target(side, rev, format!("failed to {action}: {err}")))
-}
-
-pub(crate) fn materialize_git_tree(
-    side: DiffSide,
-    rev: &str,
-    repo_root: &Path,
-    access: GitAccess,
-) -> Result<TempDir, DiffError> {
-    if rev.is_empty() || rev.starts_with('-') {
-        return Err(invalid_target(side, rev, "invalid Git reference name"));
-    }
-
-    let entries = resolve_git_tree_entries(side, rev, repo_root, access)?;
-
-    let temp_dir = TempDir::new().map_err(|err| {
-        invalid_target(side, rev, format!("failed to create temporary directory: {err}"))
-    })?;
-
-    if !entries.is_empty() {
-        materialize_blobs(side, rev, repo_root, access, &entries, temp_dir.path())?;
-    }
-
-    Ok(temp_dir)
-}
-
-fn resolve_git_tree_entries(
-    side: DiffSide,
-    rev: &str,
-    repo_root: &Path,
-    access: GitAccess,
-) -> Result<Vec<(String, PathBuf)>, DiffError> {
-    let prefix_out = run_git_output(
-        side,
-        rev,
-        repo_root,
-        access,
-        &["rev-parse", "--show-prefix"],
-        "execute git",
-    )?;
-    if !prefix_out.status.success() {
-        return Err(invalid_target(
-            side,
-            rev,
-            format!(
-                "neither an existing directory nor inside a Git repository at '{}'",
-                repo_root.display()
-            ),
-        ));
-    }
-
-    let prefix = String::from_utf8_lossy(&prefix_out.stdout)
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-
-    let treeish = if prefix.is_empty() {
-        format!("{rev}^{{tree}}")
-    } else {
-        format!("{rev}:{prefix}")
-    };
-
-    let verify_out = run_git_output(
-        side,
-        rev,
-        repo_root,
-        access,
-        &["rev-parse", "--verify", "--quiet", &treeish],
-        "execute git rev-parse",
-    )?;
-    if !verify_out.status.success() {
-        return Err(invalid_target(
-            side,
-            rev,
-            format!(
-                "neither an existing directory nor a valid Git ref in '{}'",
-                repo_root.display()
-            ),
-        ));
-    }
-
-    let tree_oid = String::from_utf8_lossy(&verify_out.stdout)
-        .trim()
-        .to_string();
-
-    let ls_out = run_git_output(
-        side,
-        rev,
-        repo_root,
-        access,
-        &["ls-tree", "--full-tree", "-r", "-z", &tree_oid],
-        &format!("list Git tree '{tree_oid}'"),
-    )?;
-    if !ls_out.status.success() {
-        return Err(invalid_target(
-            side,
-            rev,
-            format!(
-                "git ls-tree failed: {}",
-                String::from_utf8_lossy(&ls_out.stderr).trim()
-            ),
-        ));
-    }
-
-    let mut entries = Vec::new();
-    for raw in ls_out.stdout.split(|&b| b == 0) {
-        if raw.is_empty() {
-            continue;
-        }
-        let Some(tab_pos) = raw.iter().position(|&b| b == b'\t') else {
-            continue;
-        };
-        let meta = std::str::from_utf8(&raw[..tab_pos]).unwrap_or("");
-        let Ok(rel_str) = std::str::from_utf8(&raw[tab_pos + 1..]) else {
-            continue;
-        };
-        let mut parts = meta.split_whitespace();
-        let mode = parts.next().unwrap_or("");
-        let kind = parts.next().unwrap_or("");
-        let oid = parts.next().unwrap_or("");
-
-        if kind != "blob" || (mode != "100644" && mode != "100755") {
-            continue;
-        }
-        let rel_path = PathBuf::from(rel_str);
-        if is_safe_rel_path(&rel_path) {
-            entries.push((oid.to_string(), rel_path));
-        }
-    }
-
-    Ok(entries)
 }
 
 /// Ensures the spawned `git cat-file --batch` child process and its stdin writer
@@ -338,103 +455,6 @@ impl Drop for CatFileGuard {
             let _ = writer.join();
         }
     }
-}
-
-fn materialize_blobs(
-    side: DiffSide,
-    rev: &str,
-    repo_root: &Path,
-    access: GitAccess,
-    entries: &[(String, PathBuf)],
-    dest_root: &Path,
-) -> Result<(), DiffError> {
-    let mut child = access
-        .command(repo_root)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| invalid_target(side, rev, format!("failed to spawn git cat-file: {err}")))?;
-
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-
-    let oids: Vec<String> = entries.iter().map(|(oid, _)| oid.clone()).collect();
-    let writer = std::thread::spawn(move || -> io::Result<()> {
-        for oid in oids {
-            writeln!(stdin, "{oid}")?;
-        }
-        stdin.flush()?;
-        Ok(())
-    });
-
-    let guard = CatFileGuard {
-        child: Some(child),
-        writer: Some(writer),
-    };
-
-    let mut reader = BufReader::new(stdout);
-    let mut header = String::new();
-    let mut nl_buf = [0u8; 1];
-
-    for (expected_oid, rel_path) in entries {
-        header.clear();
-        let read_bytes = reader.read_line(&mut header).map_err(|err| {
-            invalid_target(side, rev, format!("failed to read git cat-file header: {err}"))
-        })?;
-        if read_bytes == 0 {
-            return Err(invalid_target(
-                side,
-                rev,
-                format!("Git could not read blob '{expected_oid}'. Fetch missing objects outside Arction."),
-            ));
-        }
-
-        let mut parts = header.trim_end_matches(['\r', '\n']).split_whitespace();
-        let _oid = parts.next().unwrap_or("");
-        let obj_type = parts.next().unwrap_or("");
-        let size_str = parts.next().unwrap_or("");
-        if obj_type != "blob" {
-            return Err(invalid_target(
-                side,
-                rev,
-                format!("expected blob for '{expected_oid}', got '{header}'"),
-            ));
-        }
-        let size: usize = size_str.parse().map_err(|err| {
-            invalid_target(side, rev, format!("invalid blob size '{size_str}': {err}"))
-        })?;
-
-        let mut content = vec![0u8; size];
-        reader.read_exact(&mut content).map_err(|err| {
-            invalid_target(side, rev, format!("failed to read blob '{expected_oid}': {err}"))
-        })?;
-        reader.read_exact(&mut nl_buf).map_err(|err| {
-            invalid_target(side, rev, format!("failed to read blob delimiter: {err}"))
-        })?;
-
-        let dest = dest_root.join(rel_path);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|err| {
-                invalid_target(
-                    side,
-                    rev,
-                    format!("failed to create directory '{}': {err}", parent.display()),
-                )
-            })?;
-        }
-        fs::write(&dest, &content).map_err(|err| {
-            invalid_target(
-                side,
-                rev,
-                format!("failed to write '{}': {err}", dest.display()),
-            )
-        })?;
-    }
-
-    drop(reader);
-    guard.finish(side, rev)
 }
 
 fn is_safe_rel_path(path: &Path) -> bool {

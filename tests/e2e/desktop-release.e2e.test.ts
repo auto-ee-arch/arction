@@ -26,8 +26,14 @@ it("stages both native bundles per platform and verifies all four checksums", ()
       fs.writeFileSync(path.join(dir, `Arction Desktop_1.2.3.${ext}`), target);
     }
     for (const platform of ["linux", "windows"]) {
-      execFileSync("bash", ["scripts/release/package-desktop.sh", version, platform, "x86_64",
-        path.join(tmp, platform), dist], { cwd: workspaceRoot });
+      execFileSync("bash", [
+        "scripts/release/package-desktop.sh",
+        "--version", version,
+        "--os", platform,
+        "--arch", "x86_64",
+        "--bundle-dir", path.join(tmp, platform),
+        "--out-dir", dist,
+      ], { cwd: workspaceRoot });
     }
     execFileSync("bash", ["scripts/release/generate-checksums.sh", "--dir", dist,
       "--version", version, "--prefix", "arction-desktop"], { cwd: workspaceRoot });
@@ -93,8 +99,9 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
         fs.writeFileSync(path.join(dir, `Desktop.${ext}`), target);
       }
       for (const [tag, expected] of [
-        ["v1.2", "1.2.0"], ["v1.2.3", "1.2.3"], ["v1.2.3-rc.1", "1.2.3"], ["vnext", undefined],
+        ["v1.2", "1.2.0"], ["1.2", "1.2.0"], ["v1.2.3", "1.2.3"], ["v1.2.3-rc.1", "1.2.3"], ["vnext", undefined],
       ]) {
+        const expectedAssetTag = tag === "1.2" ? "v1.2" : tag;
         // Only the native Tauri build is substituted. Run the workflow's actual version and staging logic.
         execFileSync("bash", ["-c", 'pnpm() { test "$1 $2 $3 $4 $5" = "exec tauri build --bundles $EXPECTED"; }\n' + command], {
           cwd: tmp, env: { ...process.env, RELEASE_VERSION: tag, EXPECTED: row.os === "linux" ? "appimage,deb" : "msi,nsis" },
@@ -103,10 +110,60 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
         expect(config.version).toBe(expected);
         const assets = fs.readdirSync(path.join(tmp, "dist"));
         for (const [platform, , ext] of installers) {
-          if (row.os === platform) expect(assets).toContain(`arction-desktop-${tag}-${platform}-x86_64.${ext}`);
+          if (row.os === platform) expect(assets).toContain(`arction-desktop-${expectedAssetTag}-${platform}-x86_64.${ext}`);
         }
       }
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+it("enforces LF line endings for shell scripts and handles CRLF desktop installer rows safely", () => {
+  const gitattributes = fs.readFileSync(path.join(workspaceRoot, ".gitattributes"), "utf8");
+  expect(gitattributes).toMatch(/^\*\.sh\s+text\s+eol=lf$/m);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-crlf-"));
+  try {
+    const scriptsDir = path.join(tmp, "scripts/release");
+    fs.cpSync(path.join(workspaceRoot, "scripts/release"), scriptsDir, { recursive: true });
+    // Simulate a Windows runner emitting CRLF from desktop_installers()
+    const commonPath = path.join(scriptsDir, "common.sh");
+    const commonSource = fs.readFileSync(commonPath, "utf8");
+    const crlfCommon = commonSource.replace(
+      /desktop_installers\(\)\s*\{[\s\S]*?\n\}/,
+      `desktop_installers() {\n  printf 'linux x86_64 appimage AppImage\\r\\nlinux x86_64 deb deb\\r\\nwindows x86_64 msi msi\\r\\nwindows x86_64 nsis exe\\r\\n'\n}`,
+    );
+    fs.writeFileSync(commonPath, crlfCommon);
+
+    const dist = path.join(tmp, "dist");
+    for (const [platform, target, ext] of installers) {
+      const dir = path.join(tmp, platform, target);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `Arction Desktop_1.2.3.${ext}`), target);
+    }
+    for (const platform of ["linux", "windows"]) {
+      execFileSync("bash", [
+        "scripts/release/package-desktop.sh",
+        "--version", version,
+        "--os", platform,
+        "--arch", "x86_64",
+        "--bundle-dir", path.join(tmp, platform),
+        "--out-dir", dist,
+      ], { cwd: tmp });
+    }
+    execFileSync("bash", [
+      "scripts/release/generate-checksums.sh",
+      "--dir", dist,
+      "--version", version,
+      "--prefix", "arction-desktop",
+    ], { cwd: tmp });
+
+    for (const [platform, , ext] of installers) {
+      const asset = `${prefix}-${platform}-x86_64.${ext}`;
+      expect(fs.existsSync(path.join(dist, asset))).toBe(true);
+    }
+    expect(fs.readdirSync(dist).some(name => name.includes("\r"))).toBe(false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -1,8 +1,8 @@
 use arction_core::{
-    check_project, check_schemas_in_dir, diff_revisions, export_schemas_to_dir,
-    render_diff_markdown, sync_codeowners, write_pages_bundle, BandwidthUtilization, CheckReport,
-    CheckStatus, ComputeDimensionUtilization, PowerModeUtilization, SchemaCheckOutcome,
-    SchemaMismatch, Severity, SyncCodeownersOutcome,
+    assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
+    export_schemas_to_dir, render_diff_markdown, sync_codeowners, write_pages_bundle,
+    BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
+    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -69,13 +69,17 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Compile an Architecture Project into a static model.json bundle for the Pages viewer
+    /// Compile an Architecture Project into a static model.json bundle or ready-to-deploy Pages site
     BuildPages {
         /// Path to the Architecture Project root directory
         #[arg(default_value = ".")]
         path: PathBuf,
 
-        /// Output directory or .json file path (writes <dir>/model.json for directories)
+        /// Optional path to a prebuilt arction-pages-ui directory or .tar.gz archive
+        #[arg(long)]
+        ui_bundle: Option<PathBuf>,
+
+        /// Output directory or .json file path (writes <dir>/model.json for directories; must be a directory with --ui-bundle)
         #[arg(short, long, default_value = "model.json")]
         out: PathBuf,
     },
@@ -109,12 +113,20 @@ fn main() -> ExitCode {
             check,
             output,
         } => run_sync_codeowners(&path, output.as_deref(), check),
-        Commands::BuildPages { path, out } => run_build_pages(&path, &out),
+        Commands::BuildPages {
+            path,
+            ui_bundle,
+            out,
+        } => run_build_pages(&path, ui_bundle.as_deref(), &out),
     }
 }
 
-fn run_build_pages(path: &Path, out: &Path) -> ExitCode {
-    match write_pages_bundle(path, out) {
+fn run_build_pages(path: &Path, ui_bundle: Option<&Path>, out: &Path) -> ExitCode {
+    let result = match ui_bundle {
+        Some(bundle) => assemble_pages_site(path, bundle, out),
+        None => write_pages_bundle(path, out),
+    };
+    match result {
         Ok(written_path) => {
             println!("{}", written_path.display());
             ExitCode::SUCCESS

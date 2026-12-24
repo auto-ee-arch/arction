@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF' >&2
-Usage: generate-checksums.sh --version <tag> --dir <dist-dir>
+Usage: generate-checksums.sh --version <tag> --dir <dist-dir> [--prefix <arction-cli|arction-pages-ui>]
 EOF
   exit 2
 }
 
 VERSION=""
 DIST_DIR=""
+PREFIX="arction-cli"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -19,6 +20,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dir)
       DIST_DIR="${2:-}"
+      shift 2
+      ;;
+    --prefix)
+      PREFIX="${2:-}"
       shift 2
       ;;
     *)
@@ -39,17 +44,30 @@ if [[ -z "$DIST_DIR" || ! -d "$DIST_DIR" ]]; then
   exit 1
 fi
 
-CHECKSUMS_FILE="arction-cli-${VERSION}-SHA256SUMS.txt"
+if [[ -z "$PREFIX" ]]; then
+  echo "ERROR: --prefix must not be empty" >&2
+  exit 1
+fi
+
+CHECKSUMS_FILE="${PREFIX}-${VERSION}-SHA256SUMS.txt"
 
 (
   cd "$DIST_DIR"
   shopt -s nullglob
-  archives=(
-    "arction-cli-${VERSION}-"*.tar.gz
-    "arction-cli-${VERSION}-"*.zip
+  candidates=(
+    "${PREFIX}-${VERSION}.tar.gz"
+    "${PREFIX}-${VERSION}.zip"
+    "${PREFIX}-${VERSION}-"*.tar.gz
+    "${PREFIX}-${VERSION}-"*.zip
   )
+  archives=()
+  for candidate in "${candidates[@]}"; do
+    if [[ -f "$candidate" ]]; then
+      archives+=("$candidate")
+    fi
+  done
   if [[ ${#archives[@]} -eq 0 ]]; then
-    echo "ERROR: no arction-cli-${VERSION}-* release archives found in '${DIST_DIR}'" >&2
+    echo "ERROR: no ${PREFIX}-${VERSION}* release archives found in '${DIST_DIR}'" >&2
     exit 1
   fi
 

@@ -1069,6 +1069,57 @@ fn reset_suppresses_every_removed_layout_including_custom_stems() {
 }
 
 #[test]
+fn adding_a_port_matches_the_existing_yaml_field_order() {
+    let tmp = create_temp_project(true);
+    let path = tmp.path().join("physical/nodes/compute.yaml");
+    let source = "nodes:
+  - id: node-ccu
+    name: CCU
+    kind: central_compute
+    ports:
+      - id: eth0 # keep this comment
+        name: Primary
+        technology: ethernet
+        phy: 100BASE-T1
+        max_bandwidth_mbps: 100.0
+        description: Primary link
+      - description: Previously added by the app
+        id: eth-old
+        max_bandwidth_mbps: 100
+        name: Legacy
+        phy: 100BASE-T1
+        technology: ethernet
+";
+    fs::write(&path, source).unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "node-ccu",
+            "patches": [{"path": ["ports"], "op": "set", "value": [
+                {"id": "eth0", "name": "Primary", "technology": "ethernet", "phy": "100BASE-T1",
+                 "max_bandwidth_mbps": 100, "description": "Primary link"},
+                {"description": "Previously added by the app", "id": "eth-old", "max_bandwidth_mbps": 100,
+                 "name": "Legacy", "phy": "100BASE-T1", "technology": "ethernet"},
+                {"description": "Backup link", "id": "eth1", "max_bandwidth_mbps": 1000,
+                 "name": "Backup", "phy": "1000BASE-T1", "technology": "ethernet"}
+            ]}]
+        }),
+    )
+    .unwrap();
+    let added = "      - id: eth1
+        name: Backup
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000
+        description: Backup link
+";
+    assert_eq!(fs::read_to_string(path).unwrap(), format!("{source}{added}"));
+}
+
+#[test]
 fn patching_ports_preserves_sibling_comments_and_nested_partition_locations() {
     let tmp = create_temp_project(true);
     let path = tmp.path().join("physical/nodes/compute.yaml");

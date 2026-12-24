@@ -524,6 +524,58 @@ fn validate_target_file_matches_layer(
     Ok(())
 }
 
+/// IPC object order is unreliable. Keep each existing port's own order. For a new
+/// port prefer an id-first example with the most fields in common, breaking ties
+/// in document order so previously appended, alphabetized entries do not take over.
+fn order_port_fields(src: &str, node_index: usize, ports: &[Value]) -> Result<Value, MutationError> {
+    let doc: Value = serde_yaml_ng::from_str(src).map_err(|err| MutationError::InvalidPatch {
+        message: format!("failed to read port field order: {err}"),
+    })?;
+    let existing = doc["nodes"][node_index]["ports"]
+        .as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut result = ports.to_vec();
+    for port in &mut result {
+        let Some(fields) = port.as_mapping_mut() else {
+            continue;
+        };
+        let template = existing
+            .iter()
+            .rev()
+            .filter_map(Value::as_mapping)
+            .max_by_key(|old| {
+                (
+                    old.get("id") == fields.get("id"),
+                    old.keys().next().and_then(Value::as_str) == Some("id"),
+                    old.keys().filter(|key| fields.contains_key(*key)).count(),
+                )
+            });
+        // Fields absent from the template keep their CommunicationPort positions.
+        let mut order = [
+            "id", "name", "technology", "phy", "max_bandwidth_mbps", "description",
+        ];
+        if let Some(template) = template {
+            let mut keys = template.keys().filter_map(Value::as_str);
+            for slot in &mut order {
+                if template.contains_key(*slot) {
+                    *slot = keys.next().unwrap_or(*slot);
+                }
+            }
+        }
+        let mut ordered = serde_yaml_ng::Mapping::new();
+        for key in order {
+            if let Some(value) = fields.remove(key) {
+                ordered.insert(Value::from(key), value);
+            }
+        }
+        // Keep unknown fields for normal validation and preserve numeric scalar types.
+        ordered.extend(std::mem::take(fields));
+        *fields = ordered;
+    }
+    Ok(Value::Sequence(result))
+}
+
 /// Apply targeted format- and comment-preserving field patches to an existing entity on disk.
 pub fn patch_entity(
     project_root: &Path,
@@ -592,7 +644,14 @@ pub fn patch_entity_observed(
 
     let mut current = original.clone();
     for patch in patches {
+        let ordered_ports;
         let val_opt = match &patch.op {
+            PatchOp::Set(Value::Sequence(ports))
+                if located.kind == EntityKind::Node && patch.path == ["ports"] =>
+            {
+                ordered_ports = order_port_fields(&current, located.index_in_file_section, ports)?;
+                Some(&ordered_ports)
+            }
             PatchOp::Set(v) => Some(v),
             PatchOp::Remove => None,
         };

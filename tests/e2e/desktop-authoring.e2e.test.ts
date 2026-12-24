@@ -105,6 +105,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       - id: eth0
         technology: ethernet
       - id: eth1
+        phy: 100BASE-T1 # existing port order
         technology: ethernet
   - id: node-spare
     name: Spare ECU
@@ -387,6 +388,20 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.locator(".arction-cm-entity-line").filter({ hasText: "part-soc" }).waitFor();
       await page.getByTestId("yaml-source-pane").getByRole("button", { name: "YAML Source" }).click();
       await page.setViewportSize({ width: 1440, height: 900 });
+
+      // Appending a port follows the adjacent port's field order, including custom layouts.
+      const beforePort = fs.readFileSync(nodesPath, "utf-8");
+      await page.getByTestId("search-results").getByRole("button", { name: /Central Compute Unit/ }).click();
+      await form.getByRole("button", { name: "Add port" }).click();
+      await form.getByLabel("port.id", { exact: true }).last().fill("eth2");
+      await form.getByLabel("port.technology", { exact: true }).last().fill("ethernet");
+      await form.getByLabel("port.phy", { exact: true }).last().fill("1000BASE-T1");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      expect(fs.readFileSync(nodesPath, "utf-8")).toBe(beforePort.replace(
+        "  - id: node-spare",
+        "      - id: eth2\n        phy: 1000BASE-T1\n        technology: ethernet\n  - id: node-spare",
+      ));
 
       const node = (id: string) => page.getByTestId(`rf-node-${id}`);
       const modalFor = (name: string) => page.getByRole("dialog", { name: `Create ${name}` });

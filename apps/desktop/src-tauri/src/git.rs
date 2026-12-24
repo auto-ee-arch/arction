@@ -1,6 +1,6 @@
 use crate::{normalize_path, GitStatus};
+use arction_core::GitCommandPolicy;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 impl GitStatus {
     pub fn not_a_repo() -> Self {
@@ -14,18 +14,86 @@ impl GitStatus {
 }
 
 fn run_git_readonly(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = Command::new("git");
-    cmd.arg("--no-optional-locks")
-        .arg("-C")
-        .arg(dir)
-        .args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    GitCommandPolicy::desktop_offline()
+        .command(dir)
+        .args(args)
+        .output()
+        .ok()
+}
+
+/// SHA and revision expressions have no symbolic ref. Keep the original in that case.
+pub fn full_ref(dir: &Path, base: &str) -> Option<String> {
+    let output = run_git_readonly(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--symbolic-full-name",
+            "--end-of-options",
+            base,
+        ],
+    )?;
+    let name = String::from_utf8(output.stdout).ok()?;
+    let name = name.trim();
+    (output.status.success() && name.starts_with("refs/")).then(|| name.to_owned())
+}
+
+/// Lists read-only candidate Git base refs (`HEAD`, local branches, and
+/// remote-tracking branches) for the Local Impact Preview selector.
+pub fn list_refs(dir: &Path) -> Vec<String> {
+    let Some(toplevel_out) = run_git_readonly(dir, &["rev-parse", "--show-toplevel"]) else {
+        return Vec::new();
+    };
+    if !toplevel_out.status.success() {
+        return Vec::new();
     }
-    cmd.output().ok()
+
+    let mut refs = Vec::new();
+    let has_head = run_git_readonly(dir, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .is_some_and(|out| out.status.success());
+    if has_head {
+        refs.push("HEAD".to_string());
+    }
+
+    let Some(output) = run_git_readonly(
+        dir,
+        &[
+            "for-each-ref",
+            "--sort=refname",
+            "--format=%(refname)\t%(refname:short)\t%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    ) else {
+        return refs;
+    };
+    if !output.status.success() {
+        return refs;
+    }
+
+    let mut local_branches = Vec::new();
+    let mut remote_branches = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut parts = line.splitn(3, '\t');
+        let full = parts.next().unwrap_or("").trim();
+        let short = parts.next().unwrap_or("").trim();
+        let symref = parts.next().unwrap_or("").trim();
+        if short.is_empty() || !symref.is_empty() {
+            continue;
+        }
+        if full.starts_with("refs/heads/") {
+            local_branches.push(short.to_string());
+        } else if full.starts_with("refs/remotes/") {
+            remote_branches.push(short.to_string());
+        }
+    }
+
+    for branch in local_branches.into_iter().chain(remote_branches) {
+        if !refs.contains(&branch) {
+            refs.push(branch);
+        }
+    }
+    refs
 }
 
 /// Resolves any Git metadata directories (`.git` dir and common dir for worktrees)

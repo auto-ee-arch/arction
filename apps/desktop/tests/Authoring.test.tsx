@@ -340,6 +340,8 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     pickProjectDirectory: vi.fn(async () => null),
     openProject: vi.fn(async () => currentSnapshot),
     reloadProject: vi.fn(async () => currentSnapshot),
+    listGitRefs: vi.fn(async () => ["HEAD", "main"]),
+    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => currentSnapshot.git_status),
     closeProject: vi.fn(async () => {}),
     onProjectReloaded: vi.fn(async () => () => {}),

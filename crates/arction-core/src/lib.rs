@@ -37,6 +37,7 @@ pub use diff::{
     PowerBudgetDelta, PowerResourceKind,
 };
 pub use diff_markdown::render_diff_markdown;
+pub use git_snapshot::GitCommandPolicy;
 pub use impact::{
     DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam, TeamRef,
 };

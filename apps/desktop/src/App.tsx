@@ -25,6 +25,7 @@ import {
   type RelationDraftKind,
   type RelationDraftSeed,
 } from "./RelationComposerModal";
+import { ImpactPreview } from "./ImpactPreview";
 import { YamlSourcePane } from "./YamlSourcePane";
 
 const relationByView: Record<ArctionViewId, { label: string; kind: RelationDraftKind }> = {
@@ -72,6 +73,8 @@ export function App({ backend }: AppProps) {
   const [relationDraft, setRelationDraft] = useState<RelationDraftSeed | null>(
     null,
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState<number>(0);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [modelRevision, setModelRevision] = useState<number>(0);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -106,6 +109,7 @@ export function App({ backend }: AppProps) {
         setAuthoringError(null);
         setYamlJumpRequest(0);
         setModelRevision((r) => r + 1);
+        setPreviewRevision((r) => r + 1);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
           return;
@@ -143,6 +147,7 @@ export function App({ backend }: AppProps) {
       setSnapshot(nextSnapshot);
       setGitStatus(nextSnapshot.git_status);
       setModelRevision((r) => r + 1);
+      setPreviewRevision((r) => r + 1);
     } catch (err: unknown) {
       const formatted = formatDesktopError(err);
       setReloadError({
@@ -150,6 +155,7 @@ export function App({ backend }: AppProps) {
         diagnostics: formatted.diagnostics,
         changedPaths: [],
       });
+      setPreviewRevision((r) => r + 1);
     }
   }, [resolvedBackend, snapshot]);
 
@@ -168,6 +174,7 @@ export function App({ backend }: AppProps) {
     setReloadError(null);
     setAuthoringError(null);
     setModelRevision((r) => r + 1);
+    setPreviewRevision((r) => r + 1);
   }, []);
 
   const handlePatchFields = useCallback(
@@ -403,6 +410,7 @@ export function App({ backend }: AppProps) {
         setOpenError(null);
         setLastChangedPaths(event.changed_paths);
         setModelRevision((r) => r + 1);
+        setPreviewRevision((r) => r + 1);
       } else {
         setGitStatus(event.git_status);
         setReloadError({
@@ -410,6 +418,7 @@ export function App({ backend }: AppProps) {
           diagnostics: event.diagnostics,
           changedPaths: event.changed_paths,
         });
+        setPreviewRevision((r) => r + 1);
       }
     };
 
@@ -616,6 +625,16 @@ export function App({ backend }: AppProps) {
 
       <div className="arction-desktop-status-bar__group">
         {yamlPaneExpanded && <span>Ctrl/Cmd+S · Save YAML</span>}
+        {snapshot && (
+          <button
+            className="arction-desktop-btn arction-desktop-btn--sm"
+            disabled={!activeGitStatus?.is_git_repo || loading || authoringBusy}
+            title={activeGitStatus?.is_git_repo ? undefined : "Open a Git repository with Git installed to preview changes"}
+            onClick={() => setPreviewOpen(true)}
+          >
+            Local Impact Preview
+          </button>
+        )}
         {activeGitStatus && (
           <span
             className={`arction-desktop-status-pill${
@@ -671,6 +690,14 @@ export function App({ backend }: AppProps) {
         onSaveNodeLayouts={(view, updates) => void handleSaveNodeLayouts(view, updates)}
         onCanvasConnect={handleCanvasConnect}
       />
+      {snapshot && previewOpen && (
+        <ImpactPreview
+          key={snapshot.project_path}
+          backend={resolvedBackend}
+          refreshRevision={previewRevision}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
       {snapshot && relationDraft && (
         <RelationComposerModal
           model={snapshot.bundle}

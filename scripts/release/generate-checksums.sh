@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF' >&2
-Usage: generate-checksums.sh --version <tag> --dir <dist-dir> [--prefix <arction-cli|arction-pages-ui>]
+Usage: generate-checksums.sh --version <tag> --dir <dist-dir> [--prefix <arction-cli|arction-pages-ui|arction-desktop>]
 EOF
   exit 2
 }
@@ -60,6 +60,18 @@ CHECKSUMS_FILE="${PREFIX}-${VERSION}-SHA256SUMS.txt"
     "${PREFIX}-${VERSION}-"*.tar.gz
     "${PREFIX}-${VERSION}-"*.zip
   )
+  if [[ "$PREFIX" == arction-desktop ]]; then
+    candidates=()
+    while read -r platform arch _ ext; do
+      ext="${ext%$'\r'}"
+      asset="$(desktop_asset_name "$VERSION" "$platform" "$arch" "$ext")"
+      if [[ ! -s "$asset" ]]; then
+        echo "ERROR: missing or empty installer: $asset" >&2
+        exit 1
+      fi
+      candidates+=("$asset")
+    done < <(desktop_installers | tr -d '\r')
+  fi
   archives=()
   for candidate in "${candidates[@]}"; do
     if [[ -f "$candidate" ]]; then

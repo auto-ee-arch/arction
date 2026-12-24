@@ -1,8 +1,11 @@
 import type {
   ArctionViewId,
+  CheckStatus,
   ComputePartition,
+  ComputeResources,
   Diagnostic,
   EntityKind,
+  EntityLayer,
   NodeLayout,
   PagesModelBundle,
   SourceSpan,
@@ -46,6 +49,7 @@ export type DesktopReloadEvent =
 export type DesktopErrorCode =
   | "invalid_project_path"
   | "project_load_failed"
+  | "impact_preview_failed"
   | "layout_error"
   | "mutation_error"
   | "file_error"
@@ -120,11 +124,104 @@ export interface DesktopErrorDisplay {
   diagnostics: Diagnostic[];
 }
 
+interface Team {
+  team_id: string;
+  team_name: string;
+  github_team?: string;
+}
+
+interface EntityChange {
+  layer: EntityLayer;
+  kind: EntityKind;
+  id: string;
+  name?: string;
+  change: "added" | "modified" | "removed";
+}
+
+type NetworkMetric = "avg_mbps" | "peak_mbps" | "max_bandwidth_mbps"
+  | "avg_utilization_pct" | "peak_utilization_pct";
+type PowerMetric = "power_w" | "current_a" | "max_power_w" | "max_current_a" | "utilization_pct";
+type ComputeMetric = "demand" | "capacity" | "utilization_pct";
+export type BudgetMetric = NetworkMetric | PowerMetric | ComputeMetric;
+
+export type Measurements<M extends BudgetMetric> =
+  Record<`before_${M}` | `after_${M}`, number | null>
+  & Partial<Record<`delta_${M}`, number | null>>;
+
+interface BudgetStatus {
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: "unchanged" | "introduced_warning" | "introduced_error"
+    | "resolved_warning" | "resolved_error" | "downgraded_to_warning";
+}
+
+type NetworkDelta = BudgetStatus & Measurements<NetworkMetric> & {
+  kind: "network" | "link";
+  id: string;
+  added_interfaces?: string[];
+  removed_interfaces?: string[];
+};
+type PowerDelta = BudgetStatus & Measurements<PowerMetric> & {
+  kind: "power_rail" | "power_channel";
+  id: string;
+  mode: string;
+};
+type ComputeDelta = BudgetStatus & Measurements<ComputeMetric> & {
+  kind: "node" | "compute_partition";
+  node_id: string;
+  partition_id?: string;
+  dimension: keyof ComputeResources;
+};
+
+export type ImpactCategory =
+  | "logical_interface"
+  | "network_budget"
+  | "power_topology"
+  | "compute_node"
+  | "allocation";
+
+export interface DiffReport {
+  base: string;
+  full_ref?: string;
+  head: string;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
+  summary: {
+    added: number;
+    modified: number;
+    removed: number;
+    budget_changes: number;
+    introduced_errors: number;
+    introduced_warnings: number;
+    resolved_errors: number;
+    resolved_warnings: number;
+  };
+  entities: (EntityChange & {
+    base_owner?: string;
+    head_owner?: string;
+    base_file?: string;
+    head_file?: string;
+    field_changes?: { field: string; before: unknown; after: unknown }[];
+  })[];
+  budgets: { network: NetworkDelta[]; power: PowerDelta[]; compute: ComputeDelta[] };
+  direct_changes: (Team & { changes: EntityChange[] })[];
+  impacted_teams: (Team & {
+    reasons: {
+      category: ImpactCategory;
+      affected_entity_id: string;
+      via_entity_id: string;
+      reason: string;
+    }[];
+  })[];
+}
+
 export interface DesktopBackend {
   getInitialProjectPath(): Promise<string | null>;
   pickProjectDirectory(): Promise<string | null>;
   openProject(path: string): Promise<DesktopProjectSnapshot>;
   reloadProject(): Promise<DesktopProjectSnapshot>;
+  listGitRefs(): Promise<string[]>;
+  previewImpact(base: string): Promise<DiffReport>;
   getGitStatus(path?: string): Promise<GitStatus>;
   closeProject(): Promise<void>;
   onProjectReloaded(
@@ -227,6 +324,18 @@ export function createTauriBackend(): DesktopBackend {
     async reloadProject() {
       assertTauriRuntime();
       return invoke<DesktopProjectSnapshot>("reload_project");
+    },
+
+    async listGitRefs() {
+      if (!isTauriRuntime()) {
+        return [];
+      }
+      return invoke<string[]>("list_git_refs");
+    },
+
+    async previewImpact(base) {
+      assertTauriRuntime();
+      return invoke<DiffReport>("preview_impact", { base });
     },
 
     async getGitStatus(path?: string) {

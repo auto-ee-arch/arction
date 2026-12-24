@@ -54,6 +54,7 @@ pub enum DesktopReloadEvent {
 pub enum DesktopErrorCode {
     InvalidProjectPath,
     ProjectLoadFailed,
+    ImpactPreviewFailed,
     LayoutError,
     MutationError,
     FileError,
@@ -399,6 +400,39 @@ mod commands {
         .await
     }
 
+    #[derive(Serialize)]
+    pub struct ImpactPreview {
+        #[serde(flatten)]
+        report: arction_core::DiffReport,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        full_ref: Option<String>,
+    }
+
+    #[tauri::command]
+    pub async fn preview_impact(
+        base: Option<String>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<ImpactPreview, DesktopCommandError> {
+        let project = state.require_active_project_path()?;
+        run_blocking(move || {
+            let base = base.as_deref().unwrap_or("HEAD").trim();
+            let report = arction_core::diff::diff_working_tree(&project, base).map_err(|err| {
+                DesktopCommandError::new(DesktopErrorCode::ImpactPreviewFailed, err.to_string())
+            })?;
+            let full_ref = git::full_ref(&project, base);
+            Ok(ImpactPreview { report, full_ref })
+        })
+        .await
+    }
+
+    #[tauri::command]
+    pub async fn list_git_refs(
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<Vec<String>, DesktopCommandError> {
+        let project = state.require_active_project_path()?;
+        run_blocking(move || Ok(git::list_refs(&project))).await
+    }
+
     #[tauri::command]
     pub async fn get_git_status(
         path: Option<String>,
@@ -545,6 +579,8 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::open_project,
         commands::reload_project,
         commands::get_git_status,
+        commands::list_git_refs,
+        commands::preview_impact,
         commands::close_project,
         commands::patch_entity_fields,
         commands::update_compute_partition,

@@ -306,6 +306,18 @@ pub fn diff_directories(base_dir: &Path, head_dir: &Path) -> Result<DiffReport, 
     diff_loaded_dirs(base_label, base_dir, head_label, head_dir)
 }
 
+/// Compare a Git base against the open project on disk. A base ref must
+/// never be interpreted as a filesystem path supplied by the desktop UI.
+pub fn diff_working_tree(project: &Path, base: &str) -> Result<DiffReport, DiffError> {
+    let snapshot = crate::git_snapshot::materialize_git_ref(
+        DiffSide::Base,
+        base,
+        project,
+        crate::GitCommandPolicy::desktop_offline(),
+    )?;
+    diff_loaded_dirs(base.to_string(), snapshot.path(), ".".into(), project)
+}
+
 pub fn diff_revisions(repo_root: &Path, base: &str, head: &str) -> Result<DiffReport, DiffError> {
     let resolved_base = resolve_target_dir(DiffSide::Base, base, repo_root)?;
     let resolved_head = resolve_target_dir(DiffSide::Head, head, repo_root)?;

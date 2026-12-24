@@ -1209,3 +1209,83 @@ fn single_line_nodes_share_their_line_with_inline_partitions() {
         json!({"start_line":1,"end_line":1})
     );
 }
+
+#[test]
+fn preview_uses_git_refs_even_when_a_directory_has_the_same_name() {
+    let tmp = create_temp_project(true);
+    let sibling = tmp.path().join("main");
+    copy_dir_recursive(&fixture_minimal_project(), &sibling);
+    fs::write(sibling.join("arction.yaml"), "invalid: [").unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap();
+
+    let preview = invoke_ipc(&webview, "preview_impact", json!({ "base": "main" })).unwrap();
+    assert_eq!(preview["entities"], json!([]));
+    for base in [".", "missing-ref", "--help", sibling.to_str().unwrap()] {
+        let err = invoke_ipc(&webview, "preview_impact", json!({ "base": base })).unwrap_err();
+        assert_eq!(err["code"], "impact_preview_failed");
+        let message = err["message"].as_str().unwrap_or("");
+        assert!(
+            !message.contains("neither an existing directory"),
+            "desktop ref-only error should not claim directory was missing for '{base}': {message}"
+        );
+    }
+
+    // Opening a non-Git project should also produce a Git-repository error without mentioning directory existence.
+    let non_git = create_temp_project(false);
+    invoke_ipc(&webview, "open_project", json!({ "path": non_git.path() })).unwrap();
+    let err = invoke_ipc(&webview, "preview_impact", json!({ "base": "HEAD" })).unwrap_err();
+    assert_eq!(err["code"], "impact_preview_failed");
+    let message = err["message"].as_str().unwrap_or("");
+    assert!(
+        message.contains("not inside a Git repository")
+            && !message.contains("neither an existing directory"),
+        "unexpected non-Git error message: {message}"
+    );
+}
+
+#[test]
+fn list_git_refs_returns_head_local_and_remote_branches_and_preview_always_includes_full_ref() {
+    let tmp = create_temp_project(true);
+    run_git(tmp.path(), &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    run_git(
+        tmp.path(),
+        &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
+    );
+    run_git(tmp.path(), &["checkout", "-b", "feat/radar"]);
+    let commit_sha = git_stdout(tmp.path(), &["rev-parse", "HEAD"]).trim().to_string();
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap();
+
+    let refs: Vec<String> = serde_json::from_value(
+        invoke_ipc(&webview, "list_git_refs", json!({})).expect("list_git_refs should succeed"),
+    )
+    .unwrap();
+    assert_eq!(refs, vec!["HEAD", "feat/radar", "main", "origin/main"]);
+
+    // preview_impact always populates full_ref for symbolic refs without an expand_ref toggle
+    let head_preview = invoke_ipc(&webview, "preview_impact", json!({})).unwrap();
+    assert_eq!(head_preview["full_ref"], json!("refs/heads/feat/radar"));
+
+    let main_preview = invoke_ipc(&webview, "preview_impact", json!({ "base": "main" })).unwrap();
+    assert_eq!(main_preview["full_ref"], json!("refs/heads/main"));
+
+    let remote_preview =
+        invoke_ipc(&webview, "preview_impact", json!({ "base": "origin/main" })).unwrap();
+    assert_eq!(remote_preview["full_ref"], json!("refs/remotes/origin/main"));
+
+    // Raw commit SHA has no symbolic full_ref
+    let sha_preview =
+        invoke_ipc(&webview, "preview_impact", json!({ "base": commit_sha })).unwrap();
+    assert!(sha_preview.get("full_ref").is_none());
+
+    // Non-Git folder returns an empty ref list
+    let non_git = create_temp_project(false);
+    invoke_ipc(&webview, "open_project", json!({ "path": non_git.path() })).unwrap();
+    let non_git_refs: Vec<String> = serde_json::from_value(
+        invoke_ipc(&webview, "list_git_refs", json!({})).expect("list_git_refs on non-git"),
+    )
+    .unwrap();
+    assert!(non_git_refs.is_empty());
+}

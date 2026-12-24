@@ -122,6 +122,7 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libxdo-dev \
+            strace \
             patchelf
 
       - name: Run cross-component E2E test suites

@@ -151,9 +151,72 @@ jobs:
           path: dist/arction-pages-ui-${{ steps.version.outputs.version }}.tar.gz
           if-no-files-found: error
 
+  build-desktop:
+    name: Build arction-desktop (${{ matrix.os }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: x86_64
+            runner: ubuntu-24.04
+          - os: windows
+            arch: x86_64
+            runner: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install Linux bundling dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev patchelf file xdg-utils
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and stage versioned offline installers
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          source scripts/release/common.sh
+          version="$(normalize_release_version "$RELEASE_VERSION")"
+          targets="$(desktop_installers | tr -d '\r' | awk -v os="${{ matrix.os }}" -v arch="${{ matrix.arch }}" \
+            '$1 == os && $2 == arch { print $3 }' | paste -sd, -)"
+          test -n "$targets"
+          (
+            cd apps/desktop
+            desktop_version_config "$version" > release.conf.json
+            pnpm exec tauri build --bundles "$targets" --config release.conf.json
+          )
+          bash scripts/release/package-desktop.sh \
+            --version "$version" \
+            --os "${{ matrix.os }}" \
+            --arch "${{ matrix.arch }}" \
+            --bundle-dir apps/desktop/src-tauri/target/release/bundle \
+            --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arction-desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/arction-desktop-*
+          if-no-files-found: error
+
   publish-release:
     name: Generate checksums and publish release
-    needs: [build-cli, build-pages-ui]
+    needs: [build-cli, build-pages-ui, build-desktop]
     runs-on: ubuntu-24.04
 
     steps:
@@ -173,6 +236,13 @@ jobs:
           name: arction-pages-ui
           path: dist
 
+      - name: Download built desktop installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: arction-desktop-*
+          merge-multiple: true
+          path: dist
+
       - name: Generate and verify SHA256SUMS manifests
         id: checksums
         shell: bash
@@ -186,6 +256,10 @@ jobs:
             --version "${{ needs.build-cli.outputs.version }}" \
             --dir dist \
             --prefix arction-pages-ui
+          bash scripts/release/generate-checksums.sh \
+            --version "${{ needs.build-cli.outputs.version }}" \
+            --dir dist \
+            --prefix arction-desktop
           ls -la dist
 
       - name: Upload aggregated release assets
@@ -198,6 +272,7 @@ jobs:
             dist/arction-cli-*-SHA256SUMS.txt
             dist/arction-pages-ui-*.tar.gz
             dist/arction-pages-ui-*-SHA256SUMS.txt
+            dist/arction-desktop-*
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -215,7 +290,11 @@ jobs:
             "dist/arction-cli-${RELEASE_TAG}-SHA256SUMS.txt"
             "dist/arction-pages-ui-${RELEASE_TAG}.tar.gz"
             "dist/arction-pages-ui-${RELEASE_TAG}-SHA256SUMS.txt"
+            "dist/arction-desktop-${RELEASE_TAG}-SHA256SUMS.txt"
           )
+          while read -r _ installer; do
+            assets+=("dist/$installer")
+          done < "dist/arction-desktop-${RELEASE_TAG}-SHA256SUMS.txt"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else

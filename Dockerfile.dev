@@ -1,4 +1,4 @@
-FROM rust:1.93-bookworm
+FROM rust:1.94-bookworm
 
 ARG UID=1000
 ARG GID=1000
@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
+    strace \
     pkg-config \
     libssl-dev \
     libwebkit2gtk-4.1-dev \

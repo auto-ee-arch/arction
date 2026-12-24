@@ -27,6 +27,31 @@ function runGit(cwd: string, args: string[]): string {
   });
 }
 
+function runCliDiff(cliBin: string, repo: string, base: string) {
+  return JSON.parse(
+    execFileSync(cliBin, [
+      "diff",
+      "--repo",
+      repo,
+      "--base",
+      base,
+      "--head",
+      ".",
+      "--format",
+      "json",
+    ], { encoding: "utf8" }),
+  );
+}
+
+function commitBaseline(repo: string) {
+  runGit(repo, ["init", "-b", "main"]);
+  runGit(repo, ["config", "user.email", "architect@example.com"]);
+  runGit(repo, ["config", "user.name", "E/E Architect"]);
+  runGit(repo, ["add", "."]);
+  runGit(repo, ["commit", "-m", "Remote baseline"]);
+  runGit(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
 function copyDirRecursive(src: string, dst: string): void {
   fs.mkdirSync(dst, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
@@ -44,9 +69,17 @@ const desktop = path.join(workspaceRoot, "apps/desktop/src-tauri");
 
 function startIpcBridge() {
   const executable = process.platform === "win32" ? "ipc_bridge.exe" : "ipc_bridge";
-  const child = spawn(path.join(desktop, "target/debug/examples", executable), [], {
+  const binary = path.join(desktop, "target/debug/examples", executable);
+  // Follow the Rust process and every child, including Git. Trace attempted
+  // Internet sockets even when a connection fails or is silently retried.
+  const traceDir = process.platform === "linux"
+    ? fs.mkdtempSync(path.join(os.tmpdir(), "arction-net-")) : null;
+  const trace = traceDir && path.join(traceDir, "syscalls");
+  const child = spawn(trace ? "strace" : binary, trace
+    ? ["-f", "-qq", "-e", "trace=%network,execve", "-o", trace, binary] : [], {
     stdio: ["pipe", "pipe", "inherit"],
   });
+  const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   return {
     async invoke(cmd: string, args: Record<string, unknown> = {}) {
@@ -57,7 +90,21 @@ function startIpcBridge() {
       if ("Err" in result) throw new Error(result.Err.message);
       return result.Ok;
     },
-    close() { child.stdin.end(); },
+    async closeAndCheckOffline() {
+      child.stdin.end();
+      try {
+        const [code] = await closed;
+        expect.soft(code).toBe(0);
+        if (!trace) return;
+        const log = fs.readFileSync(trace, "utf8");
+        expect.soft(log).toMatch(/execve\("[^"]*\/git",/);
+        const networkCalls = log.split("\n").filter(line =>
+          !line.includes("execve(") && /\bAF_INET6?\b/.test(line));
+        expect.soft(networkCalls).toEqual([]);
+      } finally {
+        if (traceDir) fs.rmSync(traceDir, { recursive: true, force: true });
+      }
+    },
   };
 }
 
@@ -69,6 +116,82 @@ async function connect(page: Page, source: Locator, target: Locator) {
   const to = (await target.boundingBox())!;
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
   await page.mouse.up();
+}
+
+async function openOfflineDesktopSession(
+  browser: Browser,
+  bridge: ReturnType<typeof startIpcBridge>,
+) {
+  const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
+    app?: { security?: { csp?: string } };
+  };
+  const configuredCsp = conf.app?.security?.csp ?? "";
+
+  const server = await startStaticServer(desktopDistDir, {
+    "content-security-policy": configuredCsp,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+
+  const outboundRequests: string[] = [];
+  const pageErrors: string[] = [];
+  const cspViolations: string[] = [];
+
+  page.on("request", (req) => {
+    const url = req.url();
+    if (
+      !url.startsWith(server.baseUrl) &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      outboundRequests.push(url);
+    }
+  });
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (
+      msg.type() === "error" &&
+      /content security policy/i.test(msg.text())
+    ) {
+      cspViolations.push(msg.text());
+    }
+  });
+
+  await page.exposeFunction("__arctionE2eInvoke", bridge.invoke);
+  await page.addInitScript(() => {
+    const win = window as unknown as Record<string, unknown>;
+    win.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      unregisterCallback: () => {},
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd.startsWith("plugin:event|")) {
+          return 1;
+        }
+        const invokeBridge = win.__arctionE2eInvoke as (
+          cmd: string,
+          args?: Record<string, unknown>,
+        ) => Promise<unknown>;
+        return invokeBridge(cmd, args ?? {});
+      },
+    };
+  });
+
+  await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+  await context.setOffline(true);
+
+  return {
+    server,
+    context,
+    page,
+    assertCleanOffline() {
+      expect(cspViolations).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+    },
+  };
 }
 
 describe("Arction Desktop bidirectional authoring E2E against a real temporary Git repository", () => {
@@ -96,6 +219,240 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   afterAll(async () => {
     if (browser) {
       await browser.close();
+    }
+  });
+
+  it("matches CLI diff for HEAD and local tracking refs without changing the index or worktree", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-impact-"));
+    const bridge = startIpcBridge();
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      const file = path.join(repo, "logical/adas.yaml");
+      const baseline = fs.readFileSync(file, "utf8").replace(
+        "name: Perception", "name: Perception\n    compute_demand: { cpu_cores: 1 }",
+      );
+      fs.writeFileSync(file, baseline);
+      fs.appendFileSync(path.join(repo, "physical/nodes/compute.yaml"),
+        "        compute_capacity: { cpu_cores: 8 }\n");
+      commitBaseline(repo);
+      runGit(repo, ["switch", "-c", "experiment"]);
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 2"));
+      runGit(repo, ["commit", "-am", "Increase demand"]);
+      await bridge.invoke("open_project", { path: repo });
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 3"));
+      runGit(repo, ["add", "."]);
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 5"));
+      const gitState = () => ["status --porcelain -b", "diff", "diff --cached", "show-ref"]
+        .map(cmd => runGit(repo, cmd.split(" ")));
+      const before = gitState();
+      for (const [base, fullName] of [
+        ["HEAD", "refs/heads/experiment"],
+        ["main", "refs/heads/main"],
+        ["origin/main", "refs/remotes/origin/main"],
+      ]) {
+        const expected = runCliDiff(cliBin, repo, base);
+        expect(expected.budgets.compute.length).toBeGreaterThan(0);
+        expect(expected.impacted_teams.length).toBeGreaterThan(0);
+        const { full_ref, ...report } = await bridge.invoke(
+          "preview_impact",
+          base === "HEAD" ? {} : { base },
+        );
+        expect(report).toEqual(expected);
+        expect(full_ref).toBe(fullName);
+      }
+      expect(await bridge.invoke("list_git_refs")).toEqual([
+        "HEAD",
+        "experiment",
+        "main",
+        "origin/main",
+      ]);
+      expect(gitState()).toEqual(before);
+    } finally {
+      await bridge.closeAndCheckOffline();
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the same Git base in both clients when main is also a project directory", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ref-"));
+    const bridge = startIpcBridge();
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      commitBaseline(repo);
+      const other = path.join(repo, "main");
+      copyDirRecursive(fixtureRoot, other);
+      const file = path.join(other, "logical/adas.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("name: Perception", "name: Other"));
+      await bridge.invoke("open_project", { path: repo });
+      for (const base of ["main", "refs/heads/main"]) {
+        const { full_ref, ...preview } = await bridge.invoke("preview_impact", { base });
+        expect(full_ref).toBe("refs/heads/main");
+        expect(preview.entities).toEqual([]);
+        expect(runCliDiff(cliBin, repo, base)).toEqual(preview);
+      }
+      expect(runCliDiff(cliBin, repo, "./main").entities[0].id).toBe("fn-perception");
+    } finally {
+      await bridge.closeAndCheckOffline();
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps partial clone previews offline while CLI diff can retrieve missing blobs", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-promisor-"));
+    const repo = path.join(tmp, "project");
+    const bridge = startIpcBridge();
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      commitBaseline(repo);
+      // A local remote makes a forbidden lazy fetch observable without using the network.
+      const remote = path.join(tmp, "origin.git");
+      runGit(repo, ["clone", "--bare", "--no-local", ".", remote]);
+      runGit(repo, ["remote", "add", "origin", remote]);
+      runGit(repo, ["config", "remote.origin.promisor", "true"]);
+      const oid = runGit(repo, ["rev-parse", "HEAD:teams.yaml"]).trim();
+      const blob = path.join(repo, ".git/objects", oid.slice(0, 2), oid.slice(2));
+      fs.unlinkSync(blob);
+      await bridge.invoke("open_project", { path: repo });
+      await expect(bridge.invoke("preview_impact")).rejects.toThrow(/missing|blob|offline/i);
+      const report = runCliDiff(cliBin, repo, "HEAD");
+      expect(report.entities).toEqual([]);
+      const { full_ref, ...preview } = await bridge.invoke("preview_impact");
+      expect(full_ref).toBe("refs/heads/main");
+      expect(preview).toEqual(report);
+    } finally {
+      await bridge.closeAndCheckOffline();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies Local Impact Preview UI (branch selector, budget deltas, rules-only transitions, and error handling) offline", async () => {
+    const tmpRepo = fs.mkdtempSync(
+      path.join(os.tmpdir(), "arction-impact-ui-e2e-"),
+    );
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, tmpRepo);
+      const adasPath = path.join(tmpRepo, "logical/adas.yaml");
+      const baseAdas = [
+        "# ADAS logical contracts",
+        "functions:",
+        "  - id: fn-perception",
+        "    name: Perception",
+        "    compute_demand: { cpu_cores: 5 }",
+        "    domain: domain-adas",
+        "  - id: fn-planning",
+        "    name: Planning",
+        "    domain: domain-adas",
+        "interfaces:",
+        "  - id: if-object-list",
+        "    name: Object List",
+        "    kind: service",
+        "    domain: domain-adas",
+        "    producer: fn-perception",
+        "    consumers:",
+        "      - fn-planning",
+        "    avg_mbps: 10.0",
+        "    peak_mbps: 20.0",
+        "",
+      ].join("\n");
+      fs.writeFileSync(adasPath, baseAdas.replace("cpu_cores: 5", "cpu_cores: 2"));
+      const manifestPath = path.join(tmpRepo, "arction.yaml");
+      const manifest = fs.readFileSync(manifestPath, "utf8") + "\nrules:\n  unallocated_function: off\n";
+      fs.writeFileSync(manifestPath, manifest);
+      fs.writeFileSync(
+        path.join(tmpRepo, "logical/spare.yaml"),
+        "functions:\n  - id: fn-spare\n    name: Spare function\n    domain: domain-adas\n",
+      );
+      commitBaseline(tmpRepo);
+      fs.writeFileSync(adasPath, baseAdas);
+      runGit(tmpRepo, ["commit", "-am", "Local baseline"]);
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
+
+      // Rules-only edit transitions validation status without touching entities or budgets.
+      const reload = page.getByRole("button", { name: "Reload", exact: true });
+      const diagnostics = page.getByTestId("diagnostics-section");
+      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      fs.writeFileSync(manifestPath, manifest.replace("function: off", "function: error"));
+      await reload.click();
+      await diagnostics.getByText("unallocated_function").waitFor();
+      expect(await page.getByTestId("summary-error-count").textContent()).toBe("1");
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const rulesPreview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      await rulesPreview.getByText(/Working tree .error./).waitFor();
+      expect(await rulesPreview.textContent()).toContain("No entity or budget changes.");
+      await rulesPreview.getByRole("button", { name: "Close" }).click();
+      fs.writeFileSync(manifestPath, manifest);
+      await reload.click();
+      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      expect(await page.getByTestId("summary-error-count").textContent()).toBe("0");
+
+      // Modify an interface via the form and inspect Local Impact Preview across branches
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Object List/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("peak_mbps").fill("36.5");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await page.waitForFunction(() => {
+        const status = document.querySelector('[data-testid="status-git"]');
+        return status?.textContent?.includes("1 modified") ?? false;
+      });
+
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      const branchSelect = preview.getByLabel("Choose Git branch");
+      await expect
+        .poll(async () =>
+          branchSelect.locator("option").evaluateAll((opts) => opts.map((o) => o.textContent)),
+        )
+        .toEqual(["HEAD", "main", "origin/main"]);
+
+      const base = preview.getByLabel("Git base ref");
+      expect(await base.inputValue()).toBe("HEAD");
+      await preview.getByText("peak_mbps").waitFor();
+      await preview.getByText("20 → 36.5").waitFor();
+      await preview.getByRole("heading", { name: "Direct Changes" }).waitFor();
+      await preview.getByText("ADAS Team", { exact: true }).waitFor();
+
+      // Select origin/main from the branch dropdown
+      await branchSelect.selectOption("origin/main");
+      expect(await base.inputValue()).toBe("origin/main");
+      await preview.getByRole("heading", { name: "Budget deltas" }).waitFor();
+      await preview.getByText("Demand 2 → 5 (+3)").first().waitFor();
+      expect(await preview.textContent()).toContain("refs/remotes/origin/main");
+      await preview.getByRole("heading", { name: "Impacted Teams" }).waitFor();
+      await preview.getByText("Platform Team", { exact: true }).waitFor();
+      await preview.getByText(/hosts modified LogicalFunction 'fn-perception'/).waitFor();
+
+      // Entering an unknown ref shows an accurate ref-only error and clears stale report
+      await base.fill("unknown-ref");
+      await base.press("Enter");
+      const alert = preview.getByRole("alert").filter({ hasText: "unknown-ref" });
+      await alert.waitFor();
+      expect(await alert.textContent()).not.toContain("neither an existing directory");
+      expect(await preview.getByText("peak_mbps").count()).toBe(0);
+
+      await page.keyboard.press("Escape");
+      await preview.waitFor({ state: "detached" });
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
 
@@ -131,6 +488,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "  # Perception pipeline",
         "  - id: fn-perception",
         "    name: Perception",
+        "    compute_demand: { cpu_cores: 5 }",
         "    domain: domain-adas",
         "  - id: fn-planning",
         "    name: Planning",
@@ -147,73 +505,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "    peak_mbps: 20.0",
         "",
       ].join("\n");
-      fs.writeFileSync(adasPath, commentedAdas, "utf-8");
+      fs.writeFileSync(adasPath, commentedAdas);
+      commitBaseline(tmpRepo);
 
-      runGit(tmpRepo, ["init", "-b", "main"]);
-      runGit(tmpRepo, ["config", "user.email", "architect@example.com"]);
-      runGit(tmpRepo, ["config", "user.name", "E/E Architect"]);
-      runGit(tmpRepo, ["add", "."]);
-      runGit(tmpRepo, ["commit", "-m", "Baseline architecture"]);
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
 
-      const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
-        app?: { security?: { csp?: string } };
-      };
-      const configuredCsp = conf.app?.security?.csp ?? "";
-
-      server = await startStaticServer(desktopDistDir, {
-        "content-security-policy": configuredCsp,
-      });
-      const context = await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-      });
-      const page = await context.newPage();
-      page.setDefaultTimeout(8000);
-
-      const outboundRequests: string[] = [];
-      const pageErrors: string[] = [];
-      const cspViolations: string[] = [];
-
-      page.on("request", (req) => {
-        const url = req.url();
-        if (
-          !url.startsWith(server!.baseUrl) &&
-          !url.startsWith("data:") &&
-          !url.startsWith("blob:")
-        ) {
-          outboundRequests.push(url);
-        }
-      });
-      page.on("pageerror", (err) => pageErrors.push(err.message));
-      page.on("console", (msg) => {
-        if (
-          msg.type() === "error" &&
-          /content security policy/i.test(msg.text())
-        ) {
-          cspViolations.push(msg.text());
-        }
-      });
-
-      await page.exposeFunction("__arctionE2eInvoke", bridge.invoke);
-
-      await page.addInitScript(() => {
-        const win = window as unknown as Record<string, unknown>;
-        win.__TAURI_INTERNALS__ = {
-          transformCallback: () => 1,
-          unregisterCallback: () => {},
-          invoke: async (cmd: string, args?: Record<string, unknown>) => {
-            if (cmd.startsWith("plugin:event|")) {
-              return 1;
-            }
-            const bridge = win.__arctionE2eInvoke as (
-              cmd: string,
-              args?: Record<string, unknown>,
-            ) => Promise<unknown>;
-            return bridge(cmd, args ?? {});
-          },
-        };
-      });
-
-      await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       const welcome = (await page.locator(".arction-desktop-empty").boundingBox())!;
       expect(welcome.x + welcome.width / 2).toBeCloseTo(720);
       expect(Math.abs(welcome.y + welcome.height / 2 - 450)).toBeLessThan(30);
@@ -462,13 +760,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         encoding: "utf-8",
       }));
       expect(finalCheck.summary.errors).toBe(0);
-      expect(cspViolations).toEqual([]);
-      expect(pageErrors).toEqual([]);
-      expect(outboundRequests).toEqual([]);
+      session.assertCleanOffline();
 
       await context.close();
     } finally {
-      bridge.close();
+      await bridge.closeAndCheckOffline();
       if (server) {
         await server.close();
       }

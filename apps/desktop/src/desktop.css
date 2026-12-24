@@ -445,3 +445,58 @@
   .arction-desktop-view-actions .arction-muted { font-size: 11px; }
   .arction-desktop-status-bar { padding-inline: 8px; }
 }
+
+.arction-impact-preview {
+  width: min(940px, 94vw);
+  height: 88vh;
+  padding: 20px;
+  color: var(--arction-text);
+  background: var(--arction-bg);
+  border: 1px solid var(--arction-border);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.arction-impact-preview[open] { display: flex; flex-direction: column; }
+.arction-impact-preview::backdrop { background: rgb(2 6 23 / 72%); }
+.arction-impact-preview header,
+.arction-impact-preview form,
+.arction-impact-summary,
+.arction-impact-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.arction-impact-controls { flex-wrap: wrap; }
+.arction-impact-select {
+  min-width: 150px;
+  padding: 6px 10px;
+  color: var(--arction-text);
+  background: var(--arction-surface);
+  border: 1px solid var(--arction-border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.arction-impact-preview header { margin-bottom: 16px; }
+.arction-impact-preview h2 { font-size: 18px; margin: 0; }
+.arction-impact-preview h3 { font-size: 15px; margin: 18px 0 8px; }
+.arction-impact-preview p, .arction-impact-preview small { color: var(--arction-muted); font-size: 13px; }
+.arction-impact-preview section { overflow-y: auto; font-size: 13px; }
+.arction-impact-summary, .arction-impact-metrics { flex-wrap: wrap; }
+.arction-impact-summary { color: var(--arction-accent); padding: 12px 0; border-block: 1px solid var(--arction-border); }
+.arction-impact-preview article {
+  background: var(--arction-surface);
+  border: 1px solid var(--arction-border);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  padding: 10px 12px;
+  line-height: 1.65;
+}
+.arction-impact-metrics { justify-content: flex-start; column-gap: 22px; font-variant-numeric: tabular-nums; }
+.arction-impact-field { display: grid; grid-template-columns: 30% 1fr; gap: 10px; margin-top: 6px; }
+.arction-impact-field code:first-child { color: var(--arction-accent); }
+.arction-impact-change { margin-right: 10px; color: #fde68a; }
+.arction-impact-change[data-change="ok"], .arction-impact-change[data-change="added"] { color: #a7f3d0; }
+.arction-impact-change[data-change="error"], .arction-impact-change[data-change="removed"] { color: #fecaca; }
+.arction-impact-reason { margin-top: 6px; }
+.arction-impact-preview [role="alert"] { white-space: pre-wrap; }

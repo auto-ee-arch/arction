@@ -4,6 +4,7 @@ use crate::{
     DesktopReloadEvent, PROJECT_RELOADED_EVENT,
 };
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,57 +34,54 @@ pub struct SelfWriteTracker {
     entries: Arc<Mutex<HashMap<String, SuppressedEntry>>>,
 }
 
-impl arction_core::mutation::WriteObserver for SelfWriteTracker {
+#[derive(Default)]
+struct PendingWrites(RefCell<HashMap<String, SuppressedExpectation>>);
+
+impl arction_core::mutation::WriteObserver for PendingWrites {
     fn before_write(&self, rel_path: &str, bytes: &[u8]) {
-        let normalized = rel_path.replace('\\', "/");
-        if let Ok(mut guard) = self.entries.lock() {
-            let expires_at = Instant::now() + SELF_WRITE_TTL;
-            guard.insert(
-                normalized.clone(),
-                SuppressedEntry {
-                    expectation: SuppressedExpectation::Bytes(bytes.to_vec()),
-                    expires_at,
-                },
-            );
-            if normalized.starts_with(".arction/") {
-                guard.insert(
-                    ".arction".to_string(),
-                    SuppressedEntry {
-                        expectation: SuppressedExpectation::Directory,
-                        expires_at,
-                    },
-                );
-                guard.insert(
-                    ".arction/views".to_string(),
-                    SuppressedEntry {
-                        expectation: SuppressedExpectation::Directory,
-                        expires_at,
-                    },
-                );
-            }
+        let path = rel_path.replace('\\', "/");
+        let mut pending = self.0.borrow_mut();
+        if path.starts_with(".arction/") {
+            pending.insert(".arction".into(), SuppressedExpectation::Directory);
+            pending.insert(".arction/views".into(), SuppressedExpectation::Directory);
         }
+        pending.insert(path, SuppressedExpectation::Bytes(bytes.to_vec()));
     }
 
     fn before_remove(&self, rel_path: &str) {
-        let normalized = rel_path.replace('\\', "/");
-        if let Ok(mut guard) = self.entries.lock() {
-            guard.insert(
-                normalized,
-                SuppressedEntry {
-                    expectation: SuppressedExpectation::Removed,
-                    expires_at: Instant::now() + SELF_WRITE_TTL,
-                },
-            );
-        }
+        self.0
+            .borrow_mut()
+            .insert(rel_path.replace('\\', "/"), SuppressedExpectation::Removed);
     }
 }
 
 impl SelfWriteTracker {
+    /// Keep the watcher from comparing an earlier event against a truncated file
+    /// or a subsequent write that has been announced but hasn't reached disk yet.
+    pub fn track<T>(
+        &self,
+        write: impl FnOnce(&dyn arction_core::mutation::WriteObserver) -> T,
+    ) -> T {
+        let mut entries = self.entries.lock().unwrap_or_else(|err| err.into_inner());
+        let pending = PendingWrites::default();
+        let result = write(&pending);
+        // Include rollback writes and start the suppression window after I/O finishes.
+        let expires_at = Instant::now() + SELF_WRITE_TTL;
+        for (path, expectation) in pending.0.into_inner() {
+            entries.insert(
+                path,
+                SuppressedEntry {
+                    expectation,
+                    expires_at,
+                },
+            );
+        }
+        result
+    }
+
     fn filter_external_paths(&self, project_root: &Path, paths: Vec<String>) -> Vec<String> {
+        let mut guard = self.entries.lock().unwrap_or_else(|err| err.into_inner());
         let now = Instant::now();
-        let Ok(mut guard) = self.entries.lock() else {
-            return paths;
-        };
         guard.retain(|_, entry| entry.expires_at > now);
         if guard.is_empty() {
             return paths;

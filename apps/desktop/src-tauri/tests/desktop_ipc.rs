@@ -893,6 +893,47 @@ fn upsert_and_reset_view_layout_only_touch_decoupled_layout_files_never_semantic
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
 
+fn assert_no_reload(rx: &mpsc::Receiver<DesktopReloadEvent>) {
+    match rx.recv_timeout(Duration::from_millis(250)) {
+        Err(mpsc::RecvTimeoutError::Timeout) => {}
+        Err(mpsc::RecvTimeoutError::Disconnected) => panic!("reload listener disconnected"),
+        Ok(DesktopReloadEvent::Reloaded { changed_paths, .. })
+        | Ok(DesktopReloadEvent::ReloadError { changed_paths, .. }) => {
+            panic!("desktop self-writes triggered a reload for {changed_paths:?}")
+        }
+    }
+}
+
+#[test]
+fn watcher_waits_for_a_slow_self_write_before_comparing_file_contents() {
+    use arction_desktop_lib::DesktopState;
+    use tauri::Manager;
+
+    let tmp = create_temp_project(false);
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+    });
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    let (root, tracker) = app
+        .state::<DesktopState>()
+        .require_active_project_context()
+        .unwrap();
+    let rel = "logical/adas.yaml";
+    let path = root.join(rel);
+    let original = fs::read_to_string(&path).unwrap();
+    let updated = format!("{original}\n# saved from desktop\n");
+    tracker.track(|observer| {
+        observer.before_write(rel, updated.as_bytes());
+        // Simulate a writer preempted after truncation for longer than the debounce interval.
+        fs::write(&path, "").unwrap();
+        assert_no_reload(&rx);
+        fs::write(&path, updated).unwrap();
+    });
+    assert_no_reload(&rx);
+}
+
 #[test]
 fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while_preserving_external_reload() {
     let tmp = create_temp_project(true);
@@ -995,10 +1036,7 @@ fn read_write_project_file_and_self_write_suppression_prevent_reload_loops_while
     .expect("upsert_view_layout should succeed");
 
     // Wait past debounce window (60ms in test app): self-writes must NOT emit reload loop events!
-    assert!(
-        rx.recv_timeout(Duration::from_millis(250)).is_err(),
-        "desktop self-writes must not echo back as live reload events"
-    );
+    assert_no_reload(&rx);
 
     // 5) An external editor modifying the SAME file still triggers live reload immediately!
     let external_yaml = fs::read_to_string(tmp.path().join("logical/adas.yaml"))

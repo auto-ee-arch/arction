@@ -337,6 +337,24 @@ where
         })?
 }
 
+async fn run_project_write<T, F>(
+    state: tauri::State<'_, DesktopState>,
+    write: F,
+) -> Result<T, DesktopCommandError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Path, &dyn arction_core::mutation::WriteObserver) -> Result<T, DesktopCommandError>
+        + Send
+        + 'static,
+{
+    let state = state.inner().clone();
+    run_blocking(move || {
+        let (root, tracker) = state.require_active_project_context()?;
+        tracker.track(|observer| write(&root, observer))
+    })
+    .await
+}
+
 mod commands {
     use super::*;
 
@@ -411,14 +429,12 @@ mod commands {
         patches: Vec<IpcFieldPatch>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<EntityMutationResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
+        run_project_write(state, move |project_path, tracker| {
             authoring::apply_entity_field_patches(
-                &project_path,
+                project_path,
                 &entity_id,
                 &patches,
-                Some(&tracker),
+                Some(tracker),
             )
         })
         .await
@@ -430,14 +446,12 @@ mod commands {
         partition: arction_core::model::ComputePartition,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<EntityMutationResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
+        run_project_write(state, move |project_path, tracker| {
             authoring::update_node_compute_partition(
-                &project_path,
+                project_path,
                 &node_id,
                 partition,
-                Some(&tracker),
+                Some(tracker),
             )
         })
         .await
@@ -450,15 +464,13 @@ mod commands {
         data: serde_json::Value,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<EntityMutationResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
+        run_project_write(state, move |project_path, tracker| {
             authoring::create_project_entity(
-                &project_path,
+                project_path,
                 kind,
                 target_file.as_deref(),
                 data,
-                Some(&tracker),
+                Some(tracker),
             )
         })
         .await
@@ -469,10 +481,8 @@ mod commands {
         entity_id: String,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<EntityDeleteResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
-            authoring::delete_project_entity(&project_path, &entity_id, Some(&tracker))
+        run_project_write(state, move |project_path, tracker| {
+            authoring::delete_project_entity(project_path, &entity_id, Some(tracker))
         })
         .await
     }
@@ -483,10 +493,8 @@ mod commands {
         nodes: std::collections::BTreeMap<String, arction_core::NodeLayout>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<LayoutMutationResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
-            authoring::save_view_node_layouts(&project_path, &view, nodes, Some(&tracker))
+        run_project_write(state, move |project_path, tracker| {
+            authoring::save_view_node_layouts(project_path, &view, nodes, Some(tracker))
         })
         .await
     }
@@ -496,10 +504,8 @@ mod commands {
         view: String,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<LayoutResetResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
-            authoring::clear_view_layout(&project_path, &view, Some(&tracker))
+        run_project_write(state, move |project_path, tracker| {
+            authoring::clear_view_layout(project_path, &view, Some(tracker))
         })
         .await
     }
@@ -523,10 +529,8 @@ mod commands {
         content: String,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<ProjectFileWriteResponse, DesktopCommandError> {
-        let state = state.inner().clone();
-        run_blocking(move || {
-            let (project_path, tracker) = state.require_active_project_context()?;
-            authoring::write_project_yaml_file(&project_path, &rel_path, &content, Some(&tracker))
+        run_project_write(state, move |project_path, tracker| {
+            authoring::write_project_yaml_file(project_path, &rel_path, &content, Some(tracker))
         })
         .await
     }

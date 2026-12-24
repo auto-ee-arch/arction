@@ -34,10 +34,27 @@ export type DesktopReloadEvent =
       changed_paths: string[];
     };
 
+export type DesktopErrorCode =
+  | "invalid_project_path"
+  | "project_load_failed"
+  | "layout_error"
+  | "state_lock_error"
+  | "no_project_open"
+  | "watcher_init_failed"
+  | "watcher_start_failed"
+  | "watcher_thread_failed"
+  | "task_join_error"
+  | "tauri_runtime_unavailable";
+
 export interface DesktopCommandError {
-  code: string;
+  code: DesktopErrorCode;
   message: string;
   diagnostics?: Diagnostic[];
+}
+
+export interface DesktopErrorDisplay {
+  message: string;
+  diagnostics: Diagnostic[];
 }
 
 export interface DesktopBackend {
@@ -59,10 +76,17 @@ export function isTauriRuntime(): boolean {
   );
 }
 
-export function formatDesktopError(err: unknown): {
-  message: string;
-  diagnostics: Diagnostic[];
-} {
+function assertTauriRuntime(): void {
+  if (!isTauriRuntime()) {
+    throw {
+      code: "tauri_runtime_unavailable",
+      message:
+        "Desktop IPC is unavailable outside the Tauri desktop runtime.",
+    } satisfies DesktopCommandError;
+  }
+}
+
+export function formatDesktopError(err: unknown): DesktopErrorDisplay {
   if (err && typeof err === "object") {
     const obj = err as Partial<DesktopCommandError>;
     if (typeof obj.message === "string" && obj.message.trim().length > 0) {
@@ -109,24 +133,12 @@ export function createTauriBackend(): DesktopBackend {
     },
 
     async openProject(path: string) {
-      if (!isTauriRuntime()) {
-        throw {
-          code: "tauri_runtime_unavailable",
-          message:
-            "Desktop IPC is unavailable outside the Tauri desktop runtime.",
-        } satisfies DesktopCommandError;
-      }
+      assertTauriRuntime();
       return invoke<DesktopProjectSnapshot>("open_project", { path });
     },
 
     async reloadProject() {
-      if (!isTauriRuntime()) {
-        throw {
-          code: "tauri_runtime_unavailable",
-          message:
-            "Desktop IPC is unavailable outside the Tauri desktop runtime.",
-        } satisfies DesktopCommandError;
-      }
+      assertTauriRuntime();
       return invoke<DesktopProjectSnapshot>("reload_project");
     },
 

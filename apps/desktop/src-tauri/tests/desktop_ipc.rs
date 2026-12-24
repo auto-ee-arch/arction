@@ -1,7 +1,8 @@
 use arction_core::CheckStatus;
 use arction_desktop_lib::{
-    configure_builder, parse_initial_project_arg, DesktopCommandError, DesktopProjectSnapshot,
-    DesktopReloadEvent, DesktopState, GitStatus, PROJECT_RELOADED_EVENT,
+    configure_builder, normalize_path, parse_initial_project_arg, DesktopCommandError,
+    DesktopErrorCode, DesktopProjectSnapshot, DesktopReloadEvent, DesktopState, GitStatus,
+    PROJECT_RELOADED_EVENT,
 };
 use serde_json::json;
 use std::fs;
@@ -201,8 +202,9 @@ fn open_project_ipc_rejects_missing_directory_and_missing_manifest() {
     )
     .expect_err("non-existent path must fail");
     let missing_err: DesktopCommandError =
-        serde_json::from_value(missing_err_raw).expect("structured DesktopCommandError");
-    assert_eq!(missing_err.code, "invalid_project_path");
+        serde_json::from_value(missing_err_raw.clone()).expect("structured DesktopCommandError");
+    assert_eq!(missing_err.code, DesktopErrorCode::InvalidProjectPath);
+    assert_eq!(missing_err_raw["code"], json!("invalid_project_path"));
 
     let manifest_err_raw = invoke_ipc(
         &webview,
@@ -212,7 +214,7 @@ fn open_project_ipc_rejects_missing_directory_and_missing_manifest() {
     .expect_err("directory without arction.yaml must fail");
     let manifest_err: DesktopCommandError =
         serde_json::from_value(manifest_err_raw).expect("structured DesktopCommandError");
-    assert_eq!(manifest_err.code, "project_load_failed");
+    assert_eq!(manifest_err.code, DesktopErrorCode::ProjectLoadFailed);
     assert!(
         manifest_err
             .diagnostics
@@ -463,5 +465,107 @@ fn close_project_stops_watcher_and_clears_active_project() {
         invoke_ipc(&webview, "reload_project", json!({})).expect_err("reload after close must fail"),
     )
     .unwrap();
-    assert_eq!(reload_err.code, "no_project_open");
+    assert_eq!(reload_err.code, DesktopErrorCode::NoProjectOpen);
+}
+
+#[test]
+fn normalize_path_strips_windows_verbatim_prefixes() {
+    assert_eq!(
+        normalize_path(Path::new(r"\\?\C:\Users\architect\ee-arch")),
+        PathBuf::from(r"C:\Users\architect\ee-arch")
+    );
+    assert_eq!(
+        normalize_path(Path::new(r"\\?\UNC\fileserver\share\ee-arch")),
+        PathBuf::from(r"\\fileserver\share\ee-arch")
+    );
+    assert_eq!(
+        normalize_path(Path::new("/home/architect/ee-arch")),
+        PathBuf::from("/home/architect/ee-arch")
+    );
+}
+
+#[test]
+fn failed_open_project_preserves_previously_open_project() {
+    let valid_project = create_temp_project(false);
+    let invalid_dir = TempDir::new().unwrap();
+    let (_app, webview) = build_test_app(None);
+
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": valid_project.path().to_string_lossy() }),
+    )
+    .expect("opening valid project must succeed");
+
+    let err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "open_project",
+            json!({ "path": invalid_dir.path().to_string_lossy() }),
+        )
+        .expect_err("opening invalid directory must fail"),
+    )
+    .unwrap();
+    assert_eq!(err.code, DesktopErrorCode::ProjectLoadFailed);
+
+    let reloaded: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(&webview, "reload_project", json!({}))
+            .expect("previously active project must remain reloadable"),
+    )
+    .unwrap();
+    assert_eq!(reloaded.bundle.project.id, "minimal-zonal");
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn live_reload_observes_parent_git_repo_branch_switch_for_nested_project() {
+    let repo_root = TempDir::new().expect("parent repo temp dir");
+    let nested_project = repo_root.path().join("arch-project");
+    copy_dir_recursive(&fixture_minimal_project(), &nested_project);
+
+    run_git(repo_root.path(), &["init", "-b", "main"]);
+    run_git(
+        repo_root.path(),
+        &["config", "user.email", "architect@example.com"],
+    );
+    run_git(repo_root.path(), &["config", "user.name", "E/E Architect"]);
+    run_git(repo_root.path(), &["add", "."]);
+    run_git(
+        repo_root.path(),
+        &["commit", "-m", "Initial nested architecture baseline"],
+    );
+
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        if let Ok(parsed) = serde_json::from_str::<DesktopReloadEvent>(event.payload()) {
+            let _ = tx.send(parsed);
+        }
+    });
+
+    let initial: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "open_project",
+            json!({ "path": nested_project.to_string_lossy() }),
+        )
+        .expect("open nested project should succeed"),
+    )
+    .unwrap();
+    assert_eq!(initial.git_status.branch.as_deref(), Some("main"));
+
+    // Switch branches in the parent Git repository without modifying any YAML file
+    run_git(repo_root.path(), &["checkout", "-b", "feat/parent-repo-watch"]);
+
+    let reloaded = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(
+            ev,
+            DesktopReloadEvent::Reloaded { snapshot, .. }
+                if snapshot.git_status.branch.as_deref() == Some("feat/parent-repo-watch")
+        )
+    });
+    assert!(matches!(reloaded, DesktopReloadEvent::Reloaded { .. }));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
 }

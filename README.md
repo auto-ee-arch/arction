@@ -82,10 +82,10 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 
 ### Offline-First Tauri v2 Desktop IDE (`apps/desktop`)
 
-`apps/desktop` wraps `@arction/ui` and `arction-core` in a Tauri v2 desktop application (Linux and Windows first) engineered for 100% offline execution with strict self-only CSP and zero telemetry:
+`apps/desktop` wraps `@arction/ui` and `arction-core` in a Tauri v2 desktop application (Linux and Windows first) engineered for 100% offline execution with strict offline CSP (local assets + Tauri IPC only) and zero telemetry:
 
-- **Local Architecture Project Loader**: Open any local **Architecture Project** directory via the native folder picker, direct path input, or a CLI path argument (`arction-desktop /path/to/project` or `--project /path/to/project`) over Tauri IPC (`open_project`, `reload_project`, `get_git_status`, `close_project`).
-- **Debounced Live File Reload**: A recursive filesystem watcher monitors YAML files (`*.yaml`/`*.yml`), `.arction/views/*.layout.yaml` overrides, and Git metadata (`.git/HEAD`, `.git/index`, `.git/refs/**`) so edits saved from external editors (such as VS Code) automatically reload the model, diagnostics, and active diagram while preserving the active view and selected entity context whenever the entity still exists.
+- **Local Architecture Project Loader**: Open any local **Architecture Project** directory via the native folder picker, direct path input, a CLI path argument (`arction-desktop /path/to/project` or `--project /path/to/project`), or the `ARCTION_PROJECT_PATH` environment variable over Tauri IPC (`open_project`, `reload_project`, `get_git_status`, `close_project`).
+- **Debounced Live File Reload**: A recursive filesystem watcher monitors YAML files (`*.yaml`/`*.yml`), `.arction/views/*.layout.yaml` overrides, and Git metadata (`.git/HEAD`, `.git/index`, `.git/packed-refs`, `.git/refs/**`, including parent repositories and Git worktrees) so edits saved from external editors (such as VS Code) automatically reload the model, diagnostics, and active diagram while preserving the active view and selected entity context whenever the entity still exists.
 - **Read-Only Git Status Bar**: Displays the current Git branch (including detached `HEAD`) and modified file count using read-only `git --no-optional-locks` queries, and degrades gracefully (`Not a Git repository`) when opening a non-Git folder.
 
 Run or verify the Tauri desktop backend locally (Linux requires `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, and `patchelf`):

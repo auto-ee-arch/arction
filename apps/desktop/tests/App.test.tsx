@@ -1,14 +1,7 @@
-import type { PagesModelBundle } from "@arction/ui";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PagesModelBundle } from "@arction/ui";
+import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
 import type {
   DesktopBackend,
@@ -20,347 +13,28 @@ import type {
 function createDesktopFixtureBundle(
   overrides: Partial<PagesModelBundle> = {},
 ): PagesModelBundle {
+  const base = createFixtureBundle();
   return {
-    bundle_version: 1,
-    schema_version: 1,
+    ...base,
     project: {
-      id: "demo-zonal",
-      name: "Demo Zonal Vehicle E/E",
-      description: "Desktop fixture Architecture Project",
+      ...base.project,
+      description: "Test fixture for Arction Desktop",
     },
-    status: "warning",
     summary: {
+      ...base.summary,
       errors: 0,
       warnings: 1,
-      entities: {
-        teams: 2,
-        domains: 2,
-        functions: 2,
-        interfaces: 1,
-        nodes: 2,
-        networks: 1,
-        links: 2,
-        power_rails: 1,
-        power_channels: 1,
-        function_allocations: 2,
-        interface_routes: 0,
-      },
-    },
-    power_modes: ["sleep", "normal", "peak"],
-    resolved_owners: {
-      "fn-perception": "team-adas",
-      "fn-planning": "team-adas",
-      "if-objects": "team-adas",
-      "node-ccu": "team-platform",
-      "node-front-radar": "team-adas",
-      "net-canfd-front": "team-platform",
-      "link-ccu-canfd": "team-platform",
-      "link-radar-canfd": "team-adas",
-      "rail-12v": "team-platform",
-      "ch-ccu": "team-platform",
-      "alloc-perception": "team-adas",
-      "alloc-planning": "team-adas",
-    },
-    model: {
-      teams: [
-        {
-          id: "team-adas",
-          name: "ADAS Team",
-          github_team: "@org/adas",
-          source_file: "teams.yaml",
-        },
-        {
-          id: "team-platform",
-          name: "Platform Team",
-          github_team: "@org/platform",
-          source_file: "teams.yaml",
-        },
-      ],
-      domains: [
-        {
-          id: "domain-adas",
-          name: "ADAS",
-          default_owner: "team-adas",
-          source_file: "teams.yaml",
-        },
-        {
-          id: "domain-platform",
-          name: "Platform",
-          default_owner: "team-platform",
-          source_file: "teams.yaml",
-        },
-      ],
-      functions: [
-        {
-          id: "fn-perception",
-          name: "Front Perception",
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          compute_demand: { cpu_cores: 4, ram_mb: 1024 },
-          source_file: "logical/adas.yaml",
-        },
-        {
-          id: "fn-planning",
-          name: "Path Planning",
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          compute_demand: { cpu_cores: 2, ram_mb: 512 },
-          source_file: "logical/adas.yaml",
-        },
-      ],
-      interfaces: [
-        {
-          id: "if-objects",
-          name: "Detected Objects",
-          kind: "service",
-          producer: "fn-perception",
-          consumers: ["fn-planning"],
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          avg_mbps: 3.5,
-          peak_mbps: 3.8,
-          source_file: "logical/adas.yaml",
-        },
-      ],
-      nodes: [
-        {
-          id: "node-ccu",
-          name: "Central Compute Unit",
-          kind: "central_compute",
-          domain: "domain-platform",
-          resolved_owner: "team-platform",
-          voltage_v: 12,
-          power_draw: {
-            sleep: { current_a: 0.02 },
-            normal: { power_w: 60 },
-            peak: { power_w: 90 },
-          },
-          compute_capacity: { cpu_cores: 8, ram_mb: 4096 },
-          partitions: [],
-          source_file: "physical/nodes/compute.yaml",
-        },
-        {
-          id: "node-front-radar",
-          name: "Front 77GHz Radar",
-          kind: "sensor",
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          voltage_v: 12,
-          power_draw: {
-            sleep: { current_a: 0.005 },
-            normal: { power_w: 12 },
-            peak: { power_w: 18 },
-          },
-          partitions: [],
-          source_file: "physical/nodes/sensors.yaml",
-        },
-      ],
-      networks: [
-        {
-          id: "net-canfd-front",
-          name: "Front CAN-FD Bus",
-          technology: "CAN-FD",
-          topology: "bus",
-          max_bandwidth_mbps: 5,
-          domain: "domain-platform",
-          resolved_owner: "team-platform",
-          source_file: "physical/networks/buses.yaml",
-        },
-      ],
-      links: [
-        {
-          id: "link-ccu-canfd",
-          name: "CCU CAN-FD Tap",
-          from_node: "node-ccu",
-          network: "net-canfd-front",
-          max_bandwidth_mbps: 5,
-          domain: "domain-platform",
-          resolved_owner: "team-platform",
-          source_file: "physical/networks/buses.yaml",
-        },
-        {
-          id: "link-radar-canfd",
-          name: "Radar CAN-FD Tap",
-          from_node: "node-front-radar",
-          network: "net-canfd-front",
-          max_bandwidth_mbps: 5,
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          source_file: "physical/networks/buses.yaml",
-        },
-      ],
-      power_rails: [
-        {
-          id: "rail-12v",
-          name: "12V Primary Rail",
-          voltage_v: 12,
-          max_current_a: 25,
-          mode_limits: {},
-          domain: "domain-platform",
-          resolved_owner: "team-platform",
-          source_file: "physical/power/power.yaml",
-        },
-      ],
-      power_channels: [
-        {
-          id: "ch-ccu",
-          name: "CCU Power Feed",
-          source: "rail-12v",
-          targets: ["node-ccu"],
-          voltage_v: 12,
-          max_current_a: 15,
-          mode_limits: {},
-          domain: "domain-platform",
-          resolved_owner: "team-platform",
-          source_file: "physical/power/power.yaml",
-        },
-      ],
-      function_allocations: [
-        {
-          id: "alloc-perception",
-          function: "fn-perception",
-          node: "node-front-radar",
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          source_file: "allocations/compute.yaml",
-        },
-        {
-          id: "alloc-planning",
-          function: "fn-planning",
-          node: "node-ccu",
-          domain: "domain-adas",
-          resolved_owner: "team-adas",
-          source_file: "allocations/compute.yaml",
-        },
-      ],
-      interface_routes: [],
-    },
-    budgets: {
-      network: {
-        warning_pct: 70,
-        error_pct: 90,
-        networks: {
-          "net-canfd-front": {
-            id: "net-canfd-front",
-            avg_mbps: 3.5,
-            peak_mbps: 3.8,
-            max_bandwidth_mbps: 5,
-            avg_utilization_pct: 70,
-            peak_utilization_pct: 76,
-            status: "warning",
-            interfaces: ["if-objects"],
-          },
-        },
-        links: {},
-        routes: {
-          "if-objects": {
-            interface_id: "if-objects",
-            avg_mbps: 3.5,
-            peak_mbps: 3.8,
-            kind: "inferred",
-            traversed_networks: ["net-canfd-front"],
-            traversed_links: ["link-radar-canfd", "link-ccu-canfd"],
-          },
-        },
-      },
-      power: {
-        power_modes: ["sleep", "normal", "peak"],
-        warning_pct: 75,
-        error_pct: 90,
-        mode_thresholds: {},
-        rails: {
-          "rail-12v": {
-            id: "rail-12v",
-            voltage_v: 12,
-            status: "ok",
-            channels: ["ch-ccu"],
-            modes: {
-              sleep: {
-                power_w: 0.24,
-                current_a: 0.02,
-                max_power_w: null,
-                max_current_a: 25,
-                power_utilization_pct: null,
-                current_utilization_pct: 0.08,
-                utilization_pct: 0.08,
-                status: "ok",
-              },
-              normal: {
-                power_w: 60,
-                current_a: 5,
-                max_power_w: null,
-                max_current_a: 25,
-                power_utilization_pct: null,
-                current_utilization_pct: 20,
-                utilization_pct: 20,
-                status: "ok",
-              },
-              peak: {
-                power_w: 90,
-                current_a: 7.5,
-                max_power_w: null,
-                max_current_a: 25,
-                power_utilization_pct: null,
-                current_utilization_pct: 30,
-                utilization_pct: 30,
-                status: "ok",
-              },
-            },
-          },
-        },
-        channels: {},
-      },
-      compute: {
-        warning_pct: 75,
-        error_pct: 95,
-        nodes: {
-          "node-ccu": {
-            id: "node-ccu",
-            dimensions: {
-              cpu_cores: {
-                demand: 2,
-                capacity: 8,
-                utilization_pct: 25,
-                status: "ok",
-              },
-            },
-            max_utilization_pct: 25,
-            status: "ok",
-            functions: ["fn-planning"],
-            partitions: {},
-          },
-        },
-      },
     },
     diagnostics: [
       {
         code: "network_budget_warning",
         severity: "warning",
-        message: "Network 'net-canfd-front' peak utilization 76.0% exceeds 70% warning threshold",
-        file: "physical/networks/buses.yaml",
-        line: 4,
+        message: "CAN-FD Front utilization at 76% exceeds warning threshold 70%",
+        file: "physical/networks/canfd.yaml",
+        line: 3,
         entity_id: "net-canfd-front",
       },
     ],
-    traceability: {
-      "fn-perception": {
-        entity_id: "fn-perception",
-        kind: "logical_function",
-        layer: "logical",
-        upstream: [],
-        downstream: ["if-objects", "fn-planning"],
-        related: ["node-front-radar", "alloc-perception"],
-      },
-      "if-objects": {
-        entity_id: "if-objects",
-        kind: "interface",
-        layer: "logical",
-        upstream: ["fn-perception"],
-        downstream: ["fn-planning"],
-        related: ["net-canfd-front"],
-      },
-    },
-    layouts: {},
     ...overrides,
   };
 }
@@ -621,7 +295,7 @@ describe("Arction Desktop App", () => {
         .textContent,
     ).toContain("1 modified");
 
-    // Simulate a temporary manifest parse error during live reload: workspace stays open + banner appears
+    // Simulate a temporary manifest parse error during live reload: Architecture Project stays open + banner appears
     act(() => {
       emitReload({
         kind: "reload_error",
@@ -649,6 +323,7 @@ describe("Arction Desktop App", () => {
 
     const reloadBanner = screen.getByTestId("desktop-reload-error-banner");
     expect(reloadBanner.textContent).toContain("Failed to parse arction.yaml");
+    expect(reloadBanner.textContent).toContain("arction.yaml");
     expect(screen.getByTestId("entity-inspector")).toBeTruthy();
 
     // Simulate external editor deleting the selected entity: selection clears cleanly without crashing
@@ -676,5 +351,177 @@ describe("Arction Desktop App", () => {
 
     expect(screen.queryByTestId("desktop-reload-error-banner")).toBeNull();
     expect(screen.queryByTestId("entity-inspector")).toBeNull();
+  });
+
+  it("displays an open-error banner when switching to an invalid folder while a project is already open, and retains failed startup path input", async () => {
+    const initialSnapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/valid-arch",
+      bundle: createDesktopFixtureBundle(),
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/valid-arch",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, openProjectMock } = createFakeBackend({
+      initialPath: "/workspace/valid-arch",
+      pickedPath: "/workspace/broken-arch",
+      snapshot: initialSnapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    openProjectMock.mockRejectedValueOnce({
+      code: "project_load_failed",
+      message: "Missing arction.yaml manifest",
+      diagnostics: [
+        {
+          code: "manifest_not_found",
+          severity: "error",
+          message: "arction.yaml not found",
+          file: "arction.yaml",
+          line: null,
+          entity_id: null,
+        },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Folder…" }));
+
+    const openBanner = await screen.findByTestId("desktop-open-error-banner");
+    expect(openBanner.textContent).toContain("Missing arction.yaml manifest");
+    expect(openBanner.textContent).toContain("arction.yaml not found");
+    // Previously loaded Architecture Project stays visible
+    expect(
+      screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(openBanner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("desktop-open-error-banner")).toBeNull();
+
+    cleanup();
+
+    // Failing initial CLI path keeps the path populated in the empty-state input for retry
+    const failedBackend = createFakeBackend({
+      initialPath: "/tmp/missing-project",
+      snapshot: initialSnapshot,
+    });
+    failedBackend.openProjectMock.mockRejectedValueOnce({
+      code: "invalid_project_path",
+      message: "Architecture Project directory '/tmp/missing-project' does not exist",
+    });
+
+    render(<App backend={failedBackend.backend} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "/tmp/missing-project",
+      );
+    });
+    const pathInput = screen.getByLabelText(
+      "Architecture Project Path",
+    ) as HTMLInputElement;
+    expect(pathInput.value).toBe("/tmp/missing-project");
+  });
+
+  it("ignores stale reload events from other projects and sanitizes removed Domain filters on live reload", async () => {
+    const initialBundle = createDesktopFixtureBundle();
+    const snapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/project-b",
+      bundle: initialBundle,
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/project-b",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, emitReload } = createFakeBackend({
+      initialPath: "/workspace/project-b",
+      snapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // Stale events belonging to a different project must be ignored
+    const otherProjectBundle = createDesktopFixtureBundle({
+      project: {
+        id: "other-proj",
+        name: "Stale Project A",
+        description: null,
+      },
+    });
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["logical/stale.yaml"],
+        snapshot: {
+          project_path: "/workspace/project-a",
+          bundle: otherProjectBundle,
+          git_status: snapshot.git_status,
+          loaded_at_ms: 1735036801000,
+        },
+      });
+      emitReload({
+        kind: "reload_error",
+        project_path: "/workspace/project-a",
+        message: "Stale parse error from project A",
+        diagnostics: [],
+        git_status: snapshot.git_status,
+        changed_paths: ["arction.yaml"],
+      });
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("desktop-reload-error-banner")).toBeNull();
+
+    // Filter by domain-adas, then live-reload a model where domain-adas was removed
+    const domainSelect = screen.getByLabelText("Domain Filter") as HTMLSelectElement;
+    fireEvent.change(domainSelect, { target: { value: "domain-adas" } });
+    expect(domainSelect.value).toBe("domain-adas");
+
+    const renamedDomainBundle = createDesktopFixtureBundle();
+    renamedDomainBundle.model.domains = renamedDomainBundle.model.domains.filter(
+      (d) => d.id !== "domain-adas",
+    );
+
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["teams.yaml"],
+        snapshot: {
+          project_path: "/workspace/project-b",
+          bundle: renamedDomainBundle,
+          git_status: snapshot.git_status,
+          loaded_at_ms: 1735036802000,
+        },
+      });
+    });
+
+    // Stale filter clears back to "All Domains" so the Explorer does not blank out
+    expect(
+      (screen.getByLabelText("Domain Filter") as HTMLSelectElement).value,
+    ).toBe("");
+    const explorer = screen.getByTestId("search-results");
+    expect(within(explorer).getByText("Central Compute Unit")).toBeTruthy();
   });
 });

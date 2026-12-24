@@ -85,13 +85,31 @@ export function ArctionShell({
       : null;
   }, [selectedEntityId, model, entityIndex]);
 
+  const effectiveSelectedDomain = useMemo(() => {
+    if (!selectedDomain || !model) {
+      return "";
+    }
+    return model.model.domains.some((dom) => dom.id === selectedDomain)
+      ? selectedDomain
+      : "";
+  }, [selectedDomain, model]);
+
+  const effectiveSelectedTeam = useMemo(() => {
+    if (!selectedTeam || !model) {
+      return "";
+    }
+    return model.model.teams.some((team) => team.id === selectedTeam)
+      ? selectedTeam
+      : "";
+  }, [selectedTeam, model]);
+
   const filterCriteria = useMemo(
     () => ({
       query: searchQuery,
-      domainId: selectedDomain,
-      teamId: selectedTeam,
+      domainId: effectiveSelectedDomain,
+      teamId: effectiveSelectedTeam,
     }),
-    [searchQuery, selectedDomain, selectedTeam],
+    [searchQuery, effectiveSelectedDomain, effectiveSelectedTeam],
   );
 
   const filteredEntities = useMemo(
@@ -160,8 +178,8 @@ export function ArctionShell({
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
-    selectedDomain.length > 0 ||
-    selectedTeam.length > 0;
+    effectiveSelectedDomain.length > 0 ||
+    effectiveSelectedTeam.length > 0;
 
   return (
     <main className="arction-shell" data-arction-mode={mode}>
@@ -180,7 +198,7 @@ export function ArctionShell({
 
           <select
             aria-label="Domain Filter"
-            value={selectedDomain}
+            value={effectiveSelectedDomain}
             onChange={(e) => setSelectedDomain(e.target.value)}
           >
             <option value="">All Domains</option>
@@ -193,7 +211,7 @@ export function ArctionShell({
 
           <select
             aria-label="Team Filter"
-            value={selectedTeam}
+            value={effectiveSelectedTeam}
             onChange={(e) => setSelectedTeam(e.target.value)}
           >
             <option value="">All Teams</option>

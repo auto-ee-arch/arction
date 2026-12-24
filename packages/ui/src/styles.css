@@ -59,6 +59,12 @@ body,
   gap: 10px;
 }
 
+.arction-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .arction-brand-logo {
   width: 26px;
   height: 26px;

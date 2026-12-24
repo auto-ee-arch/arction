@@ -4,7 +4,7 @@ mod watcher;
 use arction_core::{build_pages_bundle, BuildPagesError, Diagnostic, PagesModelBundle};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use watcher::ProjectWatcher;
 
@@ -43,62 +43,144 @@ pub enum DesktopReloadEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopErrorCode {
+    InvalidProjectPath,
+    ProjectLoadFailed,
+    LayoutError,
+    StateLockError,
+    NoProjectOpen,
+    WatcherInitFailed,
+    WatcherStartFailed,
+    WatcherThreadFailed,
+    TaskJoinError,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopCommandError {
-    pub code: String,
+    pub code: DesktopErrorCode,
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl DesktopCommandError {
-    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn new(code: DesktopErrorCode, message: impl Into<String>) -> Self {
         Self {
-            code: code.into(),
+            code,
             message: message.into(),
             diagnostics: Vec::new(),
         }
     }
 
     pub fn with_diagnostics(
-        code: impl Into<String>,
+        code: DesktopErrorCode,
         message: impl Into<String>,
         diagnostics: Vec<Diagnostic>,
     ) -> Self {
         Self {
-            code: code.into(),
+            code,
             message: message.into(),
             diagnostics,
         }
     }
 }
 
-struct ActiveWorkspace {
+struct ActiveProject {
     project_path: PathBuf,
     _watcher: ProjectWatcher,
 }
 
-pub struct DesktopState {
+struct DesktopStateInner {
     initial_project_path: Option<String>,
     debounce: Duration,
-    active: Mutex<Option<ActiveWorkspace>>,
+    active: Mutex<Option<ActiveProject>>,
+}
+
+#[derive(Clone)]
+pub struct DesktopState {
+    inner: Arc<DesktopStateInner>,
 }
 
 impl DesktopState {
     pub fn new(initial_project_path: Option<String>, debounce: Duration) -> Self {
         Self {
-            initial_project_path,
-            debounce,
-            active: Mutex::new(None),
+            inner: Arc::new(DesktopStateInner {
+                initial_project_path,
+                debounce,
+                active: Mutex::new(None),
+            }),
         }
     }
 
+    pub fn debounce(&self) -> Duration {
+        self.inner.debounce
+    }
+
+    pub fn initial_project_path(&self) -> Option<String> {
+        self.inner.initial_project_path.clone()
+    }
+
     pub fn active_project_path(&self) -> Option<PathBuf> {
-        self.active
+        self.inner
+            .active
             .lock()
             .ok()
-            .and_then(|guard| guard.as_ref().map(|w| w.project_path.clone()))
+            .and_then(|guard| guard.as_ref().map(|project| project.project_path.clone()))
     }
+
+    pub fn require_active_project_path(&self) -> Result<PathBuf, DesktopCommandError> {
+        self.active_project_path().ok_or_else(|| {
+            DesktopCommandError::new(
+                DesktopErrorCode::NoProjectOpen,
+                "No Architecture Project is currently open",
+            )
+        })
+    }
+
+    fn replace_active(&self, next: ActiveProject) -> Result<(), DesktopCommandError> {
+        let previous = {
+            let mut guard = self.inner.active.lock().map_err(|_| {
+                DesktopCommandError::new(
+                    DesktopErrorCode::StateLockError,
+                    "Desktop state lock poisoned",
+                )
+            })?;
+            guard.replace(next)
+        };
+        // Drop the previous watcher outside the state lock so worker.join() never blocks lock holders.
+        drop(previous);
+        Ok(())
+    }
+
+    fn clear_active(&self) -> Result<(), DesktopCommandError> {
+        let previous = {
+            let mut guard = self.inner.active.lock().map_err(|_| {
+                DesktopCommandError::new(
+                    DesktopErrorCode::StateLockError,
+                    "Desktop state lock poisoned",
+                )
+            })?;
+            guard.take()
+        };
+        drop(previous);
+        Ok(())
+    }
+}
+
+/// Strips Windows extended-length verbatim path prefixes (`\\?\` / `\\?\UNC\`)
+/// returned by `Path::canonicalize()`, which break `glob::Pattern::escape`,
+/// `git -C`, `notify` path prefix matching, and status-bar display.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(local) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(local);
+    }
+    path.to_path_buf()
 }
 
 pub fn parse_initial_project_arg<I, S>(args: I) -> Option<String>
@@ -150,7 +232,7 @@ fn canonicalize_project_dir(raw_path: &str) -> Result<PathBuf, DesktopCommandErr
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return Err(DesktopCommandError::new(
-            "invalid_project_path",
+            DesktopErrorCode::InvalidProjectPath,
             "Architecture Project path must not be empty",
         ));
     }
@@ -158,51 +240,73 @@ fn canonicalize_project_dir(raw_path: &str) -> Result<PathBuf, DesktopCommandErr
     let path = Path::new(trimmed);
     if !path.exists() {
         return Err(DesktopCommandError::new(
-            "invalid_project_path",
+            DesktopErrorCode::InvalidProjectPath,
             format!("Architecture Project directory '{}' does not exist", trimmed),
         ));
     }
     if !path.is_dir() {
         return Err(DesktopCommandError::new(
-            "invalid_project_path",
+            DesktopErrorCode::InvalidProjectPath,
             format!("'{}' is not a directory", trimmed),
         ));
     }
 
-    path.canonicalize().map_err(|err| {
-        DesktopCommandError::new(
-            "invalid_project_path",
-            format!("Failed to resolve directory '{}': {err}", trimmed),
-        )
-    })
+    path.canonicalize()
+        .map(|resolved| normalize_path(&resolved))
+        .map_err(|err| {
+            DesktopCommandError::new(
+                DesktopErrorCode::InvalidProjectPath,
+                format!("Failed to resolve directory '{}': {err}", trimmed),
+            )
+        })
 }
 
 fn map_bundle_error(err: BuildPagesError) -> DesktopCommandError {
     match err {
         BuildPagesError::LoadFailed(diagnostics) => {
             let message = BuildPagesError::LoadFailed(diagnostics.clone()).to_string();
-            DesktopCommandError::with_diagnostics("project_load_failed", message, diagnostics)
+            DesktopCommandError::with_diagnostics(
+                DesktopErrorCode::ProjectLoadFailed,
+                message,
+                diagnostics,
+            )
         }
         BuildPagesError::LayoutError { file, message } => DesktopCommandError::new(
-            "layout_error",
+            DesktopErrorCode::LayoutError,
             format!("Invalid layout override '{file}': {message}"),
         ),
-        other => DesktopCommandError::new("project_load_failed", other.to_string()),
+        other => DesktopCommandError::new(DesktopErrorCode::ProjectLoadFailed, other.to_string()),
     }
 }
 
 pub fn load_project_snapshot(
     project_dir: &Path,
 ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
-    let bundle = build_pages_bundle(project_dir).map_err(map_bundle_error)?;
-    let git_status = git::read_git_status(project_dir);
+    let normalized = normalize_path(project_dir);
+    let bundle = build_pages_bundle(&normalized).map_err(map_bundle_error)?;
+    let git_status = git::read_git_status(&normalized);
 
     Ok(DesktopProjectSnapshot {
-        project_path: project_dir.to_string_lossy().into_owned(),
+        project_path: normalized.to_string_lossy().into_owned(),
         bundle,
         git_status,
         loaded_at_ms: current_epoch_ms(),
     })
+}
+
+async fn run_blocking<T, F>(work: F) -> Result<T, DesktopCommandError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, DesktopCommandError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| {
+            DesktopCommandError::new(
+                DesktopErrorCode::TaskJoinError,
+                format!("Background desktop task failed: {err}"),
+            )
+        })?
 }
 
 mod commands {
@@ -210,72 +314,67 @@ mod commands {
 
     #[tauri::command]
     pub fn get_initial_project_path(state: tauri::State<'_, DesktopState>) -> Option<String> {
-        state.initial_project_path.clone()
+        state.initial_project_path()
     }
 
     #[tauri::command]
-    pub fn open_project<R: tauri::Runtime>(
+    pub async fn open_project<R: tauri::Runtime>(
         path: String,
         app: tauri::AppHandle<R>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
-        let canonical = canonicalize_project_dir(&path)?;
-        let snapshot = load_project_snapshot(&canonical)?;
+        let state = state.inner().clone();
+        run_blocking(move || {
+            let canonical = canonicalize_project_dir(&path)?;
+            let snapshot = load_project_snapshot(&canonical)?;
 
-        let mut guard = state.active.lock().map_err(|_| {
-            DesktopCommandError::new("state_lock_error", "Desktop state lock poisoned")
-        })?;
-        // Stop any previous watcher cleanly before starting the new one.
-        *guard = None;
+            // Start the new watcher before swapping state so any failure keeps the previously
+            // open Architecture Project active and consistent with the UI.
+            let watcher = ProjectWatcher::start(canonical.clone(), state.debounce(), app)?;
+            state.replace_active(ActiveProject {
+                project_path: canonical,
+                _watcher: watcher,
+            })?;
 
-        let watcher = ProjectWatcher::start(canonical.clone(), state.debounce, app)?;
-        *guard = Some(ActiveWorkspace {
-            project_path: canonical,
-            _watcher: watcher,
-        });
-
-        Ok(snapshot)
+            Ok(snapshot)
+        })
+        .await
     }
 
     #[tauri::command]
-    pub fn reload_project(
+    pub async fn reload_project(
         state: tauri::State<'_, DesktopState>,
     ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
-        let project_path = state.active_project_path().ok_or_else(|| {
-            DesktopCommandError::new(
-                "no_project_open",
-                "No Architecture Project is currently open",
-            )
-        })?;
-        load_project_snapshot(&project_path)
+        let state = state.inner().clone();
+        run_blocking(move || {
+            let project_path = state.require_active_project_path()?;
+            load_project_snapshot(&project_path)
+        })
+        .await
     }
 
     #[tauri::command]
-    pub fn get_git_status(
+    pub async fn get_git_status(
         path: Option<String>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<GitStatus, DesktopCommandError> {
-        let target_dir = match path {
-            Some(p) => canonicalize_project_dir(&p)?,
-            None => state.active_project_path().ok_or_else(|| {
-                DesktopCommandError::new(
-                    "no_project_open",
-                    "No Architecture Project is currently open",
-                )
-            })?,
-        };
-        Ok(git::read_git_status(&target_dir))
+        let state = state.inner().clone();
+        run_blocking(move || {
+            let target_dir = match path {
+                Some(p) => canonicalize_project_dir(&p)?,
+                None => state.require_active_project_path()?,
+            };
+            Ok(git::read_git_status(&target_dir))
+        })
+        .await
     }
 
     #[tauri::command]
-    pub fn close_project(
+    pub async fn close_project(
         state: tauri::State<'_, DesktopState>,
     ) -> Result<(), DesktopCommandError> {
-        let mut guard = state.active.lock().map_err(|_| {
-            DesktopCommandError::new("state_lock_error", "Desktop state lock poisoned")
-        })?;
-        *guard = None;
-        Ok(())
+        let state = state.inner().clone();
+        run_blocking(move || state.clear_active()).await
     }
 }
 

@@ -1,22 +1,20 @@
-import { ArctionShell, type Diagnostic } from "@arction/ui";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ArctionShell } from "@arction/ui";
 import {
   createTauriBackend,
   formatDesktopError,
   type DesktopBackend,
+  type DesktopErrorDisplay,
   type DesktopProjectSnapshot,
   type DesktopReloadEvent,
   type GitStatus,
 } from "./ipc";
-import "./desktop.css";
 
-export interface DesktopAppProps {
+export interface AppProps {
   backend?: DesktopBackend;
 }
 
-interface ReloadBannerState {
-  message: string;
-  diagnostics: Diagnostic[];
+interface ReloadBannerState extends DesktopErrorDisplay {
   changedPaths: string[];
 }
 
@@ -24,15 +22,14 @@ function formatGitStatusLabel(git: GitStatus): string {
   if (!git.is_git_repo) {
     return "Not a Git repository";
   }
-  const branchLabel = git.branch ?? "HEAD";
-  const dirtyLabel =
-    git.modified_files === 0
-      ? "clean"
-      : `${git.modified_files} modified`;
-  return `Git: ${branchLabel} · ${dirtyLabel}`;
+  const branch = git.branch ?? "HEAD";
+  if (git.modified_files === 0) {
+    return `Git: ${branch} · clean`;
+  }
+  return `Git: ${branch} · ${git.modified_files} modified`;
 }
 
-export function App({ backend }: DesktopAppProps) {
+export function App({ backend }: AppProps) {
   const resolvedBackend = useMemo(
     () => backend ?? createTauriBackend(),
     [backend],
@@ -41,13 +38,13 @@ export function App({ backend }: DesktopAppProps) {
   const [snapshot, setSnapshot] = useState<DesktopProjectSnapshot | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
-  const [openError, setOpenError] = useState<{
-    message: string;
-    diagnostics: Diagnostic[];
-  } | null>(null);
+  const [openError, setOpenError] = useState<DesktopErrorDisplay | null>(null);
   const [reloadError, setReloadError] = useState<ReloadBannerState | null>(null);
   const [lastChangedPaths, setLastChangedPaths] = useState<string[]>([]);
   const [pathInput, setPathInput] = useState<string>("");
+
+  const activeProjectPathRef = useRef<string | null>(null);
+  const openRequestSeqRef = useRef<number>(0);
 
   const openProjectAtPath = useCallback(
     async (projectPath: string) => {
@@ -55,20 +52,31 @@ export function App({ backend }: DesktopAppProps) {
       if (!trimmed) {
         return;
       }
+      const requestId = ++openRequestSeqRef.current;
+      setPathInput(trimmed);
       setLoading(true);
       setOpenError(null);
       setReloadError(null);
 
       try {
         const nextSnapshot = await resolvedBackend.openProject(trimmed);
+        if (requestId !== openRequestSeqRef.current) {
+          return;
+        }
+        activeProjectPathRef.current = nextSnapshot.project_path;
         setSnapshot(nextSnapshot);
         setGitStatus(nextSnapshot.git_status);
         setPathInput(nextSnapshot.project_path);
         setLastChangedPaths([]);
       } catch (err: unknown) {
+        if (requestId !== openRequestSeqRef.current) {
+          return;
+        }
         setOpenError(formatDesktopError(err));
       } finally {
-        setLoading(false);
+        if (requestId === openRequestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [resolvedBackend],
@@ -90,8 +98,10 @@ export function App({ backend }: DesktopAppProps) {
       return;
     }
     setReloadError(null);
+    setOpenError(null);
     try {
       const nextSnapshot = await resolvedBackend.reloadProject();
+      activeProjectPathRef.current = nextSnapshot.project_path;
       setSnapshot(nextSnapshot);
       setGitStatus(nextSnapshot.git_status);
     } catch (err: unknown) {
@@ -120,7 +130,19 @@ export function App({ backend }: DesktopAppProps) {
       if (!active) {
         return;
       }
+      const eventProjectPath =
+        event.kind === "reloaded"
+          ? event.snapshot.project_path
+          : event.project_path;
+      if (
+        activeProjectPathRef.current === null ||
+        eventProjectPath !== activeProjectPathRef.current
+      ) {
+        return;
+      }
+
       if (event.kind === "reloaded") {
+        activeProjectPathRef.current = event.snapshot.project_path;
         setSnapshot(event.snapshot);
         setGitStatus(event.snapshot.git_status);
         setReloadError(null);
@@ -187,6 +209,9 @@ export function App({ backend }: DesktopAppProps) {
     >
       <div>
         <strong>Live reload error:</strong> {reloadError.message}
+        {reloadError.changedPaths.length > 0 && (
+          <span> [{reloadError.changedPaths.join(", ")}]</span>
+        )}
         {reloadError.diagnostics.length > 0 && (
           <span>
             {" "}
@@ -194,13 +219,40 @@ export function App({ backend }: DesktopAppProps) {
           </span>
         )}
       </div>
-      <button
-        type="button"
-        className="arction-desktop-btn arction-desktop-btn--secondary"
-        onClick={() => void handleManualReload()}
-      >
-        Retry Reload
-      </button>
+      <div className="arction-desktop-banner-actions">
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          onClick={() => void handleManualReload()}
+        >
+          Retry Reload
+        </button>
+      </div>
+    </div>
+  ) : snapshot && openError ? (
+    <div
+      className="arction-desktop-reload-banner"
+      role="alert"
+      data-testid="desktop-open-error-banner"
+    >
+      <div>
+        <strong>Unable to open Architecture Project:</strong> {openError.message}
+        {openError.diagnostics.length > 0 && (
+          <span>
+            {" "}
+            ({openError.diagnostics.map((d) => d.message).join("; ")})
+          </span>
+        )}
+      </div>
+      <div className="arction-desktop-banner-actions">
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          onClick={() => setOpenError(null)}
+        >
+          Dismiss
+        </button>
+      </div>
     </div>
   ) : null;
 
@@ -303,11 +355,11 @@ export function App({ backend }: DesktopAppProps) {
 
   return (
     <ArctionShell
+      key={snapshot?.project_path ?? "empty"}
       mode="desktop"
       projectName="Arction Desktop"
       model={snapshot?.bundle ?? null}
       loading={loading}
-      error={openError?.message ?? null}
       headerActions={headerActions}
       noticeBanner={noticeBanner}
       emptyState={emptyState}

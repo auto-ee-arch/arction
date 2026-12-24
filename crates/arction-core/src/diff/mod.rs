@@ -42,70 +42,7 @@ pub(crate) struct CheckedProject<'a> {
     pub check: &'a CheckReport,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EntityLayer {
-    Governance,
-    Logical,
-    Physical,
-    Allocation,
-}
-
-impl EntityLayer {
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Governance => "Governance",
-            Self::Logical => "Logical",
-            Self::Physical => "Physical",
-            Self::Allocation => "Allocation",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EntityKind {
-    Team,
-    Domain,
-    LogicalFunction,
-    Interface,
-    Node,
-    Network,
-    Link,
-    PowerRail,
-    PowerChannel,
-    FunctionAllocation,
-    InterfaceRoute,
-}
-
-impl EntityKind {
-    pub fn layer(self) -> EntityLayer {
-        match self {
-            Self::Team | Self::Domain => EntityLayer::Governance,
-            Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
-                EntityLayer::Physical
-            }
-            Self::FunctionAllocation | Self::InterfaceRoute => EntityLayer::Allocation,
-        }
-    }
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::Team => "Team",
-            Self::Domain => "Domain",
-            Self::LogicalFunction => "LogicalFunction",
-            Self::Interface => "Interface",
-            Self::Node => "Node",
-            Self::Network => "Network",
-            Self::Link => "Link",
-            Self::PowerRail => "PowerRail",
-            Self::PowerChannel => "PowerChannel",
-            Self::FunctionAllocation => "FunctionAllocation",
-            Self::InterfaceRoute => "InterfaceRoute",
-        }
-    }
-}
+pub use crate::model::{EntityKind, EntityLayer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

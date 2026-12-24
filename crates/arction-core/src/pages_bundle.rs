@@ -1,9 +1,11 @@
 use crate::diagnostics::{BudgetReport, CheckStatus, CheckSummary, Diagnostic};
-use crate::diff::{EntityKind, EntityLayer};
-use crate::loader::{check_loaded_project, load_project, normalize_rel_path};
+use crate::layout::LayoutError;
+pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
+use crate::loader::{check_loaded_project, load_project_with_layout_error};
 use crate::model::{
-    Domain, FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject, LogicalFunction,
-    Network, Node, PowerChannel, PowerRail, ProjectMetadata, Sourced, Team,
+    Domain, EntityKind, EntityLayer, FunctionAllocation, Interface, InterfaceRoute, Link,
+    LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
+    SourceSpan, Sourced, Team,
 };
 use crate::ownership::OwnedEntity;
 use flate2::read::GzDecoder;
@@ -16,7 +18,6 @@ use std::path::{Component, Path, PathBuf};
 use tar::{Archive, EntryType};
 
 pub const PAGES_BUNDLE_VERSION: u32 = 1;
-pub const DEFAULT_VIEWS_LAYOUT_DIR: &str = ".arction/views";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildPagesError {
@@ -66,6 +67,8 @@ pub struct BundleGovernanceEntity<T> {
     #[serde(flatten)]
     pub item: T,
     pub source_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_span: Option<SourceSpan>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -75,6 +78,8 @@ pub struct BundleOwnedEntity<T> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_owner: Option<String>,
     pub source_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_span: Option<SourceSpan>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -102,32 +107,6 @@ pub struct TraceabilityEntry {
     pub related: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct NodeLayout {
-    pub x: f64,
-    pub y: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-pub struct ViewLayout {
-    pub view: String,
-    pub nodes: BTreeMap<String, NodeLayout>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LayoutFile {
-    #[serde(default)]
-    view: Option<String>,
-    #[serde(default)]
-    nodes: BTreeMap<String, NodeLayout>,
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PagesModelBundle {
     pub bundle_version: u32,
@@ -145,12 +124,15 @@ pub struct PagesModelBundle {
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
-    let loaded = load_project(project_root);
+    let (loaded, layout_error) = load_project_with_layout_error(project_root);
     let Some(project) = loaded.project else {
         return Err(BuildPagesError::LoadFailed(loaded.diagnostics));
     };
+    if let Some(err) = layout_error {
+        return Err(map_layout_error(err));
+    }
 
-    let layouts = load_view_layouts(project_root)?;
+    let layouts = project.layouts.clone();
     let report = check_loaded_project(
         &project,
         loaded.schema_version,
@@ -653,125 +635,19 @@ fn extract_tar_gz_bundle(archive_path: &Path, out_dir: &Path) -> Result<(), Buil
     Ok(())
 }
 
-fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLayout>, BuildPagesError> {
-    let views_dir = project_root.join(DEFAULT_VIEWS_LAYOUT_DIR);
-    if !views_dir.exists() {
-        return Ok(BTreeMap::new());
-    }
-    if !views_dir.is_dir() {
-        return Err(BuildPagesError::LayoutError {
-            file: DEFAULT_VIEWS_LAYOUT_DIR.to_string(),
-            message: "expected a directory".to_string(),
-        });
-    }
-
-    let mut files: Vec<PathBuf> = Vec::new();
-    let entries = fs::read_dir(&views_dir).map_err(|err| {
-        BuildPagesError::IoError(format!(
-            "failed to read layout directory '{}': {err}",
-            views_dir.display()
-        ))
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|err| {
-            BuildPagesError::IoError(format!(
-                "failed to iterate layout directory '{}': {err}",
-                views_dir.display()
-            ))
-        })?;
-        let path = entry.path();
-        if path.is_file() && layout_view_stem(&path).is_some() {
-            files.push(path);
-        }
-    }
-    files.sort();
-
-    let mut layouts = BTreeMap::new();
-    for path in files {
-        let rel = normalize_rel_path(project_root, &path);
-        let default_view = layout_view_stem(&path).unwrap_or_default();
-        let content = fs::read_to_string(&path).map_err(|err| {
-            BuildPagesError::IoError(format!("failed to read layout file '{rel}': {err}"))
-        })?;
-        let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content)
-            .map_err(|err| BuildPagesError::LayoutError {
-                file: rel.clone(),
-                message: err.to_string(),
-            })?
-            .unwrap_or_default();
-
-        let view_name = match parsed.view {
-            Some(v) if !v.trim().is_empty() => v,
-            Some(_) => {
-                return Err(BuildPagesError::LayoutError {
-                    file: rel,
-                    message: "'view' must not be empty".to_string(),
-                })
-            }
-            None => default_view,
-        };
-
-        for (node_id, pos) in &parsed.nodes {
-            if !pos.x.is_finite() || !pos.y.is_finite() {
-                return Err(BuildPagesError::LayoutError {
-                    file: rel,
-                    message: format!("node '{node_id}' has non-finite x/y coordinates"),
-                });
-            }
-            if let Some(w) = pos.width {
-                if !w.is_finite() || w <= 0.0 {
-                    return Err(BuildPagesError::LayoutError {
-                        file: rel,
-                        message: format!("node '{node_id}' width must be a finite positive number"),
-                    });
-                }
-            }
-            if let Some(h) = pos.height {
-                if !h.is_finite() || h <= 0.0 {
-                    return Err(BuildPagesError::LayoutError {
-                        file: rel,
-                        message: format!(
-                            "node '{node_id}' height must be a finite positive number"
-                        ),
-                    });
-                }
-            }
-        }
-
-        if layouts.contains_key(&view_name) {
-            return Err(BuildPagesError::LayoutError {
-                file: rel,
-                message: format!("duplicate layout override for view '{view_name}'"),
-            });
-        }
-
-        layouts.insert(
-            view_name.clone(),
-            ViewLayout {
-                view: view_name,
-                nodes: parsed.nodes,
-            },
-        );
-    }
-
-    Ok(layouts)
-}
-
-fn layout_view_stem(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?;
-    let lower = name.to_ascii_lowercase();
-    let suffix_len = if lower.ends_with(".layout.yaml") {
-        ".layout.yaml".len()
-    } else if lower.ends_with(".layout.yml") {
-        ".layout.yml".len()
-    } else {
-        return None;
-    };
-    let stem = &name[..name.len() - suffix_len];
-    if stem.is_empty() {
-        None
-    } else {
-        Some(stem.to_string())
+fn map_layout_error(err: LayoutError) -> BuildPagesError {
+    match err {
+        LayoutError::InvalidViewName { view, message } => BuildPagesError::LayoutError {
+            file: format!("{DEFAULT_VIEWS_LAYOUT_DIR}/{view}.layout.yaml"),
+            message,
+        },
+        LayoutError::InvalidCoordinates { file, message }
+        | LayoutError::ParseError { file, message } => BuildPagesError::LayoutError { file, message },
+        LayoutError::DuplicateView { file, view } => BuildPagesError::LayoutError {
+            file,
+            message: format!("duplicate layout override for view '{view}'"),
+        },
+        LayoutError::IoError(msg) => BuildPagesError::IoError(msg),
     }
 }
 
@@ -784,6 +660,7 @@ fn build_governance_list<T: Clone>(
         .map(|s| BundleGovernanceEntity {
             item: s.item.clone(),
             source_file: s.file.clone(),
+            source_span: s.span,
         })
         .collect();
     out.sort_by(|a, b| {
@@ -804,6 +681,7 @@ fn build_owned_list<T: OwnedEntity + Clone>(
                 item: s.item.clone(),
                 resolved_owner: resolved_owners.get(id).cloned(),
                 source_file: s.file.clone(),
+                source_span: s.span,
             }
         })
         .collect();

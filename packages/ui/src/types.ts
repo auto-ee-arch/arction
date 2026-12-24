@@ -53,6 +53,11 @@ export interface PowerLimit {
   max_power_w?: number | null;
 }
 
+export interface SourceSpan {
+  start_line: number;
+  end_line: number;
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -60,6 +65,7 @@ export interface Team {
   email?: string | null;
   description?: string | null;
   source_file: string;
+  source_span?: SourceSpan | null;
 }
 
 export interface Domain {
@@ -68,6 +74,7 @@ export interface Domain {
   default_owner?: string | null;
   description?: string | null;
   source_file: string;
+  source_span?: SourceSpan | null;
 }
 
 export interface OwnedBundleFields {
@@ -75,6 +82,7 @@ export interface OwnedBundleFields {
   owner?: string | null;
   resolved_owner?: string | null;
   source_file: string;
+  source_span?: SourceSpan | null;
 }
 
 export interface LogicalFunction extends OwnedBundleFields {

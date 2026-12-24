@@ -1,12 +1,14 @@
 use crate::compute_budget::evaluate_compute_budget;
 use crate::diagnostics::{BudgetReport, CheckReport, Diagnostic, EntityCounts, Severity};
+use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
     AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
-    Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
+    SourceSpan, Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
 };
 use crate::network_budget::evaluate_network_budget;
 use crate::power_budget::evaluate_power_budget;
 use crate::validator::validate_project;
+use crate::yaml_cst::extract_section_item_spans;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -21,6 +23,12 @@ pub struct LoadResult {
 }
 
 pub fn load_project(project_root: &Path) -> LoadResult {
+    load_project_with_layout_error(project_root).0
+}
+
+pub(crate) fn load_project_with_layout_error(
+    project_root: &Path,
+) -> (LoadResult, Option<LayoutError>) {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let mut diagnostics = Vec::new();
 
@@ -35,11 +43,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
                 line: None,
                 entity_id: None,
             });
-            return LoadResult {
-                project: None,
-                schema_version: SUPPORTED_SCHEMA_VERSION,
-                diagnostics,
-            };
+            return (
+                LoadResult {
+                    project: None,
+                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    diagnostics,
+                },
+                None,
+            );
         }
     };
 
@@ -47,11 +58,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
         Ok(m) => m,
         Err(err) => {
             diagnostics.push(yaml_error_diagnostic(MANIFEST_FILENAME, &err));
-            return LoadResult {
-                project: None,
-                schema_version: SUPPORTED_SCHEMA_VERSION,
-                diagnostics,
-            };
+            return (
+                LoadResult {
+                    project: None,
+                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    diagnostics,
+                },
+                None,
+            );
         }
     };
 
@@ -67,11 +81,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
             line: None,
             entity_id: None,
         });
-        return LoadResult {
-            project: None,
-            schema_version: manifest.schema_version,
-            diagnostics,
-        };
+        return (
+            LoadResult {
+                project: None,
+                schema_version: manifest.schema_version,
+                diagnostics,
+            },
+            None,
+        );
     }
 
     let mut project = LoadedProject {
@@ -87,111 +104,128 @@ pub fn load_project(project_root: &Path) -> LoadResult {
         power_channels: Vec::new(),
         function_allocations: Vec::new(),
         interface_routes: Vec::new(),
+        layouts: BTreeMap::new(),
     };
 
-    for (rel, file) in
+    fn wrap_sourced<T>(
+        items: Vec<T>,
+        rel: &str,
+        spans: &BTreeMap<String, Vec<SourceSpan>>,
+        section: &str,
+    ) -> Vec<Sourced<T>> {
+        let section_spans = spans.get(section);
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(idx, item)| Sourced {
+                item,
+                file: rel.to_string(),
+                span: section_spans.and_then(|v| v.get(idx).copied()),
+            })
+            .collect()
+    }
+
+    for (rel, file, spans) in
         load_layer_files::<TeamsFile>(project_root, &manifest.paths.teams, &mut diagnostics)
     {
         project
             .teams
-            .extend(file.teams.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.teams, &rel, &spans, "teams"));
         project
             .domains
-            .extend(file.domains.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.domains, &rel, &spans, "domains"));
     }
 
-    for (rel, file) in
+    for (rel, file, spans) in
         load_layer_files::<LogicalFile>(project_root, &manifest.paths.logical, &mut diagnostics)
     {
         project
             .functions
-            .extend(file.functions.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.functions, &rel, &spans, "functions"));
         project
             .interfaces
-            .extend(file.interfaces.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.interfaces, &rel, &spans, "interfaces"));
     }
 
-    for (rel, file) in
+    for (rel, file, spans) in
         load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut diagnostics)
     {
         project
             .nodes
-            .extend(file.nodes.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.nodes, &rel, &spans, "nodes"));
     }
 
-    for (rel, file) in
+    for (rel, file, spans) in
         load_layer_files::<NetworksFile>(project_root, &manifest.paths.networks, &mut diagnostics)
     {
         project
             .networks
-            .extend(file.networks.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.networks, &rel, &spans, "networks"));
         project
             .links
-            .extend(file.links.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+            .extend(wrap_sourced(file.links, &rel, &spans, "links"));
     }
 
-    for (rel, file) in
+    for (rel, file, spans) in
         load_layer_files::<PowerFile>(project_root, &manifest.paths.power, &mut diagnostics)
     {
-        project
-            .power_rails
-            .extend(file.power_rails.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
-        project
-            .power_channels
-            .extend(file.power_channels.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+        project.power_rails.extend(wrap_sourced(
+            file.power_rails,
+            &rel,
+            &spans,
+            "power_rails",
+        ));
+        project.power_channels.extend(wrap_sourced(
+            file.power_channels,
+            &rel,
+            &spans,
+            "power_channels",
+        ));
     }
 
-    for (rel, file) in load_layer_files::<AllocationsFile>(
+    for (rel, file, spans) in load_layer_files::<AllocationsFile>(
         project_root,
         &manifest.paths.allocations,
         &mut diagnostics,
     ) {
-        project
-            .function_allocations
-            .extend(file.function_allocations.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
-        project
-            .interface_routes
-            .extend(file.interface_routes.into_iter().map(|item| Sourced {
-                item,
-                file: rel.clone(),
-            }));
+        project.function_allocations.extend(wrap_sourced(
+            file.function_allocations,
+            &rel,
+            &spans,
+            "function_allocations",
+        ));
+        project.interface_routes.extend(wrap_sourced(
+            file.interface_routes,
+            &rel,
+            &spans,
+            "interface_routes",
+        ));
     }
 
-    LoadResult {
-        schema_version: manifest.schema_version,
-        project: Some(project),
-        diagnostics,
+    let mut layout_error = None;
+    match load_view_layouts(project_root) {
+        Ok(layouts) => project.layouts = layouts,
+        Err(err) => {
+            diagnostics.push(Diagnostic {
+                code: "invalid_layout_file".to_string(),
+                severity: Severity::Error,
+                message: err.to_string(),
+                file: err.file().map(str::to_string),
+                line: None,
+                entity_id: None,
+            });
+            layout_error = Some(err);
+        }
     }
+
+    (
+        LoadResult {
+            schema_version: manifest.schema_version,
+            project: Some(project),
+            diagnostics,
+        },
+        layout_error,
+    )
 }
 
 pub fn check_project(project_root: &Path) -> CheckReport {
@@ -275,7 +309,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
     patterns: &StringOrVec,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<(String, T)> {
+) -> Vec<(String, T, BTreeMap<String, Vec<SourceSpan>>)> {
     let mut matched_paths: BTreeSet<PathBuf> = BTreeSet::new();
     let escaped_root = glob::Pattern::escape(&project_root.to_string_lossy());
 
@@ -341,11 +375,14 @@ fn load_layer_files<T: DeserializeOwned + Default>(
         match fs::read_to_string(&path) {
             Ok(content) => {
                 if content.trim().is_empty() {
-                    parsed_files.push((rel, T::default()));
+                    parsed_files.push((rel, T::default(), BTreeMap::new()));
                     continue;
                 }
                 match serde_yaml_ng::from_str::<Option<T>>(&content) {
-                    Ok(parsed) => parsed_files.push((rel, parsed.unwrap_or_default())),
+                    Ok(parsed) => {
+                        let spans = extract_section_item_spans(&content);
+                        parsed_files.push((rel, parsed.unwrap_or_default(), spans));
+                    }
                     Err(err) => diagnostics.push(yaml_error_diagnostic(&rel, &err)),
                 }
             }

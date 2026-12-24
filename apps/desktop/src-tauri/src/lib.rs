@@ -54,6 +54,7 @@ pub enum DesktopReloadEvent {
 pub enum DesktopErrorCode {
     InvalidProjectPath,
     ProjectLoadFailed,
+    ImpactPreviewFailed,
     LayoutError,
     MutationError,
     FileError,
@@ -400,6 +401,21 @@ mod commands {
     }
 
     #[tauri::command]
+    pub async fn preview_impact(
+        base: Option<String>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<arction_core::DiffReport, DesktopCommandError> {
+        let project = state.require_active_project_path()?;
+        run_blocking(move || {
+            let base = base.as_deref().unwrap_or("HEAD").trim();
+            arction_core::diff::diff_working_tree(&project, base).map_err(|err| {
+                DesktopCommandError::new(DesktopErrorCode::ImpactPreviewFailed, err.to_string())
+            })
+        })
+        .await
+    }
+
+    #[tauri::command]
     pub async fn get_git_status(
         path: Option<String>,
         state: tauri::State<'_, DesktopState>,
@@ -545,6 +561,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::open_project,
         commands::reload_project,
         commands::get_git_status,
+        commands::preview_impact,
         commands::close_project,
         commands::patch_entity_fields,
         commands::update_compute_partition,

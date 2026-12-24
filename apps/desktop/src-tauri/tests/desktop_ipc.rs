@@ -1209,3 +1209,20 @@ fn single_line_nodes_share_their_line_with_inline_partitions() {
         json!({"start_line":1,"end_line":1})
     );
 }
+
+#[test]
+fn preview_uses_git_refs_even_when_a_directory_has_the_same_name() {
+    let tmp = create_temp_project(true);
+    let sibling = tmp.path().join("main");
+    copy_dir_recursive(&fixture_minimal_project(), &sibling);
+    fs::write(sibling.join("arction.yaml"), "invalid: [").unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap();
+
+    let preview = invoke_ipc(&webview, "preview_impact", json!({ "base": "main" })).unwrap();
+    assert_eq!(preview["entities"], json!([]));
+    for base in [".", "missing-ref", "--help", sibling.to_str().unwrap()] {
+        let err = invoke_ipc(&webview, "preview_impact", json!({ "base": base })).unwrap_err();
+        assert_eq!(err["code"], "impact_preview_failed");
+    }
+}

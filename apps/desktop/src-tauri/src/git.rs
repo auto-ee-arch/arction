@@ -15,7 +15,9 @@ impl GitStatus {
 
 fn run_git_readonly(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut cmd = Command::new("git");
-    cmd.arg("--no-optional-locks")
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
         .args(args);

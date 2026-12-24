@@ -25,6 +25,7 @@ import {
   type RelationDraftKind,
   type RelationDraftSeed,
 } from "./RelationComposerModal";
+import { ImpactPreview } from "./ImpactPreview";
 import { YamlSourcePane } from "./YamlSourcePane";
 
 const relationByView: Record<ArctionViewId, { label: string; kind: RelationDraftKind }> = {
@@ -72,6 +73,7 @@ export function App({ backend }: AppProps) {
   const [relationDraft, setRelationDraft] = useState<RelationDraftSeed | null>(
     null,
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [modelRevision, setModelRevision] = useState<number>(0);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -616,6 +618,16 @@ export function App({ backend }: AppProps) {
 
       <div className="arction-desktop-status-bar__group">
         {yamlPaneExpanded && <span>Ctrl/Cmd+S · Save YAML</span>}
+        {snapshot && (
+          <button
+            className="arction-desktop-btn arction-desktop-btn--sm"
+            disabled={!activeGitStatus?.is_git_repo || loading || authoringBusy}
+            title={activeGitStatus?.is_git_repo ? undefined : "Open a Git repository with Git installed to preview changes"}
+            onClick={() => setPreviewOpen(true)}
+          >
+            Local Impact Preview
+          </button>
+        )}
         {activeGitStatus && (
           <span
             className={`arction-desktop-status-pill${
@@ -671,6 +683,14 @@ export function App({ backend }: AppProps) {
         onSaveNodeLayouts={(view, updates) => void handleSaveNodeLayouts(view, updates)}
         onCanvasConnect={handleCanvasConnect}
       />
+      {snapshot && previewOpen && (
+        <ImpactPreview
+          key={snapshot.project_path}
+          backend={resolvedBackend}
+          revision={reloadError ?? snapshot}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
       {snapshot && relationDraft && (
         <RelationComposerModal
           model={snapshot.bundle}

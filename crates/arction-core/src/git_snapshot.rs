@@ -107,6 +107,23 @@ fn invalid_target(side: DiffSide, target: &str, reason: impl Into<String>) -> Di
     }
 }
 
+fn snapshot_command(repo_root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    // Partial clones can fetch even on read. Block transports on older Git
+    // versions that don't understand GIT_NO_LAZY_FETCH.
+    cmd.env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .arg("-C")
+        .arg(repo_root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn run_git_output(
     side: DiffSide,
     rev: &str,
@@ -114,15 +131,13 @@ fn run_git_output(
     args: &[&str],
     action: &str,
 ) -> Result<Output, DiffError> {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
+    snapshot_command(repo_root)
         .args(args)
         .output()
         .map_err(|err| invalid_target(side, rev, format!("failed to {action}: {err}")))
 }
 
-fn materialize_git_tree(
+pub(crate) fn materialize_git_tree(
     side: DiffSide,
     rev: &str,
     repo_root: &Path,
@@ -204,7 +219,7 @@ fn resolve_git_tree_entries(
         side,
         rev,
         repo_root,
-        &["ls-tree", "-r", "-z", &tree_oid],
+        &["ls-tree", "--full-tree", "-r", "-z", &tree_oid],
         &format!("list Git tree '{tree_oid}'"),
     )?;
     if !ls_out.status.success() {
@@ -294,9 +309,7 @@ fn materialize_blobs(
     entries: &[(String, PathBuf)],
     dest_root: &Path,
 ) -> Result<(), DiffError> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
+    let mut child = snapshot_command(repo_root)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -334,7 +347,7 @@ fn materialize_blobs(
             return Err(invalid_target(
                 side,
                 rev,
-                format!("unexpected EOF from git cat-file while reading blob '{expected_oid}'"),
+                format!("Git blob '{expected_oid}' unavailable offline. Fetch missing objects outside Arction."),
             ));
         }
 

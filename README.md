@@ -24,7 +24,7 @@ arction/
 │   ├── pages/          # Static read-only web viewer for GitHub Pages
 │   └── desktop/        # Tauri v2 desktop application (local authoring & live reload)
 ├── scripts/
-│   └── release/        # Cross-platform arction-cli & arction-pages-ui packaging and SHA-256 scripts
+│   └── release/        # CLI, desktop and Pages packaging and SHA-256 scripts
 ├── tests/              # Cross-component E2E tests and shared YAML fixtures
 └── .github/            # CI, release pipelines, and reusable workflows
 ```
@@ -91,6 +91,14 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 - **Collapsible Linked CodeMirror 6 YAML Source Pane**: A collapsible CodeMirror 6 YAML editor pane highlights and jumps to the exact source file and line span (`start_line..=end_line`) of the selected diagram entity, supports direct YAML editing and saving (`read_project_file`, `write_project_file`, `Ctrl/Cmd+S`), and stays synchronized with both visual edits and external editors without reload loops (via byte-for-byte self-write suppression in the filesystem watcher).
 - **Debounced Live File Reload**: A recursive filesystem watcher monitors YAML files (`*.yaml`/`*.yml`), `.arction/views/*.layout.yaml` overrides, and Git metadata (`.git/HEAD`, `.git/index`, `.git/packed-refs`, `.git/refs/**`, including parent repositories and Git worktrees) so edits saved from external editors (such as VS Code) automatically reload the model, diagnostics, and active diagram while preserving the active view and selected entity context whenever the entity still exists.
 - **Read-Only Git Status Bar**: Displays the current Git branch (including detached `HEAD`) and modified file count using read-only `git --no-optional-locks` queries, and degrades gracefully (`Not a Git repository`) when opening a non-Git folder.
+
+#### Local Impact Preview
+
+With Git on your PATH, open a project in a Git working tree and choose **Local Impact Preview** in the status bar. It compares `HEAD` with the files saved on disk, including staged and unstaged changes and new project files. Save any pending form or YAML edits first. Enter a local ref such as `main` or `origin/main` and press **Compare** or Enter to change the baseline. The report refreshes on project reload. **Refresh** also reads the current working tree on demand.
+
+Review the entity fields, network, power and compute Budget deltas, direct owners and reasons for indirect Team impacts. To reproduce the report with the CLI, run `arction-cli diff --repo /path/to/project --base origin/main --head . --format json`. Use the same base ref in both places. If a directory containing another project shares a branch name, use the full ref (for example `refs/heads/main`) in the CLI.
+
+Remote-tracking refs use the last locally available version. Fetch missing objects or refs with your own Git client before going offline. Arction leaves commits, pushes, branch management and merges to that client. Projects outside Git still support editing and validation.
 
 Run or verify the Tauri desktop backend locally (Linux requires `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`, and `patchelf`):
 
@@ -178,13 +186,21 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Pushing a version tag (`v*`) triggers `.github/workflows/release.yml`, which builds and publishes checksummed prebuilt `arction-cli` binaries and the `arction-pages-ui` static bundle:
+Push a version tag such as `v0.3.0` to build and publish the following assets via `.github/workflows/release.yml`. A manual run builds the same artifacts for inspection without publishing a GitHub Release.
+
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)
 - Windows `x86_64` (`arction-cli-<tag>-windows-x86_64.zip`)
 - CLI SHA-256 manifest (`arction-cli-<tag>-SHA256SUMS.txt`)
 - Static Pages UI bundle (`arction-pages-ui-<tag>.tar.gz`)
 - Pages UI SHA-256 manifest (`arction-pages-ui-<tag>-SHA256SUMS.txt`)
+- Linux desktop `x86_64` (`arction-desktop-<tag>-linux-x86_64.AppImage` and `.deb`)
+- Windows desktop `x86_64` (`arction-desktop-<tag>-windows-x86_64.msi` and `.exe`)
+- Desktop SHA-256 manifest (`arction-desktop-<tag>-SHA256SUMS.txt`)
+
+Verify the downloaded installer against the matching manifest before transferring it offline. On Linux, run `sha256sum --ignore-missing -c arction-desktop-<tag>-SHA256SUMS.txt` from the download directory and check that your file reports `OK`. Make the AppImage executable with `chmod +x` before launch. For a disconnected Debian install, pre-stage GTK 3 and WebKitGTK 4.1 runtime dependencies. On Windows, compare `Get-FileHash <installer> -Algorithm SHA256` with the manifest. Both Windows installers include the offline WebView2 installer. Git is a separate prerequisite for Git status and impact preview.
+
+To build native installers after installing development dependencies, run `pnpm exec tauri build --bundles appimage,deb` on Linux or `pnpm exec tauri build --bundles msi,nsis` on Windows from `apps/desktop`. The build may download bundling tools. Outputs are under `src-tauri/target/release/bundle/`. The release matrix selects the native targets. macOS packaging is deferred.
 
 ### Continuous Integration (`ci.yml`)
 

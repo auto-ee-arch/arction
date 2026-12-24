@@ -99,6 +99,74 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
+  it("matches CLI diff for HEAD and local tracking refs without changing the index or worktree", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-impact-"));
+    const bridge = startIpcBridge();
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      const file = path.join(repo, "logical/adas.yaml");
+      const baseline = fs.readFileSync(file, "utf8").replace(
+        "name: Perception", "name: Perception\n    compute_demand: { cpu_cores: 1 }",
+      );
+      fs.writeFileSync(file, baseline);
+      fs.appendFileSync(path.join(repo, "physical/nodes/compute.yaml"),
+        "        compute_capacity: { cpu_cores: 8 }\n");
+      runGit(repo, ["init", "-b", "main"]);
+      runGit(repo, ["config", "user.email", "architect@example.com"]);
+      runGit(repo, ["config", "user.name", "Architect"]);
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["commit", "-m", "Baseline"]);
+      runGit(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      runGit(repo, ["switch", "-c", "experiment"]);
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 2"));
+      runGit(repo, ["commit", "-am", "Increase demand"]);
+      await bridge.invoke("open_project", { path: repo });
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 3"));
+      runGit(repo, ["add", "."]);
+      fs.writeFileSync(file, baseline.replace("cpu_cores: 1", "cpu_cores: 5"));
+      const gitState = () => ["status --porcelain -b", "diff", "diff --cached", "show-ref"]
+        .map(cmd => runGit(repo, cmd.split(" ")));
+      const before = gitState();
+      for (const base of ["HEAD", "main", "origin/main"]) {
+        const expected = JSON.parse(execFileSync(cliBin, [
+          "diff", "--repo", repo, "--base", base, "--head", ".", "--format", "json",
+        ], { encoding: "utf8" }));
+        expect(expected.budgets.compute.length).toBeGreaterThan(0);
+        expect(expected.impacted_teams.length).toBeGreaterThan(0);
+        expect(await bridge.invoke("preview_impact", base === "HEAD" ? {} : { base })).toEqual(expected);
+      }
+      expect(gitState()).toEqual(before);
+    } finally {
+      bridge.close();
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("stays offline when a partial clone lacks a baseline blob", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-promisor-"));
+    const repo = path.join(tmp, "project");
+    const bridge = startIpcBridge();
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      runGit(repo, ["init", "-b", "main"]);
+      runGit(repo, ["add", "."]);
+      runGit(repo, ["-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-m", "base"]);
+      // A local remote makes a forbidden lazy fetch observable without using the network.
+      const remote = path.join(tmp, "origin.git");
+      runGit(repo, ["clone", "--bare", "--no-local", ".", remote]);
+      runGit(repo, ["remote", "add", "origin", remote]);
+      runGit(repo, ["config", "remote.origin.promisor", "true"]);
+      const oid = runGit(repo, ["rev-parse", "HEAD:teams.yaml"]).trim();
+      const blob = path.join(repo, ".git/objects", oid.slice(0, 2), oid.slice(2));
+      fs.unlinkSync(blob);
+      await bridge.invoke("open_project", { path: repo });
+      await expect(bridge.invoke("preview_impact")).rejects.toThrow(/missing|blob|offline/i);
+    } finally {
+      bridge.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("verifies round-trip form edits, canvas drag layout save/reset, relation creation, CodeMirror 6 YAML editing, zero visual coords in semantic YAML, and clean minimal git diff", async () => {
     const tmpRepo = fs.mkdtempSync(
       path.join(os.tmpdir(), "arction-authoring-git-e2e-"),
@@ -131,6 +199,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "  # Perception pipeline",
         "  - id: fn-perception",
         "    name: Perception",
+        "    compute_demand: { cpu_cores: 5 }",
         "    domain: domain-adas",
         "  - id: fn-planning",
         "    name: Planning",
@@ -147,13 +216,16 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "    peak_mbps: 20.0",
         "",
       ].join("\n");
-      fs.writeFileSync(adasPath, commentedAdas, "utf-8");
+      fs.writeFileSync(adasPath, commentedAdas.replace("cpu_cores: 5", "cpu_cores: 2"));
 
       runGit(tmpRepo, ["init", "-b", "main"]);
       runGit(tmpRepo, ["config", "user.email", "architect@example.com"]);
       runGit(tmpRepo, ["config", "user.name", "E/E Architect"]);
       runGit(tmpRepo, ["add", "."]);
-      runGit(tmpRepo, ["commit", "-m", "Baseline architecture"]);
+      runGit(tmpRepo, ["commit", "-m", "Remote baseline"]);
+      runGit(tmpRepo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      fs.writeFileSync(adasPath, commentedAdas);
+      runGit(tmpRepo, ["commit", "-am", "Local baseline"]);
 
       const conf = JSON.parse(fs.readFileSync(tauriConfPath, "utf-8")) as {
         app?: { security?: { csp?: string } };
@@ -214,6 +286,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       });
 
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
+      await context.setOffline(true);
       const welcome = (await page.locator(".arction-desktop-empty").boundingBox())!;
       expect(welcome.x + welcome.width / 2).toBeCloseTo(720);
       expect(Math.abs(welcome.y + welcome.height / 2 - 450)).toBeLessThan(30);
@@ -247,6 +320,28 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(runGit(tmpRepo, ["diff", "--name-only"]).trim()).toBe(
         "logical/adas.yaml",
       );
+
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      const base = preview.getByLabel("Git base ref");
+      expect(await base.inputValue()).toBe("HEAD");
+      await preview.getByText("peak_mbps").waitFor();
+      await preview.getByText("20 → 36.5").waitFor();
+      await preview.getByRole("heading", { name: "Direct Changes" }).waitFor();
+      await preview.getByText("ADAS Team", { exact: true }).waitFor();
+      await base.fill("origin/main");
+      await base.press("Enter");
+      await preview.getByRole("heading", { name: "Budget deltas" }).waitFor();
+      await preview.getByText("Demand 2 → 5 (+3)").first().waitFor();
+      await preview.getByRole("heading", { name: "Impacted Teams" }).waitFor();
+      await preview.getByText("Platform Team", { exact: true }).waitFor();
+      await preview.getByText(/hosts modified LogicalFunction 'fn-perception'/).waitFor();
+      await base.fill("unknown-ref");
+      await base.press("Enter");
+      await preview.getByRole("alert").filter({ hasText: "unknown-ref" }).waitFor();
+      expect(await preview.getByText("peak_mbps").count()).toBe(0);
+      await page.keyboard.press("Escape");
+      await preview.waitFor({ state: "detached" });
 
       // 2) Switch to Logical Interfaces, drag fn-perception node -> saves ONLY .arction/views/logical.layout.yaml
       await page.getByRole("tab", { name: "Logical Interfaces" }).click();

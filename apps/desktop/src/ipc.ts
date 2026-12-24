@@ -46,6 +46,7 @@ export type DesktopReloadEvent =
 export type DesktopErrorCode =
   | "invalid_project_path"
   | "project_load_failed"
+  | "impact_preview_failed"
   | "layout_error"
   | "mutation_error"
   | "file_error"
@@ -120,11 +121,68 @@ export interface DesktopErrorDisplay {
   diagnostics: Diagnostic[];
 }
 
+interface Team {
+  team_id: string;
+  team_name: string;
+  github_team?: string;
+}
+
+interface EntityChange {
+  layer: string;
+  kind: string;
+  id: string;
+  name?: string;
+  change: "added" | "modified" | "removed";
+}
+
+interface BudgetDelta {
+  kind: string;
+  id?: string;
+  mode?: string;
+  node_id?: string;
+  partition_id?: string;
+  dimension?: string;
+  state_change: string;
+  added_interfaces?: string[];
+  removed_interfaces?: string[];
+  [metric: `before_${string}` | `after_${string}` | `delta_${string}`]: number | string | null;
+}
+
+export interface DiffReport {
+  base: string;
+  head: string;
+  base_status: string;
+  head_status: string;
+  summary: {
+    added: number;
+    modified: number;
+    removed: number;
+    budget_changes: number;
+    introduced_errors: number;
+    introduced_warnings: number;
+    resolved_errors: number;
+    resolved_warnings: number;
+  };
+  entities: (EntityChange & {
+    base_owner?: string;
+    head_owner?: string;
+    base_file?: string;
+    head_file?: string;
+    field_changes?: { field: string; before: unknown; after: unknown }[];
+  })[];
+  budgets: Record<"network" | "power" | "compute", BudgetDelta[]>;
+  direct_changes: (Team & { changes: EntityChange[] })[];
+  impacted_teams: (Team & {
+    reasons: { category: string; affected_entity_id: string; via_entity_id: string; reason: string }[];
+  })[];
+}
+
 export interface DesktopBackend {
   getInitialProjectPath(): Promise<string | null>;
   pickProjectDirectory(): Promise<string | null>;
   openProject(path: string): Promise<DesktopProjectSnapshot>;
   reloadProject(): Promise<DesktopProjectSnapshot>;
+  previewImpact(base: string): Promise<DiffReport>;
   getGitStatus(path?: string): Promise<GitStatus>;
   closeProject(): Promise<void>;
   onProjectReloaded(
@@ -227,6 +285,11 @@ export function createTauriBackend(): DesktopBackend {
     async reloadProject() {
       assertTauriRuntime();
       return invoke<DesktopProjectSnapshot>("reload_project");
+    },
+
+    async previewImpact(base) {
+      assertTauriRuntime();
+      return invoke<DiffReport>("preview_impact", { base });
     },
 
     async getGitStatus(path?: string) {

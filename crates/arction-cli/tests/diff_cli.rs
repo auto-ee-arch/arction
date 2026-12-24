@@ -2673,3 +2673,21 @@ interface_routes:
         "expected power limit change explanation in impacted teams, got:\n{md}"
     );
 }
+
+#[test]
+fn diff_reads_the_git_baseline_for_a_nested_architecture_project() {
+    let repo = TempDir::new().unwrap();
+    let project = repo.path().join("fleet/vehicle");
+    write_base_project(&project);
+    run_git(repo.path(), &["init", "-b", "main"]);
+    run_git(repo.path(), &["add", "."]);
+    run_git(repo.path(), &["-c", "user.name=Test", "-c", "user.email=test@example.com",
+        "commit", "-m", "Nested project"]);
+
+    let result = run_arction_cli(&[
+        "diff", "--repo", project.to_str().unwrap(), "--base", "HEAD", "--head", ".", "--format", "json",
+    ]);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["entities"], serde_json::json!([]));
+}

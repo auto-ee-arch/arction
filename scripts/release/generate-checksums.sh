@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF' >&2
-Usage: generate-checksums.sh --version <tag> --dir <dist-dir> [--prefix <arction-cli|arction-pages-ui>]
+Usage: generate-checksums.sh --version <tag> --dir <dist-dir> [--prefix <arction-cli|arction-pages-ui|arction-desktop>]
 EOF
   exit 2
 }
@@ -59,6 +59,7 @@ CHECKSUMS_FILE="${PREFIX}-${VERSION}-SHA256SUMS.txt"
     "${PREFIX}-${VERSION}.zip"
     "${PREFIX}-${VERSION}-"*.tar.gz
     "${PREFIX}-${VERSION}-"*.zip
+    "${PREFIX}-${VERSION}-"*.{AppImage,deb,msi,exe}
   )
   archives=()
   for candidate in "${candidates[@]}"; do

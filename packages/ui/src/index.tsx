@@ -9,6 +9,7 @@ import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
 import type { PagesModelBundle } from "./types";
+import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
@@ -108,6 +109,13 @@ export function ArctionShell({
       <main className="arction-shell" data-arction-mode={mode}>
         <header className="arction-topbar">
           <div className="arction-topbar__brand">
+            <img
+              src={arctionLogo}
+              alt="Arction logo"
+              className="arction-brand-logo"
+              width={26}
+              height={26}
+            />
             <h1>{displayName}</h1>
             <p className="arction-mode-pill">Mode: {modeLabel}</p>
           </div>
@@ -134,6 +142,13 @@ export function ArctionShell({
     <main className="arction-shell" data-arction-mode={mode}>
       <header className="arction-topbar">
         <div className="arction-topbar__brand">
+          <img
+            src={arctionLogo}
+            alt="Arction logo"
+            className="arction-brand-logo"
+            width={26}
+            height={26}
+          />
           <h1>{displayName}</h1>
           <p className="arction-mode-pill">Mode: {modeLabel}</p>
         </div>

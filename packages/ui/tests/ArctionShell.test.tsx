@@ -11,12 +11,14 @@ afterEach(() => {
 describe("ArctionShell", () => {
   it("renders readonly viewer mode with project name", () => {
     render(<ArctionShell mode="readonly" projectName="Vehicle E/E" />);
+    expect(screen.getByRole("img", { name: "Arction logo" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Vehicle E/E" })).toBeTruthy();
     expect(screen.getByText("Mode: Read-Only Viewer")).toBeTruthy();
   });
 
   it("renders desktop mode", () => {
     render(<ArctionShell mode="desktop" />);
+    expect(screen.getByRole("img", { name: "Arction logo" })).toBeTruthy();
     expect(screen.getByText("Mode: Desktop IDE")).toBeTruthy();
   });
 

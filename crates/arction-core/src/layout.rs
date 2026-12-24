@@ -1,4 +1,5 @@
 use crate::loader::normalize_rel_path;
+use crate::yaml_edit::format_yaml_key;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -135,11 +136,10 @@ fn validate_node_layout(file: &str, node_id: &str, pos: &NodeLayout) -> Result<(
     Ok(())
 }
 
-/// Load all decoupled view layout override files under `.arction/views/*.layout.{yaml,yml}`.
-pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLayout>, LayoutError> {
+fn list_layout_files(project_root: &Path) -> Result<Vec<PathBuf>, LayoutError> {
     let views_dir = project_root.join(DEFAULT_VIEWS_LAYOUT_DIR);
     if !views_dir.exists() {
-        return Ok(BTreeMap::new());
+        return Ok(Vec::new());
     }
     if !views_dir.is_dir() {
         return Err(LayoutError::ParseError {
@@ -168,8 +168,15 @@ pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLay
         }
     }
     files.sort();
+    Ok(files)
+}
 
+fn load_view_layouts_with_paths(
+    project_root: &Path,
+) -> Result<BTreeMap<String, (PathBuf, ViewLayout)>, LayoutError> {
+    let files = list_layout_files(project_root)?;
     let mut layouts = BTreeMap::new();
+
     for path in files {
         let rel = normalize_rel_path(project_root, &path);
         let default_view = layout_view_stem(&path).unwrap_or_default();
@@ -194,6 +201,8 @@ pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLay
             None => default_view,
         };
 
+        validate_view_name(&view_name)?;
+
         for (node_id, pos) in &parsed.nodes {
             validate_node_layout(&rel, node_id, pos)?;
         }
@@ -207,14 +216,52 @@ pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLay
 
         layouts.insert(
             view_name.clone(),
-            ViewLayout {
-                view: view_name,
-                nodes: parsed.nodes,
-            },
+            (
+                path,
+                ViewLayout {
+                    view: view_name,
+                    nodes: parsed.nodes,
+                },
+            ),
         );
     }
 
     Ok(layouts)
+}
+
+/// Find existing layout file(s) under `.arction/views/` that declare `view` (matching either
+/// explicit `view:` field or filename stem when `view:` is omitted).
+fn find_existing_files_for_view(project_root: &Path, view: &str) -> Result<Vec<PathBuf>, LayoutError> {
+    let files = list_layout_files(project_root)?;
+    let mut matched = Vec::new();
+    for path in files {
+        let stem = layout_view_stem(&path).unwrap_or_default();
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(parsed) = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content) {
+                let effective_view = parsed
+                    .and_then(|f| f.view)
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(stem);
+                if effective_view == view {
+                    matched.push(path);
+                }
+            } else if stem == view {
+                matched.push(path);
+            }
+        } else if stem == view {
+            matched.push(path);
+        }
+    }
+    Ok(matched)
+}
+
+/// Load all decoupled view layout override files under `.arction/views/*.layout.{yaml,yml}`.
+pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLayout>, LayoutError> {
+    let with_paths = load_view_layouts_with_paths(project_root)?;
+    Ok(with_paths
+        .into_iter()
+        .map(|(view, (_path, layout))| (view, layout))
+        .collect())
 }
 
 /// Load a single view's decoupled layout override from `.arction/views/`.
@@ -224,10 +271,15 @@ pub fn load_view_layout(project_root: &Path, view: &str) -> Result<Option<ViewLa
     Ok(all.remove(view))
 }
 
-/// Resolve the layout file path for `view`, preferring an existing `.layout.yml` only if
-/// `.layout.yaml` does not already exist so writes never create conflicting duplicates.
+/// Resolve the layout file path for `view`, reusing any existing file that already declares `view`
+/// (including custom-stemmed files or `.layout.yml`) so writes never create conflicting duplicates.
 pub fn resolve_view_layout_path(project_root: &Path, view: &str) -> Result<PathBuf, LayoutError> {
     validate_view_name(view)?;
+    let existing = find_existing_files_for_view(project_root, view)?;
+    if let Some(first) = existing.into_iter().next() {
+        return Ok(first);
+    }
+
     let views_dir = project_root.join(DEFAULT_VIEWS_LAYOUT_DIR);
     let yaml_path = views_dir.join(format!("{view}.layout.yaml"));
     let yml_path = views_dir.join(format!("{view}.layout.yml"));
@@ -311,14 +363,25 @@ pub fn remove_view_node_layouts(
     Ok(Some(layout))
 }
 
-/// Remove the `.arction/views/<view>.layout.{yaml,yml}` file(s) so the view falls back to auto-layout.
+/// Remove the `.arction/views/<view>.layout.{yaml,yml}` file(s) (and any custom-named layout file
+/// declaring `view`) so the view falls back cleanly to auto-layout.
 /// Returns `true` if at least one file was deleted.
 pub fn reset_view_layout(project_root: &Path, view: &str) -> Result<bool, LayoutError> {
     validate_view_name(view)?;
+    let mut targets: std::collections::BTreeSet<PathBuf> =
+        find_existing_files_for_view(project_root, view)?
+            .into_iter()
+            .collect();
     let views_dir = project_root.join(DEFAULT_VIEWS_LAYOUT_DIR);
-    let mut removed = false;
     for ext in ["layout.yaml", "layout.yml"] {
         let path = views_dir.join(format!("{view}.{ext}"));
+        if path.exists() {
+            targets.insert(path);
+        }
+    }
+
+    let mut removed = false;
+    for path in targets {
         if path.exists() {
             fs::remove_file(&path).map_err(|err| {
                 LayoutError::IoError(format!(
@@ -334,7 +397,7 @@ pub fn reset_view_layout(project_root: &Path, view: &str) -> Result<bool, Layout
 
 fn serialize_view_layout(layout: &ViewLayout) -> String {
     let mut out = String::new();
-    out.push_str(&format!("view: {}\n", format_layout_scalar(&layout.view)));
+    out.push_str(&format!("view: {}\n", format_yaml_key(&layout.view)));
     if layout.nodes.is_empty() {
         out.push_str("nodes: {}\n");
         return out;
@@ -342,7 +405,7 @@ fn serialize_view_layout(layout: &ViewLayout) -> String {
 
     out.push_str("nodes:\n");
     for (node_id, pos) in &layout.nodes {
-        out.push_str(&format!("  {}:\n", format_layout_key(node_id)));
+        out.push_str(&format!("  {}:\n", format_yaml_key(node_id)));
         out.push_str(&format!("    x: {}\n", format_coord(pos.x)));
         out.push_str(&format!("    y: {}\n", format_coord(pos.y)));
         if let Some(w) = pos.width {
@@ -361,41 +424,6 @@ fn format_coord(value: f64) -> String {
         .unwrap_or_else(|_| normalized.to_string())
         .trim()
         .to_string()
-}
-
-fn format_layout_scalar(s: &str) -> String {
-    if is_safe_plain_key(s) {
-        s.to_string()
-    } else {
-        serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
-    }
-}
-
-fn format_layout_key(key: &str) -> String {
-    if is_safe_plain_key(key) {
-        key.to_string()
-    } else {
-        serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\""))
-    }
-}
-
-fn is_safe_plain_key(s: &str) -> bool {
-    if s.is_empty() {
-        return false;
-    }
-    let lower = s.to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "~"
-    ) {
-        return false;
-    }
-    let first = s.as_bytes()[0];
-    if !(first.is_ascii_alphabetic() || first == b'_') {
-        return false;
-    }
-    s.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 fn layout_view_stem(path: &Path) -> Option<String> {

@@ -1,6 +1,6 @@
 use crate::compute_budget::evaluate_compute_budget;
 use crate::diagnostics::{BudgetReport, CheckReport, Diagnostic, EntityCounts, Severity};
-use crate::layout::load_view_layouts;
+use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
     AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
     SourceSpan, Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
@@ -23,6 +23,12 @@ pub struct LoadResult {
 }
 
 pub fn load_project(project_root: &Path) -> LoadResult {
+    load_project_with_layout_error(project_root).0
+}
+
+pub(crate) fn load_project_with_layout_error(
+    project_root: &Path,
+) -> (LoadResult, Option<LayoutError>) {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let mut diagnostics = Vec::new();
 
@@ -37,11 +43,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
                 line: None,
                 entity_id: None,
             });
-            return LoadResult {
-                project: None,
-                schema_version: SUPPORTED_SCHEMA_VERSION,
-                diagnostics,
-            };
+            return (
+                LoadResult {
+                    project: None,
+                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    diagnostics,
+                },
+                None,
+            );
         }
     };
 
@@ -49,11 +58,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
         Ok(m) => m,
         Err(err) => {
             diagnostics.push(yaml_error_diagnostic(MANIFEST_FILENAME, &err));
-            return LoadResult {
-                project: None,
-                schema_version: SUPPORTED_SCHEMA_VERSION,
-                diagnostics,
-            };
+            return (
+                LoadResult {
+                    project: None,
+                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    diagnostics,
+                },
+                None,
+            );
         }
     };
 
@@ -69,11 +81,14 @@ pub fn load_project(project_root: &Path) -> LoadResult {
             line: None,
             entity_id: None,
         });
-        return LoadResult {
-            project: None,
-            schema_version: manifest.schema_version,
-            diagnostics,
-        };
+        return (
+            LoadResult {
+                project: None,
+                schema_version: manifest.schema_version,
+                diagnostics,
+            },
+            None,
+        );
     }
 
     let mut project = LoadedProject {
@@ -187,6 +202,7 @@ pub fn load_project(project_root: &Path) -> LoadResult {
         ));
     }
 
+    let mut layout_error = None;
     match load_view_layouts(project_root) {
         Ok(layouts) => project.layouts = layouts,
         Err(err) => {
@@ -198,14 +214,18 @@ pub fn load_project(project_root: &Path) -> LoadResult {
                 line: None,
                 entity_id: None,
             });
+            layout_error = Some(err);
         }
     }
 
-    LoadResult {
-        schema_version: manifest.schema_version,
-        project: Some(project),
-        diagnostics,
-    }
+    (
+        LoadResult {
+            schema_version: manifest.schema_version,
+            project: Some(project),
+            diagnostics,
+        },
+        layout_error,
+    )
 }
 
 pub fn check_project(project_root: &Path) -> CheckReport {

@@ -1,11 +1,11 @@
 use crate::diagnostics::{BudgetReport, CheckStatus, CheckSummary, Diagnostic};
-use crate::diff::{EntityKind, EntityLayer};
+use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
-use crate::layout::{load_view_layouts, LayoutError};
-use crate::loader::{check_loaded_project, load_project};
+use crate::loader::{check_loaded_project, load_project_with_layout_error};
 use crate::model::{
-    Domain, FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject, LogicalFunction,
-    Network, Node, PowerChannel, PowerRail, ProjectMetadata, SourceSpan, Sourced, Team,
+    Domain, EntityKind, EntityLayer, FunctionAllocation, Interface, InterfaceRoute, Link,
+    LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
+    SourceSpan, Sourced, Team,
 };
 use crate::ownership::OwnedEntity;
 use flate2::read::GzDecoder;
@@ -124,12 +124,15 @@ pub struct PagesModelBundle {
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
-    let loaded = load_project(project_root);
+    let (loaded, layout_error) = load_project_with_layout_error(project_root);
     let Some(project) = loaded.project else {
         return Err(BuildPagesError::LoadFailed(loaded.diagnostics));
     };
+    if let Some(err) = layout_error {
+        return Err(map_layout_error(err));
+    }
 
-    let layouts = load_view_layouts(project_root).map_err(map_layout_error)?;
+    let layouts = project.layouts.clone();
     let report = check_loaded_project(
         &project,
         loaded.schema_version,

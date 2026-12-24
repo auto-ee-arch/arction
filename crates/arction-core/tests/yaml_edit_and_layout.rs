@@ -731,7 +731,7 @@ fn create_commented_git_project() -> TempDir {
         root,
         "allocations/adas.yaml",
         concat!(
-            "# ADAS function deployments\n",
+            "# ADAS function allocations\n",
             "function_allocations:\n",
             "  # Perception on ADAS SoC\n",
             "  - id: alloc-perception\n",
@@ -1063,7 +1063,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
     let route_diff = run_git(root, &["diff", "-U0", "--", "allocations/adas.yaml"]);
     assert_eq!(count_diff_hunks(&route_diff), 1, "{route_diff}");
     let alloc_raw = fs::read_to_string(root.join("allocations/adas.yaml")).unwrap();
-    assert!(alloc_raw.contains("# ADAS function deployments"));
+    assert!(alloc_raw.contains("# ADAS function allocations"));
     assert!(alloc_raw.contains("partition: part-adas # target partition"));
 
     // 3. Create a brand-new Physical Node file and a Link in existing networks file
@@ -1361,4 +1361,662 @@ fn crlf_preservation_optional_field_removal_noop_update_power_mutation_and_yml_l
     let layouts = load_view_layouts(root).expect("reload layouts without duplicate conflict");
     assert_eq!(layouts["power"].nodes.len(), 2);
     assert_eq!(layouts["power"].nodes["ch-ccu"].x, 200.0);
+}
+
+#[test]
+fn plain_scalars_with_apostrophes_quotes_and_brackets_preserve_spans_comments_and_siblings() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        concat!(
+            "teams:\n",
+            "  - id: team-cockpit\n",
+            "    name: Cockpit Team\n",
+            "    github_team: \"@org/cockpit\"\n",
+            "domains:\n",
+            "  - id: domain-cockpit\n",
+            "    name: Cockpit\n",
+            "    default_owner: team-cockpit\n",
+        ),
+    );
+    write_file(
+        root,
+        "logical/cockpit.yaml",
+        concat!(
+            "functions:\n",                                                  // 1
+            "  - id: fn-cluster\n",                                          // 2
+            "    name: Driver's Display # cockpit note\n",                   // 3
+            "    description: 12\" HUD panel Range [0..100) {active}\n",     // 4
+            "    domain: domain-cockpit\n",                                  // 5
+            "  - id: fn-audio\n",                                            // 6
+            "    name: Audio Manager\n",                                     // 7
+            "    domain: domain-cockpit\n",                                  // 8
+            "interfaces:\n",                                                 // 9
+            "  - id: if-chime\n",                                            // 10
+            "    name: Driver's Chime\n",                                    // 11
+            "    kind: signal\n",                                            // 12
+            "    domain: domain-cockpit\n",                                  // 13
+            "    producer: fn-cluster\n",                                    // 14
+            "    consumers:\n",                                              // 15
+            "      - fn-audio\n",                                            // 16
+            "    payload_bytes: 8\n",                                        // 17
+            "    rate_hz: 10.0\n",                                           // 18
+        ),
+    );
+    init_git_repo(root);
+
+    let project = load_project(root).project.expect("load project");
+    assert_eq!(
+        project.entity_location("fn-cluster").expect("fn-cluster").span,
+        SourceSpan {
+            start_line: 2,
+            end_line: 5
+        }
+    );
+    assert_eq!(
+        project.entity_location("fn-audio").expect("fn-audio").span,
+        SourceSpan {
+            start_line: 6,
+            end_line: 8
+        }
+    );
+    assert_eq!(
+        project.entity_location("if-chime").expect("if-chime").span,
+        SourceSpan {
+            start_line: 10,
+            end_line: 18
+        }
+    );
+
+    // Patching `name` on `fn-cluster` must preserve `# cockpit note`, `description`, `fn-audio`, and `if-chime`
+    patch_entity(
+        root,
+        "fn-cluster",
+        &[FieldPatch::set(["name"], "Driver's 3D Cluster").expect("build patch")],
+    )
+    .expect("patch fn-cluster");
+
+    let content = fs::read_to_string(root.join("logical/cockpit.yaml")).unwrap();
+    assert!(
+        content.contains("name: Driver's 3D Cluster # cockpit note\n"),
+        "inline comment after apostrophe must be preserved:\n{content}"
+    );
+    assert!(content.contains("description: 12\" HUD panel Range [0..100) {active}\n"));
+    assert!(content.contains("- id: fn-audio\n"));
+    assert!(content.contains("- id: if-chime\n"));
+
+    let diff = run_git(root, &["diff", "-U0", "--", "logical/cockpit.yaml"]);
+    assert_eq!(count_diff_hunks(&diff), 1, "{diff}");
+
+    // Patching sibling entity `fn-audio` must also succeed cleanly
+    patch_entity(
+        root,
+        "fn-audio",
+        &[FieldPatch::set(["name"], "Cabin Audio Manager").expect("build patch")],
+    )
+    .expect("patch fn-audio");
+    let reloaded = load_project(root).project.expect("reload");
+    assert_eq!(reloaded.functions.len(), 2);
+    assert_eq!(reloaded.interfaces.len(), 1);
+    assert_eq!(
+        reloaded
+            .functions
+            .iter()
+            .find(|f| f.item.id == "fn-audio")
+            .unwrap()
+            .item
+            .name,
+        "Cabin Audio Manager"
+    );
+}
+
+#[test]
+fn flow_style_sequences_and_mapping_items_mutate_without_data_loss() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        concat!(
+            "teams:\n",
+            "  - id: team-adas\n",
+            "    name: ADAS\n",
+            "    github_team: \"@org/adas\"\n",
+            "domains:\n",
+            "  - id: domain-adas\n",
+            "    name: ADAS\n",
+            "    default_owner: team-adas\n",
+        ),
+    );
+    // Single-line flow sequence containing apostrophe in plain scalar
+    write_file(
+        root,
+        "logical/flow_single.yaml",
+        "functions: [{ id: fn-a, name: Driver's A, domain: domain-adas }, { id: fn-b, name: B, domain: domain-adas }] # flow header\n",
+    );
+    // Multi-line flow sequence with single item
+    write_file(
+        root,
+        "logical/flow_multi.yaml",
+        "functions: [\n  { id: fn-only, name: Only, domain: domain-adas }\n]\n",
+    );
+    // Block sequence with flow-style mapping item
+    write_file(
+        root,
+        "logical/flow_item.yaml",
+        "functions:\n  - { id: fn-inline, name: Inline Flow, domain: domain-adas }\n  - id: fn-block\n    name: Block Sibling\n    domain: domain-adas\n",
+    );
+    // Node with flow-style nested `partitions` sequence
+    write_file(
+        root,
+        "physical/nodes/flow_node.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-flow\n",
+            "    name: Flow Node\n",
+            "    kind: ecu\n",
+            "    domain: domain-adas\n",
+            "    partitions: [{ id: part-a, name: Part A, compute_capacity: { cpu_cores: 4.0 } }]\n",
+        ),
+    );
+
+    // 1. Delete one item from a single-line flow sequence -> sibling `fn-b` MUST survive
+    delete_entity(root, "fn-a").expect("delete fn-a from flow sequence");
+    let after_single = fs::read_to_string(root.join("logical/flow_single.yaml")).unwrap();
+    assert!(after_single.contains("# flow header"), "{after_single}");
+    let reloaded = load_project(root).project.expect("reload after single-line flow delete");
+    assert!(
+        reloaded.functions.iter().any(|f| f.item.id == "fn-b"),
+        "sibling fn-b must not be lost:\n{after_single}"
+    );
+    assert!(!reloaded.functions.iter().any(|f| f.item.id == "fn-a"));
+
+    // 2. Delete sole item from multi-line flow sequence -> clean `functions: []`, no dangling `]`
+    delete_entity(root, "fn-only").expect("delete fn-only from multi-line flow sequence");
+    let after_multi = fs::read_to_string(root.join("logical/flow_multi.yaml")).unwrap();
+    assert_eq!(after_multi, "functions: []\n");
+
+    // 3. Create entity into empty multi-line flow sequence `functions: [\n]`
+    write_file(root, "logical/flow_multi.yaml", "functions: [\n]\n");
+    create_entity(
+        root,
+        "logical/flow_multi.yaml",
+        &EntityRecord::LogicalFunction(LogicalFunction {
+            id: "fn-added".to_string(),
+            name: "Added".to_string(),
+            domain: Some("domain-adas".to_string()),
+            owner: None,
+            description: None,
+            compute_demand: Default::default(),
+        }),
+    )
+    .expect("create in empty multi-line flow sequence");
+    let after_add_empty = fs::read_to_string(root.join("logical/flow_multi.yaml")).unwrap();
+    assert!(!after_add_empty.contains(']'), "{after_add_empty}");
+
+    // 4. Create entity into non-empty single-line flow sequence
+    write_file(
+        root,
+        "logical/flow_multi.yaml",
+        "functions: [{ id: fn-added, name: Added, domain: domain-adas }]\n",
+    );
+    create_entity(
+        root,
+        "logical/flow_multi.yaml",
+        &EntityRecord::LogicalFunction(LogicalFunction {
+            id: "fn-second".to_string(),
+            name: "Second".to_string(),
+            domain: Some("domain-adas".to_string()),
+            owner: None,
+            description: None,
+            compute_demand: Default::default(),
+        }),
+    )
+    .expect("create in non-empty flow sequence");
+    let reloaded2 = load_project(root).project.expect("reload after create in flow");
+    assert!(reloaded2.functions.iter().any(|f| f.item.id == "fn-added"));
+    assert!(reloaded2.functions.iter().any(|f| f.item.id == "fn-second"));
+
+    // 5. Patch a flow-style mapping item inside a block sequence without losing sibling
+    patch_entity(
+        root,
+        "fn-inline",
+        &[FieldPatch::set(["name"], "Updated Inline Flow").expect("build patch")],
+    )
+    .expect("patch flow mapping item");
+    let reloaded3 = load_project(root).project.expect("reload after flow item patch");
+    assert_eq!(
+        reloaded3
+            .functions
+            .iter()
+            .find(|f| f.item.id == "fn-inline")
+            .unwrap()
+            .item
+            .name,
+        "Updated Inline Flow"
+    );
+    assert!(reloaded3.functions.iter().any(|f| f.item.id == "fn-block"));
+
+    // 6. Update nested partition inside a flow-style `partitions: [...]` field via `update_entity`
+    let mut node = reloaded3
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-flow")
+        .unwrap()
+        .item
+        .clone();
+    node.partitions[0]
+        .compute_capacity
+        .as_mut()
+        .unwrap()
+        .cpu_cores = Some(8.0);
+    update_entity(root, &EntityRecord::Node(node)).expect("update flow-style partitions");
+    let reloaded4 = load_project(root).project.expect("reload after flow partitions update");
+    let updated_node = reloaded4
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-flow")
+        .unwrap();
+    assert_eq!(
+        updated_node.item.partitions[0]
+            .compute_capacity
+            .as_ref()
+            .unwrap()
+            .cpu_cores,
+        Some(8.0)
+    );
+}
+
+#[test]
+fn multiline_strings_with_inline_comments_leading_spaces_trailing_newlines_and_special_scalars_roundtrip()
+{
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+    write_file(
+        root,
+        "logical/adas.yaml",
+        concat!(
+            "functions:\n",
+            "  - id: fn-a\n",
+            "    name: Function A\n",
+            "    domain: domain-adas\n",
+            "    description: Short note # keep this comment\n",
+        ),
+    );
+
+    // 1. Replace commented scalar with multiline string -> `|- # keep this comment`
+    let multi_no_trail = "Line 1\nLine 2";
+    patch_entity(
+        root,
+        "fn-a",
+        &[FieldPatch::set(["description"], multi_no_trail).expect("build patch")],
+    )
+    .expect("patch multiline with comment");
+    let raw1 = fs::read_to_string(root.join("logical/adas.yaml")).unwrap();
+    assert!(
+        raw1.contains("description: |- # keep this comment\n"),
+        "block scalar indicator must precede inline comment:\n{raw1}"
+    );
+    let p1 = load_project(root).project.expect("reload 1");
+    assert_eq!(
+        p1.functions[0].item.description.as_deref(),
+        Some(multi_no_trail)
+    );
+
+    // 2. Multiple trailing newlines preserved (`|+`)
+    let multi_keep = "Line 1\nLine 2\n\n";
+    patch_entity(
+        root,
+        "fn-a",
+        &[FieldPatch::set(["description"], multi_keep).expect("build patch")],
+    )
+    .expect("patch multiline keep");
+    let p2 = load_project(root).project.expect("reload 2");
+    assert_eq!(
+        p2.functions[0].item.description.as_deref(),
+        Some(multi_keep)
+    );
+
+    // 3. Leading spaces on first line round-trip losslessly
+    let leading_space = "  indented first\nnormal second";
+    patch_entity(
+        root,
+        "fn-a",
+        &[FieldPatch::set(["description"], leading_space).expect("build patch")],
+    )
+    .expect("patch leading space multiline");
+    let p3 = load_project(root).project.expect("reload 3");
+    assert_eq!(
+        p3.functions[0].item.description.as_deref(),
+        Some(leading_space)
+    );
+
+    // 4. CRLF inside string value round-trips losslessly
+    let crlf_val = "Win1\r\nWin2";
+    patch_entity(
+        root,
+        "fn-a",
+        &[FieldPatch::set(["description"], crlf_val).expect("build patch")],
+    )
+    .expect("patch crlf string");
+    let p4 = load_project(root).project.expect("reload 4");
+    assert_eq!(p4.functions[0].item.description.as_deref(), Some(crlf_val));
+
+    // 5. Special scalar quoting (`:\t`, uppercase radix `0X1F`, Unicode line separator `\u{2028}`)
+    for tricky in ["a:\tb", "0X1F", "0O77", "0B101", "line1\u{2028}line2"] {
+        patch_entity(
+            root,
+            "fn-a",
+            &[FieldPatch::set(["description"], tricky).expect("build patch")],
+        )
+        .expect("patch tricky scalar");
+        let p = load_project(root).project.expect("reload tricky scalar");
+        assert_eq!(
+            p.functions[0].item.description.as_deref(),
+            Some(tricky),
+            "failed roundtrip for {tricky:?}"
+        );
+    }
+}
+
+#[test]
+fn decoupled_layout_validates_view_names_on_load_and_handles_custom_stem_without_duplicate() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+
+    // 1. Invalid `view:` inside layout file must be rejected on load and build_pages_bundle
+    write_file(
+        root,
+        ".arction/views/bad.layout.yaml",
+        "view: \"../evil\"\nnodes:\n  node-ccu:\n    x: 10\n    y: 20\n",
+    );
+    assert!(matches!(
+        load_view_layouts(root),
+        Err(LayoutError::InvalidViewName { .. })
+    ));
+    assert!(build_pages_bundle(root).is_err());
+    fs::remove_file(root.join(".arction/views/bad.layout.yaml")).unwrap();
+
+    // 2. Custom stem (`custom.layout.yaml`) declaring `view: communication`
+    write_file(
+        root,
+        ".arction/views/custom.layout.yaml",
+        "view: communication\nnodes:\n  node-ccu:\n    x: 100\n    y: 200\n",
+    );
+
+    // Upsert must update `custom.layout.yaml` in place without creating `communication.layout.yaml`
+    let mut updates = BTreeMap::new();
+    updates.insert(
+        "node-radar".to_string(),
+        NodeLayout {
+            x: 300.0,
+            y: 400.0,
+            width: None,
+            height: None,
+        },
+    );
+    upsert_view_node_layouts(root, "communication", updates).expect("upsert custom-stem layout");
+    assert!(
+        !root.join(".arction/views/communication.layout.yaml").exists(),
+        "must not create duplicate communication.layout.yaml"
+    );
+    assert!(root.join(".arction/views/custom.layout.yaml").exists());
+
+    let layouts = load_view_layouts(root).expect("load without DuplicateView");
+    assert_eq!(layouts["communication"].nodes.len(), 2);
+    let bundle = build_pages_bundle(root).expect("build_pages_bundle succeeds");
+    assert_eq!(bundle.layouts["communication"].nodes.len(), 2);
+
+    // Remove a node updates in place without duplicating
+    remove_view_node_layouts(root, "communication", &["node-radar".to_string()])
+        .expect("remove node from custom-stem layout");
+    assert!(!root.join(".arction/views/communication.layout.yaml").exists());
+    assert_eq!(
+        load_view_layout(root, "communication")
+            .expect("reload")
+            .unwrap()
+            .nodes
+            .len(),
+        1
+    );
+
+    // Reset removes `custom.layout.yaml` cleanly
+    assert!(reset_view_layout(root, "communication").expect("reset custom-stem layout"));
+    assert!(!root.join(".arction/views/custom.layout.yaml").exists());
+    assert!(load_view_layout(root, "communication")
+        .expect("load after reset")
+        .is_none());
+}
+
+#[test]
+fn utf8_bom_doc_end_marker_non_recursive_glob_and_empty_id_edge_cases() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    // Non-recursive manifest glob `logical/*.yaml`
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\npaths:\n  logical: \"logical/*.yaml\"\n",
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+    // File with leading UTF-8 BOM and trailing `...` document end marker
+    write_file(
+        root,
+        "logical/adas.yaml",
+        "\u{FEFF}# BOM header comment\nfunctions:\n  - id: fn-bom\n    name: BOM Function\n    domain: domain-adas\n...\n",
+    );
+
+    // 1. BOM file loads with exact span and patches cleanly while keeping BOM + comment
+    let project = load_project(root).project.expect("load BOM project");
+    assert_eq!(
+        project.entity_location("fn-bom").expect("fn-bom span").span,
+        SourceSpan {
+            start_line: 3,
+            end_line: 5
+        }
+    );
+    patch_entity(
+        root,
+        "fn-bom",
+        &[FieldPatch::set(["name"], "BOM Updated").expect("build patch")],
+    )
+    .expect("patch BOM entity");
+    let after_bom = fs::read_to_string(root.join("logical/adas.yaml")).unwrap();
+    assert!(after_bom.starts_with("\u{FEFF}# BOM header comment\n"));
+    assert!(after_bom.contains("name: BOM Updated\n"));
+
+    // 2. Adding a new section inserts before trailing `...` marker
+    create_entity(
+        root,
+        "logical/adas.yaml",
+        &EntityRecord::Interface(Interface {
+            id: "if-after-bom".to_string(),
+            name: "After BOM".to_string(),
+            kind: InterfaceKind::Signal,
+            domain: Some("domain-adas".to_string()),
+            owner: None,
+            producer: Some("fn-bom".to_string()),
+            consumers: vec!["fn-bom".to_string()],
+            description: None,
+            payload_bytes: Some(8),
+            rate_hz: Some(10.0),
+            bandwidth_mbps: None,
+            avg_mbps: None,
+            peak_mbps: None,
+            overhead_factor: None,
+        }),
+    )
+    .expect("create interface before doc-end marker");
+    let after_iface = fs::read_to_string(root.join("logical/adas.yaml")).unwrap();
+    let iface_pos = after_iface.find("interfaces:").expect("interfaces section");
+    let end_pos = after_iface.find("\n...\n").expect("trailing doc end");
+    assert!(iface_pos < end_pos, "new section must precede `...`:\n{after_iface}");
+
+    // 3. Non-recursive glob `logical/*.yaml` must reject `logical/sub/nested.yaml`
+    let nested_err = create_entity(
+        root,
+        "logical/sub/nested.yaml",
+        &EntityRecord::LogicalFunction(LogicalFunction {
+            id: "fn-nested".to_string(),
+            name: "Nested".to_string(),
+            domain: Some("domain-adas".to_string()),
+            owner: None,
+            description: None,
+            compute_demand: Default::default(),
+        }),
+    )
+    .expect_err("non-recursive glob must reject nested subdirectory");
+    assert!(matches!(nested_err, MutationError::LayerMismatch { .. }));
+
+    // 4. `patch_entity` must reject renaming `id` to empty/whitespace
+    let empty_id_err = patch_entity(
+        root,
+        "fn-bom",
+        &[FieldPatch::set(["id"], "   ").expect("build patch")],
+    )
+    .expect_err("empty id rename must fail");
+    assert!(matches!(empty_id_err, MutationError::InvalidPatch { .. }));
+}
+
+#[test]
+fn update_entity_preserves_sibling_sequence_comments_and_removes_empty_mappings() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+    write_file(
+        root,
+        "logical/adas.yaml",
+        concat!(
+            "functions:\n",
+            "  - id: fn-a\n",
+            "    name: A\n",
+            "    domain: domain-adas\n",
+            "  - id: fn-b\n",
+            "    name: B\n",
+            "    domain: domain-adas\n",
+            "  - id: fn-c\n",
+            "    name: C\n",
+            "    domain: domain-adas\n",
+            "interfaces:\n",
+            "  - id: if-sig\n",
+            "    name: Sig\n",
+            "    kind: signal\n",
+            "    domain: domain-adas\n",
+            "    producer: fn-a\n",
+            "    consumers:\n",
+            "      - fn-b # primary consumer\n",
+            "      - fn-c # secondary consumer\n",
+            "    payload_bytes: 8\n",
+            "    rate_hz: 10.0\n",
+        ),
+    );
+    write_file(
+        root,
+        "physical/nodes/ccu.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-ccu\n",
+            "    name: CCU\n",
+            "    kind: central_compute\n",
+            "    domain: domain-adas\n",
+            "    power_draw:\n",
+            "      sleep: {}\n",
+            "      normal:\n",
+            "        power_w: 20.0 # nominal\n",
+            "    partitions:\n",
+            "      - id: part-a\n",
+            "        name: Part A # keep part-a comment\n",
+            "        compute_capacity:\n",
+            "          cpu_cores: 4.0\n",
+            "      - id: part-b\n",
+            "        name: Part B # keep part-b comment\n",
+            "        compute_capacity:\n",
+            "          cpu_cores: 2.0\n",
+        ),
+    );
+
+    // 1. Append partition `part-c` and remove empty `power_draw.sleep: {}` via `update_entity`
+    let project = load_project(root).project.expect("load project");
+    let mut node = project.nodes[0].item.clone();
+    node.power_draw.remove("sleep");
+    node.partitions.push(arction_core::model::ComputePartition {
+        id: "part-c".to_string(),
+        name: "Part C".to_string(),
+        description: None,
+        compute_capacity: Some(ComputeResources {
+            cpu_cores: Some(2.0),
+            ram_mb: None,
+            flash_mb: None,
+            npu_tops: None,
+        }),
+    });
+    update_entity(root, &EntityRecord::Node(node)).expect("update node with appended partition");
+
+    let node_yaml = fs::read_to_string(root.join("physical/nodes/ccu.yaml")).unwrap();
+    assert!(
+        node_yaml.contains("name: Part A # keep part-a comment\n"),
+        "sibling comment on part-a must survive partition append:\n{node_yaml}"
+    );
+    assert!(
+        node_yaml.contains("name: Part B # keep part-b comment\n"),
+        "sibling comment on part-b must survive partition append:\n{node_yaml}"
+    );
+    assert!(node_yaml.contains("- id: part-c\n"), "{node_yaml}");
+    assert!(
+        !node_yaml.contains("sleep:"),
+        "explicitly removed empty mapping `sleep: {{}}` must be deleted:\n{node_yaml}"
+    );
+    assert!(node_yaml.contains("power_w: 20.0 # nominal\n"));
+
+    // 2. Delete `part-b` via `update_entity` -> `part-a` comment survives
+    let project2 = load_project(root).project.expect("reload 2");
+    let mut node2 = project2.nodes[0].item.clone();
+    node2.partitions.retain(|p| p.id != "part-b");
+    update_entity(root, &EntityRecord::Node(node2)).expect("delete part-b");
+    let node_yaml2 = fs::read_to_string(root.join("physical/nodes/ccu.yaml")).unwrap();
+    assert!(node_yaml2.contains("name: Part A # keep part-a comment\n"));
+    assert!(!node_yaml2.contains("part-b"));
+    assert!(node_yaml2.contains("- id: part-c\n"));
+
+    // 3. Remove `fn-c` from `consumers` via `update_entity` -> `# primary consumer` survives
+    let mut iface = project2.interfaces[0].item.clone();
+    iface.consumers.retain(|c| c != "fn-c");
+    update_entity(root, &EntityRecord::Interface(iface)).expect("remove consumer");
+    let iface_yaml = fs::read_to_string(root.join("logical/adas.yaml")).unwrap();
+    assert!(
+        iface_yaml.contains("- fn-b # primary consumer\n"),
+        "sibling consumer comment must survive removal:\n{iface_yaml}"
+    );
+    assert!(!iface_yaml.contains("- fn-c"));
 }

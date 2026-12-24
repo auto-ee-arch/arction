@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
 import { BudgetDashboard } from "./BudgetDashboard";
 import { CommunicationTopologyView } from "./CommunicationTopologyView";
@@ -46,6 +46,10 @@ export interface ArctionShellProps {
   loading?: boolean;
   error?: string | null;
   initialView?: ArctionViewId;
+  headerActions?: ReactNode;
+  noticeBanner?: ReactNode;
+  emptyState?: ReactNode;
+  statusBar?: ReactNode;
 }
 
 export function ArctionShell({
@@ -55,6 +59,10 @@ export function ArctionShell({
   loading = false,
   error = null,
   initialView = "communication",
+  headerActions,
+  noticeBanner,
+  emptyState,
+  statusBar,
 }: ArctionShellProps) {
   const [activeView, setActiveView] = useState<ArctionViewId>(initialView);
   const [searchQuery, setSearchQuery] = useState("");
@@ -68,13 +76,40 @@ export function ArctionShell({
     [model],
   );
 
+  const effectiveSelectedEntityId = useMemo(() => {
+    if (!selectedEntityId || !model) {
+      return null;
+    }
+    return entityIndex.some((entry) => entry.id === selectedEntityId)
+      ? selectedEntityId
+      : null;
+  }, [selectedEntityId, model, entityIndex]);
+
+  const effectiveSelectedDomain = useMemo(() => {
+    if (!selectedDomain || !model) {
+      return "";
+    }
+    return model.model.domains.some((dom) => dom.id === selectedDomain)
+      ? selectedDomain
+      : "";
+  }, [selectedDomain, model]);
+
+  const effectiveSelectedTeam = useMemo(() => {
+    if (!selectedTeam || !model) {
+      return "";
+    }
+    return model.model.teams.some((team) => team.id === selectedTeam)
+      ? selectedTeam
+      : "";
+  }, [selectedTeam, model]);
+
   const filterCriteria = useMemo(
     () => ({
       query: searchQuery,
-      domainId: selectedDomain,
-      teamId: selectedTeam,
+      domainId: effectiveSelectedDomain,
+      teamId: effectiveSelectedTeam,
     }),
-    [searchQuery, selectedDomain, selectedTeam],
+    [searchQuery, effectiveSelectedDomain, effectiveSelectedTeam],
   );
 
   const filteredEntities = useMemo(
@@ -83,8 +118,8 @@ export function ArctionShell({
   );
 
   const traceChain = useMemo(
-    () => (model ? computeTraceabilityChain(model, selectedEntityId) : null),
-    [model, selectedEntityId],
+    () => (model ? computeTraceabilityChain(model, effectiveSelectedEntityId) : null),
+    [model, effectiveSelectedEntityId],
   );
 
   const powerModes = useMemo(() => {
@@ -120,24 +155,31 @@ export function ArctionShell({
   if (!model) {
     return (
       <main className="arction-shell" data-arction-mode={mode}>
-        <header className="arction-topbar">{topbarBrand}</header>
+        <header className="arction-topbar">
+          {topbarBrand}
+          {headerActions && <div className="arction-topbar__actions">{headerActions}</div>}
+        </header>
+        {noticeBanner}
         <div className="arction-empty-state">
           {loading ? (
             <p>Loading architecture model…</p>
+          ) : emptyState ? (
+            emptyState
           ) : error ? (
             <p role="alert">{error}</p>
           ) : (
             <p>No Architecture Project loaded.</p>
           )}
         </div>
+        {statusBar}
       </main>
     );
   }
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
-    selectedDomain.length > 0 ||
-    selectedTeam.length > 0;
+    effectiveSelectedDomain.length > 0 ||
+    effectiveSelectedTeam.length > 0;
 
   return (
     <main className="arction-shell" data-arction-mode={mode}>
@@ -145,6 +187,7 @@ export function ArctionShell({
         {topbarBrand}
 
         <div className="arction-toolbar" role="region" aria-label="Search and Filters">
+          {headerActions && <div className="arction-topbar__actions">{headerActions}</div>}
           <input
             type="search"
             aria-label="Search architecture"
@@ -155,7 +198,7 @@ export function ArctionShell({
 
           <select
             aria-label="Domain Filter"
-            value={selectedDomain}
+            value={effectiveSelectedDomain}
             onChange={(e) => setSelectedDomain(e.target.value)}
           >
             <option value="">All Domains</option>
@@ -168,7 +211,7 @@ export function ArctionShell({
 
           <select
             aria-label="Team Filter"
-            value={selectedTeam}
+            value={effectiveSelectedTeam}
             onChange={(e) => setSelectedTeam(e.target.value)}
           >
             <option value="">All Teams</option>
@@ -195,12 +238,14 @@ export function ArctionShell({
         </div>
       </header>
 
+      {noticeBanner}
+
       <div className="arction-workspace">
         <ElementExplorer
           entities={filteredEntities}
           totalCount={entityIndex.length}
           hasActiveFilter={hasActiveFilter}
-          selectedEntityId={selectedEntityId}
+          selectedEntityId={effectiveSelectedEntityId}
           onSelectEntity={setSelectedEntityId}
         />
 
@@ -254,7 +299,7 @@ export function ArctionShell({
             <CommunicationTopologyView
               model={model}
               filter={filterCriteria}
-              selectedEntityId={selectedEntityId}
+              selectedEntityId={effectiveSelectedEntityId}
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
@@ -264,7 +309,7 @@ export function ArctionShell({
             <LogicalInterfacesView
               model={model}
               filter={filterCriteria}
-              selectedEntityId={selectedEntityId}
+              selectedEntityId={effectiveSelectedEntityId}
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
@@ -276,7 +321,7 @@ export function ArctionShell({
               filter={filterCriteria}
               activePowerMode={activePowerMode}
               onPowerModeChange={setSelectedPowerMode}
-              selectedEntityId={selectedEntityId}
+              selectedEntityId={effectiveSelectedEntityId}
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
@@ -286,17 +331,17 @@ export function ArctionShell({
             <AllocationLoadView
               model={model}
               filter={filterCriteria}
-              selectedEntityId={selectedEntityId}
+              selectedEntityId={effectiveSelectedEntityId}
               traceChain={traceChain}
               readonly={mode === "readonly"}
               onSelectEntity={setSelectedEntityId}
             />
           )}
 
-          {selectedEntityId && (
+          {effectiveSelectedEntityId && (
             <EntityInspectorDrawer
               model={model}
-              entityId={selectedEntityId}
+              entityId={effectiveSelectedEntityId}
               activePowerMode={activePowerMode}
               traceChain={traceChain}
               onSelectEntity={setSelectedEntityId}
@@ -311,6 +356,8 @@ export function ArctionShell({
           onPowerModeChange={setSelectedPowerMode}
         />
       </div>
+
+      {statusBar}
     </main>
   );
 }

@@ -1,5 +1,7 @@
 # Rust
 /target
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen/schemas
 **/*.rs.bk
 
 # Node / pnpm / Frontend

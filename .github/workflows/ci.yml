@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -48,10 +48,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node.js with pnpm store cache
         uses: actions/setup-node@v4
@@ -80,7 +80,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -89,7 +89,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node.js with pnpm store cache
         uses: actions/setup-node@v4
@@ -106,8 +106,8 @@ jobs:
       - name: Typecheck E2E test suite
         run: pnpm exec tsc -p tests/tsconfig.json
 
-      - name: Build static Pages viewer bundle
-        run: pnpm --filter @arction/pages build
+      - name: Build static Pages and Desktop frontend bundles
+        run: pnpm build
 
       - name: Install Playwright Chromium browser and OS dependencies
         run: pnpm exec playwright install --with-deps chromium
@@ -115,6 +115,62 @@ jobs:
       - name: Run cross-component E2E test suites
         run: pnpm test:e2e
 
-  # Milestone 3: add independent `desktop` job(s) (Linux & Windows) here to verify
-  # Tauri v2 desktop compilation and IPC integration tests without coupling to `rust`,
-  # `frontend`, or `e2e`.
+  desktop:
+    name: Tauri Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Linux Tauri v2 system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies and Tauri build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js with pnpm store cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build desktop frontend assets
+        run: pnpm --filter @arction/desktop build
+
+      - name: Check Tauri desktop backend
+        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets
+
+      - name: Lint Tauri desktop backend with Clippy
+        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Tauri desktop IPC and live-reload integration tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -305,13 +305,25 @@ fn is_unsafe_relative_glob(pattern: &str) -> bool {
     })
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(local) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(local);
+    }
+    path.to_path_buf()
+}
+
 fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
     patterns: &StringOrVec,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<(String, T, BTreeMap<String, Vec<SourceSpan>>)> {
     let mut matched_paths: BTreeSet<PathBuf> = BTreeSet::new();
-    let escaped_root = glob::Pattern::escape(&project_root.to_string_lossy());
+    let normalized_root = strip_windows_verbatim_prefix(project_root);
+    let escaped_root = glob::Pattern::escape(&normalized_root.to_string_lossy());
 
     for pattern in patterns.as_slice_vec() {
         if is_unsafe_relative_glob(pattern) {
@@ -371,7 +383,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
 
     let mut parsed_files = Vec::new();
     for path in matched_paths {
-        let rel = normalize_rel_path(project_root, &path);
+        let rel = normalize_rel_path(&normalized_root, &path);
         match fs::read_to_string(&path) {
             Ok(content) => {
                 if content.trim().is_empty() {
@@ -403,8 +415,11 @@ fn load_layer_files<T: DeserializeOwned + Default>(
 }
 
 pub(crate) fn normalize_rel_path(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
+    let normalized_root = strip_windows_verbatim_prefix(root);
+    let normalized_path = strip_windows_verbatim_prefix(path);
+    normalized_path
+        .strip_prefix(&normalized_root)
+        .unwrap_or(&normalized_path)
         .to_string_lossy()
         .replace('\\', "/")
 }
@@ -418,5 +433,50 @@ fn yaml_error_diagnostic(file: &str, err: &serde_yaml_ng::Error) -> Diagnostic {
         file: Some(file.to_string()),
         line,
         entity_id: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_windows_verbatim_prefix_handles_drive_and_unc_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\dev\arction")),
+            PathBuf::from(r"C:\Users\dev\arction")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\arch")),
+            PathBuf::from(r"\\server\share\arch")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/tmp/arction")),
+            PathBuf::from("/tmp/arction")
+        );
+    }
+
+    #[test]
+    fn normalize_rel_path_matches_across_verbatim_and_plain_roots() {
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                normalize_rel_path(
+                    Path::new(r"\\?\C:\proj"),
+                    Path::new(r"C:\proj\logical\adas.yaml")
+                ),
+                "logical/adas.yaml"
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                normalize_rel_path(
+                    Path::new(r"\\?\/tmp/proj"),
+                    Path::new("/tmp/proj/logical/adas.yaml")
+                ),
+                "logical/adas.yaml"
+            );
+        }
     }
 }

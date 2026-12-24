@@ -16,6 +16,13 @@ interface WorkflowStep {
 interface WorkflowJob {
   name?: string;
   "runs-on"?: string;
+  strategy?: {
+    "fail-fast"?: boolean;
+    matrix?: {
+      os?: string[];
+      [key: string]: unknown;
+    };
+  };
   needs?: string | string[];
   permissions?: Record<string, string>;
   "timeout-minutes"?: number;
@@ -229,11 +236,60 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     expect(vitestConfig).toContain("tests/e2e/**/*.e2e.test.ts");
   });
 
-  it("keeps Rust, Frontend, and E2E jobs independent and maintains full verification command parity with AGENTS.md", () => {
+  it("defines an independent Desktop CI job verifying Tauri v2 compilation, Clippy, and IPC tests on Linux and Windows", () => {
+    const workflow = loadCiWorkflow();
+    const desktopJob = getJob(workflow, "desktop");
+
+    expect(desktopJob.needs).toBeUndefined();
+    const matrixOs = desktopJob.strategy?.matrix?.os ?? [];
+    expect(matrixOs.some((os) => os.startsWith("ubuntu-"))).toBe(true);
+    expect(matrixOs.some((os) => os.startsWith("windows-"))).toBe(true);
+    expect(desktopJob["runs-on"]).toContain("matrix.os");
+
+    const rustCacheIdx = assertRustSetupOrder(desktopJob, { requireClippy: true });
+    const installIdx = assertPnpmSetupOrder(desktopJob);
+
+    const linuxDepsIdx = findStepIndex(
+      desktopJob,
+      (s) =>
+        (s.run ?? "").includes("libwebkit2gtk-4.1-dev") &&
+        (s.run ?? "").includes("libgtk-3-dev"),
+    );
+    const buildDesktopUiIdx = findStepIndex(
+      desktopJob,
+      (s) =>
+        (s.run ?? "").includes("pnpm --filter @arction/desktop build") ||
+        (s.run ?? "").includes("pnpm build"),
+    );
+    const checkIdx = findStepIndex(desktopJob, (s) =>
+      (s.run ?? "").includes(
+        "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets",
+      ),
+    );
+    const clippyIdx = findStepIndex(desktopJob, (s) =>
+      (s.run ?? "").includes(
+        "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
+      ),
+    );
+    const testIdx = findStepIndex(desktopJob, (s) =>
+      (s.run ?? "").includes(
+        "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+      ),
+    );
+
+    expect(linuxDepsIdx).toBeGreaterThanOrEqual(0);
+    expect(buildDesktopUiIdx).toBeGreaterThan(installIdx);
+    expect(checkIdx).toBeGreaterThan(rustCacheIdx);
+    expect(checkIdx).toBeGreaterThan(buildDesktopUiIdx);
+    expect(clippyIdx).toBeGreaterThan(buildDesktopUiIdx);
+    expect(testIdx).toBeGreaterThan(buildDesktopUiIdx);
+  });
+
+  it("keeps Rust, Frontend, E2E, and Desktop jobs independent and maintains full verification command parity with AGENTS.md", () => {
     const workflow = loadCiWorkflow();
 
-    // Clear, independent job boundaries so Milestone 3 Tauri desktop checks can be added cleanly
-    for (const jobId of ["rust", "frontend", "e2e"]) {
+    // Clear, independent job boundaries
+    for (const jobId of ["rust", "frontend", "e2e", "desktop"]) {
       const job = getJob(workflow, jobId);
       expect(job.needs, `job '${jobId}' should remain independent without cross-job needs`).toBeUndefined();
     }
@@ -253,6 +309,9 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
       "cargo build --bin arction-cli",
       "pnpm exec tsc -p tests/tsconfig.json",
       "pnpm test:e2e",
+      "cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets",
+      "cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
     ];
 
     for (const cmd of requiredVerificationCommands) {

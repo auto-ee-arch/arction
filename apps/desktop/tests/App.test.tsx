@@ -1,13 +1,527 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PagesModelBundle } from "@arction/ui";
+import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
+import type {
+  DesktopBackend,
+  DesktopProjectSnapshot,
+  DesktopReloadEvent,
+  GitStatus,
+} from "../src/ipc";
 
-afterEach(cleanup);
+function createDesktopFixtureBundle(
+  overrides: Partial<PagesModelBundle> = {},
+): PagesModelBundle {
+  const base = createFixtureBundle();
+  return {
+    ...base,
+    project: {
+      ...base.project,
+      description: "Test fixture for Arction Desktop",
+    },
+    summary: {
+      ...base.summary,
+      errors: 0,
+      warnings: 1,
+    },
+    diagnostics: [
+      {
+        code: "network_budget_warning",
+        severity: "warning",
+        message: "CAN-FD Front utilization at 76% exceeds warning threshold 70%",
+        file: "physical/networks/canfd.yaml",
+        line: 3,
+        entity_id: "net-canfd-front",
+      },
+    ],
+    ...overrides,
+  };
+}
 
-describe("Desktop App", () => {
-  it("mounts ArctionShell in desktop mode", () => {
-    render(<App />);
-    expect(screen.getByRole("heading", { name: "Arction Desktop" })).toBeTruthy();
+function createFakeBackend(options: {
+  initialPath?: string | null;
+  pickedPath?: string | null;
+  snapshot: DesktopProjectSnapshot;
+}): {
+  backend: DesktopBackend;
+  emitReload: (event: DesktopReloadEvent) => void;
+  openProjectMock: ReturnType<typeof vi.fn>;
+  reloadProjectMock: ReturnType<typeof vi.fn>;
+} {
+  let listener: ((event: DesktopReloadEvent) => void) | null = null;
+  let currentSnapshot = options.snapshot;
+
+  const openProjectMock = vi.fn(async (path: string) => {
+    currentSnapshot = { ...currentSnapshot, project_path: path };
+    return currentSnapshot;
+  });
+
+  const reloadProjectMock = vi.fn(async () => currentSnapshot);
+
+  const backend: DesktopBackend = {
+    getInitialProjectPath: vi.fn(async () => options.initialPath ?? null),
+    pickProjectDirectory: vi.fn(async () => options.pickedPath ?? null),
+    openProject: openProjectMock,
+    reloadProject: reloadProjectMock,
+    getGitStatus: vi.fn(async () => currentSnapshot.git_status),
+    closeProject: vi.fn(async () => {}),
+    onProjectReloaded: vi.fn(async (handler) => {
+      listener = handler;
+      return () => {
+        listener = null;
+      };
+    }),
+  };
+
+  return {
+    backend,
+    emitReload: (event) => {
+      if (event.kind === "reloaded") {
+        currentSnapshot = event.snapshot;
+      }
+      listener?.(event);
+    },
+    openProjectMock,
+    reloadProjectMock,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("Arction Desktop App", () => {
+  it("opens a project via native folder picker, renders all four views, Budget dashboard, diagnostics, and Git status with zero outbound network calls", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const snapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/ee-arch-example2",
+      bundle: createDesktopFixtureBundle(),
+      git_status: {
+        is_git_repo: true,
+        branch: "feat/zonal-power",
+        modified_files: 2,
+        repo_root: "/workspace/ee-arch-example2",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, openProjectMock } = createFakeBackend({
+      pickedPath: "/workspace/ee-arch-example2",
+      snapshot,
+    });
+
+    render(<App backend={backend} />);
+
     expect(screen.getByText("Mode: Desktop IDE")).toBeTruthy();
+    const openBtn = screen.getByRole("button", { name: /open project folder/i });
+    fireEvent.click(openBtn);
+
+    await waitFor(() => {
+      expect(openProjectMock).toHaveBeenCalledWith("/workspace/ee-arch-example2");
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+    ).toBeTruthy();
+
+    // All four views are available and switchable
+    for (const viewLabel of [
+      "Logical Interfaces",
+      "Communication Topology",
+      "Power Topology",
+      "Allocation & Load",
+    ]) {
+      const tab = screen.getByRole("tab", { name: viewLabel });
+      fireEvent.click(tab);
+      expect(tab.getAttribute("aria-selected")).toBe("true");
+    }
+
+    // Budget dashboard and diagnostics panel render
+    const dashboard = screen.getByTestId("budget-dashboard");
+    expect(within(dashboard).getByTestId("summary-warning-count").textContent).toBe("1");
+    expect(within(dashboard).getByTestId("diagnostics-section")).toBeTruthy();
+    expect(within(dashboard).getByText("network_budget_warning")).toBeTruthy();
+
+    // Status bar displays Git branch, modified file count, project path, and offline indicator
+    const statusBar = screen.getByTestId("desktop-status-bar");
+    expect(within(statusBar).getByTestId("status-project-path").textContent).toContain(
+      "/workspace/ee-arch-example2",
+    );
+    expect(within(statusBar).getByTestId("status-git").textContent).toContain(
+      "feat/zonal-power",
+    );
+    expect(within(statusBar).getByTestId("status-git").textContent).toContain(
+      "2 modified",
+    );
+    expect(within(statusBar).getByTestId("status-offline").textContent).toContain(
+      "Offline",
+    );
+
+    // Zero outbound network calls
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("auto-opens a project passed via initial path argument and degrades gracefully for non-Git folders", async () => {
+    const nonGitStatus: GitStatus = {
+      is_git_repo: false,
+      branch: null,
+      modified_files: 0,
+      repo_root: null,
+    };
+    const snapshot: DesktopProjectSnapshot = {
+      project_path: "/tmp/offline-non-git-arch",
+      bundle: createDesktopFixtureBundle(),
+      git_status: nonGitStatus,
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, openProjectMock } = createFakeBackend({
+      initialPath: "/tmp/offline-non-git-arch",
+      snapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(openProjectMock).toHaveBeenCalledWith("/tmp/offline-non-git-arch");
+    });
+
+    const statusBar = screen.getByTestId("desktop-status-bar");
+    expect(within(statusBar).getByTestId("status-git").textContent).toContain(
+      "Not a Git repository",
+    );
+  });
+
+  it("live-reloads model, diagnostics, and Git status while preserving active view and selected entity context", async () => {
+    const initialBundle = createDesktopFixtureBundle();
+    const snapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/demo-arch",
+      bundle: initialBundle,
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/demo-arch",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, emitReload } = createFakeBackend({
+      initialPath: "/workspace/demo-arch",
+      snapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // Switch to Logical Interfaces tab and select fn-perception to open inspector + traceability
+    const logicalTab = screen.getByRole("tab", { name: "Logical Interfaces" });
+    fireEvent.click(logicalTab);
+    expect(logicalTab.getAttribute("aria-selected")).toBe("true");
+
+    const explorer = screen.getByTestId("search-results");
+    const perceptionBtn = within(explorer).getByRole("button", {
+      name: /Front Perception/i,
+    });
+    fireEvent.click(perceptionBtn);
+    expect(perceptionBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("entity-inspector")).toBeTruthy();
+
+    // Simulate external editor saving logical/adas.yaml with a new error diagnostic & renamed function
+    const reloadedBundle = createDesktopFixtureBundle({
+      status: "error",
+      summary: {
+        ...initialBundle.summary,
+        errors: 1,
+        warnings: 1,
+      },
+      diagnostics: [
+        ...initialBundle.diagnostics,
+        {
+          code: "broken_reference",
+          severity: "error",
+          message: "Interface 'if-objects' references missing consumer 'fn-ghost'",
+          file: "logical/adas.yaml",
+          line: 12,
+          entity_id: "if-objects",
+        },
+      ],
+    });
+    reloadedBundle.model.functions[0] = {
+      ...reloadedBundle.model.functions[0],
+      name: "Front Perception v2",
+    };
+
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["logical/adas.yaml"],
+        snapshot: {
+          project_path: "/workspace/demo-arch",
+          bundle: reloadedBundle,
+          git_status: {
+            is_git_repo: true,
+            branch: "main",
+            modified_files: 1,
+            repo_root: "/workspace/demo-arch",
+          },
+          loaded_at_ms: 1735036805000,
+        },
+      });
+    });
+
+    // Active view AND selected entity context are preserved across reload
+    expect(
+      screen
+        .getByRole("tab", { name: "Logical Interfaces" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    const inspector = screen.getByTestId("entity-inspector");
+    expect(within(inspector).getByText("Front Perception v2")).toBeTruthy();
+
+    // Diagnostics and Git status updated automatically
+    const dashboard = screen.getByTestId("budget-dashboard");
+    expect(within(dashboard).getByTestId("summary-error-count").textContent).toBe("1");
+    expect(within(dashboard).getByText("broken_reference")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("desktop-status-bar")).getByTestId("status-git")
+        .textContent,
+    ).toContain("1 modified");
+
+    // Simulate a temporary manifest parse error during live reload: Architecture Project stays open + banner appears
+    act(() => {
+      emitReload({
+        kind: "reload_error",
+        project_path: "/workspace/demo-arch",
+        message: "Failed to parse arction.yaml",
+        diagnostics: [
+          {
+            code: "yaml_parse_error",
+            severity: "error",
+            message: "expected mapping in arction.yaml",
+            file: "arction.yaml",
+            line: 1,
+            entity_id: null,
+          },
+        ],
+        git_status: {
+          is_git_repo: true,
+          branch: "main",
+          modified_files: 2,
+          repo_root: "/workspace/demo-arch",
+        },
+        changed_paths: ["arction.yaml"],
+      });
+    });
+
+    const reloadBanner = screen.getByTestId("desktop-reload-error-banner");
+    expect(reloadBanner.textContent).toContain("Failed to parse arction.yaml");
+    expect(reloadBanner.textContent).toContain("arction.yaml");
+    expect(screen.getByTestId("entity-inspector")).toBeTruthy();
+
+    // Simulate external editor deleting the selected entity: selection clears cleanly without crashing
+    const prunedBundle = createDesktopFixtureBundle();
+    prunedBundle.model.functions = prunedBundle.model.functions.filter(
+      (fn) => fn.id !== "fn-perception",
+    );
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["logical/adas.yaml"],
+        snapshot: {
+          project_path: "/workspace/demo-arch",
+          bundle: prunedBundle,
+          git_status: {
+            is_git_repo: true,
+            branch: "main",
+            modified_files: 1,
+            repo_root: "/workspace/demo-arch",
+          },
+          loaded_at_ms: 1735036810000,
+        },
+      });
+    });
+
+    expect(screen.queryByTestId("desktop-reload-error-banner")).toBeNull();
+    expect(screen.queryByTestId("entity-inspector")).toBeNull();
+  });
+
+  it("displays an open-error banner when switching to an invalid folder while a project is already open, and retains failed startup path input", async () => {
+    const initialSnapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/valid-arch",
+      bundle: createDesktopFixtureBundle(),
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/valid-arch",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, openProjectMock } = createFakeBackend({
+      initialPath: "/workspace/valid-arch",
+      pickedPath: "/workspace/broken-arch",
+      snapshot: initialSnapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    openProjectMock.mockRejectedValueOnce({
+      code: "project_load_failed",
+      message: "Missing arction.yaml manifest",
+      diagnostics: [
+        {
+          code: "manifest_not_found",
+          severity: "error",
+          message: "arction.yaml not found",
+          file: "arction.yaml",
+          line: null,
+          entity_id: null,
+        },
+      ],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Folder…" }));
+
+    const openBanner = await screen.findByTestId("desktop-open-error-banner");
+    expect(openBanner.textContent).toContain("Missing arction.yaml manifest");
+    expect(openBanner.textContent).toContain("arction.yaml not found");
+    // Previously loaded Architecture Project stays visible
+    expect(
+      screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(openBanner).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("desktop-open-error-banner")).toBeNull();
+
+    cleanup();
+
+    // Failing initial CLI path keeps the path populated in the empty-state input for retry
+    const failedBackend = createFakeBackend({
+      initialPath: "/tmp/missing-project",
+      snapshot: initialSnapshot,
+    });
+    failedBackend.openProjectMock.mockRejectedValueOnce({
+      code: "invalid_project_path",
+      message: "Architecture Project directory '/tmp/missing-project' does not exist",
+    });
+
+    render(<App backend={failedBackend.backend} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "/tmp/missing-project",
+      );
+    });
+    const pathInput = screen.getByLabelText(
+      "Architecture Project Path",
+    ) as HTMLInputElement;
+    expect(pathInput.value).toBe("/tmp/missing-project");
+  });
+
+  it("ignores stale reload events from other projects and sanitizes removed Domain filters on live reload", async () => {
+    const initialBundle = createDesktopFixtureBundle();
+    const snapshot: DesktopProjectSnapshot = {
+      project_path: "/workspace/project-b",
+      bundle: initialBundle,
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/project-b",
+      },
+      loaded_at_ms: 1735036800000,
+    };
+
+    const { backend, emitReload } = createFakeBackend({
+      initialPath: "/workspace/project-b",
+      snapshot,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+      ).toBeTruthy();
+    });
+
+    // Stale events belonging to a different project must be ignored
+    const otherProjectBundle = createDesktopFixtureBundle({
+      project: {
+        id: "other-proj",
+        name: "Stale Project A",
+        description: null,
+      },
+    });
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["logical/stale.yaml"],
+        snapshot: {
+          project_path: "/workspace/project-a",
+          bundle: otherProjectBundle,
+          git_status: snapshot.git_status,
+          loaded_at_ms: 1735036801000,
+        },
+      });
+      emitReload({
+        kind: "reload_error",
+        project_path: "/workspace/project-a",
+        message: "Stale parse error from project A",
+        diagnostics: [],
+        git_status: snapshot.git_status,
+        changed_paths: ["arction.yaml"],
+      });
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("desktop-reload-error-banner")).toBeNull();
+
+    // Filter by domain-adas, then live-reload a model where domain-adas was removed
+    const domainSelect = screen.getByLabelText("Domain Filter") as HTMLSelectElement;
+    fireEvent.change(domainSelect, { target: { value: "domain-adas" } });
+    expect(domainSelect.value).toBe("domain-adas");
+
+    const renamedDomainBundle = createDesktopFixtureBundle();
+    renamedDomainBundle.model.domains = renamedDomainBundle.model.domains.filter(
+      (d) => d.id !== "domain-adas",
+    );
+
+    act(() => {
+      emitReload({
+        kind: "reloaded",
+        changed_paths: ["teams.yaml"],
+        snapshot: {
+          project_path: "/workspace/project-b",
+          bundle: renamedDomainBundle,
+          git_status: snapshot.git_status,
+          loaded_at_ms: 1735036802000,
+        },
+      });
+    });
+
+    // Stale filter clears back to "All Domains" so the Explorer does not blank out
+    expect(
+      (screen.getByLabelText("Domain Filter") as HTMLSelectElement).value,
+    ).toBe("");
+    const explorer = screen.getByTestId("search-results");
+    expect(within(explorer).getByText("Central Compute Unit")).toBeTruthy();
   });
 });

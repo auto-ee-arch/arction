@@ -1,73 +1,18 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
+import {
+  buildCli,
+  fixtureRoot,
+  startStaticServer,
+  workspaceRoot,
+  type StaticServer,
+} from "./helpers";
 
 const pagesDistDir = path.join(workspaceRoot, "apps/pages/dist");
-
-const MIME_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
-interface StaticServer {
-  baseUrl: string;
-  close: () => Promise<void>;
-}
-
-async function startStaticServer(rootDir: string): Promise<StaticServer> {
-  const server = http.createServer((req, res) => {
-    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-    const relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
-    const targetPath = path.resolve(rootDir, relPath || "index.html");
-
-    if (!targetPath.startsWith(path.resolve(rootDir))) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    const filePath =
-      fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()
-        ? path.join(targetPath, "index.html")
-        : targetPath;
-
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      res.writeHead(404);
-      res.end("Not Found");
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-    });
-    fs.createReadStream(filePath).pipe(res);
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-
-  const address = server.address() as AddressInfo;
-  return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
-}
 
 interface CompiledModelSummary {
   project: { id: string; name: string };

@@ -9,6 +9,7 @@ import { PowerTopologyView } from "./PowerTopologyView";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
 import type { PagesModelBundle } from "./types";
+import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
@@ -102,16 +103,24 @@ export function ArctionShell({
 
   const displayName = model?.project.name ?? projectName;
   const modeLabel = mode === "readonly" ? "Read-Only Viewer" : "Desktop IDE";
+  const topbarBrand = (
+    <div className="arction-topbar__brand">
+      <img
+        src={arctionLogo}
+        alt="Arction logo"
+        className="arction-brand-logo"
+        width={26}
+        height={26}
+      />
+      <h1>{displayName}</h1>
+      <p className="arction-mode-pill">Mode: {modeLabel}</p>
+    </div>
+  );
 
   if (!model) {
     return (
       <main className="arction-shell" data-arction-mode={mode}>
-        <header className="arction-topbar">
-          <div className="arction-topbar__brand">
-            <h1>{displayName}</h1>
-            <p className="arction-mode-pill">Mode: {modeLabel}</p>
-          </div>
-        </header>
+        <header className="arction-topbar">{topbarBrand}</header>
         <div className="arction-empty-state">
           {loading ? (
             <p>Loading architecture model…</p>
@@ -133,10 +142,7 @@ export function ArctionShell({
   return (
     <main className="arction-shell" data-arction-mode={mode}>
       <header className="arction-topbar">
-        <div className="arction-topbar__brand">
-          <h1>{displayName}</h1>
-          <p className="arction-mode-pill">Mode: {modeLabel}</p>
-        </div>
+        {topbarBrand}
 
         <div className="arction-toolbar" role="region" aria-label="Search and Filters">
           <input

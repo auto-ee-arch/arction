@@ -6,12 +6,15 @@ import {
   ReactFlow,
   type Connection,
   type EdgeTypes,
-  type NodeChange,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
 import {
   applyAllocationHighlights,
   buildAllocationGraph,
@@ -368,9 +371,12 @@ export function AllocationLoadView({
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
   const [showAllInterfaceEdges, setShowAllInterfaceEdges] = useState(false);
-  const [dragPositions, setDragPositions] = useState<
-    Record<string, { x: number; y: number }>
-  >({});
+  const {
+    handleNodesChange,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<AllocationFlowNode>(readonly);
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -388,11 +394,13 @@ export function AllocationLoadView({
     edges: AllocationFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
   });
 
   useEffect(() => {
@@ -400,30 +408,32 @@ export function AllocationLoadView({
     void layoutAllocationGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setDragPositions({});
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setDragPositions({});
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
   const displayedGraph = useMemo(() => {
     const highlighted = applyAllocationHighlights(
@@ -433,24 +443,13 @@ export function AllocationLoadView({
       traceChain,
       showAllInterfaceEdges,
     );
-    return {
-      ...highlighted,
-      nodes: highlighted.nodes.map((node) => {
-        const draggable =
-          !readonly && !node.parentId && node.data.role !== "unallocated_group";
-        const pos = !readonly ? dragPositions[node.id] : undefined;
-        return {
-          ...node,
-          draggable,
-          ...(pos
-            ? {
-                position: pos,
-                data: { ...node.data, layoutX: pos.x, layoutY: pos.y },
-              }
-            : {}),
-        };
-      }),
-    };
+    const nodes = decorateNodes(
+      highlighted.nodes,
+      (node) =>
+        !readonly && !node.parentId && node.data.role !== "unallocated_group",
+    );
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
   }, [
     layoutState,
     filter.query,
@@ -458,24 +457,9 @@ export function AllocationLoadView({
     traceChain,
     showAllInterfaceEdges,
     readonly,
-    dragPositions,
+    decorateNodes,
+    decorateEdgesForDrag,
   ]);
-
-  const handleNodesChange = (changes: NodeChange<AllocationFlowNode>[]) => {
-    if (readonly) return;
-    const positionUpdates: Record<string, { x: number; y: number }> = {};
-    for (const change of changes) {
-      if (change.type === "position" && change.position) {
-        positionUpdates[change.id] = {
-          x: Math.round(change.position.x),
-          y: Math.round(change.position.y),
-        };
-      }
-    }
-    if (Object.keys(positionUpdates).length > 0) {
-      setDragPositions((prev) => ({ ...prev, ...positionUpdates }));
-    }
-  };
 
   const handleNodeDragStop = (
     _event: unknown,
@@ -595,6 +579,10 @@ export function AllocationLoadView({
         >
           <Background color="#334155" gap={20} />
           <Controls showInteractive={!readonly} />
+          <NodeInternalsSync
+            nodeIds={layoutState.nodes.map((n) => n.id)}
+            revision={layoutState.revision}
+          />
         </ReactFlow>
         <EdgeTooltip tooltip={edgeTooltip} />
       </div>

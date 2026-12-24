@@ -6,7 +6,6 @@ import {
   ReactFlow,
   type Connection,
   type EdgeTypes,
-  type NodeChange,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
@@ -18,6 +17,10 @@ import {
   type EdgeTooltipContent,
   type EdgeTooltipState,
 } from "./EdgeTooltip";
+import {
+  NodeInternalsSync,
+  useInteractiveFlowNodes,
+} from "./flowInteraction";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import { statusBadgeClass } from "./format";
 import {
@@ -176,9 +179,12 @@ export function LogicalInterfacesView({
 }: LogicalInterfacesViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
-  const [dragPositions, setDragPositions] = useState<
-    Record<string, { x: number; y: number }>
-  >({});
+  const {
+    handleNodesChange,
+    resetDragState,
+    decorateNodes,
+    decorateEdgesForDrag,
+  } = useInteractiveFlowNodes<LogicalFlowNode>(readonly);
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -196,11 +202,13 @@ export function LogicalInterfacesView({
     edges: LogicalFlowEdge[];
     ready: boolean;
     error: string | null;
+    revision: number;
   }>({
     nodes: [],
     edges: [],
     ready: false,
     error: null,
+    revision: 0,
   });
 
   useEffect(() => {
@@ -208,30 +216,32 @@ export function LogicalInterfacesView({
     void layoutLogicalGraph(graphInput, layoutOverride)
       .then((result) => {
         if (!cancelled) {
-          setDragPositions({});
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: result.nodes,
             edges: result.edges,
             ready: true,
             error: null,
-          });
+            revision: prev.revision + 1,
+          }));
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setDragPositions({});
-          setLayoutState({
+          resetDragState();
+          setLayoutState((prev) => ({
             nodes: graphInput.nodes,
             edges: graphInput.edges,
             ready: true,
             error: err instanceof Error ? err.message : String(err),
-          });
+            revision: prev.revision + 1,
+          }));
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [graphInput, layoutOverride]);
+  }, [graphInput, layoutOverride, resetDragState]);
 
   const displayedGraph = useMemo(() => {
     const highlighted = applyLogicalHighlights(
@@ -240,38 +250,17 @@ export function LogicalInterfacesView({
       selectedEntityId,
       traceChain,
     );
-    if (readonly || Object.keys(dragPositions).length === 0) {
-      return highlighted;
-    }
-    return {
-      ...highlighted,
-      nodes: highlighted.nodes.map((node) => {
-        const pos = dragPositions[node.id];
-        if (!pos) return node;
-        return {
-          ...node,
-          position: pos,
-          data: { ...node.data, layoutX: pos.x, layoutY: pos.y },
-        };
-      }),
-    };
-  }, [layoutState, filter.query, selectedEntityId, traceChain, readonly, dragPositions]);
-
-  const handleNodesChange = (changes: NodeChange<LogicalFlowNode>[]) => {
-    if (readonly) return;
-    const positionUpdates: Record<string, { x: number; y: number }> = {};
-    for (const change of changes) {
-      if (change.type === "position" && change.position) {
-        positionUpdates[change.id] = {
-          x: Math.round(change.position.x),
-          y: Math.round(change.position.y),
-        };
-      }
-    }
-    if (Object.keys(positionUpdates).length > 0) {
-      setDragPositions((prev) => ({ ...prev, ...positionUpdates }));
-    }
-  };
+    const nodes = decorateNodes(highlighted.nodes);
+    const edges = decorateEdgesForDrag(highlighted.edges, nodes);
+    return { nodes, edges };
+  }, [
+    layoutState,
+    filter.query,
+    selectedEntityId,
+    traceChain,
+    decorateNodes,
+    decorateEdgesForDrag,
+  ]);
 
   const handleNodeDragStop = (
     _event: unknown,
@@ -356,6 +345,10 @@ export function LogicalInterfacesView({
       >
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />
+        <NodeInternalsSync
+          nodeIds={layoutState.nodes.map((n) => n.id)}
+          revision={layoutState.revision}
+        />
       </ReactFlow>
       <EdgeTooltip tooltip={edgeTooltip} />
     </div>

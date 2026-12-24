@@ -365,6 +365,14 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByRole("tab", { name: "Logical Interfaces" }).click();
       const perceptionNode = page.getByTestId("rf-node-fn-perception");
       await perceptionNode.waitFor();
+      await page.locator(".react-flow__edge-path").first().waitFor({
+        state: "attached",
+      });
+      const edgeCountBeforeDrag = await page
+        .locator(".react-flow__edge-path")
+        .count();
+      expect(edgeCountBeforeDrag).toBeGreaterThan(0);
+
       const box = await perceptionNode.boundingBox();
       expect(box).not.toBeNull();
 
@@ -373,6 +381,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.mouse.move(box!.x + box!.width / 2 + 120, box!.y + 90, {
         steps: 8,
       });
+      // Edges MUST stay visible even mid-drag!
+      expect(
+        await page.locator(".react-flow__edge-path").count(),
+      ).toBe(edgeCountBeforeDrag);
       await page.mouse.up();
 
       const logicalLayoutPath = path.join(
@@ -385,6 +397,15 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         );
         return el?.getAttribute("data-layout-source") === "override";
       });
+      // Edges MUST remain visible immediately after drag without switching tabs!
+      expect(
+        await page.locator(".react-flow__edge-path").count(),
+      ).toBe(edgeCountBeforeDrag);
+      const pathD = await page
+        .locator(".react-flow__edge-path")
+        .first()
+        .getAttribute("d");
+      expect(pathD).toBeTruthy();
       expect(fs.existsSync(logicalLayoutPath)).toBe(true);
       const layoutYaml = fs.readFileSync(logicalLayoutPath, "utf-8");
       expect(layoutYaml).toContain("fn-perception:");

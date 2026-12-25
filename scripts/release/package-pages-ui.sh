@@ -68,9 +68,7 @@ cp -R "${DIST_DIR}/." "$STAGE_DIR/"
 # Exclude any development placeholder model.json so consumer sites always compile fresh model.json
 rm -f "${STAGE_DIR}/model.json"
 
-for doc in LICENSE COMMERCIAL_LICENSE.md; do
-  cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
-done
+stage_license_files "$REPO_ROOT" "$STAGE_DIR"
 
 (
   cd "$STAGE_DIR"

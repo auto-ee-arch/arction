@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
-import { workspaceRoot } from "./helpers";
+import { stageReleaseFixture, workspaceRoot } from "./helpers";
 
 const installers = [
   ["linux", "appimage", "AppImage"],
@@ -87,15 +87,7 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
   const step = build.steps.find((s: { run?: string }) => s.run?.includes("tauri build"));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-tag-"));
   try {
-    fs.cpSync(path.join(workspaceRoot, "scripts/release"), path.join(tmp, "scripts/release"), { recursive: true });
-    for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
-      fs.copyFileSync(path.join(workspaceRoot, doc), path.join(tmp, doc));
-    }
-    fs.mkdirSync(path.join(tmp, "apps/desktop/src-tauri"), { recursive: true });
-    fs.copyFileSync(
-      path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
-      path.join(tmp, "apps/desktop/src-tauri/tauri.conf.json"),
-    );
+    stageReleaseFixture(tmp);
     for (const row of build.strategy.matrix.include) {
       expect(step.env?.TARGET_OS).toBe("${{ matrix.os }}");
       expect(step.env?.TARGET_ARCH).toBe("${{ matrix.arch }}");
@@ -140,16 +132,8 @@ it("enforces LF line endings for shell scripts and handles CRLF desktop installe
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-crlf-"));
   try {
+    stageReleaseFixture(tmp);
     const scriptsDir = path.join(tmp, "scripts/release");
-    fs.cpSync(path.join(workspaceRoot, "scripts/release"), scriptsDir, { recursive: true });
-    for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
-      fs.copyFileSync(path.join(workspaceRoot, doc), path.join(tmp, doc));
-    }
-    fs.mkdirSync(path.join(tmp, "apps/desktop/src-tauri"), { recursive: true });
-    fs.copyFileSync(
-      path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
-      path.join(tmp, "apps/desktop/src-tauri/tauri.conf.json"),
-    );
     // Simulate a Windows runner emitting CRLF from desktop_installers()
     const commonPath = path.join(scriptsDir, "common.sh");
     const commonSource = fs.readFileSync(commonPath, "utf8");

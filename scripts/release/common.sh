@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # Shared helpers for arction-cli release packaging and checksum scripts.
 
+REQUIRED_LICENSE_FILES=(LICENSE COMMERCIAL_LICENSE.md)
+
 normalize_release_version() {
   local raw="${1:-}"
-  local version="$raw"
+  local version="${raw%$'\r'}"
   version="${version#"${version%%[![:blank:]]*}"}"
   version="${version%"${version##*[![:blank:]]}"}"
   local lower_version
-  lower_version="$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')"
+  lower_version="$(LC_ALL=C printf '%s' "$version" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
   if [[ -z "$version" || "$lower_version" == "latest" ]]; then
     echo "ERROR: release version must be a pinned release tag (e.g. v0.4.0), got '${version}'" >&2
     return 1
   fi
-  if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$version" == *".."* ]]; then
+  if ! ( export LC_ALL=C; [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ && "$version" != *".."* ]] ); then
     echo "ERROR: release version '${version}' contains disallowed characters" >&2
     return 1
   fi
-  if [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]]; then
+  if ( export LC_ALL=C; [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]] ); then
     version="v${version}"
   fi
   printf '%s' "$version"
@@ -25,12 +27,89 @@ normalize_release_version() {
 require_license_files() {
   local repo_root="$1"
   local doc
-  for doc in LICENSE COMMERCIAL_LICENSE.md; do
+  for doc in "${REQUIRED_LICENSE_FILES[@]}"; do
     if [[ ! -s "${repo_root}/${doc}" ]]; then
       echo "ERROR: required license file missing or empty at '${repo_root}/${doc}'" >&2
       return 1
     fi
   done
+}
+
+stage_license_files() {
+  local repo_root="$1"
+  local stage_dir="$2"
+  require_license_files "$repo_root"
+  local doc
+  for doc in "${REQUIRED_LICENSE_FILES[@]}"; do
+    cp "${repo_root}/${doc}" "${stage_dir}/${doc}"
+  done
+}
+
+require_desktop_license_bundle() {
+  local repo_root="$1"
+  local tauri_conf="${repo_root}/apps/desktop/src-tauri/tauri.conf.json"
+  if [[ ! -f "$tauri_conf" ]]; then
+    echo "ERROR: missing desktop bundle config at '${tauri_conf}'" >&2
+    return 1
+  fi
+  local conf_arg="$tauri_conf"
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      conf_arg="$(to_windows_path "$tauri_conf")"
+      ;;
+  esac
+  if ! command -v node >/dev/null 2>&1; then
+    echo "ERROR: node is required to validate ${tauri_conf}" >&2
+    return 1
+  fi
+  node - "$conf_arg" "${REQUIRED_LICENSE_FILES[@]}" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const [confPath, ...required] = process.argv.slice(2);
+const confDir = path.dirname(confPath);
+let conf;
+try {
+  conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+} catch (err) {
+  console.error(`ERROR: failed to parse ${confPath}: ${err.message}`);
+  process.exit(1);
+}
+const bundle = conf?.bundle ?? {};
+if (!bundle.licenseFile || typeof bundle.licenseFile !== "string") {
+  console.error(`ERROR: ${confPath} must configure bundle.licenseFile`);
+  process.exit(1);
+}
+const licenseFilePath = path.resolve(confDir, bundle.licenseFile);
+if (!fs.existsSync(licenseFilePath) || fs.statSync(licenseFilePath).size === 0) {
+  console.error(`ERROR: bundle.licenseFile target missing or empty at ${licenseFilePath}`);
+  process.exit(1);
+}
+const resources = bundle.resources;
+const bundled = new Set();
+if (Array.isArray(resources)) {
+  for (const entry of resources) {
+    if (typeof entry !== "string") continue;
+    const resolved = path.resolve(confDir, entry);
+    if (fs.existsSync(resolved) && fs.statSync(resolved).size > 0) {
+      bundled.add(path.basename(resolved));
+    }
+  }
+} else if (resources && typeof resources === "object") {
+  for (const [src, dst] of Object.entries(resources)) {
+    if (typeof dst !== "string") continue;
+    const resolved = path.resolve(confDir, src);
+    if (fs.existsSync(resolved) && fs.statSync(resolved).size > 0) {
+      bundled.add(path.basename(dst));
+    }
+  }
+}
+for (const doc of required) {
+  if (!bundled.has(doc)) {
+    console.error(`ERROR: ${confPath} bundle.resources must include '${doc}'`);
+    process.exit(1);
+  }
+}
+JS
 }
 
 to_windows_path() {

@@ -50,12 +50,7 @@ source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
 require_license_files "$REPO_ROOT"
-
-TAURI_CONF="${REPO_ROOT}/apps/desktop/src-tauri/tauri.conf.json"
-if [[ ! -f "$TAURI_CONF" ]] || ! grep -Fq '"LICENSE"' "$TAURI_CONF" || ! grep -Fq '"COMMERCIAL_LICENSE.md"' "$TAURI_CONF"; then
-  echo "ERROR: ${TAURI_CONF} must bundle LICENSE and COMMERCIAL_LICENSE.md" >&2
-  exit 1
-fi
+require_desktop_license_bundle "$REPO_ROOT"
 
 if [[ -z "$TARGET_OS" || -z "$TARGET_ARCH" || -z "$BUNDLE_DIR" || -z "$OUT_DIR" ]]; then
   echo "ERROR: --version, --os, --arch, --bundle-dir, and --out-dir are required" >&2

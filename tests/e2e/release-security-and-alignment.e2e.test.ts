@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { workspaceRoot } from "./helpers";
+import {
+  buildCli,
+  buildIsolatedStepEnv,
+  parseGithubOutputs,
+  stageReleaseFixture,
+  workspaceRoot,
+} from "./helpers";
 
 interface WorkflowStep {
   id?: string;
@@ -17,37 +23,44 @@ interface WorkflowStep {
 
 interface WorkflowJob {
   name?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   permissions?: Record<string, string>;
   steps?: WorkflowStep[];
 }
 
 interface WorkflowDoc {
-  permissions?: Record<string, string>;
-  jobs?: Record<string, WorkflowJob>;
-}
-
-interface ReusableWorkflowDoc extends WorkflowDoc {
   on?: {
     workflow_call?: {
       inputs?: Record<string, { default?: unknown; description?: string }>;
     };
   };
+  permissions?: Record<string, string>;
+  jobs?: Record<string, WorkflowJob>;
 }
 
-function loadWorkflow(relativePath: string): ReusableWorkflowDoc {
-  const workflowPath = path.join(workspaceRoot, relativePath);
-  return parseYaml(fs.readFileSync(workflowPath, "utf-8")) as ReusableWorkflowDoc;
+interface WorkflowStepTarget {
+  workflowPath: string;
+  jobId: string;
+  stepId: string;
 }
 
-function parseGithubOutputs(outputFile: string): Record<string, string> {
-  if (!fs.existsSync(outputFile)) return {};
-  const outputs: Record<string, string> = {};
-  for (const line of fs.readFileSync(outputFile, "utf-8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const eq = line.indexOf("=");
-    if (eq > 0) outputs[line.slice(0, eq)] = line.slice(eq + 1);
-  }
-  return outputs;
+const VERSION_RESOLVE_TARGETS: readonly WorkflowStepTarget[] = [
+  {
+    workflowPath: ".github/workflows/pr-review.yml",
+    jobId: "review",
+    stepId: "resolve-artifact",
+  },
+  {
+    workflowPath: ".github/workflows/deploy-pages.yml",
+    jobId: "build",
+    stepId: "resolve-artifacts",
+  },
+];
+
+function loadWorkflow(filePath: string): WorkflowDoc {
+  const fullPath = path.isAbsolute(filePath) ? filePath : path.join(workspaceRoot, filePath);
+  return parseYaml(fs.readFileSync(fullPath, "utf-8")) as WorkflowDoc;
 }
 
 function runCommonNormalize(rawVersion: string): { status: number | null; stdout: string; stderr: string } {
@@ -69,14 +82,12 @@ function runCommonNormalize(rawVersion: string): { status: number | null; stdout
 }
 
 function runWorkflowResolveVersion(
-  workflowPath: string,
-  jobId: string,
-  stepId: string,
+  target: WorkflowStepTarget,
   rawVersion: string,
 ): { status: number | null; version?: string; stderr: string } {
-  const workflow = loadWorkflow(workflowPath);
-  const step = workflow.jobs?.[jobId]?.steps?.find((s) => s.id === stepId);
-  expect(step?.run, `missing step '${stepId}' in ${workflowPath}`).toBeDefined();
+  const workflow = loadWorkflow(target.workflowPath);
+  const step = workflow.jobs?.[target.jobId]?.steps?.find((s) => s.id === target.stepId);
+  expect(step?.run, `missing step '${target.stepId}' in ${target.workflowPath}`).toBeDefined();
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ver-parity-"));
   const outputFile = path.join(tmpDir, "github_output");
@@ -84,14 +95,12 @@ function runWorkflowResolveVersion(
   try {
     const res = spawnSync("bash", ["-euo", "pipefail", "-c", step!.run!], {
       cwd: workspaceRoot,
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: outputFile,
+      env: buildIsolatedStepEnv(outputFile, {
         ARCTION_VERSION: rawVersion,
         ARCTION_RELEASE_BASE_URL: "https://github.com/auto-ee-arch/arction/releases/download",
         ARCTION_TARGET_OS: "linux",
         ARCTION_TARGET_ARCH: "x86_64",
-      },
+      }),
       encoding: "utf-8",
     });
     const outputs = parseGithubOutputs(outputFile);
@@ -129,6 +138,16 @@ describe("release.yml least-privilege permissions and injection-safe shell steps
         ).not.toMatch(/\$\{\{/);
       }
     }
+
+    const desktopBuildStep = jobs["build-desktop"]?.steps?.find((s) =>
+      s.run?.includes("tauri build"),
+    );
+    expect(desktopBuildStep?.run).toBeDefined();
+    const runScript = desktopBuildStep!.run!;
+    const licenseCheckIdx = runScript.indexOf("require_desktop_license_bundle");
+    const tauriBuildIdx = runScript.indexOf("tauri build");
+    expect(licenseCheckIdx, "build-desktop must validate license bundle before tauri build").toBeGreaterThanOrEqual(0);
+    expect(licenseCheckIdx).toBeLessThan(tauriBuildIdx);
   });
 });
 
@@ -137,6 +156,7 @@ describe("release version allowlist and normalization parity", () => {
     ["v0.4.0", "v0.4.0"],
     ["0.4.0", "v0.4.0"],
     ["  v0.4.0  ", "v0.4.0"],
+    ["v0.4.0\r", "v0.4.0"],
     ["1.2", "v1.2"],
     ["v1.2", "v1.2"],
     ["1.2.3-rc.1", "v1.2.3-rc.1"],
@@ -159,7 +179,9 @@ describe("release version allowlist and normalization parity", () => {
     "v0.4.0'quoted'",
     'v0.4.0"quoted"',
     "v0.4.0\nINJECTED=1",
+    "v0.4.0\rINJECTED=1",
     "v0.4.0 extra",
+    "v0.4.0é",
     "../v0.4.0",
     "v0.4.0/sub",
     "-v0.4.0",
@@ -172,46 +194,23 @@ describe("release version allowlist and normalization parity", () => {
       expect(common.status, `common.sh failed for '${raw}': ${common.stderr}`).toBe(0);
       expect(common.stdout).toBe(expected);
 
-      const prReview = runWorkflowResolveVersion(
-        ".github/workflows/pr-review.yml",
-        "review",
-        "resolve-artifact",
-        raw,
-      );
-      expect(prReview.status, `pr-review.yml failed for '${raw}': ${prReview.stderr}`).toBe(0);
-      expect(prReview.version).toBe(expected);
-
-      const deployPages = runWorkflowResolveVersion(
-        ".github/workflows/deploy-pages.yml",
-        "build",
-        "resolve-artifacts",
-        raw,
-      );
-      expect(deployPages.status, `deploy-pages.yml failed for '${raw}': ${deployPages.stderr}`).toBe(0);
-      expect(deployPages.version).toBe(expected);
+      for (const target of VERSION_RESOLVE_TARGETS) {
+        const res = runWorkflowResolveVersion(target, raw);
+        expect(res.status, `${target.workflowPath} failed for '${raw}': ${res.stderr}`).toBe(0);
+        expect(res.version).toBe(expected);
+      }
     }
   });
 
-  it("rejects empty, unpinned latest, path-traversal, whitespace, and shell metacharacter tags across all three entrypoints", () => {
+  it("rejects empty, unpinned latest, non-ASCII, path-traversal, whitespace, and shell metacharacter tags across all three entrypoints", () => {
     for (const badTag of rejectedCases) {
       const common = runCommonNormalize(badTag);
       expect(common.status, `common.sh should reject '${badTag}'`).not.toBe(0);
 
-      const prReview = runWorkflowResolveVersion(
-        ".github/workflows/pr-review.yml",
-        "review",
-        "resolve-artifact",
-        badTag,
-      );
-      expect(prReview.status, `pr-review.yml should reject '${badTag}'`).not.toBe(0);
-
-      const deployPages = runWorkflowResolveVersion(
-        ".github/workflows/deploy-pages.yml",
-        "build",
-        "resolve-artifacts",
-        badTag,
-      );
-      expect(deployPages.status, `deploy-pages.yml should reject '${badTag}'`).not.toBe(0);
+      for (const target of VERSION_RESOLVE_TARGETS) {
+        const res = runWorkflowResolveVersion(target, badTag);
+        expect(res.status, `${target.workflowPath} should reject '${badTag}'`).not.toBe(0);
+      }
     }
   });
 });
@@ -238,13 +237,10 @@ describe("license packaging and desktop bundle configuration", () => {
     expect(bundle.resources && !Array.isArray(bundle.resources)).toBe(true);
     const resourceMap = bundle.resources as Record<string, string>;
     const entries = Object.entries(resourceMap);
-    const licenseEntry = entries.find(([, dst]) => dst === "LICENSE");
-    const commercialEntry = entries.find(([, dst]) => dst === "COMMERCIAL_LICENSE.md");
-    expect(licenseEntry, "bundle.resources must map LICENSE").toBeDefined();
-    expect(commercialEntry, "bundle.resources must map COMMERCIAL_LICENSE.md").toBeDefined();
-
-    for (const [src] of [licenseEntry!, commercialEntry!]) {
-      const resolvedSrc = path.resolve(tauriDir, src);
+    for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
+      const match = entries.find(([, dst]) => dst === doc);
+      expect(match, `bundle.resources must map ${doc}`).toBeDefined();
+      const resolvedSrc = path.resolve(tauriDir, match![0]);
       expect(fs.existsSync(resolvedSrc), `missing bundled resource source ${resolvedSrc}`).toBe(true);
       expect(fs.statSync(resolvedSrc).size).toBeGreaterThan(0);
     }
@@ -269,98 +265,57 @@ describe("license packaging and desktop bundle configuration", () => {
       fs.mkdirSync(fakePagesDist, { recursive: true });
       fs.writeFileSync(path.join(fakePagesDist, "index.html"), "<!doctype html><html></html>");
 
-      execFileSync(
-        "bash",
+      const packInvocations: string[][] = [
         [
           "scripts/release/package-cli.sh",
-          "--version",
-          "v0.4.0",
-          "--os",
-          "linux",
-          "--arch",
-          "x86_64",
-          "--binary",
-          fakeLinuxBin,
-          "--out-dir",
-          distDir,
+          "--version", "v0.4.0",
+          "--os", "linux",
+          "--arch", "x86_64",
+          "--binary", fakeLinuxBin,
+          "--out-dir", distDir,
         ],
-        { cwd: workspaceRoot },
-      );
-      execFileSync(
-        "bash",
         [
           "scripts/release/package-cli.sh",
-          "--version",
-          "v0.4.0",
-          "--os",
-          "windows",
-          "--arch",
-          "x86_64",
-          "--binary",
-          fakeWinBin,
-          "--out-dir",
-          distDir,
+          "--version", "v0.4.0",
+          "--os", "windows",
+          "--arch", "x86_64",
+          "--binary", fakeWinBin,
+          "--out-dir", distDir,
         ],
-        { cwd: workspaceRoot },
-      );
-      execFileSync(
-        "bash",
         [
           "scripts/release/package-pages-ui.sh",
-          "--version",
-          "v0.4.0",
-          "--dist-dir",
-          fakePagesDist,
-          "--out-dir",
-          distDir,
+          "--version", "v0.4.0",
+          "--dist-dir", fakePagesDist,
+          "--out-dir", distDir,
         ],
-        { cwd: workspaceRoot },
-      );
+      ];
+      for (const args of packInvocations) {
+        execFileSync("bash", args, { cwd: workspaceRoot });
+      }
 
-      const expectedLicense = fs.readFileSync(path.join(workspaceRoot, "LICENSE"), "utf-8");
-      const expectedCommercial = fs.readFileSync(
-        path.join(workspaceRoot, "COMMERCIAL_LICENSE.md"),
-        "utf-8",
-      );
+      const expectedDocs = ["LICENSE", "COMMERCIAL_LICENSE.md"].map((doc) => ({
+        doc,
+        content: fs.readFileSync(path.join(workspaceRoot, doc), "utf-8"),
+      }));
 
-      const linuxExtract = path.join(tmpDir, "extract-cli-linux");
-      fs.mkdirSync(linuxExtract, { recursive: true });
-      execFileSync("tar", [
-        "-xzf",
-        path.join(distDir, "arction-cli-v0.4.0-linux-x86_64.tar.gz"),
-        "-C",
-        linuxExtract,
-      ]);
-      expect(fs.readFileSync(path.join(linuxExtract, "LICENSE"), "utf-8")).toBe(expectedLicense);
-      expect(fs.readFileSync(path.join(linuxExtract, "COMMERCIAL_LICENSE.md"), "utf-8")).toBe(
-        expectedCommercial,
-      );
-
-      const winExtract = path.join(tmpDir, "extract-cli-win");
-      fs.mkdirSync(winExtract, { recursive: true });
-      execFileSync("unzip", [
-        "-q",
-        path.join(distDir, "arction-cli-v0.4.0-windows-x86_64.zip"),
-        "-d",
-        winExtract,
-      ]);
-      expect(fs.readFileSync(path.join(winExtract, "LICENSE"), "utf-8")).toBe(expectedLicense);
-      expect(fs.readFileSync(path.join(winExtract, "COMMERCIAL_LICENSE.md"), "utf-8")).toBe(
-        expectedCommercial,
-      );
-
-      const pagesExtract = path.join(tmpDir, "extract-pages");
-      fs.mkdirSync(pagesExtract, { recursive: true });
-      execFileSync("tar", [
-        "-xzf",
-        path.join(distDir, "arction-pages-ui-v0.4.0.tar.gz"),
-        "-C",
-        pagesExtract,
-      ]);
-      expect(fs.readFileSync(path.join(pagesExtract, "LICENSE"), "utf-8")).toBe(expectedLicense);
-      expect(fs.readFileSync(path.join(pagesExtract, "COMMERCIAL_LICENSE.md"), "utf-8")).toBe(
-        expectedCommercial,
-      );
+      const archives: Array<{ name: string; format: "tar" | "zip" }> = [
+        { name: "arction-cli-v0.4.0-linux-x86_64.tar.gz", format: "tar" },
+        { name: "arction-cli-v0.4.0-windows-x86_64.zip", format: "zip" },
+        { name: "arction-pages-ui-v0.4.0.tar.gz", format: "tar" },
+      ];
+      for (const [idx, archive] of archives.entries()) {
+        const extractDir = path.join(tmpDir, `extract-${idx}`);
+        fs.mkdirSync(extractDir, { recursive: true });
+        const archivePath = path.join(distDir, archive.name);
+        if (archive.format === "tar") {
+          execFileSync("tar", ["-xzf", archivePath, "-C", extractDir]);
+        } else {
+          execFileSync("unzip", ["-q", archivePath, "-d", extractDir]);
+        }
+        for (const { doc, content } of expectedDocs) {
+          expect(fs.readFileSync(path.join(extractDir, doc), "utf-8")).toBe(content);
+        }
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -370,22 +325,7 @@ describe("license packaging and desktop bundle configuration", () => {
     for (const missingFile of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
       const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-missing-license-"));
       try {
-        fs.cpSync(
-          path.join(workspaceRoot, "scripts/release"),
-          path.join(tmpRepo, "scripts/release"),
-          { recursive: true },
-        );
-        fs.mkdirSync(path.join(tmpRepo, "apps/desktop/src-tauri"), { recursive: true });
-        fs.copyFileSync(
-          path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
-          path.join(tmpRepo, "apps/desktop/src-tauri/tauri.conf.json"),
-        );
-
-        for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
-          if (doc !== missingFile) {
-            fs.copyFileSync(path.join(workspaceRoot, doc), path.join(tmpRepo, doc));
-          }
-        }
+        stageReleaseFixture(tmpRepo, { omitFiles: [missingFile] });
 
         const fakeBin = path.join(tmpRepo, "arction-cli");
         fs.writeFileSync(fakeBin, "#!/usr/bin/env bash\necho ok\n", { mode: 0o755 });
@@ -399,102 +339,172 @@ describe("license packaging and desktop bundle configuration", () => {
         fs.writeFileSync(path.join(fakeBundle, "deb", "Arction.deb"), "deb");
         const outDir = path.join(tmpRepo, "dist");
 
-        const cliRes = spawnSync(
-          "bash",
-          [
-            "scripts/release/package-cli.sh",
-            "--version",
-            "v0.4.0",
-            "--os",
-            "linux",
-            "--arch",
-            "x86_64",
-            "--binary",
-            fakeBin,
-            "--out-dir",
-            outDir,
-          ],
-          { cwd: tmpRepo, encoding: "utf-8" },
-        );
-        expect(cliRes.status, `package-cli.sh must fail when ${missingFile} is missing`).not.toBe(0);
-        expect(cliRes.stderr).toContain(missingFile);
+        const checks: Array<{ label: string; args: string[] }> = [
+          {
+            label: "package-cli.sh",
+            args: [
+              "scripts/release/package-cli.sh",
+              "--version", "v0.4.0",
+              "--os", "linux",
+              "--arch", "x86_64",
+              "--binary", fakeBin,
+              "--out-dir", outDir,
+            ],
+          },
+          {
+            label: "package-pages-ui.sh",
+            args: [
+              "scripts/release/package-pages-ui.sh",
+              "--version", "v0.4.0",
+              "--dist-dir", fakePages,
+              "--out-dir", outDir,
+            ],
+          },
+          {
+            label: "package-desktop.sh",
+            args: [
+              "scripts/release/package-desktop.sh",
+              "--version", "v0.4.0",
+              "--os", "linux",
+              "--arch", "x86_64",
+              "--bundle-dir", fakeBundle,
+              "--out-dir", outDir,
+            ],
+          },
+        ];
 
-        const pagesRes = spawnSync(
-          "bash",
-          [
-            "scripts/release/package-pages-ui.sh",
-            "--version",
-            "v0.4.0",
-            "--dist-dir",
-            fakePages,
-            "--out-dir",
-            outDir,
-          ],
-          { cwd: tmpRepo, encoding: "utf-8" },
-        );
-        expect(pagesRes.status, `package-pages-ui.sh must fail when ${missingFile} is missing`).not.toBe(0);
-        expect(pagesRes.stderr).toContain(missingFile);
-
-        const desktopRes = spawnSync(
-          "bash",
-          [
-            "scripts/release/package-desktop.sh",
-            "--version",
-            "v0.4.0",
-            "--os",
-            "linux",
-            "--arch",
-            "x86_64",
-            "--bundle-dir",
-            fakeBundle,
-            "--out-dir",
-            outDir,
-          ],
-          { cwd: tmpRepo, encoding: "utf-8" },
-        );
-        expect(desktopRes.status, `package-desktop.sh must fail when ${missingFile} is missing`).not.toBe(0);
-        expect(desktopRes.stderr).toContain(missingFile);
+        for (const check of checks) {
+          const res = spawnSync("bash", check.args, { cwd: tmpRepo, encoding: "utf-8" });
+          expect(res.status, `${check.label} must fail when ${missingFile} is missing`).not.toBe(0);
+          expect(res.stderr).toContain(missingFile);
+        }
       } finally {
         fs.rmSync(tmpRepo, { recursive: true, force: true });
       }
     }
   });
+
+  it("validates desktop tauri.conf.json structurally in package-desktop.sh (accepting array resources, rejecting stripped configs)", () => {
+    const runDesktopPackage = (
+      mutateConf: (confPath: string) => void,
+    ): { status: number | null; stderr: string } => {
+      const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-desktop-conf-"));
+      try {
+        stageReleaseFixture(tmpRepo);
+        mutateConf(path.join(tmpRepo, "apps/desktop/src-tauri/tauri.conf.json"));
+        const fakeBundle = path.join(tmpRepo, "bundle");
+        fs.mkdirSync(path.join(fakeBundle, "appimage"), { recursive: true });
+        fs.mkdirSync(path.join(fakeBundle, "deb"), { recursive: true });
+        fs.writeFileSync(path.join(fakeBundle, "appimage", "Arction.AppImage"), "appimage");
+        fs.writeFileSync(path.join(fakeBundle, "deb", "Arction.deb"), "deb");
+        const res = spawnSync(
+          "bash",
+          [
+            "scripts/release/package-desktop.sh",
+            "--version", "v0.4.0",
+            "--os", "linux",
+            "--arch", "x86_64",
+            "--bundle-dir", fakeBundle,
+            "--out-dir", path.join(tmpRepo, "dist"),
+          ],
+          { cwd: tmpRepo, encoding: "utf-8" },
+        );
+        return { status: res.status, stderr: res.stderr };
+      } finally {
+        fs.rmSync(tmpRepo, { recursive: true, force: true });
+      }
+    };
+
+    // Missing tauri.conf.json fails fast
+    const missingConf = runDesktopPackage((confPath) => fs.rmSync(confPath));
+    expect(missingConf.status).not.toBe(0);
+    expect(missingConf.stderr).toContain("tauri.conf.json");
+
+    // Stripping COMMERCIAL_LICENSE.md from bundle.resources fails even if mentioned in an unrelated field
+    const strippedResources = runDesktopPackage((confPath) => {
+      const conf = JSON.parse(fs.readFileSync(confPath, "utf-8")) as {
+        productName: string;
+        bundle: Record<string, unknown>;
+      };
+      conf.productName = "LICENSE COMMERCIAL_LICENSE.md";
+      conf.bundle.resources = { "../../../LICENSE": "LICENSE" };
+      fs.writeFileSync(confPath, JSON.stringify(conf, null, 2));
+    });
+    expect(strippedResources.status).not.toBe(0);
+    expect(strippedResources.stderr).toContain("COMMERCIAL_LICENSE.md");
+
+    // Missing bundle.licenseFile fails fast
+    const missingLicenseFile = runDesktopPackage((confPath) => {
+      const conf = JSON.parse(fs.readFileSync(confPath, "utf-8")) as {
+        bundle: Record<string, unknown>;
+      };
+      delete conf.bundle.licenseFile;
+      fs.writeFileSync(confPath, JSON.stringify(conf, null, 2));
+    });
+    expect(missingLicenseFile.status).not.toBe(0);
+    expect(missingLicenseFile.stderr).toContain("licenseFile");
+
+    // Valid Tauri array-form bundle.resources passes
+    const arrayResources = runDesktopPackage((confPath) => {
+      const conf = JSON.parse(fs.readFileSync(confPath, "utf-8")) as {
+        bundle: Record<string, unknown>;
+      };
+      conf.bundle.resources = ["../../../LICENSE", "../../../COMMERCIAL_LICENSE.md"];
+      fs.writeFileSync(confPath, JSON.stringify(conf, null, 2));
+    });
+    expect(arrayResources.status, arrayResources.stderr).toBe(0);
+  });
 });
 
 describe("cross-workflow pinned version alignment and README hygiene", () => {
-  const alignedVersion = "v0.4.0";
-
   it("aligns default and documented pinned release versions across reusable workflows, README, and sibling ee-arch-example2 when present", () => {
     const prReview = loadWorkflow(".github/workflows/pr-review.yml");
     const deployPages = loadWorkflow(".github/workflows/deploy-pages.yml");
 
-    const prDefault = prReview.on?.workflow_call?.inputs?.version?.default;
-    const pagesDefault = deployPages.on?.workflow_call?.inputs?.version?.default;
-    expect(prDefault).toBe(alignedVersion);
-    expect(pagesDefault).toBe(alignedVersion);
+    const canonicalVersion = String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
+    expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
+    expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
+
+    const assertAllWorkflowRefsMatch = (content: string, sourceLabel: string) => {
+      const matches = Array.from(
+        content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
+      );
+      expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
+      for (const match of matches) {
+        expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
+      }
+    };
 
     const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf-8");
-    expect(readme).toContain(`auto-ee-arch/arction/.github/workflows/pr-review.yml@${alignedVersion}`);
-    expect(readme).toContain(`auto-ee-arch/arction/.github/workflows/deploy-pages.yml@${alignedVersion}`);
-    expect(readme).toContain(`arction-pages-ui-${alignedVersion}.tar.gz`);
-    expect(readme).not.toMatch(/pr-review\.yml@v0\.[123]\.0/);
-    expect(readme).not.toMatch(/deploy-pages\.yml@v0\.[123]\.0/);
+    assertAllWorkflowRefsMatch(readme, "arction/README.md");
+    expect(readme).toContain(`arction-pages-ui-${canonicalVersion}.tar.gz`);
 
     const exampleRepo =
-      process.env.ARCTION_EXAMPLE_REPO ?? path.resolve(workspaceRoot, "../ee-arch-example2");
+      process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
     if (fs.existsSync(exampleRepo)) {
-      const examplePr = fs.readFileSync(
-        path.join(exampleRepo, ".github/workflows/pr-review.yml"),
-        "utf-8",
+      const examplePr = loadWorkflow(path.join(exampleRepo, ".github/workflows/pr-review.yml"));
+      const examplePages = loadWorkflow(path.join(exampleRepo, ".github/workflows/deploy-pages.yml"));
+
+      expect(examplePr.jobs?.["arction-review"]?.uses).toBe(
+        `auto-ee-arch/arction/.github/workflows/pr-review.yml@${canonicalVersion}`,
       );
-      const examplePages = fs.readFileSync(
-        path.join(exampleRepo, ".github/workflows/deploy-pages.yml"),
-        "utf-8",
+      expect(examplePr.jobs?.["arction-review"]?.with?.version).toBe(canonicalVersion);
+
+      expect(examplePages.jobs?.["arction-pages"]?.uses).toBe(
+        `auto-ee-arch/arction/.github/workflows/deploy-pages.yml@${canonicalVersion}`,
       );
-      expect(examplePr).toContain(`pr-review.yml@${alignedVersion}`);
-      expect(examplePr).toContain(`version: ${alignedVersion}`);
-      expect(examplePages).toContain(`deploy-pages.yml@${alignedVersion}`);
-      expect(examplePages).toContain(`version: ${alignedVersion}`);
+      expect(examplePages.jobs?.["arction-pages"]?.with?.version).toBe(canonicalVersion);
+
+      const exampleReadme = fs.readFileSync(path.join(exampleRepo, "README.md"), "utf-8");
+      assertAllWorkflowRefsMatch(exampleReadme, "ee-arch-example2/README.md");
+
+      const bin = buildCli();
+      const schemaCheck = spawnSync(
+        bin,
+        ["export-schema", "--out-dir", path.join(exampleRepo, ".arction/schemas"), "--check"],
+        { cwd: workspaceRoot, encoding: "utf-8" },
+      );
+      expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
     }
   });
 

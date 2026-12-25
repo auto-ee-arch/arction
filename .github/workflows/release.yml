@@ -207,6 +207,8 @@ jobs:
           set -euo pipefail
           source scripts/release/common.sh
           version="$(normalize_release_version "$RELEASE_VERSION")"
+          require_license_files "."
+          require_desktop_license_bundle "."
           targets="$(desktop_installers | tr -d '\r' | awk -v os="$TARGET_OS" -v arch="$TARGET_ARCH" \
             '$1 == os && $2 == arch { print $3 }' | paste -sd, -)"
           test -n "$targets"

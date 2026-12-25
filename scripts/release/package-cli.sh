@@ -89,9 +89,7 @@ if [[ "$TARGET_OS" == "linux" ]]; then
   chmod +x "${STAGE_DIR}/${BINARY_NAME}"
 fi
 
-for doc in LICENSE COMMERCIAL_LICENSE.md; do
-  cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
-done
+stage_license_files "$REPO_ROOT" "$STAGE_DIR"
 
 if [[ "$ARCHIVE_EXT" == "tar.gz" ]]; then
   (

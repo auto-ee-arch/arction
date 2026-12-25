@@ -59,18 +59,19 @@ jobs:
           set -euo pipefail
 
           version="${ARCTION_VERSION:-}"
+          version="${version%$'\r'}"
           version="${version#"${version%%[![:blank:]]*}"}"
           version="${version%"${version##*[![:blank:]]}"}"
-          lower_version="$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')"
+          lower_version="$(LC_ALL=C printf '%s' "$version" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
           if [[ -z "$version" || "$lower_version" == "latest" ]]; then
             echo "ERROR: version input must be a pinned release tag (e.g. v0.4.0), got '${version}'" >&2
             exit 1
           fi
-          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$version" == *".."* ]]; then
+          if ! ( export LC_ALL=C; [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ && "$version" != *".."* ]] ); then
             echo "ERROR: version input '${version}' contains disallowed characters" >&2
             exit 1
           fi
-          if [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]]; then
+          if ( export LC_ALL=C; [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]] ); then
             version="v${version}"
           fi
 

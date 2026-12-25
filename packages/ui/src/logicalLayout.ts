@@ -1,20 +1,18 @@
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
-import ELK from "elkjs/lib/elk.bundled.js";
+import { formatComputeDemand } from "./format";
+import { layoutLayeredElkGraph } from "./layeredElkLayout";
+import type { DynamicHandleSpec, RoutePoint } from "./orthogonalRouting";
 import {
-  buildClearOrthogonalRoute,
-  extractElkEdgeRoutes,
-  inferSideAndOffset,
-  pickOrthogonalLabelPoint,
-  polylineIntersectsObstacles,
-  type DynamicHandleSpec,
-  type RectBox,
-  type RoutePoint,
-} from "./orthogonalRouting";
-import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
+  matchesScope,
+  matchesSearchText,
+  resolveEntityOwner,
+  type ScopeCriteria,
+} from "./search";
 import {
   getDiagnosticStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
+  isActiveTraceRole,
   traceStrokeColor,
   worstStatus,
   type TraceabilityChain,
@@ -24,8 +22,6 @@ import type { CheckStatus, PagesModelBundle, ViewLayout } from "./types";
 
 const DEFAULT_FUNCTION_WIDTH = 248;
 const DEFAULT_FUNCTION_HEIGHT = 122;
-
-const elk = new ELK();
 
 export interface LogicalNodeData extends Record<string, unknown> {
   entityId: string;
@@ -86,17 +82,6 @@ function makeArrowMarker(color: string) {
   };
 }
 
-function matchesSearchText(
-  parts: Array<string | null | undefined>,
-  query: string,
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    return false;
-  }
-  return parts.join(" ").toLowerCase().includes(q);
-}
-
 function statusStrokeColor(status: CheckStatus): string {
   switch (status) {
     case "error":
@@ -106,22 +91,6 @@ function statusStrokeColor(status: CheckStatus): string {
     case "ok":
       return "#64748b";
   }
-}
-
-function formatDemandSummary(
-  demand?: {
-    cpu_cores?: number | null;
-    ram_mb?: number | null;
-    flash_mb?: number | null;
-    npu_tops?: number | null;
-  } | null,
-): string | undefined {
-  if (!demand) return undefined;
-  const parts: string[] = [];
-  if (demand.cpu_cores != null) parts.push(`${demand.cpu_cores}c`);
-  if (demand.ram_mb != null) parts.push(`${demand.ram_mb}MB`);
-  if (demand.npu_tops != null) parts.push(`${demand.npu_tops}T NPU`);
-  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 function formatCompactLogicalLabel(
@@ -292,7 +261,7 @@ function buildLogicalNodes(
       ? hostBudget?.partitions[alloc.partition]?.status
       : hostBudget?.status;
     const status = worstStatus(getDiagnosticStatus(bundle, fn.id), hostStatus);
-    const demandSummary = formatDemandSummary(fn.compute_demand);
+    const demandSummary = formatComputeDemand(fn.compute_demand);
     const estimatedHeight =
       DEFAULT_FUNCTION_HEIGHT +
       (fn.name.length > 26 ? 22 : 0) +
@@ -337,12 +306,7 @@ export function applyLogicalHighlights(
 
   const nodes = layout.nodes.map((node) => {
     const traceRole = getEntityTraceRole(node.id, traceChain);
-    const isTraceActive =
-      traceRole === "selected" ||
-      traceRole === "upstream" ||
-      traceRole === "downstream" ||
-      traceRole === "both" ||
-      traceRole === "related";
+    const isTraceActive = isActiveTraceRole(traceRole);
     const isHighlighted =
       selectedEntityId === node.id ||
       isTraceActive ||
@@ -378,12 +342,7 @@ export function applyLogicalHighlights(
     const entityId = data?.entityId ?? edge.id;
     const status: CheckStatus = data?.status ?? "ok";
     const traceRole = getEdgeTraceRole(entityId, edge.source, edge.target, traceChain);
-    const isTraceActive =
-      traceRole === "selected" ||
-      traceRole === "upstream" ||
-      traceRole === "downstream" ||
-      traceRole === "both" ||
-      traceRole === "related";
+    const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
       [
         entityId,
@@ -439,177 +398,17 @@ export async function layoutLogicalGraph(
   graph: LogicalGraphInput,
   layoutOverride?: ViewLayout | null,
 ): Promise<LogicalGraphLayout> {
-  if (graph.nodes.length === 0) {
-    return { nodes: [], edges: graph.edges };
-  }
-
-  const elkGraph = {
-    id: "logical-root",
-    layoutOptions: {
-      "elk.algorithm": "layered",
-      "elk.direction": "RIGHT",
-      "elk.edgeRouting": "ORTHOGONAL",
-      "elk.spacing.nodeNode": "68",
-      "elk.spacing.edgeNode": "28",
-      "elk.spacing.edgeEdge": "18",
-      "elk.layered.spacing.nodeNodeBetweenLayers": "220",
-      "elk.layered.spacing.edgeNodeBetweenLayers": "32",
-      "elk.layered.spacing.edgeEdgeBetweenLayers": "18",
-      "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
-      "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
-      "elk.randomSeed": "1",
-    },
-    children: graph.nodes.map((node) => ({
-      id: node.id,
-      width:
-        layoutOverride?.nodes[node.id]?.width ??
-        node.data.estimatedWidth ??
-        DEFAULT_FUNCTION_WIDTH,
-      height:
-        layoutOverride?.nodes[node.id]?.height ??
-        node.data.estimatedHeight ??
-        DEFAULT_FUNCTION_HEIGHT,
-    })),
-    edges: graph.edges.map((edge) => ({
-      id: edge.id,
-      sources: [edge.source],
-      targets: [edge.target],
-    })),
-  };
-
-  const laidOut = await elk.layout(elkGraph);
-  const autoCoords = new Map<string, { x: number; y: number }>();
-  for (const child of laidOut.children ?? []) {
-    autoCoords.set(child.id, {
-      x: Math.round(child.x ?? 0),
-      y: Math.round(child.y ?? 0),
-    });
-  }
-
-  const elkRoutes = extractElkEdgeRoutes(laidOut);
-  const nodeBoxes = new Map<string, RectBox>();
-  const handlesByNode = new Map<string, DynamicHandleSpec[]>();
-
-  const baseNodes: LogicalFlowNode[] = graph.nodes.map((node) => {
-    const override = layoutOverride?.nodes[node.id];
-    const auto = autoCoords.get(node.id) ?? { x: 0, y: 0 };
-    const x = override ? override.x : auto.x;
-    const y = override ? override.y : auto.y;
-    const width = override?.width ?? node.data.estimatedWidth;
-    const height = override?.height ?? node.data.estimatedHeight;
-    nodeBoxes.set(node.id, { id: node.id, x, y, width, height });
-    handlesByNode.set(node.id, []);
-
-    return {
-      ...node,
-      position: { x, y },
-      initialWidth: width,
-      initialHeight: height,
-      style: {
-        ...node.style,
-        width,
-        minHeight: height,
-        ...(override?.height !== undefined ? { height: override.height } : {}),
-      },
-      data: {
-        ...node.data,
-        layoutSource: override ? "override" : "auto",
-        layoutX: x,
-        layoutY: y,
-      },
-    };
+  return layoutLayeredElkGraph(graph, layoutOverride, {
+    rootId: "logical-root",
+    direction: "RIGHT",
+    spacingNodeNode: 68,
+    spacingBetweenLayers: 220,
+    defaultWidth: DEFAULT_FUNCTION_WIDTH,
+    defaultHeight: DEFAULT_FUNCTION_HEIGHT,
+    defaultSourceSide: Position.Right,
+    defaultTargetSide: Position.Left,
+    sourceHandlePrefix: "s-",
+    targetHandlePrefix: "t-",
+    computeLabelPoint: () => true,
   });
-
-  const allBoxes = Array.from(nodeBoxes.values());
-  const placedLabels: RoutePoint[] = [];
-
-  const routedEdges: LogicalFlowEdge[] = graph.edges.map((edge, idx) => {
-    const srcBox = nodeBoxes.get(edge.source);
-    const tgtBox = nodeBoxes.get(edge.target);
-    if (!srcBox || !tgtBox) {
-      return edge;
-    }
-
-    const srcOverridden = Boolean(layoutOverride?.nodes[edge.source]);
-    const tgtOverridden = Boolean(layoutOverride?.nodes[edge.target]);
-    const obstacles = allBoxes.filter(
-      (b) => b.id !== edge.source && b.id !== edge.target,
-    );
-
-    let routePoints =
-      !srcOverridden && !tgtOverridden ? elkRoutes.get(edge.id) : undefined;
-
-    if (!routePoints || polylineIntersectsObstacles(routePoints, obstacles, 3)) {
-      const startPt: RoutePoint = {
-        x: srcBox.x + srcBox.width,
-        y: srcBox.y + srcBox.height / 2,
-      };
-      const endPt: RoutePoint = {
-        x: tgtBox.x,
-        y: tgtBox.y + tgtBox.height / 2,
-      };
-      routePoints = buildClearOrthogonalRoute(
-        startPt,
-        endPt,
-        Position.Right,
-        Position.Left,
-        obstacles,
-        idx,
-      );
-    }
-
-    const startPt = routePoints[0];
-    const endPt = routePoints[routePoints.length - 1];
-    const srcSide = inferSideAndOffset(startPt, srcBox, Position.Right);
-    const tgtSide = inferSideAndOffset(endPt, tgtBox, Position.Left);
-
-    const srcHandleId = `s-${idx}`;
-    const tgtHandleId = `t-${idx}`;
-    handlesByNode.get(edge.source)?.push({
-      id: srcHandleId,
-      type: "source",
-      position: srcSide.side,
-      offsetPx: srcSide.offsetPx,
-    });
-    handlesByNode.get(edge.target)?.push({
-      id: tgtHandleId,
-      type: "target",
-      position: tgtSide.side,
-      offsetPx: tgtSide.offsetPx,
-    });
-
-    const labelPoint = pickOrthogonalLabelPoint(
-      routePoints,
-      allBoxes,
-      placedLabels,
-    );
-    placedLabels.push(labelPoint);
-
-    return {
-      ...edge,
-      type: "orthogonalElk",
-      sourceHandle: srcHandleId,
-      targetHandle: tgtHandleId,
-      data: edge.data
-        ? {
-            ...edge.data,
-            routePoints,
-            labelPoint,
-          }
-        : edge.data,
-    };
-  });
-
-  const positionedNodes = baseNodes.map((node) => ({
-    ...node,
-    data: {
-      ...node.data,
-      handles: handlesByNode.get(node.id) ?? [],
-    },
-  }));
-
-  return {
-    nodes: positionedNodes,
-    edges: routedEdges,
-  };
 }

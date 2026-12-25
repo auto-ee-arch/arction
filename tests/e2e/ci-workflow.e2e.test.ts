@@ -199,6 +199,10 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     expect(e2eJob["runs-on"]).toMatch(/^ubuntu-/);
 
     const rustCacheIdx = assertRustSetupOrder(e2eJob);
+    const rustCacheStep = e2eJob.steps?.[rustCacheIdx];
+    const cachedWorkspaces = String(rustCacheStep?.with?.workspaces ?? "");
+    expect(cachedWorkspaces).toContain(". -> target");
+    expect(cachedWorkspaces).toContain("apps/desktop/src-tauri -> target");
     const installIdx = assertPnpmSetupOrder(e2eJob);
 
     const buildCliIdx = findStepIndex(e2eJob, (s) =>

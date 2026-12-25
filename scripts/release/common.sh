@@ -121,6 +121,11 @@ to_windows_path() {
   fi
 }
 
+escape_ps_single_quotes() {
+  local sq="'"
+  printf '%s' "${1//"$sq"/"$sq$sq"}"
+}
+
 # Preserve the original tag for asset names. Tauri needs a numeric version
 # even for legacy tags. For non-numeric tags retain tauri.conf.json's version.
 desktop_version_config() {

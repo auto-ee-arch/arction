@@ -17,23 +17,28 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      VERSION="$2"
       shift 2
       ;;
     --os)
-      TARGET_OS="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      TARGET_OS="$2"
       shift 2
       ;;
     --arch)
-      TARGET_ARCH="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      TARGET_ARCH="$2"
       shift 2
       ;;
     --bundle-dir)
-      BUNDLE_DIR="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      BUNDLE_DIR="$2"
       shift 2
       ;;
     --out-dir)
-      OUT_DIR="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      OUT_DIR="$2"
       shift 2
       ;;
     *)

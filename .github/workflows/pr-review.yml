@@ -181,7 +181,10 @@ jobs:
             else
               win_archive="$(cygpath -w "${dl_dir}/${ARCTION_ASSET_NAME}" 2>/dev/null || printf '%s' "${dl_dir}/${ARCTION_ASSET_NAME}")"
               win_extract="$(cygpath -w "$extract_dir" 2>/dev/null || printf '%s' "$extract_dir")"
-              powershell.exe -NoProfile -Command "Expand-Archive -Path '${win_archive}' -DestinationPath '${win_extract}' -Force"
+              sq="'"
+              ps_archive="${win_archive//"$sq"/"$sq$sq"}"
+              ps_extract="${win_extract//"$sq"/"$sq$sq"}"
+              powershell.exe -NoProfile -Command "Expand-Archive -Path '${ps_archive}' -DestinationPath '${ps_extract}' -Force"
             fi
             cli_path="${extract_dir}/arction-cli.exe"
           else
@@ -244,7 +247,7 @@ jobs:
             set -e
             if [[ $codeowners_rc -eq 0 ]]; then
               codeowners_status="ok"
-            elif grep -Fq 'is out of date. Run `arction-cli sync-codeowners` to update it.' "$codeowners_stderr_path"; then
+            elif [[ $codeowners_rc -eq 2 ]]; then
               codeowners_status="out_of_date"
             else
               codeowners_status="error"

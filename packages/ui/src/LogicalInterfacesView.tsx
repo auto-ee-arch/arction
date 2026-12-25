@@ -1,27 +1,14 @@
 import {
-  Background,
-  Controls,
   Handle,
   Position,
-  ReactFlow,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  computeTooltipPosition,
-  EdgeTooltip,
-  type EdgeTooltipContent,
-  type EdgeTooltipState,
-} from "./EdgeTooltip";
-import {
-  type FlowActions,
-  NodeInternalsSync,
-  useInteractiveFlowNodes,
-} from "./flowInteraction";
-import { OrthogonalElkEdge } from "./OrthogonalEdge";
+import { useCallback, useMemo } from "react";
+import type { EdgeTooltipContent } from "./EdgeTooltip";
+import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
+import type { FlowActions } from "./flowInteraction";
 import { statusBadgeClass } from "./format";
 import {
   applyLogicalHighlights,
@@ -30,9 +17,10 @@ import {
   type LogicalFlowEdge,
   type LogicalFlowNode,
 } from "./logicalLayout";
+import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { PagesModelBundle, ViewLayout } from "./types";
 
 function LogicalFunctionCard({ data }: NodeProps<LogicalFlowNode>) {
   const classes = [
@@ -169,9 +157,6 @@ export function LogicalInterfacesView({
   onSaveNodeLayouts,
   onCanvasConnect,
 }: LogicalInterfacesViewProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
-
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
     [filter.domainId, filter.teamId],
@@ -183,63 +168,29 @@ export function LogicalInterfacesView({
   );
 
   const layoutOverride = model.layouts.logical ?? null;
-  const [layoutState, setLayoutState] = useState<{
-    nodes: LogicalFlowNode[];
-    edges: LogicalFlowEdge[];
-    ready: boolean;
-    error: string | null;
-    revision: number;
-  }>({
-    nodes: [],
-    edges: [],
-    ready: false,
-    error: null,
-    revision: 0,
-  });
+  const runLayout = useCallback(
+    (
+      graph: { nodes: LogicalFlowNode[]; edges: LogicalFlowEdge[] },
+      override?: ViewLayout | null,
+    ) => layoutLogicalGraph(graph, override),
+    [],
+  );
 
   const {
+    layoutState,
     handleNodesChange,
     handleConnect,
     handleNodeDragStop,
-    resetDragState,
     decorateNodes,
     decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<LogicalFlowNode>(readonly, layoutState.nodes, {
+  } = useAsyncFlowLayout<LogicalFlowNode, LogicalFlowEdge>({
+    graphInput,
+    layoutOverride,
+    layoutGraph: runLayout,
+    readonly,
     onSaveNodeLayouts,
     onCanvasConnect,
   });
-
-  useEffect(() => {
-    let cancelled = false;
-    void layoutLogicalGraph(graphInput, layoutOverride)
-      .then((result) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: result.nodes,
-            edges: result.edges,
-            ready: true,
-            error: null,
-            revision: prev.revision + 1,
-          }));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: graphInput.nodes,
-            edges: graphInput.edges,
-            ready: true,
-            error: err instanceof Error ? err.message : String(err),
-            revision: prev.revision + 1,
-          }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [graphInput, layoutOverride, resetDragState]);
 
   const displayedGraph = useMemo(() => {
     const highlighted = applyLogicalHighlights(
@@ -260,64 +211,22 @@ export function LogicalInterfacesView({
     decorateEdgesForDrag,
   ]);
 
-  const updateTooltipFromEvent = (
-    event: React.MouseEvent,
-    edge: LogicalFlowEdge,
-  ) => {
-    const rect = hostRef.current?.getBoundingClientRect();
-    const pos = rect
-      ? computeTooltipPosition(event.clientX, event.clientY, rect)
-      : { x: 16, y: 16 };
-    setEdgeTooltip({
-      content: buildLogicalEdgeTooltip(edge),
-      x: pos.x,
-      y: pos.y,
-    });
-  };
-
   return (
-    <div
-      ref={hostRef}
-      className="arction-canvas-host"
-      data-testid="logical-interfaces-view"
-      data-layout-ready={layoutState.ready ? "true" : "false"}
-    >
-      {layoutState.error && (
-        <div role="alert" className="arction-layout-error">
-          Auto-layout failed: {layoutState.error}
-        </div>
-      )}
-      <ReactFlow
-        nodes={displayedGraph.nodes}
-        edges={displayedGraph.edges}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        fitView
-        minZoom={0.15}
-        nodesDraggable={!readonly}
-        nodesConnectable={!readonly}
-        elementsSelectable
-        deleteKeyCode={null}
-        onNodesChange={handleNodesChange}
-        onNodeDragStop={handleNodeDragStop}
-        onConnect={handleConnect}
-        onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
-        onEdgeClick={(_event, edge) =>
-          onSelectEntity?.(edge.data?.entityId ?? edge.id)
-        }
-        onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
-        onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
-        onEdgeMouseLeave={() => setEdgeTooltip(null)}
-        onPaneClick={() => onSelectEntity?.(null)}
-      >
-        <Background color="#334155" gap={20} />
-        <Controls showInteractive={!readonly} />
-        <NodeInternalsSync
-          nodes={layoutState.nodes}
-          revision={layoutState.revision}
-        />
-      </ReactFlow>
-      <EdgeTooltip tooltip={edgeTooltip} />
-    </div>
+    <FlowCanvas
+      testId="logical-interfaces-view"
+      layoutState={layoutState}
+      nodes={displayedGraph.nodes}
+      edges={displayedGraph.edges}
+      nodeTypes={NODE_TYPES}
+      edgeTypes={EDGE_TYPES}
+      readonly={readonly}
+      onNodesChange={handleNodesChange}
+      onNodeDragStop={handleNodeDragStop}
+      onConnect={handleConnect}
+      onNodeClick={(node) => onSelectEntity?.(node.id)}
+      onEdgeClick={(edge) => onSelectEntity?.(edge.data?.entityId ?? edge.id)}
+      onPaneClick={() => onSelectEntity?.(null)}
+      buildEdgeTooltip={buildLogicalEdgeTooltip}
+    />
   );
 }

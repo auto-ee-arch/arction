@@ -1,15 +1,23 @@
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import ELK from "elkjs/lib/elk.bundled.js";
+import { formatComputeDemand } from "./format";
 import {
   buildClearOrthogonalRoute,
+  getAbsoluteNodeRect,
   type RectBox,
   type RoutePoint,
 } from "./orthogonalRouting";
-import { matchesScope, resolveEntityOwner, type ScopeCriteria } from "./search";
+import {
+  matchesScope,
+  matchesSearchText,
+  resolveEntityOwner,
+  type ScopeCriteria,
+} from "./search";
 import {
   getDiagnosticStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
+  isActiveTraceRole,
   traceStrokeColor,
   worstStatus,
   type TraceabilityChain,
@@ -144,17 +152,6 @@ function makeArrowMarker(color: string) {
   };
 }
 
-function matchesSearchText(
-  parts: Array<string | null | undefined>,
-  query: string,
-): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    return false;
-  }
-  return parts.join(" ").toLowerCase().includes(q);
-}
-
 function formatDimensions(
   dims?: Record<string, ComputeDimensionUtilization>,
 ): AllocationDimensionBar[] {
@@ -185,17 +182,6 @@ function formatDimensions(
       status: dim.status,
     };
   });
-}
-
-function formatFnDemand(fn: LogicalFunction): string | undefined {
-  const d = fn.compute_demand;
-  if (!d) return undefined;
-  const parts: string[] = [];
-  if (d.cpu_cores != null) parts.push(`${d.cpu_cores}c`);
-  if (d.ram_mb != null) parts.push(`${d.ram_mb}MB`);
-  if (d.flash_mb != null) parts.push(`${d.flash_mb}MB Fl`);
-  if (d.npu_tops != null) parts.push(`${d.npu_tops}T NPU`);
-  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 export function buildAllocationGraph(
@@ -247,7 +233,7 @@ export function buildAllocationGraph(
     a.id.localeCompare(b.id),
   );
 
-  // Collect integrated switch Nodes grouped by their parent_node host ECU
+  // Collect integrated switch Nodes grouped by their parent_node host Node
   const integratedSwitchesByHost = new Map<string, typeof sortedHardwareNodes>();
   const integratedSwitchIds = new Set<string>();
   for (const hwNode of sortedHardwareNodes) {
@@ -417,7 +403,7 @@ export function buildAllocationGraph(
               status: fnStatus,
               maxUtilizationPct: null,
               dimensions: [],
-              demandSummary: formatFnDemand(fn),
+              demandSummary: formatComputeDemand(fn.compute_demand),
               isContext: false,
               isHighlighted: false,
               traceRole: "none",
@@ -467,7 +453,7 @@ export function buildAllocationGraph(
             status: fnStatus,
             maxUtilizationPct: null,
             dimensions: [],
-            demandSummary: formatFnDemand(fn),
+            demandSummary: formatComputeDemand(fn.compute_demand),
             isContext: false,
             isHighlighted: false,
             traceRole: "none",
@@ -483,7 +469,7 @@ export function buildAllocationGraph(
 
     const nodeWidth = Math.max(contentWidth, 304);
 
-    // Embedded integrated switch hardware sub-blocks hosted inside this ECU (e.g., CCU Ethernet Switch)
+    // Embedded integrated switch hardware sub-blocks hosted inside this Node (e.g., CCU Ethernet Switch)
     if (visibleHostedSwitches.length > 0) {
       const switchWidth = nodeWidth - PAD * 2;
       for (const swNode of visibleHostedSwitches) {
@@ -617,7 +603,7 @@ export function buildAllocationGraph(
           status: worstStatus("warning", getDiagnosticStatus(bundle, fn.id)),
           maxUtilizationPct: null,
           dimensions: [],
-          demandSummary: formatFnDemand(fn),
+          demandSummary: formatComputeDemand(fn.compute_demand),
           isContext: false,
           isHighlighted: false,
           traceRole: "none",
@@ -700,12 +686,7 @@ export function applyAllocationHighlights(
       node.data.role === "unallocated_group"
         ? "none"
         : getEntityTraceRole(node.id, traceChain);
-    const isTraceActive =
-      traceRole === "selected" ||
-      traceRole === "upstream" ||
-      traceRole === "downstream" ||
-      traceRole === "both" ||
-      traceRole === "related";
+    const isTraceActive = isActiveTraceRole(traceRole);
     const isHighlighted =
       selectedEntityId === node.id ||
       isTraceActive ||
@@ -741,12 +722,7 @@ export function applyAllocationHighlights(
     const data = edge.data;
     const entityId = data?.entityId ?? edge.id;
     const traceRole = getEdgeTraceRole(entityId, edge.source, edge.target, traceChain);
-    const isTraceActive =
-      traceRole === "selected" ||
-      traceRole === "upstream" ||
-      traceRole === "downstream" ||
-      traceRole === "both" ||
-      traceRole === "related";
+    const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
       [entityId, data?.name, edge.source, edge.target],
       trimmedQuery,
@@ -900,24 +876,7 @@ export async function layoutAllocationGraph(
   const positionedById = new Map(positionedNodes.map((n) => [n.id, n]));
   const absRect = (id: string): RectBox | null => {
     const n = positionedById.get(id);
-    if (!n) return null;
-    let x = n.position.x;
-    let y = n.position.y;
-    let curr = n.parentId;
-    while (curr) {
-      const p = positionedById.get(curr);
-      if (!p) break;
-      x += p.position.x;
-      y += p.position.y;
-      curr = p.parentId;
-    }
-    return {
-      id: n.id,
-      x,
-      y,
-      width: n.width ?? 272,
-      height: n.height ?? 104,
-    };
+    return n ? getAbsoluteNodeRect(n, positionedById, 272, 104) : null;
   };
 
   const ancestorSet = (id: string): Set<string> => {

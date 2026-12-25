@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import { formatBandwidthLimit, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
 import {
   getDiagnosticStatus,
   getNonModePowerDiagnosticStatus,
@@ -66,10 +66,7 @@ export function BudgetDashboard({
   powerMode,
   onPowerModeChange,
 }: BudgetDashboardProps) {
-  const powerModes =
-    model.budgets.power.power_modes.length > 0
-      ? model.budgets.power.power_modes
-      : model.power_modes;
+  const powerModes = resolvePowerModes(model);
   const defaultMode = powerModes.includes("normal")
     ? "normal"
     : (powerModes[0] ?? "normal");

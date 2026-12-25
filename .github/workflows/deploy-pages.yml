@@ -99,16 +99,7 @@ jobs:
               ;;
           esac
 
-          case "${os}/${arch}" in
-            linux/x86_64|linux/aarch64)
-              cli_archive_ext="tar.gz"
-              ;;
-            *)
-              echo "ERROR: unsupported target '${os}/${arch}'" >&2
-              exit 1
-              ;;
-          esac
-
+          cli_archive_ext="tar.gz"
           cli_asset_name="arction-cli-${version}-${os}-${arch}.${cli_archive_ext}"
           cli_checksums_name="arction-cli-${version}-SHA256SUMS.txt"
           cli_archive_url="${base_url}/${version}/${cli_asset_name}"

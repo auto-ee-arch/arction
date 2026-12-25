@@ -7,6 +7,7 @@ import { ElementExplorer } from "./ElementExplorer";
 import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
+import { resolvePowerModes } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
 import type { NodeLayout, PagesModelBundle } from "./types";
@@ -192,12 +193,10 @@ export function ArctionShell({
     [model, effectiveSelectedEntityId],
   );
 
-  const powerModes = useMemo(() => {
-    if (!model) return [];
-    return model.budgets.power.power_modes.length > 0
-      ? model.budgets.power.power_modes
-      : model.power_modes;
-  }, [model]);
+  const powerModes = useMemo(
+    () => (model ? resolvePowerModes(model) : []),
+    [model],
+  );
 
   const activePowerMode = useMemo(() => {
     if (selectedPowerMode && powerModes.includes(selectedPowerMode)) {

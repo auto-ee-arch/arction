@@ -1,28 +1,20 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
-
-interface WorkflowStep {
-  id?: string;
-  name?: string;
-  uses?: string;
-  run?: string;
-  env?: Record<string, string>;
-  with?: Record<string, unknown>;
-}
-
-interface ReusableWorkflowInput {
-  description?: string;
-  required?: boolean;
-  default?: unknown;
-  type?: string;
-}
+import {
+  getWorkflowStep,
+  loadWorkflowYaml,
+  requireExample2Dir,
+  runBashStep,
+  runBashStepAsync,
+  startStaticMirrorServer,
+  type ReusableWorkflowInput,
+  type WorkflowStep,
+} from "./workflowHelpers";
 
 interface PrReviewWorkflowDoc {
   on?: {
@@ -39,30 +31,11 @@ interface PrReviewWorkflowDoc {
 }
 
 function loadPrReviewWorkflow(): PrReviewWorkflowDoc {
-  const workflowPath = path.join(workspaceRoot, ".github/workflows/pr-review.yml");
-  expect(fs.existsSync(workflowPath), "missing .github/workflows/pr-review.yml").toBe(true);
-  return parseYaml(fs.readFileSync(workflowPath, "utf-8")) as PrReviewWorkflowDoc;
+  return loadWorkflowYaml<PrReviewWorkflowDoc>(".github/workflows/pr-review.yml");
 }
 
 function getReviewStep(workflow: PrReviewWorkflowDoc, stepId: string): WorkflowStep {
-  const step = workflow.jobs?.review?.steps?.find((s) => s.id === stepId);
-  expect(step, `missing step '${stepId}' in pr-review.yml`).toBeDefined();
-  return step!;
-}
-
-function parseGithubOutputs(outputFile: string): Record<string, string> {
-  if (!fs.existsSync(outputFile)) {
-    return {};
-  }
-  const outputs: Record<string, string> = {};
-  for (const line of fs.readFileSync(outputFile, "utf-8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const eq = line.indexOf("=");
-    if (eq > 0) {
-      outputs[line.slice(0, eq)] = line.slice(eq + 1);
-    }
-  }
-  return outputs;
+  return getWorkflowStep(workflow, "review", stepId, "pr-review.yml");
 }
 
 const AMBIENT_GITHUB_ENV_VARS = [
@@ -70,87 +43,6 @@ const AMBIENT_GITHUB_ENV_VARS = [
   "GITHUB_ENV",
   "GITHUB_PATH",
 ] as const;
-
-function buildIsolatedStepEnv(
-  outputFile: string,
-  env: Record<string, string>,
-): NodeJS.ProcessEnv {
-  const childEnv: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of AMBIENT_GITHUB_ENV_VARS) {
-    delete childEnv[key];
-  }
-  return {
-    ...childEnv,
-    GITHUB_OUTPUT: outputFile,
-    ...env,
-  };
-}
-
-function runBashStep(
-  script: string,
-  env: Record<string, string>,
-  cwd = workspaceRoot,
-): { status: number | null; stdout: string; stderr: string; outputs: Record<string, string> } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-step-out-"));
-  const outputFile = path.join(tmpDir, "github_output");
-  fs.writeFileSync(outputFile, "");
-  try {
-    const res = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-      cwd,
-      env: buildIsolatedStepEnv(outputFile, env),
-      encoding: "utf-8",
-    });
-    return {
-      status: res.status,
-      stdout: res.stdout,
-      stderr: res.stderr,
-      outputs: parseGithubOutputs(outputFile),
-    };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-}
-
-function runBashStepAsync(
-  script: string,
-  env: Record<string, string>,
-  cwd = workspaceRoot,
-): Promise<{
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  outputs: Record<string, string>;
-}> {
-  return new Promise((resolve, reject) => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-step-out-"));
-    const outputFile = path.join(tmpDir, "github_output");
-    fs.writeFileSync(outputFile, "");
-
-    const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
-      cwd,
-      env: buildIsolatedStepEnv(outputFile, env),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf-8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf-8");
-    });
-    child.on("error", (err) => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      reject(err);
-    });
-    child.on("close", (code) => {
-      const outputs = parseGithubOutputs(outputFile);
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      resolve({ status: code, stdout, stderr, outputs });
-    });
-  });
-}
 
 function runGit(repoDir: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -408,35 +300,6 @@ async function runGithubScriptStep(
   }
 }
 
-async function startStaticMirrorServer(
-  rootDir: string,
-): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  const server = http.createServer((req, res) => {
-    const reqPath = (req.url ?? "/").split("?")[0];
-    const safeRel = path.posix.normalize(reqPath).replace(/^\/+/, "");
-    const fullPath = path.join(rootDir, safeRel);
-    if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-      res.statusCode = 404;
-      res.end("Not Found");
-      return;
-    }
-    res.statusCode = 200;
-    fs.createReadStream(fullPath).pipe(res);
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-  return {
-    baseUrl: `http://127.0.0.1:${addr.port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
-}
-
 interface WorkflowMatrixEntry {
   os: string;
   arch: string;
@@ -629,7 +492,7 @@ describe("arction-cli release packaging and workflow contract", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-win-zip-fallback-"));
     try {
       const fakeBinDir = path.join(tmpDir, "fake-bin");
-      const distDir = path.join(tmpDir, "dist");
+      const distDir = path.join(tmpDir, "o'brien-dist");
       const psLog = path.join(tmpDir, "ps.log");
       fs.mkdirSync(fakeBinDir, { recursive: true });
 
@@ -690,6 +553,7 @@ describe("arction-cli release packaging and workflow contract", () => {
       const psCmd = fs.readFileSync(psLog, "utf-8");
       expect(psCmd).toContain("Compress-Archive");
       expect(psCmd).toContain("C:\\msys");
+      expect(psCmd).toContain("o''brien-dist");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -867,6 +731,7 @@ describe("reusable pr-review.yml workflow contract", () => {
     const analysisStep = getReviewStep(workflow, "run-analysis");
     const gateStep = getReviewStep(workflow, "gate-status");
     expect(analysisStep.run).toBeDefined();
+    expect(analysisStep.run).not.toContain("grep -Fq");
     expect(gateStep.run).toBeDefined();
 
     const fixture = initFixtureGitRepo(bin);
@@ -1305,10 +1170,74 @@ describe("reusable pr-review.yml workflow contract", () => {
     }
   });
 
-  it("verifies ee-arch-example2 caller workflow references pr-review.yml with valid inputs and passes warning-only PR gating", () => {
-    const candidate =
-      process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-    if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+  it("escapes single quotes in PowerShell Expand-Archive paths in pr-review.yml install-cli", async () => {
+    const workflow = loadPrReviewWorkflow();
+    const installStep = getReviewStep(workflow, "install-cli");
+    expect(installStep.run).toBeDefined();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ps-quote-"));
+    const mirrorRoot = path.join(tmpDir, "mirror");
+    const versionDir = path.join(mirrorRoot, "v0.4.0");
+    fs.mkdirSync(versionDir, { recursive: true });
+    const fakeWinArchive = path.join(versionDir, "arction-cli-v0.4.0-windows-x86_64.zip");
+    fs.writeFileSync(fakeWinArchive, "fake-zip");
+    execFileSync(
+      "bash",
+      [
+        path.join(workspaceRoot, "scripts/release/generate-checksums.sh"),
+        "--version",
+        "v0.4.0",
+        "--dir",
+        versionDir,
+      ],
+      { cwd: workspaceRoot },
+    );
+
+    const server = await startStaticMirrorServer(mirrorRoot);
+    try {
+      const fakeBinDir = path.join(tmpDir, "fake-bin");
+      fs.mkdirSync(fakeBinDir, { recursive: true });
+      for (const tool of ["bash", "curl", "awk", "sha256sum", "mkdir", "rm", "mktemp"]) {
+        const resolved = execFileSync("which", [tool], { encoding: "utf-8" }).trim();
+        fs.symlinkSync(resolved, path.join(fakeBinDir, tool));
+      }
+
+      const runnerTemp = path.join(tmpDir, "runner's-temp");
+      fs.mkdirSync(runnerTemp, { recursive: true });
+      const psLog = path.join(tmpDir, "expand-ps.log");
+      fs.writeFileSync(
+        path.join(fakeBinDir, "cygpath"),
+        '#!/usr/bin/env bash\nshift\nprintf "C:\\\\win%s" "$1"\n',
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
+        path.join(fakeBinDir, "powershell.exe"),
+        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${psLog}"\nmkdir -p "${runnerTemp}/arction-cli-bin"\n: > "${runnerTemp}/arction-cli-bin/arction-cli.exe"\n`,
+        { mode: 0o755 },
+      );
+
+      const res = await runBashStepAsync(installStep.run!, {
+        PATH: fakeBinDir,
+        RUNNER_TEMP: runnerTemp,
+        ARCTION_ASSET_NAME: "arction-cli-v0.4.0-windows-x86_64.zip",
+        ARCTION_CHECKSUMS_NAME: "arction-cli-v0.4.0-SHA256SUMS.txt",
+        ARCTION_ARCHIVE_URL: `${server.baseUrl}/v0.4.0/arction-cli-v0.4.0-windows-x86_64.zip`,
+        ARCTION_CHECKSUMS_URL: `${server.baseUrl}/v0.4.0/arction-cli-v0.4.0-SHA256SUMS.txt`,
+        ARCTION_OS: "windows",
+      });
+      expect(res.status, res.stderr).toBe(0);
+      const psCmd = fs.readFileSync(psLog, "utf-8");
+      expect(psCmd).toContain("Expand-Archive");
+      expect(psCmd).toContain("runner''s-temp");
+    } finally {
+      await server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies ee-arch-example2 caller workflow references pr-review.yml with valid inputs and passes warning-only PR gating", (ctx) => {
+    const candidate = requireExample2Dir(ctx);
+    if (!candidate) {
       return;
     }
 

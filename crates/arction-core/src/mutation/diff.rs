@@ -1,0 +1,515 @@
+use crate::mutation::MutationError;
+use crate::yaml_edit::{
+    apply_entity_field_edit, apply_nested_seq_item_field_edit, try_append_nested_seq_item,
+    try_delete_nested_seq_item,
+};
+use serde_yaml_ng::Value;
+use std::collections::BTreeSet;
+
+pub(super) enum DiffOp {
+    TopLevel {
+        path: Vec<String>,
+        value: Option<Value>,
+    },
+    NestedSeqIncremental {
+        seq_field: String,
+        delete_indices_desc: Vec<usize>,
+        item_field_edits: Vec<(usize, Vec<String>, Option<Value>)>,
+        append_items: Vec<Value>,
+        fallback_value: Value,
+    },
+}
+
+/// IPC object order is unreliable. Keep each existing port's own order. For a new
+/// port prefer an id-first example with the most fields in common, breaking ties
+/// in document order so previously appended, alphabetized entries do not take over.
+pub(super) fn order_port_fields(
+    src: &str,
+    node_index: usize,
+    ports: &[Value],
+) -> Result<Value, MutationError> {
+    let doc: Value = serde_yaml_ng::from_str(src).map_err(|err| MutationError::InvalidPatch {
+        message: format!("failed to read port field order: {err}"),
+    })?;
+    let existing = doc["nodes"][node_index]["ports"]
+        .as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut result = ports.to_vec();
+    for port in &mut result {
+        let Some(fields) = port.as_mapping_mut() else {
+            continue;
+        };
+        let template = existing
+            .iter()
+            .rev()
+            .filter_map(Value::as_mapping)
+            .max_by_key(|old| {
+                (
+                    old.get("id") == fields.get("id"),
+                    old.keys().next().and_then(Value::as_str) == Some("id"),
+                    old.keys().filter(|key| fields.contains_key(*key)).count(),
+                )
+            });
+        // Fields absent from the template keep their CommunicationPort positions.
+        let mut order = [
+            "id",
+            "name",
+            "technology",
+            "phy",
+            "max_bandwidth_mbps",
+            "description",
+        ];
+        if let Some(template) = template {
+            let mut keys = template.keys().filter_map(Value::as_str);
+            for slot in &mut order {
+                if template.contains_key(*slot) {
+                    *slot = keys.next().unwrap_or(*slot);
+                }
+            }
+        }
+        let mut ordered = serde_yaml_ng::Mapping::new();
+        for key in order {
+            if let Some(value) = fields.remove(key) {
+                ordered.insert(Value::from(key), value);
+            }
+        }
+        // Keep unknown fields for normal validation and preserve numeric scalar types.
+        ordered.extend(std::mem::take(fields));
+        *fields = ordered;
+    }
+    Ok(Value::Sequence(result))
+}
+
+pub(super) fn apply_minimal_mapping_diff(
+    src: &mut String,
+    section_key: &str,
+    item_index: usize,
+    old_val: &Value,
+    new_val: &Value,
+) -> Result<(), MutationError> {
+    let (Value::Mapping(old_map), Value::Mapping(new_map)) = (old_val, new_val) else {
+        return Err(MutationError::InvalidPatch {
+            message: "expected YAML mappings for entity diff".to_string(),
+        });
+    };
+
+    let mut ops: Vec<DiffOp> = Vec::new();
+    collect_mapping_diff_ops(old_map, new_map, Vec::new(), &mut ops);
+
+    apply_diff_ops(src, section_key, item_index, ops)
+}
+
+pub(super) fn apply_diff_ops(
+    src: &mut String,
+    section_key: &str,
+    item_index: usize,
+    ops: impl IntoIterator<Item = DiffOp>,
+) -> Result<(), MutationError> {
+    for op in ops {
+        match op {
+            DiffOp::TopLevel { path, value } => {
+                *src = apply_entity_field_edit(src, section_key, item_index, &path, value.as_ref())
+                    .map_err(|message| MutationError::InvalidPatch { message })?;
+            }
+            DiffOp::NestedSeqIncremental {
+                seq_field,
+                delete_indices_desc,
+                item_field_edits,
+                append_items,
+                fallback_value,
+            } => {
+                let mut candidate = src.clone();
+                let mut ok = true;
+
+                for idx in delete_indices_desc {
+                    match try_delete_nested_seq_item(
+                        &candidate,
+                        section_key,
+                        item_index,
+                        &seq_field,
+                        idx,
+                    ) {
+                        Ok(Some(updated)) => candidate = updated,
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+
+                if ok {
+                    for (nested_index, sub_path, value) in item_field_edits {
+                        match apply_nested_seq_item_field_edit(
+                            &candidate,
+                            section_key,
+                            item_index,
+                            &seq_field,
+                            nested_index,
+                            &sub_path,
+                            value.as_ref(),
+                        ) {
+                            Ok(updated) => candidate = updated,
+                            Err(_) => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if ok {
+                    for item in append_items {
+                        match try_append_nested_seq_item(
+                            &candidate,
+                            section_key,
+                            item_index,
+                            &seq_field,
+                            &item,
+                        ) {
+                            Ok(Some(updated)) => candidate = updated,
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if ok {
+                    *src = candidate;
+                } else {
+                    *src = apply_entity_field_edit(
+                        src,
+                        section_key,
+                        item_index,
+                        &[seq_field],
+                        Some(&fallback_value),
+                    )
+                    .map_err(|message| MutationError::InvalidPatch { message })?;
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn is_empty_container(val: &Value) -> bool {
+    match val {
+        Value::Sequence(s) => s.is_empty(),
+        Value::Mapping(m) => m.is_empty(),
+        Value::Null => true,
+        _ => false,
+    }
+}
+
+fn collect_mapping_diff_ops(
+    old_map: &serde_yaml_ng::Mapping,
+    new_map: &serde_yaml_ng::Mapping,
+    prefix: Vec<String>,
+    ops: &mut Vec<DiffOp>,
+) {
+    for (k, _old_v) in old_map {
+        if !new_map.contains_key(k) {
+            if let Value::String(ks) = k {
+                let mut path = prefix.clone();
+                path.push(ks.clone());
+                ops.push(DiffOp::TopLevel { path, value: None });
+            }
+        }
+    }
+
+    for (k, new_v) in new_map {
+        let Value::String(ks) = k else {
+            continue;
+        };
+        let mut path = prefix.clone();
+        path.push(ks.clone());
+
+        match old_map.get(k) {
+            None => {
+                let cleaned = prune_empty_defaults(new_v.clone());
+                if !is_empty_container(&cleaned) || matches!(new_v, Value::Mapping(_)) {
+                    let value_to_write = if is_empty_container(&cleaned) {
+                        new_v.clone()
+                    } else {
+                        cleaned
+                    };
+                    ops.push(DiffOp::TopLevel {
+                        path,
+                        value: Some(value_to_write),
+                    });
+                }
+            }
+            Some(old_v) => {
+                if yaml_values_equal(old_v, new_v) {
+                    continue;
+                }
+                match (old_v, new_v) {
+                    (Value::Mapping(om), Value::Mapping(nm)) => {
+                        if om.is_empty() && nm.is_empty() {
+                            continue;
+                        }
+                        if !om.is_empty() && nm.is_empty() {
+                            ops.push(DiffOp::TopLevel { path, value: None });
+                            continue;
+                        }
+                        if om.is_empty() && !nm.is_empty() {
+                            let cleaned = prune_empty_defaults(new_v.clone());
+                            if !is_empty_container(&cleaned) {
+                                ops.push(DiffOp::TopLevel {
+                                    path,
+                                    value: Some(cleaned),
+                                });
+                            }
+                            continue;
+                        }
+                        collect_mapping_diff_ops(om, nm, path, ops);
+                    }
+                    (Value::Sequence(os), Value::Sequence(ns)) => {
+                        if os.is_empty() && ns.is_empty() {
+                            continue;
+                        }
+                        if !os.is_empty() && ns.is_empty() {
+                            ops.push(DiffOp::TopLevel { path, value: None });
+                            continue;
+                        }
+                        if prefix.is_empty() && !os.is_empty() {
+                            if let Some(inc_op) = plan_incremental_sequence_diff(ks, os, ns) {
+                                ops.push(inc_op);
+                                continue;
+                            }
+                        }
+                        ops.push(DiffOp::TopLevel {
+                            path,
+                            value: Some(prune_empty_defaults(new_v.clone())),
+                        });
+                    }
+                    _ => {
+                        ops.push(DiffOp::TopLevel {
+                            path,
+                            value: Some(prune_empty_defaults(new_v.clone())),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Plan an incremental (delete-removed / patch-modified / append-new) edit for a top-level
+/// sequence field (`partitions`, `ports`, `consumers`, `targets`, `path`) so untouched sibling
+/// items keep their comments and formatting.
+pub(super) fn plan_incremental_sequence_diff(
+    seq_field: &str,
+    old_seq: &[Value],
+    new_seq: &[Value],
+) -> Option<DiffOp> {
+    let fallback_value = prune_empty_defaults(Value::Sequence(new_seq.to_vec()));
+
+    // Case 1: Keyed mapping sequence (items each have a unique string `id`)
+    if let (Some(old_ids), Some(new_ids)) = (
+        extract_unique_mapping_ids(old_seq),
+        extract_unique_mapping_ids(new_seq),
+    ) {
+        let new_id_set: BTreeSet<&str> = new_ids.iter().map(String::as_str).collect();
+        let old_id_set: BTreeSet<&str> = old_ids.iter().map(String::as_str).collect();
+
+        let surviving_old: Vec<(usize, &str)> = old_ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| new_id_set.contains(id.as_str()))
+            .map(|(i, id)| (i, id.as_str()))
+            .collect();
+
+        if surviving_old.is_empty() {
+            return None;
+        }
+
+        let surviving_new_prefix_matches = new_ids.len() >= surviving_old.len()
+            && new_ids
+                .iter()
+                .zip(surviving_old.iter())
+                .all(|(nid, (_, oid))| nid.as_str() == *oid)
+            && new_ids[surviving_old.len()..]
+                .iter()
+                .all(|nid| !old_id_set.contains(nid.as_str()));
+
+        if !surviving_new_prefix_matches {
+            return None;
+        }
+
+        let mut delete_indices_desc: Vec<usize> = old_ids
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| !new_id_set.contains(id.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        delete_indices_desc.sort_unstable_by(|a, b| b.cmp(a));
+
+        let mut item_field_edits = Vec::new();
+        for (post_delete_idx, (old_idx, _)) in surviving_old.iter().enumerate() {
+            let oi = &old_seq[*old_idx];
+            let ni = &new_seq[post_delete_idx];
+            if yaml_values_equal(oi, ni) {
+                continue;
+            }
+            if let (Value::Mapping(oim), Value::Mapping(nim)) = (oi, ni) {
+                let mut nested_ops = Vec::new();
+                collect_mapping_diff_ops(oim, nim, Vec::new(), &mut nested_ops);
+                for n_op in nested_ops {
+                    if let DiffOp::TopLevel { path, value } = n_op {
+                        item_field_edits.push((post_delete_idx, path, value));
+                    } else {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        let append_items: Vec<Value> = new_seq[surviving_old.len()..]
+            .iter()
+            .cloned()
+            .map(prune_empty_defaults)
+            .collect();
+
+        return Some(DiffOp::NestedSeqIncremental {
+            seq_field: seq_field.to_string(),
+            delete_indices_desc,
+            item_field_edits,
+            append_items,
+            fallback_value,
+        });
+    }
+
+    // Case 2: Scalar sequence (e.g., `consumers`, `targets`, `path`)
+    let all_scalar = |seq: &[Value]| {
+        seq.iter()
+            .all(|v| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+    };
+    if all_scalar(old_seq) && all_scalar(new_seq) {
+        let mut matched_old_indices = Vec::new();
+        let mut old_cursor = 0usize;
+        let mut new_cursor = 0usize;
+        while new_cursor < new_seq.len() && old_cursor < old_seq.len() {
+            if let Some(rel_pos) = old_seq[old_cursor..]
+                .iter()
+                .position(|ov| yaml_values_equal(ov, &new_seq[new_cursor]))
+            {
+                let abs_pos = old_cursor + rel_pos;
+                matched_old_indices.push(abs_pos);
+                old_cursor = abs_pos + 1;
+                new_cursor += 1;
+            } else {
+                break;
+            }
+        }
+
+        if matched_old_indices.is_empty() {
+            return None;
+        }
+        let matched_set: BTreeSet<usize> = matched_old_indices.iter().copied().collect();
+        let mut delete_indices_desc: Vec<usize> = (0..old_seq.len())
+            .filter(|i| !matched_set.contains(i))
+            .collect();
+        delete_indices_desc.sort_unstable_by(|a, b| b.cmp(a));
+        let append_items: Vec<Value> = new_seq[new_cursor..].to_vec();
+
+        return Some(DiffOp::NestedSeqIncremental {
+            seq_field: seq_field.to_string(),
+            delete_indices_desc,
+            item_field_edits: Vec::new(),
+            append_items,
+            fallback_value,
+        });
+    }
+
+    None
+}
+
+fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
+    if seq.is_empty() {
+        return None;
+    }
+    let id_key = Value::String("id".to_string());
+    let mut ids = Vec::with_capacity(seq.len());
+    let mut seen = BTreeSet::new();
+    for item in seq {
+        let Value::Mapping(map) = item else {
+            return None;
+        };
+        let Some(Value::String(id)) = map.get(&id_key) else {
+            return None;
+        };
+        if !seen.insert(id.clone()) {
+            return None;
+        }
+        ids.push(id.clone());
+    }
+    Some(ids)
+}
+
+fn yaml_values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(na), Value::Number(nb)) => {
+            if let (Some(fa), Some(fb)) = (na.as_f64(), nb.as_f64()) {
+                fa == fb
+            } else {
+                na == nb
+            }
+        }
+        (Value::Sequence(sa), Value::Sequence(sb)) => {
+            sa.len() == sb.len() && sa.iter().zip(sb.iter()).all(|(x, y)| yaml_values_equal(x, y))
+        }
+        (Value::Mapping(ma), Value::Mapping(mb)) => {
+            ma.len() == mb.len()
+                && ma
+                    .iter()
+                    .all(|(k, va)| mb.get(k).is_some_and(|vb| yaml_values_equal(va, vb)))
+        }
+        _ => a == b,
+    }
+}
+
+pub(super) fn prune_null_values(val: Value) -> Value {
+    match val {
+        Value::Mapping(map) => {
+            let mut out = serde_yaml_ng::Mapping::new();
+            for (k, v) in map {
+                let pruned = prune_null_values(v);
+                if !matches!(pruned, Value::Null) {
+                    out.insert(k, pruned);
+                }
+            }
+            Value::Mapping(out)
+        }
+        Value::Sequence(seq) => Value::Sequence(seq.into_iter().map(prune_null_values).collect()),
+        other => other,
+    }
+}
+
+pub(super) fn prune_empty_defaults(val: Value) -> Value {
+    match val {
+        Value::Mapping(map) => {
+            let mut out = serde_yaml_ng::Mapping::new();
+            for (k, v) in map {
+                let pruned = prune_empty_defaults(v);
+                let is_empty = match &pruned {
+                    Value::Null => true,
+                    Value::Sequence(s) => s.is_empty(),
+                    Value::Mapping(m) => m.is_empty(),
+                    _ => false,
+                };
+                if !is_empty {
+                    out.insert(k, pruned);
+                }
+            }
+            Value::Mapping(out)
+        }
+        Value::Sequence(seq) => {
+            Value::Sequence(seq.into_iter().map(prune_empty_defaults).collect())
+        }
+        other => other,
+    }
+}

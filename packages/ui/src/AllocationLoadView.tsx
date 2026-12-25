@@ -1,20 +1,11 @@
 import {
-  Background,
-  Controls,
   Handle,
   Position,
-  ReactFlow,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  type FlowActions,
-  NodeInternalsSync,
-  useInteractiveFlowNodes,
-} from "./flowInteraction";
+import { useCallback, useMemo, useState } from "react";
 import {
   applyAllocationHighlights,
   buildAllocationGraph,
@@ -23,17 +14,15 @@ import {
   type AllocationFlowEdge,
   type AllocationFlowNode,
 } from "./allocationLayout";
-import {
-  computeTooltipPosition,
-  EdgeTooltip,
-  type EdgeTooltipContent,
-  type EdgeTooltipState,
-} from "./EdgeTooltip";
+import { SwitchGlyph } from "./communication/CommunicationGlyphs";
+import type { EdgeTooltipContent } from "./EdgeTooltip";
+import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
+import type { FlowActions } from "./flowInteraction";
 import { formatPct, statusBadgeClass } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { PagesModelBundle, ViewLayout } from "./types";
 
 function ComputeDimensionBars({ bars }: { bars: AllocationDimensionBar[] }) {
   if (bars.length === 0) {
@@ -257,24 +246,7 @@ function IntegratedSwitchBlock({ data }: NodeProps<AllocationFlowNode>) {
     >
       <div className="arction-rf-node__header">
         <span className="arction-rf-node__kind arction-rf-node__kind--with-icon">
-          <svg
-            className="arction-switch-glyph"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M16 3h5v5" />
-            <path d="M4 20 21 3" />
-            <path d="M21 16v5h-5" />
-            <path d="M15 15 21 21" />
-            <path d="M4 4l5 5" />
-          </svg>
+          <SwitchGlyph />
           <span>{data.subtitle}</span>
         </span>
         <span className={statusBadgeClass(data.status)}>{data.status}</span>
@@ -361,8 +333,6 @@ export function AllocationLoadView({
   onSaveNodeLayouts,
   onCanvasConnect,
 }: AllocationLoadViewProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
   const [showAllInterfaceEdges, setShowAllInterfaceEdges] = useState(false);
 
   const scope = useMemo(
@@ -376,63 +346,29 @@ export function AllocationLoadView({
   );
 
   const layoutOverride = model.layouts.allocation ?? null;
-  const [layoutState, setLayoutState] = useState<{
-    nodes: AllocationFlowNode[];
-    edges: AllocationFlowEdge[];
-    ready: boolean;
-    error: string | null;
-    revision: number;
-  }>({
-    nodes: [],
-    edges: [],
-    ready: false,
-    error: null,
-    revision: 0,
-  });
+  const runLayout = useCallback(
+    (
+      graph: { nodes: AllocationFlowNode[]; edges: AllocationFlowEdge[] },
+      override?: ViewLayout | null,
+    ) => layoutAllocationGraph(graph, override),
+    [],
+  );
 
   const {
+    layoutState,
     handleNodesChange,
     handleConnect,
     handleNodeDragStop,
-    resetDragState,
     decorateNodes,
     decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<AllocationFlowNode>(readonly, layoutState.nodes, {
+  } = useAsyncFlowLayout<AllocationFlowNode, AllocationFlowEdge>({
+    graphInput,
+    layoutOverride,
+    layoutGraph: runLayout,
+    readonly,
     onSaveNodeLayouts,
     onCanvasConnect,
   });
-
-  useEffect(() => {
-    let cancelled = false;
-    void layoutAllocationGraph(graphInput, layoutOverride)
-      .then((result) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: result.nodes,
-            edges: result.edges,
-            ready: true,
-            error: null,
-            revision: prev.revision + 1,
-          }));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: graphInput.nodes,
-            edges: graphInput.edges,
-            ready: true,
-            error: err instanceof Error ? err.message : String(err),
-            revision: prev.revision + 1,
-          }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [graphInput, layoutOverride, resetDragState]);
 
   const displayedGraph = useMemo(() => {
     const highlighted = applyAllocationHighlights(
@@ -460,93 +396,52 @@ export function AllocationLoadView({
     decorateEdgesForDrag,
   ]);
 
-  const updateTooltipFromEvent = (
-    event: React.MouseEvent,
-    edge: AllocationFlowEdge,
-  ) => {
-    const rect = hostRef.current?.getBoundingClientRect();
-    const pos = rect
-      ? computeTooltipPosition(event.clientX, event.clientY, rect)
-      : { x: 16, y: 16 };
-    setEdgeTooltip({
-      content: buildAllocationEdgeTooltip(edge),
-      x: pos.x,
-      y: pos.y,
-    });
-  };
-
   return (
-    <div
-      ref={hostRef}
-      className="arction-canvas-host arction-canvas-host--with-subbar"
-      data-testid="allocation-load-view"
-      data-layout-ready={layoutState.ready ? "true" : "false"}
-    >
-      <div className="arction-subbar" role="region" aria-label="Allocation View Controls">
-        <button
-          type="button"
-          className={`arction-filter-chip${
-            showAllInterfaceEdges ? " arction-filter-chip--active" : ""
-          }`}
-          aria-pressed={showAllInterfaceEdges}
-          data-testid="allocation-edges-toggle"
-          onClick={() => setShowAllInterfaceEdges((prev) => !prev)}
-        >
-          <span>Interface Edges</span>
-          <span className="arction-filter-chip__tag">
-            {showAllInterfaceEdges ? `All (${layoutState.edges.length})` : "On Select"}
+    <FlowCanvas
+      testId="allocation-load-view"
+      withSubbar
+      subbar={
+        <div className="arction-subbar" role="region" aria-label="Allocation View Controls">
+          <button
+            type="button"
+            className={`arction-filter-chip${
+              showAllInterfaceEdges ? " arction-filter-chip--active" : ""
+            }`}
+            aria-pressed={showAllInterfaceEdges}
+            data-testid="allocation-edges-toggle"
+            onClick={() => setShowAllInterfaceEdges((prev) => !prev)}
+          >
+            <span>Interface Edges</span>
+            <span className="arction-filter-chip__tag">
+              {showAllInterfaceEdges ? `All (${layoutState.edges.length})` : "On Select"}
+            </span>
+          </button>
+          <span className="arction-muted">
+            {showAllInterfaceEdges
+              ? `Showing ${displayedGraph.edges.length} routed cross-function interface edges`
+              : displayedGraph.edges.length > 0
+                ? `Showing ${displayedGraph.edges.length} traced interface edges`
+                : "Click any function or node to trace interface dependencies"}
           </span>
-        </button>
-        <span className="arction-muted">
-          {showAllInterfaceEdges
-            ? `Showing ${displayedGraph.edges.length} routed cross-function interface edges`
-            : displayedGraph.edges.length > 0
-              ? `Showing ${displayedGraph.edges.length} traced interface edges`
-              : "Click any function or node to trace interface dependencies"}
-        </span>
-      </div>
-      {layoutState.error && (
-        <div role="alert" className="arction-layout-error">
-          Auto-layout failed: {layoutState.error}
         </div>
-      )}
-      <div className="arction-canvas-flow-wrap">
-        <ReactFlow
-          nodes={displayedGraph.nodes}
-          edges={displayedGraph.edges}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          fitView
-          minZoom={0.15}
-          nodesDraggable={!readonly}
-          nodesConnectable={!readonly}
-          elementsSelectable
-          deleteKeyCode={null}
-          onNodesChange={handleNodesChange}
-          onNodeDragStop={handleNodeDragStop}
-          onConnect={handleConnect}
-          onNodeClick={(_event, node) => {
-            if (node.data.role !== "unallocated_group") {
-              onSelectEntity?.(node.id);
-            }
-          }}
-          onEdgeClick={(_event, edge) =>
-            onSelectEntity?.(edge.data?.entityId ?? edge.id)
-          }
-          onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
-          onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
-          onEdgeMouseLeave={() => setEdgeTooltip(null)}
-          onPaneClick={() => onSelectEntity?.(null)}
-        >
-          <Background color="#334155" gap={20} />
-          <Controls showInteractive={!readonly} />
-          <NodeInternalsSync
-            nodes={layoutState.nodes}
-            revision={layoutState.revision}
-          />
-        </ReactFlow>
-        <EdgeTooltip tooltip={edgeTooltip} />
-      </div>
-    </div>
+      }
+      layoutState={layoutState}
+      nodes={displayedGraph.nodes}
+      edges={displayedGraph.edges}
+      nodeTypes={NODE_TYPES}
+      edgeTypes={EDGE_TYPES}
+      readonly={readonly}
+      onNodesChange={handleNodesChange}
+      onNodeDragStop={handleNodeDragStop}
+      onConnect={handleConnect}
+      onNodeClick={(node) => {
+        if (node.data.role !== "unallocated_group") {
+          onSelectEntity?.(node.id);
+        }
+      }}
+      onEdgeClick={(edge) => onSelectEntity?.(edge.data?.entityId ?? edge.id)}
+      onPaneClick={() => onSelectEntity?.(null)}
+      buildEdgeTooltip={buildAllocationEdgeTooltip}
+    />
   );
 }

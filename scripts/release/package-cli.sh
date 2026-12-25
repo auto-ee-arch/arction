@@ -17,23 +17,28 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      VERSION="$2"
       shift 2
       ;;
     --os)
-      TARGET_OS="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      TARGET_OS="$2"
       shift 2
       ;;
     --arch)
-      TARGET_ARCH="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      TARGET_ARCH="$2"
       shift 2
       ;;
     --binary)
-      BINARY_PATH="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      BINARY_PATH="$2"
       shift 2
       ;;
     --out-dir)
-      OUT_DIR="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      OUT_DIR="$2"
       shift 2
       ;;
     *)
@@ -104,8 +109,8 @@ else
       zip -q "$ARCHIVE_PATH" ./*
     )
   elif command -v powershell.exe >/dev/null 2>&1; then
-    WIN_STAGE="$(to_windows_path "$STAGE_DIR")"
-    WIN_ARCHIVE="$(to_windows_path "$ARCHIVE_PATH")"
+    WIN_STAGE="$(escape_ps_single_quotes "$(to_windows_path "$STAGE_DIR")")"
+    WIN_ARCHIVE="$(escape_ps_single_quotes "$(to_windows_path "$ARCHIVE_PATH")")"
     powershell.exe -NoProfile -Command "Compress-Archive -Path '${WIN_STAGE}\*' -DestinationPath '${WIN_ARCHIVE}' -Force"
   elif command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
     PY_STAGE="$STAGE_DIR"

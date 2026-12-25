@@ -15,15 +15,18 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      VERSION="$2"
       shift 2
       ;;
     --dist-dir)
-      DIST_DIR="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      DIST_DIR="$2"
       shift 2
       ;;
     --out-dir)
-      OUT_DIR="${2:-}"
+      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      OUT_DIR="$2"
       shift 2
       ;;
     *)

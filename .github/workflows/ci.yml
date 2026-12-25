@@ -87,6 +87,10 @@ jobs:
 
       - name: Cache Cargo dependencies and build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop/src-tauri -> target
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6

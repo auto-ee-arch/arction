@@ -261,6 +261,16 @@ export function getEdgeTraceRole(
   return "dimmed";
 }
 
+export function isActiveTraceRole(role: TraceRole): boolean {
+  return (
+    role === "selected" ||
+    role === "upstream" ||
+    role === "downstream" ||
+    role === "both" ||
+    role === "related"
+  );
+}
+
 export function traceStrokeColor(role: TraceRole, fallback: string): string {
   switch (role) {
     case "selected":

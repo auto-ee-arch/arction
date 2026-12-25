@@ -247,7 +247,7 @@ describe("Allocation & Load View (Nested Node -> ComputePartition -> LogicalFunc
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
   });
 
-  it("renders integrated switch hardware sub-block inside host ECU, nests it in Explorer, and toggles cross-function interface edges", async () => {
+  it("renders integrated switch hardware sub-block inside host Node, nests it in Explorer, and toggles cross-function interface edges", async () => {
     const model = createAllocationFixture();
     model.model.nodes.push({
       id: "node-eth-switch",

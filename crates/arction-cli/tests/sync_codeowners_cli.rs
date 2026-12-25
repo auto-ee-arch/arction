@@ -161,11 +161,12 @@ fn sync_codeowners_generates_deterministic_file_and_check_passes_when_in_sync() 
     let root = project.path();
     let root_str = root.to_str().unwrap();
 
-    // --check fails when .github/CODEOWNERS does not exist yet
+    // --check fails with exit code 2 (drift) when .github/CODEOWNERS does not exist yet
     let missing = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
-    assert!(
-        !missing.status.success(),
-        "expected --check to fail when CODEOWNERS is missing"
+    assert_eq!(
+        missing.status.code(),
+        Some(2),
+        "expected --check to exit 2 when CODEOWNERS is missing"
     );
     let missing_out = format!(
         "{}{}",
@@ -241,9 +242,10 @@ fn sync_codeowners_check_exits_nonzero_with_diff_when_stale() {
     fs::write(&codeowners_path, &stale).expect("write stale CODEOWNERS");
 
     let check_fail = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
-    assert!(
-        !check_fail.status.success(),
-        "expected --check to fail on stale CODEOWNERS"
+    assert_eq!(
+        check_fail.status.code(),
+        Some(2),
+        "expected --check to exit 2 on stale CODEOWNERS"
     );
 
     let combined = format!(

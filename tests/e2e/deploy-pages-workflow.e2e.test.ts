@@ -1,52 +1,30 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
-
-const MIME_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
-
-interface WorkflowStep {
-  id?: string;
-  name?: string;
-  if?: string;
-  uses?: string;
-  run?: string;
-  env?: Record<string, string>;
-  with?: Record<string, unknown>;
-}
-
-interface WorkflowJob {
-  name?: string;
-  "runs-on"?: string;
-  needs?: string | string[];
-  outputs?: Record<string, string>;
-  environment?: { name?: string; url?: string };
-  steps?: WorkflowStep[];
-}
+import {
+  attachPageTelemetry,
+  ensurePagesBuilt,
+  startSubPathStaticServer,
+} from "./playwrightHelpers";
+import {
+  getWorkflowStep,
+  loadWorkflowYaml,
+  requireExample2Dir,
+  runBashStep,
+  runBashStepAsync,
+  startStaticMirrorServer,
+  type ReusableWorkflowInput,
+  type WorkflowJob,
+  type WorkflowStep,
+} from "./workflowHelpers";
 
 interface ReleaseWorkflowDoc {
   jobs?: Record<string, WorkflowJob>;
-}
-
-interface ReusableWorkflowInput {
-  description?: string;
-  required?: boolean;
-  default?: unknown;
-  type?: string;
 }
 
 interface DeployPagesWorkflowDoc {
@@ -61,223 +39,12 @@ interface DeployPagesWorkflowDoc {
   jobs?: Record<string, WorkflowJob>;
 }
 
-const AMBIENT_GITHUB_ENV_VARS = [
-  "GITHUB_STEP_SUMMARY",
-  "GITHUB_ENV",
-  "GITHUB_PATH",
-] as const;
-
-function parseGithubOutputs(outputFile: string): Record<string, string> {
-  if (!fs.existsSync(outputFile)) {
-    return {};
-  }
-  const outputs: Record<string, string> = {};
-  for (const line of fs.readFileSync(outputFile, "utf-8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const eq = line.indexOf("=");
-    if (eq > 0) {
-      outputs[line.slice(0, eq)] = line.slice(eq + 1);
-    }
-  }
-  return outputs;
-}
-
-function buildIsolatedStepEnv(
-  outputFile: string,
-  env: Record<string, string>,
-): NodeJS.ProcessEnv {
-  const childEnv: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of AMBIENT_GITHUB_ENV_VARS) {
-    delete childEnv[key];
-  }
-  return {
-    ...childEnv,
-    GITHUB_OUTPUT: outputFile,
-    ...env,
-  };
-}
-
-function runBashStep(
-  script: string,
-  env: Record<string, string>,
-  cwd = workspaceRoot,
-): { status: number | null; stdout: string; stderr: string; outputs: Record<string, string> } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-step-"));
-  const outputFile = path.join(tmpDir, "github_output");
-  fs.writeFileSync(outputFile, "");
-  try {
-    const res = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
-      cwd,
-      env: buildIsolatedStepEnv(outputFile, env),
-      encoding: "utf-8",
-    });
-    return {
-      status: res.status,
-      stdout: res.stdout,
-      stderr: res.stderr,
-      outputs: parseGithubOutputs(outputFile),
-    };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-}
-
-function runBashStepAsync(
-  script: string,
-  env: Record<string, string>,
-  cwd = workspaceRoot,
-): Promise<{
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  outputs: Record<string, string>;
-}> {
-  return new Promise((resolve, reject) => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-step-"));
-    const outputFile = path.join(tmpDir, "github_output");
-    fs.writeFileSync(outputFile, "");
-
-    const child = spawn("bash", ["-euo", "pipefail", "-c", script], {
-      cwd,
-      env: buildIsolatedStepEnv(outputFile, env),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf-8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf-8");
-    });
-    child.on("error", (err) => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      reject(err);
-    });
-    child.on("close", (code) => {
-      const outputs = parseGithubOutputs(outputFile);
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-      resolve({ status: code, stdout, stderr, outputs });
-    });
-  });
-}
-
-async function startStaticMirrorServer(
-  rootDir: string,
-): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  const server = http.createServer((req, res) => {
-    const reqPath = (req.url ?? "/").split("?")[0];
-    const safeRel = path.posix.normalize(reqPath).replace(/^\/+/, "");
-    const fullPath = path.join(rootDir, safeRel);
-    if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-      res.statusCode = 404;
-      res.end("Not Found");
-      return;
-    }
-    res.statusCode = 200;
-    fs.createReadStream(fullPath).pipe(res);
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-  return {
-    baseUrl: `http://127.0.0.1:${addr.port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
-}
-
-async function startSubPathStaticServer(
-  rootDir: string,
-  mountSubPath: string,
-): Promise<{ origin: string; siteUrl: string; close: () => Promise<void> }> {
-  const normalizedPrefix = `/${mountSubPath.replace(/^\/+|\/+$/g, "")}`;
-  const resolvedRoot = path.resolve(rootDir);
-
-  const server = http.createServer((req, res) => {
-    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-    const pathname = decodeURIComponent(reqUrl.pathname);
-
-    if (pathname === normalizedPrefix) {
-      res.writeHead(301, { location: `${normalizedPrefix}/` });
-      res.end();
-      return;
-    }
-
-    if (!pathname.startsWith(`${normalizedPrefix}/`)) {
-      res.writeHead(404);
-      res.end("Not Found (outside repository sub-path)");
-      return;
-    }
-
-    const relPath = pathname.slice(normalizedPrefix.length + 1);
-    const targetPath = path.resolve(resolvedRoot, relPath || "index.html");
-    if (!targetPath.startsWith(resolvedRoot)) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    const filePath =
-      fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()
-        ? path.join(targetPath, "index.html")
-        : targetPath;
-
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      res.writeHead(404);
-      res.end("Not Found");
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-    });
-    fs.createReadStream(filePath).pipe(res);
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const addr = server.address() as AddressInfo;
-  const origin = `http://127.0.0.1:${addr.port}`;
-  return {
-    origin,
-    siteUrl: `${origin}${normalizedPrefix}/`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      }),
-  };
-}
-
 function loadDeployPagesWorkflow(): DeployPagesWorkflowDoc {
-  const workflowPath = path.join(workspaceRoot, ".github/workflows/deploy-pages.yml");
-  expect(fs.existsSync(workflowPath), "missing .github/workflows/deploy-pages.yml").toBe(true);
-  return parseYaml(fs.readFileSync(workflowPath, "utf-8")) as DeployPagesWorkflowDoc;
+  return loadWorkflowYaml<DeployPagesWorkflowDoc>(".github/workflows/deploy-pages.yml");
 }
 
 function getBuildStep(workflow: DeployPagesWorkflowDoc, stepId: string): WorkflowStep {
-  const step = workflow.jobs?.build?.steps?.find((s) => s.id === stepId);
-  expect(step, `missing build step '${stepId}' in deploy-pages.yml`).toBeDefined();
-  return step!;
-}
-
-let pagesBuilt = false;
-
-function ensurePagesBuilt(): void {
-  if (!pagesBuilt) {
-    execFileSync("pnpm", ["--filter", "@arction/pages", "build"], {
-      cwd: workspaceRoot,
-      stdio: "inherit",
-    });
-    pagesBuilt = true;
-  }
+  return getWorkflowStep(workflow, "build", stepId, "deploy-pages.yml");
 }
 
 describe("arction-pages-ui release packaging and release.yml contract", () => {
@@ -451,6 +218,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     // URL resolution for default GitHub Releases and custom GHES mirror
     const resolveStep = getBuildStep(workflow, "resolve-artifacts");
     expect(resolveStep.run).toBeDefined();
+    expect(resolveStep.run).not.toContain("unsupported target");
 
     const defaultLinux = runBashStep(resolveStep.run!, {
       ARCTION_VERSION: "v0.3.0",
@@ -668,10 +436,8 @@ describe("reusable deploy-pages.yml workflow contract", () => {
   });
 
   it("verifies ee-arch-example2 caller workflow references deploy-pages.yml with valid permissions, concurrency, and inputs", (ctx) => {
-    const candidate =
-      process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-    if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
-      ctx.skip();
+    const candidate = requireExample2Dir(ctx);
+    if (!candidate) {
       return;
     }
 
@@ -762,27 +528,10 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         );
 
         server = await startSubPathStaticServer(siteDir, "/minimal-repo");
-
-        const outboundRequests: string[] = [];
-        const failedResponses: string[] = [];
-        const pageErrors: string[] = [];
-
-        page.on("request", (req) => {
-          const url = req.url();
-          if (
-            !url.startsWith(server!.origin) &&
-            !url.startsWith("data:") &&
-            !url.startsWith("blob:")
-          ) {
-            outboundRequests.push(url);
-          }
-        });
-        page.on("response", (res) => {
-          if (res.status() >= 400) {
-            failedResponses.push(`${res.status()} ${res.url()}`);
-          }
-        });
-        page.on("pageerror", (err) => pageErrors.push(err.message));
+        const { outboundRequests, failedResponses, pageErrors } = attachPageTelemetry(
+          page,
+          server.origin,
+        );
 
         await page.goto(server.siteUrl, { waitUntil: "networkidle" });
         await page.waitForSelector(
@@ -824,10 +573,8 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
   it(
     "loads ee-arch-example2 assembled via deploy-pages.yml under /ee-arch-example2/ sub-path with all four views working and zero external requests",
     async (ctx) => {
-      const candidate =
-        process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-      if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
-        ctx.skip();
+      const candidate = requireExample2Dir(ctx);
+      if (!candidate) {
         return;
       }
 
@@ -870,29 +617,8 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
 
         const siteDir = built.outputs.site_dir;
         server = await startSubPathStaticServer(siteDir, "/ee-arch-example2");
-
-        const requestedUrls: string[] = [];
-        const outboundRequests: string[] = [];
-        const failedResponses: string[] = [];
-        const pageErrors: string[] = [];
-
-        page.on("request", (req) => {
-          const url = req.url();
-          requestedUrls.push(url);
-          if (
-            !url.startsWith(server!.origin) &&
-            !url.startsWith("data:") &&
-            !url.startsWith("blob:")
-          ) {
-            outboundRequests.push(url);
-          }
-        });
-        page.on("response", (res) => {
-          if (res.status() >= 400) {
-            failedResponses.push(`${res.status()} ${res.url()}`);
-          }
-        });
-        page.on("pageerror", (err) => pageErrors.push(err.message));
+        const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
+          attachPageTelemetry(page, server.origin);
 
         await page.goto(server.siteUrl, { waitUntil: "networkidle" });
         await page.waitForSelector(

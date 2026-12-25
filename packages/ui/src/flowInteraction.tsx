@@ -15,7 +15,7 @@ export interface NodeInternalsSyncProps {
 
 /**
  * Keeps React Flow's internal `handleBounds` synchronized whenever a layout pass
- * repositions dynamic handles (e.g. orthogonal ELK ports or bus rail tap pins)
+ * repositions dynamic handles (e.g. orthogonal ELK ports or bus rail tap anchors)
  * without changing a node's outer DOM dimensions.
  */
 export function NodeInternalsSync({ nodes, revision }: NodeInternalsSyncProps) {

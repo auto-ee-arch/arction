@@ -785,3 +785,247 @@ pub(crate) fn parse_flow_sequence_item_spans(
 
     (spans, closing_line_idx, idx)
 }
+
+#[derive(Debug, Clone)]
+pub(crate) struct MappingEntry {
+    pub key: String,
+    pub key_line_idx: usize,
+    pub key_col: usize,
+    pub is_on_dash_line: bool,
+    pub dash_col: usize,
+    pub colon_byte_in_line: usize,
+    pub end_line_idx: usize,
+    pub has_inline_value: bool,
+    pub is_flow_value: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SeqItemRange {
+    pub start_line_idx: usize,
+    pub end_line_idx: usize,
+}
+
+/// Parse direct child entries of a YAML block mapping spanning `start_idx..=end_idx` (0-based line indices).
+pub(crate) fn parse_mapping_entries(
+    lines: &[LineInfo<'_>],
+    start_idx: usize,
+    end_idx: usize,
+) -> Vec<MappingEntry> {
+    let mut entries: Vec<MappingEntry> = Vec::new();
+    let mut map_col: Option<usize> = None;
+    let mut i = start_idx;
+    let mut flow_state = FlowScanState::default();
+
+    while i <= end_idx && i < lines.len() {
+        let line = lines[i].content;
+        if flow_state.is_open() {
+            flow_state.scan_continuation(line);
+            if !is_blank_or_comment(line) {
+                if let Some(last) = entries.last_mut() {
+                    last.end_line_idx = i;
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if is_blank_or_comment(line) {
+            i += 1;
+            continue;
+        }
+
+        let indent = leading_indent(line);
+        let slice = &line[indent..];
+
+        // First line may be a sequence item dash (`- key: value` or bare `-`)
+        let (is_dash, dash_col, key_col, key_slice) = if i == start_idx {
+            if let Some((col, trimmed)) = strip_sequence_dash(indent, slice) {
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    // Bare `-` on its own line; mapping starts on the next line
+                    i += 1;
+                    continue;
+                }
+                (true, indent, col, trimmed)
+            } else {
+                (false, indent, indent, slice)
+            }
+        } else {
+            (false, indent, indent, slice)
+        };
+
+        let expected_col = *map_col.get_or_insert(key_col);
+
+        if key_col == expected_col {
+            if let Some((key, rel_colon, rest)) = parse_mapping_key(key_slice) {
+                let (code_rest, _) = strip_inline_comment_in_value(rest);
+                let code_trimmed = code_rest.trim();
+                let is_flow_value = code_trimmed.starts_with('[') || code_trimmed.starts_with('{');
+                let has_inline_value = !code_trimmed.is_empty();
+
+                entries.push(MappingEntry {
+                    key,
+                    key_line_idx: i,
+                    key_col,
+                    is_on_dash_line: is_dash,
+                    dash_col,
+                    colon_byte_in_line: key_col + rel_colon,
+                    end_line_idx: i,
+                    has_inline_value,
+                    is_flow_value,
+                });
+
+                if let Some(exp) = block_scalar_header_indent(rest) {
+                    let span = consume_block_scalar(lines, i, key_col, exp);
+                    if let Some(last) = entries.last_mut() {
+                        last.end_line_idx = span.last_content_line_idx.min(end_idx);
+                    }
+                    i = span.next_line_idx;
+                    continue;
+                }
+
+                flow_state = FlowScanState::start_value(rest);
+                i += 1;
+                continue;
+            }
+        }
+
+        // Nested line inside the current entry
+        if let Some(last) = entries.last_mut() {
+            last.end_line_idx = i;
+        }
+
+        match advance_line_value(lines, i, indent, slice) {
+            LineValueAdvance::BlockScalar(span) => {
+                if let Some(last) = entries.last_mut() {
+                    last.end_line_idx = span.last_content_line_idx.min(end_idx);
+                }
+                i = span.next_line_idx;
+                continue;
+            }
+            LineValueAdvance::Flow(next_state) => {
+                flow_state = next_state;
+            }
+        }
+
+        i += 1;
+    }
+
+    entries
+}
+
+/// Parse direct block sequence items inside a line range `start_idx..=end_idx`.
+pub(crate) fn parse_sequence_items(
+    lines: &[LineInfo<'_>],
+    start_idx: usize,
+    end_idx: usize,
+) -> Vec<SeqItemRange> {
+    let mut items = Vec::new();
+    let mut seq_col: Option<usize> = None;
+    let mut current: Option<SeqItemRange> = None;
+    let mut i = start_idx;
+    let mut flow_state = FlowScanState::default();
+
+    while i <= end_idx && i < lines.len() {
+        let line = lines[i].content;
+        if flow_state.is_open() {
+            flow_state.scan_continuation(line);
+            if !is_blank_or_comment(line) {
+                if let Some(cur) = current.as_mut() {
+                    cur.end_line_idx = i;
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if is_blank_or_comment(line) {
+            i += 1;
+            continue;
+        }
+
+        let indent = leading_indent(line);
+        let slice = &line[indent..];
+
+        if is_sequence_dash(slice) {
+            let target_col = *seq_col.get_or_insert(indent);
+            if indent == target_col {
+                if let Some(prev) = current.take() {
+                    items.push(prev);
+                }
+                current = Some(SeqItemRange {
+                    start_line_idx: i,
+                    end_line_idx: i,
+                });
+
+                match advance_line_value(lines, i, indent, slice) {
+                    LineValueAdvance::BlockScalar(span) => {
+                        if let Some(cur) = current.as_mut() {
+                            cur.end_line_idx = span.last_content_line_idx.min(end_idx);
+                        }
+                        i = span.next_line_idx;
+                        continue;
+                    }
+                    LineValueAdvance::Flow(next_state) => {
+                        flow_state = next_state;
+                    }
+                }
+                i += 1;
+                continue;
+            }
+        }
+
+        if let Some(cur) = current.as_mut() {
+            cur.end_line_idx = i;
+        }
+        match advance_line_value(lines, i, indent, slice) {
+            LineValueAdvance::BlockScalar(span) => {
+                if let Some(cur) = current.as_mut() {
+                    cur.end_line_idx = span.last_content_line_idx.min(end_idx);
+                }
+                i = span.next_line_idx;
+                continue;
+            }
+            LineValueAdvance::Flow(next_state) => {
+                flow_state = next_state;
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(prev) = current.take() {
+        items.push(prev);
+    }
+
+    items
+}
+
+/// Index nested entries in document order before the bundle sorts its nodes.
+pub(crate) fn nested_sequence_spans(
+    src: &str,
+    parents: &[SourceSpan],
+    key: &str,
+) -> Vec<Vec<SourceSpan>> {
+    let lines = split_lines(src);
+    parents
+        .iter()
+        .map(|parent| {
+            let start = parent.start_line - 1;
+            let entries = parse_mapping_entries(&lines, start, parent.end_line - 1);
+            let Some(entry) = entries.iter().find(|e| e.key == key) else {
+                return Vec::new();
+            };
+            let idx = entry.key_line_idx;
+            if entry.is_flow_value {
+                let rest = &lines[idx].content[entry.colon_byte_in_line + 1..];
+                return parse_flow_sequence_item_spans(&lines, idx, rest).0;
+            }
+            parse_sequence_items(&lines, idx + 1, entry.end_line_idx)
+                .into_iter()
+                .map(|range| SourceSpan {
+                    start_line: range.start_line_idx + 1,
+                    end_line: range.end_line_idx + 1,
+                })
+                .collect()
+        })
+        .collect()
+}

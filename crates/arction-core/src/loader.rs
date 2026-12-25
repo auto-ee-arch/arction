@@ -8,7 +8,7 @@ use crate::model::{
 use crate::network_budget::evaluate_network_budget;
 use crate::power_budget::evaluate_power_budget;
 use crate::validator::validate_project;
-use crate::yaml_cst::extract_section_item_spans;
+use crate::yaml_cst::{extract_section_item_spans, nested_sequence_spans};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -441,7 +441,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                         let partitions = sections
                             .get("nodes")
                             .map(|nodes| {
-                                crate::yaml_edit::nested_sequence_spans(&content, nodes, "partitions")
+                                nested_sequence_spans(&content, nodes, "partitions")
                             })
                             .unwrap_or_default();
                         let spans = FileSpans { sections, partitions };

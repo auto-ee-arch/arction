@@ -35,7 +35,7 @@ function createLogicalFixture() {
     name: "Cluster HMI",
     domain: "domain-cockpit",
     resolved_owner: "team-cockpit",
-    compute_demand: { cpu_cores: 1, ram_mb: 256 },
+    compute_demand: { cpu_cores: 1, ram_mb: 256, flash_mb: 512 },
     source_file: "logical/cockpit.yaml",
   });
   model.model.interfaces.push({
@@ -156,10 +156,11 @@ describe("Logical Interfaces View (React Flow + ELKjs)", () => {
     expect(perception?.data.status).toBe("warning");
     expect(perception?.data.hostLabel).toContain("part-adas-soc");
 
-    // Unallocated function reflects its diagnostic warning and Unallocated host label
+    // Unallocated function reflects its diagnostic warning, Unallocated host label, and full compute demand including flash_mb
     const hmi = run1.nodes.find((n) => n.id === "fn-hmi");
     expect(hmi?.data.status).toBe("warning");
     expect(hmi?.data.hostLabel).toBe("Unallocated");
+    expect(hmi?.data.demandSummary).toContain("512MB Fl");
 
     // Multi-consumer fan-out creates 2 distinct edges both carrying entityId = "if-objects"
     const objectEdges = run1.edges.filter((e) => e.data?.entityId === "if-objects");

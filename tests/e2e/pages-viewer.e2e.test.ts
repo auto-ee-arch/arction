@@ -11,6 +11,12 @@ import {
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
+import {
+  attachPageTelemetry,
+  ensurePagesBuilt,
+  findSvgEdgeCardCrossings,
+} from "./playwrightHelpers";
+import { requireExample2Dir } from "./workflowHelpers";
 
 const pagesDistDir = path.join(workspaceRoot, "apps/pages/dist");
 
@@ -81,22 +87,10 @@ async function withServedPagesSite(
     server = await startStaticServer(siteDir);
 
     page = await options.browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const requestedUrls: string[] = [];
-    const outboundRequests: string[] = [];
-    const pageErrors: string[] = [];
-
-    page.on("request", (req) => {
-      const url = req.url();
-      requestedUrls.push(url);
-      if (
-        !url.startsWith(server!.baseUrl) &&
-        !url.startsWith("data:") &&
-        !url.startsWith("blob:")
-      ) {
-        outboundRequests.push(url);
-      }
-    });
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const { requestedUrls, outboundRequests, pageErrors } = attachPageTelemetry(
+      page,
+      server.baseUrl,
+    );
 
     await page.goto(`${server.baseUrl}/`, { waitUntil: "networkidle" });
     await page.waitForSelector(
@@ -121,10 +115,7 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
 
   beforeAll(async () => {
     cliBin = buildCli();
-    execFileSync("pnpm", ["--filter", "@arction/pages", "build"], {
-      cwd: workspaceRoot,
-      stdio: "inherit",
-    });
+    ensurePagesBuilt();
     browser = await chromium.launch({ headless: true });
   }, 60_000);
 
@@ -180,10 +171,9 @@ nodes:
 
   it(
     "renders ee-arch-example2 compiled bundle with Communication Topology, search/filter, Budget dashboard, read-only enforcement, and zero outbound requests",
-    async () => {
-      const candidate =
-        process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-      if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+    async (ctx) => {
+      const candidate = requireExample2Dir(ctx);
+      if (!candidate) {
         return;
       }
 
@@ -280,66 +270,11 @@ nodes:
           expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
 
           // Verify Communication Topology edges do not slice through unrelated cards (non-ancestor/non-endpoint)
-          const commCrossings = await page.evaluate(() => {
-            const view = document.querySelector('[data-testid="communication-topology-view"]');
-            if (!view) return ["missing-view"];
-            const cards = Array.from(
-              view.querySelectorAll('[data-node-id]'),
-            )
-              .filter((el) => el.getAttribute("data-integrated-host") !== "true")
-              .map((el) => ({
-                id: el.getAttribute("data-node-id") ?? "",
-                parentId: el.getAttribute("data-parent-id") ?? "",
-                rect: el.getBoundingClientRect(),
-              }));
-            const edges = Array.from(view.querySelectorAll(".react-flow__edge"));
-            const hits: string[] = [];
-            for (const edge of edges) {
-              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
-              if (!path) continue;
-              const len = path.getTotalLength();
-              if (!Number.isFinite(len) || len < 10) continue;
-              const ctm = path.getScreenCTM();
-              if (!ctm) continue;
-              const toScreen = (pt: DOMPoint) => ({
-                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
-                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
-              });
-              const sScr = toScreen(path.getPointAtLength(0));
-              const eScr = toScreen(path.getPointAtLength(len));
-              const endpointCards = new Set(
-                cards
-                  .filter(
-                    (c) =>
-                      (sScr.x >= c.rect.left - 10 &&
-                        sScr.x <= c.rect.right + 10 &&
-                        sScr.y >= c.rect.top - 10 &&
-                        sScr.y <= c.rect.bottom + 10) ||
-                      (eScr.x >= c.rect.left - 10 &&
-                        eScr.x <= c.rect.right + 10 &&
-                        eScr.y >= c.rect.top - 10 &&
-                        eScr.y <= c.rect.bottom + 10),
-                  )
-                  .map((c) => c.id),
-              );
-              const samples = 24;
-              for (let i = 2; i < samples - 1; i += 1) {
-                const pt = toScreen(path.getPointAtLength((len * i) / samples));
-                for (const card of cards) {
-                  if (endpointCards.has(card.id)) continue;
-                  if (
-                    pt.x > card.rect.left + 4 &&
-                    pt.x < card.rect.right - 4 &&
-                    pt.y > card.rect.top + 4 &&
-                    pt.y < card.rect.bottom - 4
-                  ) {
-                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
-                    break;
-                  }
-                }
-              }
-            }
-            return [...new Set(hits)];
+          const commCrossings = await findSvgEdgeCardCrossings(page, {
+            viewTestId: "communication-topology-view",
+            cardSelector: "[data-node-id]",
+            excludeIntegratedHosts: true,
+            endpointPadding: 10,
           });
           expect(commCrossings).toEqual([]);
 
@@ -452,10 +387,9 @@ nodes:
 
   it(
     "verifies all four interactive views, PowerMode switching, N-1 redundancy, nested Allocation bars, inspector drawer, traceability chains, and strict read-only zero-network behavior on ee-arch-example2",
-    async () => {
-      const candidate =
-        process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-      if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+    async (ctx) => {
+      const candidate = requireExample2Dir(ctx);
+      if (!candidate) {
         return;
       }
 
@@ -506,65 +440,9 @@ nodes:
           expect(logicalMarkerCount).toBe(expectedLogicalEdges);
 
           // Verify Logical Interfaces orthogonal edges do not slice through unrelated function cards
-          const logicalCrossings = await page.evaluate(() => {
-            const cards = Array.from(
-              document.querySelectorAll('[data-testid="logical-interfaces-view"] .arction-rf-node'),
-            ).map((el) => ({
-              id: el.getAttribute("data-node-id") ?? "",
-              rect: el.getBoundingClientRect(),
-            }));
-            const edges = Array.from(
-              document.querySelectorAll('[data-testid="logical-interfaces-view"] .react-flow__edge'),
-            );
-            const hits: string[] = [];
-            for (const edge of edges) {
-              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
-              if (!path) continue;
-              const len = path.getTotalLength();
-              if (!Number.isFinite(len) || len < 10) continue;
-              const startPt = path.getPointAtLength(0);
-              const endPt = path.getPointAtLength(len);
-              const ctm = path.getScreenCTM();
-              if (!ctm) continue;
-              const toScreen = (pt: DOMPoint) => ({
-                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
-                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
-              });
-              const sScr = toScreen(startPt);
-              const eScr = toScreen(endPt);
-              const endpointCards = new Set(
-                cards
-                  .filter(
-                    (c) =>
-                      (sScr.x >= c.rect.left - 8 &&
-                        sScr.x <= c.rect.right + 8 &&
-                        sScr.y >= c.rect.top - 8 &&
-                        sScr.y <= c.rect.bottom + 8) ||
-                      (eScr.x >= c.rect.left - 8 &&
-                        eScr.x <= c.rect.right + 8 &&
-                        eScr.y >= c.rect.top - 8 &&
-                        eScr.y <= c.rect.bottom + 8),
-                  )
-                  .map((c) => c.id),
-              );
-              const samples = 24;
-              for (let i = 2; i < samples - 1; i += 1) {
-                const pt = toScreen(path.getPointAtLength((len * i) / samples));
-                for (const card of cards) {
-                  if (endpointCards.has(card.id)) continue;
-                  if (
-                    pt.x > card.rect.left + 4 &&
-                    pt.x < card.rect.right - 4 &&
-                    pt.y > card.rect.top + 4 &&
-                    pt.y < card.rect.bottom - 4
-                  ) {
-                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
-                    break;
-                  }
-                }
-              }
-            }
-            return [...new Set(hits)];
+          const logicalCrossings = await findSvgEdgeCardCrossings(page, {
+            viewTestId: "logical-interfaces-view",
+            cardSelector: ".arction-rf-node",
           });
           expect(logicalCrossings).toEqual([]);
 
@@ -665,71 +543,20 @@ nodes:
               document.querySelectorAll('[data-testid="power-topology-view"] .react-flow__edge-path'),
             ).filter((p) => p.getAttribute("marker-end")).length;
 
-            // Verify Power Topology orthogonal edges do not slice through unrelated cards
-            const cardBoxes = cards.map((el) => ({
-              id: el.getAttribute("data-node-id") ?? "",
-              rect: el.getBoundingClientRect(),
-            }));
-            const edges = Array.from(
-              document.querySelectorAll('[data-testid="power-topology-view"] .react-flow__edge'),
-            );
-            const crossings: string[] = [];
-            for (const edge of edges) {
-              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
-              if (!path) continue;
-              const len = path.getTotalLength();
-              if (!Number.isFinite(len) || len < 10) continue;
-              const ctm = path.getScreenCTM();
-              if (!ctm) continue;
-              const toScreen = (pt: DOMPoint) => ({
-                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
-                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
-              });
-              const sScr = toScreen(path.getPointAtLength(0));
-              const eScr = toScreen(path.getPointAtLength(len));
-              const endpointCards = new Set(
-                cardBoxes
-                  .filter(
-                    (c) =>
-                      (sScr.x >= c.rect.left - 8 &&
-                        sScr.x <= c.rect.right + 8 &&
-                        sScr.y >= c.rect.top - 8 &&
-                        sScr.y <= c.rect.bottom + 8) ||
-                      (eScr.x >= c.rect.left - 8 &&
-                        eScr.x <= c.rect.right + 8 &&
-                        eScr.y >= c.rect.top - 8 &&
-                        eScr.y <= c.rect.bottom + 8),
-                  )
-                  .map((c) => c.id),
-              );
-              const samples = 24;
-              for (let i = 2; i < samples - 1; i += 1) {
-                const pt = toScreen(path.getPointAtLength((len * i) / samples));
-                for (const card of cardBoxes) {
-                  if (endpointCards.has(card.id)) continue;
-                  if (
-                    pt.x > card.rect.left + 4 &&
-                    pt.x < card.rect.right - 4 &&
-                    pt.y > card.rect.top + 4 &&
-                    pt.y < card.rect.bottom - 4
-                  ) {
-                    crossings.push(`${edge.getAttribute("data-id") ?? "?"}->${card.id}`);
-                    break;
-                  }
-                }
-              }
-            }
             return {
               cardCount: cards.length,
               misaligned,
               arrowCount,
-              crossings: [...new Set(crossings)],
             };
+          });
+          const powerCrossings = await findSvgEdgeCardCrossings(page, {
+            viewTestId: "power-topology-view",
+            cardSelector: ".arction-rf-node",
           });
           expect(powerGeometry.cardCount).toBeGreaterThanOrEqual(30);
           expect(powerGeometry.misaligned).toEqual([]);
           expect(powerGeometry.arrowCount).toBeGreaterThan(0);
-          expect(powerGeometry.crossings).toEqual([]);
+          expect(powerCrossings).toEqual([]);
 
           // Switch PowerMode to sleep (dark current) and then peak
           const powerModeSelect = powerView.getByLabel("Power Mode");
@@ -793,81 +620,13 @@ nodes:
           expect(await page.locator('[data-testid="allocation-load-view"] .react-flow__edge').count()).toBeGreaterThan(0);
 
           // Verify Allocation & Load cross-function orthogonal edges do not slice through unrelated cards/containers
-          const allocEdgeCrossings = await page.evaluate(() => {
-            const elements = Array.from(
-              document.querySelectorAll(
-                '[data-testid="allocation-load-view"] [data-node-id]',
-              ),
-            ).map((el) => ({
-              id: el.getAttribute("data-node-id") ?? "",
-              parentId: el.getAttribute("data-parent-id") ?? "",
-              role: el.getAttribute("data-node-role") ?? "",
-              rect: el.getBoundingClientRect(),
-            }));
-            const byId = new Map(elements.map((e) => [e.id, e]));
-            const ancestorsOf = (id: string): Set<string> => {
-              const out = new Set<string>([id]);
-              let curr = byId.get(id)?.parentId ?? "";
-              while (curr) {
-                out.add(curr);
-                curr = byId.get(curr)?.parentId ?? "";
-              }
-              return out;
-            };
-            const fnCards = elements.filter((e) => e.role === "logical_function");
-            const edges = Array.from(
-              document.querySelectorAll('[data-testid="allocation-load-view"] .react-flow__edge'),
-            );
-            const hits: string[] = [];
-            for (const edge of edges) {
-              const path = edge.querySelector(".react-flow__edge-path") as SVGPathElement | null;
-              if (!path) continue;
-              const len = path.getTotalLength();
-              if (!Number.isFinite(len) || len < 10) continue;
-              const ctm = path.getScreenCTM();
-              if (!ctm) continue;
-              const toScreen = (pt: DOMPoint) => ({
-                x: pt.x * ctm.a + pt.y * ctm.c + ctm.e,
-                y: pt.x * ctm.b + pt.y * ctm.d + ctm.f,
-              });
-              const sScr = toScreen(path.getPointAtLength(0));
-              const eScr = toScreen(path.getPointAtLength(len));
-              const excluded = new Set<string>();
-              for (const fn of fnCards) {
-                const nearStart =
-                  sScr.x >= fn.rect.left - 10 &&
-                  sScr.x <= fn.rect.right + 10 &&
-                  sScr.y >= fn.rect.top - 10 &&
-                  sScr.y <= fn.rect.bottom + 10;
-                const nearEnd =
-                  eScr.x >= fn.rect.left - 10 &&
-                  eScr.x <= fn.rect.right + 10 &&
-                  eScr.y >= fn.rect.top - 10 &&
-                  eScr.y <= fn.rect.bottom + 10;
-                if (nearStart || nearEnd) {
-                  for (const anc of ancestorsOf(fn.id)) {
-                    excluded.add(anc);
-                  }
-                }
-              }
-              const samples = 28;
-              for (let i = 2; i < samples - 1; i += 1) {
-                const pt = toScreen(path.getPointAtLength((len * i) / samples));
-                for (const box of elements) {
-                  if (excluded.has(box.id)) continue;
-                  if (
-                    pt.x > box.rect.left + 4 &&
-                    pt.x < box.rect.right - 4 &&
-                    pt.y > box.rect.top + 4 &&
-                    pt.y < box.rect.bottom - 4
-                  ) {
-                    hits.push(`${edge.getAttribute("data-id") ?? "?"}->${box.id}`);
-                    break;
-                  }
-                }
-              }
-            }
-            return [...new Set(hits)];
+          const allocEdgeCrossings = await findSvgEdgeCardCrossings(page, {
+            viewTestId: "allocation-load-view",
+            cardSelector: "[data-node-id]",
+            endpointRole: "logical_function",
+            hierarchicalAncestors: true,
+            endpointPadding: 10,
+            sampleCount: 28,
           });
           expect(allocEdgeCrossings).toEqual([]);
 

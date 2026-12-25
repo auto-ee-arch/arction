@@ -207,6 +207,17 @@ describe("New Project 5-Step Initialization Wizard", () => {
       "Network 1 Technology",
     ) as HTMLSelectElement;
     expect(netTechSelect.tagName).toBe("SELECT");
+    expect(
+      Array.from(netTechSelect.options).map((o) => o.textContent),
+    ).toEqual([
+      "Ethernet",
+      "CAN-FD",
+      "CAN",
+      "LIN",
+      "FlexRay",
+      "GMSL SerDes",
+      "LVDS",
+    ]);
     expect(netTechSelect.value).toBe("ethernet");
     fireEvent.change(netTechSelect, { target: { value: "can_fd" } });
     expect(netTechSelect.value).toBe("can_fd");

@@ -39,14 +39,13 @@ const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
 export const NETWORK_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
-  { value: "ethernet", label: "Ethernet (ethernet)" },
-  { value: "automotive_ethernet_10g", label: "Automotive Ethernet 10G" },
-  { value: "can_fd", label: "CAN-FD (can_fd)" },
-  { value: "can", label: "CAN (can)" },
-  { value: "lin", label: "LIN (lin)" },
-  { value: "flexray", label: "FlexRay (flexray)" },
-  { value: "gmsl", label: "GMSL SerDes (gmsl)" },
-  { value: "lvds", label: "LVDS (lvds)" },
+  { value: "ethernet", label: "Ethernet" },
+  { value: "can_fd", label: "CAN-FD" },
+  { value: "can", label: "CAN" },
+  { value: "lin", label: "LIN" },
+  { value: "flexray", label: "FlexRay" },
+  { value: "gmsl", label: "GMSL SerDes" },
+  { value: "lvds", label: "LVDS" },
 ];
 
 export const rateKeys = {

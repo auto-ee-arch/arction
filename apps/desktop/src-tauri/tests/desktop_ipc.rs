@@ -1755,3 +1755,477 @@ fn init_blank_project_and_author_all_four_layers_via_create_entity_ipc() {
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
+
+#[test]
+fn set_node_compute_partitions_ipc_adds_edits_removes_with_comment_preservation_and_validation() {
+    let tmp = create_temp_project(true);
+    let nodes_path = tmp.path().join("physical/nodes/compute.yaml");
+    let commented_nodes = [
+        "# Compute hardware inventory (must remain intact)",
+        "nodes:",
+        "  - id: node-ccu",
+        "    name: Central Compute Unit",
+        "    kind: central_compute",
+        "    domain: domain-platform",
+        "    voltage_v: 12.0",
+        "    power_draw:",
+        "      normal:",
+        "        power_w: 60.0",
+        "    # Existing partitions block",
+        "    partitions:",
+        "      # Primary Linux SoC",
+        "      - id: part-soc",
+        "        name: Application SoC",
+        "        compute_capacity:",
+        "          cpu_cores: 8",
+        "  - id: node-ecu-blank",
+        "    name: Zone ECU",
+        "    kind: zone_controller",
+        "    domain: domain-platform",
+        "",
+    ]
+    .join("\n");
+    fs::write(&nodes_path, &commented_nodes).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .expect("open_project should succeed");
+
+    // 1) Add a second ComputePartition to node-ccu and edit part-soc while preserving comments
+    let add_res = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ccu",
+            "partitions": [
+                {
+                    "id": "part-soc",
+                    "name": "Application SoC",
+                    "compute_capacity": { "cpu_cores": 12.0, "ram_mb": 16384.0 },
+                    "description": "High-performance ADAS SoC"
+                },
+                {
+                    "id": "part-safety-mcu",
+                    "name": "Safety MCU",
+                    "compute_capacity": { "cpu_cores": 4.0, "ram_mb": 64.0, "flash_mb": 32.0, "npu_tops": 0.0 },
+                    "description": "ASIL-D lockstep island"
+                }
+            ]
+        }),
+    )
+    .expect("set_node_compute_partitions should add and edit partitions");
+
+    let snap_after_add: DesktopProjectSnapshot =
+        serde_json::from_value(add_res["snapshot"].clone()).unwrap();
+    let ccu = snap_after_add
+        .bundle
+        .model
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-ccu")
+        .unwrap();
+    assert_eq!(ccu.item.partitions.len(), 2);
+    assert_eq!(ccu.item.partitions[1].id, "part-safety-mcu");
+    assert!(
+        snap_after_add.bundle.budgets.compute.nodes["node-ccu"]
+            .partitions
+            .contains_key("part-safety-mcu"),
+        "Compute Budget should recalculate immediately for newly added partition"
+    );
+
+    let yaml_after_add = fs::read_to_string(&nodes_path).unwrap();
+    assert!(yaml_after_add.contains("# Compute hardware inventory (must remain intact)"));
+    assert!(yaml_after_add.contains("# Existing partitions block"));
+    assert!(yaml_after_add.contains("# Primary Linux SoC"));
+    assert!(yaml_after_add.contains("id: part-safety-mcu"));
+
+    // 2) Add a partition to a Node that previously had ZERO partitions (blank/minimal project case)
+    let first_part_res = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ecu-blank",
+            "partitions": [
+                {
+                    "id": "part-zone-mcu",
+                    "name": "Zone MCU Core",
+                    "compute_capacity": { "cpu_cores": 2.0, "flash_mb": 16.0 }
+                }
+            ]
+        }),
+    )
+    .expect("adding first partition to a partitionless node should succeed");
+    let snap_first: DesktopProjectSnapshot =
+        serde_json::from_value(first_part_res["snapshot"].clone()).unwrap();
+    assert_eq!(
+        snap_first
+            .bundle
+            .model
+            .nodes
+            .iter()
+            .find(|n| n.item.id == "node-ecu-blank")
+            .unwrap()
+            .item
+            .partitions
+            .len(),
+        1
+    );
+
+    // 3) Reject duplicate partition ID across nodes and within the same node
+    let cross_node_dup = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ecu-blank",
+            "partitions": [
+                { "id": "part-soc", "name": "Colliding Partition" }
+            ]
+        }),
+    )
+    .expect_err("colliding partition ID from another node must be rejected");
+    let dup_err: DesktopCommandError = serde_json::from_value(cross_node_dup).unwrap();
+    assert_eq!(dup_err.code, DesktopErrorCode::MutationError);
+
+    let intra_node_dup = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ecu-blank",
+            "partitions": [
+                { "id": "part-dup", "name": "First" },
+                { "id": "part-dup", "name": "Second" }
+            ]
+        }),
+    )
+    .expect_err("duplicate partition IDs in same submission must be rejected");
+    assert_eq!(
+        serde_json::from_value::<DesktopCommandError>(intra_node_dup)
+            .unwrap()
+            .code,
+        DesktopErrorCode::MutationError
+    );
+
+    // 4) Remove a partition (and remove all partitions from node-ecu-blank) while preserving comments
+    let remove_res = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ccu",
+            "partitions": [
+                {
+                    "id": "part-soc",
+                    "name": "Application SoC",
+                    "compute_capacity": { "cpu_cores": 12.0, "ram_mb": 16384.0 },
+                    "description": "High-performance ADAS SoC"
+                }
+            ]
+        }),
+    )
+    .expect("removing part-safety-mcu should succeed");
+    let snap_after_rm: DesktopProjectSnapshot =
+        serde_json::from_value(remove_res["snapshot"].clone()).unwrap();
+    assert!(
+        !snap_after_rm.bundle.budgets.compute.nodes["node-ccu"]
+            .partitions
+            .contains_key("part-safety-mcu")
+    );
+
+    let clear_res = invoke_ipc(
+        &webview,
+        "set_node_compute_partitions",
+        json!({
+            "nodeId": "node-ecu-blank",
+            "partitions": []
+        }),
+    )
+    .expect("clearing all partitions on node-ecu-blank should succeed");
+    let snap_cleared: DesktopProjectSnapshot =
+        serde_json::from_value(clear_res["snapshot"].clone()).unwrap();
+    assert!(snap_cleared
+        .bundle
+        .model
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-ecu-blank")
+        .unwrap()
+        .item
+        .partitions
+        .is_empty());
+
+    let final_yaml = fs::read_to_string(&nodes_path).unwrap();
+    assert!(final_yaml.contains("# Compute hardware inventory (must remain intact)"));
+    assert!(final_yaml.contains("# Primary Linux SoC"));
+    assert!(!final_yaml.contains("part-safety-mcu"));
+    assert!(!final_yaml.contains("part-zone-mcu"));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_delete_preserves_comments() {
+    let tmp = create_temp_project(true);
+
+    // Introduce a second node and two equal-length links so cross-node routing is ambiguous
+    let nodes_path = tmp.path().join("physical/nodes/compute.yaml");
+    let orig_nodes = fs::read_to_string(&nodes_path).unwrap();
+    fs::write(
+        &nodes_path,
+        format!(
+            "{orig_nodes}\n  - id: node-ecu-b\n    name: Secondary ECU\n    kind: ecu\n    domain: domain-platform\n"
+        ),
+    )
+    .unwrap();
+
+    let net_path = tmp.path().join("physical/networks/backbone.yaml");
+    fs::write(
+        &net_path,
+        [
+            "# Backbone communication topology",
+            "networks:",
+            "  - id: net-eth-backbone",
+            "    name: Ethernet Backbone",
+            "    technology: ethernet",
+            "    max_bandwidth_mbps: 1000",
+            "    domain: domain-platform",
+            "links:",
+            "  - id: link-path-a",
+            "    name: Primary Link A",
+            "    from_node: node-ccu",
+            "    to_node: node-ecu-b",
+            "    max_bandwidth_mbps: 1000",
+            "    domain: domain-platform",
+            "  - id: link-path-b",
+            "    name: Redundant Link B",
+            "    from_node: node-ccu",
+            "    to_node: node-ecu-b",
+            "    max_bandwidth_mbps: 1000",
+            "    domain: domain-platform",
+            "",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+
+    // Move fn-planning to node-ecu-b so if-object-list crosses node-ccu -> node-ecu-b via ambiguous paths
+    let alloc_path = tmp.path().join("allocations/compute.yaml");
+    let alloc_orig = fs::read_to_string(&alloc_path).unwrap();
+    fs::write(
+        &alloc_path,
+        format!(
+            "# Allocation baseline comment\n{}",
+            alloc_orig
+                .replace("id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
+                         "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b")
+        ),
+    )
+    .unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let initial_snap: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "open_project",
+            json!({ "path": tmp.path().to_string_lossy() }),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        initial_snap
+            .bundle
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "ambiguous_network_path"),
+        "expected ambiguous_network_path before adding InterfaceRoute, got {:?}",
+        initial_snap.bundle.diagnostics
+    );
+
+    // 1) Create an explicit InterfaceRoute via IPC to resolve ambiguous_network_path
+    let route_res = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "interface_route",
+            "data": {
+                "id": "route-object-list",
+                "interface": "if-object-list",
+                "path": ["link-path-a"],
+                "domain": "domain-adas"
+            }
+        }),
+    )
+    .expect("create_entity(interface_route) should succeed");
+    let snap_routed: DesktopProjectSnapshot =
+        serde_json::from_value(route_res["snapshot"].clone()).unwrap();
+    assert!(
+        !snap_routed
+            .bundle
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "ambiguous_network_path"),
+        "explicit InterfaceRoute must resolve ambiguous_network_path"
+    );
+    assert!(fs::read_to_string(&alloc_path)
+        .unwrap()
+        .contains("# Allocation baseline comment"));
+
+    // 2) Delete the InterfaceRoute via delete_entity -> ambiguous_network_path returns, comments intact
+    let del_route_res = invoke_ipc(
+        &webview,
+        "delete_entity",
+        json!({ "entityId": "route-object-list" }),
+    )
+    .expect("delete_entity(interface_route) should succeed");
+    let snap_unrouted: DesktopProjectSnapshot =
+        serde_json::from_value(del_route_res["snapshot"].clone()).unwrap();
+    assert!(snap_unrouted
+        .bundle
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "ambiguous_network_path"));
+    assert!(fs::read_to_string(&alloc_path)
+        .unwrap()
+        .contains("# Allocation baseline comment"));
+
+    // 3) Delete all 6 top-level entity kinds (Node, Network, PowerRail, LogicalFunction, Domain, Team)
+    for entity_id in [
+        "node-ecu-b",
+        "net-eth-backbone",
+        "rail-12v-main",
+        "fn-planning",
+        "domain-adas",
+        "team-adas",
+    ] {
+        invoke_ipc(&webview, "delete_entity", json!({ "entityId": entity_id }))
+            .unwrap_or_else(|err| panic!("delete_entity({entity_id}) failed: {err}"));
+    }
+
+    assert!(fs::read_to_string(&net_path)
+        .unwrap()
+        .contains("# Backbone communication topology"));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn patch_entity_fields_updates_multiple_power_modes_in_one_save_with_comment_preservation() {
+    let tmp = create_temp_project(true);
+    let nodes_path = tmp.path().join("physical/nodes/compute.yaml");
+    let orig_nodes = [
+        "# Multi-mode node fixture",
+        "nodes:",
+        "  - id: node-ccu",
+        "    name: Central Compute Unit",
+        "    kind: central_compute",
+        "    domain: domain-platform",
+        "    voltage_v: 12.0",
+        "    # Electrical profile comment",
+        "    power_draw:",
+        "      normal:",
+        "        power_w: 60.0",
+        "    partitions:",
+        "      - id: part-soc",
+        "        name: Application SoC",
+        "",
+    ]
+    .join("\n");
+    fs::write(&nodes_path, &orig_nodes).unwrap();
+
+    let power_path = tmp.path().join("physical/power/rails.yaml");
+    let orig_power = [
+        "# Power rail comment",
+        "power_rails:",
+        "  - id: rail-12v-main",
+        "    name: 12V Main Rail",
+        "    voltage_v: 12.0",
+        "    max_current_a: 100.0",
+        "    domain: domain-platform",
+        "power_channels:",
+        "  - id: ch-ccu-main",
+        "    name: CCU Main Feed",
+        "    source: rail-12v-main",
+        "    targets:",
+        "      - node-ccu",
+        "    max_current_a: 25.0",
+        "    domain: domain-platform",
+        "",
+    ]
+    .join("\n");
+    fs::write(&power_path, &orig_power).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(
+        &webview,
+        "open_project",
+        json!({ "path": tmp.path().to_string_lossy() }),
+    )
+    .unwrap();
+
+    // Update sleep, standby, normal (switch W->A), and peak in ONE patch_entity_fields call
+    let node_res = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "node-ccu",
+            "patches": [
+                { "path": ["power_draw", "sleep", "current_a"], "op": "set", "value": 0.02 },
+                { "path": ["power_draw", "standby", "power_w"], "op": "set", "value": 8.5 },
+                { "path": ["power_draw", "normal", "current_a"], "op": "set", "value": 5.0 },
+                { "path": ["power_draw", "peak", "power_w"], "op": "set", "value": 95.0 },
+                { "path": ["power_draw", "normal", "power_w"], "op": "remove" }
+            ]
+        }),
+    )
+    .expect("multi-mode node power_draw patch should succeed");
+    let snap_node: DesktopProjectSnapshot =
+        serde_json::from_value(node_res["snapshot"].clone()).unwrap();
+    let ccu = snap_node
+        .bundle
+        .model
+        .nodes
+        .iter()
+        .find(|n| n.item.id == "node-ccu")
+        .unwrap();
+    assert_eq!(ccu.item.power_draw["sleep"].current_a, Some(0.02));
+    assert_eq!(ccu.item.power_draw["standby"].power_w, Some(8.5));
+    assert_eq!(ccu.item.power_draw["normal"].current_a, Some(5.0));
+    assert_eq!(ccu.item.power_draw["normal"].power_w, None);
+    assert_eq!(ccu.item.power_draw["peak"].power_w, Some(95.0));
+    let updated_nodes = fs::read_to_string(&nodes_path).unwrap();
+    assert!(updated_nodes.contains("# Multi-mode node fixture"));
+    assert!(updated_nodes.contains("# Electrical profile comment"));
+
+    // Update multiple mode_limits on PowerRail in ONE save
+    let rail_res = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "rail-12v-main",
+            "patches": [
+                { "path": ["mode_limits", "sleep", "max_current_a"], "op": "set", "value": 0.5 },
+                { "path": ["mode_limits", "peak", "max_power_w"], "op": "set", "value": 1500.0 }
+            ]
+        }),
+    )
+    .expect("multi-mode rail mode_limits patch should succeed");
+    let snap_rail: DesktopProjectSnapshot =
+        serde_json::from_value(rail_res["snapshot"].clone()).unwrap();
+    let rail = snap_rail
+        .bundle
+        .model
+        .power_rails
+        .iter()
+        .find(|r| r.item.id == "rail-12v-main")
+        .unwrap();
+    assert_eq!(rail.item.mode_limits["sleep"].max_current_a, Some(0.5));
+    assert_eq!(rail.item.mode_limits["peak"].max_power_w, Some(1500.0));
+    assert!(fs::read_to_string(&power_path)
+        .unwrap()
+        .contains("# Power rail comment"));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

@@ -187,6 +187,15 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
           source_file: "allocations/compute.yaml",
           source_span: { start_line: 15, end_line: 20 },
         });
+      } else if (kind === "interface_route") {
+        next.model.interface_routes.push({
+          id: String(data.id),
+          interface: String(data.interface),
+          path: Array.isArray(data.path) ? data.path.map(String) : [],
+          domain: typeof data.domain === "string" ? data.domain : undefined,
+          source_file: "allocations/compute.yaml",
+          source_span: { start_line: 21, end_line: 27 },
+        });
       }
       currentSnapshot = {
         ...currentSnapshot,
@@ -210,15 +219,26 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
 
   const deleteEntity = vi.fn(async (entityId: string) => {
     const next = structuredClone(currentSnapshot.bundle);
+    next.model.teams = next.model.teams.filter((t) => t.id !== entityId);
+    next.model.domains = next.model.domains.filter((d) => d.id !== entityId);
+    next.model.functions = next.model.functions.filter((f) => f.id !== entityId);
     next.model.interfaces = next.model.interfaces.filter(
       (i) => i.id !== entityId,
     );
+    next.model.nodes = next.model.nodes.filter((n) => n.id !== entityId);
+    next.model.networks = next.model.networks.filter((n) => n.id !== entityId);
     next.model.links = next.model.links.filter((l) => l.id !== entityId);
+    next.model.power_rails = next.model.power_rails.filter(
+      (r) => r.id !== entityId,
+    );
     next.model.power_channels = next.model.power_channels.filter(
       (c) => c.id !== entityId,
     );
     next.model.function_allocations = next.model.function_allocations.filter(
       (a) => a.id !== entityId,
+    );
+    next.model.interface_routes = next.model.interface_routes.filter(
+      (r) => r.id !== entityId,
     );
     currentSnapshot = {
       ...currentSnapshot,
@@ -349,6 +369,7 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields,
     updateComputePartition,
+    setNodeComputePartitions: vi.fn(),
     createEntity,
     deleteEntity,
     upsertViewLayout,
@@ -361,6 +382,7 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     backend,
     patchEntityFields,
     updateComputePartition,
+    setNodeComputePartitions: vi.fn(),
     createEntity,
     deleteEntity,
     upsertViewLayout,
@@ -468,10 +490,9 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       fireEvent.change(within(screen.getByTestId("entity-authoring-form")).getByLabelText(label), { target: { value } });
     const save = () => fireEvent.click(screen.getByText("Save Changes"));
     open("node-ccu");
-    expect(screen.queryByText("Delete")).toBeNull();
-    change("current_a (normal)", "2");
-    save();
-    expect(screen.getByRole("alert").textContent).toContain("power_w");
+    expect(screen.getByRole("button", { name: /^delete$/i })).toBeTruthy();
+    // Node power_draw uses a W/A toggle so power_w and current_a cannot both be edited simultaneously
+    expect(within(screen.getByTestId("entity-authoring-form")).queryByLabelText("current_a (normal)")).toBeNull();
     open("link-ccu-eth");
     change("network", "");
     save();
@@ -680,7 +701,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(powerDialog).getByLabelText(/target/i), {
       target: { value: "node-front-radar" },
     });
-    fireEvent.change(within(powerDialog).getByLabelText(/max_current_a/i), {
+    fireEvent.change(within(powerDialog).getByLabelText(/^max_current_a$/i), {
       target: { value: "5" },
     });
     fireEvent.click(
@@ -1089,8 +1110,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
     const form = within(screen.getByTestId("entity-authoring-form"));
 
-    // Clear power_w (normal) and set current_a (normal)
-    fireEvent.change(form.getByLabelText("power_w (normal)"), { target: { value: "" } });
+    // Toggle normal row from W to A and set current_a = 5
+    fireEvent.click(form.getByRole("button", { name: "A unit (normal)" }));
     fireEvent.change(form.getByLabelText("current_a (normal)"), { target: { value: "5" } });
     fireEvent.click(form.getByRole("button", { name: /save changes/i }));
 
@@ -1114,15 +1135,9 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
     const form = () => within(screen.getByTestId("entity-authoring-form"));
 
-    // Clear the sole existing mode ("normal")
+    // Clear the sole existing mode ("normal") and enter sleep current directly in the inline table
     fireEvent.change(form().getByLabelText("power_w (normal)"), { target: { value: "" } });
-
-    // Switch active PowerMode to "sleep" and set current_a
-    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
-    const powerModeSelect = screen.getByLabelText("Power Mode", {
-      selector: ".arction-subbar select",
-    });
-    fireEvent.change(powerModeSelect, { target: { value: "sleep" } });
+    fireEvent.click(form().getByRole("button", { name: "A unit (sleep)" }));
     fireEvent.change(form().getByLabelText("current_a (sleep)"), { target: { value: "0.5" } });
 
     fireEvent.click(form().getByRole("button", { name: /save changes/i }));
@@ -1447,6 +1462,323 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
           id: "domain-body",
           name: "Body",
           default_owner: "team-adas",
+        }),
+      );
+    });
+  });
+
+  it("creates, edits (preserving custom/dangling path IDs), and deletes InterfaceRoutes via the ordered path builder", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.model.interface_routes.push({
+      id: "route-legacy",
+      interface: "if-objects",
+      path: ["link-dangling-custom"],
+      domain: "domain-adas",
+      source_file: "allocations/compute.yaml",
+    });
+    const { backend, createEntity, patchEntityFields, deleteEntity } =
+      createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1) Allocation & Load toolbar exposes "+ Add InterfaceRoute"
+    fireEvent.click(screen.getByRole("tab", { name: "Allocation & Load" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /\+ add interfaceroute/i }),
+    );
+    const routeDialog = screen.getByRole("dialog", {
+      name: /create interfaceroute/i,
+    });
+
+    fireEvent.change(within(routeDialog).getByLabelText(/^id$/i), {
+      target: { value: "route-objects-explicit" },
+    });
+    fireEvent.change(within(routeDialog).getByLabelText(/^interface$/i), {
+      target: { value: "if-objects" },
+    });
+
+    // Build ordered path using hop selector: add link-ccu-eth, then net-eth-backbone, reorder up then down
+    const hopSelect = within(routeDialog).getByLabelText(/add path hop/i);
+    fireEvent.change(hopSelect, { target: { value: "link-ccu-eth" } });
+    fireEvent.click(
+      within(routeDialog).getByRole("button", { name: /\+ add hop/i }),
+    );
+    fireEvent.change(hopSelect, { target: { value: "net-eth-backbone" } });
+    fireEvent.click(
+      within(routeDialog).getByRole("button", { name: /\+ add hop/i }),
+    );
+
+    // Move hop 2 up -> order becomes [net-eth-backbone, link-ccu-eth], then move hop 1 down -> back to [link-ccu-eth, net-eth-backbone]
+    fireEvent.click(
+      within(routeDialog).getByRole("button", { name: /move hop 2 up/i }),
+    );
+    fireEvent.click(
+      within(routeDialog).getByRole("button", { name: /move hop 1 down/i }),
+    );
+
+    fireEvent.click(
+      within(routeDialog).getByRole("button", { name: /^create$/i }),
+    );
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "interface_route",
+        expect.objectContaining({
+          id: "route-objects-explicit",
+          interface: "if-objects",
+          path: ["link-ccu-eth", "net-eth-backbone"],
+          domain: "domain-adas",
+        }),
+      );
+    });
+
+    // 2) Inspect route-legacy with custom/dangling hop ID: preserve it while appending a known hop, then delete it
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(
+      explorer.getByText("route-legacy", { selector: ".arction-mono" }),
+    );
+    const form = within(screen.getByTestId("entity-authoring-form"));
+    expect(form.getByText(/link-dangling-custom/)).toBeTruthy();
+
+    fireEvent.change(form.getByLabelText(/add path hop/i), {
+      target: { value: "net-eth-backbone" },
+    });
+    fireEvent.click(form.getByRole("button", { name: /\+ add hop/i }));
+    fireEvent.click(form.getByRole("button", { name: /save changes/i }));
+
+    await screen.findByText("Saved minimal YAML diff.");
+    expect(patchEntityFields).toHaveBeenCalledWith("route-legacy", [
+      {
+        path: ["path"],
+        op: "set",
+        value: ["link-dangling-custom", "net-eth-backbone"],
+      },
+    ]);
+
+    const inspector = screen.getByTestId("entity-inspector");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    fireEvent.click(
+      within(inspector).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("route-legacy");
+    });
+  });
+
+  it("supports deleting all 6 top-level entity kinds with downstream reference impact warnings before confirmation", async () => {
+    const { backend, deleteEntity } = createAuthoringBackend(
+      createAuthoringFixtureBundle(),
+    );
+    render(<App backend={backend} />);
+
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const selectEntity = (id: string) => {
+      const explorer = within(screen.getByTestId("search-results"));
+      fireEvent.click(explorer.getByText(id, { selector: ".arction-mono" }));
+      return screen.getByTestId("entity-inspector");
+    };
+
+    // 1) Node deletion shows Links, PowerChannels, FunctionAllocations, and nested ComputePartitions; Cancel aborts
+    let inspector = selectEntity("node-ccu");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const nodeConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(nodeConfirm.textContent).toMatch(/Links?/i);
+    expect(nodeConfirm.textContent).toMatch(/PowerChannels?/i);
+    expect(nodeConfirm.textContent).toMatch(/Allocations?/i);
+    expect(nodeConfirm.textContent).toMatch(/part-adas-soc/);
+
+    fireEvent.click(within(nodeConfirm).getByRole("button", { name: /cancel/i }));
+    expect(deleteEntity).not.toHaveBeenCalled();
+
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    fireEvent.click(
+      within(inspector).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("node-ccu");
+    });
+
+    // 2) Network deletion shows referencing Links / InterfaceRoutes
+    inspector = selectEntity("net-eth-backbone");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const netConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(netConfirm.textContent).toMatch(/Links?/i);
+    fireEvent.click(
+      within(netConfirm).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("net-eth-backbone");
+    });
+
+    // 3) PowerRail deletion shows referencing PowerChannels
+    inspector = selectEntity("rail-12v");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const railConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(railConfirm.textContent).toMatch(/PowerChannels?/i);
+    fireEvent.click(
+      within(railConfirm).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("rail-12v");
+    });
+
+    // 4) LogicalFunction deletion shows referencing Interfaces and Allocations
+    inspector = selectEntity("fn-perception");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const fnConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(fnConfirm.textContent).toMatch(/Interfaces?/i);
+    expect(fnConfirm.textContent).toMatch(/Allocations?/i);
+    fireEvent.click(
+      within(fnConfirm).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("fn-perception");
+    });
+
+    // 5) Team deletion shows referencing Domain(s)
+    inspector = selectEntity("team-adas");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const teamConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(teamConfirm.textContent).toMatch(/Domains?/i);
+    fireEvent.click(
+      within(teamConfirm).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("team-adas");
+    });
+
+    // 6) Domain deletion shows referencing entities
+    inspector = selectEntity("domain-adas");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    const domainConfirm = within(inspector).getByTestId("delete-confirmation");
+    expect(domainConfirm.textContent).toMatch(/affects \d+ referencing/i);
+    fireEvent.click(
+      within(domainConfirm).getByRole("button", { name: /confirm delete/i }),
+    );
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("domain-adas");
+    });
+  });
+
+  it("renders inline per-PowerMode tables on Node, PowerRail, and PowerChannel forms & creation modals, highlights active canvas mode, prevents W/A conflicts by construction, and saves multiple modes in one submit", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.power_modes = ["sleep", "standby", "normal", "peak"];
+    bundle.budgets.power.power_modes = ["sleep", "standby", "normal", "peak"];
+    bundle.model.nodes[0].power_draw = { normal: { power_w: 60 } };
+
+    const { backend, patchEntityFields, createEntity } =
+      createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // Switch active canvas PowerMode to "sleep"
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    const powerModeSelect = screen.getByLabelText("Power Mode", {
+      selector: ".arction-subbar select",
+    });
+    fireEvent.change(powerModeSelect, { target: { value: "sleep" } });
+
+    // 1) Node Inspector: shows all 4 modes at once, highlights "sleep", W/A toggle prevents conflict
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const nodeForm = within(screen.getByTestId("entity-authoring-form"));
+    const nodeTable = nodeForm.getByTestId("power-mode-table");
+
+    for (const mode of ["sleep", "standby", "normal", "peak"]) {
+      const row = nodeTable.querySelector(
+        `[data-power-mode="${mode}"]`,
+      ) as HTMLElement | null;
+      expect(row).not.toBeNull();
+      expect(row?.getAttribute("data-active-mode")).toBe(
+        mode === "sleep" ? "true" : "false",
+      );
+    }
+
+    // sleep: toggle to A and enter 0.02
+    fireEvent.click(within(nodeTable).getByRole("button", { name: "A unit (sleep)" }));
+    fireEvent.change(within(nodeTable).getByLabelText("current_a (sleep)"), {
+      target: { value: "0.02" },
+    });
+    // standby: enter 8.5 W
+    fireEvent.change(within(nodeTable).getByLabelText("power_w (standby)"), {
+      target: { value: "8.5" },
+    });
+    // normal: toggle W -> A (no dual power_w/current_a input possible) and set 5 A
+    fireEvent.click(within(nodeTable).getByRole("button", { name: "A unit (normal)" }));
+    expect(within(nodeTable).queryByLabelText("power_w (normal)")).toBeNull();
+    fireEvent.change(within(nodeTable).getByLabelText("current_a (normal)"), {
+      target: { value: "5" },
+    });
+    // peak: enter 95 W
+    fireEvent.change(within(nodeTable).getByLabelText("power_w (peak)"), {
+      target: { value: "95" },
+    });
+
+    fireEvent.click(nodeForm.getByRole("button", { name: /save changes/i }));
+    await screen.findByText("Saved minimal YAML diff.");
+
+    expect(patchEntityFields).toHaveBeenLastCalledWith("node-ccu", [
+      { path: ["power_draw", "sleep", "current_a"], op: "set", value: 0.02 },
+      { path: ["power_draw", "standby", "power_w"], op: "set", value: 8.5 },
+      { path: ["power_draw", "normal", "current_a"], op: "set", value: 5 },
+      { path: ["power_draw", "peak", "power_w"], op: "set", value: 95 },
+      { path: ["power_draw", "normal", "power_w"], op: "remove" },
+    ]);
+
+    // 2) PowerRail Inspector: edit sleep & peak mode_limits in one save
+    fireEvent.click(explorer.getByText("rail-12v", { selector: ".arction-mono" }));
+    const railForm = within(screen.getByTestId("entity-authoring-form"));
+    const railTable = railForm.getByTestId("power-mode-table");
+    expect(
+      railTable.querySelector('[data-power-mode="sleep"]')?.getAttribute("data-active-mode"),
+    ).toBe("true");
+    fireEvent.change(within(railTable).getByLabelText("max_current_a (sleep)"), {
+      target: { value: "0.5" },
+    });
+    fireEvent.change(within(railTable).getByLabelText("max_power_w (peak)"), {
+      target: { value: "1500" },
+    });
+    fireEvent.click(railForm.getByRole("button", { name: /save changes/i }));
+    await screen.findByText("Saved minimal YAML diff.");
+
+    expect(patchEntityFields).toHaveBeenLastCalledWith("rail-12v", [
+      { path: ["mode_limits", "sleep", "max_current_a"], op: "set", value: 0.5 },
+      { path: ["mode_limits", "peak", "max_power_w"], op: "set", value: 1500 },
+    ]);
+
+    // 3) Create PowerChannel modal includes inline per-PowerMode table covering all declared modes
+    fireEvent.click(screen.getByRole("button", { name: /\+ add powerchannel/i }));
+    const chDialog = screen.getByRole("dialog", { name: /create powerchannel/i });
+    const chTable = within(chDialog).getByTestId("power-mode-table");
+    expect(
+      chTable.querySelector('[data-power-mode="sleep"]')?.getAttribute("data-active-mode"),
+    ).toBe("true");
+    fireEvent.change(within(chDialog).getByLabelText(/^id$/i), {
+      target: { value: "ch-multimode" },
+    });
+    fireEvent.change(within(chDialog).getByLabelText(/^name$/i), {
+      target: { value: "Multi-Mode Feed" },
+    });
+    fireEvent.change(within(chTable).getByLabelText("max_current_a (sleep)"), {
+      target: { value: "0.2" },
+    });
+    fireEvent.change(within(chTable).getByLabelText("max_power_w (peak)"), {
+      target: { value: "300" },
+    });
+    fireEvent.click(within(chDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "power_channel",
+        expect.objectContaining({
+          id: "ch-multimode",
+          mode_limits: {
+            sleep: { max_current_a: 0.2 },
+            peak: { max_power_w: 300 },
+          },
         }),
       );
     });

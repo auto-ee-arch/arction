@@ -1,5 +1,6 @@
 import {
   ArctionShell,
+  resolvePowerModes,
   type ArctionViewId,
   type CanvasConnectRequest,
   type InspectorAuthoringContext,
@@ -38,6 +39,7 @@ export function App({ backend }: AppProps) {
   );
 
   const [activeView, setActiveView] = useState<ArctionViewId>("communication");
+  const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -50,6 +52,7 @@ export function App({ backend }: AppProps) {
     backend: resolvedBackend,
     onProjectOpened: (openedSnapshot) => {
       setSelectedEntityId(null);
+      setSelectedPowerMode(null);
       setEntityDraft(null);
       setYamlJumpRequest(0);
       setSetupGuideOpen(
@@ -77,8 +80,18 @@ export function App({ backend }: AppProps) {
     handleResetViewLayout,
     handlePatchFields,
     handleUpdatePartition,
+    handleSetPartitions,
     handleDeleteEntity,
   } = project;
+
+  const activePowerMode = useMemo(() => {
+    if (!snapshot) return "normal";
+    const modes = resolvePowerModes(snapshot.bundle);
+    if (selectedPowerMode && modes.includes(selectedPowerMode)) {
+      return selectedPowerMode;
+    }
+    return modes.includes("normal") ? "normal" : (modes[0] ?? "normal");
+  }, [snapshot, selectedPowerMode]);
 
   const handlePathSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -200,6 +213,7 @@ export function App({ backend }: AppProps) {
         busy={authoringBusy}
         onPatchFields={handlePatchFields}
         onUpdatePartition={handleUpdatePartition}
+        onSetPartitions={handleSetPartitions}
         onDeleteEntity={handleDeleteEntity}
         onJumpToYaml={handleJumpToYaml}
       />
@@ -208,6 +222,7 @@ export function App({ backend }: AppProps) {
       authoringBusy,
       handlePatchFields,
       handleUpdatePartition,
+      handleSetPartitions,
       handleDeleteEntity,
       handleJumpToYaml,
     ],
@@ -273,6 +288,8 @@ export function App({ backend }: AppProps) {
         headerActions={headerActions}
         activeView={activeView}
         onActiveViewChange={setActiveView}
+        activePowerMode={activePowerMode}
+        onActivePowerModeChange={setSelectedPowerMode}
         noticeBanner={
           <>
             <DesktopNoticeBanner
@@ -352,6 +369,7 @@ export function App({ backend }: AppProps) {
         <EntityComposerModal
           model={snapshot.bundle}
           seed={entityDraft}
+          activePowerMode={activePowerMode}
           busy={project.authoringBusy}
           onCreate={project.handleCreateEntity}
           onClose={() => setEntityDraft(null)}

@@ -98,6 +98,7 @@ function createWizardTestBackend(options?: {
     onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields: vi.fn(),
     updateComputePartition: vi.fn(),
+    setNodeComputePartitions: vi.fn(),
     createEntity: vi.fn(),
     deleteEntity: vi.fn(),
     upsertViewLayout: vi.fn(),

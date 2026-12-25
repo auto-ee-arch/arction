@@ -1,12 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { EntityKind, PagesModelBundle } from "@arction/ui";
 import {
   buildEntityPayload,
   changeValue,
+  collectRelevantModes,
   Fields,
   fieldsFor,
+  modeGroupForKind,
+  trackableFieldsFor,
   type Values,
 } from "./authoringFields";
+import { PowerModeTable } from "./PowerModeTable";
 
 const creatableEntities = {
   team: { prefix: "team", kind: "Team", label: "Team" },
@@ -19,6 +23,7 @@ const creatableEntities = {
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
   function_allocation: { prefix: "alloc", kind: "FunctionAllocation", label: "Allocation" },
+  interface_route: { prefix: "route", kind: "InterfaceRoute", label: "InterfaceRoute" },
 } as const;
 
 export type EntityDraftKind = keyof typeof creatableEntities;
@@ -39,6 +44,7 @@ export interface EntityDraftSeed {
 export interface EntityComposerModalProps {
   model: PagesModelBundle;
   seed: EntityDraftSeed;
+  activePowerMode?: string;
   busy?: boolean;
   onCreate: (kind: EntityKind, data: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
@@ -52,7 +58,8 @@ function defaultPowerMode(model: PagesModelBundle): string {
   return modes[0] ?? "normal";
 }
 
-function initialValues({ model: m }: PagesModelBundle, seed: EntityDraftSeed): Values {
+function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values {
+  const m = bundle.model;
   const { kind, sourceId, targetId } = seed;
   const suffix = [sourceId, targetId].filter(Boolean).map(id =>
     id!.toLowerCase().replace(/^(fn-|node-|net-|rail-|ch-|part-)/, "")
@@ -92,18 +99,61 @@ function initialValues({ model: m }: PagesModelBundle, seed: EntityDraftSeed): V
       return { id, domain: fn?.domain ?? domain, function: fn?.id ?? "",
         node: host?.id ?? target?.id ?? m.nodes[0]?.id ?? "", partition: host ? targetId! : "" };
     }
+    case "interface_route": {
+      const ambiguousIds = new Set(
+        bundle.diagnostics
+          .filter((d) => d.code === "ambiguous_network_path" && d.entity_id)
+          .map((d) => d.entity_id!),
+      );
+      const routedIds = new Set(m.interface_routes.map((r) => r.interface));
+      const iface =
+        m.interfaces.find((i) => i.id === sourceId) ??
+        m.interfaces.find((i) => ambiguousIds.has(i.id)) ??
+        m.interfaces.find((i) => !routedIds.has(i.id)) ??
+        m.interfaces[0];
+      const ifaceSuffix = iface
+        ? iface.id
+            .toLowerCase()
+            .replace(/^if-/, "")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+        : "new";
+      return {
+        id: `route-${ifaceSuffix || "new"}`,
+        interface: iface?.id ?? "",
+        path: "",
+        domain: iface?.domain ?? domain,
+      };
+    }
   }
 }
 
-export function EntityComposerModal({ model, seed, busy = false, onCreate, onClose }: EntityComposerModalProps) {
+export function EntityComposerModal({
+  model,
+  seed,
+  activePowerMode,
+  busy = false,
+  onCreate,
+  onClose,
+}: EntityComposerModalProps) {
   const [values, setValues] = useState(() => initialValues(model, seed));
   const [nameManuallyEdited, setNameManuallyEdited] = useState(
     () => seed.kind !== "link",
   );
   const [error, setError] = useState<string | null>(null);
   const entityMeta = creatableEntities[seed.kind];
-  const mode = defaultPowerMode(model);
+  const mode = activePowerMode ?? defaultPowerMode(model);
   const fields = fieldsFor(entityMeta.kind, model, values, mode, true);
+  const group = modeGroupForKind(entityMeta.kind);
+  const relevantModes = useMemo(
+    () =>
+      group ? collectRelevantModes(group, model, mode, {}, values) : [],
+    [group, model, mode, values],
+  );
+  const allFields = useMemo(
+    () => trackableFieldsFor(fields, group, relevantModes),
+    [fields, group, relevantModes],
+  );
   const title = `Create ${entityMeta.label}`;
 
   useEffect(() => {
@@ -120,7 +170,7 @@ export function EntityComposerModal({ model, seed, busy = false, onCreate, onClo
     try {
       const id = values.id.trim();
       if (!id) throw new Error("'id' is required.");
-      await onCreate(seed.kind, { id, ...buildEntityPayload(fields, values) });
+      await onCreate(seed.kind, { id, ...buildEntityPayload(allFields, values) });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -138,7 +188,7 @@ export function EntityComposerModal({ model, seed, busy = false, onCreate, onClo
         </div>
         <form className="arction-authoring-form" onSubmit={submit} noValidate>
           <Fields fields={[{ key: "id", label: "id", path: ["id"], type: "text", required: true }, ...fields]}
-            busy={busy} values={values} onChange={(key, value) => {
+            busy={busy} model={model} values={values} onChange={(key, value) => {
               let next = changeValue(values, key, value, model);
               if (seed.kind === "link") {
                 if (key === "id" && !nameManuallyEdited) {
@@ -150,6 +200,19 @@ export function EntityComposerModal({ model, seed, busy = false, onCreate, onClo
               setValues(next);
               setError(null);
             }} />
+          {group && (
+            <PowerModeTable
+              group={group}
+              modes={relevantModes}
+              activePowerMode={mode}
+              values={values}
+              busy={busy}
+              onChangeValues={(updates) => {
+                setValues((prev) => ({ ...prev, ...updates }));
+                setError(null);
+              }}
+            />
+          )}
           {error && <div className="arction-authoring-error" role="alert">{error}</div>}
           <div className="arction-authoring-form__actions">
             <button type="submit" className="arction-desktop-btn" disabled={busy}>Create</button>

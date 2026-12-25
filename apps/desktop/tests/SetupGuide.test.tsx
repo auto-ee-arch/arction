@@ -206,6 +206,7 @@ function createStatefulGuideBackend(initialBundle: PagesModelBundle, projectPath
     onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields: vi.fn(),
     updateComputePartition: vi.fn(),
+    setNodeComputePartitions: vi.fn(),
     createEntity,
     deleteEntity: vi.fn(),
     upsertViewLayout: vi.fn(),

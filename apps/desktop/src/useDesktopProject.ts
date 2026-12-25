@@ -221,6 +221,15 @@ export function useDesktopProject({
     [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
+  const handleSetPartitions = useCallback(
+    async (nodeId: string, partitions: ComputePartition[]) =>
+      runAuthoringAction(async () => {
+        const res = await backend.setNodeComputePartitions(nodeId, partitions);
+        applyUpdatedSnapshot(res.snapshot);
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
+  );
+
   const handleCreateEntity = useCallback(
     async (kind: EntityKind, data: Record<string, unknown>) =>
       runAuthoringAction(async () => {
@@ -362,6 +371,7 @@ export function useDesktopProject({
     handleManualReload,
     handlePatchFields,
     handleUpdatePartition,
+    handleSetPartitions,
     handleCreateEntity,
     handleDeleteEntity,
     handleSaveNodeLayouts,

@@ -204,6 +204,86 @@ pub fn update_node_compute_partition(
     Ok(EntityMutationResponse { outcome, snapshot })
 }
 
+pub fn set_node_compute_partitions(
+    project_root: &Path,
+    node_id: &str,
+    partitions: Vec<ComputePartition>,
+    tracker: Option<&dyn WriteObserver>,
+) -> Result<EntityMutationResponse, DesktopCommandError> {
+    let loaded = load_project(project_root);
+    let Some(project) = loaded.project else {
+        return Err(map_mutation_error(MutationError::ProjectLoadFailed(
+            loaded.diagnostics,
+        )));
+    };
+
+    let Some(sourced_node) = project.nodes.iter().find(|n| n.item.id == node_id) else {
+        return Err(map_mutation_error(MutationError::EntityNotFound {
+            entity_id: node_id.to_string(),
+        }));
+    };
+
+    let mut other_ids = project.all_entity_ids();
+    for existing in &sourced_node.item.partitions {
+        other_ids.remove(&existing.id);
+    }
+
+    let mut seen_ids = std::collections::BTreeSet::new();
+    let mut normalized = Vec::with_capacity(partitions.len());
+    for mut part in partitions {
+        let trimmed_id = part.id.trim().to_string();
+        if trimmed_id.is_empty() {
+            return Err(map_mutation_error(MutationError::InvalidPatch {
+                message: "ComputePartition 'id' must not be empty".to_string(),
+            }));
+        }
+        let trimmed_name = part.name.trim().to_string();
+        if trimmed_name.is_empty() {
+            return Err(map_mutation_error(MutationError::InvalidPatch {
+                message: format!("ComputePartition '{trimmed_id}' 'name' must not be empty"),
+            }));
+        }
+        if !seen_ids.insert(trimmed_id.clone()) {
+            return Err(map_mutation_error(MutationError::DuplicateEntityId {
+                entity_id: trimmed_id,
+            }));
+        }
+        if other_ids.contains(&trimmed_id) {
+            return Err(map_mutation_error(MutationError::DuplicateEntityId {
+                entity_id: trimmed_id,
+            }));
+        }
+        if let Some(cap) = &part.compute_capacity {
+            for (dim, val) in cap.dimensions() {
+                if let Some(v) = val {
+                    if !v.is_finite() || v < 0.0 {
+                        return Err(map_mutation_error(MutationError::InvalidPatch {
+                            message: format!(
+                                "ComputePartition '{trimmed_id}' '{dim}' must be a finite number >= 0"
+                            ),
+                        }));
+                    }
+                }
+            }
+        }
+        part.id = trimmed_id;
+        part.name = trimmed_name;
+        part.description = part
+            .description
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
+        normalized.push(part);
+    }
+
+    let mut updated_node = sourced_node.item.clone();
+    updated_node.partitions = normalized;
+
+    let outcome = update_entity_observed(project_root, &EntityRecord::Node(updated_node), tracker)
+        .map_err(map_mutation_error)?;
+    let snapshot = load_project_snapshot(project_root)?;
+    Ok(EntityMutationResponse { outcome, snapshot })
+}
+
 fn deserialize_entity_record(
     kind: EntityKind,
     data: serde_json::Value,

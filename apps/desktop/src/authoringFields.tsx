@@ -4,6 +4,7 @@ import {
   NODE_KIND_OPTIONS,
   type SelectOption,
 } from "./communicationCatalog";
+import { RoutePathBuilder } from "./RoutePathBuilder";
 
 export type Values = Record<string, string>;
 type Option = SelectOption;
@@ -12,6 +13,7 @@ export interface Field {
   path: string[];
   label: string;
   type: "text" | "number" | "integer" | "select" | "list";
+  editor?: "route_path";
   required?: boolean;
   positive?: boolean;
   max?: number;
@@ -81,8 +83,8 @@ export function collectRelevantModes(
   values: Values,
 ): string[] {
   const modes = new Set<string>([
-    ...model.budgets.power.power_modes,
     ...model.power_modes,
+    ...model.budgets.power.power_modes,
     activePowerMode,
   ]);
   const prefix = `${group}.`;
@@ -101,13 +103,11 @@ export function trackableFieldsFor(
   fields: Field[],
   group: ModeFieldGroup | null,
   relevantModes: string[],
-  activePowerMode: string,
 ): Field[] {
   if (!group) return fields;
   const seen = new Set(fields.map((f) => f.key));
   const extra: Field[] = [];
   for (const mode of relevantModes) {
-    if (mode === activePowerMode) continue;
     for (const mf of perModeFields(group, mode)) {
       if (!seen.has(mf.key)) {
         seen.add(mf.key);
@@ -159,7 +159,7 @@ export function fieldsFor(
   kind: SearchableEntityKind,
   bundle: PagesModelBundle,
   values: Values,
-  mode: string,
+  _mode: string,
   creating = false,
   initialValues?: Values,
 ): Field[] {
@@ -168,7 +168,6 @@ export function fieldsFor(
   const functions = options(m.functions);
   const node = (id: string) => m.nodes.find(n => n.id === id);
   const ownership = [select("domain", options(m.domains)), select("owner", options(m.teams))];
-  const limits = perModeFields("mode_limits", mode);
   let result: Field[];
   switch (kind) {
     case "Team":
@@ -189,7 +188,6 @@ export function fieldsFor(
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
-        ...perModeFields("power_draw", mode),
         ...compute("compute_capacity"), description,
       ];
       break;
@@ -213,12 +211,12 @@ export function fieldsFor(
     }
     case "PowerRail":
       result = [name, field("voltage_v", "number", { positive: true, required: true }),
-        ...capacity, ...limits, ...ownership, description];
+        ...capacity, ...ownership, description];
       break;
     case "PowerChannel":
       result = [name, select("source", [...options(m.power_rails), ...nodes], true),
         field("targets", "list", { required: true, options: nodes }),
-        quantity("voltage_v"), ...capacity, ...(creating ? [] : limits),
+        quantity("voltage_v"), ...capacity,
         quantity("efficiency", true, 1), quantity("share_ratio", false, 1),
         ...ownership, description];
       break;
@@ -252,7 +250,11 @@ export function fieldsFor(
       break;
     case "InterfaceRoute":
       result = [select("interface", options(m.interfaces), true),
-        field("path", "list", { label: "path (ordered Network/Link IDs, comma-separated)", required: true }),
+        field("path", "list", {
+          label: "path (ordered Networks / Links)",
+          editor: "route_path",
+          required: true,
+        }),
         ...ownership];
       break;
   }
@@ -265,6 +267,7 @@ export function changeValue(values: Values, key: string, value: string, model: P
   if (key === "from_node") next.from_port = "";
   if (key === "to_node") next.to_port = "";
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
+  if (key === "interface") next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
   if (key === "kind" && value !== "switch") next.parent_node = "";
   return next;
 }
@@ -358,16 +361,29 @@ export function buildEntityPayload(fields: Field[], values: Values): Record<stri
   return payload;
 }
 
-export function Fields({ fields, values, busy, onChange }: {
+export function Fields({ fields, values, busy, model, onChange }: {
   fields: Field[];
   values: Values;
   busy: boolean;
+  model?: PagesModelBundle;
   onChange: (key: string, value: string) => void;
 }) {
-  return fields.map(({ key, label, type, options, required }) => {
+  return fields.map(({ key, label, type, editor, options, required }) => {
+    const value = values[key] ?? "";
+    if (editor === "route_path" && model) {
+      return (
+        <RoutePathBuilder
+          key={key}
+          model={model}
+          value={value}
+          busy={busy}
+          required={required}
+          onChange={(next) => onChange(key, next)}
+        />
+      );
+    }
     const numeric = type === "number" || type === "integer";
     const multiple = type === "list" && !!options;
-    const value = values[key] ?? "";
     return (
       <label key={key} className={`arction-authoring-field${numeric ? " arction-authoring-field--number" : ""}`}>
         <span className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}>{label}</span>

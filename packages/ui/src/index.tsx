@@ -61,6 +61,8 @@ export interface ArctionShellProps {
   initialView?: ArctionViewId;
   activeView?: ArctionViewId;
   onActiveViewChange?: (view: ArctionViewId) => void;
+  activePowerMode?: string;
+  onActivePowerModeChange?: (mode: string) => void;
   headerActions?: ReactNode;
   noticeBanner?: ReactNode;
   emptyState?: ReactNode;
@@ -86,6 +88,8 @@ export function ArctionShell({
   initialView = "communication",
   activeView: controlledActiveView,
   onActiveViewChange,
+  activePowerMode: controlledActivePowerMode,
+  onActivePowerModeChange,
   headerActions,
   noticeBanner,
   emptyState,
@@ -211,12 +215,23 @@ export function ArctionShell({
     [model],
   );
 
+  const isPowerModeControlled = controlledActivePowerMode !== undefined;
+  const rawPowerMode = isPowerModeControlled
+    ? controlledActivePowerMode
+    : selectedPowerMode;
   const activePowerMode = useMemo(() => {
-    if (selectedPowerMode && powerModes.includes(selectedPowerMode)) {
-      return selectedPowerMode;
+    if (rawPowerMode && powerModes.includes(rawPowerMode)) {
+      return rawPowerMode;
     }
     return powerModes.includes("normal") ? "normal" : (powerModes[0] ?? "normal");
-  }, [selectedPowerMode, powerModes]);
+  }, [rawPowerMode, powerModes]);
+
+  const handlePowerModeChange = (nextMode: string) => {
+    if (!isPowerModeControlled) {
+      setSelectedPowerMode(nextMode);
+    }
+    onActivePowerModeChange?.(nextMode);
+  };
 
   const displayName = model?.project.name ?? projectName;
   const modeLabel = mode === "readonly" ? "Read-Only Viewer" : "Desktop IDE";
@@ -380,7 +395,7 @@ export function ArctionShell({
             <PowerTopologyView
               {...flowProps}
               activePowerMode={activePowerMode}
-              onPowerModeChange={setSelectedPowerMode}
+              onPowerModeChange={handlePowerModeChange}
             />
           )}
           {activeView === "allocation" && <AllocationLoadView {...flowProps} />}
@@ -418,7 +433,7 @@ export function ArctionShell({
             <BudgetDashboard
               model={model}
               powerMode={activePowerMode}
-              onPowerModeChange={setSelectedPowerMode}
+              onPowerModeChange={handlePowerModeChange}
             />
           </div>
         </div>

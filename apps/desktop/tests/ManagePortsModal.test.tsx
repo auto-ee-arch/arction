@@ -69,6 +69,7 @@ function createPortTestBackend() {
     onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields,
     updateComputePartition: vi.fn(),
+    setNodeComputePartitions: vi.fn(),
     createEntity: vi.fn(),
     deleteEntity: vi.fn(),
     upsertViewLayout: vi.fn(),

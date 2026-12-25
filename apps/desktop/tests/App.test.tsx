@@ -94,6 +94,15 @@ function createFakeBackend(options: {
       },
       snapshot: currentSnapshot,
     })),
+    setNodeComputePartitions: vi.fn(async (nodeId) => ({
+      outcome: {
+        entity_id: nodeId,
+        kind: "node" as const,
+        file: "physical/nodes/compute.yaml",
+        span: { start_line: 1, end_line: 10 },
+      },
+      snapshot: currentSnapshot,
+    })),
     createEntity: vi.fn(async (kind, data) => ({
       outcome: {
         entity_id: String(data.id ?? "new-entity"),

@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
   CommunicationPort,
   SearchableEntityKind,
   PagesModelBundle,
 } from "@arction/ui";
-import { Fields, changeValue, fieldsFor, parseValues, rateKeys, type Field, type Values } from "./authoringFields";
+import {
+  Fields,
+  changeValue,
+  fieldsFor,
+  parseValues,
+  perModeFields,
+  rateKeys,
+  type Field,
+  type Values,
+} from "./authoringFields";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 
@@ -44,6 +53,29 @@ function asValues(item: object): Values {
   return values;
 }
 
+function normalizePortValues(port: Values): Values {
+  const normalized: Values = {};
+  for (const { key } of portFields) {
+    const val = (port[key] ?? "").trim();
+    if (val !== "") {
+      normalized[key] = val;
+    }
+  }
+  return normalized;
+}
+
+function portsEqual(a: Values[], b: Values[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const na = normalizePortValues(a[i]);
+    const nb = normalizePortValues(b[i]);
+    for (const { key } of portFields) {
+      if ((na[key] ?? "") !== (nb[key] ?? "")) return false;
+    }
+  }
+  return true;
+}
+
 function parsePorts(ports: Values[]): CommunicationPort[] {
   const ids = new Set<string>();
   return ports.map(port => {
@@ -55,9 +87,43 @@ function parsePorts(ports: Values[]): CommunicationPort[] {
   });
 }
 
+function modeGroupForKind(kind: SearchableEntityKind): "power_draw" | "mode_limits" | null {
+  if (kind === "Node") return "power_draw";
+  if (kind === "PowerRail" || kind === "PowerChannel") return "mode_limits";
+  return null;
+}
+
+function collectRelevantModes(
+  group: "power_draw" | "mode_limits",
+  model: PagesModelBundle,
+  activePowerMode: string,
+  initial: Values,
+  values: Values,
+): string[] {
+  const modes = new Set<string>([
+    ...model.budgets.power.power_modes,
+    ...model.power_modes,
+    activePowerMode,
+  ]);
+  const prefix = `${group}.`;
+  for (const source of [initial, values]) {
+    for (const key of Object.keys(source)) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      const dot = rest.indexOf(".");
+      if (dot > 0) modes.add(rest.slice(0, dot));
+    }
+  }
+  return Array.from(modes).filter(Boolean);
+}
+
 function buildPatches(
-  kind: SearchableEntityKind, fields: Field[], initial: Values, values: Values,
-  parsed: Record<string, unknown>, mode: string,
+  kind: SearchableEntityKind,
+  fields: Field[],
+  initial: Values,
+  values: Values,
+  parsed: Record<string, unknown>,
+  modes: string[],
 ): IpcFieldPatch[] {
   const patches: IpcFieldPatch[] = [];
   if (kind === "Interface" && values.kind !== initial.kind) {
@@ -69,20 +135,37 @@ function buildPatches(
   if (kind === "Node" && values.kind !== "switch" && initial.parent_node) {
     patches.push({ path: ["parent_node"], op: "remove" });
   }
-  const group = kind === "Node" ? "power_draw" : "mode_limits";
-  const modeFields = fields.filter(f => f.path[0] === group);
-  const filled = modeFields.filter(f => parsed[f.key] !== undefined);
-  if (group === "power_draw" && filled.length > 1) {
-    throw new Error(`Choose either power_w or current_a for ${mode}.`);
+  const group = modeGroupForKind(kind);
+  const clearedModes = new Set<string>();
+  if (group) {
+    for (const mode of modes) {
+      const modeFields = fields.filter((f) => f.path[0] === group && f.path[1] === mode);
+      const filled = modeFields.filter((f) => parsed[f.key] !== undefined);
+      if (group === "power_draw" && filled.length > 1) {
+        throw new Error(`Choose either power_w or current_a for ${mode}.`);
+      }
+      const clearMode = !filled.length && modeFields.some((f) => initial[f.key]);
+      if (clearMode) {
+        clearedModes.add(mode);
+        patches.push({ path: [group, mode], op: "remove" });
+      }
+    }
   }
-  const clearMode = !filled.length && modeFields.some(f => initial[f.key]);
-  if (clearMode) patches.push({ path: [group, mode], op: "remove" });
+  // Emit `set` before `remove` so replacing the sole key in a nested mapping
+  // (e.g., `power_draw.<mode>.power_w` <-> `current_a`) preserves parent keys, order, and comments.
+  const fieldSets: IpcFieldPatch[] = [];
+  const fieldRemoves: IpcFieldPatch[] = [];
   for (const { key, path } of fields) {
-    if (clearMode && path[0] === group) continue;
+    if (group && path[0] === group && clearedModes.has(path[1])) continue;
     if ((initial[key] ?? "") === (values[key] ?? "")) continue;
     const value = parsed[key];
-    patches.push(value === undefined ? { path, op: "remove" } : { path, op: "set", value });
+    if (value === undefined) {
+      fieldRemoves.push({ path, op: "remove" });
+    } else {
+      fieldSets.push({ path, op: "set", value });
+    }
   }
+  patches.push(...fieldSets, ...fieldRemoves);
   return patches;
 }
 
@@ -93,13 +176,22 @@ export function EntityAuthoringForm({
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
   const initial = useMemo(() => ({
     values: asValues(entity?.item ?? {}),
-    ports: entity?.kind === "Node" && "ports" in entity.item ? (entity.item.ports ?? []).map(asValues) : [],
+    ports: entity?.kind === "Node" && "ports" in entity.item
+      ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
+      : [],
   }), [entity]);
+  const initialSignature = useMemo(() => JSON.stringify(initial), [initial]);
+
   const [values, setValues] = useState(initial.values);
   const [ports, setPorts] = useState(initial.ports);
+  const [diskChangedNotice, setDiskChangedNotice] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+
+  const pendingOwnSaveRef = useRef(false);
+  const lastInitialSigRef = useRef(initialSignature);
+  const isDirtyRef = useRef(false);
 
   function clearMessages() {
     setValidationError(null);
@@ -107,32 +199,69 @@ export function EntityAuthoringForm({
     setConfirming(false);
   }
 
-  function reset() {
+  function resetFromDisk() {
+    pendingOwnSaveRef.current = false;
     setValues(initial.values);
     setPorts(initial.ports);
+    setDiskChangedNotice(false);
     clearMessages();
   }
 
-  useEffect(() => {
-    setValues(initial.values);
-    setPorts(initial.ports);
-    setValidationError(null);
-    setConfirming(false);
-  }, [initial, activePowerMode]);
+  const kind = entity?.kind;
+  const fields = useMemo(
+    () => (kind ? fieldsFor(kind, model, values, activePowerMode, false, initial.values) : []),
+    [kind, model, values, activePowerMode, initial.values],
+  );
+  const group = kind ? modeGroupForKind(kind) : null;
+  const relevantModes = useMemo(
+    () => (group ? collectRelevantModes(group, model, activePowerMode, initial.values, values) : []),
+    [group, model, activePowerMode, initial.values, values],
+  );
+  const allTrackableFields = useMemo(() => {
+    if (!group) return fields;
+    const seen = new Set(fields.map((f) => f.key));
+    const extra: Field[] = [];
+    for (const mode of relevantModes) {
+      if (mode === activePowerMode) continue;
+      for (const mf of perModeFields(group, mode)) {
+        if (!seen.has(mf.key)) {
+          seen.add(mf.key);
+          extra.push(mf);
+        }
+      }
+    }
+    return [...fields, ...extra];
+  }, [fields, group, relevantModes, activePowerMode]);
 
-  if (!entity) return null;
-  const { kind } = entity;
-  const fields = fieldsFor(kind, model, values, activePowerMode);
-  const portsChanged = JSON.stringify(ports) !== JSON.stringify(initial.ports);
-  const isDirty = portsChanged || fields.some(({ key }) =>
+  const portsChanged = !portsEqual(ports, initial.ports);
+  const isDirty = portsChanged || allTrackableFields.some(({ key }) =>
     (values[key] ?? "") !== (initial.values[key] ?? ""));
+  isDirtyRef.current = isDirty;
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  useEffect(() => {
+    if (lastInitialSigRef.current === initialSignature) return;
+    lastInitialSigRef.current = initialSignature;
+    if (pendingOwnSaveRef.current || !isDirtyRef.current) {
+      pendingOwnSaveRef.current = false;
+      setValues(initial.values);
+      setPorts(initial.ports);
+      setDiskChangedNotice(false);
+      setValidationError(null);
+      setConfirming(false);
+      return;
+    }
+    // Preserve unsaved draft on external live reload; surface explicit reload/overwrite banner.
+    setDiskChangedNotice(true);
+  }, [initial, initialSignature]);
+
+  if (!entity || !kind) return null;
+
+  const submitDraft = async () => {
     if (busy) return;
     clearMessages();
     try {
-      const parsed = parseValues(fields, values);
+      const parsed = parseValues(allTrackableFields, values);
+      pendingOwnSaveRef.current = true;
       if (entity.kind === "ComputePartition") {
         const capacity = Object.fromEntries(fields.filter(f =>
           f.path[0] === "compute_capacity" && parsed[f.key] !== undefined)
@@ -143,17 +272,35 @@ export function EntityAuthoringForm({
           compute_capacity: Object.keys(capacity).length ? capacity : null,
         });
       } else {
-        const patches = buildPatches(kind, fields, initial.values, values, parsed, activePowerMode);
+        const patches = buildPatches(
+          kind,
+          allTrackableFields,
+          initial.values,
+          values,
+          parsed,
+          relevantModes,
+        );
         if (portsChanged) {
           patches.push({ path: ["ports"], op: "set", value: parsePorts(ports) });
         }
-        if (!patches.length) return;
+        if (!patches.length) {
+          pendingOwnSaveRef.current = false;
+          setDiskChangedNotice(false);
+          return;
+        }
         await onPatchFields(entityId, patches);
       }
+      setDiskChangedNotice(false);
       setSaveSuccess("Saved minimal YAML diff.");
     } catch (err) {
+      pendingOwnSaveRef.current = false;
       setValidationError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await submitDraft();
   };
 
   return (
@@ -201,7 +348,37 @@ export function EntityAuthoringForm({
         onSubmit={(e) => void handleSubmit(e)}
         noValidate
       >
+        {diskChangedNotice && (
+          <div
+            className="arction-authoring-error arction-authoring-disk-notice"
+            role="status"
+            data-testid="authoring-disk-changed-notice"
+          >
+            <div>
+              {entityId} changed on disk while you have unsaved edits.
+            </div>
+            <div className="arction-authoring-section__quick-actions">
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+                disabled={busy}
+                onClick={resetFromDisk}
+              >
+                Reload from Disk
+              </button>
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--sm"
+                disabled={busy}
+                onClick={() => void submitDraft()}
+              >
+                Overwrite Disk
+              </button>
+            </div>
+          </div>
+        )}
         <Fields fields={fields} values={values} busy={busy} onChange={(key, value) => {
+          pendingOwnSaveRef.current = false;
           setValues(changeValue(values, key, value, model));
           clearMessages();
         }} />
@@ -211,18 +388,24 @@ export function EntityAuthoringForm({
             {ports.map((port, index) => (
               <div key={index} className="arction-port-fields">
                 <Fields fields={portFields} busy={busy} values={port} onChange={(key, value) => {
+                  pendingOwnSaveRef.current = false;
                   setPorts(ports.map((p, i) => i === index ? { ...p, [key]: value } : p));
                   clearMessages();
                 }} />
                 <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
                   disabled={busy} onClick={() => {
+                    pendingOwnSaveRef.current = false;
                     setPorts(ports.filter((_, i) => i !== index));
                     clearMessages();
                   }}>Remove port</button>
               </div>
             ))}
             <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
-              disabled={busy} onClick={() => { setPorts([...ports, {}]); clearMessages(); }}>Add port</button>
+              disabled={busy} onClick={() => {
+                pendingOwnSaveRef.current = false;
+                setPorts([...ports, {}]);
+                clearMessages();
+              }}>Add port</button>
           </fieldset>
         )}
         {validationError && (
@@ -249,7 +432,7 @@ export function EntityAuthoringForm({
               type="button"
               className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
               disabled={busy}
-              onClick={reset}
+              onClick={resetFromDisk}
             >
               Revert
             </button>

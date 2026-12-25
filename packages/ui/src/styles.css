@@ -1323,6 +1323,13 @@ body,
   padding: 10px 14px 6px 14px;
 }
 
+.arction-integrated-host__external-ports {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 4px 18px 6px 18px;
+}
+
 .arction-integrated-host__compute-box {
   margin: 4px 18px 0 18px;
   padding: 8px 12px;

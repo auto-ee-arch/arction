@@ -1289,3 +1289,212 @@ fn list_git_refs_returns_head_local_and_remote_branches_and_preview_always_inclu
     .unwrap();
     assert!(non_git_refs.is_empty());
 }
+
+#[test]
+fn snapshot_discovers_actual_layout_files_including_yml_and_custom_stems() {
+    let tmp = create_temp_project(true);
+    let views_dir = tmp.path().join(".arction/views");
+    fs::create_dir_all(&views_dir).unwrap();
+    fs::write(
+        views_dir.join("power.layout.yml"),
+        "nodes:\n  rail-12v-main:\n    x: 40\n    y: 80\n",
+    )
+    .unwrap();
+    fs::write(
+        views_dir.join("custom-logical.layout.yaml"),
+        "view: logical\nnodes:\n  fn-perception:\n    x: 110\n    y: 220\n",
+    )
+    .unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let snap: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        snap.layout_files.get("power").map(String::as_str),
+        Some(".arction/views/power.layout.yml")
+    );
+    assert_eq!(
+        snap.layout_files.get("logical").map(String::as_str),
+        Some(".arction/views/custom-logical.layout.yaml")
+    );
+
+    // Opening and saving the discovered custom-stemmed layout file succeeds without file-not-found
+    let read = invoke_ipc(
+        &webview,
+        "read_project_file",
+        json!({ "relPath": ".arction/views/custom-logical.layout.yaml" }),
+    )
+    .expect("read custom-stemmed layout file");
+    let updated_content = read["content"]
+        .as_str()
+        .unwrap()
+        .replace("x: 110", "x: 155");
+    let written = invoke_ipc(
+        &webview,
+        "write_project_file",
+        json!({
+            "relPath": ".arction/views/custom-logical.layout.yaml",
+            "content": updated_content
+        }),
+    )
+    .expect("write custom-stemmed layout file");
+    let after_snap: DesktopProjectSnapshot =
+        serde_json::from_value(written["snapshot"].clone()).unwrap();
+    assert_eq!(
+        after_snap.bundle.layouts["logical"].nodes["fn-perception"].x,
+        155.0
+    );
+    assert_eq!(
+        after_snap.layout_files.get("logical").map(String::as_str),
+        Some(".arction/views/custom-logical.layout.yaml")
+    );
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn write_project_file_validates_manifest_and_layouts_before_committing_atomically() {
+    let tmp = create_temp_project(true);
+    let views_dir = tmp.path().join(".arction/views");
+    fs::create_dir_all(&views_dir).unwrap();
+    let layout_path = views_dir.join("logical.layout.yaml");
+    let original_layout = "view: logical\nnodes:\n  fn-perception:\n    x: 10\n    y: 20\n";
+    fs::write(&layout_path, original_layout).unwrap();
+
+    let manifest_path = tmp.path().join("arction.yaml");
+    let original_manifest = fs::read_to_string(&manifest_path).unwrap();
+
+    #[cfg(unix)]
+    let (manifest_ino, layout_ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            fs::metadata(&manifest_path).unwrap().ino(),
+            fs::metadata(&layout_path).unwrap().ino(),
+        )
+    };
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({ "path": tmp.path() })).unwrap();
+
+    // 1) Invalid manifest (unsupported schema_version) must be rejected BEFORE touching disk
+    let bad_manifest_err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "write_project_file",
+            json!({ "relPath": "arction.yaml", "content": "schema_version: 99\n" }),
+        )
+        .expect_err("invalid manifest must be rejected"),
+    )
+    .unwrap();
+    assert_eq!(bad_manifest_err.code, DesktopErrorCode::ProjectLoadFailed);
+    assert_eq!(fs::read_to_string(&manifest_path).unwrap(), original_manifest);
+
+    // 2) Invalid layout file (negative width / unknown field) must be rejected BEFORE touching disk
+    let bad_layout_err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(
+            &webview,
+            "write_project_file",
+            json!({
+                "relPath": ".arction/views/logical.layout.yaml",
+                "content": "view: logical\nnodes:\n  fn-perception:\n    x: 10\n    y: 20\n    width: -1\n"
+            }),
+        )
+        .expect_err("invalid layout must be rejected"),
+    )
+    .unwrap();
+    assert_eq!(bad_layout_err.code, DesktopErrorCode::LayoutError);
+    assert_eq!(fs::read_to_string(&layout_path).unwrap(), original_layout);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            fs::metadata(&manifest_path).unwrap().ino(),
+            manifest_ino,
+            "rejected manifest write must not rewrite arction.yaml on disk"
+        );
+        assert_eq!(
+            fs::metadata(&layout_path).unwrap().ino(),
+            layout_ino,
+            "rejected layout write must not rewrite logical.layout.yaml on disk"
+        );
+    }
+
+    // 3) Valid write replaces file atomically (new inode, no leftover .tmp files)
+    invoke_ipc(
+        &webview,
+        "write_project_file",
+        json!({
+            "relPath": ".arction/views/logical.layout.yaml",
+            "content": "view: logical\nnodes:\n  fn-perception:\n    x: 33\n    y: 44\n"
+        }),
+    )
+    .expect("valid layout write must succeed");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_ne!(
+            fs::metadata(&layout_path).unwrap().ino(),
+            layout_ino,
+            "valid write_project_file must atomically replace via temp file + rename"
+        );
+    }
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn git_status_scopes_modified_file_count_to_nested_architecture_project_dir() {
+    let repo_root = TempDir::new().expect("parent repo temp dir");
+    let nested_project = repo_root.path().join("nested-arch");
+    copy_dir_recursive(&fixture_minimal_project(), &nested_project);
+    fs::write(repo_root.path().join("README.md"), "# Monorepo root\n").unwrap();
+    fs::create_dir_all(repo_root.path().join("other-service")).unwrap();
+    fs::write(repo_root.path().join("other-service/app.txt"), "v1\n").unwrap();
+
+    run_git(repo_root.path(), &["init", "-b", "main"]);
+    run_git(
+        repo_root.path(),
+        &["config", "user.email", "architect@example.com"],
+    );
+    run_git(
+        repo_root.path(),
+        &["config", "user.name", "E/E Architect"],
+    );
+    run_git(repo_root.path(), &["add", "."]);
+    run_git(repo_root.path(), &["commit", "-m", "Initial monorepo baseline"]);
+
+    // Modify files OUTSIDE the opened Architecture Project directory
+    fs::write(repo_root.path().join("README.md"), "# Modified root\n").unwrap();
+    fs::write(repo_root.path().join("other-service/app.txt"), "v2\n").unwrap();
+    fs::write(repo_root.path().join("untracked-outside.txt"), "noise\n").unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let snap: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(&webview, "open_project", json!({ "path": nested_project })).unwrap(),
+    )
+    .unwrap();
+    assert!(snap.git_status.is_git_repo);
+    assert_eq!(snap.git_status.branch.as_deref(), Some("main"));
+    assert_eq!(
+        snap.git_status.modified_files, 0,
+        "unrelated edits outside nested project must not inflate modified_files"
+    );
+
+    // Modifying one file INSIDE the nested project reports exactly 1 modified file
+    let nested_adas = nested_project.join("logical/adas.yaml");
+    let adas_content = fs::read_to_string(&nested_adas).unwrap();
+    fs::write(&nested_adas, format!("{adas_content}\n# nested edit\n")).unwrap();
+
+    let status: GitStatus = serde_json::from_value(
+        invoke_ipc(&webview, "get_git_status", json!({ "path": null })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status.modified_files, 1);
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

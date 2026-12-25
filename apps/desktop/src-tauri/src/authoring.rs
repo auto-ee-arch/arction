@@ -2,15 +2,19 @@ use crate::{
     load_project_snapshot, normalize_path, DesktopCommandError, DesktopErrorCode,
     DesktopProjectSnapshot,
 };
-use arction_core::layout::{reset_view_layout_observed, upsert_view_node_layouts_observed};
+use arction_core::layout::{
+    is_view_layout_rel_path, reset_view_layout_observed, upsert_view_node_layouts_observed,
+    validate_view_layout_content,
+};
+use arction_core::loader::validate_manifest_yaml;
 use arction_core::model::{
     ComputePartition, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
     LogicalFunction, Network, Node, PowerChannel, PowerRail, Team,
 };
 use arction_core::mutation::{
-    create_entity_observed, default_target_file, delete_entity_observed, patch_entity_observed,
-    update_entity_observed, validate_project_yaml_content, validate_project_yaml_path,
-    WriteObserver,
+    atomic_write_file, create_entity_observed, default_target_file, delete_entity_observed,
+    patch_entity_observed, update_entity_observed, validate_project_yaml_content,
+    validate_project_yaml_path, WriteObserver,
 };
 use arction_core::{
     load_project, DeleteOutcome, EntityRecord, FieldPatch, LayoutError, MutationError,
@@ -325,6 +329,16 @@ pub fn read_project_yaml_file(
     })
 }
 
+fn validate_manifest_content(content: &str) -> Result<(), DesktopCommandError> {
+    validate_manifest_yaml(content).map(|_| ()).map_err(|diag| {
+        DesktopCommandError::with_diagnostics(
+            DesktopErrorCode::ProjectLoadFailed,
+            format!("failed to load Architecture Project: arction.yaml: {}", diag.message),
+            vec![diag],
+        )
+    })
+}
+
 pub fn write_project_yaml_file(
     project_root: &Path,
     rel_path: &str,
@@ -334,6 +348,11 @@ pub fn write_project_yaml_file(
     let (clean, abs_path) = resolve_safe_project_file(project_root, rel_path)?;
 
     validate_project_yaml_content(&clean, content).map_err(map_file_error)?;
+    if clean == "arction.yaml" {
+        validate_manifest_content(content)?;
+    } else if is_view_layout_rel_path(&clean) {
+        validate_view_layout_content(project_root, &clean, content).map_err(map_layout_error)?;
+    }
 
     let previous = match fs::read(&abs_path) {
         Ok(bytes) => Some(bytes),
@@ -348,16 +367,7 @@ pub fn write_project_yaml_file(
     if let Some(tracker) = tracker {
         tracker.before_write(&clean, content.as_bytes());
     }
-    if let Some(parent) = abs_path.parent() {
-        fs::create_dir_all(parent).map_err(|err| {
-            DesktopCommandError::new(
-                DesktopErrorCode::FileError,
-                format!("Failed to create parent directory for '{clean}': {err}"),
-            )
-        })?;
-    }
-
-    fs::write(&abs_path, content).map_err(|err| {
+    atomic_write_file(&abs_path, content.as_bytes()).map_err(|err| {
         DesktopCommandError::new(
             DesktopErrorCode::FileError,
             format!("Failed to write '{clean}': {err}"),
@@ -375,7 +385,7 @@ pub fn write_project_yaml_file(
                 if let Some(tracker) = tracker {
                     tracker.before_write(&clean, &prev);
                 }
-                let _ = fs::write(&abs_path, prev);
+                let _ = atomic_write_file(&abs_path, &prev);
             } else {
                 if let Some(tracker) = tracker {
                     tracker.before_remove(&clean);

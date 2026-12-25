@@ -429,4 +429,232 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     expect(warnSw?.data.hostedNetworkStatus).toBe("warning");
     expect(warnSw?.data.status).toBe("warning");
   });
+
+  it("renders labeled PortChip badges for IntegratedHostContainer externalSidePorts without mutating graphInput in place", async () => {
+    const model = createFixtureBundle();
+    model.model.nodes[0].ports = [
+      {
+        id: "eth0",
+        name: "HOST-ETH",
+        technology: "ethernet",
+        phy: "10GBASE-KR",
+        max_bandwidth_mbps: 10000,
+      },
+      {
+        id: "cam0",
+        name: "CAM0",
+        technology: "ethernet",
+        phy: "1000BASE-T1",
+        max_bandwidth_mbps: 1000,
+      },
+      {
+        id: "diag0",
+        name: "DIAG0",
+        technology: "ethernet",
+        phy: "100BASE-TX",
+        max_bandwidth_mbps: 100,
+      },
+    ];
+    model.model.nodes.push(
+      {
+        id: "node-eth-switch",
+        name: "Integrated TSN Switch",
+        kind: "switch",
+        parent_node: "node-ccu",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        ports: [
+          { id: "p0", name: "HOST", technology: "ethernet", phy: "10GBASE-KR", max_bandwidth_mbps: 10000 },
+          { id: "p1", name: "P1", technology: "ethernet", phy: "1000BASE-T1", max_bandwidth_mbps: 1000 },
+        ],
+        source_file: "physical/nodes/central-compute.yaml",
+      },
+      {
+        id: "node-ext-cam",
+        name: "Direct Camera",
+        kind: "sensor",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        power_draw: {},
+        partitions: [],
+        ports: [
+          { id: "eth0", name: "ETH0", technology: "ethernet", phy: "1000BASE-T1", max_bandwidth_mbps: 1000 },
+        ],
+        source_file: "physical/nodes/sensors.yaml",
+      },
+    );
+    model.model.networks[0].topology = "switched";
+    model.model.links = [
+      {
+        id: "link-ccu-sw",
+        name: "CCU Internal Uplink",
+        from_node: "node-ccu",
+        from_port: "eth0",
+        to_node: "node-eth-switch",
+        to_port: "p0",
+        network: "net-eth-backbone",
+        max_bandwidth_mbps: 10000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/backbone.yaml",
+      },
+      {
+        id: "link-ccu-cam",
+        name: "Direct Camera Link",
+        from_node: "node-ccu",
+        from_port: "cam0",
+        to_node: "node-ext-cam",
+        to_port: "eth0",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        source_file: "physical/networks/backbone.yaml",
+      },
+    ];
+
+    const graph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
+    const ccuInput = graph.nodes.find((n) => n.id === "node-ccu")!;
+    const snapshotBefore = structuredClone(ccuInput.data.externalSidePorts);
+
+    await layoutCommunicationGraph(graph, null);
+    // graphInput externalSidePorts must NOT be mutated in place
+    expect(ccuInput.data.externalSidePorts).toEqual(snapshotBefore);
+
+    render(<ArctionShell mode="readonly" model={model} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-ccu")).toBeTruthy();
+    });
+    const ccuEl = screen.getByTestId("rf-node-node-ccu");
+    const camChip = ccuEl.querySelector('.arction-port-chip[data-port-id="cam0"]');
+    const diagChip = ccuEl.querySelector('.arction-port-chip[data-port-id="diag0"]');
+    expect(camChip).not.toBeNull();
+    expect(camChip?.textContent).toContain("CAM0");
+    expect(camChip?.textContent).toContain("1000BASE-T1");
+    expect(diagChip).not.toBeNull();
+    expect(diagChip?.textContent).toContain("DIAG0");
+    expect(diagChip?.textContent).toContain("100BASE-TX");
+    expect(diagChip?.getAttribute("data-port-spare")).toBe("true");
+  });
+
+  it("lays out disconnected P2P components in separate non-overlapping columns instead of collapsing onto column 1", async () => {
+    const model = createFixtureBundle();
+    model.model.nodes = [
+      {
+        id: "node-hub",
+        name: "Primary Switch",
+        kind: "switch",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      },
+      {
+        id: "node-left",
+        name: "Left ECU",
+        kind: "ecu",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      },
+      {
+        id: "node-right",
+        name: "Right ECU",
+        kind: "ecu",
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      },
+      {
+        id: "node-iso-a",
+        name: "Isolated Camera",
+        kind: "sensor",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      },
+      {
+        id: "node-iso-b",
+        name: "Isolated Logger",
+        kind: "ecu",
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      },
+    ];
+    model.model.networks = [];
+    model.model.links = [
+      {
+        id: "link-hub-left",
+        name: "Hub to Left",
+        from_node: "node-hub",
+        to_node: "node-left",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/p2p.yaml",
+      },
+      {
+        id: "link-hub-right",
+        name: "Hub to Right",
+        from_node: "node-hub",
+        to_node: "node-right",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-platform",
+        resolved_owner: "team-platform",
+        source_file: "physical/networks/p2p.yaml",
+      },
+      {
+        id: "link-iso-ab",
+        name: "Isolated P2P Link",
+        from_node: "node-iso-a",
+        to_node: "node-iso-b",
+        max_bandwidth_mbps: 1000,
+        domain: "domain-adas",
+        resolved_owner: "team-adas",
+        source_file: "physical/networks/p2p.yaml",
+      },
+    ];
+
+    const graph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
+    const laidOut = await layoutCommunicationGraph(graph, null);
+
+    const byId = new Map(laidOut.nodes.map((n) => [n.id, n]));
+    const rightColX = byId.get("node-right")!.position.x;
+    const isoA = byId.get("node-iso-a")!;
+    const isoB = byId.get("node-iso-b")!;
+
+    // Disconnected P2P component must NOT collapse onto column 1 (node-right's column)
+    expect(isoA.position.x).not.toBe(rightColX);
+    expect(isoB.position.x).not.toBe(rightColX);
+    // Connected peers in the disconnected component sit in distinct columns so their P2P link crosses cleanly
+    expect(Math.abs(isoA.position.x - isoB.position.x)).toBeGreaterThan(200);
+
+    // No top-level node boxes overlap
+    const rects = laidOut.nodes.map((n) => ({
+      id: n.id,
+      x1: n.position.x,
+      y1: n.position.y,
+      x2: n.position.x + (n.width ?? n.data.estimatedWidth),
+      y2: n.position.y + (n.height ?? n.data.estimatedHeight),
+    }));
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const a = rects[i];
+        const b = rects[j];
+        const overlaps = a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+        expect(overlaps, `${a.id} overlaps ${b.id}`).toBe(false);
+      }
+    }
+  });
 });

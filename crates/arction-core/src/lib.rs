@@ -42,17 +42,17 @@ pub use impact::{
     DirectEntityChange, DirectOwnerChange, ImpactCategory, ImpactReason, ImpactedTeam, TeamRef,
 };
 pub use layout::{
-    load_view_layout, load_view_layouts, remove_view_node_layouts, reset_view_layout,
-    resolve_view_layout_path, upsert_view_node_layouts, validate_view_name, write_view_layout,
-    LayoutError, NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR,
+    load_view_layout, load_view_layout_files, load_view_layouts, remove_view_node_layouts,
+    reset_view_layout, resolve_view_layout_path, upsert_view_node_layouts, validate_view_name,
+    write_view_layout, LayoutError, NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR,
 };
 pub use loader::{
     check_loaded_project, check_project, load_project, load_semantic_project, LoadResult,
 };
 pub use model::{EntityLocation, SourceSpan};
 pub use mutation::{
-    create_entity, delete_entity, patch_entity, update_entity, DeleteOutcome, EntityRecord,
-    FieldPatch, MutationError, MutationOutcome, PatchOp,
+    atomic_write_file, create_entity, delete_entity, patch_entity, update_entity, DeleteOutcome,
+    EntityRecord, FieldPatch, MutationError, MutationOutcome, PatchOp,
 };
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
 pub use pages_bundle::{

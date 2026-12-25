@@ -29,6 +29,7 @@ export interface DesktopProjectSnapshot {
   bundle: PagesModelBundle;
   git_status: GitStatus;
   loaded_at_ms: number;
+  layout_files?: Record<string, string>;
 }
 
 export type DesktopReloadEvent =

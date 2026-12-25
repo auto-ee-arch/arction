@@ -771,4 +771,247 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it("verifies authoring safety, power_w<->current_a preservation, cold-standby share_ratio: 0, dangling refs, custom .layout.yml paths, nested Git status, BudgetDashboard parity, and IntegratedHostContainer external ports", async () => {
+    const parentRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-safety-e2e-"));
+    const nestedProject = path.join(parentRepo, "arch-project");
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, nestedProject);
+      fs.writeFileSync(path.join(parentRepo, "README.md"), "# Monorepo root\n");
+
+      // Configure node-ccu with commented single-mode power_draw, external side port + integrated switch
+      const nodesPath = path.join(nestedProject, "physical/nodes/compute.yaml");
+      const nodesYaml = [
+        "nodes:",
+        "  - id: node-ccu",
+        "    name: Central Compute Unit",
+        "    kind: central_compute",
+        "    domain: domain-platform",
+        "    voltage_v: 12.0",
+        "    # Power budget draw",
+        "    power_draw: # draw inline comment",
+        "      normal: # normal inline comment",
+        "        power_w: 60.0",
+        "    description: Primary compute host",
+        "    ports:",
+        "      - id: host0",
+        "        name: HOST0",
+        "        technology: ethernet",
+        "        phy: 10GBASE-KR",
+        "        max_bandwidth_mbps: 10000",
+        "      - id: diag0",
+        "        name: DIAG0",
+        "        technology: ethernet",
+        "        phy: 100BASE-TX",
+        "        max_bandwidth_mbps: 100",
+        "    partitions:",
+        "      - id: part-soc",
+        "        name: Application SoC",
+        "        compute_capacity:",
+        "          cpu_cores: 8",
+        "  - id: node-int-sw",
+        "    name: Integrated Switch",
+        "    kind: switch",
+        "    parent_node: node-ccu",
+        "    domain: domain-platform",
+        "    ports:",
+        "      - id: p0",
+        "        name: HOST",
+        "        technology: ethernet",
+        "        phy: 10GBASE-KR",
+        "        max_bandwidth_mbps: 10000",
+        "",
+      ].join("\n");
+      fs.writeFileSync(nodesPath, nodesYaml);
+
+      // Connect host0 -> integrated switch p0 so node-ccu renders as IntegratedHostContainer
+      const netPath = path.join(nestedProject, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        netPath,
+        [
+          "networks:",
+          "  - id: net-eth-backbone",
+          "    name: Ethernet Backbone",
+          "    technology: ethernet",
+          "    topology: switched",
+          "    max_bandwidth_mbps: 10000",
+          "    domain: domain-platform",
+          "links:",
+          "  - id: link-ccu-int-sw",
+          "    name: CCU Internal Switch Link",
+          "    from_node: node-ccu",
+          "    from_port: host0",
+          "    to_node: node-int-sw",
+          "    to_port: p0",
+          "    network: net-eth-backbone",
+          "    max_bandwidth_mbps: 10000",
+          "    domain: domain-platform",
+          "",
+        ].join("\n"),
+      );
+
+      // Add a PowerChannel with voltage_domain_mismatch (24V channel on 12V rail) + a healthy standby channel
+      const powerPath = path.join(nestedProject, "physical/power/rails.yaml");
+      fs.writeFileSync(
+        powerPath,
+        [
+          "power_rails:",
+          "  - id: rail-12v-main",
+          "    name: 12V Main Rail",
+          "    voltage_v: 12.0",
+          "    max_current_a: 100.0",
+          "    domain: domain-platform",
+          "power_channels:",
+          "  - id: ch-ccu-main",
+          "    name: CCU Primary Feed",
+          "    source: rail-12v-main",
+          "    targets:",
+          "      - node-ccu",
+          "    max_current_a: 25.0",
+          "    domain: domain-platform",
+          "  - id: ch-ccu-mismatch",
+          "    name: CCU Mismatched Feed",
+          "    source: rail-12v-main",
+          "    targets:",
+          "      - node-ccu",
+          "    voltage_v: 24.0",
+          "    max_current_a: 25.0",
+          "    domain: domain-platform",
+          "",
+        ].join("\n"),
+      );
+
+      // Add an Interface with a dangling producer reference
+      const adasPath = path.join(nestedProject, "logical/adas.yaml");
+      const adasOrig = fs.readFileSync(adasPath, "utf-8").replace(
+        "producer: fn-perception",
+        "producer: fn-missing-producer",
+      );
+      fs.writeFileSync(adasPath, adasOrig);
+
+      // Custom-stemmed .layout.yml layout file
+      const viewsDir = path.join(nestedProject, ".arction/views");
+      fs.mkdirSync(viewsDir, { recursive: true });
+      const customLayoutPath = path.join(viewsDir, "custom-logical.layout.yml");
+      fs.writeFileSync(
+        customLayoutPath,
+        "view: logical\nnodes:\n  fn-perception:\n    x: 120\n    y: 220\n",
+      );
+
+      commitBaseline(parentRepo);
+      // Modify a file OUTSIDE the nested Architecture Project
+      fs.writeFileSync(path.join(parentRepo, "README.md"), "# Modified outside project\n");
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(nestedProject);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
+
+      // 1) Nested Git status ignores outside-project modifications
+      expect(await page.getByTestId("status-git").textContent()).toContain("Git: main · clean");
+
+      // 2) IntegratedHostContainer renders labeled PortChip badge (including PHY) for externalSidePorts
+      const ccuCanvasNode = page.getByTestId("rf-node-node-ccu");
+      await ccuCanvasNode.waitFor();
+      const diagChip = ccuCanvasNode.locator('.arction-port-chip[data-port-id="diag0"]');
+      await diagChip.waitFor();
+      expect(await diagChip.textContent()).toContain("DIAG0");
+      expect(await diagChip.textContent()).toContain("100BASE-TX");
+
+      // 3) BudgetDashboard merges non-threshold diagnostics (voltage_domain_mismatch -> error)
+      const dashboard = page.getByTestId("budget-dashboard");
+      const mismatchRow = dashboard.locator('[data-entity-id="ch-ccu-mismatch"]');
+      await mismatchRow.waitFor();
+      expect(await mismatchRow.getAttribute("data-status")).toBe("error");
+
+      // 4) Switching power_w -> current_a on single-mode Node preserves comments, parent keys, and key order
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Central Compute Unit/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("power_w (normal)").fill("");
+      await form.getByLabel("current_a (normal)").fill("5");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+
+      const afterPowerSwitch = fs.readFileSync(nodesPath, "utf-8");
+      expect(afterPowerSwitch).toBe(nodesYaml.replace("power_w: 60.0", "current_a: 5"));
+      expect(afterPowerSwitch).toContain("# Power budget draw");
+      expect(afterPowerSwitch).toContain("power_draw: # draw inline comment");
+      expect(afterPowerSwitch).toContain("normal: # normal inline comment");
+      const powerDiff = runGit(parentRepo, ["diff", "--unified=0", "--", "arch-project/physical/nodes/compute.yaml"]);
+      expect(powerDiff.match(/^@@ /gm)?.length).toBe(1);
+
+      // 5) Unsaved form draft survives PowerMode switch & external reload with explicit disk-changed banner
+      await form.getByLabel("name", { exact: true }).fill("CCU Unsaved Draft");
+      await page.getByRole("tab", { name: "Power Topology" }).click();
+      await page.locator(".arction-subbar select").selectOption("sleep");
+      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
+      fs.writeFileSync(
+        nodesPath,
+        afterPowerSwitch.replace("Central Compute Unit", "CCU External Edit"),
+      );
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      const diskNotice = form.getByTestId("authoring-disk-changed-notice");
+      await diskNotice.waitFor();
+      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
+      await diskNotice.getByRole("button", { name: "Reload from Disk" }).click();
+      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU External Edit");
+
+      // 6) Cold-standby share_ratio: 0 saves cleanly on PowerChannel
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /CCU Primary Feed/i })
+        .click();
+      await form.getByLabel("share_ratio").fill("0");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      expect(fs.readFileSync(powerPath, "utf-8")).toContain("share_ratio: 0");
+
+      // 7) Entity with dangling producer reference can still save an unrelated name edit
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Object List/i })
+        .click();
+      expect(await form.getByLabel("producer", { exact: true }).inputValue()).toBe("fn-missing-producer");
+      await form.getByLabel("name", { exact: true }).fill("Object List Renamed");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      const updatedAdas = fs.readFileSync(adasPath, "utf-8");
+      expect(updatedAdas).toContain("name: Object List Renamed");
+      expect(updatedAdas).toContain("producer: fn-missing-producer");
+
+      // 8) YamlSourcePane resolves actual discovered custom-stemmed .layout.yml path and saves cleanly
+      const yamlPane = page.getByTestId("yaml-source-pane");
+      await yamlPane.getByRole("button", { name: /YAML Source/i }).click();
+      const fileSelect = yamlPane.getByLabel("YAML File");
+      const options = await fileSelect.locator("option").evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value));
+      expect(options).toContain(".arction/views/custom-logical.layout.yml");
+      expect(options).not.toContain(".arction/views/logical.layout.yaml");
+      await fileSelect.selectOption(".arction/views/custom-logical.layout.yml");
+      await yamlPane.locator(".cm-content").filter({ hasText: "x: 120" }).waitFor();
+      await yamlPane.locator(".cm-content").click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" # saved-custom-yml");
+      await yamlPane.getByRole("button", { name: "Save YAML" }).click();
+      await page.waitForFunction(() => !document.querySelector('[data-testid="yaml-dirty-indicator"]'));
+      expect(fs.readFileSync(customLayoutPath, "utf-8")).toContain("# saved-custom-yml");
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(parentRepo, { recursive: true, force: true });
+    }
+  });
 });

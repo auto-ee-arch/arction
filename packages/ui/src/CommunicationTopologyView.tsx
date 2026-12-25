@@ -521,6 +521,25 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
         <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
       </div>
 
+      {externalSidePorts.length > 0 && (
+        <div className="arction-integrated-host__external-ports">
+          <div className="arction-switch-port-col">
+            {externalSidePorts
+              .filter((p) => p.side === "left")
+              .map((port) => (
+                <PortChip key={port.id} port={port} />
+              ))}
+          </div>
+          <div className="arction-switch-port-col arction-switch-port-col--right">
+            {externalSidePorts
+              .filter((p) => p.side === "right")
+              .map((port) => (
+                <PortChip key={port.id} port={port} alignRight />
+              ))}
+          </div>
+        </div>
+      )}
+
       {hostPorts.length > 0 && (
         <div
           className="arction-integrated-host__compute-box"

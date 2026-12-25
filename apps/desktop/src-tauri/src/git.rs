@@ -187,7 +187,14 @@ fn read_branch_name(project_dir: &Path) -> Option<String> {
 fn read_modified_file_count(project_dir: &Path) -> usize {
     let Some(status_out) = run_git_readonly(
         project_dir,
-        &["-c", "core.quotepath=false", "status", "--porcelain=v1"],
+        &[
+            "-c",
+            "core.quotepath=false",
+            "status",
+            "--porcelain=v1",
+            "--",
+            ".",
+        ],
     ) else {
         return 0;
     };

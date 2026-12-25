@@ -36,6 +36,25 @@ pub(crate) fn load_project_with_layout_error(
     load_project_inner(project_root, true)
 }
 
+pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Diagnostic> {
+    let manifest: Manifest =
+        serde_yaml_ng::from_str(content).map_err(|err| yaml_error_diagnostic(MANIFEST_FILENAME, &err))?;
+    if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
+        return Err(Diagnostic {
+            code: "invalid_schema_version".to_string(),
+            severity: Severity::Error,
+            message: format!(
+                "unsupported schema_version {} (expected {})",
+                manifest.schema_version, SUPPORTED_SCHEMA_VERSION
+            ),
+            file: Some(MANIFEST_FILENAME.to_string()),
+            line: None,
+            entity_id: None,
+        });
+    }
+    Ok(manifest)
+}
+
 fn load_project_inner(
     project_root: &Path,
     include_layouts: bool,

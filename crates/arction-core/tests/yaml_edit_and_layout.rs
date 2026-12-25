@@ -2020,3 +2020,171 @@ fn update_entity_preserves_sibling_sequence_comments_and_removes_empty_mappings(
     );
     assert!(!iface_yaml.contains("- fn-c"));
 }
+
+#[test]
+fn load_view_layout_files_discovers_yml_and_custom_stem_paths_and_validates_before_write() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+    write_file(
+        root,
+        ".arction/views/power.layout.yml",
+        "nodes:\n  rail-12v:\n    x: 10\n    y: 20\n",
+    );
+    write_file(
+        root,
+        ".arction/views/custom-topo.layout.yaml",
+        "view: communication\nnodes:\n  node-ccu:\n    x: 50\n    y: 60\n",
+    );
+
+    let discovered = arction_core::load_view_layout_files(root).expect("discover layout files");
+    assert_eq!(
+        discovered.get("power").map(String::as_str),
+        Some(".arction/views/power.layout.yml")
+    );
+    assert_eq!(
+        discovered.get("communication").map(String::as_str),
+        Some(".arction/views/custom-topo.layout.yaml")
+    );
+
+    // Validating an in-place edit to custom-topo.layout.yaml passes (does not conflict with itself)
+    let ok = arction_core::layout::validate_view_layout_content(
+        root,
+        ".arction/views/custom-topo.layout.yaml",
+        "view: communication\nnodes:\n  node-ccu:\n    x: 75\n    y: 90\n",
+    );
+    assert!(ok.is_ok(), "in-place edit should validate: {ok:?}");
+
+    // Validating a layout file that duplicates another file's view fails before writing
+    let dup = arction_core::layout::validate_view_layout_content(
+        root,
+        ".arction/views/other.layout.yaml",
+        "view: communication\nnodes:\n  node-ccu:\n    x: 1\n    y: 2\n",
+    );
+    assert!(matches!(dup, Err(LayoutError::DuplicateView { .. })));
+
+    // Validating invalid coordinates or unknown fields fails before writing
+    let bad_coord = arction_core::layout::validate_view_layout_content(
+        root,
+        ".arction/views/power.layout.yml",
+        "view: power\nnodes:\n  rail-12v:\n    x: 10\n    y: 20\n    width: -5\n",
+    );
+    assert!(matches!(bad_coord, Err(LayoutError::InvalidCoordinates { .. })));
+}
+
+#[test]
+fn mutations_and_layout_writes_replace_files_atomically_and_leave_no_temp_files() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        "teams:\n  - id: team-adas\n    name: ADAS\n    github_team: \"@org/adas\"\ndomains:\n  - id: domain-adas\n    name: ADAS\n    default_owner: team-adas\n",
+    );
+    write_file(
+        root,
+        "physical/nodes/ccu.yaml",
+        concat!(
+            "nodes:\n",
+            "  - id: node-ccu\n",
+            "    name: Central Compute\n",
+            "    kind: central_compute\n",
+            "    domain: domain-adas\n",
+            "    # Power draw section\n",
+            "    power_draw: # draw inline\n",
+            "      normal: # normal inline\n",
+            "        # keep leading comment\n",
+            "        power_w: 60.0\n",
+            "    description: Untouched trailing field\n",
+        ),
+    );
+    write_file(
+        root,
+        ".arction/views/communication.layout.yaml",
+        "view: communication\nnodes:\n  node-ccu:\n    x: 10\n    y: 20\n",
+    );
+
+    let ccu_path = root.join("physical/nodes/ccu.yaml");
+    let layout_path = root.join(".arction/views/communication.layout.yaml");
+
+    #[cfg(unix)]
+    let (ccu_ino_before, layout_ino_before) = {
+        use std::os::unix::fs::MetadataExt;
+        (
+            fs::metadata(&ccu_path).unwrap().ino(),
+            fs::metadata(&layout_path).unwrap().ino(),
+        )
+    };
+
+    // Switch single-mode power_w -> current_a using set-before-remove: preserves parent keys, order, comments
+    patch_entity(
+        root,
+        "node-ccu",
+        &[
+            FieldPatch::set(["power_draw", "normal", "current_a"], 5.0).unwrap(),
+            FieldPatch::remove(["power_draw", "normal", "power_w"]),
+        ],
+    )
+    .expect("patch power_w -> current_a");
+
+    let after_ccu = fs::read_to_string(&ccu_path).unwrap();
+    assert_eq!(
+        after_ccu,
+        concat!(
+            "nodes:\n",
+            "  - id: node-ccu\n",
+            "    name: Central Compute\n",
+            "    kind: central_compute\n",
+            "    domain: domain-adas\n",
+            "    # Power draw section\n",
+            "    power_draw: # draw inline\n",
+            "      normal: # normal inline\n",
+            "        # keep leading comment\n",
+            "        current_a: 5.0\n",
+            "    description: Untouched trailing field\n",
+        )
+    );
+
+    let mut updates = BTreeMap::new();
+    updates.insert(
+        "node-ccu".to_string(),
+        NodeLayout {
+            x: 120.0,
+            y: 240.0,
+            width: None,
+            height: None,
+        },
+    );
+    upsert_view_node_layouts(root, "communication", updates).expect("upsert layout");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_ne!(
+            fs::metadata(&ccu_path).unwrap().ino(),
+            ccu_ino_before,
+            "patch_entity must atomically replace file via temp file + rename"
+        );
+        assert_ne!(
+            fs::metadata(&layout_path).unwrap().ino(),
+            layout_ino_before,
+            "write_view_layout must atomically replace file via temp file + rename"
+        );
+    }
+
+    // No stray .tmp files left in either directory
+    for dir_path in [root.join("physical/nodes"), root.join(".arction/views")] {
+        for entry in fs::read_dir(&dir_path).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "stray temp file left behind: {name}");
+        }
+    }
+}

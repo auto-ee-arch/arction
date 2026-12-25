@@ -248,6 +248,12 @@
   font-size: 12px;
 }
 
+.arction-authoring-disk-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .arction-authoring-success {
   padding: 6px 8px;
   border-radius: 6px;

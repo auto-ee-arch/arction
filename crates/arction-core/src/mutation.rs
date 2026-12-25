@@ -14,6 +14,7 @@ use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path};
 
 const FORBIDDEN_VISUAL_FIELDS: [&str; 4] = ["x", "y", "width", "height"];
@@ -242,6 +243,24 @@ pub trait WriteObserver {
     fn before_remove(&self, file: &str);
 }
 
+/// Atomically write `bytes` to `target` using a same-directory `.tmp` file and rename so readers
+/// never observe partial/truncated YAML files on disk.
+pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".arction-write-")
+        .suffix(".tmp")
+        .tempfile_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(target).map_err(|err| err.error)?;
+    Ok(())
+}
+
 /// Create a new architecture entity in `target_file` (relative to `project_root`) using format-
 /// and comment-preserving YAML insertion.
 pub fn create_entity(
@@ -303,17 +322,7 @@ pub fn create_entity_observed(
     if let Some(observer) = observer {
         observer.before_write(&normalized_rel, updated.as_bytes());
     }
-    if let Some(parent) = abs_file.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|err| {
-                MutationError::IoError(format!(
-                    "failed to create directory '{}': {err}",
-                    parent.display()
-                ))
-            })?;
-        }
-    }
-    fs::write(&abs_file, &updated).map_err(|err| {
+    atomic_write_file(&abs_file, updated.as_bytes()).map_err(|err| {
         MutationError::IoError(format!("failed to write '{normalized_rel}': {err}"))
     })?;
 
@@ -371,7 +380,7 @@ pub fn delete_entity_observed(
     if let Some(observer) = observer {
         observer.before_write(&located.file, updated.as_bytes());
     }
-    fs::write(&abs_file, &updated).map_err(|err| {
+    atomic_write_file(&abs_file, updated.as_bytes()).map_err(|err| {
         MutationError::IoError(format!("failed to write '{}': {err}", located.file))
     })?;
 
@@ -691,7 +700,7 @@ pub fn patch_entity_observed(
         if let Some(observer) = observer {
             observer.before_write(&located.file, current.as_bytes());
         }
-        fs::write(&abs_file, &current).map_err(|err| {
+        atomic_write_file(&abs_file, current.as_bytes()).map_err(|err| {
             MutationError::IoError(format!("failed to write '{}': {err}", located.file))
         })?;
     }
@@ -762,7 +771,7 @@ pub fn update_entity_observed(
         if let Some(observer) = observer {
             observer.before_write(&located.file, current.as_bytes());
         }
-        fs::write(&abs_file, &current).map_err(|err| {
+        atomic_write_file(&abs_file, current.as_bytes()).map_err(|err| {
             MutationError::IoError(format!("failed to write '{}': {err}", located.file))
         })?;
     }

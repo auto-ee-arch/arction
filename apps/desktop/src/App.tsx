@@ -673,6 +673,7 @@ export function App({ backend }: AppProps) {
           snapshot ? (
             <YamlSourcePane
               model={snapshot.bundle}
+              layoutFiles={snapshot.layout_files}
               modelRevision={modelRevision}
               selectedEntityId={selectedEntityId}
               expanded={yamlPaneExpanded}

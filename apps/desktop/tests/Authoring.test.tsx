@@ -846,4 +846,254 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     // Ensure no additional writes happened after save/toggle (zero reload loops)
     expect(writeProjectFile).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves unsaved EntityAuthoringForm drafts across external live reloads and PowerMode switches with explicit reload/overwrite choices, and normalizes cleared optional port fields", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.model.nodes[0].ports = [{ id: "eth0", technology: "ethernet" }];
+    let reloadHandler: ((event: import("../src/ipc").DesktopReloadEvent) => void) | null = null;
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    backend.onProjectReloaded = vi.fn(async (handler) => {
+      reloadHandler = handler;
+      return () => {
+        reloadHandler = null;
+      };
+    });
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // Select node-ccu
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const form = () => within(screen.getByTestId("entity-authoring-form"));
+    const saveBtn = () => form().getByRole("button", { name: /save changes/i }) as HTMLButtonElement;
+
+    // 1) Clearing an optional CommunicationPort field back to empty must NOT leave isDirty stuck at true
+    expect(saveBtn().disabled).toBe(true);
+    const phyInput = form().getByLabelText("port.phy") as HTMLInputElement;
+    fireEvent.change(phyInput, { target: { value: "1000BASE-T1" } });
+    expect(saveBtn().disabled).toBe(false);
+    fireEvent.change(phyInput, { target: { value: "" } });
+    expect(saveBtn().disabled).toBe(true);
+
+    // 2) Unsaved edits survive PowerMode switches (e.g. normal -> sleep -> normal)
+    const nameInput = form().getByLabelText(/^name$/i) as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: "CCU Draft Name" } });
+    const normalPowerInput = form().getByLabelText("power_w (normal)") as HTMLInputElement;
+    fireEvent.change(normalPowerInput, { target: { value: "72" } });
+
+    // Switch PowerMode via Power Topology tab -> Power Mode selector
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    const powerModeSelect = screen.getByLabelText("Power Mode", {
+      selector: ".arction-subbar select",
+    });
+    fireEvent.change(powerModeSelect, { target: { value: "sleep" } });
+
+    expect((form().getByLabelText(/^name$/i) as HTMLInputElement).value).toBe("CCU Draft Name");
+    expect(saveBtn().disabled).toBe(false);
+    fireEvent.change(powerModeSelect, { target: { value: "normal" } });
+    expect((form().getByLabelText("power_w (normal)") as HTMLInputElement).value).toBe("72");
+
+    // 3) External live reload modifying node-ccu does NOT wipe draft; shows disk-changed banner with Reload / Overwrite
+    const externalBundle = structuredClone(bundle);
+    externalBundle.model.nodes[0].name = "CCU From External Editor";
+    act(() => {
+      reloadHandler?.({
+        kind: "reloaded",
+        snapshot: {
+          project_path: "/workspace/authoring-arch",
+          bundle: externalBundle,
+          git_status: {
+            is_git_repo: true,
+            branch: "main",
+            modified_files: 1,
+            repo_root: "/workspace/authoring-arch",
+          },
+          loaded_at_ms: 1735036899000,
+        },
+        changed_paths: ["physical/nodes/compute.yaml"],
+      });
+    });
+
+    // Draft is preserved and disk-changed notice is shown
+    expect((form().getByLabelText(/^name$/i) as HTMLInputElement).value).toBe("CCU Draft Name");
+    const notice = form().getByTestId("authoring-disk-changed-notice");
+    expect(notice.textContent).toMatch(/changed on disk/i);
+
+    // Explicit Overwrite Disk submits the draft (including the normal power_w edit)
+    fireEvent.click(within(notice).getByRole("button", { name: /overwrite disk/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith(
+        "node-ccu",
+        expect.arrayContaining([
+          { path: ["name"], op: "set", value: "CCU Draft Name" },
+          { path: ["power_draw", "normal", "power_w"], op: "set", value: 72 },
+        ]),
+      );
+    });
+    expect(form().queryByTestId("authoring-disk-changed-notice")).toBeNull();
+
+    // Another external edit while dirty -> clicking Reload from Disk adopts disk values
+    fireEvent.change(form().getByLabelText(/^name$/i), {
+      target: { value: "Another Unsaved Draft" },
+    });
+    const externalBundle2 = structuredClone(bundle);
+    externalBundle2.model.nodes[0].name = "CCU Reloaded V2";
+    act(() => {
+      reloadHandler?.({
+        kind: "reloaded",
+        snapshot: {
+          project_path: "/workspace/authoring-arch",
+          bundle: externalBundle2,
+          git_status: {
+            is_git_repo: true,
+            branch: "main",
+            modified_files: 1,
+            repo_root: "/workspace/authoring-arch",
+          },
+          loaded_at_ms: 1735036999000,
+        },
+        changed_paths: ["physical/nodes/compute.yaml"],
+      });
+    });
+
+    const notice2 = form().getByTestId("authoring-disk-changed-notice");
+    fireEvent.click(within(notice2).getByRole("button", { name: /reload from disk/i }));
+    expect((form().getByLabelText(/^name$/i) as HTMLInputElement).value).toBe("CCU Reloaded V2");
+    expect(form().queryByTestId("authoring-disk-changed-notice")).toBeNull();
+  });
+
+  it("emits set before remove when switching power_w to current_a on a Node", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const form = within(screen.getByTestId("entity-authoring-form"));
+
+    // Clear power_w (normal) and set current_a (normal)
+    fireEvent.change(form.getByLabelText("power_w (normal)"), { target: { value: "" } });
+    fireEvent.change(form.getByLabelText("current_a (normal)"), { target: { value: "5" } });
+    fireEvent.click(form.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+        { path: ["power_draw", "normal", "current_a"], op: "set", value: 5 },
+        { path: ["power_draw", "normal", "power_w"], op: "remove" },
+      ]);
+    });
+  });
+
+  it("accepts cold-standby share_ratio: 0 and preserves dangling select references so unrelated edits still save", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    // Inject dangling references on an Interface (producer) and PowerChannel (source + targets)
+    bundle.model.interfaces[0].producer = "fn-deleted-producer";
+    bundle.model.power_channels[0].targets = ["node-ccu", "node-deleted-target"];
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+
+    // 1) PowerChannel accepts share_ratio: 0 (cold standby) and preserves dangling target in select
+    fireEvent.click(explorer.getByText("ch-ccu", { selector: ".arction-mono" }));
+    const chForm = within(screen.getByTestId("entity-authoring-form"));
+    const targetsSelect = chForm.getByLabelText("targets") as HTMLSelectElement;
+    expect(Array.from(targetsSelect.options).some((o) => o.value === "node-deleted-target")).toBe(true);
+
+    fireEvent.change(chForm.getByLabelText("share_ratio"), { target: { value: "0" } });
+    fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("ch-ccu", [
+        { path: ["share_ratio"], op: "set", value: 0 },
+      ]);
+    });
+
+    // Negative share_ratio is still rejected
+    fireEvent.change(chForm.getByLabelText("share_ratio"), { target: { value: "-0.1" } });
+    fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
+    expect(chForm.getByRole("alert").textContent).toMatch(/share_ratio/i);
+
+    // 2) Interface with dangling producer preserves it in the dropdown and allows saving an unrelated name edit
+    fireEvent.click(explorer.getByText("if-objects", { selector: ".arction-mono" }));
+    const ifForm = within(screen.getByTestId("entity-authoring-form"));
+    const producerSelect = ifForm.getByLabelText("producer") as HTMLSelectElement;
+    expect(producerSelect.value).toBe("fn-deleted-producer");
+    expect(Array.from(producerSelect.options).some((o) => o.value === "fn-deleted-producer")).toBe(true);
+
+    fireEvent.change(ifForm.getByLabelText(/^name$/i), {
+      target: { value: "Detected Objects Updated" },
+    });
+    fireEvent.click(ifForm.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("if-objects", [
+        { path: ["name"], op: "set", value: "Detected Objects Updated" },
+      ]);
+    });
+  });
+
+  it("uses actual discovered snapshot.layout_files paths in YamlSourcePane instead of hardcoding .layout.yaml", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.layouts = {
+      power: { view: "power", nodes: { "rail-12v": { x: 10, y: 20 } } },
+      logical: { view: "logical", nodes: { "fn-perception": { x: 30, y: 40 } } },
+    };
+    const { backend, readProjectFile, writeProjectFile } = createAuthoringBackend(bundle);
+    backend.openProject = vi.fn(async () => ({
+      project_path: "/workspace/authoring-arch",
+      bundle: structuredClone(bundle),
+      git_status: {
+        is_git_repo: true,
+        branch: "main",
+        modified_files: 0,
+        repo_root: "/workspace/authoring-arch",
+      },
+      loaded_at_ms: 1735036800000,
+      layout_files: {
+        power: ".arction/views/power.layout.yml",
+        logical: ".arction/views/custom-logical.layout.yaml",
+      },
+    }));
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const pane = screen.getByTestId("yaml-source-pane");
+    fireEvent.click(within(pane).getByRole("button", { name: /yaml source/i }));
+    const fileSelect = within(pane).getByLabelText("YAML File") as HTMLSelectElement;
+    const optionValues = Array.from(fileSelect.options).map((o) => o.value);
+
+    expect(optionValues).toContain(".arction/views/power.layout.yml");
+    expect(optionValues).toContain(".arction/views/custom-logical.layout.yaml");
+    expect(optionValues).not.toContain(".arction/views/power.layout.yaml");
+    expect(optionValues).not.toContain(".arction/views/logical.layout.yaml");
+
+    fireEvent.change(fileSelect, {
+      target: { value: ".arction/views/custom-logical.layout.yaml" },
+    });
+    await waitFor(() => {
+      expect(readProjectFile).toHaveBeenCalledWith(
+        ".arction/views/custom-logical.layout.yaml",
+      );
+    });
+
+    // Editing and saving writes back to the exact discovered custom-stemmed path
+    const cmContent = pane.querySelector(".cm-content") as HTMLElement;
+    const cmView = EditorView.findFromDOM(cmContent)!;
+    const nextDoc = "view: logical\nnodes:\n  fn-perception:\n    x: 99\n    y: 40\n";
+    act(() =>
+      cmView.dispatch({
+        changes: { from: 0, to: cmView.state.doc.length, insert: nextDoc },
+      }),
+    );
+    fireEvent.click(within(pane).getByRole("button", { name: /save yaml/i }));
+    await waitFor(() => {
+      expect(writeProjectFile).toHaveBeenCalledWith(
+        ".arction/views/custom-logical.layout.yaml",
+        nextDoc,
+      );
+    });
+  });
 });

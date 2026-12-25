@@ -1,5 +1,5 @@
-use crate::mutation::WriteObserver;
 use crate::loader::normalize_rel_path;
+use crate::mutation::{atomic_write_file, WriteObserver};
 use crate::yaml_edit::format_yaml_key;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -265,6 +265,86 @@ pub fn load_view_layouts(project_root: &Path) -> Result<BTreeMap<String, ViewLay
         .collect())
 }
 
+/// Discover the actual project-relative file path for every loaded `.arction/views/*.layout.{yaml,yml}` file.
+pub fn load_view_layout_files(project_root: &Path) -> Result<BTreeMap<String, String>, LayoutError> {
+    let with_paths = load_view_layouts_with_paths(project_root)?;
+    Ok(with_paths
+        .into_iter()
+        .map(|(view, (path, _layout))| (view, normalize_rel_path(project_root, &path)))
+        .collect())
+}
+
+/// Returns `true` when `rel_path` is a `.arction/views/*.layout.{yaml,yml}` file.
+pub fn is_view_layout_rel_path(rel_path: &str) -> bool {
+    let clean = rel_path.replace('\\', "/");
+    let Some(file_name) = clean.strip_prefix(&format!("{DEFAULT_VIEWS_LAYOUT_DIR}/")) else {
+        return false;
+    };
+    !file_name.contains('/') && layout_view_stem(Path::new(file_name)).is_some()
+}
+
+/// Validate candidate layout file content before writing it to `rel_path`, checking YAML schema,
+/// view name, finite positive coordinates, and duplicate view declarations against sibling files.
+pub fn validate_view_layout_content(
+    project_root: &Path,
+    rel_path: &str,
+    content: &str,
+) -> Result<ViewLayout, LayoutError> {
+    let clean_rel = rel_path.replace('\\', "/");
+    let default_view = layout_view_stem(Path::new(&clean_rel)).unwrap_or_default();
+    let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(content)
+        .map_err(|err| LayoutError::ParseError {
+            file: clean_rel.clone(),
+            message: err.to_string(),
+        })?
+        .unwrap_or_default();
+
+    let view_name = match parsed.view {
+        Some(v) if !v.trim().is_empty() => v,
+        Some(_) => {
+            return Err(LayoutError::ParseError {
+                file: clean_rel,
+                message: "'view' must not be empty".to_string(),
+            });
+        }
+        None => default_view,
+    };
+
+    validate_view_name(&view_name)?;
+    for (node_id, pos) in &parsed.nodes {
+        validate_node_layout(&clean_rel, node_id, pos)?;
+    }
+
+    for existing_path in list_layout_files(project_root)? {
+        let existing_rel = normalize_rel_path(project_root, &existing_path);
+        if existing_rel == clean_rel {
+            continue;
+        }
+        let existing_stem = layout_view_stem(&existing_path).unwrap_or_default();
+        if let Ok(existing_content) = fs::read_to_string(&existing_path) {
+            if let Ok(existing_parsed) =
+                serde_yaml_ng::from_str::<Option<LayoutFile>>(&existing_content)
+            {
+                let effective_view = existing_parsed
+                    .and_then(|f| f.view)
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(existing_stem);
+                if effective_view == view_name {
+                    return Err(LayoutError::DuplicateView {
+                        file: clean_rel,
+                        view: view_name,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(ViewLayout {
+        view: view_name,
+        nodes: parsed.nodes,
+    })
+}
+
 /// Load a single view's decoupled layout override from `.arction/views/`.
 pub fn load_view_layout(project_root: &Path, view: &str) -> Result<Option<ViewLayout>, LayoutError> {
     validate_view_name(view)?;
@@ -311,16 +391,7 @@ pub fn write_view_layout_observed(project_root: &Path, layout: &ViewLayout,
     if let Some(observer) = observer {
         observer.before_write(&rel, rendered.as_bytes());
     }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|err| {
-            LayoutError::IoError(format!(
-                "failed to create layout directory '{}': {err}",
-                parent.display()
-            ))
-        })?;
-    }
-
-    fs::write(&target, rendered).map_err(|err| {
+    atomic_write_file(&target, rendered.as_bytes()).map_err(|err| {
         LayoutError::IoError(format!("failed to write layout file '{rel}': {err}"))
     })?;
 

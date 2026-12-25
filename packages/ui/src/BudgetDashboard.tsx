@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import {
+  getDiagnosticStatus,
+  getNonModePowerDiagnosticStatus,
+  worstStatus,
+} from "./traceability";
 import type {
   BandwidthUtilization,
+  CheckStatus,
   PagesModelBundle,
   PowerModeUtilization,
 } from "./types";
@@ -14,20 +20,22 @@ export interface BudgetDashboardProps {
 
 function BandwidthBudgetRow({
   item,
+  status,
   sub = false,
 }: {
   item: BandwidthUtilization;
+  status: CheckStatus;
   sub?: boolean;
 }) {
   return (
     <li
       className={sub ? "arction-budget-row arction-budget-row--sub" : "arction-budget-row"}
       data-entity-id={item.id}
-      data-status={item.status}
+      data-status={status}
     >
       <div className="arction-budget-row__title">
         <span className="arction-mono">{item.id}</span>
-        <span className={statusBadgeClass(item.status)}>{item.status}</span>
+        <span className={statusBadgeClass(status)}>{status}</span>
       </div>
       <div className="arction-budget-row__metric arction-mono">
         {item.peak_mbps.toFixed(2)} / {formatBandwidthLimit(item.max_bandwidth_mbps)} (
@@ -125,10 +133,19 @@ export function BudgetDashboard({
         </h3>
         <ul className="arction-budget-list">
           {networkItems.map((net) => (
-            <BandwidthBudgetRow key={net.id} item={net} />
+            <BandwidthBudgetRow
+              key={net.id}
+              item={net}
+              status={worstStatus(net.status, getDiagnosticStatus(model, net.id))}
+            />
           ))}
           {linkItems.map((link) => (
-            <BandwidthBudgetRow key={link.id} item={link} sub />
+            <BandwidthBudgetRow
+              key={link.id}
+              item={link}
+              status={worstStatus(link.status, getDiagnosticStatus(model, link.id))}
+              sub
+            />
           ))}
         </ul>
       </div>
@@ -156,7 +173,10 @@ export function BudgetDashboard({
         <ul className="arction-budget-list">
           {railItems.map((rail) => {
             const modeUtil = rail.modes[activeMode];
-            const status = modeUtil?.status ?? rail.status;
+            const status = worstStatus(
+              getNonModePowerDiagnosticStatus(model, rail.id),
+              modeUtil?.status ?? rail.status,
+            );
             return (
               <li
                 key={rail.id}
@@ -180,7 +200,10 @@ export function BudgetDashboard({
           })}
           {channelItems.map((ch) => {
             const modeUtil = ch.modes[activeMode];
-            const status = modeUtil?.status ?? ch.status;
+            const status = worstStatus(
+              getNonModePowerDiagnosticStatus(model, ch.id),
+              modeUtil?.status ?? ch.status,
+            );
             return (
               <li
                 key={ch.id}
@@ -212,42 +235,54 @@ export function BudgetDashboard({
           </span>
         </h3>
         <ul className="arction-budget-list">
-          {computeNodes.map((node) => (
-            <li
-              key={node.id}
-              className="arction-budget-row"
-              data-entity-id={node.id}
-              data-status={node.status}
-            >
-              <div className="arction-budget-row__title">
-                <span className="arction-mono">{node.id}</span>
-                <span className={statusBadgeClass(node.status)}>{node.status}</span>
-              </div>
-              <div className="arction-budget-row__metric arction-mono">
-                Peak: {formatPct(node.max_utilization_pct)}
-              </div>
-              {Object.values(node.partitions).length > 0 && (
-                <ul className="arction-partition-list">
-                  {Object.values(node.partitions).map((part) => (
-                    <li
-                      key={part.id}
-                      className="arction-partition-item"
-                      data-entity-id={part.id}
-                      data-status={part.status}
-                    >
-                      <span className="arction-mono">{part.id}</span>
-                      <span className="arction-mono">
-                        {formatPct(part.max_utilization_pct)}
-                      </span>
-                      <span className={statusBadgeClass(part.status)}>
-                        {part.status}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
+          {computeNodes.map((node) => {
+            const nodeStatus = worstStatus(
+              node.status,
+              getDiagnosticStatus(model, node.id),
+            );
+            return (
+              <li
+                key={node.id}
+                className="arction-budget-row"
+                data-entity-id={node.id}
+                data-status={nodeStatus}
+              >
+                <div className="arction-budget-row__title">
+                  <span className="arction-mono">{node.id}</span>
+                  <span className={statusBadgeClass(nodeStatus)}>{nodeStatus}</span>
+                </div>
+                <div className="arction-budget-row__metric arction-mono">
+                  Peak: {formatPct(node.max_utilization_pct)}
+                </div>
+                {Object.values(node.partitions).length > 0 && (
+                  <ul className="arction-partition-list">
+                    {Object.values(node.partitions).map((part) => {
+                      const partStatus = worstStatus(
+                        part.status,
+                        getDiagnosticStatus(model, part.id),
+                      );
+                      return (
+                        <li
+                          key={part.id}
+                          className="arction-partition-item"
+                          data-entity-id={part.id}
+                          data-status={partStatus}
+                        >
+                          <span className="arction-mono">{part.id}</span>
+                          <span className="arction-mono">
+                            {formatPct(part.max_utilization_pct)}
+                          </span>
+                          <span className={statusBadgeClass(partStatus)}>
+                            {partStatus}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </div>
 

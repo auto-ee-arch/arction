@@ -13,7 +13,7 @@ use arction_core::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use watcher::ProjectWatcher;
 
@@ -136,16 +136,24 @@ impl DesktopState {
         self.inner.initial_project_path.clone()
     }
 
-    pub fn active_project_path(&self) -> Option<PathBuf> {
-        self.inner
-            .active
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().map(|project| project.project_path.clone()))
+    fn lock_active(&self) -> Result<MutexGuard<'_, Option<ActiveProject>>, DesktopCommandError> {
+        self.inner.active.lock().map_err(|_| {
+            DesktopCommandError::new(
+                DesktopErrorCode::StateLockError,
+                "Desktop state lock poisoned",
+            )
+        })
+    }
+
+    pub fn active_project_path(&self) -> Result<Option<PathBuf>, DesktopCommandError> {
+        Ok(self
+            .lock_active()?
+            .as_ref()
+            .map(|project| project.project_path.clone()))
     }
 
     pub fn require_active_project_path(&self) -> Result<PathBuf, DesktopCommandError> {
-        self.active_project_path().ok_or_else(|| {
+        self.active_project_path()?.ok_or_else(|| {
             DesktopCommandError::new(
                 DesktopErrorCode::NoProjectOpen,
                 "No Architecture Project is currently open",
@@ -156,12 +164,7 @@ impl DesktopState {
     pub fn require_active_project_context(
         &self,
     ) -> Result<(PathBuf, watcher::SelfWriteTracker), DesktopCommandError> {
-        let guard = self.inner.active.lock().map_err(|_| {
-            DesktopCommandError::new(
-                DesktopErrorCode::StateLockError,
-                "Desktop state lock poisoned",
-            )
-        })?;
+        let guard = self.lock_active()?;
         guard
             .as_ref()
             .map(|p| (p.project_path.clone(), p.watcher.self_write_tracker()))
@@ -175,12 +178,7 @@ impl DesktopState {
 
     fn replace_active(&self, next: ActiveProject) -> Result<(), DesktopCommandError> {
         let previous = {
-            let mut guard = self.inner.active.lock().map_err(|_| {
-                DesktopCommandError::new(
-                    DesktopErrorCode::StateLockError,
-                    "Desktop state lock poisoned",
-                )
-            })?;
+            let mut guard = self.lock_active()?;
             guard.replace(next)
         };
         // Drop the previous watcher outside the state lock so worker.join() never blocks lock holders.
@@ -190,12 +188,7 @@ impl DesktopState {
 
     fn clear_active(&self) -> Result<(), DesktopCommandError> {
         let previous = {
-            let mut guard = self.inner.active.lock().map_err(|_| {
-                DesktopCommandError::new(
-                    DesktopErrorCode::StateLockError,
-                    "Desktop state lock poisoned",
-                )
-            })?;
+            let mut guard = self.lock_active()?;
             guard.take()
         };
         drop(previous);
@@ -614,4 +607,30 @@ pub fn run() {
     )
     .run(tauri::generate_context!())
     .expect("error while running Arction Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_active_lock_surfaces_state_lock_error_instead_of_no_project_open() {
+        let state = DesktopState::new(None, DEFAULT_WATCH_DEBOUNCE);
+        let poisoned = state.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.inner.active.lock().unwrap();
+            panic!("intentional poison for test");
+        })
+        .join();
+
+        let err = state
+            .require_active_project_path()
+            .expect_err("poisoned lock must return StateLockError");
+        assert_eq!(err.code, DesktopErrorCode::StateLockError);
+
+        let ctx_err = state
+            .require_active_project_context()
+            .expect_err("poisoned lock must return StateLockError");
+        assert_eq!(ctx_err.code, DesktopErrorCode::StateLockError);
+    }
 }

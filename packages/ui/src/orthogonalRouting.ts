@@ -1,4 +1,4 @@
-import { Position } from "@xyflow/react";
+import { Position, type Node } from "@xyflow/react";
 
 export interface RoutePoint {
   x: number;
@@ -11,6 +11,35 @@ export interface RectBox {
   y: number;
   width: number;
   height: number;
+}
+
+export function getAbsoluteNodeRect<
+  TNode extends Pick<Node, "id" | "position" | "parentId" | "width" | "height">,
+>(
+  node: TNode,
+  nodeById: Map<string, TNode>,
+  fallbackWidth = 0,
+  fallbackHeight = 0,
+): RectBox {
+  let x = node.position.x;
+  let y = node.position.y;
+  let parentId = node.parentId;
+  const visited = new Set<string>([node.id]);
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId);
+    const parent = nodeById.get(parentId);
+    if (!parent) break;
+    x += parent.position.x;
+    y += parent.position.y;
+    parentId = parent.parentId;
+  }
+  return {
+    id: node.id,
+    x,
+    y,
+    width: node.width ?? fallbackWidth,
+    height: node.height ?? fallbackHeight,
+  };
 }
 
 export interface DynamicHandleSpec {

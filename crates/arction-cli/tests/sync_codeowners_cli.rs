@@ -161,11 +161,13 @@ fn sync_codeowners_generates_deterministic_file_and_check_passes_when_in_sync() 
     let root = project.path();
     let root_str = root.to_str().unwrap();
 
-    // --check fails when .github/CODEOWNERS does not exist yet
-    let missing = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
-    assert!(
-        !missing.status.success(),
-        "expected --check to fail when CODEOWNERS is missing"
+    // --check fails with exit code 3 (drift) when .github/CODEOWNERS does not exist yet
+    // (distinct from clap argument-parse exit code 2 and runtime error exit code 1)
+    let missing = run_arction_cli(&["sync-codeowners", "--check", "--", root_str]);
+    assert_eq!(
+        missing.status.code(),
+        Some(3),
+        "expected --check to exit 3 when CODEOWNERS is missing"
     );
     let missing_out = format!(
         "{}{}",
@@ -240,10 +242,19 @@ fn sync_codeowners_check_exits_nonzero_with_diff_when_stale() {
         );
     fs::write(&codeowners_path, &stale).expect("write stale CODEOWNERS");
 
-    let check_fail = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
-    assert!(
-        !check_fail.status.success(),
-        "expected --check to fail on stale CODEOWNERS"
+    let check_fail = run_arction_cli(&["sync-codeowners", "--check", "--", root_str]);
+    assert_eq!(
+        check_fail.status.code(),
+        Some(3),
+        "expected --check to exit 3 on stale CODEOWNERS"
+    );
+
+    // Clap CLI usage errors exit 2, which must remain distinct from CODEOWNERS drift (3)
+    let usage_err = run_arction_cli(&["sync-codeowners", "--unknown-flag"]);
+    assert_eq!(
+        usage_err.status.code(),
+        Some(2),
+        "expected clap usage error to exit 2 (distinct from drift exit 3)"
     );
 
     let combined = format!(

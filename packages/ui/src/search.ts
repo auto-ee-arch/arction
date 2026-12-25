@@ -43,6 +43,17 @@ export function resolveEntityOwner(
   return entity.resolved_owner ?? entity.owner ?? bundle.resolved_owners[entity.id] ?? undefined;
 }
 
+export function matchesSearchText(
+  parts: Array<string | null | undefined>,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return false;
+  }
+  return parts.join(" ").toLowerCase().includes(q);
+}
+
 export function matchesScope(
   domain: string | null | undefined,
   owner: string | null | undefined,

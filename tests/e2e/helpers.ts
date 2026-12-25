@@ -22,6 +22,40 @@ const MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
 };
 
+export function serveStaticFile(
+  rootDir: string,
+  relPath: string,
+  res: http.ServerResponse,
+  extraHeaders?: Record<string, string>,
+): void {
+  const resolvedRoot = path.resolve(rootDir);
+  const targetPath = path.resolve(resolvedRoot, relPath || "index.html");
+
+  if (!targetPath.startsWith(resolvedRoot)) {
+    res.writeHead(403);
+    res.end("Forbidden");
+    return;
+  }
+
+  const filePath =
+    fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()
+      ? path.join(targetPath, "index.html")
+      : targetPath;
+
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
+    ...extraHeaders,
+  });
+  fs.createReadStream(filePath).pipe(res);
+}
+
 export interface StaticServer {
   baseUrl: string;
   close: () => Promise<void>;
@@ -34,31 +68,7 @@ export async function startStaticServer(
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     const relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
-    const targetPath = path.resolve(rootDir, relPath || "index.html");
-
-    if (!targetPath.startsWith(path.resolve(rootDir))) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    const filePath =
-      fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()
-        ? path.join(targetPath, "index.html")
-        : targetPath;
-
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      res.writeHead(404);
-      res.end("Not Found");
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-      ...extraHeaders,
-    });
-    fs.createReadStream(filePath).pipe(res);
+    serveStaticFile(rootDir, relPath, res, extraHeaders);
   });
 
   await new Promise<void>((resolve) => {
@@ -88,11 +98,26 @@ export function buildCli(): string {
   return cliBinary;
 }
 
-const AMBIENT_GITHUB_ENV_VARS = [
+export const AMBIENT_GITHUB_ENV_VARS = [
   "GITHUB_STEP_SUMMARY",
   "GITHUB_ENV",
   "GITHUB_PATH",
 ] as const;
+
+/**
+ * Resolves the sibling `ee-arch-example2` reference Architecture Project directory.
+ * When absent (e.g. standalone `arction` CI runs), explicitly skips the test via `ctx.skip()`.
+ */
+export function requireExample2Dir(ctx: { skip: () => void }): string | null {
+  const candidate =
+    process.env.ARCTION_EXAMPLE2_DIR ??
+    path.resolve(workspaceRoot, "../ee-arch-example2");
+  if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+    ctx.skip();
+    return null;
+  }
+  return candidate;
+}
 
 export function parseGithubOutputs(outputFile: string): Record<string, string> {
   if (!fs.existsSync(outputFile)) {

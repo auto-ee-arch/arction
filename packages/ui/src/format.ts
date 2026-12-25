@@ -1,4 +1,4 @@
-import type { CheckStatus } from "./types";
+import type { CheckStatus, ComputeResources, PagesModelBundle } from "./types";
 
 export function formatPct(
   value: number | null | undefined,
@@ -35,4 +35,24 @@ export function formatBandwidthUtilization(
     return "unbounded";
   }
   return formatPct(peakUtilizationPct);
+}
+
+export function formatComputeDemand(
+  demand?: ComputeResources | null,
+): string | undefined {
+  if (!demand) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  if (demand.cpu_cores != null) parts.push(`${demand.cpu_cores}c`);
+  if (demand.ram_mb != null) parts.push(`${demand.ram_mb}MB`);
+  if (demand.flash_mb != null) parts.push(`${demand.flash_mb}MB Fl`);
+  if (demand.npu_tops != null) parts.push(`${demand.npu_tops}T NPU`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+export function resolvePowerModes(bundle: PagesModelBundle): string[] {
+  return bundle.budgets.power.power_modes.length > 0
+    ? bundle.budgets.power.power_modes
+    : bundle.power_modes;
 }

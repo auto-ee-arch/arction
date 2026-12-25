@@ -1,0 +1,65 @@
+import {
+  resolvePortId,
+  type ArctionViewId,
+  type CanvasConnectRequest,
+  type PagesModelBundle,
+} from "@arction/ui";
+import type { RelationDraftKind, RelationDraftSeed } from "./RelationComposerModal";
+
+export const relationByView: Record<
+  ArctionViewId,
+  { label: string; kind: RelationDraftKind }
+> = {
+  logical: { label: "+ Add Interface", kind: "interface" },
+  communication: { label: "+ Add Link", kind: "link" },
+  power: { label: "+ Add PowerChannel", kind: "power_channel" },
+  allocation: { label: "+ Add Allocation", kind: "function_allocation" },
+};
+
+export function resolveCanvasConnectDraft(
+  model: PagesModelBundle,
+  req: CanvasConnectRequest,
+): RelationDraftSeed | null {
+  const { kind } = relationByView[req.view];
+  let { sourceId, targetId, sourceHandle, targetHandle } = req;
+
+  if (kind === "link" && model.model.networks.some((net) => net.id === sourceId)) {
+    [sourceId, targetId] = [targetId, sourceId];
+    [sourceHandle, targetHandle] = [targetHandle, sourceHandle];
+  }
+
+  const nodeExists = (id: string) =>
+    model.model.nodes.some((node) => node.id === id);
+
+  if (kind === "link" && !nodeExists(sourceId)) {
+    return null;
+  }
+  if (
+    kind === "power_channel" &&
+    (!nodeExists(targetId) ||
+      !(
+        nodeExists(sourceId) ||
+        model.model.power_rails.some((r) => r.id === sourceId)
+      ))
+  ) {
+    return null;
+  }
+  if (
+    kind === "function_allocation" &&
+    !model.model.nodes.some(
+      (node) =>
+        node.id === targetId ||
+        node.partitions.some((part) => part.id === targetId),
+    )
+  ) {
+    return null;
+  }
+
+  return {
+    kind,
+    sourceId,
+    targetId,
+    sourcePort: resolvePortId(model, sourceId, sourceHandle),
+    targetPort: resolvePortId(model, targetId, targetHandle),
+  };
+}

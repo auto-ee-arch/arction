@@ -291,7 +291,7 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     });
   });
 
-  it("nests an integrated switch (parent_node) inside its host ECU with multi-rate ports, spare ports, and horizontal bus rail taps", async () => {
+  it("nests an integrated switch (parent_node) inside its host Node with multi-rate ports, spare ports, and horizontal bus rail taps", async () => {
     const model = createFixtureBundle();
     model.model.nodes[0].ports = [
       {
@@ -408,8 +408,9 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     expect(radarNode?.data.ports?.length).toBe(1);
     expect(radarNode?.data.ports?.[0].label).toBe("CAN0");
 
-    // Horizontal bus rail creates dedicated top/bottom tap pins for each bus link
-    expect(busNode?.data.busTapPins?.length).toBe(2);
+    // Horizontal bus rail creates dedicated top/bottom tap anchors for each bus link
+    expect(busNode?.data.busTapAnchors?.length).toBe(2);
+    expect(typeof ccuNode?.data.hostPortTop).toBe("number");
     expect(laidOut.edges.every((e) => (e.data?.routePoints?.length ?? 0) >= 2)).toBe(true);
 
     render(<ArctionShell mode="readonly" model={model} />);

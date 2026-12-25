@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
+import { buildCli, fixtureRoot, requireExample2Dir, workspaceRoot } from "./helpers";
 
 function collectYamlFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) {
@@ -584,10 +584,9 @@ interface_routes:
     }
   });
 
-  it("validates ee-arch-example2 (when available) against check, export-schema --check, JSON Schema, and sync-codeowners --check", () => {
-    const candidate =
-      process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-    if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
+  it("validates ee-arch-example2 (when available) against check, export-schema --check, JSON Schema, and sync-codeowners --check", (ctx) => {
+    const candidate = requireExample2Dir(ctx);
+    if (!candidate) {
       return;
     }
 

@@ -8,6 +8,10 @@ EOF
   exit 2
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
 VERSION=""
 DIST_DIR=""
 PREFIX="arction-cli"
@@ -15,15 +19,18 @@ PREFIX="arction-cli"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      require_arg_value "$1" "$#"
+      VERSION="$2"
       shift 2
       ;;
     --dir)
-      DIST_DIR="${2:-}"
+      require_arg_value "$1" "$#"
+      DIST_DIR="$2"
       shift 2
       ;;
     --prefix)
-      PREFIX="${2:-}"
+      require_arg_value "$1" "$#"
+      PREFIX="$2"
       shift 2
       ;;
     *)
@@ -32,10 +39,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=scripts/release/common.sh
-source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
 

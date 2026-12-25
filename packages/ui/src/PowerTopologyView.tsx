@@ -1,28 +1,16 @@
 import {
-  Background,
-  Controls,
   Handle,
   Position,
-  ReactFlow,
   type EdgeTypes,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  computeTooltipPosition,
-  EdgeTooltip,
-  type EdgeTooltipContent,
-  type EdgeTooltipState,
-} from "./EdgeTooltip";
-import {
-  type FlowActions,
-  NodeInternalsSync,
-  useInteractiveFlowNodes,
-} from "./flowInteraction";
+import { useCallback, useMemo, type ReactNode } from "react";
+import type { EdgeTooltipContent } from "./EdgeTooltip";
+import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
+import type { FlowActions } from "./flowInteraction";
+import { resolvePowerModes, statusBadgeClass } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
-import { statusBadgeClass } from "./format";
 import {
   applyPowerHighlights,
   buildPowerGraph,
@@ -33,7 +21,7 @@ import {
 } from "./powerLayout";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import type { PagesModelBundle } from "./types";
+import type { PagesModelBundle, ViewLayout } from "./types";
 
 interface PowerCardFrameProps {
   data: PowerNodeData;
@@ -203,16 +191,7 @@ export function PowerTopologyView({
   onSaveNodeLayouts,
   onCanvasConnect,
 }: PowerTopologyViewProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
-
-  const powerModes = useMemo(
-    () =>
-      model.budgets.power.power_modes.length > 0
-        ? model.budgets.power.power_modes
-        : model.power_modes,
-    [model],
-  );
+  const powerModes = useMemo(() => resolvePowerModes(model), [model]);
 
   const scope = useMemo(
     () => ({ domainId: filter.domainId, teamId: filter.teamId }),
@@ -227,63 +206,29 @@ export function PowerTopologyView({
   );
 
   const layoutOverride = model.layouts.power ?? null;
-  const [layoutState, setLayoutState] = useState<{
-    nodes: PowerFlowNode[];
-    edges: PowerFlowEdge[];
-    ready: boolean;
-    error: string | null;
-    revision: number;
-  }>({
-    nodes: [],
-    edges: [],
-    ready: false,
-    error: null,
-    revision: 0,
-  });
+  const runLayout = useCallback(
+    (
+      graph: { nodes: PowerFlowNode[]; edges: PowerFlowEdge[] },
+      override?: ViewLayout | null,
+    ) => layoutPowerGraph(graph, override),
+    [],
+  );
 
   const {
+    layoutState,
     handleNodesChange,
     handleConnect,
     handleNodeDragStop,
-    resetDragState,
     decorateNodes,
     decorateEdgesForDrag,
-  } = useInteractiveFlowNodes<PowerFlowNode>(readonly, layoutState.nodes, {
+  } = useAsyncFlowLayout<PowerFlowNode, PowerFlowEdge>({
+    graphInput,
+    layoutOverride,
+    layoutGraph: runLayout,
+    readonly,
     onSaveNodeLayouts,
     onCanvasConnect,
   });
-
-  useEffect(() => {
-    let cancelled = false;
-    void layoutPowerGraph(graphInput, layoutOverride)
-      .then((result) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: result.nodes,
-            edges: result.edges,
-            ready: true,
-            error: null,
-            revision: prev.revision + 1,
-          }));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          resetDragState();
-          setLayoutState((prev) => ({
-            nodes: graphInput.nodes,
-            edges: graphInput.edges,
-            ready: true,
-            error: err instanceof Error ? err.message : String(err),
-            revision: prev.revision + 1,
-          }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [graphInput, layoutOverride, resetDragState]);
 
   const displayedGraph = useMemo(() => {
     const highlighted = applyPowerHighlights(
@@ -314,93 +259,50 @@ export function PowerTopologyView({
       error_pct: model.budgets.power.error_pct,
     };
 
-  const updateTooltipFromEvent = (
-    event: React.MouseEvent,
-    edge: PowerFlowEdge,
-  ) => {
-    const rect = hostRef.current?.getBoundingClientRect();
-    const pos = rect
-      ? computeTooltipPosition(event.clientX, event.clientY, rect)
-      : { x: 16, y: 16 };
-    setEdgeTooltip({
-      content: buildPowerEdgeTooltip(edge, activePowerMode),
-      x: pos.x,
-      y: pos.y,
-    });
-  };
-
   return (
-    <div
-      ref={hostRef}
-      className="arction-canvas-host arction-canvas-host--with-subbar"
-      data-testid="power-topology-view"
-      data-power-mode={activePowerMode}
-      data-layout-ready={layoutState.ready ? "true" : "false"}
-    >
-      <div className="arction-subbar" role="region" aria-label="Power Topology Controls">
-        <label className="arction-inline-label">
-          <span>Power Mode</span>
-          <select
-            aria-label="Power Mode"
-            value={activePowerMode}
-            onChange={(e) => onPowerModeChange(e.target.value)}
-          >
-            {powerModes.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode}
-              </option>
-            ))}
-          </select>
-        </label>
-        {activePowerMode === "sleep" && (
-          <span className="arction-mode-hint">Quiescent / Dark Current</span>
-        )}
-        <span className="arction-muted arction-mono">
-          warn &gt; {modeThreshold.warning_pct.toFixed(0)}% · err &gt;{" "}
-          {modeThreshold.error_pct.toFixed(0)}%
-        </span>
-        <span className="arction-redundancy-pill">Dual-Fed N-1 Highlighted</span>
-      </div>
-
-      {layoutState.error && (
-        <div role="alert" className="arction-layout-error">
-          Auto-layout failed: {layoutState.error}
+    <FlowCanvas
+      testId="power-topology-view"
+      withSubbar
+      hostDataAttributes={{ "data-power-mode": activePowerMode }}
+      subbar={
+        <div className="arction-subbar" role="region" aria-label="Power Topology Controls">
+          <label className="arction-inline-label">
+            <span>Power Mode</span>
+            <select
+              aria-label="Power Mode"
+              value={activePowerMode}
+              onChange={(e) => onPowerModeChange(e.target.value)}
+            >
+              {powerModes.map((mode) => (
+                <option key={mode} value={mode}>
+                  {mode}
+                </option>
+              ))}
+            </select>
+          </label>
+          {activePowerMode === "sleep" && (
+            <span className="arction-mode-hint">Quiescent / Dark Current</span>
+          )}
+          <span className="arction-muted arction-mono">
+            warn &gt; {modeThreshold.warning_pct.toFixed(0)}% · err &gt;{" "}
+            {modeThreshold.error_pct.toFixed(0)}%
+          </span>
+          <span className="arction-redundancy-pill">Dual-Fed N-1 Highlighted</span>
         </div>
-      )}
-
-      <div className="arction-canvas-flow-wrap">
-        <ReactFlow
-          nodes={displayedGraph.nodes}
-          edges={displayedGraph.edges}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          fitView
-          minZoom={0.15}
-          nodesDraggable={!readonly}
-          nodesConnectable={!readonly}
-          elementsSelectable
-          deleteKeyCode={null}
-          onNodesChange={handleNodesChange}
-          onNodeDragStop={handleNodeDragStop}
-          onConnect={handleConnect}
-          onNodeClick={(_event, node) => onSelectEntity?.(node.id)}
-          onEdgeClick={(_event, edge) =>
-            onSelectEntity?.(edge.data?.entityId ?? edge.id)
-          }
-          onEdgeMouseEnter={(event, edge) => updateTooltipFromEvent(event, edge)}
-          onEdgeMouseMove={(event, edge) => updateTooltipFromEvent(event, edge)}
-          onEdgeMouseLeave={() => setEdgeTooltip(null)}
-          onPaneClick={() => onSelectEntity?.(null)}
-        >
-          <Background color="#334155" gap={20} />
-          <Controls showInteractive={!readonly} />
-          <NodeInternalsSync
-            nodes={layoutState.nodes}
-            revision={layoutState.revision}
-          />
-        </ReactFlow>
-        <EdgeTooltip tooltip={edgeTooltip} />
-      </div>
-    </div>
+      }
+      layoutState={layoutState}
+      nodes={displayedGraph.nodes}
+      edges={displayedGraph.edges}
+      nodeTypes={NODE_TYPES}
+      edgeTypes={EDGE_TYPES}
+      readonly={readonly}
+      onNodesChange={handleNodesChange}
+      onNodeDragStop={handleNodeDragStop}
+      onConnect={handleConnect}
+      onNodeClick={(node) => onSelectEntity?.(node.id)}
+      onEdgeClick={(edge) => onSelectEntity?.(edge.data?.entityId ?? edge.id)}
+      onPaneClick={() => onSelectEntity?.(null)}
+      buildEdgeTooltip={(edge) => buildPowerEdgeTooltip(edge, activePowerMode)}
+    />
   );
 }

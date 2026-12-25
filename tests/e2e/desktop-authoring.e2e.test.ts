@@ -14,6 +14,7 @@ import {
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
+import { attachPageRequestMonitor } from "./playwrightHelpers";
 
 const desktopDistDir = path.join(workspaceRoot, "apps/desktop/dist");
 const tauriConfPath = path.join(
@@ -136,21 +137,12 @@ async function openOfflineDesktopSession(
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
 
-  const outboundRequests: string[] = [];
-  const pageErrors: string[] = [];
+  const { outboundRequests, pageErrors } = attachPageRequestMonitor(
+    page,
+    server.baseUrl,
+  );
   const cspViolations: string[] = [];
 
-  page.on("request", (req) => {
-    const url = req.url();
-    if (
-      !url.startsWith(server.baseUrl) &&
-      !url.startsWith("data:") &&
-      !url.startsWith("blob:")
-    ) {
-      outboundRequests.push(url);
-    }
-  });
-  page.on("pageerror", (err) => pageErrors.push(err.message));
   page.on("console", (msg) => {
     if (
       msg.type() === "error" &&

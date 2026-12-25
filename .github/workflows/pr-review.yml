@@ -179,9 +179,9 @@ jobs:
             if command -v unzip >/dev/null 2>&1; then
               unzip -q "${dl_dir}/${ARCTION_ASSET_NAME}" -d "$extract_dir"
             else
-              win_archive="$(cygpath -w "${dl_dir}/${ARCTION_ASSET_NAME}" 2>/dev/null || printf '%s' "${dl_dir}/${ARCTION_ASSET_NAME}")"
-              win_extract="$(cygpath -w "$extract_dir" 2>/dev/null || printf '%s' "$extract_dir")"
-              powershell.exe -NoProfile -Command "Expand-Archive -Path '${win_archive}' -DestinationPath '${win_extract}' -Force"
+              ARCTION_PS_ARCHIVE="$(cygpath -w "${dl_dir}/${ARCTION_ASSET_NAME}" 2>/dev/null || printf '%s' "${dl_dir}/${ARCTION_ASSET_NAME}")" \
+              ARCTION_PS_EXTRACT="$(cygpath -w "$extract_dir" 2>/dev/null || printf '%s' "$extract_dir")" \
+                powershell.exe -NoProfile -Command 'Expand-Archive -LiteralPath $env:ARCTION_PS_ARCHIVE -DestinationPath $env:ARCTION_PS_EXTRACT -Force'
             fi
             cli_path="${extract_dir}/arction-cli.exe"
           else
@@ -233,18 +233,19 @@ jobs:
           : > "$diff_stderr_path"
 
           set +e
-          "$ARCTION_CLI" check "$project_path" --format json > "$check_json_path" 2> "$check_stderr_path"
+          "$ARCTION_CLI" check --format json -- "$project_path" > "$check_json_path" 2> "$check_stderr_path"
           check_exit_code=$?
           set -e
 
           if [[ "${ARCTION_CHECK_CODEOWNERS:-true}" == "true" ]]; then
             set +e
-            "$ARCTION_CLI" sync-codeowners "$project_path" --check > "$codeowners_stdout_path" 2> "$codeowners_stderr_path"
+            "$ARCTION_CLI" sync-codeowners --check -- "$project_path" > "$codeowners_stdout_path" 2> "$codeowners_stderr_path"
             codeowners_rc=$?
             set -e
+            # Exit code 3 indicates CODEOWNERS drift (distinct from runtime error 1 and clap usage error 2)
             if [[ $codeowners_rc -eq 0 ]]; then
               codeowners_status="ok"
-            elif grep -Fq 'is out of date. Run `arction-cli sync-codeowners` to update it.' "$codeowners_stderr_path"; then
+            elif [[ $codeowners_rc -eq 3 ]]; then
               codeowners_status="out_of_date"
             else
               codeowners_status="error"

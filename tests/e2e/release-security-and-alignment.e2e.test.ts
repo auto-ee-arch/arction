@@ -3,41 +3,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
 import {
   buildCli,
-  buildIsolatedStepEnv,
-  parseGithubOutputs,
+  requireExample2Dir,
   stageReleaseFixture,
   workspaceRoot,
 } from "./helpers";
-
-interface WorkflowStep {
-  id?: string;
-  name?: string;
-  uses?: string;
-  run?: string;
-  env?: Record<string, string>;
-  with?: Record<string, unknown>;
-}
-
-interface WorkflowJob {
-  name?: string;
-  uses?: string;
-  with?: Record<string, unknown>;
-  permissions?: Record<string, string>;
-  steps?: WorkflowStep[];
-}
-
-interface WorkflowDoc {
-  on?: {
-    workflow_call?: {
-      inputs?: Record<string, { default?: unknown; description?: string }>;
-    };
-  };
-  permissions?: Record<string, string>;
-  jobs?: Record<string, WorkflowJob>;
-}
+import {
+  loadWorkflowYaml,
+  runBashStep,
+  type WorkflowDoc,
+} from "./workflowHelpers";
 
 interface WorkflowStepTarget {
   workflowPath: string;
@@ -58,9 +34,16 @@ const VERSION_RESOLVE_TARGETS: readonly WorkflowStepTarget[] = [
   },
 ];
 
-function loadWorkflow(filePath: string): WorkflowDoc {
-  const fullPath = path.isAbsolute(filePath) ? filePath : path.join(workspaceRoot, filePath);
-  return parseYaml(fs.readFileSync(fullPath, "utf-8")) as WorkflowDoc;
+interface ReusableWorkflowDoc extends WorkflowDoc {
+  on?: {
+    workflow_call?: {
+      inputs?: Record<string, { default?: unknown; description?: string }>;
+    };
+  };
+}
+
+function loadWorkflow(filePath: string): ReusableWorkflowDoc {
+  return loadWorkflowYaml<ReusableWorkflowDoc>(filePath);
 }
 
 function runCommonNormalize(rawVersion: string): { status: number | null; stdout: string; stderr: string } {
@@ -89,25 +72,13 @@ function runWorkflowResolveVersion(
   const step = workflow.jobs?.[target.jobId]?.steps?.find((s) => s.id === target.stepId);
   expect(step?.run, `missing step '${target.stepId}' in ${target.workflowPath}`).toBeDefined();
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ver-parity-"));
-  const outputFile = path.join(tmpDir, "github_output");
-  fs.writeFileSync(outputFile, "");
-  try {
-    const res = spawnSync("bash", ["-euo", "pipefail", "-c", step!.run!], {
-      cwd: workspaceRoot,
-      env: buildIsolatedStepEnv(outputFile, {
-        ARCTION_VERSION: rawVersion,
-        ARCTION_RELEASE_BASE_URL: "https://github.com/auto-ee-arch/arction/releases/download",
-        ARCTION_TARGET_OS: "linux",
-        ARCTION_TARGET_ARCH: "x86_64",
-      }),
-      encoding: "utf-8",
-    });
-    const outputs = parseGithubOutputs(outputFile);
-    return { status: res.status, version: outputs.version, stderr: res.stderr };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  const res = runBashStep(step!.run!, {
+    ARCTION_VERSION: rawVersion,
+    ARCTION_RELEASE_BASE_URL: "https://github.com/auto-ee-arch/arction/releases/download",
+    ARCTION_TARGET_OS: "linux",
+    ARCTION_TARGET_ARCH: "x86_64",
+  });
+  return { status: res.status, version: res.outputs.version, stderr: res.stderr };
 }
 
 describe("release.yml least-privilege permissions and injection-safe shell steps", () => {
@@ -457,54 +428,146 @@ describe("license packaging and desktop bundle configuration", () => {
 });
 
 describe("cross-workflow pinned version alignment and README hygiene", () => {
-  it("aligns default and documented pinned release versions across reusable workflows, README, and sibling ee-arch-example2 when present", () => {
-    const prReview = loadWorkflow(".github/workflows/pr-review.yml");
+  const getCanonicalReleaseVersion = (): string => {
     const deployPages = loadWorkflow(".github/workflows/deploy-pages.yml");
+    return String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
+  };
 
-    const canonicalVersion = String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
+  const assertAllWorkflowRefsMatch = (
+    content: string,
+    canonicalVersion: string,
+    sourceLabel: string,
+  ) => {
+    const matches = Array.from(
+      content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
+    );
+    expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
+    for (const match of matches) {
+      expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
+    }
+  };
+
+  it("aligns default and documented pinned release versions across reusable workflows and README", () => {
+    const prReview = loadWorkflow(".github/workflows/pr-review.yml");
+    const canonicalVersion = getCanonicalReleaseVersion();
     expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
 
-    const assertAllWorkflowRefsMatch = (content: string, sourceLabel: string) => {
-      const matches = Array.from(
-        content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
-      );
-      expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
-      for (const match of matches) {
-        expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
-      }
-    };
-
     const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf-8");
-    assertAllWorkflowRefsMatch(readme, "arction/README.md");
+    assertAllWorkflowRefsMatch(readme, canonicalVersion, "arction/README.md");
     expect(readme).toContain(`arction-pages-ui-${canonicalVersion}.tar.gz`);
+  });
 
-    const exampleRepo =
-      process.env.ARCTION_EXAMPLE2_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example2");
-    if (fs.existsSync(exampleRepo)) {
-      const examplePr = loadWorkflow(path.join(exampleRepo, ".github/workflows/pr-review.yml"));
-      const examplePages = loadWorkflow(path.join(exampleRepo, ".github/workflows/deploy-pages.yml"));
+  it("aligns sibling ee-arch-example2 workflow refs and JSON Schemas with canonical release version", (ctx) => {
+    const exampleRepo = requireExample2Dir(ctx);
+    if (!exampleRepo) {
+      return;
+    }
 
-      expect(examplePr.jobs?.["arction-review"]?.uses).toBe(
-        `auto-ee-arch/arction/.github/workflows/pr-review.yml@${canonicalVersion}`,
+    const canonicalVersion = getCanonicalReleaseVersion();
+
+    const examplePr = loadWorkflow(path.join(exampleRepo, ".github/workflows/pr-review.yml"));
+    const examplePages = loadWorkflow(path.join(exampleRepo, ".github/workflows/deploy-pages.yml"));
+
+    expect(examplePr.jobs?.["arction-review"]?.uses).toBe(
+      `auto-ee-arch/arction/.github/workflows/pr-review.yml@${canonicalVersion}`,
+    );
+    expect(examplePr.jobs?.["arction-review"]?.with?.version).toBe(canonicalVersion);
+
+    expect(examplePages.jobs?.["arction-pages"]?.uses).toBe(
+      `auto-ee-arch/arction/.github/workflows/deploy-pages.yml@${canonicalVersion}`,
+    );
+    expect(examplePages.jobs?.["arction-pages"]?.with?.version).toBe(canonicalVersion);
+
+    const exampleReadme = fs.readFileSync(path.join(exampleRepo, "README.md"), "utf-8");
+    assertAllWorkflowRefsMatch(exampleReadme, canonicalVersion, "ee-arch-example2/README.md");
+
+    const bin = buildCli();
+    const schemaCheck = spawnSync(
+      bin,
+      ["export-schema", "--out-dir", path.join(exampleRepo, ".arction/schemas"), "--check"],
+      { cwd: workspaceRoot, encoding: "utf-8" },
+    );
+    expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
+  });
+
+  it("validates missing flag values before shift 2 across all release scripts", () => {
+    const invocations: Array<[string, string[]]> = [
+      ["package-cli.sh --version", ["scripts/release/package-cli.sh", "--version"]],
+      ["package-cli.sh --out-dir", ["scripts/release/package-cli.sh", "--version", "v0.4.0", "--out-dir"]],
+      ["package-desktop.sh --bundle-dir", ["scripts/release/package-desktop.sh", "--bundle-dir"]],
+      ["package-pages-ui.sh --dist-dir", ["scripts/release/package-pages-ui.sh", "--dist-dir"]],
+      ["generate-checksums.sh --dir", ["scripts/release/generate-checksums.sh", "--dir"]],
+      ["generate-checksums.sh --prefix", ["scripts/release/generate-checksums.sh", "--prefix"]],
+    ];
+
+    for (const [label, args] of invocations) {
+      const res = spawnSync("bash", args, { cwd: workspaceRoot, encoding: "utf-8" });
+      expect(res.status, `${label} should exit 2 with usage`).toBe(2);
+      expect(res.stderr, `${label} should report missing value`).toMatch(/missing value/i);
+      expect(res.stderr, `${label} should print usage`).toContain("Usage:");
+    }
+  });
+
+  it("passes Windows paths to PowerShell Compress-Archive via env vars and -LiteralPath in package-cli.sh", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ps-cli-"));
+    try {
+      const fakeBinDir = path.join(tmpDir, "fake-bin");
+      fs.mkdirSync(fakeBinDir, { recursive: true });
+      for (const tool of ["bash", "dirname", "tr", "mkdir", "mktemp", "cp", "rm"]) {
+        const resolved = execFileSync("which", [tool], { encoding: "utf-8" }).trim();
+        fs.symlinkSync(resolved, path.join(fakeBinDir, tool));
+      }
+
+      const psLog = path.join(tmpDir, "compress-ps.log");
+      fs.writeFileSync(
+        path.join(fakeBinDir, "cygpath"),
+        '#!/usr/bin/env bash\nshift\nprintf "C:\\\\win%s" "$1"\n',
+        { mode: 0o755 },
       );
-      expect(examplePr.jobs?.["arction-review"]?.with?.version).toBe(canonicalVersion);
-
-      expect(examplePages.jobs?.["arction-pages"]?.uses).toBe(
-        `auto-ee-arch/arction/.github/workflows/deploy-pages.yml@${canonicalVersion}`,
+      fs.writeFileSync(
+        path.join(fakeBinDir, "powershell.exe"),
+        `#!/usr/bin/env bash
+{
+  printf 'CMD=%s\\n' "$*"
+  printf 'STAGE=%s\\n' "\${ARCTION_PS_STAGE:-}"
+  printf 'ARCHIVE=%s\\n' "\${ARCTION_PS_ARCHIVE:-}"
+} > "${psLog}"
+`,
+        { mode: 0o755 },
       );
-      expect(examplePages.jobs?.["arction-pages"]?.with?.version).toBe(canonicalVersion);
 
-      const exampleReadme = fs.readFileSync(path.join(exampleRepo, "README.md"), "utf-8");
-      assertAllWorkflowRefsMatch(exampleReadme, "ee-arch-example2/README.md");
-
-      const bin = buildCli();
-      const schemaCheck = spawnSync(
-        bin,
-        ["export-schema", "--out-dir", path.join(exampleRepo, ".arction/schemas"), "--check"],
-        { cwd: workspaceRoot, encoding: "utf-8" },
+      const fakeExe = path.join(tmpDir, "arction-cli.exe");
+      fs.writeFileSync(fakeExe, "stub-exe");
+      const outDir = path.join(tmpDir, "out's-[dir]");
+      const res = spawnSync(
+        "bash",
+        [
+          "scripts/release/package-cli.sh",
+          "--version", "v0.4.0",
+          "--os", "windows",
+          "--arch", "x86_64",
+          "--binary", fakeExe,
+          "--out-dir", outDir,
+        ],
+        {
+          cwd: workspaceRoot,
+          env: { ...process.env, PATH: fakeBinDir },
+          encoding: "utf-8",
+        },
       );
-      expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
+      expect(res.status, res.stderr).toBe(0);
+      const log = fs.readFileSync(psLog, "utf-8");
+      const cmdLine = log.split("\n").find((l) => l.startsWith("CMD=")) ?? "";
+      expect(cmdLine).toContain("Compress-Archive");
+      expect(cmdLine).toContain("-LiteralPath");
+      expect(cmdLine).toContain("$env:ARCTION_PS_STAGE");
+      expect(cmdLine).toContain("$env:ARCTION_PS_ARCHIVE");
+      expect(cmdLine).not.toContain("out's-[dir]");
+      expect(log).toContain("ARCHIVE=C:\\win");
+      expect(log).toContain("out's-[dir]");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

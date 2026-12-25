@@ -369,11 +369,11 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     expect(rail48?.data.layoutSource).toBe("override");
     expect(rail48?.data.status).toBe("ok");
 
-    // Dual-fed N-1 redundant node-ccu (fed by ch-pdu-ccu-primary and ch-ccu)
+    // Dual-fed N-1 redundant node-ccu (supplied by ch-pdu-ccu-primary and ch-ccu)
     const ccu = run1.nodes.find((n) => n.id === "node-ccu");
     expect(ccu?.data.isRedundant).toBe(true);
     expect(ccu?.data.redundancyLabel).toContain("N-1");
-    expect(ccu?.data.feedCount).toBe(2);
+    expect(ccu?.data.powerChannelCount).toBe(2);
 
     // Feeding channels for dual-fed node-ccu are marked redundant N-1 100%
     const chPrimary = run1.nodes.find((n) => n.id === "ch-pdu-ccu-primary");

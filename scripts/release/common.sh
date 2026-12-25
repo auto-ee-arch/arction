@@ -112,6 +112,15 @@ for (const doc of required) {
 JS
 }
 
+require_arg_value() {
+  local flag="$1"
+  local argc="$2"
+  if [[ "$argc" -lt 2 ]]; then
+    echo "ERROR: missing value for ${flag}" >&2
+    usage
+  fi
+}
+
 to_windows_path() {
   local input_path="$1"
   if command -v cygpath >/dev/null 2>&1; then

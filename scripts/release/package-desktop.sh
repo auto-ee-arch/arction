@@ -8,6 +8,11 @@ EOF
   exit 2
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
 VERSION=""
 TARGET_OS=""
 TARGET_ARCH=""
@@ -17,23 +22,28 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      VERSION="${2:-}"
+      require_arg_value "$1" "$#"
+      VERSION="$2"
       shift 2
       ;;
     --os)
-      TARGET_OS="${2:-}"
+      require_arg_value "$1" "$#"
+      TARGET_OS="$2"
       shift 2
       ;;
     --arch)
-      TARGET_ARCH="${2:-}"
+      require_arg_value "$1" "$#"
+      TARGET_ARCH="$2"
       shift 2
       ;;
     --bundle-dir)
-      BUNDLE_DIR="${2:-}"
+      require_arg_value "$1" "$#"
+      BUNDLE_DIR="$2"
       shift 2
       ;;
     --out-dir)
-      OUT_DIR="${2:-}"
+      require_arg_value "$1" "$#"
+      OUT_DIR="$2"
       shift 2
       ;;
     *)
@@ -42,11 +52,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=scripts/release/common.sh
-source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
 require_license_files "$REPO_ROOT"

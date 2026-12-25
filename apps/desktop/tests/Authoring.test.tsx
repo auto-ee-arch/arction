@@ -508,7 +508,19 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     ]);
     change("port.id", "eth0");
     change("port.technology", "ethernet");
-    change("port.max_bandwidth_mbps", "100");
+    const portPhy = form.getByLabelText("port.phy") as HTMLSelectElement;
+    expect(portPhy.tagName).toBe("SELECT");
+    expect(Array.from(portPhy.options).map((o) => o.value)).toEqual(
+      expect.arrayContaining(["100BASE-T1", "1000BASE-T1", "2.5GBASE-T1", "10GBASE-T1"]),
+    );
+    change("port.phy", "1000BASE-T1");
+    expect(
+      (form.getByLabelText("port.max_bandwidth_mbps") as HTMLInputElement).value,
+    ).toBe("1000");
+    change("port.phy", "100BASE-T1");
+    expect(
+      (form.getByLabelText("port.max_bandwidth_mbps") as HTMLInputElement).value,
+    ).toBe("100");
     save();
     await screen.findByText("Saved minimal YAML diff.");
     expect(patchEntityFields).toHaveBeenLastCalledWith("node-front-radar", [
@@ -517,7 +529,14 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       {
         path: ["ports"],
         op: "set",
-        value: [{ id: "eth0", technology: "ethernet", max_bandwidth_mbps: 100 }],
+        value: [
+          {
+            id: "eth0",
+            technology: "ethernet",
+            phy: "100BASE-T1",
+            max_bandwidth_mbps: 100,
+          },
+        ],
       },
     ]);
   });
@@ -552,15 +571,20 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       ).toBeTruthy();
     });
 
-    // 1) Communication Topology: create a Link -> Budget dashboard updates immediately
+    // 1) Communication Topology: create a Link -> name defaults to id, tracks id until edited, Budget updates immediately
     fireEvent.click(screen.getByRole("button", { name: /\+ add link/i }));
     const linkDialog = screen.getByRole("dialog", { name: /create link/i });
-    fireEvent.change(within(linkDialog).getByLabelText(/^id$/i), {
+    const linkIdInput = within(linkDialog).getByLabelText(/^id$/i) as HTMLInputElement;
+    const linkNameInput = within(linkDialog).getByLabelText(/^name$/i) as HTMLInputElement;
+    expect(linkNameInput.value).toBe(linkIdInput.value);
+    fireEvent.change(linkIdInput, {
       target: { value: "link-radar-eth" },
     });
-    fireEvent.change(within(linkDialog).getByLabelText(/^name$/i), {
+    expect(linkNameInput.value).toBe("link-radar-eth");
+    fireEvent.change(linkNameInput, {
       target: { value: "Radar Direct Ethernet" },
     });
+    expect(linkNameInput.value).toBe("Radar Direct Ethernet");
     fireEvent.change(within(linkDialog).getByLabelText(/from_node/i), {
       target: { value: "node-front-radar" },
     });

@@ -79,7 +79,7 @@ function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed):
       return { id, name: "", domain };
     case "link":
       return {
-        id, domain, from_node: sourceId ?? m.nodes[0]?.id ?? "",
+        id, name: id, domain, from_node: sourceId ?? m.nodes[0]?.id ?? "",
         from_port: seed.sourcePort ?? "", to_node: target?.id ?? "", to_port: seed.targetPort ?? "",
         network: m.networks.find(n => n.id === targetId)?.id ?? "",
       };
@@ -99,6 +99,9 @@ function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed):
 
 export function RelationComposerModal({ model, seed, busy = false, onCreate, onClose }: RelationComposerModalProps) {
   const [values, setValues] = useState(() => initialValues(model, seed));
+  const [nameManuallyEdited, setNameManuallyEdited] = useState(
+    () => seed.kind !== "link",
+  );
   const [error, setError] = useState<string | null>(null);
   const entityMeta = creatableEntities[seed.kind];
   const mode = defaultPowerMode(model);
@@ -138,7 +141,15 @@ export function RelationComposerModal({ model, seed, busy = false, onCreate, onC
         <form className="arction-authoring-form" onSubmit={submit} noValidate>
           <Fields fields={[{ key: "id", label: "id", path: ["id"], type: "text", required: true }, ...fields]}
             busy={busy} values={values} onChange={(key, value) => {
-              setValues(changeValue(values, key, value, model));
+              let next = changeValue(values, key, value, model);
+              if (seed.kind === "link") {
+                if (key === "id" && !nameManuallyEdited) {
+                  next = { ...next, name: value };
+                } else if (key === "name") {
+                  setNameManuallyEdited(value !== next.id);
+                }
+              }
+              setValues(next);
               setError(null);
             }} />
           {error && <div className="arction-authoring-error" role="alert">{error}</div>}

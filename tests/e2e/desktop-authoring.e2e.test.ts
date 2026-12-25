@@ -694,12 +694,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await form.getByRole("button", { name: "Add port" }).click();
       await form.getByLabel("port.id", { exact: true }).last().fill("eth2");
       await form.getByLabel("port.technology", { exact: true }).last().selectOption("ethernet");
-      await form.getByLabel("port.phy", { exact: true }).last().fill("1000BASE-T1");
+      await form.getByLabel("port.phy", { exact: true }).last().selectOption("1000BASE-T1");
+      expect(await form.getByLabel("port.max_bandwidth_mbps", { exact: true }).last().inputValue()).toBe("1000");
       await form.getByRole("button", { name: "Save Changes" }).click();
       await form.getByText("Saved minimal YAML diff.").waitFor();
       expect(fs.readFileSync(nodesPath, "utf-8")).toBe(beforePort.replace(
         "  - id: node-spare",
-        "      - id: eth2\n        phy: 1000BASE-T1\n        technology: ethernet\n  - id: node-spare",
+        "      - id: eth2\n        phy: 1000BASE-T1\n        technology: ethernet\n        max_bandwidth_mbps: 1000\n  - id: node-spare",
       ));
 
       const node = (id: string) => page.getByTestId(`rf-node-${id}`);

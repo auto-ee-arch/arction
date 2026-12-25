@@ -10,9 +10,11 @@ import {
   PORT_TECHNOLOGY_OPTIONS,
   changeValue,
   collectRelevantModes,
+  defaultBandwidthForPhy,
   fieldsFor,
   modeGroupForKind,
   parseValues,
+  phyStandardsForTechnology,
   rateKeys,
   trackableFieldsFor,
   type Field,
@@ -47,14 +49,67 @@ function portFieldsFor(port: Values): Field[] {
       ? [{ value: currentTech, label: currentTech }]
       : []),
   ];
+  const phyStandards = phyStandardsForTechnology(currentTech);
+  const currentPhy = (port.phy ?? "").trim();
+  const phyOptions = [
+    { value: "", label: "(none)" },
+    ...phyStandards.map((s) => ({ value: s.value, label: s.label })),
+    ...(currentPhy && !phyStandards.some((s) => s.value === currentPhy)
+      ? [{ value: currentPhy, label: currentPhy }]
+      : []),
+  ];
   return PORT_KEYS.map((key) => ({
     key,
     label: `port.${key}`,
     path: [key],
     required: key === "id",
-    type: key === "max_bandwidth_mbps" ? "number" : key === "technology" ? "select" : "text",
-    options: key === "technology" ? techOptions : undefined,
+    type:
+      key === "max_bandwidth_mbps"
+        ? "number"
+        : key === "technology" || key === "phy"
+          ? "select"
+          : "text",
+    options:
+      key === "technology"
+        ? techOptions
+        : key === "phy"
+          ? phyOptions
+          : undefined,
   }));
+}
+
+function updatePortField(
+  port: Values,
+  key: string,
+  value: string,
+  initialPort?: Values,
+): Values {
+  const next: Values = { ...port, [key]: value };
+  if (key === "technology") {
+    const trimmedTech = value.trim();
+    const currentPhy = (next.phy ?? "").trim();
+    if (
+      trimmedTech &&
+      currentPhy &&
+      !phyStandardsForTechnology(trimmedTech).some((s) => s.value === currentPhy)
+    ) {
+      next.phy = "";
+    }
+  } else if (key === "phy") {
+    const matchedBandwidth = defaultBandwidthForPhy(value);
+    if (matchedBandwidth !== undefined) {
+      next.max_bandwidth_mbps = String(matchedBandwidth);
+    } else if (!value.trim()) {
+      const prevDefault = defaultBandwidthForPhy(port.phy);
+      if (
+        prevDefault !== undefined &&
+        (port.max_bandwidth_mbps ?? "").trim() === String(prevDefault)
+      ) {
+        next.max_bandwidth_mbps = initialPort?.max_bandwidth_mbps ?? "";
+      }
+    }
+  }
+  return next;
 }
 
 function asValues(item: object): Values {
@@ -376,7 +431,7 @@ export function EntityAuthoringForm({
               <div key={index} className="arction-port-fields">
                 <Fields fields={portFieldsFor(port)} busy={busy} values={port} onChange={(key, value) => {
                   pendingOwnSaveRef.current = false;
-                  setPorts(ports.map((p, i) => i === index ? { ...p, [key]: value } : p));
+                  setPorts(ports.map((p, i) => i === index ? updatePortField(p, key, value, initial.ports[i]) : p));
                   clearMessages();
                 }} />
                 <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"

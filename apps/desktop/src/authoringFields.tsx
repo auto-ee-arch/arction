@@ -55,6 +55,81 @@ export const PORT_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
   { value: "lvds", label: "LVDS" },
 ];
 
+export interface PhyStandard {
+  value: string;
+  label: string;
+  bandwidthMbps: number;
+}
+
+export const PORT_PHY_STANDARDS_BY_TECH: Readonly<
+  Record<string, ReadonlyArray<PhyStandard>>
+> = {
+  ethernet: [
+    { value: "10BASE-T1S", label: "10BASE-T1S (10 Mbps)", bandwidthMbps: 10 },
+    { value: "100BASE-T1", label: "100BASE-T1 (100 Mbps)", bandwidthMbps: 100 },
+    { value: "100BASE-TX", label: "100BASE-TX (100 Mbps)", bandwidthMbps: 100 },
+    { value: "1000BASE-T1", label: "1000BASE-T1 (1 Gbps)", bandwidthMbps: 1000 },
+    { value: "2.5GBASE-T1", label: "2.5GBASE-T1 (2.5 Gbps)", bandwidthMbps: 2500 },
+    { value: "5GBASE-T1", label: "5GBASE-T1 (5 Gbps)", bandwidthMbps: 5000 },
+    { value: "10GBASE-T1", label: "10GBASE-T1 (10 Gbps)", bandwidthMbps: 10000 },
+    { value: "10GBASE-KR", label: "10GBASE-KR (10 Gbps)", bandwidthMbps: 10000 },
+    { value: "RGMII", label: "RGMII (1 Gbps)", bandwidthMbps: 1000 },
+    { value: "SGMII", label: "SGMII (1 Gbps)", bandwidthMbps: 1000 },
+    { value: "XFI", label: "XFI (10 Gbps)", bandwidthMbps: 10000 },
+  ],
+  can_fd: [
+    { value: "CAN-FD-2M", label: "CAN-FD 2M (2 Mbps)", bandwidthMbps: 2 },
+    { value: "CAN-FD-5M", label: "CAN-FD 5M (5 Mbps)", bandwidthMbps: 5 },
+    { value: "CAN-FD-8M", label: "CAN-FD 8M (8 Mbps)", bandwidthMbps: 8 },
+  ],
+  can: [
+    { value: "HS-CAN-500k", label: "HS-CAN 500k (0.5 Mbps)", bandwidthMbps: 0.5 },
+    { value: "HS-CAN-1M", label: "HS-CAN 1M (1 Mbps)", bandwidthMbps: 1 },
+    { value: "LS-CAN-125k", label: "LS-CAN 125k (0.125 Mbps)", bandwidthMbps: 0.125 },
+  ],
+  lin: [
+    { value: "LIN-2.1", label: "LIN 2.1 (19.2 kbps)", bandwidthMbps: 0.0192 },
+    { value: "LIN-2.2", label: "LIN 2.2 (20 kbps)", bandwidthMbps: 0.02 },
+  ],
+  flexray: [
+    { value: "FlexRay-10M", label: "FlexRay 10M (10 Mbps)", bandwidthMbps: 10 },
+    { value: "FlexRay-5M", label: "FlexRay 5M (5 Mbps)", bandwidthMbps: 5 },
+  ],
+  gmsl: [
+    { value: "GMSL1", label: "GMSL1 (3 Gbps)", bandwidthMbps: 3000 },
+    { value: "GMSL2", label: "GMSL2 (6 Gbps)", bandwidthMbps: 6000 },
+    { value: "GMSL3", label: "GMSL3 (12 Gbps)", bandwidthMbps: 12000 },
+  ],
+  lvds: [
+    { value: "LVDS-1.5G", label: "LVDS 1.5G (1.5 Gbps)", bandwidthMbps: 1500 },
+    { value: "LVDS-3G", label: "LVDS 3G (3 Gbps)", bandwidthMbps: 3000 },
+    { value: "FPD-Link-III", label: "FPD-Link III (4 Gbps)", bandwidthMbps: 4000 },
+    { value: "FPD-Link-IV", label: "FPD-Link IV (7.5 Gbps)", bandwidthMbps: 7500 },
+  ],
+};
+
+const ALL_PHY_STANDARDS: ReadonlyArray<PhyStandard> = Object.values(
+  PORT_PHY_STANDARDS_BY_TECH,
+).flat();
+
+const PHY_BANDWIDTH_LOOKUP = new Map<string, number>(
+  ALL_PHY_STANDARDS.map((std) => [std.value, std.bandwidthMbps]),
+);
+
+export function phyStandardsForTechnology(
+  technology?: string,
+): ReadonlyArray<PhyStandard> {
+  const key = (technology ?? "").trim().toLowerCase();
+  if (!key) return ALL_PHY_STANDARDS;
+  return PORT_PHY_STANDARDS_BY_TECH[key] ?? ALL_PHY_STANDARDS;
+}
+
+export function defaultBandwidthForPhy(phy?: string): number | undefined {
+  const key = (phy ?? "").trim();
+  if (!key) return undefined;
+  return PHY_BANDWIDTH_LOOKUP.get(key);
+}
+
 export const rateKeys = {
   signal: ["payload_bytes", "rate_hz", "overhead_factor", "bandwidth_mbps"],
   service: ["avg_mbps", "peak_mbps"],

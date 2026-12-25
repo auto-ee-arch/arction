@@ -1,29 +1,25 @@
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
+import { parseList } from "./authoringFields";
 
 export interface RoutePathBuilderProps {
   model: PagesModelBundle;
+  label?: string;
   value: string;
   busy?: boolean;
   required?: boolean;
   onChange: (nextValue: string) => void;
 }
 
-function parseHops(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
 export function RoutePathBuilder({
   model,
+  label = "path (ordered Networks / Links)",
   value,
   busy = false,
   required = true,
   onChange,
 }: RoutePathBuilderProps) {
-  const hops = useMemo(() => parseHops(value), [value]);
+  const hops = useMemo(() => parseList(value), [value]);
   const [selectedHop, setSelectedHop] = useState("");
 
   const linksById = useMemo(
@@ -43,6 +39,7 @@ export function RoutePathBuilder({
     const trimmed = selectedHop.trim();
     if (!trimmed) return;
     emit([...hops, trimmed]);
+    setSelectedHop("");
   };
 
   const handleMove = (index: number, delta: -1 | 1) => {
@@ -63,7 +60,7 @@ export function RoutePathBuilder({
       <span
         className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}
       >
-        path (ordered Networks / Links)
+        {label}
       </span>
 
       {hops.length === 0 ? (

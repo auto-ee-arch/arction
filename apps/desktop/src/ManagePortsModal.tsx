@@ -198,7 +198,7 @@ export function ManagePortsModal({
         <div className="arction-modal__header">
           <div>
             <h3>Manage Communication Ports</h3>
-            <div className="arction-wizard-step-label arction-mono">
+            <div className="arction-modal__subtitle arction-mono">
               Node: {nodeId} · {draftPorts.length} port(s)
             </div>
           </div>
@@ -251,7 +251,7 @@ export function ManagePortsModal({
 
             <label className="arction-authoring-field">
               <span className="arction-authoring-field__label">Max BW (Mbps)</span>
-              <div className="arction-wizard-unit-field">
+              <div className="arction-unit-field">
                 <input
                   type="number"
                   step="any"
@@ -266,7 +266,7 @@ export function ManagePortsModal({
                     setError(null);
                   }}
                 />
-                <span className="arction-wizard-unit-tag" aria-hidden="true">
+                <span className="arction-unit-field__tag" aria-hidden="true">
                   Mbps
                 </span>
               </div>
@@ -334,14 +334,14 @@ export function ManagePortsModal({
           </div>
         </section>
 
-        <div className="arction-ports-table-wrap">
+        <div className="arction-table-modal__wrap">
           {draftPorts.length === 0 ? (
-            <p className="arction-muted arction-ports-empty">
+            <p className="arction-muted arction-table-modal__empty">
               No communication ports yet. Use Batch Add above or click + Add Single Port below.
             </p>
           ) : (
             <>
-              <div className="arction-ports-table-row arction-wizard-col-headers">
+              <div className="arction-ports-table-row arction-table-modal__headers">
                 <span>ID</span>
                 <span>Name</span>
                 <span>Technology</span>
@@ -390,7 +390,7 @@ export function ManagePortsModal({
                         </option>
                       ))}
                     </select>
-                    <div className="arction-wizard-unit-field">
+                    <div className="arction-unit-field">
                       <input
                         type="number"
                         step="any"
@@ -401,11 +401,11 @@ export function ManagePortsModal({
                           updateRowField(idx, "max_bandwidth_mbps", e.target.value)
                         }
                       />
-                      <span className="arction-wizard-unit-tag" aria-hidden="true">
+                      <span className="arction-unit-field__tag" aria-hidden="true">
                         Mbps
                       </span>
                     </div>
-                    <div className="arction-ports-table-actions">
+                    <div className="arction-table-modal__actions">
                       <button
                         type="button"
                         className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -436,7 +436,7 @@ export function ManagePortsModal({
           </div>
         )}
 
-        <div className="arction-ports-modal__footer">
+        <div className="arction-table-modal__footer">
           <button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"

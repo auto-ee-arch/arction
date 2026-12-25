@@ -1,6 +1,6 @@
 import {
   ArctionShell,
-  resolvePowerModes,
+  resolveActivePowerMode,
   type ArctionViewId,
   type CanvasConnectRequest,
   type InspectorAuthoringContext,
@@ -84,14 +84,13 @@ export function App({ backend }: AppProps) {
     handleDeleteEntity,
   } = project;
 
-  const activePowerMode = useMemo(() => {
-    if (!snapshot) return "normal";
-    const modes = resolvePowerModes(snapshot.bundle);
-    if (selectedPowerMode && modes.includes(selectedPowerMode)) {
-      return selectedPowerMode;
-    }
-    return modes.includes("normal") ? "normal" : (modes[0] ?? "normal");
-  }, [snapshot, selectedPowerMode]);
+  const activePowerMode = useMemo(
+    () =>
+      snapshot
+        ? resolveActivePowerMode(snapshot.bundle, selectedPowerMode)
+        : "normal",
+    [snapshot, selectedPowerMode],
+  );
 
   const handlePathSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {

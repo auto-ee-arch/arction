@@ -167,41 +167,93 @@ pub fn apply_entity_field_patches(
     Ok(EntityMutationResponse { outcome, snapshot })
 }
 
-pub fn update_node_compute_partition(
+fn load_node_for_update(
     project_root: &Path,
     node_id: &str,
-    partition: ComputePartition,
-    tracker: Option<&dyn WriteObserver>,
-) -> Result<EntityMutationResponse, DesktopCommandError> {
+) -> Result<(arction_core::model::LoadedProject, Node), DesktopCommandError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
         return Err(map_mutation_error(MutationError::ProjectLoadFailed(
             loaded.diagnostics,
         )));
     };
-
     let Some(sourced_node) = project.nodes.iter().find(|n| n.item.id == node_id) else {
         return Err(map_mutation_error(MutationError::EntityNotFound {
             entity_id: node_id.to_string(),
         }));
     };
+    let node = sourced_node.item.clone();
+    Ok((project, node))
+}
 
-    let mut updated_node = sourced_node.item.clone();
-    let Some(slot) = updated_node
-        .partitions
-        .iter_mut()
-        .find(|p| p.id == partition.id)
-    else {
-        return Err(map_mutation_error(MutationError::EntityNotFound {
-            entity_id: partition.id,
+fn validate_and_normalize_partition(
+    mut part: ComputePartition,
+) -> Result<ComputePartition, DesktopCommandError> {
+    let trimmed_id = part.id.trim().to_string();
+    if trimmed_id.is_empty() {
+        return Err(map_mutation_error(MutationError::InvalidPatch {
+            message: "ComputePartition 'id' must not be empty".to_string(),
         }));
-    };
-    *slot = partition;
+    }
+    let trimmed_name = part.name.trim().to_string();
+    if trimmed_name.is_empty() {
+        return Err(map_mutation_error(MutationError::InvalidPatch {
+            message: format!("ComputePartition '{trimmed_id}' 'name' must not be empty"),
+        }));
+    }
+    if let Some(cap) = &part.compute_capacity {
+        for (dim, val) in cap.dimensions() {
+            if let Some(v) = val {
+                if !v.is_finite() || v < 0.0 {
+                    return Err(map_mutation_error(MutationError::InvalidPatch {
+                        message: format!(
+                            "ComputePartition '{trimmed_id}' '{dim}' must be a finite number >= 0"
+                        ),
+                    }));
+                }
+            }
+        }
+    }
+    part.id = trimmed_id;
+    part.name = trimmed_name;
+    part.description = part
+        .description
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty());
+    Ok(part)
+}
 
+fn persist_updated_node(
+    project_root: &Path,
+    updated_node: Node,
+    tracker: Option<&dyn WriteObserver>,
+) -> Result<EntityMutationResponse, DesktopCommandError> {
     let outcome = update_entity_observed(project_root, &EntityRecord::Node(updated_node), tracker)
         .map_err(map_mutation_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityMutationResponse { outcome, snapshot })
+}
+
+pub fn update_node_compute_partition(
+    project_root: &Path,
+    node_id: &str,
+    partition: ComputePartition,
+    tracker: Option<&dyn WriteObserver>,
+) -> Result<EntityMutationResponse, DesktopCommandError> {
+    let (_project, mut updated_node) = load_node_for_update(project_root, node_id)?;
+    let normalized = validate_and_normalize_partition(partition)?;
+    let Some(slot) = updated_node
+        .partitions
+        .iter_mut()
+        .find(|p| p.id == normalized.id)
+    else {
+        return Err(map_mutation_error(MutationError::EntityNotFound {
+            entity_id: normalized.id,
+        }));
+    };
+    *slot = normalized;
+
+    persist_updated_node(project_root, updated_node, tracker)
 }
 
 pub fn set_node_compute_partitions(
@@ -210,78 +262,27 @@ pub fn set_node_compute_partitions(
     partitions: Vec<ComputePartition>,
     tracker: Option<&dyn WriteObserver>,
 ) -> Result<EntityMutationResponse, DesktopCommandError> {
-    let loaded = load_project(project_root);
-    let Some(project) = loaded.project else {
-        return Err(map_mutation_error(MutationError::ProjectLoadFailed(
-            loaded.diagnostics,
-        )));
-    };
-
-    let Some(sourced_node) = project.nodes.iter().find(|n| n.item.id == node_id) else {
-        return Err(map_mutation_error(MutationError::EntityNotFound {
-            entity_id: node_id.to_string(),
-        }));
-    };
+    let (project, mut updated_node) = load_node_for_update(project_root, node_id)?;
 
     let mut other_ids = project.all_entity_ids();
-    for existing in &sourced_node.item.partitions {
+    for existing in &updated_node.partitions {
         other_ids.remove(&existing.id);
     }
 
     let mut seen_ids = std::collections::BTreeSet::new();
     let mut normalized = Vec::with_capacity(partitions.len());
-    for mut part in partitions {
-        let trimmed_id = part.id.trim().to_string();
-        if trimmed_id.is_empty() {
-            return Err(map_mutation_error(MutationError::InvalidPatch {
-                message: "ComputePartition 'id' must not be empty".to_string(),
-            }));
-        }
-        let trimmed_name = part.name.trim().to_string();
-        if trimmed_name.is_empty() {
-            return Err(map_mutation_error(MutationError::InvalidPatch {
-                message: format!("ComputePartition '{trimmed_id}' 'name' must not be empty"),
-            }));
-        }
-        if !seen_ids.insert(trimmed_id.clone()) {
+    for part in partitions {
+        let part = validate_and_normalize_partition(part)?;
+        if !seen_ids.insert(part.id.clone()) || other_ids.contains(&part.id) {
             return Err(map_mutation_error(MutationError::DuplicateEntityId {
-                entity_id: trimmed_id,
+                entity_id: part.id,
             }));
         }
-        if other_ids.contains(&trimmed_id) {
-            return Err(map_mutation_error(MutationError::DuplicateEntityId {
-                entity_id: trimmed_id,
-            }));
-        }
-        if let Some(cap) = &part.compute_capacity {
-            for (dim, val) in cap.dimensions() {
-                if let Some(v) = val {
-                    if !v.is_finite() || v < 0.0 {
-                        return Err(map_mutation_error(MutationError::InvalidPatch {
-                            message: format!(
-                                "ComputePartition '{trimmed_id}' '{dim}' must be a finite number >= 0"
-                            ),
-                        }));
-                    }
-                }
-            }
-        }
-        part.id = trimmed_id;
-        part.name = trimmed_name;
-        part.description = part
-            .description
-            .map(|d| d.trim().to_string())
-            .filter(|d| !d.is_empty());
         normalized.push(part);
     }
 
-    let mut updated_node = sourced_node.item.clone();
     updated_node.partitions = normalized;
-
-    let outcome = update_entity_observed(project_root, &EntityRecord::Node(updated_node), tracker)
-        .map_err(map_mutation_error)?;
-    let snapshot = load_project_snapshot(project_root)?;
-    Ok(EntityMutationResponse { outcome, snapshot })
+    persist_updated_node(project_root, updated_node, tracker)
 }
 
 fn deserialize_entity_record(

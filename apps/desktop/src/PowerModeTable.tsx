@@ -1,5 +1,10 @@
 import { useState } from "react";
-import type { ModeFieldGroup, Values } from "./authoringFields";
+import {
+  modeLimitKey,
+  powerDrawKey,
+  type ModeFieldGroup,
+  type Values,
+} from "./authoringFields";
 
 export interface PowerModeTableProps {
   group: ModeFieldGroup;
@@ -27,8 +32,8 @@ export function PowerModeTable({
   if (modes.length === 0) return null;
 
   const resolveDrawUnit = (mode: string): DrawUnit => {
-    const powerVal = (values[`power_draw.${mode}.power_w`] ?? "").trim();
-    const currentVal = (values[`power_draw.${mode}.current_a`] ?? "").trim();
+    const powerVal = (values[powerDrawKey(mode, "power_w")] ?? "").trim();
+    const currentVal = (values[powerDrawKey(mode, "current_a")] ?? "").trim();
     if (currentVal && !powerVal) return "A";
     if (powerVal && !currentVal) return "W";
     return unitOverrides[mode] ?? "W";
@@ -36,21 +41,25 @@ export function PowerModeTable({
 
   const handleToggleUnit = (mode: string, nextUnit: DrawUnit) => {
     const prevUnit = resolveDrawUnit(mode);
-    setUnitOverrides((prev) => ({ ...prev, [mode]: nextUnit }));
-    if (prevUnit === nextUnit) return;
-
-    const powerKey = `power_draw.${mode}.power_w`;
-    const currentKey = `power_draw.${mode}.current_a`;
+    const powerKey = powerDrawKey(mode, "power_w");
+    const currentKey = powerDrawKey(mode, "current_a");
     const existingPower = (values[powerKey] ?? "").trim();
     const existingCurrent = (values[currentKey] ?? "").trim();
+    const hasConflict = Boolean(existingPower && existingCurrent);
 
-    if (nextUnit === "A") {
-      const carry = existingCurrent || existingPower;
-      onChangeValues({ [currentKey]: carry, [powerKey]: "" });
-    } else {
-      const carry = existingPower || existingCurrent;
-      onChangeValues({ [powerKey]: carry, [currentKey]: "" });
+    setUnitOverrides((prev) => ({ ...prev, [mode]: nextUnit }));
+    if (prevUnit === nextUnit && !hasConflict) return;
+
+    if (hasConflict) {
+      if (nextUnit === "A") {
+        onChangeValues({ [currentKey]: existingCurrent, [powerKey]: "" });
+      } else {
+        onChangeValues({ [powerKey]: existingPower, [currentKey]: "" });
+      }
+      return;
     }
+
+    onChangeValues({ [powerKey]: "", [currentKey]: "" });
   };
 
   return (
@@ -74,8 +83,11 @@ export function PowerModeTable({
           {modes.map((mode) => {
             const unit = resolveDrawUnit(mode);
             const isActive = mode === activePowerMode;
-            const powerKey = `power_draw.${mode}.power_w`;
-            const currentKey = `power_draw.${mode}.current_a`;
+            const powerKey = powerDrawKey(mode, "power_w");
+            const currentKey = powerDrawKey(mode, "current_a");
+            const powerVal = (values[powerKey] ?? "").trim();
+            const currentVal = (values[currentKey] ?? "").trim();
+            const hasConflict = Boolean(powerVal && currentVal);
             const activeKey = unit === "W" ? powerKey : currentKey;
             const otherKey = unit === "W" ? currentKey : powerKey;
             const fieldLabel =
@@ -85,7 +97,7 @@ export function PowerModeTable({
             return (
               <div
                 key={mode}
-                className={`arction-power-mode-row${isActive ? " arction-power-mode-row--active" : ""}`}
+                className={`arction-power-mode-row${isActive ? " arction-power-mode-row--active" : ""}${hasConflict ? " arction-power-mode-row--conflict" : ""}`}
                 data-power-mode={mode}
                 data-active-mode={isActive ? "true" : "false"}
               >
@@ -117,9 +129,9 @@ export function PowerModeTable({
                 >
                   <button
                     type="button"
-                    className={`arction-unit-toggle__btn${unit === "W" ? " arction-unit-toggle__btn--active" : ""}`}
+                    className={`arction-unit-toggle__btn${unit === "W" && !hasConflict ? " arction-unit-toggle__btn--active" : ""}`}
                     aria-label={`W unit (${mode})`}
-                    aria-pressed={unit === "W"}
+                    aria-pressed={unit === "W" && !hasConflict}
                     disabled={busy}
                     onClick={() => handleToggleUnit(mode, "W")}
                   >
@@ -127,15 +139,21 @@ export function PowerModeTable({
                   </button>
                   <button
                     type="button"
-                    className={`arction-unit-toggle__btn${unit === "A" ? " arction-unit-toggle__btn--active" : ""}`}
+                    className={`arction-unit-toggle__btn${unit === "A" && !hasConflict ? " arction-unit-toggle__btn--active" : ""}`}
                     aria-label={`A unit (${mode})`}
-                    aria-pressed={unit === "A"}
+                    aria-pressed={unit === "A" && !hasConflict}
                     disabled={busy}
                     onClick={() => handleToggleUnit(mode, "A")}
                   >
                     A
                   </button>
                 </div>
+                {hasConflict && (
+                  <div className="arction-power-mode-conflict" role="alert">
+                    Conflict: both power_w ({powerVal} W) and current_a (
+                    {currentVal} A) are set. Choose W or A to resolve.
+                  </div>
+                )}
               </div>
             );
           })}
@@ -149,8 +167,8 @@ export function PowerModeTable({
           </div>
           {modes.map((mode) => {
             const isActive = mode === activePowerMode;
-            const currentKey = `mode_limits.${mode}.max_current_a`;
-            const powerKey = `mode_limits.${mode}.max_power_w`;
+            const currentKey = modeLimitKey(mode, "max_current_a");
+            const powerKey = modeLimitKey(mode, "max_power_w");
             return (
               <div
                 key={mode}
@@ -164,7 +182,7 @@ export function PowerModeTable({
                     <span className="arction-power-mode-badge">active</span>
                   )}
                 </span>
-                <div className="arction-wizard-unit-field">
+                <div className="arction-unit-field">
                   <input
                     type="number"
                     step="any"
@@ -176,11 +194,11 @@ export function PowerModeTable({
                       onChangeValues({ [currentKey]: e.target.value })
                     }
                   />
-                  <span className="arction-wizard-unit-tag" aria-hidden="true">
+                  <span className="arction-unit-field__tag" aria-hidden="true">
                     A
                   </span>
                 </div>
-                <div className="arction-wizard-unit-field">
+                <div className="arction-unit-field">
                   <input
                     type="number"
                     step="any"
@@ -192,7 +210,7 @@ export function PowerModeTable({
                       onChangeValues({ [powerKey]: e.target.value })
                     }
                   />
-                  <span className="arction-wizard-unit-tag" aria-hidden="true">
+                  <span className="arction-unit-field__tag" aria-hidden="true">
                     W
                   </span>
                 </div>

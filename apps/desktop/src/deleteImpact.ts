@@ -1,4 +1,8 @@
-import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
+import type {
+  BundleModel,
+  PagesModelBundle,
+  SearchableEntityKind,
+} from "@arction/ui";
 
 export interface DeleteImpactGroup {
   label: string;
@@ -20,6 +24,39 @@ function addGroup(
 ) {
   if (ids.length > 0) {
     groups.push({ label, singular, ids });
+  }
+}
+
+type ScopedCollection = Array<{
+  id: string;
+  owner?: string | null;
+  domain?: string | null;
+}>;
+
+function addScopedFieldMatches(
+  groups: DeleteImpactGroup[],
+  m: BundleModel,
+  field: "owner" | "domain",
+  entityId: string,
+) {
+  const lists: Array<[string, string, ScopedCollection]> = [
+    ["LogicalFunctions", "LogicalFunction", m.functions],
+    ["Interfaces", "Interface", m.interfaces],
+    ["Nodes", "Node", m.nodes],
+    ["Networks", "Network", m.networks],
+    ["Links", "Link", m.links],
+    ["PowerRails", "PowerRail", m.power_rails],
+    ["PowerChannels", "PowerChannel", m.power_channels],
+    ["Allocations", "Allocation", m.function_allocations],
+    ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
+  ];
+  for (const [label, singular, list] of lists) {
+    addGroup(
+      groups,
+      label,
+      singular,
+      list.filter((item) => item[field] === entityId).map((item) => item.id),
+    );
   }
 }
 
@@ -161,50 +198,12 @@ export function collectDeleteImpact(
           .filter((d) => d.default_owner === entityId)
           .map((d) => d.id),
       );
-      const ownedLists: Array<[string, string, Array<{ id: string; owner?: string | null }>]> = [
-        ["LogicalFunctions", "LogicalFunction", m.functions],
-        ["Interfaces", "Interface", m.interfaces],
-        ["Nodes", "Node", m.nodes],
-        ["Networks", "Network", m.networks],
-        ["Links", "Link", m.links],
-        ["PowerRails", "PowerRail", m.power_rails],
-        ["PowerChannels", "PowerChannel", m.power_channels],
-        ["Allocations", "Allocation", m.function_allocations],
-        ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
-      ];
-      for (const [label, singular, list] of ownedLists) {
-        addGroup(
-          groups,
-          label,
-          singular,
-          list.filter((item) => item.owner === entityId).map((item) => item.id),
-        );
-      }
+      addScopedFieldMatches(groups, m, "owner", entityId);
       break;
     }
 
     case "Domain": {
-      const domainLists: Array<[string, string, Array<{ id: string; domain?: string | null }>]> = [
-        ["LogicalFunctions", "LogicalFunction", m.functions],
-        ["Interfaces", "Interface", m.interfaces],
-        ["Nodes", "Node", m.nodes],
-        ["Networks", "Network", m.networks],
-        ["Links", "Link", m.links],
-        ["PowerRails", "PowerRail", m.power_rails],
-        ["PowerChannels", "PowerChannel", m.power_channels],
-        ["Allocations", "Allocation", m.function_allocations],
-        ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
-      ];
-      for (const [label, singular, list] of domainLists) {
-        addGroup(
-          groups,
-          label,
-          singular,
-          list
-            .filter((item) => item.domain === entityId)
-            .map((item) => item.id),
-        );
-      }
+      addScopedFieldMatches(groups, m, "domain", entityId);
       break;
     }
 

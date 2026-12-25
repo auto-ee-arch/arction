@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { EntityKind, PagesModelBundle } from "@arction/ui";
+import {
+  resolveActivePowerMode,
+  type EntityKind,
+  type PagesModelBundle,
+} from "@arction/ui";
 import {
   buildEntityPayload,
   changeValue,
@@ -48,14 +52,6 @@ export interface EntityComposerModalProps {
   busy?: boolean;
   onCreate: (kind: EntityKind, data: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
-}
-
-function defaultPowerMode(model: PagesModelBundle): string {
-  const modes = model.power_modes.length
-    ? model.power_modes
-    : model.budgets.power.power_modes;
-  if (modes.includes("normal")) return "normal";
-  return modes[0] ?? "normal";
 }
 
 function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values {
@@ -142,8 +138,8 @@ export function EntityComposerModal({
   );
   const [error, setError] = useState<string | null>(null);
   const entityMeta = creatableEntities[seed.kind];
-  const mode = activePowerMode ?? defaultPowerMode(model);
-  const fields = fieldsFor(entityMeta.kind, model, values, mode, true);
+  const mode = resolveActivePowerMode(model, activePowerMode);
+  const fields = fieldsFor(entityMeta.kind, model, values, true);
   const group = modeGroupForKind(entityMeta.kind);
   const relevantModes = useMemo(
     () =>

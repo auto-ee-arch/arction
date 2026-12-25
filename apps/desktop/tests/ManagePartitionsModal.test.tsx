@@ -11,10 +11,10 @@ import type { ComputePartition } from "@arction/ui";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
 import type {
-  DesktopBackend,
   DesktopProjectSnapshot,
   IpcFieldPatch,
 } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
 
 function createPartitionTestBackend() {
   const bundle = createFixtureBundle();
@@ -92,28 +92,14 @@ function createPartitionTestBackend() {
     },
   );
 
-  const backend: DesktopBackend = {
+  const backend = createMockDesktopBackend({
     getInitialProjectPath: vi.fn(async () => "/workspace/partitions-test"),
-    pickProjectDirectory: vi.fn(async () => null),
     openProject: vi.fn(async () => snapshot),
-    previewInitProject: vi.fn(),
-    initProject: vi.fn(),
     reloadProject: vi.fn(async () => snapshot),
-    listGitRefs: vi.fn(async () => ["HEAD"]),
-    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => snapshot.git_status),
-    closeProject: vi.fn(async () => {}),
-    onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields,
-    updateComputePartition: vi.fn(),
     setNodeComputePartitions,
-    createEntity: vi.fn(),
-    deleteEntity: vi.fn(),
-    upsertViewLayout: vi.fn(),
-    resetViewLayout: vi.fn(),
-    readProjectFile: vi.fn(),
-    writeProjectFile: vi.fn(),
-  };
+  });
 
   return { backend, patchEntityFields, setNodeComputePartitions };
 }
@@ -287,5 +273,113 @@ describe("Manage ComputePartitions Modal", () => {
       ]);
       expect(setNodeComputePartitions).toHaveBeenCalledWith("node-ccu", []);
     });
+  });
+
+  it("preserves staged ComputePartitions draft if onSetPartitions fails after onPatchFields succeeds", async () => {
+    const { backend, patchEntityFields, setNodeComputePartitions } =
+      createPartitionTestBackend();
+    let failOnce = true;
+    const origSet = setNodeComputePartitions.getMockImplementation()!;
+    setNodeComputePartitions.mockImplementation(async (nodeId, parts) => {
+      if (failOnce) {
+        failOnce = false;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        throw new Error("External duplicate partition id on disk");
+      }
+      return origSet(nodeId, parts);
+    });
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(
+      explorer.getByText("node-ccu", { selector: ".arction-mono" }),
+    );
+
+    const form = within(screen.getByTestId("entity-authoring-form"));
+    fireEvent.change(form.getByLabelText(/^name$/i), {
+      target: { value: "CCU Renamed" },
+    });
+
+    // Stage adding a second partition while Node form is dirty
+    fireEvent.click(form.getByRole("button", { name: /manage partitions/i }));
+    const dialog = screen.getByRole("dialog", {
+      name: /manage compute partitions/i,
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /\+ add partition/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("Partition 2 ID"), {
+      target: { value: "part-safety-island" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Partition 2 Name"), {
+      target: { value: "Safety Island" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /apply partitions/i }),
+    );
+
+    // Save Changes: patchEntityFields succeeds, setNodeComputePartitions fails
+    fireEvent.click(form.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(form.getByRole("alert").textContent).toMatch(
+        /External duplicate partition id on disk/,
+      );
+    });
+    expect(patchEntityFields).toHaveBeenCalledTimes(1);
+
+    // Staged partition MUST still be preserved in the form summary and Save Changes stays enabled to retry
+    expect(form.getByText(/Safety Island \(part-safety-island\)/)).toBeTruthy();
+    const saveBtn = form.getByRole("button", {
+      name: /save changes/i,
+    }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+
+    // Retrying Save Changes now succeeds without re-entering the partition!
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(setNodeComputePartitions).toHaveBeenCalledTimes(2);
+    });
+    await form.findByText("Saved minimal YAML diff.");
+  });
+
+  it("uses glossary-compliant ComputePartition copy and warns when adding partitions to a Node with unpartitioned FunctionAllocations", async () => {
+    const { backend } = createPartitionTestBackend();
+    const openMock = backend.openProject as ReturnType<typeof vi.fn>;
+    const snap = await openMock();
+    snap.bundle.model.function_allocations.push({
+      id: "alloc-radar-unpartitioned",
+      function: "fn-perception",
+      node: "node-front-radar",
+      domain: "domain-adas",
+      resolved_owner: "team-adas",
+      source_file: "allocations/adas.yaml",
+    });
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(
+      explorer.getByText("node-front-radar", { selector: ".arction-mono" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /manage partitions/i }));
+    const dialog = screen.getByRole("dialog", {
+      name: /manage compute partitions/i,
+    });
+
+    // Glossary compliance: "compute resource pools", never "compute domains"
+    expect(dialog.textContent).toMatch(/isolated compute resource pools/i);
+    expect(dialog.textContent).not.toMatch(/compute domains/i);
+
+    // Adding first partition warns about existing unpartitioned FunctionAllocations
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /\+ add partition/i }),
+    );
+    const status = within(dialog).getByRole("status");
+    expect(status.textContent).toMatch(/alloc-radar-unpartitioned/);
+    expect(status.textContent).toMatch(/ComputePartition|partition/i);
   });
 });

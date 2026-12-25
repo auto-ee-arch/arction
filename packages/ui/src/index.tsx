@@ -7,7 +7,7 @@ import { ElementExplorer } from "./ElementExplorer";
 import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
-import { resolvePowerModes } from "./format";
+import { resolveActivePowerMode } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
 import type { NodeLayout, PagesModelBundle } from "./types";
@@ -210,21 +210,14 @@ export function ArctionShell({
     [model, effectiveSelectedEntityId],
   );
 
-  const powerModes = useMemo(
-    () => (model ? resolvePowerModes(model) : []),
-    [model],
-  );
-
   const isPowerModeControlled = controlledActivePowerMode !== undefined;
   const rawPowerMode = isPowerModeControlled
     ? controlledActivePowerMode
     : selectedPowerMode;
-  const activePowerMode = useMemo(() => {
-    if (rawPowerMode && powerModes.includes(rawPowerMode)) {
-      return rawPowerMode;
-    }
-    return powerModes.includes("normal") ? "normal" : (powerModes[0] ?? "normal");
-  }, [rawPowerMode, powerModes]);
+  const activePowerMode = useMemo(
+    () => (model ? resolveActivePowerMode(model, rawPowerMode) : "normal"),
+    [model, rawPowerMode],
+  );
 
   const handlePowerModeChange = (nextMode: string) => {
     if (!isPowerModeControlled) {

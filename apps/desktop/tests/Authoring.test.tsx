@@ -14,10 +14,10 @@ import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { YamlSourcePane } from "../src/YamlSourcePane";
 import { App } from "../src/App";
 import type {
-  DesktopBackend,
   DesktopProjectSnapshot,
   IpcFieldPatch,
 } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
 
 function createAuthoringFixtureBundle(): PagesModelBundle {
   const base = createFixtureBundle();
@@ -355,34 +355,30 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     };
   });
 
-  const backend: DesktopBackend = {
+  const setNodeComputePartitions = vi.fn();
+
+  const backend = createMockDesktopBackend({
     getInitialProjectPath: vi.fn(async () => "/workspace/authoring-arch"),
-    pickProjectDirectory: vi.fn(async () => null),
     openProject: vi.fn(async () => currentSnapshot),
-    previewInitProject: vi.fn(),
-    initProject: vi.fn(),
     reloadProject: vi.fn(async () => currentSnapshot),
     listGitRefs: vi.fn(async () => ["HEAD", "main"]),
-    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => currentSnapshot.git_status),
-    closeProject: vi.fn(async () => {}),
-    onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields,
     updateComputePartition,
-    setNodeComputePartitions: vi.fn(),
+    setNodeComputePartitions,
     createEntity,
     deleteEntity,
     upsertViewLayout,
     resetViewLayout,
     readProjectFile,
     writeProjectFile,
-  };
+  });
 
   return {
     backend,
     patchEntityFields,
     updateComputePartition,
-    setNodeComputePartitions: vi.fn(),
+    setNodeComputePartitions,
     createEntity,
     deleteEntity,
     upsertViewLayout,
@@ -1499,15 +1495,19 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
 
     // Build ordered path using hop selector: add link-ccu-eth, then net-eth-backbone, reorder up then down
-    const hopSelect = within(routeDialog).getByLabelText(/add path hop/i);
+    const hopSelect = within(routeDialog).getByLabelText(
+      /add path hop/i,
+    ) as HTMLSelectElement;
+    const addHopBtn = within(routeDialog).getByRole("button", {
+      name: /\+ add hop/i,
+    }) as HTMLButtonElement;
     fireEvent.change(hopSelect, { target: { value: "link-ccu-eth" } });
-    fireEvent.click(
-      within(routeDialog).getByRole("button", { name: /\+ add hop/i }),
-    );
+    fireEvent.click(addHopBtn);
+    // Selector resets after adding a hop to prevent accidental duplicate hops
+    expect(hopSelect.value).toBe("");
+    expect(addHopBtn.disabled).toBe(true);
     fireEvent.change(hopSelect, { target: { value: "net-eth-backbone" } });
-    fireEvent.click(
-      within(routeDialog).getByRole("button", { name: /\+ add hop/i }),
-    );
+    fireEvent.click(addHopBtn);
 
     // Move hop 2 up -> order becomes [net-eth-backbone, link-ccu-eth], then move hop 1 down -> back to [link-ccu-eth, net-eth-backbone]
     fireEvent.click(
@@ -1782,5 +1782,151 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
         }),
       );
     });
+  });
+
+  it("surfaces pre-existing dual power_w+current_a conflicts, resolves them on unit click, and clears magnitude when toggling W/A without conflict", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.power_modes = ["sleep", "normal", "peak"];
+    bundle.budgets.power.power_modes = ["sleep", "normal", "peak"];
+    bundle.model.nodes[0].power_draw = {
+      normal: { power_w: 60, current_a: 5 },
+      peak: { power_w: 95 },
+    };
+
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const form = within(screen.getByTestId("entity-authoring-form"));
+    const table = form.getByTestId("power-mode-table");
+
+    // Pre-existing dual power_w + current_a conflict on "normal" is visibly flagged
+    const normalRow = table.querySelector(
+      '[data-power-mode="normal"]',
+    ) as HTMLElement;
+    expect(within(normalRow).getByRole("alert").textContent).toMatch(/60.*5|conflict/i);
+
+    // Clicking W resolves the conflict by keeping power_w (60) and clearing current_a
+    fireEvent.click(within(normalRow).getByRole("button", { name: "W unit (normal)" }));
+    expect(within(normalRow).queryByRole("alert")).toBeNull();
+    expect(
+      (within(normalRow).getByLabelText("power_w (normal)") as HTMLInputElement).value,
+    ).toBe("60");
+
+    // Non-conflict toggle on "peak" (95 W -> A) clears the input instead of carrying 95 A
+    const peakRow = table.querySelector(
+      '[data-power-mode="peak"]',
+    ) as HTMLElement;
+    fireEvent.click(within(peakRow).getByRole("button", { name: "A unit (peak)" }));
+    expect(
+      (within(peakRow).getByLabelText("current_a (peak)") as HTMLInputElement).value,
+    ).toBe("");
+    fireEvent.change(within(peakRow).getByLabelText("current_a (peak)"), {
+      target: { value: "8" },
+    });
+
+    fireEvent.click(form.getByRole("button", { name: /save changes/i }));
+    await screen.findByText("Saved minimal YAML diff.");
+
+    expect(patchEntityFields).toHaveBeenLastCalledWith("node-ccu", [
+      { path: ["power_draw", "peak", "current_a"], op: "set", value: 8 },
+      { path: ["power_draw", "normal", "current_a"], op: "remove" },
+      { path: ["power_draw", "peak", "power_w"], op: "remove" },
+    ]);
+  });
+
+  it("supports inline per-PowerMode tables on Node creation modal, PowerRail creation modal, and PowerChannel Inspector", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.power_modes = ["sleep", "normal", "peak"];
+    bundle.budgets.power.power_modes = ["sleep", "normal", "peak"];
+
+    const { backend, createEntity, patchEntityFields } =
+      createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1) Node creation modal with W/A toggle across modes
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Topology" }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add node/i }));
+    const nodeDialog = screen.getByRole("dialog", { name: /create node/i });
+    const nodeTable = within(nodeDialog).getByTestId("power-mode-table");
+    fireEvent.change(within(nodeDialog).getByLabelText(/^id$/i), {
+      target: { value: "node-zone-rear" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^name$/i), {
+      target: { value: "Rear Zone Controller" },
+    });
+    fireEvent.click(within(nodeTable).getByRole("button", { name: "A unit (sleep)" }));
+    fireEvent.change(within(nodeTable).getByLabelText("current_a (sleep)"), {
+      target: { value: "0.015" },
+    });
+    fireEvent.change(within(nodeTable).getByLabelText("power_w (normal)"), {
+      target: { value: "18" },
+    });
+    fireEvent.click(within(nodeDialog).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "node",
+        expect.objectContaining({
+          id: "node-zone-rear",
+          power_draw: {
+            sleep: { current_a: 0.015 },
+            normal: { power_w: 18 },
+          },
+        }),
+      );
+    });
+
+    // 2) PowerRail creation modal with multi-mode mode_limits
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add powerrail/i }));
+    const railDialog = screen.getByRole("dialog", { name: /create powerrail/i });
+    const railTable = within(railDialog).getByTestId("power-mode-table");
+    fireEvent.change(within(railDialog).getByLabelText(/^id$/i), {
+      target: { value: "rail-48v" },
+    });
+    fireEvent.change(within(railDialog).getByLabelText(/^name$/i), {
+      target: { value: "48V Rail" },
+    });
+    fireEvent.change(within(railTable).getByLabelText("max_current_a (sleep)"), {
+      target: { value: "0.1" },
+    });
+    fireEvent.change(within(railTable).getByLabelText("max_power_w (peak)"), {
+      target: { value: "4000" },
+    });
+    fireEvent.click(within(railDialog).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "power_rail",
+        expect.objectContaining({
+          id: "rail-48v",
+          mode_limits: {
+            sleep: { max_current_a: 0.1 },
+            peak: { max_power_w: 4000 },
+          },
+        }),
+      );
+      expect(screen.queryByRole("dialog", { name: /create powerrail/i })).toBeNull();
+    });
+
+    // 3) PowerChannel Inspector multi-mode mode_limits save
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("ch-ccu", { selector: ".arction-mono" }));
+    const chForm = within(await screen.findByTestId("entity-authoring-form"));
+    const chTable = chForm.getByTestId("power-mode-table");
+    fireEvent.change(within(chTable).getByLabelText("max_current_a (sleep)"), {
+      target: { value: "0.25" },
+    });
+    fireEvent.change(within(chTable).getByLabelText("max_power_w (peak)"), {
+      target: { value: "350" },
+    });
+    fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
+    await screen.findByText("Saved minimal YAML diff.");
+    expect(patchEntityFields).toHaveBeenLastCalledWith("ch-ccu", [
+      { path: ["mode_limits", "sleep", "max_current_a"], op: "set", value: 0.25 },
+      { path: ["mode_limits", "peak", "max_power_w"], op: "set", value: 350 },
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import type {
   ComputeResources,
   PagesModelBundle,
 } from "@arction/ui";
+import { allEntityLists } from "./entitySources";
 
 export interface PartitionDraft {
   id: string;
@@ -48,26 +49,13 @@ export function collectOtherEntityIds(
   bundle: PagesModelBundle,
   excludeNodeId: string,
 ): Set<string> {
-  const m = bundle.model;
   const ids = new Set<string>();
-  for (const list of [
-    m.teams,
-    m.domains,
-    m.functions,
-    m.interfaces,
-    m.nodes,
-    m.networks,
-    m.links,
-    m.power_rails,
-    m.power_channels,
-    m.function_allocations,
-    m.interface_routes,
-  ]) {
-    for (const item of list) {
+  for (const { items } of allEntityLists(bundle)) {
+    for (const item of items) {
       ids.add(item.id);
     }
   }
-  for (const node of m.nodes) {
+  for (const node of bundle.model.nodes) {
     if (node.id === excludeNodeId) continue;
     for (const part of node.partitions) {
       ids.add(part.id);

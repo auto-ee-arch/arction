@@ -63,6 +63,16 @@ function perMode(group: string, mode: string, keys: string[]) {
 }
 
 export type ModeFieldGroup = "power_draw" | "mode_limits";
+export type PowerDrawMetric = "power_w" | "current_a";
+export type ModeLimitMetric = "max_current_a" | "max_power_w";
+
+export function powerDrawKey(mode: string, metric: PowerDrawMetric): string {
+  return `power_draw.${mode}.${metric}`;
+}
+
+export function modeLimitKey(mode: string, metric: ModeLimitMetric): string {
+  return `mode_limits.${mode}.${metric}`;
+}
 
 export function perModeFields(group: ModeFieldGroup, mode: string): Field[] {
   const keys = group === "power_draw" ? ["power_w", "current_a"] : ["max_current_a", "max_power_w"];
@@ -138,9 +148,9 @@ function preserveDanglingSelectOptions(
       return f;
     }
     if (f.type === "list") {
-      const baselineSet = new Set(list(preserved[f.key] ?? ""));
+      const baselineSet = new Set(parseList(preserved[f.key] ?? ""));
       const extra: Option[] = [];
-      for (const item of list(values[f.key] ?? "")) {
+      for (const item of parseList(values[f.key] ?? "")) {
         if (
           baselineSet.has(item) &&
           !f.options.some((o) => o.value === item) &&
@@ -159,7 +169,6 @@ export function fieldsFor(
   kind: SearchableEntityKind,
   bundle: PagesModelBundle,
   values: Values,
-  _mode: string,
   creating = false,
   initialValues?: Values,
 ): Field[] {
@@ -272,7 +281,7 @@ export function changeValue(values: Values, key: string, value: string, model: P
   return next;
 }
 
-function list(raw: string) {
+export function parseList(raw: string): string[] {
   return raw.split(",").map(s => s.trim()).filter(Boolean);
 }
 
@@ -283,7 +292,7 @@ export function parseField(field: Field, raw = "") {
     return undefined;
   }
   if (field.type === "list") {
-    const items = list(text);
+    const items = parseList(text);
     if (!items.length && field.required) throw new Error(`'${field.label}' requires at least one item.`);
     return items;
   }
@@ -375,6 +384,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
         <RoutePathBuilder
           key={key}
           model={model}
+          label={label}
           value={value}
           busy={busy}
           required={required}
@@ -389,7 +399,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
         <span className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}>{label}</span>
         {options ? (
           <select aria-label={label} disabled={busy} multiple={multiple}
-            value={multiple ? list(value) : value}
+            value={multiple ? parseList(value) : value}
             onChange={e => onChange(key, multiple
               ? Array.from(e.currentTarget.selectedOptions, opt => opt.value).join(", ")
               : e.currentTarget.value)}>

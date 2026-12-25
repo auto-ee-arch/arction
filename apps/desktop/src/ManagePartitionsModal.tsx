@@ -57,6 +57,13 @@ export function ManagePartitionsModal({
     );
   }, [drafts, model, nodeId]);
 
+  const unpartitionedAllocatedWarnings = useMemo(() => {
+    if (drafts.length === 0) return [];
+    return model.model.function_allocations.filter(
+      (alloc) => alloc.node === nodeId && !alloc.partition,
+    );
+  }, [drafts.length, model, nodeId]);
+
   const updateField = (
     idx: number,
     key: keyof PartitionDraft,
@@ -107,7 +114,7 @@ export function ManagePartitionsModal({
         <div className="arction-modal__header">
           <div>
             <h3>Manage Compute Partitions</h3>
-            <div className="arction-wizard-step-label arction-mono">
+            <div className="arction-modal__subtitle arction-mono">
               Node: {nodeId} · {drafts.length} partition(s)
             </div>
           </div>
@@ -122,16 +129,16 @@ export function ManagePartitionsModal({
           </button>
         </div>
 
-        <div className="arction-ports-table-wrap">
+        <div className="arction-table-modal__wrap">
           {drafts.length === 0 ? (
-            <p className="arction-muted arction-ports-empty">
+            <p className="arction-muted arction-table-modal__empty">
               No ComputePartitions defined yet. Click + Add Partition below to
-              model isolated compute domains (e.g., Application SoC, Safety MCU,
-              NPU).
+              model isolated compute resource pools (e.g., Application SoC,
+              Safety MCU, NPU).
             </p>
           ) : (
             <>
-              <div className="arction-partitions-table-row arction-wizard-col-headers">
+              <div className="arction-partitions-table-row arction-table-modal__headers">
                 <span>ID *</span>
                 <span>Name *</span>
                 <span>CPU (cores)</span>
@@ -205,7 +212,7 @@ export function ManagePartitionsModal({
                       updateField(idx, "description", e.target.value)
                     }
                   />
-                  <div className="arction-ports-table-actions">
+                  <div className="arction-table-modal__actions">
                     <button
                       type="button"
                       className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -222,7 +229,7 @@ export function ManagePartitionsModal({
         </div>
 
         {removedAllocatedWarnings.length > 0 && (
-          <div className="arction-wizard-warning-box" role="status">
+          <div className="arction-warning-box" role="status">
             Removing partition(s) still referenced by{" "}
             {removedAllocatedWarnings.length} FunctionAllocation(s):{" "}
             <span className="arction-mono">
@@ -233,13 +240,25 @@ export function ManagePartitionsModal({
           </div>
         )}
 
+        {unpartitionedAllocatedWarnings.length > 0 && (
+          <div className="arction-warning-box" role="status">
+            Adding ComputePartitions requires assigning a partition to{" "}
+            {unpartitionedAllocatedWarnings.length} existing unpartitioned
+            FunctionAllocation(s):{" "}
+            <span className="arction-mono">
+              {unpartitionedAllocatedWarnings.map((a) => a.id).join(", ")}
+            </span>
+            .
+          </div>
+        )}
+
         {error && (
           <div className="arction-authoring-error" role="alert">
             {error}
           </div>
         )}
 
-        <div className="arction-ports-modal__footer">
+        <div className="arction-table-modal__footer">
           <button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"

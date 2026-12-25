@@ -2227,5 +2227,70 @@ fn patch_entity_fields_updates_multiple_power_modes_in_one_save_with_comment_pre
         .unwrap()
         .contains("# Power rail comment"));
 
+    // Update multiple mode_limits on PowerChannel in ONE save
+    let ch_res = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "ch-ccu-main",
+            "patches": [
+                { "path": ["mode_limits", "sleep", "max_current_a"], "op": "set", "value": 0.2 },
+                { "path": ["mode_limits", "peak", "max_power_w"], "op": "set", "value": 300.0 }
+            ]
+        }),
+    )
+    .expect("multi-mode power channel mode_limits patch should succeed");
+    let snap_ch: DesktopProjectSnapshot =
+        serde_json::from_value(ch_res["snapshot"].clone()).unwrap();
+    let ch = snap_ch
+        .bundle
+        .model
+        .power_channels
+        .iter()
+        .find(|c| c.item.id == "ch-ccu-main")
+        .unwrap();
+    assert_eq!(ch.item.mode_limits["sleep"].max_current_a, Some(0.2));
+    assert_eq!(ch.item.mode_limits["peak"].max_power_w, Some(300.0));
+    assert!(fs::read_to_string(&power_path)
+        .unwrap()
+        .contains("# Power rail comment"));
+
+    // update_compute_partition enforces the same name/capacity validation as set_node_compute_partitions
+    let empty_name_err = invoke_ipc(
+        &webview,
+        "update_compute_partition",
+        json!({
+            "nodeId": "node-ccu",
+            "partition": {
+                "id": "part-soc",
+                "name": "   ",
+                "compute_capacity": { "cpu_cores": 8.0 }
+            }
+        }),
+    )
+    .expect_err("update_compute_partition should reject blank partition name");
+    assert!(
+        empty_name_err.to_string().contains("name"),
+        "expected blank name error, got: {empty_name_err}"
+    );
+
+    let neg_cap_err = invoke_ipc(
+        &webview,
+        "update_compute_partition",
+        json!({
+            "nodeId": "node-ccu",
+            "partition": {
+                "id": "part-soc",
+                "name": "Application SoC",
+                "compute_capacity": { "cpu_cores": -2.0 }
+            }
+        }),
+    )
+    .expect_err("update_compute_partition should reject negative capacity");
+    assert!(
+        neg_cap_err.to_string().contains("cpu_cores"),
+        "expected negative cpu_cores error, got: {neg_cap_err}"
+    );
+
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }

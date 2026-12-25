@@ -38,7 +38,14 @@ function quantity(key: string, positive = true, max?: number): Field {
 const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
-export const NETWORK_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
+export const BUS_NETWORK_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
+  { value: "can_fd", label: "CAN-FD" },
+  { value: "can", label: "CAN" },
+  { value: "lin", label: "LIN" },
+  { value: "flexray", label: "FlexRay" },
+];
+
+export const PORT_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
   { value: "ethernet", label: "Ethernet" },
   { value: "can_fd", label: "CAN-FD" },
   { value: "can", label: "CAN" },
@@ -201,10 +208,11 @@ export function fieldsFor(
     case "Network": {
       const currentTech = (values.technology ?? "").trim();
       const techOptions: Option[] =
+        !creating &&
         currentTech &&
-        !NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
-          ? [...NETWORK_TECHNOLOGY_OPTIONS, { value: currentTech, label: currentTech }]
-          : [...NETWORK_TECHNOLOGY_OPTIONS];
+        !BUS_NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
+          ? [...BUS_NETWORK_TECHNOLOGY_OPTIONS, { value: currentTech, label: currentTech }]
+          : [...BUS_NETWORK_TECHNOLOGY_OPTIONS];
       result = [
         name,
         select("technology", techOptions),

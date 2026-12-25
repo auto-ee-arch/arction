@@ -72,13 +72,13 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       id: "communication",
       stepNumber: 3,
       title: "Communication",
-      summary: `${m.networks.length} Networks · ${m.links.length} Links`,
-      done: m.networks.length > 0 && m.links.length > 0,
+      summary: `${m.links.length} Links · ${m.networks.length} Bus Networks`,
+      done: m.links.length > 0,
       targetView: "communication",
-      primaryKind: m.networks.length === 0 ? "network" : "link",
+      primaryKind: "link",
       quickActions: [
-        { label: "+ Network", kind: "network" },
         { label: "+ Link", kind: "link" },
+        { label: "+ Bus Network", kind: "network" },
       ],
     },
     {

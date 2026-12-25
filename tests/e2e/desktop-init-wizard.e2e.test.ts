@@ -212,7 +212,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       // Step 4: Initial Physical Backbone (pre-populated for minimal)
       expect(await wizard.getByLabel("Node 1 ID").inputValue()).toBe("node-ccu");
       expect(await wizard.getByLabel("Network 1 ID").inputValue()).toBe(
-        "net-eth-backbone",
+        "net-canfd-front",
       );
       expect(await wizard.getByLabel("PowerRail 1 ID").inputValue()).toBe(
         "rail-12v",
@@ -426,13 +426,13 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["ram_mb", "512", "fill"],
       ]);
 
-      // Step 3 (Communication): Network then Link via Setup Guide
-      await guide.getByTestId("setup-step-communication").click();
+      // Step 3 (Communication): Bus Network (CAN-FD) + direct Ethernet Link via Setup Guide
+      await guide.getByRole("button", { name: "+ Bus Network" }).click();
       await submitCreate("Create Network", [
-        ["id", "net-eth", "fill"],
-        ["name", "Ethernet Backbone", "fill"],
-        ["technology", "ethernet", "select"],
-        ["max_bandwidth_mbps", "1000", "fill"],
+        ["id", "net-canfd-front", "fill"],
+        ["name", "Front CAN-FD Bus", "fill"],
+        ["technology", "can_fd", "select"],
+        ["max_bandwidth_mbps", "5", "fill"],
         ["domain", "domain-adas", "select"],
       ]);
       await guide.getByTestId("setup-step-communication").click();
@@ -441,7 +441,6 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["name", "Radar to HPC", "fill"],
         ["from_node", "node-radar", "select"],
         ["to_node", "node-hpc", "select"],
-        ["network", "net-eth", "select"],
         ["max_bandwidth_mbps", "100", "fill"],
         ["domain", "domain-adas", "select"],
       ]);

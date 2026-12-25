@@ -7,7 +7,7 @@ import type {
 } from "@arction/ui";
 import {
   Fields,
-  NETWORK_TECHNOLOGY_OPTIONS,
+  PORT_TECHNOLOGY_OPTIONS,
   changeValue,
   collectRelevantModes,
   fieldsFor,
@@ -42,8 +42,8 @@ function portFieldsFor(port: Values): Field[] {
   const currentTech = (port.technology ?? "").trim();
   const techOptions = [
     { value: "", label: "(none)" },
-    ...NETWORK_TECHNOLOGY_OPTIONS,
-    ...(currentTech && !NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
+    ...PORT_TECHNOLOGY_OPTIONS,
+    ...(currentTech && !PORT_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
       ? [{ value: currentTech, label: currentTech }]
       : []),
   ];

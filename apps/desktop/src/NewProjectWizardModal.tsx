@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeKind } from "@arction/ui";
-import { NETWORK_TECHNOLOGY_OPTIONS } from "./authoringFields";
+import { BUS_NETWORK_TECHNOLOGY_OPTIONS } from "./authoringFields";
 import {
   buildInitProjectRequest,
   buildPlannedFileTree,
@@ -906,7 +906,7 @@ export function NewProjectWizardModal({
               ))}
 
               <div className="arction-wizard-subheading">
-                <h4>Networks</h4>
+                <h4>Networks (Bus)</h4>
                 <button
                   type="button"
                   className="arction-desktop-btn arction-desktop-btn--sm"
@@ -917,10 +917,10 @@ export function NewProjectWizardModal({
                       networks: [
                         ...prev.networks,
                         {
-                          id: `net-${prev.networks.length + 1}`,
-                          name: `Network ${prev.networks.length + 1}`,
-                          technology: "ethernet",
-                          max_bandwidth_mbps: "1000",
+                          id: `net-bus-${prev.networks.length + 1}`,
+                          name: `Bus Network ${prev.networks.length + 1}`,
+                          technology: "can_fd",
+                          max_bandwidth_mbps: "5",
                           domain: prev.domains[0]?.id ?? "",
                         },
                       ],
@@ -930,6 +930,9 @@ export function NewProjectWizardModal({
                   + Add Network
                 </button>
               </div>
+              <p className="arction-muted">
+                Only shared bus networks (CAN-FD, CAN, LIN, FlexRay) need a Network; Ethernet connects directly between Node/Switch ports via Links.
+              </p>
               {state.networks.length > 0 && (
                 <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
                   <span>ID</span>
@@ -943,7 +946,7 @@ export function NewProjectWizardModal({
                 <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
                   <input
                     aria-label={`Network ${idx + 1} ID`}
-                    placeholder="net-eth-backbone"
+                    placeholder="net-canfd-front"
                     value={net.id}
                     onChange={(e) =>
                       setState((prev) => ({
@@ -957,7 +960,7 @@ export function NewProjectWizardModal({
                   />
                   <input
                     aria-label={`Network ${idx + 1} Name`}
-                    placeholder="Ethernet Backbone"
+                    placeholder="Front CAN-FD Bus"
                     value={net.name}
                     onChange={(e) =>
                       setState((prev) => ({
@@ -982,7 +985,7 @@ export function NewProjectWizardModal({
                       }))
                     }
                   >
-                    {NETWORK_TECHNOLOGY_OPTIONS.map((opt) => (
+                    {BUS_NETWORK_TECHNOLOGY_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -992,7 +995,7 @@ export function NewProjectWizardModal({
                     <input
                       type="number"
                       aria-label={`Network ${idx + 1} Max Bandwidth (Mbps)`}
-                      placeholder="1000"
+                      placeholder="5"
                       value={net.max_bandwidth_mbps}
                       onChange={(e) =>
                         setState((prev) => ({

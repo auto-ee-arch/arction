@@ -202,25 +202,17 @@ describe("New Project 5-Step Initialization Wizard", () => {
     expect(within(dialog).getByText("Max Bandwidth (Mbps)")).toBeTruthy();
     expect(within(dialog).getByText("Max Current (A)")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("node-ccu")).toBeTruthy();
-    expect(within(dialog).getByDisplayValue("net-eth-backbone")).toBeTruthy();
+    expect(within(dialog).getByDisplayValue("net-canfd-front")).toBeTruthy();
     const netTechSelect = within(dialog).getByLabelText(
       "Network 1 Technology",
     ) as HTMLSelectElement;
     expect(netTechSelect.tagName).toBe("SELECT");
     expect(
       Array.from(netTechSelect.options).map((o) => o.textContent),
-    ).toEqual([
-      "Ethernet",
-      "CAN-FD",
-      "CAN",
-      "LIN",
-      "FlexRay",
-      "GMSL SerDes",
-      "LVDS",
-    ]);
-    expect(netTechSelect.value).toBe("ethernet");
-    fireEvent.change(netTechSelect, { target: { value: "can_fd" } });
+    ).toEqual(["CAN-FD", "CAN", "LIN", "FlexRay"]);
     expect(netTechSelect.value).toBe("can_fd");
+    fireEvent.change(netTechSelect, { target: { value: "lin" } });
+    expect(netTechSelect.value).toBe("lin");
     expect(within(dialog).getByDisplayValue("rail-12v")).toBeTruthy();
     expect(within(dialog).queryByText(/logical functions/i)).toBeNull();
 

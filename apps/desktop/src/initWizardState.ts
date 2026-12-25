@@ -150,10 +150,10 @@ export function defaultMinimalNodes(defaultDomain: string): WizardNodeDraft[] {
 export function defaultMinimalNetworks(defaultDomain: string): WizardNetworkDraft[] {
   return [
     {
-      id: "net-eth-backbone",
-      name: "Automotive Ethernet Backbone",
-      technology: "ethernet",
-      max_bandwidth_mbps: "1000",
+      id: "net-canfd-front",
+      name: "Front CAN-FD Bus",
+      technology: "can_fd",
+      max_bandwidth_mbps: "5",
       domain: defaultDomain,
     },
   ];

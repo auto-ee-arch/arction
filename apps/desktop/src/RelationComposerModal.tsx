@@ -72,7 +72,7 @@ function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed):
     case "node":
       return { id, name: "", kind: "ecu", domain, voltage_v: "12" };
     case "network":
-      return { id, name: "", technology: "ethernet", domain };
+      return { id, name: "", technology: "can_fd", domain };
     case "power_rail":
       return { id, name: "", voltage_v: "12", domain };
     case "logical_function":

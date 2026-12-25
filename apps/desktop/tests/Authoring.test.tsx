@@ -1280,6 +1280,14 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       /^technology$/i,
     ) as HTMLSelectElement;
     expect(techSelect.tagName).toBe("SELECT");
+    expect(Array.from(techSelect.options).map((o) => o.textContent)).toEqual([
+      "(none)",
+      "CAN-FD",
+      "CAN",
+      "LIN",
+      "FlexRay",
+    ]);
+    expect(techSelect.value).toBe("can_fd");
     fireEvent.change(techSelect, {
       target: { value: "can_fd" },
     });

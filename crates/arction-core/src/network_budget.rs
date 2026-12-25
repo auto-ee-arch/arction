@@ -63,6 +63,7 @@ struct ResourceSpec<'a> {
     kind: BandwidthResourceKind,
     id: &'a str,
     file: &'a str,
+    line: Option<usize>,
     max_bandwidth_mbps: Option<f64>,
 }
 
@@ -542,7 +543,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                         severity: Severity::Error,
                         message,
                         file: Some(route.file.clone()),
-                        line: None,
+                        line: route.span.map(|sp| sp.start_line),
                         entity_id: Some(route.item.id.clone()),
                     });
                 }
@@ -579,7 +580,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                 )
                             },
                             file: Some(route.file.clone()),
-                            line: None,
+                            line: route.span.map(|sp| sp.start_line),
                             entity_id: Some(route.item.id.clone()),
                         });
                     }
@@ -611,7 +612,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                     severity: Severity::Error,
                                     message,
                                     file: Some(route.file.clone()),
-                                    line: None,
+                                    line: route.span.map(|sp| sp.start_line),
                                     entity_id: Some(route.item.id.clone()),
                                 });
                             }
@@ -633,7 +634,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                                 route.item.id, iface.item.id, dest_node
                                             ),
                                             file: Some(route.file.clone()),
-                                            line: None,
+                                            line: route.span.map(|sp| sp.start_line),
                                             entity_id: Some(route.item.id.clone()),
                                         });
                                     }
@@ -667,7 +668,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                             iface.item.id, p_node, c_node
                                         ),
                                         file: Some(iface.file.clone()),
-                                        line: None,
+                                        line: iface.span.map(|sp| sp.start_line),
                                         entity_id: Some(iface.item.id.clone()),
                                     });
                                 }
@@ -680,7 +681,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                             iface.item.id, p_node, c_node
                                         ),
                                         file: Some(iface.file.clone()),
-                                        line: None,
+                                        line: iface.span.map(|sp| sp.start_line),
                                         entity_id: Some(iface.item.id.clone()),
                                     });
                                 }
@@ -736,6 +737,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             kind: BandwidthResourceKind::Network,
             id,
             file: &s.file,
+            line: s.span.map(|sp| sp.start_line),
             max_bandwidth_mbps: s.item.max_bandwidth_mbps,
         };
         let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
@@ -753,6 +755,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             kind: BandwidthResourceKind::Link,
             id,
             file: &s.file,
+            line: s.span.map(|sp| sp.start_line),
             max_bandwidth_mbps: s.item.max_bandwidth_mbps,
         };
         let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
@@ -807,7 +810,7 @@ fn build_and_check_utilization(
                             "{kind_label} '{id}' carries load (avg {avg_mbps:.2} Mbps, peak {peak_mbps:.2} Mbps) but has 0.00 Mbps capacity"
                         ),
                         file: Some(spec.file.to_string()),
-                        line: None,
+                        line: spec.line,
                         entity_id: Some(id.to_string()),
                     });
                 }
@@ -827,7 +830,7 @@ fn build_and_check_utilization(
                             breach.level_name, breach.limit_pct
                         ),
                         file: Some(spec.file.to_string()),
-                        line: None,
+                        line: spec.line,
                         entity_id: Some(id.to_string()),
                     });
                 }
@@ -853,20 +856,32 @@ fn compute_interface_demand(
 ) -> Option<BandwidthDemand> {
     let iface = &sourced.item;
     let mut has_error = false;
+    let push_invalid_bw = |diagnostics: &mut Vec<Diagnostic>, message: String| {
+        diagnostics.push(Diagnostic {
+            code: "invalid_interface_bandwidth".to_string(),
+            severity: Severity::Error,
+            message,
+            file: Some(sourced.file.clone()),
+            line: sourced.span.map(|sp| sp.start_line),
+            entity_id: Some(iface.id.clone()),
+        });
+    };
+    let explicit_bw = |bw: f64| {
+        (bw.is_finite() && bw >= 0.0).then_some(BandwidthDemand {
+            avg_mbps: bw,
+            peak_mbps: bw,
+        })
+    };
 
     if let Some(overhead) = iface.overhead_factor {
         if overhead.is_finite() && (0.0..1.0).contains(&overhead) {
-            diagnostics.push(Diagnostic {
-                code: "invalid_interface_bandwidth".to_string(),
-                severity: Severity::Error,
-                message: format!(
+            push_invalid_bw(
+                diagnostics,
+                format!(
                     "field 'overhead_factor' on Interface '{}' must be >= 1.0 (got {overhead})",
                     iface.id
                 ),
-                file: Some(sourced.file.clone()),
-                line: None,
-                entity_id: Some(iface.id.clone()),
-            });
+            );
             has_error = true;
         } else if !overhead.is_finite() || overhead < 0.0 {
             has_error = true;
@@ -875,37 +890,46 @@ fn compute_interface_demand(
 
     if let (Some(avg), Some(peak)) = (iface.avg_mbps, iface.peak_mbps) {
         if avg.is_finite() && avg >= 0.0 && peak.is_finite() && peak >= 0.0 && peak < avg {
-            diagnostics.push(Diagnostic {
-                code: "invalid_interface_bandwidth".to_string(),
-                severity: Severity::Error,
-                message: format!(
+            push_invalid_bw(
+                diagnostics,
+                format!(
                     "Interface '{}' has peak_mbps ({peak}) less than avg_mbps ({avg})",
                     iface.id
                 ),
-                file: Some(sourced.file.clone()),
-                line: None,
-                entity_id: Some(iface.id.clone()),
-            });
+            );
             has_error = true;
         }
     }
 
+    let has_payload_fields = iface.payload_bytes.is_some()
+        || iface.rate_hz.is_some()
+        || iface.overhead_factor.is_some();
+    let has_avg_peak = iface.avg_mbps.is_some() || iface.peak_mbps.is_some();
+
     match iface.kind {
         InterfaceKind::Signal => {
-            if let Some(bw) = iface.bandwidth_mbps {
-                if !bw.is_finite() || bw < 0.0 || has_error {
-                    return None;
-                }
-                return Some(BandwidthDemand {
-                    avg_mbps: bw,
-                    peak_mbps: bw,
-                });
+            if has_avg_peak {
+                push_invalid_bw(
+                    diagnostics,
+                    format!(
+                        "Signal Interface '{}' cannot declare Service fields 'avg_mbps'/'peak_mbps'; use 'payload_bytes'+'rate_hz' or 'bandwidth_mbps'",
+                        iface.id
+                    ),
+                );
+                has_error = true;
             }
-            if iface.avg_mbps.is_some() || iface.peak_mbps.is_some() {
-                if has_error {
-                    return None;
-                }
-                return compute_avg_peak(iface);
+            if iface.bandwidth_mbps.is_some() && has_payload_fields {
+                push_invalid_bw(
+                    diagnostics,
+                    format!(
+                        "Signal Interface '{}' cannot combine 'bandwidth_mbps' with 'payload_bytes'/'rate_hz'/'overhead_factor'",
+                        iface.id
+                    ),
+                );
+                has_error = true;
+            }
+            if let Some(bw) = iface.bandwidth_mbps {
+                return (!has_error).then(|| explicit_bw(bw)).flatten();
             }
             match (iface.payload_bytes, iface.rate_hz) {
                 (Some(bytes), Some(rate)) => {
@@ -920,56 +944,64 @@ fn compute_interface_demand(
                     })
                 }
                 (Some(_), None) | (None, Some(_)) => {
-                    diagnostics.push(Diagnostic {
-                        code: "invalid_interface_bandwidth".to_string(),
-                        severity: Severity::Error,
-                        message: format!(
-                            "Signal Interface '{}' must specify both 'payload_bytes' and 'rate_hz' or an explicit bandwidth field",
+                    push_invalid_bw(
+                        diagnostics,
+                        format!(
+                            "Signal Interface '{}' must specify both 'payload_bytes' and 'rate_hz' or an explicit 'bandwidth_mbps' field",
                             iface.id
                         ),
-                        file: Some(sourced.file.clone()),
-                        line: None,
-                        entity_id: Some(iface.id.clone()),
-                    });
+                    );
                     None
                 }
-                (None, None) => (!has_error).then_some(BandwidthDemand {
-                    avg_mbps: 0.0,
-                    peak_mbps: 0.0,
-                }),
+                (None, None) => {
+                    if iface.overhead_factor.is_some() {
+                        push_invalid_bw(
+                            diagnostics,
+                            format!(
+                                "Signal Interface '{}' cannot specify 'overhead_factor' without both 'payload_bytes' and 'rate_hz'",
+                                iface.id
+                            ),
+                        );
+                        return None;
+                    }
+                    (!has_error).then_some(BandwidthDemand {
+                        avg_mbps: 0.0,
+                        peak_mbps: 0.0,
+                    })
+                }
             }
         }
         InterfaceKind::Service => {
-            if iface.avg_mbps.is_some() || iface.peak_mbps.is_some() {
-                if has_error {
-                    return None;
-                }
+            if has_payload_fields {
+                push_invalid_bw(
+                    diagnostics,
+                    format!(
+                        "Service Interface '{}' cannot declare Signal fields 'payload_bytes'/'rate_hz'/'overhead_factor'; use 'avg_mbps'/'peak_mbps' or 'bandwidth_mbps'",
+                        iface.id
+                    ),
+                );
+                has_error = true;
+            }
+            if iface.bandwidth_mbps.is_some() && has_avg_peak {
+                push_invalid_bw(
+                    diagnostics,
+                    format!(
+                        "Service Interface '{}' cannot combine 'bandwidth_mbps' with 'avg_mbps'/'peak_mbps'",
+                        iface.id
+                    ),
+                );
+                has_error = true;
+            }
+            if has_error {
+                return None;
+            }
+            if has_avg_peak {
                 return compute_avg_peak(iface);
             }
             if let Some(bw) = iface.bandwidth_mbps {
-                if !bw.is_finite() || bw < 0.0 || has_error {
-                    return None;
-                }
-                return Some(BandwidthDemand {
-                    avg_mbps: bw,
-                    peak_mbps: bw,
-                });
+                return explicit_bw(bw);
             }
-            if iface.payload_bytes.is_some() || iface.rate_hz.is_some() {
-                diagnostics.push(Diagnostic {
-                    code: "invalid_interface_bandwidth".to_string(),
-                    severity: Severity::Error,
-                    message: format!(
-                        "Service Interface '{}' should declare 'avg_mbps'/'peak_mbps' instead of Signal fields 'payload_bytes'/'rate_hz'",
-                        iface.id
-                    ),
-                    file: Some(sourced.file.clone()),
-                    line: None,
-                    entity_id: Some(iface.id.clone()),
-                });
-                return None;
-            }
-            (!has_error).then_some(BandwidthDemand {
+            Some(BandwidthDemand {
                 avg_mbps: 0.0,
                 peak_mbps: 0.0,
             })

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub const JSON_SCHEMA_DRAFT_07: &str = "http://json-schema.org/draft-07/schema#";
 
 const SLUG_PATTERN: &str = "^[a-z0-9][a-z0-9_-]*$";
+const NON_EMPTY_TEXT_PATTERN: &str = "\\S";
+const GITHUB_TEAM_PATTERN: &str = "^(?:@?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)?|[^\\s@#/]+@[^\\s@#/.]+(?:\\.[^\\s@#/.]+)+)$";
 
 #[derive(Debug, Clone)]
 pub struct ExportedSchema {
@@ -260,6 +262,7 @@ fn manifest_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the Architecture Project."
                     },
                     "description": {
@@ -345,13 +348,14 @@ fn teams_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Display name of the Team."
                     },
                     "github_team": {
                         "type": "string",
                         "minLength": 1,
-                        "pattern": "^[^\\s#]+$",
-                        "description": "GitHub handle or team slug (e.g., '@org/adas') used for CODEOWNERS and PR notifications (must not contain whitespace or '#')."
+                        "pattern": GITHUB_TEAM_PATTERN,
+                        "description": "GitHub user, team slug (e.g., '@org/adas'), or email used for CODEOWNERS and PR notifications."
                     },
                     "email": {
                         "type": "string",
@@ -373,6 +377,7 @@ fn teams_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Display name of the vehicle Domain."
                     },
                     "default_owner": {
@@ -421,6 +426,7 @@ fn logical_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the LogicalFunction."
                     },
                     "domain": {
@@ -445,11 +451,63 @@ fn logical_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["id", "name", "kind"],
+                "allOf": [
+                    {
+                        "if": {
+                            "properties": {
+                                "kind": { "const": "signal" }
+                            },
+                            "required": ["kind"]
+                        },
+                        "then": {
+                            "properties": {
+                                "avg_mbps": false,
+                                "peak_mbps": false
+                            },
+                            "dependencies": {
+                                "payload_bytes": ["rate_hz"],
+                                "rate_hz": ["payload_bytes"],
+                                "overhead_factor": ["payload_bytes", "rate_hz"],
+                                "bandwidth_mbps": {
+                                    "properties": {
+                                        "payload_bytes": false,
+                                        "rate_hz": false,
+                                        "overhead_factor": false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "if": {
+                            "properties": {
+                                "kind": { "const": "service" }
+                            },
+                            "required": ["kind"]
+                        },
+                        "then": {
+                            "properties": {
+                                "payload_bytes": false,
+                                "rate_hz": false,
+                                "overhead_factor": false
+                            },
+                            "dependencies": {
+                                "bandwidth_mbps": {
+                                    "properties": {
+                                        "avg_mbps": false,
+                                        "peak_mbps": false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ],
                 "properties": {
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the Interface."
                     },
                     "kind": {
@@ -506,7 +564,7 @@ fn logical_schema() -> Value {
                     },
                     "description": {
                         "type": "string",
-                        "description": "Optional interface contract description."
+                        "description": "Optional description of the Interface."
                     }
                 }
             }
@@ -579,6 +637,7 @@ fn nodes_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the ComputePartition."
                     },
                     "compute_capacity": {
@@ -595,12 +654,13 @@ fn nodes_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["id"],
-                "description": "Physical or logical communication port on a hardware Node or Switch (e.g., ETH0, P1, CAN0, LIN0).",
+                "description": "Physical or logical CommunicationPort on a hardware Node (e.g., ETH0, P1, CAN0, LIN0).",
                 "properties": {
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Optional short display label for the port (e.g., 'P1', 'ETH0', 'CAN0')."
                     },
                     "technology": {
@@ -633,6 +693,7 @@ fn nodes_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the hardware Node."
                     },
                     "kind": {
@@ -718,6 +779,7 @@ fn networks_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the Network."
                     },
                     "technology": {
@@ -753,6 +815,9 @@ fn networks_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["id", "name", "from_node"],
+                "dependencies": {
+                    "to_port": ["to_node"]
+                },
                 "anyOf": [
                     {
                         "required": ["to_node"],
@@ -772,6 +837,7 @@ fn networks_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the Link."
                     },
                     "from_node": {
@@ -849,6 +915,7 @@ fn power_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the PowerRail."
                     },
                     "voltage_v": {
@@ -895,6 +962,7 @@ fn power_schema() -> Value {
                     "name": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": NON_EMPTY_TEXT_PATTERN,
                         "description": "Human-readable name of the PowerChannel."
                     },
                     "source": {

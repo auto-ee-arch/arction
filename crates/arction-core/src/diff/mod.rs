@@ -4,7 +4,7 @@ mod entities;
 use crate::diagnostics::{CheckReport, CheckStatus, Diagnostic, Severity};
 use crate::git_snapshot::resolve_target_dir;
 use crate::impact::{analyze_impact, DirectOwnerChange, ImpactedTeam};
-use crate::loader::{check_loaded_project, load_project};
+use crate::loader::{check_loaded_project, load_semantic_project};
 use crate::model::LoadedProject;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -361,7 +361,7 @@ fn load_and_check_dir(
         });
     }
 
-    let loaded = load_project(dir);
+    let loaded = load_semantic_project(dir);
     let load_errors: Vec<Diagnostic> = loaded
         .diagnostics
         .iter()

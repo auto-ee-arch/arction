@@ -536,3 +536,595 @@ links:
         mixed_report.diagnostics
     );
 }
+
+#[test]
+fn compute_partition_ids_must_be_globally_unique_across_nodes_and_preserve_first_span() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",                      // 1
+            "  - id: node-a\n",              // 2
+            "    name: Node A\n",            // 3
+            "    kind: central_compute\n",   // 4
+            "    domain: domain-platform\n", // 5
+            "    partitions:\n",             // 6
+            "      - id: part-shared\n",     // 7
+            "        name: Partition A\n",   // 8
+            "  - id: node-b\n",              // 9
+            "    name: Node B\n",            // 10
+            "    kind: central_compute\n",   // 11
+            "    domain: domain-platform\n", // 12
+            "    partitions:\n",             // 13
+            "      - id: part-shared\n",     // 14
+            "        name: Partition B\n",   // 15
+            "      - id: node-a\n",          // 16
+            "        name: Collides With Node\n", // 17
+        ),
+    );
+
+    let loaded = arction_core::load_project(root);
+    let project = loaded.project.expect("project should load");
+    let first_span = project
+        .partition_spans
+        .get("part-shared")
+        .copied()
+        .expect("part-shared span should exist");
+    assert_eq!(
+        first_span.start_line, 7,
+        "partition_spans must keep the first definition instead of silently overwriting with line 14"
+    );
+
+    let report = check_project(root);
+    assert_eq!(report.status, CheckStatus::Error);
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.code == "duplicate_id" && d.entity_id.as_deref() == Some("part-shared")
+        }),
+        "expected duplicate_id for cross-node ComputePartition 'part-shared', got: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.code == "duplicate_id" && d.entity_id.as_deref() == Some("node-a")
+        }),
+        "expected duplicate_id for ComputePartition colliding with Node 'node-a', got: {:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn shared_bus_links_binding_same_port_to_different_networks_emit_port_conflict() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: zone_controller
+    domain: domain-platform
+    ports:
+      - id: can0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+  - id: node-b
+    name: Node B
+    kind: zone_controller
+    domain: domain-platform
+    ports:
+      - id: can0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/net.yaml",
+        r#"
+networks:
+  - id: net-can-1
+    name: CAN 1
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: net-can-2
+    name: CAN 2
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - id: link-a-can1
+    name: Node A CAN 1
+    from_node: node-a
+    from_port: can0
+    network: net-can-1
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: link-a-can2
+    name: Node A CAN 2 Clash
+    from_node: node-a
+    from_port: can0
+    network: net-can-2
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: link-b-can1-primary
+    name: Node B CAN 1 Primary
+    from_node: node-b
+    from_port: can0
+    network: net-can-1
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: link-b-can1-secondary
+    name: Node B CAN 1 Secondary
+    from_node: node-b
+    from_port: can0
+    network: net-can-1
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+"#,
+    );
+
+    let report = check_project(root);
+    assert_eq!(report.status, CheckStatus::Error);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "port_conflict" && d.entity_id.as_deref() == Some("link-a-can2")),
+        "expected port_conflict when binding node-a.can0 to two different Networks, got: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        !report.diagnostics.iter().any(|d| {
+            d.code == "port_conflict"
+                && matches!(
+                    d.entity_id.as_deref(),
+                    Some("link-b-can1-primary" | "link-b-can1-secondary")
+                )
+        }),
+        "binding the same port to the same shared-bus Network should not emit port_conflict, got: {:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn validator_rejects_empty_names_and_malformed_github_team_matching_codeowners() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+project:
+  id: demo-empty
+  name: "   "
+"#,
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-empty-name
+    name: ""
+    github_team: "@org/valid"
+  - id: team-bad-gh-trailing
+    name: Bad Trailing Slash
+    github_team: "@org/"
+  - id: team-bad-gh-double
+    name: Bad Double Slash
+    github_team: "@org//team"
+  - id: team-bad-gh-ws
+    name: Bad Leading Space
+    github_team: " @org/adas "
+  - id: team-bad-gh-email
+    name: Bad Email
+    github_team: "user@localhost"
+  - id: team-good-email
+    name: Email Team
+    github_team: "power@corp.com"
+  - id: team-good-bare
+    name: Bare Team
+    github_team: "auto-ee/body"
+domains:
+  - id: domain-empty
+    name: "  "
+    default_owner: team-good-email
+"#,
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        r#"
+functions:
+  - id: fn-empty
+    name: ""
+    domain: domain-empty
+interfaces:
+  - id: if-empty
+    name: "   "
+    kind: signal
+    domain: domain-empty
+    producer: fn-empty
+    consumers: [fn-empty]
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-empty
+    name: ""
+    kind: ecu
+    domain: domain-empty
+    partitions:
+      - id: part-empty
+        name: " "
+    ports:
+      - id: p0
+        name: ""
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/net.yaml",
+        r#"
+networks:
+  - id: net-empty
+    name: ""
+    domain: domain-empty
+links:
+  - id: link-empty
+    name: "   "
+    from_node: node-empty
+    network: net-empty
+    domain: domain-empty
+"#,
+    );
+    write_file(
+        root,
+        "physical/power/power.yaml",
+        r#"
+power_rails:
+  - id: rail-empty
+    name: ""
+    voltage_v: 12.0
+    domain: domain-empty
+power_channels:
+  - id: ch-empty
+    name: "  "
+    source: rail-empty
+    targets: [node-empty]
+    domain: domain-empty
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - id: alloc-1
+    function: fn-empty
+    node: node-empty
+    partition: part-empty
+    domain: domain-empty
+"#,
+    );
+
+    let report = check_project(root);
+    assert_eq!(report.status, CheckStatus::Error);
+
+    for expected_empty in [
+        "demo-empty",
+        "team-empty-name",
+        "domain-empty",
+        "fn-empty",
+        "if-empty",
+        "node-empty",
+        "part-empty",
+        "net-empty",
+        "link-empty",
+        "rail-empty",
+        "ch-empty",
+    ] {
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.code == "invalid_name" && d.entity_id.as_deref() == Some(expected_empty)
+            }),
+            "expected invalid_name error on '{expected_empty}', got: {:?}",
+            report.diagnostics
+        );
+    }
+    assert!(
+        report.diagnostics.iter().any(|d| {
+            d.code == "invalid_name"
+                && d.entity_id.as_deref() == Some("node-empty")
+                && d.message.contains("p0")
+        }),
+        "expected invalid_name error for empty CommunicationPort name 'p0', got: {:?}",
+        report.diagnostics
+    );
+
+    for bad_team in [
+        "team-bad-gh-trailing",
+        "team-bad-gh-double",
+        "team-bad-gh-ws",
+        "team-bad-gh-email",
+    ] {
+        assert!(
+            report.diagnostics.iter().any(|d| {
+                d.code == "invalid_github_team" && d.entity_id.as_deref() == Some(bad_team)
+            }),
+            "expected invalid_github_team error on '{bad_team}', got: {:?}",
+            report.diagnostics
+        );
+    }
+    for good_team in ["team-empty-name", "team-good-email", "team-good-bare"] {
+        assert!(
+            !report.diagnostics.iter().any(|d| {
+                d.code == "invalid_github_team" && d.entity_id.as_deref() == Some(good_team)
+            }),
+            "did not expect invalid_github_team on '{good_team}', got: {:?}",
+            report.diagnostics
+        );
+    }
+
+    // CODEOWNERS must reject the exact same malformed handles (including whitespace-padded and double-slash)
+    for bad_handle in ["@org/", "@org//team", " @org/adas ", "user@localhost", ""] {
+        let co_dir = TempDir::new().expect("create tempdir");
+        write_file(co_dir.path(), "arction.yaml", "schema_version: 1\n");
+        write_file(
+            co_dir.path(),
+            "teams.yaml",
+            &format!(
+                "teams:\n  - id: team-x\n    name: Team X\n    github_team: \"{bad_handle}\"\ndomains:\n  - id: domain-x\n    name: Domain X\n    default_owner: team-x\n"
+            ),
+        );
+        write_file(
+            co_dir.path(),
+            "logical/x.yaml",
+            "functions:\n  - id: fn-x\n    name: Fn X\n    domain: domain-x\n",
+        );
+        let err = arction_core::generate_codeowners(co_dir.path())
+            .expect_err(&format!("expected CODEOWNERS to reject '{bad_handle}'"));
+        assert!(
+            matches!(err, arction_core::CodeownersError::InvalidGithubHandle { .. }),
+            "expected InvalidGithubHandle for '{bad_handle}', got: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn semantic_and_budget_diagnostics_populate_line_numbers_from_source_spans() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+budgets:
+  network:
+    warning_pct: 50.0
+    error_pct: 80.0
+  power:
+    warning_pct: 50.0
+    error_pct: 80.0
+  compute:
+    warning_pct: 50.0
+    error_pct: 80.0
+"#,
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        concat!(
+            "teams:\n",                        // 1
+            "  - id: team-a\n",                // 2
+            "    name: Team A\n",              // 3
+            "    github_team: \"@org/a\"\n",   // 4
+            "  - id: team-bad\n",              // 5
+            "    name: Bad Team\n",            // 6
+            "    github_team: \"@org/\"\n",    // 7
+            "domains:\n",                      // 8
+            "  - id: domain-a\n",              // 9
+            "    name: Domain A\n",            // 10
+            "    default_owner: team-a\n",     // 11
+        ),
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        concat!(
+            "functions:\n",                         // 1
+            "  - id: fn-prod\n",                    // 2
+            "    name: Producer\n",                 // 3
+            "    domain: domain-a\n",               // 4
+            "    compute_demand:\n",                // 5
+            "      cpu_cores: 3.0\n",               // 6
+            "  - id: fn-cons\n",                    // 7
+            "    name: Consumer\n",                 // 8
+            "    domain: domain-a\n",               // 9
+            "  - id: fn-orphan\n",                  // 10
+            "    name: Orphan\n",                   // 11
+            "interfaces:\n",                        // 12
+            "  - id: if-heavy\n",                   // 13
+            "    name: Heavy\n",                    // 14
+            "    kind: service\n",                  // 15
+            "    domain: domain-a\n",               // 16
+            "    producer: fn-prod\n",              // 17
+            "    consumers: [fn-cons]\n",           // 18
+            "    avg_mbps: 9.0\n",                  // 19
+            "    peak_mbps: 9.0\n",                 // 20
+            "  - id: if-bad-bw\n",                  // 21
+            "    name: Bad BW\n",                   // 22
+            "    kind: signal\n",                   // 23
+            "    domain: domain-a\n",               // 24
+            "    producer: fn-prod\n",              // 25
+            "    consumers: [fn-cons]\n",           // 26
+            "    bandwidth_mbps: 1.0\n",            // 27
+            "    payload_bytes: 8\n",               // 28
+            "    rate_hz: 10.0\n",                  // 29
+        ),
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        concat!(
+            "nodes:\n",                             // 1
+            "  - id: node-a\n",                     // 2
+            "    name: Node A\n",                   // 3
+            "    kind: central_compute\n",          // 4
+            "    domain: domain-a\n",               // 5
+            "    voltage_v: 12.0\n",                // 6
+            "    power_draw:\n",                    // 7
+            "      normal:\n",                      // 8
+            "        power_w: 90.0\n",              // 9
+            "    partitions:\n",                    // 10
+            "      - id: part-a\n",                 // 11
+            "        name: Part A\n",               // 12
+            "        compute_capacity:\n",          // 13
+            "          cpu_cores: 3.5\n",           // 14
+            "  - id: node-b\n",                     // 15
+            "    name: Node B\n",                   // 16
+            "    kind: ecu\n",                      // 17
+            "    domain: domain-a\n",               // 18
+            "    voltage_v: 12.0\n",                // 19
+            "    partitions:\n",                    // 20
+            "      - id: part-a\n",                 // 21
+            "        name: Dup Part A\n",           // 22
+        ),
+    );
+    write_file(
+        root,
+        "physical/networks/net.yaml",
+        concat!(
+            "networks:\n",                          // 1
+            "  - id: net-bus\n",                    // 2
+            "    name: Bus\n",                      // 3
+            "    technology: can_fd\n",             // 4
+            "    max_bandwidth_mbps: 10.0\n",       // 5
+            "    domain: domain-a\n",               // 6
+            "links:\n",                             // 7
+            "  - id: link-a\n",                     // 8
+            "    name: Link A\n",                   // 9
+            "    from_node: node-a\n",              // 10
+            "    network: net-bus\n",               // 11
+            "    max_bandwidth_mbps: 10.0\n",       // 12
+            "    domain: domain-a\n",               // 13
+            "  - id: link-b\n",                     // 14
+            "    name: Link B\n",                   // 15
+            "    from_node: node-b\n",              // 16
+            "    network: net-bus\n",               // 17
+            "    max_bandwidth_mbps: 10.0\n",       // 18
+            "    domain: domain-a\n",               // 19
+        ),
+    );
+    write_file(
+        root,
+        "physical/power/power.yaml",
+        concat!(
+            "power_rails:\n",                       // 1
+            "  - id: rail-12v\n",                   // 2
+            "    name: 12V Rail\n",                 // 3
+            "    voltage_v: 12.0\n",                // 4
+            "    max_power_w: 100.0\n",             // 5
+            "    domain: domain-a\n",               // 6
+            "power_channels:\n",                    // 7
+            "  - id: ch-a\n",                       // 8
+            "    name: Ch A\n",                     // 9
+            "    source: rail-12v\n",               // 10
+            "    targets: [node-a]\n",              // 11
+            "    max_power_w: 100.0\n",             // 12
+            "    domain: domain-a\n",               // 13
+        ),
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        concat!(
+            "function_allocations:\n",              // 1
+            "  - id: alloc-prod\n",                 // 2
+            "    function: fn-prod\n",              // 3
+            "    node: node-a\n",                   // 4
+            "    partition: part-a\n",              // 5
+            "    domain: domain-a\n",               // 6
+            "  - id: alloc-cons\n",                 // 7
+            "    function: fn-cons\n",              // 8
+            "    node: node-b\n",                   // 9
+            "    partition: part-a\n",              // 10
+            "    domain: domain-a\n",               // 11
+            "  - id: alloc-dangling\n",             // 12
+            "    function: fn-missing\n",           // 13
+            "    node: node-a\n",                   // 14
+            "    partition: part-a\n",              // 15
+            "    domain: domain-a\n",               // 16
+        ),
+    );
+
+    let report = check_project(root);
+    let find_line = |code: &str, entity_id: &str| -> Option<usize> {
+        report
+            .diagnostics
+            .iter()
+            .find(|d| d.code == code && d.entity_id.as_deref() == Some(entity_id))
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected diagnostic code={code} entity_id={entity_id}, got: {:?}",
+                    report.diagnostics
+                )
+            })
+            .line
+    };
+
+    assert_eq!(find_line("invalid_github_team", "team-bad"), Some(5));
+    assert_eq!(find_line("unowned_element", "fn-orphan"), Some(10));
+    assert_eq!(find_line("unallocated_function", "fn-orphan"), Some(10));
+    assert_eq!(find_line("invalid_interface_bandwidth", "if-bad-bw"), Some(21));
+    assert_eq!(find_line("duplicate_id", "part-a"), Some(21));
+    assert_eq!(find_line("dangling_reference", "alloc-dangling"), Some(12));
+    assert_eq!(find_line("network_budget_exceeded", "net-bus"), Some(2));
+    assert_eq!(find_line("link_budget_exceeded", "link-a"), Some(8));
+    assert_eq!(find_line("power_rail_budget_exceeded", "rail-12v"), Some(2));
+    assert_eq!(find_line("power_channel_budget_exceeded", "ch-a"), Some(8));
+    assert_eq!(find_line("compute_partition_budget_exceeded", "part-a"), Some(11));
+}

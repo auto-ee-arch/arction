@@ -256,3 +256,110 @@ fn exported_schemas_include_parent_node_communication_ports_and_link_port_bindin
     assert_eq!(link_props["from_port"]["$ref"], "#/definitions/SlugId");
     assert_eq!(link_props["to_port"]["$ref"], "#/definitions/SlugId");
 }
+
+#[test]
+fn exported_schemas_enforce_link_dependencies_github_team_interface_constraints_and_glossary_wording()
+{
+    let dir = TempDir::new().expect("create tempdir");
+    let schemas_dir = dir.path().join("schemas");
+    assert!(
+        run_arction_cli(&["export-schema", "--out-dir", schemas_dir.to_str().unwrap()])
+            .status
+            .success()
+    );
+
+    let read_schema = |name: &str| -> (String, Value) {
+        let raw = fs::read_to_string(schemas_dir.join(name)).expect("read schema");
+        let json: Value = serde_json::from_str(&raw).expect("valid JSON");
+        (raw, json)
+    };
+
+    for filename in [
+        "arction.schema.json",
+        "teams.schema.json",
+        "logical.schema.json",
+        "nodes.schema.json",
+        "networks.schema.json",
+        "power.schema.json",
+        "allocations.schema.json",
+    ] {
+        let (raw, _) = read_schema(filename);
+        assert!(
+            !raw.to_ascii_lowercase().contains("contract"),
+            "{filename} must not use GLOSSARY-avoided term 'contract'"
+        );
+        assert!(
+            !raw.contains("Node or Switch"),
+            "{filename} must not use GLOSSARY-avoided phrase 'Node or Switch'"
+        );
+    }
+
+    let (_, manifest) = read_schema("arction.schema.json");
+    assert_eq!(
+        manifest["properties"]["project"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+
+    let (_, teams) = read_schema("teams.schema.json");
+    assert_eq!(teams["definitions"]["Team"]["properties"]["name"]["pattern"], "\\S");
+    assert_eq!(teams["definitions"]["Domain"]["properties"]["name"]["pattern"], "\\S");
+    let gh_pattern = teams["definitions"]["Team"]["properties"]["github_team"]["pattern"]
+        .as_str()
+        .expect("github_team pattern");
+    assert_ne!(
+        gh_pattern, "^[^\\s#]+$",
+        "github_team schema pattern must enforce handle/team/email syntax, not just non-whitespace"
+    );
+
+    let (_, logical) = read_schema("logical.schema.json");
+    assert_eq!(
+        logical["definitions"]["LogicalFunction"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    assert_eq!(
+        logical["definitions"]["Interface"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    let iface_all_of = logical["definitions"]["Interface"]["allOf"]
+        .as_array()
+        .expect("Interface must declare allOf constraints for signal vs service");
+    assert!(
+        iface_all_of.len() >= 2,
+        "expected separate signal and service if/then constraints in Interface.allOf"
+    );
+
+    let (_, nodes) = read_schema("nodes.schema.json");
+    assert_eq!(nodes["definitions"]["Node"]["properties"]["name"]["pattern"], "\\S");
+    assert_eq!(
+        nodes["definitions"]["ComputePartition"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    assert_eq!(
+        nodes["definitions"]["CommunicationPort"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+
+    let (_, networks) = read_schema("networks.schema.json");
+    assert_eq!(
+        networks["definitions"]["Network"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    assert_eq!(
+        networks["definitions"]["Link"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    assert_eq!(
+        networks["definitions"]["Link"]["dependencies"]["to_port"],
+        serde_json::json!(["to_node"])
+    );
+
+    let (_, power) = read_schema("power.schema.json");
+    assert_eq!(
+        power["definitions"]["PowerRail"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+    assert_eq!(
+        power["definitions"]["PowerChannel"]["properties"]["name"]["pattern"],
+        "\\S"
+    );
+}

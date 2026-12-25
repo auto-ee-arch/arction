@@ -487,3 +487,56 @@ domains:
         String::from_utf8_lossy(&check.stderr)
     );
 }
+
+#[test]
+fn sync_codeowners_succeeds_even_when_visual_layout_file_is_malformed() {
+    let project = create_multiteam_project();
+    let root = project.path();
+    let root_str = root.to_str().unwrap();
+
+    write_file(
+        root,
+        ".arction/views/logical.layout.yaml",
+        "version: 1\nnodes:\n  fn-perception: [broken\n",
+    );
+
+    let sync = run_arction_cli(&["sync-codeowners", root_str]);
+    assert!(
+        sync.status.success(),
+        "sync-codeowners should ignore malformed visual layout files, stderr: {}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+
+    let check_codeowners = run_arction_cli(&["sync-codeowners", root_str, "--check"]);
+    assert!(
+        check_codeowners.status.success(),
+        "sync-codeowners --check should ignore malformed visual layout files, stderr: {}",
+        String::from_utf8_lossy(&check_codeowners.stderr)
+    );
+
+    // Visual/full commands must still report invalid layout files
+    let check_cmd = run_arction_cli(&["check", root_str, "--format", "json"]);
+    assert!(!check_cmd.status.success());
+    let check_json: serde_json::Value =
+        serde_json::from_slice(&check_cmd.stdout).expect("valid JSON check report");
+    assert!(
+        check_json["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "invalid_layout_file"),
+        "arction-cli check must still report invalid_layout_file"
+    );
+
+    let out_model = root.join("dist/model.json");
+    let pages_cmd = run_arction_cli(&[
+        "build-pages",
+        root_str,
+        "--out",
+        out_model.to_str().unwrap(),
+    ]);
+    assert!(
+        !pages_cmd.status.success(),
+        "arction-cli build-pages must still fail on invalid layout files"
+    );
+}

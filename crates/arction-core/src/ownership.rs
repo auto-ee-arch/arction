@@ -54,17 +54,27 @@ impl LoadedProject {
     where
         F: FnMut(OwnedEntityRef<'a>),
     {
+        self.for_each_owned_entity_with_line(|entity, _line| f(entity));
+    }
+
+    pub(crate) fn for_each_owned_entity_with_line<'a, F>(&'a self, mut f: F)
+    where
+        F: FnMut(OwnedEntityRef<'a>, Option<usize>),
+    {
         fn visit_slice<'a, T: OwnedEntity>(
             items: &'a [Sourced<T>],
-            f: &mut impl FnMut(OwnedEntityRef<'a>),
+            f: &mut impl FnMut(OwnedEntityRef<'a>, Option<usize>),
         ) {
             for s in items {
-                f(OwnedEntityRef {
-                    id: s.item.id(),
-                    file: s.file.as_str(),
-                    owner: s.item.owner(),
-                    domain: s.item.domain(),
-                });
+                f(
+                    OwnedEntityRef {
+                        id: s.item.id(),
+                        file: s.file.as_str(),
+                        owner: s.item.owner(),
+                        domain: s.item.domain(),
+                    },
+                    s.span.map(|sp| sp.start_line),
+                );
             }
         }
 

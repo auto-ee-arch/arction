@@ -13,9 +13,9 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
     writeln!(out).unwrap();
     writeln!(
         out,
-        "- **Comparison:** `{}` → `{}`",
-        escape_code(&report.base),
-        escape_code(&report.head)
+        "- **Comparison:** {} → {}",
+        format_code_span(&report.base),
+        format_code_span(&report.head)
     )
     .unwrap();
     writeln!(
@@ -306,8 +306,8 @@ fn status_label(status: CheckStatus) -> &'static str {
 
 fn format_field_change(fc: &FieldChange) -> String {
     format!(
-        "`{}`: {} → {}",
-        fc.field,
+        "{}: {} → {}",
+        format_code_span(&fc.field),
         compact_json(&fc.before),
         compact_json(&fc.after)
     )
@@ -316,18 +316,44 @@ fn format_field_change(fc: &FieldChange) -> String {
 fn compact_json(v: &Value) -> String {
     match v {
         Value::Null => "none".to_string(),
-        Value::String(s) => format!("`{s}`"),
+        Value::String(s) => format_code_span(s),
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         _ => {
             let s = serde_json::to_string(v).unwrap_or_else(|_| "...".to_string());
             if s.chars().count() > 60 {
                 let prefix: String = s.chars().take(57).collect();
-                format!("`{prefix}...`")
+                format_code_span(&format!("{prefix}..."))
             } else {
-                format!("`{s}`")
+                format_code_span(&s)
             }
         }
+    }
+}
+
+fn format_code_span(raw: &str) -> String {
+    let s = raw.replace(['\r', '\n'], " ");
+    if s.is_empty() {
+        return "`\"\"`".to_string();
+    }
+    let mut max_run = 0usize;
+    let mut cur_run = 0usize;
+    for ch in s.chars() {
+        if ch == '`' {
+            cur_run += 1;
+            max_run = max_run.max(cur_run);
+        } else {
+            cur_run = 0;
+        }
+    }
+    let fence = "`".repeat(max_run + 1);
+    let needs_padding = s.starts_with('`')
+        || s.ends_with('`')
+        || (s.starts_with(' ') && s.ends_with(' ') && s.chars().any(|c| c != ' '));
+    if needs_padding {
+        format!("{fence} {s} {fence}")
+    } else {
+        format!("{fence}{s}{fence}")
     }
 }
 
@@ -377,10 +403,6 @@ fn format_state_change(
             format!("{transition} (Error Resolved, Warning Remains)")
         }
     }
-}
-
-fn escape_code(s: &str) -> String {
-    s.replace('`', "'")
 }
 
 fn escape_table_cell(s: &str) -> String {

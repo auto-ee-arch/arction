@@ -57,6 +57,7 @@ struct PowerModeEvalContext<'a> {
     kind: PowerResourceKind,
     id: &'a str,
     file: &'a str,
+    line: Option<usize>,
     mode: &'a str,
     thresholds: Option<BudgetThresholds>,
 }
@@ -299,6 +300,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 kind: PowerResourceKind::PowerChannel,
                 id: ch_id,
                 file: &ch.file,
+                line: ch.span.map(|sp| sp.start_line),
                 mode,
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
@@ -354,6 +356,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 kind: PowerResourceKind::PowerRail,
                 id: rail_id,
                 file: &rail.file,
+                line: rail.span.map(|sp| sp.start_line),
                 mode,
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
@@ -427,7 +430,7 @@ fn validate_share_ratio_totals<'a>(
                         feed_summary.join(", ")
                     ),
                     file: Some(node.file.clone()),
-                    line: None,
+                    line: node.span.map(|sp| sp.start_line),
                     entity_id: Some(node_id.to_string()),
                 });
             }
@@ -507,7 +510,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                         ch.item.source
                     ),
                     file: Some(ch.file.clone()),
-                    line: None,
+                    line: ch.span.map(|sp| sp.start_line),
                     entity_id: Some(ch_id.to_string()),
                 });
             }
@@ -529,7 +532,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                                 "PowerChannel '{ch_id}' supplies {v_out}V to Node '{tgt}' which expects {v_tgt}V"
                             ),
                             file: Some(ch.file.clone()),
-                            line: None,
+                            line: ch.span.map(|sp| sp.start_line),
                             entity_id: Some(ch_id.to_string()),
                         });
                     }
@@ -568,7 +571,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                             summary.join(", ")
                         ),
                         file: Some(node.file.clone()),
-                        line: None,
+                        line: node.span.map(|sp| sp.start_line),
                         entity_id: Some(node_id.to_string()),
                     });
                 }
@@ -593,7 +596,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                         "Node '{node_id}' declares 'current_a' power draw but has no 'voltage_v' and no upstream PowerRail/PowerChannel voltage"
                     ),
                     file: Some(s.file.clone()),
-                    line: None,
+                    line: s.span.map(|sp| sp.start_line),
                     entity_id: Some(node_id.to_string()),
                 });
             }
@@ -617,7 +620,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                         "PowerChannel '{ch_id}' declares 'max_current_a' but its voltage cannot be resolved from its source or 'voltage_v'"
                     ),
                     file: Some(ch.file.clone()),
-                    line: None,
+                    line: ch.span.map(|sp| sp.start_line),
                     entity_id: Some(ch_id.to_string()),
                 });
             }
@@ -714,9 +717,9 @@ fn detect_power_cycles<'a>(
 
         if scc.len() > 1 || !cycle_channels.is_empty() {
             let first_ch = cycle_channels.iter().next().copied();
-            let file = first_ch
-                .and_then(|id| channels_by_id.get(id))
-                .map(|s| s.file.clone());
+            let first_ch_sourced = first_ch.and_then(|id| channels_by_id.get(id));
+            let file = first_ch_sourced.map(|s| s.file.clone());
+            let line = first_ch_sourced.and_then(|s| s.span.map(|sp| sp.start_line));
             let entity_id = first_ch.map(str::to_string);
             let ch_list: Vec<&str> = cycle_channels.into_iter().collect();
             diagnostics.push(Diagnostic {
@@ -728,7 +731,7 @@ fn detect_power_cycles<'a>(
                     ch_list.join(", ")
                 ),
                 file,
-                line: None,
+                line,
                 entity_id,
             });
         }
@@ -840,7 +843,7 @@ fn evaluate_mode_utilization(
                             .unwrap_or_default()
                     ),
                     file: Some(ctx.file.to_string()),
-                    line: None,
+                    line: ctx.line,
                     entity_id: Some(ctx.id.to_string()),
                 });
             }
@@ -858,7 +861,7 @@ fn evaluate_mode_utilization(
                         ctx.id, ctx.mode, breach.level_name, breach.limit_pct
                     ),
                     file: Some(ctx.file.to_string()),
-                    line: None,
+                    line: ctx.line,
                     entity_id: Some(ctx.id.to_string()),
                 });
             }

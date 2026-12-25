@@ -182,6 +182,93 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
           teams: [{ id: "team-ws", name: "WS", github_team: "@org/has space" }],
         }),
       ).toBe(false);
+
+      // Reject whitespace-only name, Link.to_port without to_node, malformed github_team, and mixed signal/service fields
+      expect(
+        validators["teams.schema.json"]({
+          teams: [{ id: "team-blank", name: "   ", github_team: "@org/ok" }],
+        }),
+      ).toBe(false);
+
+      for (const badHandle of ["@", "@org/", "@org//team", "/team", "user@localhost"]) {
+        expect(
+          validators["teams.schema.json"]({
+            teams: [{ id: "team-bad", name: "Bad", github_team: badHandle }],
+          }),
+          `expected github_team '${badHandle}' to fail schema`,
+        ).toBe(false);
+      }
+
+      expect(
+        validators["networks.schema.json"]({
+          links: [
+            {
+              id: "link-bad-toport",
+              name: "Bad To Port",
+              from_node: "node-a",
+              to_port: "p1",
+              network: "net-can",
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["logical.schema.json"]({
+          interfaces: [
+            {
+              id: "if-sig-mixed",
+              name: "Mixed Signal",
+              kind: "signal",
+              bandwidth_mbps: 5.0,
+              payload_bytes: 64,
+              rate_hz: 100,
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["logical.schema.json"]({
+          interfaces: [
+            {
+              id: "if-sig-avg",
+              name: "Signal Avg",
+              kind: "signal",
+              avg_mbps: 2.0,
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["logical.schema.json"]({
+          interfaces: [
+            {
+              id: "if-svc-mixed",
+              name: "Mixed Service",
+              kind: "service",
+              avg_mbps: 10.0,
+              payload_bytes: 64,
+              rate_hz: 100,
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["logical.schema.json"]({
+          interfaces: [
+            {
+              id: "if-svc-bw-and-avg",
+              name: "Service BW + Avg",
+              kind: "service",
+              avg_mbps: 10.0,
+              bandwidth_mbps: 12.0,
+            },
+          ],
+        }),
+      ).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

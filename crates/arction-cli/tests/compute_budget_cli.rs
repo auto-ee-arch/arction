@@ -748,11 +748,11 @@ function_allocations:
     );
     assert_eq!(
         warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["npu_tops"]["status"],
-        "warning"
+        "ok"
     );
     assert_eq!(
         warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["ram_mb"]["status"],
-        "warning"
+        "ok"
     );
     assert_approx(
         warn_rep["budgets"]["compute"]["nodes"]["node-ccu"]["max_utilization_pct"]
@@ -864,10 +864,18 @@ functions:
         }),
         "expected explicit node-level envelope breach on node-ccu ram_mb, got: {err_diags:?}"
     );
-    // Node-level rolled-up npu_tops status reflects overloaded partitions rather than reporting ok
+    // Partition breaches roll up to node-ccu's overall status without overwriting healthy node dimensions
+    assert_eq!(
+        err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["status"],
+        "error"
+    );
+    assert_eq!(
+        err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["ram_mb"]["status"],
+        "error"
+    );
     assert_eq!(
         err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["dimensions"]["npu_tops"]["status"],
-        "error"
+        "ok"
     );
     assert_approx(
         err_rep["budgets"]["compute"]["nodes"]["node-ccu"]["max_utilization_pct"]

@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 
@@ -7,22 +8,7 @@ fn arction_cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_arction-cli"))
 }
 
-#[test]
-fn cli_init_blank_passes_check_schema_check_and_codeowners_check() {
-    let parent = TempDir::new().expect("create parent tempdir");
-    let target = parent.path().join("blank-vehicle");
-
-    let init = arction_cli()
-        .args(["init", target.to_str().unwrap(), "--template", "blank"])
-        .output()
-        .expect("run arction-cli init");
-    assert!(
-        init.status.success(),
-        "expected init success, stderr:\n{}",
-        String::from_utf8_lossy(&init.stderr)
-    );
-    assert!(!target.join(".git").exists(), "init must not run git init");
-
+fn assert_project_checks_clean(target: &Path) -> Value {
     let check = arction_cli()
         .args(["check", target.to_str().unwrap(), "--format", "json"])
         .output()
@@ -36,7 +22,6 @@ fn cli_init_blank_passes_check_schema_check_and_codeowners_check() {
     assert_eq!(report["status"], "ok");
     assert_eq!(report["summary"]["errors"], 0);
     assert_eq!(report["summary"]["warnings"], 0);
-    assert_eq!(report["summary"]["entities"]["nodes"], 0);
 
     let schema_check = arction_cli()
         .args([
@@ -62,6 +47,28 @@ fn cli_init_blank_passes_check_schema_check_and_codeowners_check() {
         "sync-codeowners --check failed:\n{}",
         String::from_utf8_lossy(&codeowners_check.stderr)
     );
+
+    report
+}
+
+#[test]
+fn cli_init_blank_passes_check_schema_check_and_codeowners_check() {
+    let parent = TempDir::new().expect("create parent tempdir");
+    let target = parent.path().join("blank-vehicle");
+
+    let init = arction_cli()
+        .args(["init", target.to_str().unwrap(), "--template", "blank"])
+        .output()
+        .expect("run arction-cli init");
+    assert!(
+        init.status.success(),
+        "expected init success, stderr:\n{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    assert!(!target.join(".git").exists(), "init must not run git init");
+
+    let report = assert_project_checks_clean(&target);
+    assert_eq!(report["summary"]["entities"]["nodes"], 0);
 }
 
 #[test]
@@ -102,15 +109,7 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     assert!(target.join(".vscode/settings.json").is_file());
     assert!(target.join(".github/CODEOWNERS").is_file());
 
-    let check = arction_cli()
-        .args(["check", target.to_str().unwrap(), "--format", "json"])
-        .output()
-        .expect("run arction-cli check");
-    assert!(check.status.success());
-    let report: Value = serde_json::from_slice(&check.stdout).expect("parse check json");
-    assert_eq!(report["status"], "ok");
-    assert_eq!(report["summary"]["errors"], 0);
-    assert_eq!(report["summary"]["warnings"], 0);
+    let report = assert_project_checks_clean(&target);
     assert_eq!(report["summary"]["entities"]["nodes"], 2);
     assert_eq!(report["summary"]["entities"]["networks"], 1);
     assert_eq!(report["summary"]["entities"]["links"], 1);
@@ -119,23 +118,6 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     assert_eq!(report["summary"]["entities"]["functions"], 1);
     assert_eq!(report["summary"]["entities"]["interfaces"], 1);
     assert_eq!(report["summary"]["entities"]["function_allocations"], 1);
-
-    let schema_check = arction_cli()
-        .args([
-            "export-schema",
-            "--out-dir",
-            target.join(".arction/schemas").to_str().unwrap(),
-            "--check",
-        ])
-        .output()
-        .expect("run export-schema --check");
-    assert!(schema_check.status.success());
-
-    let codeowners_check = arction_cli()
-        .args(["sync-codeowners", target.to_str().unwrap(), "--check"])
-        .output()
-        .expect("run sync-codeowners --check");
-    assert!(codeowners_check.status.success());
 }
 
 #[test]

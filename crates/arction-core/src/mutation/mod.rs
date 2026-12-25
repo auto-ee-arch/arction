@@ -3,6 +3,7 @@ mod paths;
 mod verify;
 
 pub use paths::{default_target_file, validate_project_yaml_content, validate_project_yaml_path};
+pub(crate) use diff::prune_empty_defaults;
 pub(crate) use verify::check_no_forbidden_visual_keys_in_value;
 
 use crate::diagnostics::Diagnostic;
@@ -15,7 +16,7 @@ use crate::yaml_cst::extract_section_item_spans;
 use crate::yaml_edit::{append_section_item, apply_entity_field_edit, delete_section_item};
 use diff::{
     apply_diff_ops, apply_minimal_mapping_diff, order_port_fields, plan_incremental_sequence_diff,
-    prune_empty_defaults, prune_null_values,
+    prune_null_values,
 };
 use paths::{validate_target_file_matches_layer, validate_target_file_path};
 use serde::{Deserialize, Serialize};

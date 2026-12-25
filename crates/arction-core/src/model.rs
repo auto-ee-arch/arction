@@ -181,7 +181,7 @@ impl RuleSeverity {
     pub const VARIANTS: [&'static str; 3] = ["error", "warning", "off"];
 }
 
-fn default_power_modes() -> Vec<String> {
+pub(crate) fn default_power_modes() -> Vec<String> {
     vec![
         "sleep".to_string(),
         "standby".to_string(),

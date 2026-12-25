@@ -718,6 +718,267 @@ fn refuses_existing_arction_yaml_or_any_scheduled_file_without_partial_writes() 
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn allows_symlinked_target_directory_and_symlinked_ancestor_while_rejecting_broken_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let parent = TempDir::new().expect("create parent tempdir");
+
+    // 1. Target directory itself is a symlink pointing to an existing empty directory.
+    let real_target = parent.path().join("real-target");
+    fs::create_dir(&real_target).expect("create real target dir");
+    let target_link = parent.path().join("target-link");
+    symlink(&real_target, &target_link).expect("create target symlink");
+
+    let req_target_link = InitProjectRequest {
+        target_dir: target_link.clone(),
+        template: InitTemplate::Blank,
+        ..InitProjectRequest::default()
+    };
+    let preview = preview_init_project(&req_target_link).expect("preview via symlinked target dir");
+    assert!(preview.can_create);
+    init_project(&req_target_link).expect("init via symlinked target dir");
+    assert!(real_target.join("arction.yaml").is_file());
+
+    // 2. Target directory does not yet exist, under a symlinked parent directory.
+    let real_parent = parent.path().join("real-parent");
+    fs::create_dir(&real_parent).expect("create real parent dir");
+    let parent_link = parent.path().join("parent-link");
+    symlink(&real_parent, &parent_link).expect("create parent symlink");
+    let nested_target = parent_link.join("new-project");
+
+    let req_parent_link = InitProjectRequest {
+        target_dir: nested_target.clone(),
+        template: InitTemplate::Blank,
+        ..InitProjectRequest::default()
+    };
+    init_project(&req_parent_link).expect("init under symlinked parent dir");
+    assert!(real_parent.join("new-project/arction.yaml").is_file());
+
+    // 3. Broken symlink at target directory must still be rejected.
+    let broken_link = parent.path().join("broken-link");
+    symlink(parent.path().join("does-not-exist"), &broken_link).expect("create broken symlink");
+    let req_broken = InitProjectRequest {
+        target_dir: broken_link,
+        template: InitTemplate::Blank,
+        ..InitProjectRequest::default()
+    };
+    assert!(matches!(
+        preview_init_project(&req_broken),
+        Err(InitProjectError::InvalidTargetDir { .. })
+    ));
+}
+
+#[test]
+fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_picks_compatible_rail()
+{
+    let parent = TempDir::new().expect("create parent tempdir");
+    let target = parent.path().join("partitioned-and-multi-rail");
+
+    let mut draw = BTreeMap::new();
+    draw.insert(
+        "normal".to_string(),
+        PowerDraw {
+            power_w: Some(48.0),
+            current_a: None,
+        },
+    );
+
+    let req = InitProjectRequest {
+        target_dir: target.clone(),
+        template: InitTemplate::Minimal,
+        power_modes: Some(vec!["normal".to_string()]),
+        nodes: Some(vec![Node {
+            id: "node-hpc".to_string(),
+            name: "HPC 48V".to_string(),
+            kind: NodeKind::CentralCompute,
+            parent_node: None,
+            domain: Some("domain-platform".to_string()),
+            owner: None,
+            voltage_v: Some(48.0),
+            power_draw: draw,
+            // Node-level capacity is tighter than the starter defaults (1.0 CPU, 512 MB RAM, 1024 MB Flash).
+            compute_capacity: Some(ComputeResources {
+                cpu_cores: Some(2.0),
+                ram_mb: Some(256.0),
+                flash_mb: Some(512.0),
+                npu_tops: None,
+            }),
+            // Partition leaves ram_mb and flash_mb unset, so node-level capacity governs those dimensions.
+            partitions: vec![ComputePartition {
+                id: "part-rt".to_string(),
+                name: "Realtime Core".to_string(),
+                compute_capacity: Some(ComputeResources {
+                    cpu_cores: Some(1.0),
+                    ram_mb: None,
+                    flash_mb: None,
+                    npu_tops: None,
+                }),
+                description: None,
+            }],
+            ports: Vec::new(),
+            description: None,
+        }]),
+        power_rails: Some(vec![
+            PowerRail {
+                id: "rail-12v".to_string(),
+                name: "12V Rail".to_string(),
+                voltage_v: 12.0,
+                max_current_a: Some(50.0),
+                max_power_w: Some(600.0),
+                mode_limits: BTreeMap::new(),
+                domain: Some("domain-platform".to_string()),
+                owner: None,
+                description: None,
+            },
+            PowerRail {
+                id: "rail-48v".to_string(),
+                name: "48V Rail".to_string(),
+                voltage_v: 48.0,
+                max_current_a: Some(60.0),
+                max_power_w: Some(2880.0),
+                mode_limits: BTreeMap::new(),
+                domain: Some("domain-platform".to_string()),
+                owner: None,
+                description: None,
+            },
+        ]),
+        ..InitProjectRequest::default()
+    };
+
+    let preview = preview_init_project(&req).expect("preview partitioned multi-rail minimal");
+    assert!(
+        preview.can_create && preview.diagnostics.is_empty(),
+        "expected clean preview, got diagnostics: {:?}",
+        preview.diagnostics
+    );
+
+    init_project(&req).expect("init partitioned multi-rail minimal");
+    let report = check_project(&target);
+    assert_eq!(
+        report.status,
+        CheckStatus::Ok,
+        "expected zero errors/warnings, got: {:?}",
+        report.diagnostics
+    );
+    assert_eq!(report.summary.entities.power_channels, 1);
+
+    let loaded = load_project(&target);
+    let project = loaded.project.expect("loaded project");
+    assert_eq!(project.power_channels[0].item.source, "rail-48v");
+}
+
+#[test]
+fn preview_rejects_malformed_github_handle_and_invalid_workflow_release_tags() {
+    let parent = TempDir::new().expect("create parent tempdir");
+
+    // 1. Malformed github_team handle with CODEOWNERS enabled
+    let bad_handle_target = parent.path().join("bad-github-handle");
+    let bad_handle_req = InitProjectRequest {
+        target_dir: bad_handle_target.clone(),
+        template: InitTemplate::Minimal,
+        teams: Some(vec![Team {
+            id: "team-core".to_string(),
+            name: "Core Team".to_string(),
+            github_team: Some("bad handle#1".to_string()),
+            email: None,
+            description: None,
+        }]),
+        companion_files: CompanionFilesConfig {
+            codeowners: true,
+            ..CompanionFilesConfig::default()
+        },
+        ..InitProjectRequest::default()
+    };
+    let handle_preview = preview_init_project(&bad_handle_req).expect("preview malformed handle");
+    assert!(!handle_preview.can_create);
+    assert_eq!(handle_preview.status, CheckStatus::Error);
+    assert!(
+        handle_preview.diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                && d.code == "codeowners_invalid_github_team"
+                && d.entity_id.as_deref() == Some("team-core")
+        }),
+        "expected codeowners_invalid_github_team error, got: {:?}",
+        handle_preview.diagnostics
+    );
+    assert!(matches!(
+        init_project(&bad_handle_req),
+        Err(InitProjectError::ValidationFailed(_))
+    ));
+    assert!(!bad_handle_target.exists());
+
+    // 2. Invalid workflow release tags ("latest" and path traversal "../bad")
+    for bad_tag in ["latest", "../bad"] {
+        let bad_tag_target = parent
+            .path()
+            .join(format!("bad-tag-{}", bad_tag.replace(['.', '/'], "_")));
+        let bad_tag_req = InitProjectRequest {
+            target_dir: bad_tag_target.clone(),
+            template: InitTemplate::Blank,
+            companion_files: CompanionFilesConfig {
+                workflows: true,
+                workflow_release_tag: Some(bad_tag.to_string()),
+                ..CompanionFilesConfig::default()
+            },
+            ..InitProjectRequest::default()
+        };
+        let tag_preview = preview_init_project(&bad_tag_req).expect("preview invalid release tag");
+        assert!(!tag_preview.can_create);
+        assert_eq!(tag_preview.status, CheckStatus::Error);
+        assert!(
+            tag_preview.diagnostics.iter().any(|d| {
+                d.severity == Severity::Error && d.code == "invalid_workflow_release_tag"
+            }),
+            "expected invalid_workflow_release_tag error for '{bad_tag}', got: {:?}",
+            tag_preview.diagnostics
+        );
+        assert!(matches!(
+            init_project(&bad_tag_req),
+            Err(InitProjectError::ValidationFailed(_))
+        ));
+        assert!(!bad_tag_target.exists());
+    }
+}
+
+#[test]
+fn rendered_entity_yaml_omits_nested_structs_whose_fields_are_all_none() {
+    let parent = TempDir::new().expect("create parent tempdir");
+    let target = parent.path().join("omit-empty-nested");
+
+    let req = InitProjectRequest {
+        target_dir: target.clone(),
+        template: InitTemplate::Blank,
+        nodes: Some(vec![Node {
+            id: "node-sensor".to_string(),
+            name: "Radar Sensor".to_string(),
+            kind: NodeKind::Sensor,
+            parent_node: None,
+            domain: Some("domain-platform".to_string()),
+            owner: None,
+            voltage_v: Some(12.0),
+            power_draw: BTreeMap::new(),
+            compute_capacity: Some(ComputeResources::default()),
+            partitions: Vec::new(),
+            ports: Vec::new(),
+            description: None,
+        }]),
+        ..InitProjectRequest::default()
+    };
+
+    init_project(&req).expect("init with all-None compute_capacity");
+    let nodes_yaml =
+        fs::read_to_string(target.join("physical/nodes/nodes.yaml")).expect("read nodes.yaml");
+    assert!(
+        !nodes_yaml.contains("compute_capacity"),
+        "all-None nested compute_capacity should be omitted from YAML, got:\n{nodes_yaml}"
+    );
+}
+
+
+
+
 
 
 

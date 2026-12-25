@@ -1,8 +1,9 @@
 use arction_core::{
     assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
-    export_schemas_to_dir, render_diff_markdown, sync_codeowners, write_pages_bundle,
-    BandwidthUtilization, CheckReport, CheckStatus, ComputeDimensionUtilization,
-    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
+    export_schemas_to_dir, init_project, render_diff_markdown, sync_codeowners, write_pages_bundle,
+    BandwidthUtilization, CheckReport, CheckStatus, CompanionFilesConfig,
+    ComputeDimensionUtilization, InitProjectRequest, InitTemplate, PowerModeUtilization,
+    SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,43 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Scaffold a new offline Architecture Project from a built-in template
+    Init {
+        /// Target directory for the new Architecture Project
+        dir: PathBuf,
+
+        /// Built-in starter template
+        #[arg(long, value_enum, default_value_t = InitTemplateArg::Minimal)]
+        template: InitTemplateArg,
+
+        /// Explicit Architecture Project slug id (derived from name or directory when omitted)
+        #[arg(long)]
+        id: Option<String>,
+
+        /// Human-readable Architecture Project name
+        #[arg(long)]
+        name: Option<String>,
+
+        /// Optional Architecture Project description
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Skip exporting .arction/schemas/*.schema.json and .vscode/settings.json
+        #[arg(long)]
+        no_schemas: bool,
+
+        /// Skip generating .github/CODEOWNERS
+        #[arg(long)]
+        no_codeowners: bool,
+
+        /// Generate reusable .github/workflows/{pr-review,deploy-pages}.yml stubs
+        #[arg(long)]
+        with_workflows: bool,
+
+        /// Generate a starter .gitignore file
+        #[arg(long)]
+        with_gitignore: bool,
+    },
     /// Load and validate an Architecture Project
     Check {
         /// Path to the Architecture Project root directory
@@ -86,6 +124,21 @@ enum Commands {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+enum InitTemplateArg {
+    Blank,
+    Minimal,
+}
+
+impl From<InitTemplateArg> for InitTemplate {
+    fn from(value: InitTemplateArg) -> Self {
+        match value {
+            InitTemplateArg::Blank => Self::Blank,
+            InitTemplateArg::Minimal => Self::Minimal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum OutputFormat {
     Human,
     Json,
@@ -100,6 +153,31 @@ enum DiffOutputFormat {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Init {
+            dir,
+            template,
+            id,
+            name,
+            description,
+            no_schemas,
+            no_codeowners,
+            with_workflows,
+            with_gitignore,
+        } => run_init(InitProjectRequest {
+            target_dir: dir,
+            template: template.into(),
+            project_id: id,
+            project_name: name,
+            description,
+            companion_files: CompanionFilesConfig {
+                schemas: !no_schemas,
+                codeowners: !no_codeowners,
+                workflows: with_workflows,
+                gitignore: with_gitignore,
+                workflow_release_tag: None,
+            },
+            ..InitProjectRequest::default()
+        }),
         Commands::Check { path, format } => run_check(&path, format),
         Commands::Diff {
             base,
@@ -118,6 +196,26 @@ fn main() -> ExitCode {
             ui_bundle,
             out,
         } => run_build_pages(&path, ui_bundle.as_deref(), &out),
+    }
+}
+
+fn run_init(request: InitProjectRequest) -> ExitCode {
+    match init_project(&request) {
+        Ok(outcome) => {
+            println!(
+                "Initialized Architecture Project at {} ({} files)",
+                outcome.target_dir.display(),
+                outcome.created_files.len()
+            );
+            for file in &outcome.created_files {
+                println!("  {file}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("ERROR: {err}");
+            ExitCode::from(1)
+        }
     }
 }
 

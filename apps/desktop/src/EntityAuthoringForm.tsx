@@ -1,20 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
-  CommunicationPort,
   SearchableEntityKind,
   PagesModelBundle,
 } from "@arction/ui";
 import {
   Fields,
-  PORT_TECHNOLOGY_OPTIONS,
   changeValue,
   collectRelevantModes,
-  defaultBandwidthForPhy,
   fieldsFor,
   modeGroupForKind,
   parseValues,
-  phyStandardsForTechnology,
   rateKeys,
   trackableFieldsFor,
   type Field,
@@ -22,6 +18,14 @@ import {
 } from "./authoringFields";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
+import { ManagePortsModal } from "./ManagePortsModal";
+import {
+  normalizePortValues,
+  parsePorts,
+  portFieldsFor,
+  portsEqual,
+  updatePortField,
+} from "./portHelpers";
 
 export interface EntityAuthoringFormProps {
   model: PagesModelBundle;
@@ -38,79 +42,6 @@ export interface EntityAuthoringFormProps {
 }
 
 const deletable = new Set<SearchableEntityKind>(["Interface", "PowerChannel", "Link", "FunctionAllocation"]);
-const PORT_KEYS = ["id", "name", "technology", "phy", "max_bandwidth_mbps", "description"] as const;
-
-function portFieldsFor(port: Values): Field[] {
-  const currentTech = (port.technology ?? "").trim();
-  const techOptions = [
-    { value: "", label: "(none)" },
-    ...PORT_TECHNOLOGY_OPTIONS,
-    ...(currentTech && !PORT_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
-      ? [{ value: currentTech, label: currentTech }]
-      : []),
-  ];
-  const phyStandards = phyStandardsForTechnology(currentTech);
-  const currentPhy = (port.phy ?? "").trim();
-  const phyOptions = [
-    { value: "", label: "(none)" },
-    ...phyStandards.map((s) => ({ value: s.value, label: s.label })),
-    ...(currentPhy && !phyStandards.some((s) => s.value === currentPhy)
-      ? [{ value: currentPhy, label: currentPhy }]
-      : []),
-  ];
-  return PORT_KEYS.map((key) => ({
-    key,
-    label: `port.${key}`,
-    path: [key],
-    required: key === "id",
-    type:
-      key === "max_bandwidth_mbps"
-        ? "number"
-        : key === "technology" || key === "phy"
-          ? "select"
-          : "text",
-    options:
-      key === "technology"
-        ? techOptions
-        : key === "phy"
-          ? phyOptions
-          : undefined,
-  }));
-}
-
-function updatePortField(
-  port: Values,
-  key: string,
-  value: string,
-  initialPort?: Values,
-): Values {
-  const next: Values = { ...port, [key]: value };
-  if (key === "technology") {
-    const trimmedTech = value.trim();
-    const currentPhy = (next.phy ?? "").trim();
-    if (
-      trimmedTech &&
-      currentPhy &&
-      !phyStandardsForTechnology(trimmedTech).some((s) => s.value === currentPhy)
-    ) {
-      next.phy = "";
-    }
-  } else if (key === "phy") {
-    const matchedBandwidth = defaultBandwidthForPhy(value);
-    if (matchedBandwidth !== undefined) {
-      next.max_bandwidth_mbps = String(matchedBandwidth);
-    } else if (!value.trim()) {
-      const prevDefault = defaultBandwidthForPhy(port.phy);
-      if (
-        prevDefault !== undefined &&
-        (port.max_bandwidth_mbps ?? "").trim() === String(prevDefault)
-      ) {
-        next.max_bandwidth_mbps = initialPort?.max_bandwidth_mbps ?? "";
-      }
-    }
-  }
-  return next;
-}
 
 function asValues(item: object): Values {
   const values: Values = {};
@@ -124,40 +55,6 @@ function asValues(item: object): Values {
   }
   visit(item, "");
   return values;
-}
-
-function normalizePortValues(port: Values): Values {
-  const normalized: Values = {};
-  for (const key of PORT_KEYS) {
-    const val = (port[key] ?? "").trim();
-    if (val !== "") {
-      normalized[key] = val;
-    }
-  }
-  return normalized;
-}
-
-function portsEqual(a: Values[], b: Values[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    const na = normalizePortValues(a[i]);
-    const nb = normalizePortValues(b[i]);
-    for (const key of PORT_KEYS) {
-      if ((na[key] ?? "") !== (nb[key] ?? "")) return false;
-    }
-  }
-  return true;
-}
-
-function parsePorts(ports: Values[]): CommunicationPort[] {
-  const ids = new Set<string>();
-  return ports.map((port) => {
-    const parsed = parseValues(portFieldsFor(port), port);
-    const id = String(parsed.id);
-    if (ids.has(id)) throw new Error(`Duplicate port ID '${id}'.`);
-    ids.add(id);
-    return { ...parsed, id };
-  });
 }
 
 function buildPatches(
@@ -234,6 +131,7 @@ export function EntityAuthoringForm({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [portsModalOpen, setPortsModalOpen] = useState(false);
 
   const pendingOwnSaveRef = useRef(false);
   const lastInitialSigRef = useRef(initialSignature);
@@ -268,9 +166,10 @@ export function EntityAuthoringForm({
     [fields, group, relevantModes, activePowerMode],
   );
 
-  const portsChanged = !portsEqual(ports, initial.ports);
-  const isDirty = portsChanged || allTrackableFields.some(({ key }) =>
+  const fieldsDirty = allTrackableFields.some(({ key }) =>
     (values[key] ?? "") !== (initial.values[key] ?? ""));
+  const portsChanged = !portsEqual(ports, initial.ports);
+  const isDirty = portsChanged || fieldsDirty;
   isDirtyRef.current = isDirty;
 
   useEffect(() => {
@@ -442,13 +341,54 @@ export function EntityAuthoringForm({
                   }}>Remove port</button>
               </div>
             ))}
-            <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
-              disabled={busy} onClick={() => {
-                pendingOwnSaveRef.current = false;
-                setPorts([...ports, {}]);
-                clearMessages();
-              }}>Add port</button>
+            <div className="arction-authoring-section__quick-actions">
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--sm"
+                disabled={busy}
+                onClick={() => setPortsModalOpen(true)}
+              >
+                Manage Ports…
+              </button>
+              <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+                disabled={busy} onClick={() => {
+                  pendingOwnSaveRef.current = false;
+                  setPorts([...ports, {}]);
+                  clearMessages();
+                }}>Add port</button>
+            </div>
           </fieldset>
+        )}
+        {kind === "Node" && portsModalOpen && (
+          <ManagePortsModal
+            nodeId={entityId}
+            initialPorts={ports}
+            baselinePorts={initial.ports}
+            saveDirectly={!fieldsDirty}
+            busy={busy}
+            onCommit={async (nextPorts) => {
+              if (!fieldsDirty) {
+                if (portsEqual(nextPorts, initial.ports)) return;
+                pendingOwnSaveRef.current = true;
+                try {
+                  await onPatchFields(entityId, [
+                    { path: ["ports"], op: "set", value: parsePorts(nextPorts) },
+                  ]);
+                  setDiskChangedNotice(false);
+                  setSaveSyncSeq((seq) => seq + 1);
+                  setSaveSuccess("Saved minimal YAML diff.");
+                } catch (err) {
+                  pendingOwnSaveRef.current = false;
+                  throw err;
+                }
+              } else {
+                pendingOwnSaveRef.current = false;
+                setPorts(nextPorts);
+                clearMessages();
+              }
+            }}
+            onClose={() => setPortsModalOpen(false)}
+          />
         )}
         {validationError && (
           <div className="arction-authoring-error" role="alert">

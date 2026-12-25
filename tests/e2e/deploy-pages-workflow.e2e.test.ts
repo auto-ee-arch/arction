@@ -406,7 +406,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     const inputs = workflow.on?.workflow_call?.inputs ?? {};
 
     expect(inputs.version?.type).toBe("string");
-    expect(inputs.version?.default).toBe("v0.3.0");
+    expect(inputs.version?.default).toBe("v0.4.0");
     expect(inputs.release_base_url?.type).toBe("string");
     expect(inputs.project_path?.default).toBe(".");
     expect(inputs.runs_on?.default).toBe("ubuntu-latest");

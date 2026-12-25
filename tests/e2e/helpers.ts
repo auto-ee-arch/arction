@@ -87,3 +87,63 @@ export function buildCli(): string {
   }
   return cliBinary;
 }
+
+const AMBIENT_GITHUB_ENV_VARS = [
+  "GITHUB_STEP_SUMMARY",
+  "GITHUB_ENV",
+  "GITHUB_PATH",
+] as const;
+
+export function parseGithubOutputs(outputFile: string): Record<string, string> {
+  if (!fs.existsSync(outputFile)) {
+    return {};
+  }
+  const outputs: Record<string, string> = {};
+  for (const line of fs.readFileSync(outputFile, "utf-8").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const eq = line.indexOf("=");
+    if (eq > 0) {
+      outputs[line.slice(0, eq)] = line.slice(eq + 1);
+    }
+  }
+  return outputs;
+}
+
+export function buildIsolatedStepEnv(
+  outputFile: string,
+  env: Record<string, string>,
+): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of AMBIENT_GITHUB_ENV_VARS) {
+    delete childEnv[key];
+  }
+  return {
+    ...childEnv,
+    GITHUB_OUTPUT: outputFile,
+    ...env,
+  };
+}
+
+export function stageReleaseFixture(
+  targetDir: string,
+  options: { omitFiles?: string[] } = {},
+): void {
+  const omit = new Set(options.omitFiles ?? []);
+  fs.cpSync(
+    path.join(workspaceRoot, "scripts/release"),
+    path.join(targetDir, "scripts/release"),
+    { recursive: true },
+  );
+  for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
+    if (!omit.has(doc)) {
+      fs.copyFileSync(path.join(workspaceRoot, doc), path.join(targetDir, doc));
+    }
+  }
+  if (!omit.has("apps/desktop/src-tauri/tauri.conf.json")) {
+    fs.mkdirSync(path.join(targetDir, "apps/desktop/src-tauri"), { recursive: true });
+    fs.copyFileSync(
+      path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
+      path.join(targetDir, "apps/desktop/src-tauri/tauri.conf.json"),
+    );
+  }
+}

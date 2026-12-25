@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v0.3.0) for dry-run packaging"
+        description: "Release version tag (e.g. v0.4.0) for dry-run packaging"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   NODE_VERSION: "22"
@@ -72,29 +72,39 @@ jobs:
 
       - name: Install Rust toolchain target
         shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          rustup target add "${{ matrix.target }}"
+          rustup target add "$RUST_TARGET"
 
       - name: Build release arction-cli binary
         shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cargo build --release --locked --target "${{ matrix.target }}" -p arction-cli
+          cargo build --release --locked --target "$RUST_TARGET" -p arction-cli
 
       - name: Package checksummed release archive
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          RUST_TARGET: ${{ matrix.target }}
+          BINARY_NAME: ${{ matrix.binary_name }}
         run: |
           set -euo pipefail
           bash scripts/release/package-cli.sh \
-            --version "${{ steps.version.outputs.version }}" \
-            --os "${{ matrix.os }}" \
-            --arch "${{ matrix.arch }}" \
-            --binary "target/${{ matrix.target }}/release/${{ matrix.binary_name }}" \
+            --version "$RELEASE_VERSION" \
+            --os "$TARGET_OS" \
+            --arch "$TARGET_ARCH" \
+            --binary "target/${RUST_TARGET}/release/${BINARY_NAME}" \
             --out-dir dist
 
       - name: Upload built archive artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arction-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/arction-cli-${{ steps.version.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.${{ matrix.archive_ext }}
@@ -124,7 +134,7 @@ jobs:
         uses: pnpm/action-setup@v6
 
       - name: Setup Node.js with pnpm store cache
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -137,15 +147,17 @@ jobs:
 
       - name: Package arction-pages-ui static archive
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           bash scripts/release/package-pages-ui.sh \
-            --version "${{ steps.version.outputs.version }}" \
+            --version "$RELEASE_VERSION" \
             --dist-dir apps/pages/dist \
             --out-dir dist
 
       - name: Upload arction-pages-ui archive artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arction-pages-ui
           path: dist/arction-pages-ui-${{ steps.version.outputs.version }}.tar.gz
@@ -169,7 +181,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -189,11 +201,15 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+          TARGET_OS: ${{ matrix.os }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           source scripts/release/common.sh
           version="$(normalize_release_version "$RELEASE_VERSION")"
-          targets="$(desktop_installers | tr -d '\r' | awk -v os="${{ matrix.os }}" -v arch="${{ matrix.arch }}" \
+          require_license_files "."
+          require_desktop_license_bundle "."
+          targets="$(desktop_installers | tr -d '\r' | awk -v os="$TARGET_OS" -v arch="$TARGET_ARCH" \
             '$1 == os && $2 == arch { print $3 }' | paste -sd, -)"
           test -n "$targets"
           (
@@ -203,12 +219,12 @@ jobs:
           )
           bash scripts/release/package-desktop.sh \
             --version "$version" \
-            --os "${{ matrix.os }}" \
-            --arch "${{ matrix.arch }}" \
+            --os "$TARGET_OS" \
+            --arch "$TARGET_ARCH" \
             --bundle-dir apps/desktop/src-tauri/target/release/bundle \
             --out-dir dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arction-desktop-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/arction-desktop-*
@@ -218,26 +234,28 @@ jobs:
     name: Generate checksums and publish release
     needs: [build-cli, build-pages-ui, build-desktop]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
       - name: Download built CLI archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: arction-cli-*
           merge-multiple: true
           path: dist
 
       - name: Download built Pages UI archive
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: arction-pages-ui
           path: dist
 
       - name: Download built desktop installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: arction-desktop-*
           merge-multiple: true
@@ -246,24 +264,26 @@ jobs:
       - name: Generate and verify SHA256SUMS manifests
         id: checksums
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build-cli.outputs.version }}
         run: |
           set -euo pipefail
           bash scripts/release/generate-checksums.sh \
-            --version "${{ needs.build-cli.outputs.version }}" \
+            --version "$RELEASE_TAG" \
             --dir dist \
             --prefix arction-cli
           bash scripts/release/generate-checksums.sh \
-            --version "${{ needs.build-cli.outputs.version }}" \
+            --version "$RELEASE_TAG" \
             --dir dist \
             --prefix arction-pages-ui
           bash scripts/release/generate-checksums.sh \
-            --version "${{ needs.build-cli.outputs.version }}" \
+            --version "$RELEASE_TAG" \
             --dir dist \
             --prefix arction-desktop
           ls -la dist
 
       - name: Upload aggregated release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: arction-release-${{ needs.build-cli.outputs.version }}
           path: |

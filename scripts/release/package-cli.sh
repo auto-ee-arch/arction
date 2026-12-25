@@ -49,6 +49,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
+require_license_files "$REPO_ROOT"
 
 case "${TARGET_OS}/${TARGET_ARCH}" in
   linux/x86_64|linux/aarch64)
@@ -88,11 +89,7 @@ if [[ "$TARGET_OS" == "linux" ]]; then
   chmod +x "${STAGE_DIR}/${BINARY_NAME}"
 fi
 
-for doc in LICENSE COMMERCIAL_LICENSE.md; do
-  if [[ -f "${REPO_ROOT}/${doc}" ]]; then
-    cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
-  fi
-done
+stage_license_files "$REPO_ROOT" "$STAGE_DIR"
 
 if [[ "$ARCHIVE_EXT" == "tar.gz" ]]; then
   (

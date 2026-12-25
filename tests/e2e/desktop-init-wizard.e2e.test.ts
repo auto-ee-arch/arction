@@ -278,7 +278,11 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .getByRole("button", { name: "Create & Open Project" })
           .isDisabled(),
       ).toBe(true);
-      await conflictWizard.getByRole("button", { name: "Cancel" }).click();
+      // Clicking outside the wizard modal does not close it; only the × button exits
+      await page.mouse.click(10, 10);
+      await conflictWizard.waitFor({ state: "visible" });
+      await conflictWizard.getByRole("button", { name: "Close wizard" }).click();
+      await conflictWizard.waitFor({ state: "detached" });
       expect(
         fs.readFileSync(path.join(projectDir, "arction.yaml"), "utf-8"),
       ).toBe(originalManifest);

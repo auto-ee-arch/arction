@@ -293,4 +293,34 @@ describe("New Project 5-Step Initialization Wizard", () => {
     expect(createBtn.disabled).toBe(true);
     expect(initProject).not.toHaveBeenCalled();
   });
+
+  it("does not close on backdrop click or Escape key and only exits when explicitly closed via the close button", () => {
+    const { backend } = createWizardTestBackend();
+    const { container } = render(<App backend={backend} />);
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /new project/i })[0],
+    );
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    const backdrop = container.querySelector(".arction-modal-backdrop") as HTMLElement;
+    expect(backdrop).toBeTruthy();
+
+    // Clicking outside the wizard modal (on the backdrop) must NOT close the wizard
+    fireEvent.click(backdrop);
+    expect(
+      screen.getByRole("dialog", { name: /new architecture project/i }),
+    ).toBeTruthy();
+
+    // Pressing Escape must NOT accidentally close the wizard
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.getByRole("dialog", { name: /new architecture project/i }),
+    ).toBeTruthy();
+
+    // Explicitly clicking the × close button exits the wizard
+    fireEvent.click(within(dialog).getByRole("button", { name: /close wizard/i }));
+    expect(
+      screen.queryByRole("dialog", { name: /new architecture project/i }),
+    ).toBeNull();
+  });
 });

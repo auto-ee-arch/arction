@@ -86,16 +86,6 @@ export function NewProjectWizardModal({
     }
   }, [step, requestPayload, runPreview]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!creating && event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [creating, onClose]);
-
   const handleBrowse = async () => {
     try {
       const picked = await backend.pickProjectDirectory();
@@ -149,13 +139,7 @@ export function NewProjectWizardModal({
   const canAdvanceFromStep1 = resolvedTargetDir.trim().length > 0;
 
   return (
-    <div
-      className="arction-modal-backdrop"
-      role="presentation"
-      onClick={(e) => {
-        if (!creating && e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="arction-modal-backdrop" role="presentation">
       <div
         className="arction-modal arction-wizard-modal"
         role="dialog"
@@ -1154,14 +1138,6 @@ export function NewProjectWizardModal({
         </div>
 
         <div className="arction-wizard-footer">
-          <button
-            type="button"
-            className="arction-desktop-btn arction-desktop-btn--secondary"
-            disabled={creating}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
           <div className="arction-wizard-footer__nav">
             {step > 1 && (
               <button

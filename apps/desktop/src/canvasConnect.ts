@@ -6,9 +6,9 @@ import {
 } from "@arction/ui";
 import type {
   EntityDraftKind,
+  EntityDraftSeed,
   RelationDraftKind,
-  RelationDraftSeed,
-} from "./RelationComposerModal";
+} from "./EntityComposerModal";
 
 export const relationByView: Record<
   ArctionViewId,
@@ -45,7 +45,7 @@ export const createActionsByView: Record<
 export function resolveCanvasConnectDraft(
   model: PagesModelBundle,
   req: CanvasConnectRequest,
-): RelationDraftSeed | null {
+): EntityDraftSeed | null {
   const { kind } = relationByView[req.view];
   let { sourceId, targetId, sourceHandle, targetHandle } = req;
 

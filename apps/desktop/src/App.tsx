@@ -14,15 +14,15 @@ import { ImpactPreview } from "./ImpactPreview";
 import { createTauriBackend, type DesktopBackend } from "./ipc";
 import { NewProjectWizardModal } from "./NewProjectWizardModal";
 import {
-  RelationComposerModal,
+  EntityComposerModal,
   type EntityDraftKind,
-  type RelationDraftSeed,
-} from "./RelationComposerModal";
+  type EntityDraftSeed,
+} from "./EntityComposerModal";
 import {
-  isSetupComplete,
-  isSetupGuideDismissed,
+  markProjectInitialized,
   setSetupGuideDismissed,
   SetupGuide,
+  shouldAutoOpenSetupGuide,
 } from "./SetupGuide";
 import { useDesktopProject } from "./useDesktopProject";
 import { YamlSourcePane } from "./YamlSourcePane";
@@ -39,9 +39,7 @@ export function App({ backend }: AppProps) {
 
   const [activeView, setActiveView] = useState<ArctionViewId>("communication");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
-  const [relationDraft, setRelationDraft] = useState<RelationDraftSeed | null>(
-    null,
-  );
+  const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
@@ -52,15 +50,17 @@ export function App({ backend }: AppProps) {
     backend: resolvedBackend,
     onProjectOpened: (openedSnapshot) => {
       setSelectedEntityId(null);
-      setRelationDraft(null);
+      setEntityDraft(null);
       setYamlJumpRequest(0);
       setSetupGuideOpen(
-        !isSetupGuideDismissed(openedSnapshot.project_path) &&
-          !isSetupComplete(openedSnapshot.bundle),
+        shouldAutoOpenSetupGuide(
+          openedSnapshot.project_path,
+          openedSnapshot.bundle,
+        ),
       );
     },
     onProjectInitialized: (initializedSnapshot) => {
-      setSetupGuideDismissed(initializedSnapshot.project_path, false);
+      markProjectInitialized(initializedSnapshot.project_path);
       setSetupGuideOpen(true);
     },
     onEntityCreated: (entityId) => setSelectedEntityId(entityId),
@@ -93,7 +93,7 @@ export function App({ backend }: AppProps) {
       if (!snapshot) return;
       const draft = resolveCanvasConnectDraft(snapshot.bundle, req);
       if (draft) {
-        setRelationDraft(draft);
+        setEntityDraft(draft);
       }
     },
     [snapshot],
@@ -110,7 +110,7 @@ export function App({ backend }: AppProps) {
         setActiveView(view);
       }
       if (kind) {
-        setRelationDraft({ kind });
+        setEntityDraft({ kind });
       } else {
         // Step 7 (Zero Errors): clear selection so the Budget & Diagnostics panel is visible
         setSelectedEntityId(null);
@@ -151,7 +151,7 @@ export function App({ backend }: AppProps) {
               type="button"
               className="arction-desktop-btn arction-desktop-btn--sm"
               disabled={authoringBusy}
-              onClick={() => setRelationDraft({ kind: action.kind })}
+              onClick={() => setEntityDraft({ kind: action.kind })}
             >
               {action.label}
             </button>
@@ -164,7 +164,7 @@ export function App({ backend }: AppProps) {
             onChange={(event) => {
               const chosen = event.currentTarget.value;
               if (chosen === "team" || chosen === "domain") {
-                setRelationDraft({ kind: chosen });
+                setEntityDraft({ kind: chosen });
               }
             }}
           >
@@ -348,13 +348,13 @@ export function App({ backend }: AppProps) {
           onClose={() => setPreviewOpen(false)}
         />
       )}
-      {snapshot && relationDraft && (
-        <RelationComposerModal
+      {snapshot && entityDraft && (
+        <EntityComposerModal
           model={snapshot.bundle}
-          seed={relationDraft}
+          seed={entityDraft}
           busy={project.authoringBusy}
           onCreate={project.handleCreateEntity}
-          onClose={() => setRelationDraft(null)}
+          onClose={() => setEntityDraft(null)}
         />
       )}
       {wizardOpen && (

@@ -9,6 +9,30 @@ import type {
   InitTemplate,
 } from "./ipc";
 
+export const WIZARD_STEPS = [
+  { id: 1, title: "Basics & Location" },
+  { id: 2, title: "Teams & Domains" },
+  { id: 3, title: "PowerModes, Budgets & Companion Files" },
+  { id: 4, title: "Initial Physical Backbone (Optional)" },
+  { id: 5, title: "Review & Create" },
+] as const;
+
+export type WizardStepId = (typeof WIZARD_STEPS)[number]["id"];
+
+export type BudgetDimension = "network" | "power" | "compute";
+
+export interface BudgetThresholdDraft {
+  warn: string;
+  err: string;
+}
+
+export interface CompanionFilesDraft {
+  schemas: boolean;
+  codeowners: boolean;
+  workflows: boolean;
+  gitignore: boolean;
+}
+
 export interface WizardTeamDraft {
   id: string;
   name: string;
@@ -59,18 +83,12 @@ export interface InitWizardState {
   description: string;
   template: InitTemplate;
   teams: WizardTeamDraft[];
+  teamsCustomized: boolean;
   domains: WizardDomainDraft[];
+  domainsCustomized: boolean;
   powerModes: string[];
-  networkWarnPct: string;
-  networkErrPct: string;
-  powerWarnPct: string;
-  powerErrPct: string;
-  computeWarnPct: string;
-  computeErrPct: string;
-  companionSchemas: boolean;
-  companionCodeowners: boolean;
-  companionWorkflows: boolean;
-  companionGitignore: boolean;
+  budgets: Record<BudgetDimension, BudgetThresholdDraft>;
+  companionFiles: CompanionFilesDraft;
   nodes: WizardNodeDraft[];
   networks: WizardNetworkDraft[];
   powerRails: WizardPowerRailDraft[];
@@ -89,35 +107,116 @@ export const VEHICLE_DOMAIN_PRESETS: ReadonlyArray<{
   { id: "domain-platform", name: "Platform", label: "Platform" },
 ];
 
-export const NODE_KIND_OPTIONS: ReadonlyArray<NodeKind> = [
-  "central_compute",
-  "zone_controller",
-  "ecu",
-  "gateway",
-  "switch",
-  "sensor",
-  "actuator",
-  "pdu",
-];
-
 export function slugifyProjectId(raw: string): string {
-  const cleaned = raw
+  return raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^[-_]+|[-_]+$/g, "");
-  return cleaned;
 }
 
 export function resolveTargetDir(parentDir: string, subfolder: string): string {
   const base = parentDir.trim();
   const sub = subfolder.trim().replace(/^[/\\]+|[/\\]+$/g, "");
-  if (!base) return sub;
+  if (!base) return "";
   if (!sub) return base;
   const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
   const trimmedBase = base.replace(/[/\\]+$/, "");
   return `${trimmedBase}${sep}${sub}`;
+}
+
+export function deriveProjectId(
+  state: Pick<
+    InitWizardState,
+    "targetDir" | "subfolder" | "projectName" | "projectId" | "projectIdManuallyEdited"
+  >,
+): string {
+  if (state.projectIdManuallyEdited) {
+    return state.projectId;
+  }
+  const source =
+    state.projectName.trim() ||
+    state.subfolder.trim() ||
+    state.targetDir.split(/[/\\]/).filter(Boolean).pop() ||
+    "";
+  return slugifyProjectId(source);
+}
+
+export function renameTeamInState(
+  prev: InitWizardState,
+  idx: number,
+  nextId: string,
+): InitWizardState {
+  const oldId = prev.teams[idx]?.id;
+  const teams = prev.teams.map((t, i) => (i === idx ? { ...t, id: nextId } : t));
+  const domains =
+    oldId !== undefined && oldId !== nextId
+      ? prev.domains.map((d) =>
+          d.default_owner === oldId ? { ...d, default_owner: nextId } : d,
+        )
+      : prev.domains;
+  return { ...prev, teamsCustomized: true, teams, domains };
+}
+
+export function removeTeamInState(
+  prev: InitWizardState,
+  idx: number,
+): InitWizardState {
+  const removedId = prev.teams[idx]?.id;
+  const teams = prev.teams.filter((_, i) => i !== idx);
+  const domains =
+    removedId !== undefined
+      ? prev.domains.map((d) =>
+          d.default_owner === removedId ? { ...d, default_owner: "" } : d,
+        )
+      : prev.domains;
+  return { ...prev, teamsCustomized: true, teams, domains };
+}
+
+export function renameDomainInState(
+  prev: InitWizardState,
+  idx: number,
+  nextId: string,
+): InitWizardState {
+  const oldId = prev.domains[idx]?.id;
+  const domains = prev.domains.map((d, i) => (i === idx ? { ...d, id: nextId } : d));
+  if (oldId === undefined || oldId === nextId) {
+    return { ...prev, domainsCustomized: true, domains };
+  }
+  const rebind = <T extends { domain: string }>(items: T[]): T[] =>
+    items.map((item) => (item.domain === oldId ? { ...item, domain: nextId } : item));
+  return {
+    ...prev,
+    domainsCustomized: true,
+    domains,
+    nodes: rebind(prev.nodes),
+    networks: rebind(prev.networks),
+    powerRails: rebind(prev.powerRails),
+  };
+}
+
+export function removeDomainInState(
+  prev: InitWizardState,
+  idx: number,
+): InitWizardState {
+  const removedId = prev.domains[idx]?.id;
+  const domains = prev.domains.filter((_, i) => i !== idx);
+  const fallback = domains[0]?.id ?? "";
+  const rebind = <T extends { domain: string }>(items: T[]): T[] =>
+    removedId === undefined
+      ? items
+      : items.map((item) =>
+          item.domain === removedId ? { ...item, domain: fallback } : item,
+        );
+  return {
+    ...prev,
+    domainsCustomized: true,
+    domains,
+    nodes: rebind(prev.nodes),
+    networks: rebind(prev.networks),
+    powerRails: rebind(prev.powerRails),
+  };
 }
 
 export function defaultMinimalNodes(defaultDomain: string): WizardNodeDraft[] {
@@ -166,7 +265,7 @@ export function defaultMinimalPowerRails(defaultDomain: string): WizardPowerRail
       name: "12V Primary Power Rail",
       voltage_v: "12",
       max_current_a: "100",
-      max_power_w: "1200",
+      max_power_w: "",
       domain: defaultDomain,
     },
   ];
@@ -189,6 +288,7 @@ export function createInitialWizardState(): InitWizardState {
         github_team: "@org/ee-architecture",
       },
     ],
+    teamsCustomized: false,
     domains: [
       {
         id: defaultDomain,
@@ -196,17 +296,19 @@ export function createInitialWizardState(): InitWizardState {
         default_owner: "team-architecture",
       },
     ],
+    domainsCustomized: false,
     powerModes: ["sleep", "standby", "normal", "peak"],
-    networkWarnPct: "70",
-    networkErrPct: "85",
-    powerWarnPct: "80",
-    powerErrPct: "95",
-    computeWarnPct: "80",
-    computeErrPct: "95",
-    companionSchemas: true,
-    companionCodeowners: true,
-    companionWorkflows: false,
-    companionGitignore: false,
+    budgets: {
+      network: { warn: "70", err: "85" },
+      power: { warn: "80", err: "95" },
+      compute: { warn: "80", err: "95" },
+    },
+    companionFiles: {
+      schemas: true,
+      codeowners: true,
+      workflows: false,
+      gitignore: false,
+    },
     nodes: defaultMinimalNodes(defaultDomain),
     networks: defaultMinimalNetworks(defaultDomain),
     powerRails: defaultMinimalPowerRails(defaultDomain),
@@ -320,59 +422,79 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
     .map((m) => m.trim())
     .filter((m) => m.length > 0);
 
-  const teams: InitTeamInput[] = state.teams.map((t) => ({
-    id: t.id.trim(),
-    name: t.name.trim(),
-    github_team: t.github_team.trim() || null,
-  }));
+  const teams: InitTeamInput[] | undefined = state.teamsCustomized
+    ? state.teams.map((t) => ({
+        id: t.id.trim(),
+        name: t.name.trim(),
+        github_team: t.github_team.trim() || null,
+      }))
+    : undefined;
 
-  const domains: InitDomainInput[] = state.domains.map((d) => ({
-    id: d.id.trim(),
-    name: d.name.trim(),
-    default_owner: d.default_owner.trim() || null,
-  }));
+  const validTeamIds = new Set(state.teams.map((t) => t.id.trim()).filter(Boolean));
+  const domains: InitDomainInput[] | undefined = state.domainsCustomized
+    ? state.domains.map((d) => {
+        const owner = d.default_owner.trim();
+        return {
+          id: d.id.trim(),
+          name: d.name.trim(),
+          default_owner: owner && validTeamIds.has(owner) ? owner : null,
+        };
+      })
+    : undefined;
 
-  const fallbackDomain = domains[0]?.id ?? null;
+  const validDomainIds = new Set(state.domains.map((d) => d.id.trim()).filter(Boolean));
+  const fallbackDomain = state.domains[0]?.id.trim() || null;
+  const resolveEntityDomain = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (trimmed && validDomainIds.has(trimmed)) return trimmed;
+    return fallbackDomain;
+  };
 
-  const nodes: InitNodeInput[] = state.nodes.map((n) => {
-    const cpu = parseOptionalNumber(n.cpu_cores);
-    const ram = parseOptionalNumber(n.ram_mb);
-    const flash = parseOptionalNumber(n.flash_mb);
-    const hasCompute = cpu !== null || ram !== null || flash !== null;
-    return {
-      id: n.id.trim(),
-      name: n.name.trim(),
-      kind: n.kind,
-      domain: n.domain.trim() || fallbackDomain,
-      voltage_v: parseOptionalNumber(n.voltage_v),
-      power_draw: buildStarterPowerDraw(powerModes, n.power_scale),
-      compute_capacity: hasCompute
-        ? {
-            cpu_cores: cpu,
-            ram_mb: ram,
-            flash_mb: flash,
-            npu_tops: null,
-          }
-        : null,
-    };
-  });
+  let nodes: InitNodeInput[] | undefined;
+  let networks: InitNetworkInput[] | undefined;
+  let powerRails: InitPowerRailInput[] | undefined;
 
-  const networks: InitNetworkInput[] = state.networks.map((net) => ({
-    id: net.id.trim(),
-    name: net.name.trim(),
-    technology: net.technology.trim() || null,
-    max_bandwidth_mbps: parseOptionalNumber(net.max_bandwidth_mbps),
-    domain: net.domain.trim() || fallbackDomain,
-  }));
+  if (state.backboneCustomized) {
+    nodes = state.nodes.map((n) => {
+      const cpu = parseOptionalNumber(n.cpu_cores);
+      const ram = parseOptionalNumber(n.ram_mb);
+      const flash = parseOptionalNumber(n.flash_mb);
+      const hasCompute = cpu !== null || ram !== null || flash !== null;
+      return {
+        id: n.id.trim(),
+        name: n.name.trim(),
+        kind: n.kind,
+        domain: resolveEntityDomain(n.domain),
+        voltage_v: parseOptionalNumber(n.voltage_v),
+        power_draw: buildStarterPowerDraw(powerModes, n.power_scale),
+        compute_capacity: hasCompute
+          ? {
+              cpu_cores: cpu,
+              ram_mb: ram,
+              flash_mb: flash,
+              npu_tops: null,
+            }
+          : null,
+      };
+    });
 
-  const powerRails: InitPowerRailInput[] = state.powerRails.map((rail) => ({
-    id: rail.id.trim(),
-    name: rail.name.trim(),
-    voltage_v: parseOptionalNumber(rail.voltage_v) ?? 12,
-    max_current_a: parseOptionalNumber(rail.max_current_a),
-    max_power_w: parseOptionalNumber(rail.max_power_w),
-    domain: rail.domain.trim() || fallbackDomain,
-  }));
+    networks = state.networks.map((net) => ({
+      id: net.id.trim(),
+      name: net.name.trim(),
+      technology: net.technology.trim() || null,
+      max_bandwidth_mbps: parseOptionalNumber(net.max_bandwidth_mbps),
+      domain: resolveEntityDomain(net.domain),
+    }));
+
+    powerRails = state.powerRails.map((rail) => ({
+      id: rail.id.trim(),
+      name: rail.name.trim(),
+      voltage_v: parseOptionalNumber(rail.voltage_v) ?? 0,
+      max_current_a: parseOptionalNumber(rail.max_current_a),
+      max_power_w: parseOptionalNumber(rail.max_power_w),
+      domain: resolveEntityDomain(rail.domain),
+    }));
+  }
 
   return {
     target_dir: targetDir,
@@ -385,26 +507,21 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
     power_modes: powerModes.length > 0 ? powerModes : undefined,
     budgets: {
       network: {
-        warning_pct: parseOptionalNumber(state.networkWarnPct),
-        error_pct: parseOptionalNumber(state.networkErrPct),
+        warning_pct: parseOptionalNumber(state.budgets.network.warn),
+        error_pct: parseOptionalNumber(state.budgets.network.err),
       },
       power: {
-        warning_pct: parseOptionalNumber(state.powerWarnPct),
-        error_pct: parseOptionalNumber(state.powerErrPct),
+        warning_pct: parseOptionalNumber(state.budgets.power.warn),
+        error_pct: parseOptionalNumber(state.budgets.power.err),
       },
       compute: {
-        warning_pct: parseOptionalNumber(state.computeWarnPct),
-        error_pct: parseOptionalNumber(state.computeErrPct),
+        warning_pct: parseOptionalNumber(state.budgets.compute.warn),
+        error_pct: parseOptionalNumber(state.budgets.compute.err),
       },
     },
     nodes,
     networks,
     power_rails: powerRails,
-    companion_files: {
-      schemas: state.companionSchemas,
-      codeowners: state.companionCodeowners,
-      workflows: state.companionWorkflows,
-      gitignore: state.companionGitignore,
-    },
+    companion_files: { ...state.companionFiles },
   };
 }

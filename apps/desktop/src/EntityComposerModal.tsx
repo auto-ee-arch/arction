@@ -28,7 +28,7 @@ export type RelationDraftKind =
   | "power_channel"
   | "function_allocation";
 
-export interface RelationDraftSeed {
+export interface EntityDraftSeed {
   kind: EntityDraftKind;
   sourceId?: string;
   targetId?: string;
@@ -36,11 +36,9 @@ export interface RelationDraftSeed {
   targetPort?: string;
 }
 
-export type EntityDraftSeed = RelationDraftSeed;
-
-export interface RelationComposerModalProps {
+export interface EntityComposerModalProps {
   model: PagesModelBundle;
-  seed: RelationDraftSeed;
+  seed: EntityDraftSeed;
   busy?: boolean;
   onCreate: (kind: EntityKind, data: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
@@ -54,7 +52,7 @@ function defaultPowerMode(model: PagesModelBundle): string {
   return modes[0] ?? "normal";
 }
 
-function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed): Values {
+function initialValues({ model: m }: PagesModelBundle, seed: EntityDraftSeed): Values {
   const { kind, sourceId, targetId } = seed;
   const suffix = [sourceId, targetId].filter(Boolean).map(id =>
     id!.toLowerCase().replace(/^(fn-|node-|net-|rail-|ch-|part-)/, "")
@@ -97,7 +95,7 @@ function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed):
   }
 }
 
-export function RelationComposerModal({ model, seed, busy = false, onCreate, onClose }: RelationComposerModalProps) {
+export function EntityComposerModal({ model, seed, busy = false, onCreate, onClose }: EntityComposerModalProps) {
   const [values, setValues] = useState(() => initialValues(model, seed));
   const [nameManuallyEdited, setNameManuallyEdited] = useState(
     () => seed.kind !== "link",

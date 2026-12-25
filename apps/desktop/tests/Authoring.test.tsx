@@ -1311,6 +1311,13 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       "LIN",
       "FlexRay",
     ]);
+    const topologySelect = within(netDialog).getByLabelText(
+      /^topology$/i,
+    ) as HTMLSelectElement;
+    expect(Array.from(topologySelect.options).map((o) => o.value)).toEqual([
+      "",
+      "bus",
+    ]);
     expect(techSelect.value).toBe("can_fd");
     fireEvent.change(techSelect, {
       target: { value: "can_fd" },

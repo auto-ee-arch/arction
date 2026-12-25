@@ -281,6 +281,37 @@ describe("Live BundleModel-derived Setup Guide", () => {
       );
     });
 
+    // Add a second Node so we can connect a point-to-point Link between two physical Nodes
+    fireEvent.click(within(guide).getByTestId("setup-step-nodes"));
+    const nodeModal2 = screen.getByRole("dialog", { name: /create node/i });
+    fireEvent.change(within(nodeModal2).getByLabelText(/^id$/i), {
+      target: { value: "node-sensor" },
+    });
+    fireEvent.change(within(nodeModal2).getByLabelText(/^name$/i), {
+      target: { value: "Front Sensor" },
+    });
+    fireEvent.click(within(nodeModal2).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /create node/i })).toBeNull();
+    });
+
+    // Step 3 (Communication): click -> opens Create Link and completes Communication milestone
+    fireEvent.click(within(guide).getByTestId("setup-step-communication"));
+    const linkModal = screen.getByRole("dialog", { name: /create link/i });
+    fireEvent.change(within(linkModal).getByLabelText(/^id$/i), {
+      target: { value: "link-ecu-sensor" },
+    });
+    fireEvent.change(within(linkModal).getByLabelText(/^to_node$/i), {
+      target: { value: "node-sensor" },
+    });
+    fireEvent.click(within(linkModal).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+        "4 / 7",
+      );
+    });
+
     // Step 4 (Power): clicking switches directly to Power Topology & opens Create PowerRail
     fireEvent.click(within(guide).getByTestId("setup-step-power"));
     expect(
@@ -313,7 +344,67 @@ describe("Live BundleModel-derived Setup Guide", () => {
 
     await waitFor(() => {
       expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
-        "4 / 7",
+        "5 / 7",
+      );
+    });
+
+    // Step 5 (Logical): Function + Interface
+    fireEvent.click(within(guide).getByTestId("setup-step-logical"));
+    expect(
+      screen
+        .getByRole("tab", { name: "Logical Interfaces" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    const fnModal = screen.getByRole("dialog", { name: /create logicalfunction/i });
+    fireEvent.change(within(fnModal).getByLabelText(/^id$/i), {
+      target: { value: "fn-control" },
+    });
+    fireEvent.change(within(fnModal).getByLabelText(/^name$/i), {
+      target: { value: "Control" },
+    });
+    fireEvent.click(within(fnModal).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /create logicalfunction/i })).toBeNull();
+    });
+
+    fireEvent.click(within(guide).getByTestId("setup-step-logical"));
+    const ifModal = screen.getByRole("dialog", { name: /create interface/i });
+    fireEvent.change(within(ifModal).getByLabelText(/^id$/i), {
+      target: { value: "if-status" },
+    });
+    fireEvent.change(within(ifModal).getByLabelText(/^name$/i), {
+      target: { value: "Status" },
+    });
+    fireEvent.change(within(ifModal).getByLabelText(/^producer$/i), {
+      target: { value: "fn-control" },
+    });
+    fireEvent.change(within(ifModal).getByLabelText(/^avg_mbps$/i), {
+      target: { value: "1" },
+    });
+    fireEvent.click(within(ifModal).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+        "6 / 7",
+      );
+    });
+
+    // Step 6 (Allocations): FunctionAllocation -> reaches 7 / 7 complete
+    fireEvent.click(within(guide).getByTestId("setup-step-allocations"));
+    expect(
+      screen
+        .getByRole("tab", { name: "Allocation & Load" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    const allocModal = screen.getByRole("dialog", { name: /create allocation/i });
+    fireEvent.change(within(allocModal).getByLabelText(/^id$/i), {
+      target: { value: "alloc-control" },
+    });
+    fireEvent.click(within(allocModal).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+        "7 / 7",
       );
     });
 
@@ -345,6 +436,24 @@ describe("Live BundleModel-derived Setup Guide", () => {
     expect(screen.queryByTestId("setup-guide")).toBeNull();
 
     // Still reopenable from header
+    fireEvent.click(screen.getByRole("button", { name: /setup guide/i }));
+    expect(screen.getByTestId("setup-guide")).toBeTruthy();
+  });
+
+  it("does not auto-open Setup Guide when opening an existing project with validation errors or incomplete layers, while staying reopenable from the header", async () => {
+    const projectPath = "/tmp/existing-repo-with-error";
+    const existingBundle = createFixtureBundle();
+    existingBundle.status = "error";
+    existingBundle.summary.errors = 1;
+    const { backend } = createStatefulGuideBackend(existingBundle, projectPath);
+    backend.getInitialProjectPath = vi.fn(async () => projectPath);
+
+    render(<App backend={backend} />);
+
+    await screen.findByRole("heading", { name: existingBundle.project.name });
+    expect(screen.queryByTestId("setup-guide")).toBeNull();
+
+    // Still manually openable via header button
     fireEvent.click(screen.getByRole("button", { name: /setup guide/i }));
     expect(screen.getByTestId("setup-guide")).toBeTruthy();
   });

@@ -1,7 +1,8 @@
 import type { ArctionViewId, PagesModelBundle } from "@arction/ui";
-import type { EntityDraftKind } from "./RelationComposerModal";
+import type { EntityDraftKind } from "./EntityComposerModal";
 
 const STORAGE_PREFIX = "arction:setup-guide:dismissed:";
+const INITIALIZED_PREFIX = "arction:setup-guide:initialized:";
 
 export function isSetupGuideDismissed(projectPath: string): boolean {
   try {
@@ -21,6 +22,32 @@ export function setSetupGuideDismissed(projectPath: string, dismissed: boolean):
     }
   } catch {
     // Ignore storage unavailability in restricted environments.
+  }
+}
+
+export function markProjectInitialized(projectPath: string): void {
+  try {
+    window.localStorage.setItem(`${INITIALIZED_PREFIX}${projectPath}`, "true");
+    window.localStorage.removeItem(`${STORAGE_PREFIX}${projectPath}`);
+  } catch {
+    // Ignore storage unavailability in restricted environments.
+  }
+}
+
+export function shouldAutoOpenSetupGuide(
+  projectPath: string,
+  bundle: PagesModelBundle,
+): boolean {
+  try {
+    const wasInitialized =
+      window.localStorage.getItem(`${INITIALIZED_PREFIX}${projectPath}`) === "true";
+    return (
+      wasInitialized &&
+      !isSetupGuideDismissed(projectPath) &&
+      !isSetupComplete(bundle)
+    );
+  } catch {
+    return false;
   }
 }
 

@@ -366,4 +366,118 @@ describe("New Project 5-Step Initialization Wizard", () => {
       screen.queryByRole("dialog", { name: /new architecture project/i }),
     ).toBeNull();
   });
+
+  it("omits uncustomized template sections for CLI/Desktop parity and requires Target Directory on Step 1", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+
+    // Filling only Subfolder Name without Target Directory must NOT unlock Next
+    fireEvent.change(within(dialog).getByLabelText(/subfolder name/i), {
+      target: { value: "only-sub" },
+    });
+    expect(
+      (within(dialog).getByRole("button", { name: /^next$/i }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Fill Target Directory, then clear Subfolder -> Project ID falls back to Target Directory basename
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/my-vehicle-ee" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/subfolder name/i), {
+      target: { value: "" },
+    });
+    expect(
+      (within(dialog).getByLabelText("Project ID") as HTMLInputElement).value,
+    ).toBe("my-vehicle-ee");
+
+    // Jump straight to Step 5 without editing Step 2/4 defaults -> teams/domains/backbone omitted so arction-core owns defaults
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalledTimes(1);
+    });
+    const req = previewInitProject.mock.calls[0][0];
+    expect(req.teams).toBeUndefined();
+    expect(req.domains).toBeUndefined();
+    expect(req.nodes).toBeUndefined();
+    expect(req.networks).toBeUndefined();
+    expect(req.power_rails).toBeUndefined();
+  });
+
+  it("cascades Step 2 Team/Domain renames and deletions to downstream references and avoids hidden PowerRail defaults", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/cascade-ev" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
+
+    // Step 2: Rename team-architecture -> team-core; domain default_owner should cascade
+    fireEvent.change(within(dialog).getByLabelText("Team 1 ID"), {
+      target: { value: "team-core" },
+    });
+    expect(
+      (within(dialog).getByLabelText("Domain 1 Default Owner") as HTMLSelectElement)
+        .value,
+    ).toBe("team-core");
+
+    // Add ADAS preset, then remove domain-platform -> Step 4 entities must rebind to domain-adas
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ adas/i }));
+    const removeButtons = within(dialog).getAllByRole("button", { name: /^remove$/i });
+    // removeButtons[0] is Team 1 Remove, removeButtons[1] is Domain 1 (domain-platform) Remove
+    fireEvent.click(removeButtons[1]);
+
+    // Remove Team 1 -> remaining domain's default_owner clears cleanly to ""
+    fireEvent.click(within(dialog).getAllByRole("button", { name: /^remove$/i })[0]);
+    expect(
+      (within(dialog).getByLabelText("Domain 1 Default Owner") as HTMLSelectElement)
+        .value,
+    ).toBe("");
+
+    // Step 4: Customize PowerRail (add 48V / 200A rail, clear voltage on rail 1)
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: /4\s*initial physical backbone/i,
+      }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ add powerrail/i }));
+    fireEvent.change(within(dialog).getByLabelText("PowerRail 2 Voltage (V)"), {
+      target: { value: "48" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("PowerRail 2 Max Current (A)"), {
+      target: { value: "200" },
+    });
+    // Clearing voltage on PowerRail 1 must NOT silently coerce back to 12V
+    fireEvent.change(within(dialog).getByLabelText("PowerRail 1 Voltage (V)"), {
+      target: { value: "" },
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalled();
+    });
+    const req = previewInitProject.mock.calls.at(-1)![0];
+    expect(req.domains?.[0].default_owner).toBeNull();
+    // All backbone entities must reference domain-adas, never deleted domain-platform
+    expect(req.nodes?.every((n) => n.domain === "domain-adas")).toBe(true);
+    expect(req.networks?.every((n) => n.domain === "domain-adas")).toBe(true);
+    expect(req.power_rails?.every((r) => r.domain === "domain-adas")).toBe(true);
+    // Custom 48V/200A rail must NOT carry hidden max_power_w: 1200
+    expect(req.power_rails?.[1].voltage_v).toBe(48);
+    expect(req.power_rails?.[1].max_current_a).toBe(200);
+    expect(req.power_rails?.[1].max_power_w).toBeNull();
+    // Empty voltage on rail 1 must NOT silently coerce to 12V
+    expect(req.power_rails?.[0].voltage_v).toBe(0);
+  });
 });

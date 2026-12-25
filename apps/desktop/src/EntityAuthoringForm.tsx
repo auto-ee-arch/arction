@@ -6,6 +6,7 @@ import type {
 } from "@arction/ui";
 import {
   Fields,
+  assertExclusivePowerDraw,
   changeValue,
   collectRelevantModes,
   fieldsFor,
@@ -82,8 +83,8 @@ function buildPatches(
     for (const mode of modes) {
       const modeFields = fields.filter((f) => f.path[0] === group && f.path[1] === mode);
       const filled = modeFields.filter((f) => parsed[f.key] !== undefined);
-      if (group === "power_draw" && filled.length > 1) {
-        throw new Error(`Choose either power_w or current_a for ${mode}.`);
+      if (group === "power_draw") {
+        assertExclusivePowerDraw(fields, parsed, mode);
       }
       const clearMode = !filled.length && modeFields.some((f) => initial[f.key]);
       if (clearMode) {
@@ -330,7 +331,10 @@ export function EntityAuthoringForm({
               <div key={index} className="arction-port-fields">
                 <Fields fields={portFieldsFor(port)} busy={busy} values={port} onChange={(key, value) => {
                   pendingOwnSaveRef.current = false;
-                  setPorts(ports.map((p, i) => i === index ? updatePortField(p, key, value, initial.ports[i]) : p));
+                  const savedById = initial.ports.find(
+                    (saved) => (saved.id ?? "").trim() !== "" && (saved.id ?? "").trim() === (port.id ?? "").trim(),
+                  );
+                  setPorts(ports.map((p, i) => i === index ? updatePortField(p, key, value, savedById) : p));
                   clearMessages();
                 }} />
                 <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
@@ -362,8 +366,8 @@ export function EntityAuthoringForm({
         {kind === "Node" && portsModalOpen && (
           <ManagePortsModal
             nodeId={entityId}
-            initialPorts={ports}
-            baselinePorts={initial.ports}
+            draftPorts={ports}
+            savedPorts={initial.ports}
             saveDirectly={!fieldsDirty}
             busy={busy}
             onCommit={async (nextPorts) => {

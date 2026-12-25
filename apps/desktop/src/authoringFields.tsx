@@ -1,7 +1,12 @@
 import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
+import {
+  BUS_NETWORK_TECHNOLOGY_OPTIONS,
+  NODE_KIND_OPTIONS,
+  type SelectOption,
+} from "./communicationCatalog";
 
 export type Values = Record<string, string>;
-type Option = { value: string; label: string };
+type Option = SelectOption;
 export interface Field {
   key: string;
   path: string[];
@@ -38,97 +43,6 @@ function quantity(key: string, positive = true, max?: number): Field {
 const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
-export const BUS_NETWORK_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
-  { value: "can_fd", label: "CAN-FD" },
-  { value: "can", label: "CAN" },
-  { value: "lin", label: "LIN" },
-  { value: "flexray", label: "FlexRay" },
-];
-
-export const PORT_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
-  { value: "ethernet", label: "Ethernet" },
-  { value: "can_fd", label: "CAN-FD" },
-  { value: "can", label: "CAN" },
-  { value: "lin", label: "LIN" },
-  { value: "flexray", label: "FlexRay" },
-  { value: "gmsl", label: "GMSL SerDes" },
-  { value: "lvds", label: "LVDS" },
-];
-
-export interface PhyStandard {
-  value: string;
-  label: string;
-  bandwidthMbps: number;
-}
-
-export const PORT_PHY_STANDARDS_BY_TECH: Readonly<
-  Record<string, ReadonlyArray<PhyStandard>>
-> = {
-  ethernet: [
-    { value: "10BASE-T1S", label: "10BASE-T1S (10 Mbps)", bandwidthMbps: 10 },
-    { value: "100BASE-T1", label: "100BASE-T1 (100 Mbps)", bandwidthMbps: 100 },
-    { value: "100BASE-TX", label: "100BASE-TX (100 Mbps)", bandwidthMbps: 100 },
-    { value: "1000BASE-T1", label: "1000BASE-T1 (1 Gbps)", bandwidthMbps: 1000 },
-    { value: "2.5GBASE-T1", label: "2.5GBASE-T1 (2.5 Gbps)", bandwidthMbps: 2500 },
-    { value: "5GBASE-T1", label: "5GBASE-T1 (5 Gbps)", bandwidthMbps: 5000 },
-    { value: "10GBASE-T1", label: "10GBASE-T1 (10 Gbps)", bandwidthMbps: 10000 },
-    { value: "10GBASE-KR", label: "10GBASE-KR (10 Gbps)", bandwidthMbps: 10000 },
-    { value: "RGMII", label: "RGMII (1 Gbps)", bandwidthMbps: 1000 },
-    { value: "SGMII", label: "SGMII (1 Gbps)", bandwidthMbps: 1000 },
-    { value: "XFI", label: "XFI (10 Gbps)", bandwidthMbps: 10000 },
-  ],
-  can_fd: [
-    { value: "CAN-FD-2M", label: "CAN-FD 2M (2 Mbps)", bandwidthMbps: 2 },
-    { value: "CAN-FD-5M", label: "CAN-FD 5M (5 Mbps)", bandwidthMbps: 5 },
-    { value: "CAN-FD-8M", label: "CAN-FD 8M (8 Mbps)", bandwidthMbps: 8 },
-  ],
-  can: [
-    { value: "HS-CAN-500k", label: "HS-CAN 500k (0.5 Mbps)", bandwidthMbps: 0.5 },
-    { value: "HS-CAN-1M", label: "HS-CAN 1M (1 Mbps)", bandwidthMbps: 1 },
-    { value: "LS-CAN-125k", label: "LS-CAN 125k (0.125 Mbps)", bandwidthMbps: 0.125 },
-  ],
-  lin: [
-    { value: "LIN-2.1", label: "LIN 2.1 (19.2 kbps)", bandwidthMbps: 0.0192 },
-    { value: "LIN-2.2", label: "LIN 2.2 (20 kbps)", bandwidthMbps: 0.02 },
-  ],
-  flexray: [
-    { value: "FlexRay-10M", label: "FlexRay 10M (10 Mbps)", bandwidthMbps: 10 },
-    { value: "FlexRay-5M", label: "FlexRay 5M (5 Mbps)", bandwidthMbps: 5 },
-  ],
-  gmsl: [
-    { value: "GMSL1", label: "GMSL1 (3 Gbps)", bandwidthMbps: 3000 },
-    { value: "GMSL2", label: "GMSL2 (6 Gbps)", bandwidthMbps: 6000 },
-    { value: "GMSL3", label: "GMSL3 (12 Gbps)", bandwidthMbps: 12000 },
-  ],
-  lvds: [
-    { value: "LVDS-1.5G", label: "LVDS 1.5G (1.5 Gbps)", bandwidthMbps: 1500 },
-    { value: "LVDS-3G", label: "LVDS 3G (3 Gbps)", bandwidthMbps: 3000 },
-    { value: "FPD-Link-III", label: "FPD-Link III (4 Gbps)", bandwidthMbps: 4000 },
-    { value: "FPD-Link-IV", label: "FPD-Link IV (7.5 Gbps)", bandwidthMbps: 7500 },
-  ],
-};
-
-const ALL_PHY_STANDARDS: ReadonlyArray<PhyStandard> = Object.values(
-  PORT_PHY_STANDARDS_BY_TECH,
-).flat();
-
-const PHY_BANDWIDTH_LOOKUP = new Map<string, number>(
-  ALL_PHY_STANDARDS.map((std) => [std.value, std.bandwidthMbps]),
-);
-
-export function phyStandardsForTechnology(
-  technology?: string,
-): ReadonlyArray<PhyStandard> {
-  const key = (technology ?? "").trim().toLowerCase();
-  if (!key) return ALL_PHY_STANDARDS;
-  return PORT_PHY_STANDARDS_BY_TECH[key] ?? ALL_PHY_STANDARDS;
-}
-
-export function defaultBandwidthForPhy(phy?: string): number | undefined {
-  const key = (phy ?? "").trim();
-  if (!key) return undefined;
-  return PHY_BANDWIDTH_LOOKUP.get(key);
-}
 
 export const rateKeys = {
   signal: ["payload_bytes", "rate_hz", "overhead_factor", "bandwidth_mbps"],
@@ -271,8 +185,7 @@ export function fieldsFor(
       break;
     case "Node":
       result = [
-        name, select("kind", choices("central_compute", "zone_controller", "ecu",
-          "gateway", "switch", "sensor", "actuator", "pdu"), true),
+        name, select("kind", choices(...NODE_KIND_OPTIONS), true),
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
@@ -291,7 +204,7 @@ export function fieldsFor(
       result = [
         name,
         select("technology", techOptions),
-        select("topology", choices("bus", "switched", "point_to_point")),
+        select("topology", creating ? choices("bus") : choices("bus", "switched", "point_to_point")),
         quantity("max_bandwidth_mbps"),
         ...ownership,
         description,
@@ -400,22 +313,32 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
   return parsed;
 }
 
+export function assertExclusivePowerDraw(
+  fields: Field[],
+  parsed: Record<string, unknown>,
+  mode: string,
+): void {
+  const filled = fields.filter(
+    (f) =>
+      f.path[0] === "power_draw" &&
+      f.path[1] === mode &&
+      parsed[f.key] !== undefined,
+  );
+  if (filled.length > 1) {
+    throw new Error(`Choose either power_w or current_a for ${mode}.`);
+  }
+}
+
 export function buildEntityPayload(fields: Field[], values: Values): Record<string, unknown> {
   const flat = parseValues(fields, values);
-  const powerDrawModes = new Map<string, string[]>();
+  const powerDrawModes = new Set<string>();
   for (const spec of fields) {
-    if (flat[spec.key] === undefined) continue;
     if (spec.path[0] === "power_draw" && spec.path.length === 3) {
-      const mode = spec.path[1];
-      const existing = powerDrawModes.get(mode) ?? [];
-      existing.push(spec.path[2]);
-      powerDrawModes.set(mode, existing);
+      powerDrawModes.add(spec.path[1]);
     }
   }
-  for (const [mode, keys] of powerDrawModes) {
-    if (keys.length > 1) {
-      throw new Error(`Choose either power_w or current_a for ${mode}.`);
-    }
+  for (const mode of powerDrawModes) {
+    assertExclusivePowerDraw(fields, flat, mode);
   }
 
   const payload: Record<string, unknown> = {};

@@ -105,20 +105,20 @@ export function useDesktopProject({
     [],
   );
 
-  const openProjectAtPath = useCallback(
-    async (projectPath: string) => {
-      const trimmed = projectPath.trim();
-      if (!trimmed) {
-        return;
-      }
+  const runProjectTransition = useCallback(
+    async (
+      loadSnapshot: () => Promise<DesktopProjectSnapshot>,
+      options: {
+        errorMode: "state" | "throw";
+        onCommitted?: (nextSnapshot: DesktopProjectSnapshot) => void;
+      },
+    ) => {
       const requestId = ++openRequestSeqRef.current;
-      setPathInput(trimmed);
       setLoading(true);
       setOpenError(null);
       setReloadError(null);
-
       try {
-        const nextSnapshot = await backend.openProject(trimmed);
+        const nextSnapshot = await loadSnapshot();
         if (requestId !== openRequestSeqRef.current) {
           return;
         }
@@ -127,46 +127,49 @@ export function useDesktopProject({
         setLastChangedPaths([]);
         setAuthoringError(null);
         callbacksRef.current.onProjectOpened(nextSnapshot);
+        options.onCommitted?.(nextSnapshot);
       } catch (err: unknown) {
-        if (requestId !== openRequestSeqRef.current) {
-          return;
+        if (options.errorMode === "throw") {
+          throw new Error(formatDesktopError(err).message);
         }
-        setOpenError(formatDesktopError(err));
+        if (requestId === openRequestSeqRef.current) {
+          setOpenError(formatDesktopError(err));
+        }
       } finally {
         if (requestId === openRequestSeqRef.current) {
           setLoading(false);
         }
       }
     },
-    [backend, commitProjectSnapshot],
+    [commitProjectSnapshot],
+  );
+
+  const openProjectAtPath = useCallback(
+    async (projectPath: string) => {
+      const trimmed = projectPath.trim();
+      if (!trimmed) {
+        return;
+      }
+      setPathInput(trimmed);
+      await runProjectTransition(() => backend.openProject(trimmed), {
+        errorMode: "state",
+      });
+    },
+    [backend, runProjectTransition],
   );
 
   const handleInitProject = useCallback(
     async (request: InitProjectRequest) => {
-      const requestId = ++openRequestSeqRef.current;
-      setLoading(true);
-      setOpenError(null);
-      setReloadError(null);
-      try {
-        const res = await backend.initProject(request);
-        if (requestId !== openRequestSeqRef.current) {
-          return;
-        }
-        commitProjectSnapshot(res.snapshot);
-        setPathInput(res.snapshot.project_path);
-        setLastChangedPaths([]);
-        setAuthoringError(null);
-        callbacksRef.current.onProjectOpened(res.snapshot);
-        callbacksRef.current.onProjectInitialized?.(res.snapshot);
-      } catch (err: unknown) {
-        throw new Error(formatDesktopError(err).message);
-      } finally {
-        if (requestId === openRequestSeqRef.current) {
-          setLoading(false);
-        }
-      }
+      await runProjectTransition(
+        async () => (await backend.initProject(request)).snapshot,
+        {
+          errorMode: "throw",
+          onCommitted: (initializedSnapshot) =>
+            callbacksRef.current.onProjectInitialized?.(initializedSnapshot),
+        },
+      );
     },
-    [backend, commitProjectSnapshot],
+    [backend, runProjectTransition],
   );
 
   const handlePickFolder = useCallback(async () => {

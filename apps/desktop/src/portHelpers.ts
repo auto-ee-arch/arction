@@ -1,12 +1,12 @@
 import type { CommunicationPort } from "@arction/ui";
+import { parseValues, type Field, type Values } from "./authoringFields";
 import {
-  PORT_TECHNOLOGY_OPTIONS,
   defaultBandwidthForPhy,
-  parseValues,
+  defaultPortPrefixForTechnology,
   phyStandardsForTechnology,
-  type Field,
-  type Values,
-} from "./authoringFields";
+  portPhyOptions,
+  portTechnologyOptions,
+} from "./communicationCatalog";
 
 export const PORT_KEYS = [
   "id",
@@ -16,48 +16,6 @@ export const PORT_KEYS = [
   "max_bandwidth_mbps",
   "description",
 ] as const;
-
-export function defaultPortPrefixForTechnology(technology: string): string {
-  switch (technology.trim().toLowerCase()) {
-    case "ethernet":
-      return "eth";
-    case "can_fd":
-      return "canfd";
-    case "can":
-      return "can";
-    case "lin":
-      return "lin";
-    case "flexray":
-      return "fr";
-    case "gmsl":
-      return "gmsl";
-    case "lvds":
-      return "lvds";
-    default:
-      return "port";
-  }
-}
-
-export function defaultPhyForTechnology(technology: string): string {
-  switch (technology.trim().toLowerCase()) {
-    case "ethernet":
-      return "1000BASE-T1";
-    case "can_fd":
-      return "CAN-FD-5M";
-    case "can":
-      return "HS-CAN-500k";
-    case "lin":
-      return "LIN-2.1";
-    case "flexray":
-      return "FlexRay-10M";
-    case "gmsl":
-      return "GMSL2";
-    case "lvds":
-      return "LVDS-3G";
-    default:
-      return phyStandardsForTechnology(technology)[0]?.value ?? "";
-  }
-}
 
 function escapeRegExp(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -138,33 +96,16 @@ export function duplicatePort(existingPorts: Values[], source: Values): Values {
     nextId = `${basePrefix}${cursor}`;
   }
 
-  const next: Values = {
+  return {
     ...normalizePortValues(source),
     id: nextId,
     name: nextId.toUpperCase(),
   };
-  return next;
 }
 
 export function portFieldsFor(port: Values): Field[] {
-  const currentTech = (port.technology ?? "").trim();
-  const techOptions = [
-    { value: "", label: "(none)" },
-    ...PORT_TECHNOLOGY_OPTIONS,
-    ...(currentTech &&
-    !PORT_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
-      ? [{ value: currentTech, label: currentTech }]
-      : []),
-  ];
-  const phyStandards = phyStandardsForTechnology(currentTech);
-  const currentPhy = (port.phy ?? "").trim();
-  const phyOptions = [
-    { value: "", label: "(none)" },
-    ...phyStandards.map((s) => ({ value: s.value, label: s.label })),
-    ...(currentPhy && !phyStandards.some((s) => s.value === currentPhy)
-      ? [{ value: currentPhy, label: currentPhy }]
-      : []),
-  ];
+  const techOptions = portTechnologyOptions(port.technology);
+  const phyOptions = portPhyOptions(port.technology, port.phy);
   return PORT_KEYS.map((key) => ({
     key,
     label: `port.${key}`,
@@ -189,7 +130,7 @@ export function updatePortField(
   port: Values,
   key: string,
   value: string,
-  initialPort?: Values,
+  savedPort?: Values,
 ): Values {
   const next: Values = { ...port, [key]: value };
   if (key === "technology") {
@@ -212,7 +153,7 @@ export function updatePortField(
         prevDefault !== undefined &&
         (port.max_bandwidth_mbps ?? "").trim() === String(prevDefault)
       ) {
-        next.max_bandwidth_mbps = initialPort?.max_bandwidth_mbps ?? "";
+        next.max_bandwidth_mbps = savedPort?.max_bandwidth_mbps ?? "";
       }
     }
   }

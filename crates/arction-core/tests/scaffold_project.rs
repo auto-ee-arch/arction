@@ -141,6 +141,25 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_zero_warnings
     assert_eq!(report.summary.entities.interfaces, 1);
     assert_eq!(report.summary.entities.function_allocations, 1);
 
+    let loaded = load_project(&target);
+    let project = loaded.project.expect("loaded minimal project");
+    assert_eq!(project.networks.len(), 1);
+    let starter_net = &project.networks[0].item;
+    assert_eq!(starter_net.id, "net-canfd-front");
+    assert_eq!(starter_net.technology.as_deref(), Some("can_fd"));
+    assert_eq!(starter_net.max_bandwidth_mbps, Some(5.0));
+
+    assert_eq!(project.links.len(), 1);
+    let starter_link = &project.links[0].item;
+    assert_eq!(starter_link.id, "link-ccu-zone-front");
+    assert_eq!(starter_link.from_node, "node-ccu");
+    assert_eq!(starter_link.to_node.as_deref(), Some("node-zone-front"));
+    assert_eq!(
+        starter_link.network, None,
+        "direct P2P Ethernet starter link must not attach to a shared bus Network"
+    );
+    assert_eq!(starter_link.max_bandwidth_mbps, Some(1000.0));
+
     let schema_check =
         check_schemas_in_dir(&target.join(".arction/schemas")).expect("check exported schemas");
     assert_eq!(schema_check, SchemaCheckOutcome::UpToDate { count: 7 });

@@ -219,4 +219,52 @@ describe("Manage Communication Ports Modal (Batch Add + Table + Duplicate)", () 
       ).toBeNull();
     });
   });
+
+  it("restores saved port bandwidth by port ID rather than shifted array index after removing an earlier row", async () => {
+    const { backend } = createPortTestBackend();
+    const initialSnap = await backend.openProject("/workspace/ports-test");
+    initialSnap.bundle.model.nodes[0].ports = [
+      {
+        id: "eth0",
+        name: "ETH0",
+        technology: "ethernet",
+        phy: "1000BASE-T1",
+        max_bandwidth_mbps: 1000,
+      },
+      {
+        id: "can0",
+        name: "CAN0",
+        technology: "can_fd",
+        phy: "CAN-FD-5M",
+        max_bandwidth_mbps: 5,
+      },
+    ];
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    fireEvent.click(screen.getByRole("button", { name: /manage ports/i }));
+
+    const dialog = screen.getByRole("dialog", {
+      name: /manage communication ports/i,
+    });
+
+    // Remove the first row (eth0, 1000 Mbps); can0 (5 Mbps) shifts to row index 0
+    const removeBtns = within(dialog).getAllByRole("button", { name: /^remove$/i });
+    fireEvent.click(removeBtns[0]);
+
+    // Clear PHY on the remaining row (can0): bandwidth must stay 5 (can0's saved value), NOT shift to 1000 (eth0's value)
+    fireEvent.change(within(dialog).getByLabelText("Port 1 PHY"), {
+      target: { value: "" },
+    });
+    expect(
+      (
+        within(dialog).getByLabelText(
+          "Port 1 Max Bandwidth (Mbps)",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("5");
+  });
 });

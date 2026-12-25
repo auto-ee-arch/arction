@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import type { Values } from "./authoringFields";
 import {
   PORT_TECHNOLOGY_OPTIONS,
   defaultBandwidthForPhy,
-  phyStandardsForTechnology,
-  type Values,
-} from "./authoringFields";
-import {
   defaultPhyForTechnology,
   defaultPortPrefixForTechnology,
+  phyStandardsForTechnology,
+  portPhyOptions,
+  portTechnologyOptions,
+} from "./communicationCatalog";
+import {
   duplicatePort,
   generateBatchPorts,
   nextPortNumber,
@@ -17,117 +19,156 @@ import {
 
 export interface ManagePortsModalProps {
   nodeId: string;
-  initialPorts: Values[];
-  baselinePorts: Values[];
+  draftPorts: Values[];
+  savedPorts: Values[];
   saveDirectly: boolean;
   busy?: boolean;
   onCommit: (ports: Values[]) => Promise<void>;
   onClose: () => void;
 }
 
+interface BatchFormState {
+  technology: string;
+  phy: string;
+  maxBandwidthMbps: string;
+  count: string;
+  prefix: string;
+  prefixCustomized: boolean;
+  startIndex: string;
+}
+
+function createInitialBatchForm(existingPorts: Values[]): BatchFormState {
+  const technology = "ethernet";
+  const phy = defaultPhyForTechnology(technology);
+  const bw = defaultBandwidthForPhy(phy);
+  const prefix = defaultPortPrefixForTechnology(technology);
+  return {
+    technology,
+    phy,
+    maxBandwidthMbps: bw !== undefined ? String(bw) : "",
+    count: "4",
+    prefix,
+    prefixCustomized: false,
+    startIndex: String(nextPortNumber(existingPorts, prefix)),
+  };
+}
+
 export function ManagePortsModal({
   nodeId,
-  initialPorts,
-  baselinePorts,
+  draftPorts: initialDraftPorts,
+  savedPorts,
   saveDirectly,
   busy = false,
   onCommit,
   onClose,
 }: ManagePortsModalProps) {
   const [draftPorts, setDraftPorts] = useState<Values[]>(() =>
-    initialPorts.map((p) => ({ ...p })),
+    initialDraftPorts.map((p) => ({ ...p })),
   );
-  const [batchTech, setBatchTech] = useState<string>("ethernet");
-  const [batchPhy, setBatchPhy] = useState<string>(() =>
-    defaultPhyForTechnology("ethernet"),
-  );
-  const [batchBw, setBatchBw] = useState<string>(() => {
-    const bw = defaultBandwidthForPhy(defaultPhyForTechnology("ethernet"));
-    return bw !== undefined ? String(bw) : "";
-  });
-  const [batchCount, setBatchCount] = useState<string>("4");
-  const [batchPrefix, setBatchPrefix] = useState<string>(() =>
-    defaultPortPrefixForTechnology("ethernet"),
-  );
-  const [prefixCustomized, setPrefixCustomized] = useState(false);
-  const [batchStart, setBatchStart] = useState<string>(() =>
-    String(nextPortNumber(initialPorts, defaultPortPrefixForTechnology("ethernet"))),
+  const [batchForm, setBatchForm] = useState<BatchFormState>(() =>
+    createInitialBatchForm(initialDraftPorts),
   );
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const isBusy = busy || submitting;
-  const batchPhyOptions = phyStandardsForTechnology(batchTech);
+  const batchPhyOptions = phyStandardsForTechnology(batchForm.technology);
+
+  const savedPortById = useMemo(() => {
+    const map = new Map<string, Values>();
+    for (const saved of savedPorts) {
+      const id = (saved.id ?? "").trim();
+      if (id) map.set(id, saved);
+    }
+    return map;
+  }, [savedPorts]);
+
+  const effectivePrefix = (form: BatchFormState) =>
+    form.prefix.trim() || defaultPortPrefixForTechnology(form.technology);
+
+  const commitPortList = (nextPorts: Values[], nextForm = batchForm) => {
+    setDraftPorts(nextPorts);
+    setBatchForm({
+      ...nextForm,
+      startIndex: String(nextPortNumber(nextPorts, effectivePrefix(nextForm))),
+    });
+    setError(null);
+  };
 
   const handleBatchTechChange = (nextTech: string) => {
-    setBatchTech(nextTech);
     const nextPhy = defaultPhyForTechnology(nextTech);
-    setBatchPhy(nextPhy);
     const nextBw = defaultBandwidthForPhy(nextPhy);
-    setBatchBw(nextBw !== undefined ? String(nextBw) : "");
-    const nextPrefix = prefixCustomized
-      ? batchPrefix
+    const nextPrefix = batchForm.prefixCustomized
+      ? batchForm.prefix
       : defaultPortPrefixForTechnology(nextTech);
-    if (!prefixCustomized) {
-      setBatchPrefix(nextPrefix);
-    }
-    setBatchStart(String(nextPortNumber(draftPorts, nextPrefix)));
+    setBatchForm({
+      ...batchForm,
+      technology: nextTech,
+      phy: nextPhy,
+      maxBandwidthMbps: nextBw !== undefined ? String(nextBw) : "",
+      prefix: nextPrefix,
+      startIndex: String(nextPortNumber(draftPorts, nextPrefix)),
+    });
     setError(null);
   };
 
   const handleBatchPhyChange = (nextPhy: string) => {
-    setBatchPhy(nextPhy);
     const nextBw = defaultBandwidthForPhy(nextPhy);
-    if (nextBw !== undefined) {
-      setBatchBw(String(nextBw));
-    }
+    setBatchForm((prev) => ({
+      ...prev,
+      phy: nextPhy,
+      maxBandwidthMbps: nextBw !== undefined ? String(nextBw) : prev.maxBandwidthMbps,
+    }));
     setError(null);
   };
 
-  const handleBatchAdd = () => {
-    const parsedCount = Number(batchCount);
+  const handleBatchAdd = (countOverride?: number) => {
+    const parsedCount = countOverride ?? Number(batchForm.count);
     if (!Number.isSafeInteger(parsedCount) || parsedCount < 1 || parsedCount > 64) {
       setError("Batch count must be an integer between 1 and 64.");
       return;
     }
-    const parsedStart = Number(batchStart);
+    const parsedStart =
+      countOverride !== undefined
+        ? nextPortNumber(draftPorts, effectivePrefix(batchForm))
+        : Number(batchForm.startIndex);
     if (!Number.isSafeInteger(parsedStart) || parsedStart < 0) {
       setError("Start index must be a non-negative integer.");
       return;
     }
     const added = generateBatchPorts(draftPorts, {
       count: parsedCount,
-      prefix: batchPrefix,
+      prefix: batchForm.prefix,
       startIndex: parsedStart,
-      technology: batchTech,
-      phy: batchPhy,
-      maxBandwidthMbps: batchBw,
+      technology: batchForm.technology,
+      phy: batchForm.phy,
+      maxBandwidthMbps: batchForm.maxBandwidthMbps,
     });
-    const nextPorts = [...draftPorts, ...added];
-    setDraftPorts(nextPorts);
-    const effectivePrefix =
-      batchPrefix.trim() || defaultPortPrefixForTechnology(batchTech);
-    setBatchStart(String(nextPortNumber(nextPorts, effectivePrefix)));
-    setError(null);
+    commitPortList([...draftPorts, ...added]);
   };
 
   const handleDuplicate = (index: number) => {
     const cloned = duplicatePort(draftPorts, draftPorts[index]);
-    const nextPorts = [
+    commitPortList([
       ...draftPorts.slice(0, index + 1),
       cloned,
       ...draftPorts.slice(index + 1),
-    ];
-    setDraftPorts(nextPorts);
-    const effectivePrefix =
-      batchPrefix.trim() || defaultPortPrefixForTechnology(batchTech);
-    setBatchStart(String(nextPortNumber(nextPorts, effectivePrefix)));
+    ]);
+  };
+
+  const updateRowField = (idx: number, key: string, value: string) => {
+    setDraftPorts((prev) =>
+      prev.map((p, i) =>
+        i === idx
+          ? updatePortField(p, key, value, savedPortById.get((p.id ?? "").trim()))
+          : p,
+      ),
+    );
     setError(null);
   };
 
   const handleRemove = (index: number) => {
-    const nextPorts = draftPorts.filter((_, i) => i !== index);
-    setDraftPorts(nextPorts);
+    setDraftPorts((prev) => prev.filter((_, i) => i !== index));
     setError(null);
   };
 
@@ -135,7 +176,6 @@ export function ManagePortsModal({
     if (isBusy) return;
     setError(null);
     try {
-      // Validate ports upfront before committing
       parsePorts(draftPorts);
       setSubmitting(true);
       await onCommit(draftPorts);
@@ -181,7 +221,7 @@ export function ManagePortsModal({
               <select
                 aria-label="Batch Technology"
                 disabled={isBusy}
-                value={batchTech}
+                value={batchForm.technology}
                 onChange={(e) => handleBatchTechChange(e.target.value)}
               >
                 {PORT_TECHNOLOGY_OPTIONS.map((opt) => (
@@ -197,7 +237,7 @@ export function ManagePortsModal({
               <select
                 aria-label="Batch PHY"
                 disabled={isBusy}
-                value={batchPhy}
+                value={batchForm.phy}
                 onChange={(e) => handleBatchPhyChange(e.target.value)}
               >
                 <option value="">(none)</option>
@@ -217,9 +257,12 @@ export function ManagePortsModal({
                   step="any"
                   aria-label="Batch Max Bandwidth (Mbps)"
                   disabled={isBusy}
-                  value={batchBw}
+                  value={batchForm.maxBandwidthMbps}
                   onChange={(e) => {
-                    setBatchBw(e.target.value);
+                    setBatchForm((prev) => ({
+                      ...prev,
+                      maxBandwidthMbps: e.target.value,
+                    }));
                     setError(null);
                   }}
                 />
@@ -237,9 +280,9 @@ export function ManagePortsModal({
                 max={64}
                 aria-label="Batch Count"
                 disabled={isBusy}
-                value={batchCount}
+                value={batchForm.count}
                 onChange={(e) => {
-                  setBatchCount(e.target.value);
+                  setBatchForm((prev) => ({ ...prev, count: e.target.value }));
                   setError(null);
                 }}
               />
@@ -251,12 +294,15 @@ export function ManagePortsModal({
                 type="text"
                 aria-label="Batch ID Prefix"
                 disabled={isBusy}
-                value={batchPrefix}
+                value={batchForm.prefix}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setBatchPrefix(val);
-                  setPrefixCustomized(val.trim().length > 0);
-                  setBatchStart(String(nextPortNumber(draftPorts, val)));
+                  setBatchForm((prev) => ({
+                    ...prev,
+                    prefix: val,
+                    prefixCustomized: val.trim().length > 0,
+                    startIndex: String(nextPortNumber(draftPorts, val)),
+                  }));
                   setError(null);
                 }}
               />
@@ -269,9 +315,9 @@ export function ManagePortsModal({
                 min={0}
                 aria-label="Batch Start Index"
                 disabled={isBusy}
-                value={batchStart}
+                value={batchForm.startIndex}
                 onChange={(e) => {
-                  setBatchStart(e.target.value);
+                  setBatchForm((prev) => ({ ...prev, startIndex: e.target.value }));
                   setError(null);
                 }}
               />
@@ -281,7 +327,7 @@ export function ManagePortsModal({
               type="button"
               className="arction-desktop-btn arction-ports-batch__btn"
               disabled={isBusy}
-              onClick={handleBatchAdd}
+              onClick={() => handleBatchAdd()}
             >
               + Batch Add
             </button>
@@ -304,97 +350,45 @@ export function ManagePortsModal({
                 <span aria-hidden="true" />
               </div>
               {draftPorts.map((port, idx) => {
-                const tech = (port.technology ?? "").trim();
-                const phyStandards = phyStandardsForTechnology(tech);
-                const currentPhy = (port.phy ?? "").trim();
+                const techOptions = portTechnologyOptions(port.technology);
+                const phyOptions = portPhyOptions(port.technology, port.phy);
                 return (
                   <div key={idx} className="arction-ports-table-row">
                     <input
                       aria-label={`Port ${idx + 1} ID`}
                       disabled={isBusy}
                       value={port.id ?? ""}
-                      onChange={(e) => {
-                        setDraftPorts((prev) =>
-                          prev.map((p, i) =>
-                            i === idx
-                              ? updatePortField(p, "id", e.target.value, baselinePorts[i])
-                              : p,
-                          ),
-                        );
-                        setError(null);
-                      }}
+                      onChange={(e) => updateRowField(idx, "id", e.target.value)}
                     />
                     <input
                       aria-label={`Port ${idx + 1} Name`}
                       disabled={isBusy}
                       value={port.name ?? ""}
-                      onChange={(e) => {
-                        setDraftPorts((prev) =>
-                          prev.map((p, i) =>
-                            i === idx
-                              ? updatePortField(p, "name", e.target.value, baselinePorts[i])
-                              : p,
-                          ),
-                        );
-                        setError(null);
-                      }}
+                      onChange={(e) => updateRowField(idx, "name", e.target.value)}
                     />
                     <select
                       aria-label={`Port ${idx + 1} Technology`}
                       disabled={isBusy}
                       value={port.technology ?? ""}
-                      onChange={(e) => {
-                        setDraftPorts((prev) =>
-                          prev.map((p, i) =>
-                            i === idx
-                              ? updatePortField(
-                                  p,
-                                  "technology",
-                                  e.target.value,
-                                  baselinePorts[i],
-                                )
-                              : p,
-                          ),
-                        );
-                        setError(null);
-                      }}
+                      onChange={(e) => updateRowField(idx, "technology", e.target.value)}
                     >
-                      <option value="">(none)</option>
-                      {PORT_TECHNOLOGY_OPTIONS.map((opt) => (
+                      {techOptions.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
                       ))}
-                      {tech &&
-                        !PORT_TECHNOLOGY_OPTIONS.some((o) => o.value === tech) && (
-                          <option value={tech}>{tech}</option>
-                        )}
                     </select>
                     <select
                       aria-label={`Port ${idx + 1} PHY`}
                       disabled={isBusy}
                       value={port.phy ?? ""}
-                      onChange={(e) => {
-                        setDraftPorts((prev) =>
-                          prev.map((p, i) =>
-                            i === idx
-                              ? updatePortField(p, "phy", e.target.value, baselinePorts[i])
-                              : p,
-                          ),
-                        );
-                        setError(null);
-                      }}
+                      onChange={(e) => updateRowField(idx, "phy", e.target.value)}
                     >
-                      <option value="">(none)</option>
-                      {phyStandards.map((std) => (
-                        <option key={std.value} value={std.value}>
-                          {std.label}
+                      {phyOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
                         </option>
                       ))}
-                      {currentPhy &&
-                        !phyStandards.some((s) => s.value === currentPhy) && (
-                          <option value={currentPhy}>{currentPhy}</option>
-                        )}
                     </select>
                     <div className="arction-wizard-unit-field">
                       <input
@@ -403,21 +397,9 @@ export function ManagePortsModal({
                         aria-label={`Port ${idx + 1} Max Bandwidth (Mbps)`}
                         disabled={isBusy}
                         value={port.max_bandwidth_mbps ?? ""}
-                        onChange={(e) => {
-                          setDraftPorts((prev) =>
-                            prev.map((p, i) =>
-                              i === idx
-                                ? updatePortField(
-                                    p,
-                                    "max_bandwidth_mbps",
-                                    e.target.value,
-                                    baselinePorts[i],
-                                  )
-                                : p,
-                            ),
-                          );
-                          setError(null);
-                        }}
+                        onChange={(e) =>
+                          updateRowField(idx, "max_bandwidth_mbps", e.target.value)
+                        }
                       />
                       <span className="arction-wizard-unit-tag" aria-hidden="true">
                         Mbps
@@ -459,25 +441,7 @@ export function ManagePortsModal({
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
             disabled={isBusy}
-            onClick={() => {
-              const added = generateBatchPorts(draftPorts, {
-                count: 1,
-                prefix: batchPrefix,
-                startIndex: nextPortNumber(
-                  draftPorts,
-                  batchPrefix.trim() || defaultPortPrefixForTechnology(batchTech),
-                ),
-                technology: batchTech,
-                phy: batchPhy,
-                maxBandwidthMbps: batchBw,
-              });
-              const nextPorts = [...draftPorts, ...added];
-              setDraftPorts(nextPorts);
-              const effectivePrefix =
-                batchPrefix.trim() || defaultPortPrefixForTechnology(batchTech);
-              setBatchStart(String(nextPortNumber(nextPorts, effectivePrefix)));
-              setError(null);
-            }}
+            onClick={() => handleBatchAdd(1)}
           >
             + Add Single Port
           </button>

@@ -246,6 +246,74 @@ function buildStarterPowerDraw(
   return draw;
 }
 
+export interface PlannedFileTreeNode {
+  name: string;
+  path: string;
+  kind: "dir" | "file";
+  children: PlannedFileTreeNode[];
+}
+
+export function buildPlannedFileTree(paths: string[]): PlannedFileTreeNode[] {
+  interface MutableDir {
+    name: string;
+    path: string;
+    dirs: Map<string, MutableDir>;
+    files: Map<string, string>;
+  }
+
+  const root: MutableDir = {
+    name: "",
+    path: "",
+    dirs: new Map(),
+    files: new Map(),
+  };
+
+  for (const raw of paths) {
+    const normalized = raw.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!normalized) continue;
+    const segments = normalized.split("/").filter(Boolean);
+    let cursor = root;
+    let prefix = "";
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      prefix = prefix ? `${prefix}/${seg}` : seg;
+      const isLeaf = i === segments.length - 1;
+      if (isLeaf) {
+        cursor.files.set(seg, prefix);
+      } else {
+        let next = cursor.dirs.get(seg);
+        if (!next) {
+          next = { name: seg, path: prefix, dirs: new Map(), files: new Map() };
+          cursor.dirs.set(seg, next);
+        }
+        cursor = next;
+      }
+    }
+  }
+
+  const toNodes = (dir: MutableDir): PlannedFileTreeNode[] => {
+    const dirNodes: PlannedFileTreeNode[] = Array.from(dir.dirs.values())
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((child) => ({
+        name: child.name,
+        path: child.path,
+        kind: "dir",
+        children: toNodes(child),
+      }));
+    const fileNodes: PlannedFileTreeNode[] = Array.from(dir.files.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, filePath]) => ({
+        name,
+        path: filePath,
+        kind: "file",
+        children: [],
+      }));
+    return [...dirNodes, ...fileNodes];
+  };
+
+  return toNodes(root);
+}
+
 export function buildInitProjectRequest(state: InitWizardState): InitProjectRequest {
   const targetDir = resolveTargetDir(state.targetDir, state.subfolder);
   const powerModes = state.powerModes

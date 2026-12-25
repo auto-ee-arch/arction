@@ -3,6 +3,7 @@ import type { NodeKind } from "@arction/ui";
 import { NETWORK_TECHNOLOGY_OPTIONS } from "./authoringFields";
 import {
   buildInitProjectRequest,
+  buildPlannedFileTree,
   createInitialWizardState,
   defaultMinimalNetworks,
   defaultMinimalNodes,
@@ -12,6 +13,7 @@ import {
   slugifyProjectId,
   VEHICLE_DOMAIN_PRESETS,
   type InitWizardState,
+  type PlannedFileTreeNode,
 } from "./initWizardState";
 import {
   formatDesktopError,
@@ -33,6 +35,43 @@ export interface NewProjectWizardModalProps {
   backend: DesktopBackend;
   onCreateProject: (request: InitProjectRequest) => Promise<void>;
   onClose: () => void;
+}
+
+function PlannedFileTreeList({
+  nodes,
+  root = false,
+}: {
+  nodes: PlannedFileTreeNode[];
+  root?: boolean;
+}) {
+  return (
+    <ul
+      className={
+        root
+          ? "arction-wizard-tree arction-mono"
+          : "arction-wizard-tree__children"
+      }
+      role={root ? "tree" : "group"}
+      aria-label={root ? "Planned Files" : undefined}
+    >
+      {nodes.map((node) => (
+        <li
+          key={node.path}
+          role="treeitem"
+          aria-expanded={node.kind === "dir" ? true : undefined}
+          data-path={node.path}
+          className={`arction-wizard-tree__node arction-wizard-tree__node--${node.kind}`}
+        >
+          <span className="arction-wizard-tree__label" title={node.path}>
+            {node.kind === "dir" ? `${node.name}/` : node.name}
+          </span>
+          {node.kind === "dir" && node.children.length > 0 && (
+            <PlannedFileTreeList nodes={node.children} />
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function NewProjectWizardModal({
@@ -166,21 +205,29 @@ export function NewProjectWizardModal({
         </div>
 
         <ol className="arction-wizard-stepper" aria-label="Wizard steps">
-          {STEPS.map((s) => (
-            <li
-              key={s.id}
-              className={`arction-wizard-stepper__item${
-                s.id === step
-                  ? " arction-wizard-stepper__item--active"
-                  : s.id < step
-                    ? " arction-wizard-stepper__item--done"
-                    : ""
-              }`}
-            >
-              <span className="arction-wizard-stepper__num">{s.id}</span>
-              <span>{s.title}</span>
-            </li>
-          ))}
+          {STEPS.map((s) => {
+            const stepDisabled = creating || (s.id > 1 && !canAdvanceFromStep1);
+            return (
+              <li key={s.id} className="arction-wizard-stepper__slot">
+                <button
+                  type="button"
+                  className={`arction-wizard-stepper__item${
+                    s.id === step
+                      ? " arction-wizard-stepper__item--active"
+                      : s.id < step
+                        ? " arction-wizard-stepper__item--done"
+                        : ""
+                  }`}
+                  aria-current={s.id === step ? "step" : undefined}
+                  disabled={stepDisabled}
+                  onClick={() => setStep(s.id)}
+                >
+                  <span className="arction-wizard-stepper__num">{s.id}</span>
+                  <span>{s.title}</span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
 
         <div className="arction-wizard-body">
@@ -1180,11 +1227,10 @@ export function NewProjectWizardModal({
 
                   <div>
                     <h4>Planned Files ({preview.planned_files.length})</h4>
-                    <ul className="arction-wizard-files arction-mono">
-                      {preview.planned_files.map((file) => (
-                        <li key={file}>{file}</li>
-                      ))}
-                    </ul>
+                    <PlannedFileTreeList
+                      nodes={buildPlannedFileTree(preview.planned_files)}
+                      root
+                    />
                   </div>
                 </>
               )}

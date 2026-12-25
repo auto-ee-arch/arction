@@ -235,7 +235,22 @@ describe("New Project 5-Step Initialization Wizard", () => {
     });
 
     expect(await within(dialog).findByText("arction.yaml")).toBeTruthy();
-    expect(within(dialog).getByText(".github/CODEOWNERS")).toBeTruthy();
+    const fileTree = within(dialog).getByRole("tree", { name: /planned files/i });
+    expect(within(fileTree).getByText(".github/")).toBeTruthy();
+    expect(within(fileTree).getByText("CODEOWNERS")).toBeTruthy();
+    expect(within(fileTree).getByText(".arction/")).toBeTruthy();
+    expect(within(fileTree).getByText("schemas/")).toBeTruthy();
+    expect(within(fileTree).getByText("arction.schema.json")).toBeTruthy();
+
+    // Direct jump back to Step 2 via stepper button and straight back to Step 5
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /2\s*teams & domains/i }),
+    );
+    expect(within(dialog).getByText(/step 2 of 5: teams & domains/i)).toBeTruthy();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    expect(await within(dialog).findByText("arction.yaml")).toBeTruthy();
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: /create & open project/i }),
@@ -274,16 +289,27 @@ describe("New Project 5-Step Initialization Wizard", () => {
     );
     const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
 
+    // Step 1: Step buttons 2..5 stay disabled until Target Directory is filled
+    expect(
+      (
+        within(dialog).getByRole("button", {
+          name: /5\s*review & create/i,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
     // Step 1: Select blank template
     fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
       target: { value: "/tmp/existing-repo" },
     });
     fireEvent.click(within(dialog).getByLabelText(/blank/i));
-    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
 
-    // Step 2 -> Step 3 -> Step 4
-    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
-    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
+    // Jump directly to Step 4 via stepper button to confirm blank physical backbone is empty
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: /4\s*initial physical backbone/i,
+      }),
+    );
 
     // Step 4 is empty & skippable for blank
     expect(within(dialog).queryByDisplayValue("node-ccu")).toBeNull();

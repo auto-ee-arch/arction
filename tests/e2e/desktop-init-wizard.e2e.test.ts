@@ -219,10 +219,19 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       );
       await wizard.getByRole("button", { name: "Next" }).click();
 
-      // Step 5: Review & Create
+      // Step 5: Review & Create -> verify hierarchical Planned Files tree & direct stepper jump
       await wizard.getByTestId("wizard-review-step").waitFor();
-      await wizard.getByText(".github/CODEOWNERS", { exact: true }).waitFor();
-      await wizard.getByText(".gitignore", { exact: true }).waitFor();
+      const plannedTree = wizard.getByRole("tree", { name: "Planned Files" });
+      await plannedTree.getByText(".github/", { exact: true }).waitFor();
+      await plannedTree.getByText("CODEOWNERS", { exact: true }).waitFor();
+      await plannedTree.getByText(".gitignore", { exact: true }).waitFor();
+
+      // Jump directly to Step 2 via stepper button and straight back to Step 5
+      await wizard.getByRole("button", { name: /2\s*Teams & Domains/i }).click();
+      await wizard.getByText("Step 2 of 5: Teams & Domains").waitFor();
+      await wizard.getByRole("button", { name: /5\s*Review & Create/i }).click();
+      await wizard.getByTestId("wizard-review-step").waitFor();
+
       await wizard.getByRole("button", { name: "Create & Open Project" }).click();
       await wizard.waitFor({ state: "detached" });
 
@@ -267,9 +276,10 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         name: "New Architecture Project",
       });
       await conflictWizard.getByLabel("Target Directory").fill(projectDir);
-      for (let i = 0; i < 4; i += 1) {
-        await conflictWizard.getByRole("button", { name: "Next" }).click();
-      }
+      // Jump straight to Step 5 via clickable stepper
+      await conflictWizard
+        .getByRole("button", { name: /5\s*Review & Create/i })
+        .click();
       const alert = conflictWizard.getByRole("alert");
       await alert.waitFor();
       expect(await alert.textContent()).toContain("arction.yaml");

@@ -63,6 +63,8 @@ function createFakeBackend(options: {
     getInitialProjectPath: vi.fn(async () => options.initialPath ?? null),
     pickProjectDirectory: vi.fn(async () => options.pickedPath ?? null),
     openProject: openProjectMock,
+    previewInitProject: vi.fn(),
+    initProject: vi.fn(),
     reloadProject: reloadProjectMock,
     listGitRefs: vi.fn(async () => ["HEAD", "main"]),
     previewImpact: vi.fn(),

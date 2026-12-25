@@ -158,14 +158,14 @@ fn build_minimal_layers(
 
     let networks = request.networks.clone().unwrap_or_else(|| {
         vec![Network {
-            id: "net-eth-backbone".to_string(),
-            name: "Automotive Ethernet Backbone".to_string(),
-            technology: Some("ethernet".to_string()),
+            id: "net-canfd-front".to_string(),
+            name: "Front CAN-FD Bus".to_string(),
+            technology: Some("can_fd".to_string()),
             topology: None,
-            max_bandwidth_mbps: Some(1000.0),
+            max_bandwidth_mbps: Some(5.0),
             domain: ownership.domain.clone(),
             owner: ownership.owner.clone(),
-            description: Some("Primary zonal Ethernet communication backbone".to_string()),
+            description: Some("Starter front-zone shared CAN-FD bus".to_string()),
         }]
     });
 
@@ -175,7 +175,7 @@ fn build_minimal_layers(
             name: "12V Primary Power Rail".to_string(),
             voltage_v: 12.0,
             max_current_a: Some(100.0),
-            max_power_w: Some(1200.0),
+            max_power_w: None,
             mode_limits: BTreeMap::new(),
             domain: ownership.domain.clone(),
             owner: ownership.owner.clone(),
@@ -183,7 +183,7 @@ fn build_minimal_layers(
         }]
     });
 
-    let links = build_starter_links(&nodes, &networks, &ownership);
+    let links = build_starter_links(&nodes, &ownership);
     let power_channels = build_starter_power_channels(&nodes, &power_rails, &ownership);
     let (functions, interfaces, function_allocations) =
         build_starter_logical_and_allocations(&nodes, &ownership);
@@ -206,11 +206,7 @@ fn build_minimal_layers(
     }
 }
 
-fn build_starter_links(
-    nodes: &[Node],
-    networks: &[Network],
-    ownership: &DefaultOwnership,
-) -> Vec<Link> {
+fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link> {
     let from = nodes
         .iter()
         .find(|n| n.id == "node-ccu")
@@ -226,12 +222,6 @@ fn build_starter_links(
         return Vec::new();
     };
 
-    let network = networks
-        .iter()
-        .find(|n| n.id == "net-eth-backbone")
-        .or_else(|| networks.first())
-        .map(|n| n.id.clone());
-
     vec![Link {
         id: "link-ccu-zone-front".to_string(),
         name: format!("{} to {} Link", from_node.name, to_node.name),
@@ -239,11 +229,11 @@ fn build_starter_links(
         from_port: None,
         to_node: Some(to_node.id.clone()),
         to_port: None,
-        network,
+        network: None,
         max_bandwidth_mbps: Some(1000.0),
         domain: ownership.domain.clone(),
         owner: ownership.owner.clone(),
-        description: Some("Starter communication link between physical Nodes".to_string()),
+        description: Some("Starter point-to-point Ethernet link between physical Nodes".to_string()),
     }]
 }
 

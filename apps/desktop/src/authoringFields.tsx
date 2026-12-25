@@ -1,7 +1,12 @@
 import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
+import {
+  BUS_NETWORK_TECHNOLOGY_OPTIONS,
+  NODE_KIND_OPTIONS,
+  type SelectOption,
+} from "./communicationCatalog";
 
 export type Values = Record<string, string>;
-type Option = { value: string; label: string };
+type Option = SelectOption;
 export interface Field {
   key: string;
   path: string[];
@@ -38,6 +43,7 @@ function quantity(key: string, positive = true, max?: number): Field {
 const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
+
 export const rateKeys = {
   signal: ["payload_bytes", "rate_hz", "overhead_factor", "bandwidth_mbps"],
   service: ["avg_mbps", "peak_mbps"],
@@ -179,8 +185,7 @@ export function fieldsFor(
       break;
     case "Node":
       result = [
-        name, select("kind", choices("central_compute", "zone_controller", "ecu",
-          "gateway", "switch", "sensor", "actuator", "pdu"), true),
+        name, select("kind", choices(...NODE_KIND_OPTIONS), true),
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
@@ -188,10 +193,24 @@ export function fieldsFor(
         ...compute("compute_capacity"), description,
       ];
       break;
-    case "Network":
-      result = [name, field("technology"), select("topology", choices("bus", "switched", "point_to_point")),
-        quantity("max_bandwidth_mbps"), ...ownership, description];
+    case "Network": {
+      const currentTech = (values.technology ?? "").trim();
+      const techOptions: Option[] =
+        !creating &&
+        currentTech &&
+        !BUS_NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
+          ? [...BUS_NETWORK_TECHNOLOGY_OPTIONS, { value: currentTech, label: currentTech }]
+          : [...BUS_NETWORK_TECHNOLOGY_OPTIONS];
+      result = [
+        name,
+        select("technology", techOptions),
+        select("topology", creating ? choices("bus") : choices("bus", "switched", "point_to_point")),
+        quantity("max_bandwidth_mbps"),
+        ...ownership,
+        description,
+      ];
       break;
+    }
     case "PowerRail":
       result = [name, field("voltage_v", "number", { positive: true, required: true }),
         ...capacity, ...limits, ...ownership, description];
@@ -292,6 +311,51 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
     throw new Error("A PowerChannel cannot supply its own source.");
   }
   return parsed;
+}
+
+export function assertExclusivePowerDraw(
+  fields: Field[],
+  parsed: Record<string, unknown>,
+  mode: string,
+): void {
+  const filled = fields.filter(
+    (f) =>
+      f.path[0] === "power_draw" &&
+      f.path[1] === mode &&
+      parsed[f.key] !== undefined,
+  );
+  if (filled.length > 1) {
+    throw new Error(`Choose either power_w or current_a for ${mode}.`);
+  }
+}
+
+export function buildEntityPayload(fields: Field[], values: Values): Record<string, unknown> {
+  const flat = parseValues(fields, values);
+  const powerDrawModes = new Set<string>();
+  for (const spec of fields) {
+    if (spec.path[0] === "power_draw" && spec.path.length === 3) {
+      powerDrawModes.add(spec.path[1]);
+    }
+  }
+  for (const mode of powerDrawModes) {
+    assertExclusivePowerDraw(fields, flat, mode);
+  }
+
+  const payload: Record<string, unknown> = {};
+  for (const spec of fields) {
+    const value = flat[spec.key];
+    if (value === undefined) continue;
+    let cursor = payload;
+    for (let i = 0; i < spec.path.length - 1; i += 1) {
+      const segment = spec.path[i];
+      if (!cursor[segment] || typeof cursor[segment] !== "object") {
+        cursor[segment] = {};
+      }
+      cursor = cursor[segment] as Record<string, unknown>;
+    }
+    cursor[spec.path[spec.path.length - 1]] = value;
+  }
+  return payload;
 }
 
 export function Fields({ fields, values, busy, onChange }: {

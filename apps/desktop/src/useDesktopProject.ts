@@ -13,12 +13,14 @@ import {
   type DesktopProjectSnapshot,
   type DesktopReloadEvent,
   type GitStatus,
+  type InitProjectRequest,
   type IpcFieldPatch,
 } from "./ipc";
 
 export interface UseDesktopProjectOptions {
   backend: DesktopBackend;
-  onProjectOpened: () => void;
+  onProjectOpened: (snapshot: DesktopProjectSnapshot) => void;
+  onProjectInitialized?: (snapshot: DesktopProjectSnapshot) => void;
   onEntityCreated: (entityId: string) => void;
   onEntityDeleted: (entityId: string) => void;
 }
@@ -26,6 +28,7 @@ export interface UseDesktopProjectOptions {
 export function useDesktopProject({
   backend,
   onProjectOpened,
+  onProjectInitialized,
   onEntityCreated,
   onEntityDeleted,
 }: UseDesktopProjectOptions) {
@@ -45,16 +48,18 @@ export function useDesktopProject({
   const openRequestSeqRef = useRef<number>(0);
   const callbacksRef = useRef({
     onProjectOpened,
+    onProjectInitialized,
     onEntityCreated,
     onEntityDeleted,
   });
   useLayoutEffect(() => {
     callbacksRef.current = {
       onProjectOpened,
+      onProjectInitialized,
       onEntityCreated,
       onEntityDeleted,
     };
-  }, [onProjectOpened, onEntityCreated, onEntityDeleted]);
+  }, [onProjectOpened, onProjectInitialized, onEntityCreated, onEntityDeleted]);
 
   const commitProjectSnapshot = useCallback(
     (nextSnapshot: DesktopProjectSnapshot) => {
@@ -100,20 +105,20 @@ export function useDesktopProject({
     [],
   );
 
-  const openProjectAtPath = useCallback(
-    async (projectPath: string) => {
-      const trimmed = projectPath.trim();
-      if (!trimmed) {
-        return;
-      }
+  const runProjectTransition = useCallback(
+    async (
+      loadSnapshot: () => Promise<DesktopProjectSnapshot>,
+      options: {
+        errorMode: "state" | "throw";
+        onCommitted?: (nextSnapshot: DesktopProjectSnapshot) => void;
+      },
+    ) => {
       const requestId = ++openRequestSeqRef.current;
-      setPathInput(trimmed);
       setLoading(true);
       setOpenError(null);
       setReloadError(null);
-
       try {
-        const nextSnapshot = await backend.openProject(trimmed);
+        const nextSnapshot = await loadSnapshot();
         if (requestId !== openRequestSeqRef.current) {
           return;
         }
@@ -121,19 +126,50 @@ export function useDesktopProject({
         setPathInput(nextSnapshot.project_path);
         setLastChangedPaths([]);
         setAuthoringError(null);
-        callbacksRef.current.onProjectOpened();
+        callbacksRef.current.onProjectOpened(nextSnapshot);
+        options.onCommitted?.(nextSnapshot);
       } catch (err: unknown) {
-        if (requestId !== openRequestSeqRef.current) {
-          return;
+        if (options.errorMode === "throw") {
+          throw new Error(formatDesktopError(err).message);
         }
-        setOpenError(formatDesktopError(err));
+        if (requestId === openRequestSeqRef.current) {
+          setOpenError(formatDesktopError(err));
+        }
       } finally {
         if (requestId === openRequestSeqRef.current) {
           setLoading(false);
         }
       }
     },
-    [backend, commitProjectSnapshot],
+    [commitProjectSnapshot],
+  );
+
+  const openProjectAtPath = useCallback(
+    async (projectPath: string) => {
+      const trimmed = projectPath.trim();
+      if (!trimmed) {
+        return;
+      }
+      setPathInput(trimmed);
+      await runProjectTransition(() => backend.openProject(trimmed), {
+        errorMode: "state",
+      });
+    },
+    [backend, runProjectTransition],
+  );
+
+  const handleInitProject = useCallback(
+    async (request: InitProjectRequest) => {
+      await runProjectTransition(
+        async () => (await backend.initProject(request)).snapshot,
+        {
+          errorMode: "throw",
+          onCommitted: (initializedSnapshot) =>
+            callbacksRef.current.onProjectInitialized?.(initializedSnapshot),
+        },
+      );
+    },
+    [backend, runProjectTransition],
   );
 
   const handlePickFolder = useCallback(async () => {
@@ -321,6 +357,7 @@ export function useDesktopProject({
     modelRevision,
     previewRevision,
     openProjectAtPath,
+    handleInitProject,
     handlePickFolder,
     handleManualReload,
     handlePatchFields,

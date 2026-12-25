@@ -7,6 +7,7 @@ export interface DesktopEmptyStateProps {
   openError: DesktopErrorDisplay | null;
   onPathInputChange: (value: string) => void;
   onPickFolder: () => void;
+  onNewProject: () => void;
   onSubmitPath: (event: FormEvent<HTMLFormElement>) => void;
 }
 
@@ -16,6 +17,7 @@ export function DesktopEmptyState({
   openError,
   onPathInputChange,
   onPickFolder,
+  onNewProject,
   onSubmitPath,
 }: DesktopEmptyStateProps) {
   return (
@@ -25,10 +27,18 @@ export function DesktopEmptyState({
         Browse all four interactive views, quantitative Budgets, diagnostics,
         and live YAML updates 100% offline with zero telemetry.
       </p>
-      <div>
+      <div className="arction-desktop-empty__actions">
         <button
           type="button"
           className="arction-desktop-btn"
+          onClick={onNewProject}
+          disabled={loading}
+        >
+          New Project…
+        </button>
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
           onClick={onPickFolder}
           disabled={loading}
         >

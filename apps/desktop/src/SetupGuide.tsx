@@ -1,0 +1,254 @@
+import type { ArctionViewId, PagesModelBundle } from "@arction/ui";
+import type { EntityDraftKind } from "./EntityComposerModal";
+
+const STORAGE_PREFIX = "arction:setup-guide:dismissed:";
+const INITIALIZED_PREFIX = "arction:setup-guide:initialized:";
+
+export function isSetupGuideDismissed(projectPath: string): boolean {
+  try {
+    return window.localStorage.getItem(`${STORAGE_PREFIX}${projectPath}`) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setSetupGuideDismissed(projectPath: string, dismissed: boolean): void {
+  try {
+    const key = `${STORAGE_PREFIX}${projectPath}`;
+    if (dismissed) {
+      window.localStorage.setItem(key, "true");
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage unavailability in restricted environments.
+  }
+}
+
+export function markProjectInitialized(projectPath: string): void {
+  try {
+    window.localStorage.setItem(`${INITIALIZED_PREFIX}${projectPath}`, "true");
+    window.localStorage.removeItem(`${STORAGE_PREFIX}${projectPath}`);
+  } catch {
+    // Ignore storage unavailability in restricted environments.
+  }
+}
+
+export function shouldAutoOpenSetupGuide(
+  projectPath: string,
+  bundle: PagesModelBundle,
+): boolean {
+  try {
+    const wasInitialized =
+      window.localStorage.getItem(`${INITIALIZED_PREFIX}${projectPath}`) === "true";
+    return (
+      wasInitialized &&
+      !isSetupGuideDismissed(projectPath) &&
+      !isSetupComplete(bundle)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface SetupMilestone {
+  id:
+    | "governance"
+    | "nodes"
+    | "communication"
+    | "power"
+    | "logical"
+    | "allocations"
+    | "validation";
+  stepNumber: number;
+  title: string;
+  summary: string;
+  done: boolean;
+  targetView?: ArctionViewId;
+  primaryKind?: EntityDraftKind;
+  quickActions?: ReadonlyArray<{ label: string; kind: EntityDraftKind }>;
+}
+
+export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
+  const m = bundle.model;
+  const zeroErrors = bundle.summary.errors === 0 && bundle.status !== "error";
+
+  return [
+    {
+      id: "governance",
+      stepNumber: 1,
+      title: "Governance",
+      summary: `${m.teams.length} Teams · ${m.domains.length} Domains`,
+      done: m.teams.length > 0 && m.domains.length > 0,
+      primaryKind: m.teams.length === 0 ? "team" : "domain",
+      quickActions: [
+        { label: "+ Team", kind: "team" },
+        { label: "+ Domain", kind: "domain" },
+      ],
+    },
+    {
+      id: "nodes",
+      stepNumber: 2,
+      title: "Physical Nodes",
+      summary: `${m.nodes.length} Nodes`,
+      done: m.nodes.length > 0,
+      targetView: "communication",
+      primaryKind: "node",
+    },
+    {
+      id: "communication",
+      stepNumber: 3,
+      title: "Communication",
+      summary: `${m.links.length} Links · ${m.networks.length} Bus Networks`,
+      done: m.links.length > 0,
+      targetView: "communication",
+      primaryKind: "link",
+      quickActions: [
+        { label: "+ Link", kind: "link" },
+        { label: "+ Bus Network", kind: "network" },
+      ],
+    },
+    {
+      id: "power",
+      stepNumber: 4,
+      title: "Power",
+      summary: `${m.power_rails.length} Rails · ${m.power_channels.length} Channels`,
+      done: m.power_rails.length > 0 && m.power_channels.length > 0,
+      targetView: "power",
+      primaryKind: m.power_rails.length === 0 ? "power_rail" : "power_channel",
+      quickActions: [
+        { label: "+ Rail", kind: "power_rail" },
+        { label: "+ Channel", kind: "power_channel" },
+      ],
+    },
+    {
+      id: "logical",
+      stepNumber: 5,
+      title: "Logical",
+      summary: `${m.functions.length} Functions · ${m.interfaces.length} Interfaces`,
+      done: m.functions.length > 0 && m.interfaces.length > 0,
+      targetView: "logical",
+      primaryKind: m.functions.length === 0 ? "logical_function" : "interface",
+      quickActions: [
+        { label: "+ Function", kind: "logical_function" },
+        { label: "+ Interface", kind: "interface" },
+      ],
+    },
+    {
+      id: "allocations",
+      stepNumber: 6,
+      title: "Allocations",
+      summary: `${m.function_allocations.length} Allocations`,
+      done: m.function_allocations.length > 0,
+      targetView: "allocation",
+      primaryKind: "function_allocation",
+    },
+    {
+      id: "validation",
+      stepNumber: 7,
+      title: "Zero Errors",
+      summary: zeroErrors
+        ? bundle.summary.warnings > 0
+          ? `0 errors · ${bundle.summary.warnings} warnings`
+          : "0 errors · Clean"
+        : `${bundle.summary.errors} error(s)`,
+      done: zeroErrors,
+    },
+  ];
+}
+
+export function isSetupComplete(bundle: PagesModelBundle): boolean {
+  return computeSetupMilestones(bundle).every((m) => m.done);
+}
+
+export interface SetupGuideProps {
+  model: PagesModelBundle;
+  busy?: boolean;
+  onTriggerStep: (
+    view: ArctionViewId | undefined,
+    kind: EntityDraftKind | undefined,
+  ) => void;
+  onDismiss: () => void;
+}
+
+export function SetupGuide({
+  model,
+  busy = false,
+  onTriggerStep,
+  onDismiss,
+}: SetupGuideProps) {
+  const milestones = computeSetupMilestones(model);
+  const completedCount = milestones.filter((m) => m.done).length;
+
+  return (
+    <section
+      className="arction-setup-guide"
+      aria-label="Setup Guide"
+      data-testid="setup-guide"
+    >
+      <div className="arction-setup-guide__header">
+        <div className="arction-setup-guide__title">
+          <strong>Setup Guide</strong>
+          <span
+            className="arction-setup-guide__progress"
+            data-testid="setup-guide-progress"
+          >
+            {completedCount} / {milestones.length} complete
+          </span>
+          <span className="arction-muted">
+            Computed live from your model · Click any milestone to author that layer
+          </span>
+        </div>
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+          onClick={onDismiss}
+        >
+          Dismiss
+        </button>
+      </div>
+
+      <ol className="arction-setup-guide__steps">
+        {milestones.map((step) => (
+          <li
+            key={step.id}
+            className={`arction-setup-guide__item${
+              step.done ? " arction-setup-guide__item--done" : ""
+            }`}
+          >
+            <button
+              type="button"
+              className="arction-setup-guide__step-btn"
+              data-testid={`setup-step-${step.id}`}
+              disabled={busy}
+              onClick={() => onTriggerStep(step.targetView, step.primaryKind)}
+            >
+              <span className="arction-setup-guide__badge" aria-hidden="true">
+                {step.done ? "✓" : step.stepNumber}
+              </span>
+              <span className="arction-setup-guide__copy">
+                <span className="arction-setup-guide__name">{step.title}</span>
+                <span className="arction-setup-guide__summary">{step.summary}</span>
+              </span>
+            </button>
+            {step.quickActions && (
+              <div className="arction-setup-guide__quick">
+                {step.quickActions.map((qa) => (
+                  <button
+                    key={qa.kind}
+                    type="button"
+                    className="arction-setup-guide__quick-btn"
+                    disabled={busy}
+                    onClick={() => onTriggerStep(step.targetView, qa.kind)}
+                  >
+                    {qa.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

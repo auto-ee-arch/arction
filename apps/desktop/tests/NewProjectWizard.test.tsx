@@ -155,8 +155,10 @@ describe("New Project 5-Step Initialization Wizard", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
 
-    // Step 2: Teams & Domains + vehicle domain presets
+    // Step 2: Teams & Domains + vehicle domain presets + visible column headers
     expect(within(dialog).getByText(/step 2 of 5: teams & domains/i)).toBeTruthy();
+    expect(within(dialog).getByText("GitHub Team (optional)")).toBeTruthy();
+    expect(within(dialog).getByText("Default Owner")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: /\+ adas/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: /\+ cockpit/i }));
     expect(within(dialog).getByDisplayValue("domain-adas")).toBeTruthy();
@@ -193,7 +195,12 @@ describe("New Project 5-Step Initialization Wizard", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
 
-    // Step 4: Initial Physical Backbone (pre-populated for minimal; excludes LogicalFunctions/relations)
+    // Step 4: Initial Physical Backbone (pre-populated for minimal; excludes LogicalFunctions/relations; shows column headers & units)
+    expect(within(dialog).getByText("Kind")).toBeTruthy();
+    expect(within(dialog).getAllByText("Voltage (V)").length).toBe(2);
+    expect(within(dialog).getByText("Technology")).toBeTruthy();
+    expect(within(dialog).getByText("Max Bandwidth (Mbps)")).toBeTruthy();
+    expect(within(dialog).getByText("Max Current (A)")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("node-ccu")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("net-eth-backbone")).toBeTruthy();
     expect(within(dialog).getByDisplayValue("rail-12v")).toBeTruthy();

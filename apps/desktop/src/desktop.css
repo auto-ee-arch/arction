@@ -673,13 +673,57 @@
 
 .arction-wizard-item-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1.25fr) 68px;
   gap: 6px;
   align-items: center;
 }
 
 .arction-wizard-item-row--wide {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.7fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr) 68px;
+}
+
+.arction-wizard-col-headers {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--arction-muted);
+  margin-bottom: -4px;
+  padding: 0 2px;
+}
+
+.arction-wizard-unit-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  background: var(--arction-bg);
+  border: 1px solid var(--arction-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.arction-wizard-unit-field:focus-within {
+  border-color: var(--arction-accent);
+}
+
+.arction-wizard-unit-field input {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.arction-wizard-unit-field input:focus {
+  outline: none;
+}
+
+.arction-wizard-unit-tag {
+  padding: 0 7px;
+  font-size: 11px;
+  font-family: var(--arction-font-mono);
+  color: var(--arction-muted);
+  border-left: 1px solid var(--arction-border);
+  user-select: none;
+  flex-shrink: 0;
 }
 
 .arction-wizard-item-row input,

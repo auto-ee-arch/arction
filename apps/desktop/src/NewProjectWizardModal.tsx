@@ -364,6 +364,14 @@ export function NewProjectWizardModal({
                   + Add Team
                 </button>
               </div>
+              {state.teams.length > 0 && (
+                <div className="arction-wizard-item-row arction-wizard-col-headers">
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>GitHub Team (optional)</span>
+                  <span aria-hidden="true" />
+                </div>
+              )}
               {state.teams.map((team, idx) => (
                 <div key={idx} className="arction-wizard-item-row">
                   <input
@@ -473,6 +481,14 @@ export function NewProjectWizardModal({
                 })}
               </div>
 
+              {state.domains.length > 0 && (
+                <div className="arction-wizard-item-row arction-wizard-col-headers">
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>Default Owner</span>
+                  <span aria-hidden="true" />
+                </div>
+              )}
               {state.domains.map((domain, idx) => (
                 <div key={idx} className="arction-wizard-item-row">
                   <input
@@ -749,6 +765,15 @@ export function NewProjectWizardModal({
                   + Add Node
                 </button>
               </div>
+              {state.nodes.length > 0 && (
+                <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>Kind</span>
+                  <span>Voltage (V)</span>
+                  <span aria-hidden="true" />
+                </div>
+              )}
               {state.nodes.map((node, idx) => (
                 <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
                   <input
@@ -798,21 +823,24 @@ export function NewProjectWizardModal({
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="number"
-                    aria-label={`Node ${idx + 1} Voltage (V)`}
-                    placeholder="12"
-                    value={node.voltage_v}
-                    onChange={(e) =>
-                      setState((prev) => ({
-                        ...prev,
-                        backboneCustomized: true,
-                        nodes: prev.nodes.map((n, i) =>
-                          i === idx ? { ...n, voltage_v: e.target.value } : n,
-                        ),
-                      }))
-                    }
-                  />
+                  <div className="arction-wizard-unit-field">
+                    <input
+                      type="number"
+                      aria-label={`Node ${idx + 1} Voltage (V)`}
+                      placeholder="12"
+                      value={node.voltage_v}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          backboneCustomized: true,
+                          nodes: prev.nodes.map((n, i) =>
+                            i === idx ? { ...n, voltage_v: e.target.value } : n,
+                          ),
+                        }))
+                      }
+                    />
+                    <span className="arction-wizard-unit-tag" aria-hidden="true">V</span>
+                  </div>
                   <button
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -854,6 +882,15 @@ export function NewProjectWizardModal({
                   + Add Network
                 </button>
               </div>
+              {state.networks.length > 0 && (
+                <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>Technology</span>
+                  <span>Max Bandwidth (Mbps)</span>
+                  <span aria-hidden="true" />
+                </div>
+              )}
               {state.networks.map((net, idx) => (
                 <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
                   <input
@@ -898,23 +935,26 @@ export function NewProjectWizardModal({
                       }))
                     }
                   />
-                  <input
-                    type="number"
-                    aria-label={`Network ${idx + 1} Max Bandwidth (Mbps)`}
-                    placeholder="1000"
-                    value={net.max_bandwidth_mbps}
-                    onChange={(e) =>
-                      setState((prev) => ({
-                        ...prev,
-                        backboneCustomized: true,
-                        networks: prev.networks.map((n, i) =>
-                          i === idx
-                            ? { ...n, max_bandwidth_mbps: e.target.value }
-                            : n,
-                        ),
-                      }))
-                    }
-                  />
+                  <div className="arction-wizard-unit-field">
+                    <input
+                      type="number"
+                      aria-label={`Network ${idx + 1} Max Bandwidth (Mbps)`}
+                      placeholder="1000"
+                      value={net.max_bandwidth_mbps}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          backboneCustomized: true,
+                          networks: prev.networks.map((n, i) =>
+                            i === idx
+                              ? { ...n, max_bandwidth_mbps: e.target.value }
+                              : n,
+                          ),
+                        }))
+                      }
+                    />
+                    <span className="arction-wizard-unit-tag" aria-hidden="true">Mbps</span>
+                  </div>
                   <button
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -957,6 +997,15 @@ export function NewProjectWizardModal({
                   + Add PowerRail
                 </button>
               </div>
+              {state.powerRails.length > 0 && (
+                <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+                  <span>ID</span>
+                  <span>Name</span>
+                  <span>Voltage (V)</span>
+                  <span>Max Current (A)</span>
+                  <span aria-hidden="true" />
+                </div>
+              )}
               {state.powerRails.map((rail, idx) => (
                 <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
                   <input
@@ -987,36 +1036,42 @@ export function NewProjectWizardModal({
                       }))
                     }
                   />
-                  <input
-                    type="number"
-                    aria-label={`PowerRail ${idx + 1} Voltage (V)`}
-                    placeholder="12"
-                    value={rail.voltage_v}
-                    onChange={(e) =>
-                      setState((prev) => ({
-                        ...prev,
-                        backboneCustomized: true,
-                        powerRails: prev.powerRails.map((r, i) =>
-                          i === idx ? { ...r, voltage_v: e.target.value } : r,
-                        ),
-                      }))
-                    }
-                  />
-                  <input
-                    type="number"
-                    aria-label={`PowerRail ${idx + 1} Max Current (A)`}
-                    placeholder="100"
-                    value={rail.max_current_a}
-                    onChange={(e) =>
-                      setState((prev) => ({
-                        ...prev,
-                        backboneCustomized: true,
-                        powerRails: prev.powerRails.map((r, i) =>
-                          i === idx ? { ...r, max_current_a: e.target.value } : r,
-                        ),
-                      }))
-                    }
-                  />
+                  <div className="arction-wizard-unit-field">
+                    <input
+                      type="number"
+                      aria-label={`PowerRail ${idx + 1} Voltage (V)`}
+                      placeholder="12"
+                      value={rail.voltage_v}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          backboneCustomized: true,
+                          powerRails: prev.powerRails.map((r, i) =>
+                            i === idx ? { ...r, voltage_v: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <span className="arction-wizard-unit-tag" aria-hidden="true">V</span>
+                  </div>
+                  <div className="arction-wizard-unit-field">
+                    <input
+                      type="number"
+                      aria-label={`PowerRail ${idx + 1} Max Current (A)`}
+                      placeholder="100"
+                      value={rail.max_current_a}
+                      onChange={(e) =>
+                        setState((prev) => ({
+                          ...prev,
+                          backboneCustomized: true,
+                          powerRails: prev.powerRails.map((r, i) =>
+                            i === idx ? { ...r, max_current_a: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <span className="arction-wizard-unit-tag" aria-hidden="true">A</span>
+                  </div>
                   <button
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"

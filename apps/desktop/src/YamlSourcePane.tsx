@@ -29,6 +29,7 @@ export interface EntitySourceTarget {
 
 export interface YamlSourcePaneProps {
   model: PagesModelBundle;
+  layoutFiles?: Record<string, string>;
   modelRevision: number;
   selectedEntityId: string | null;
   expanded: boolean;
@@ -141,7 +142,10 @@ export function resolveEntitySourceTarget(
   return { file: entity.item.source_file, span: entity.item.source_span ?? null };
 }
 
-export function collectProjectYamlFiles(model: PagesModelBundle): string[] {
+export function collectProjectYamlFiles(
+  model: PagesModelBundle,
+  layoutFiles?: Record<string, string>,
+): string[] {
   const files = new Set<string>(["arction.yaml"]);
   for (const { items } of allEntityLists(model)) {
     for (const item of items) {
@@ -149,13 +153,20 @@ export function collectProjectYamlFiles(model: PagesModelBundle): string[] {
     }
   }
   for (const view of Object.keys(model.layouts)) {
-    files.add(`.arction/views/${view}.layout.yaml`);
+    const discovered = layoutFiles?.[view];
+    files.add(discovered && discovered.length > 0 ? discovered : `.arction/views/${view}.layout.yaml`);
+  }
+  if (layoutFiles) {
+    for (const relPath of Object.values(layoutFiles)) {
+      if (relPath) files.add(relPath);
+    }
   }
   return Array.from(files).sort();
 }
 
 export function YamlSourcePane({
   model,
+  layoutFiles,
   modelRevision,
   selectedEntityId,
   expanded,
@@ -165,7 +176,10 @@ export function YamlSourcePane({
   onSaveFile,
 }: YamlSourcePaneProps) {
   const [paneHeight, setPaneHeight] = useState<number>();
-  const availableFiles = useMemo(() => collectProjectYamlFiles(model), [model]);
+  const availableFiles = useMemo(
+    () => collectProjectYamlFiles(model, layoutFiles),
+    [model, layoutFiles],
+  );
   const selectedTarget = useMemo(
     () => resolveEntitySourceTarget(model, selectedEntityId),
     [model, selectedEntityId],

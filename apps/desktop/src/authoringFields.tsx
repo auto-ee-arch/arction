@@ -54,52 +54,157 @@ function perMode(group: string, mode: string, keys: string[]) {
   }));
 }
 
+export type ModeFieldGroup = "power_draw" | "mode_limits";
+
+export function perModeFields(group: ModeFieldGroup, mode: string): Field[] {
+  const keys = group === "power_draw" ? ["power_w", "current_a"] : ["max_current_a", "max_power_w"];
+  return perMode(group, mode, keys);
+}
+
+export function modeGroupForKind(kind: SearchableEntityKind): ModeFieldGroup | null {
+  if (kind === "Node") return "power_draw";
+  if (kind === "PowerRail" || kind === "PowerChannel") return "mode_limits";
+  return null;
+}
+
+export function collectRelevantModes(
+  group: ModeFieldGroup,
+  model: PagesModelBundle,
+  activePowerMode: string,
+  initial: Values,
+  values: Values,
+): string[] {
+  const modes = new Set<string>([
+    ...model.budgets.power.power_modes,
+    ...model.power_modes,
+    activePowerMode,
+  ]);
+  const prefix = `${group}.`;
+  for (const source of [initial, values]) {
+    for (const key of Object.keys(source)) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      const dot = rest.indexOf(".");
+      if (dot > 0) modes.add(rest.slice(0, dot));
+    }
+  }
+  return Array.from(modes).filter(Boolean);
+}
+
+export function trackableFieldsFor(
+  fields: Field[],
+  group: ModeFieldGroup | null,
+  relevantModes: string[],
+  activePowerMode: string,
+): Field[] {
+  if (!group) return fields;
+  const seen = new Set(fields.map((f) => f.key));
+  const extra: Field[] = [];
+  for (const mode of relevantModes) {
+    if (mode === activePowerMode) continue;
+    for (const mf of perModeFields(group, mode)) {
+      if (!seen.has(mf.key)) {
+        seen.add(mf.key);
+        extra.push(mf);
+      }
+    }
+  }
+  return [...fields, ...extra];
+}
+
+function preserveDanglingSelectOptions(
+  fields: Field[],
+  values: Values,
+  initialValues?: Values,
+): Field[] {
+  const preserved = initialValues ?? values;
+  return fields.map((f) => {
+    if (!f.options) return f;
+    if (f.type === "select") {
+      const current = (values[f.key] ?? "").trim();
+      const baseline = (preserved[f.key] ?? "").trim();
+      if (current && current === baseline && !f.options.some((o) => o.value === current)) {
+        return {
+          ...f,
+          options: [...f.options, { value: current, label: `${current} (missing)` }],
+        };
+      }
+      return f;
+    }
+    if (f.type === "list") {
+      const baselineSet = new Set(list(preserved[f.key] ?? ""));
+      const extra: Option[] = [];
+      for (const item of list(values[f.key] ?? "")) {
+        if (
+          baselineSet.has(item) &&
+          !f.options.some((o) => o.value === item) &&
+          !extra.some((o) => o.value === item)
+        ) {
+          extra.push({ value: item, label: `${item} (missing)` });
+        }
+      }
+      return extra.length ? { ...f, options: [...f.options, ...extra] } : f;
+    }
+    return f;
+  });
+}
+
 export function fieldsFor(
   kind: SearchableEntityKind,
   bundle: PagesModelBundle,
   values: Values,
   mode: string,
   creating = false,
+  initialValues?: Values,
 ): Field[] {
   const m = bundle.model;
   const nodes = options(m.nodes);
   const functions = options(m.functions);
   const node = (id: string) => m.nodes.find(n => n.id === id);
   const ownership = [select("domain", options(m.domains)), select("owner", options(m.teams))];
-  const limits = perMode("mode_limits", mode, ["max_current_a", "max_power_w"]);
+  const limits = perModeFields("mode_limits", mode);
+  let result: Field[];
   switch (kind) {
     case "Team":
-      return [name, field("github_team"), field("email"), description];
+      result = [name, field("github_team"), field("email"), description];
+      break;
     case "Domain":
-      return [name, select("default_owner", options(m.teams)), description];
+      result = [name, select("default_owner", options(m.teams)), description];
+      break;
     case "LogicalFunction":
-      return [name, ...ownership, ...compute("compute_demand"), description];
+      result = [name, ...ownership, ...compute("compute_demand"), description];
+      break;
     case "ComputePartition":
-      return [name, ...compute("compute_capacity"), description];
+      result = [name, ...compute("compute_capacity"), description];
+      break;
     case "Node":
-      return [
+      result = [
         name, select("kind", choices("central_compute", "zone_controller", "ecu",
           "gateway", "switch", "sensor", "actuator", "pdu"), true),
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
-        ...perMode("power_draw", mode, ["power_w", "current_a"]),
+        ...perModeFields("power_draw", mode),
         ...compute("compute_capacity"), description,
       ];
+      break;
     case "Network":
-      return [name, field("technology"), select("topology", choices("bus", "switched", "point_to_point")),
+      result = [name, field("technology"), select("topology", choices("bus", "switched", "point_to_point")),
         quantity("max_bandwidth_mbps"), ...ownership, description];
+      break;
     case "PowerRail":
-      return [name, field("voltage_v", "number", { positive: true, required: true }),
+      result = [name, field("voltage_v", "number", { positive: true, required: true }),
         ...capacity, ...limits, ...ownership, description];
+      break;
     case "PowerChannel":
-      return [name, select("source", [...options(m.power_rails), ...nodes], true),
+      result = [name, select("source", [...options(m.power_rails), ...nodes], true),
         field("targets", "list", { required: true, options: nodes }),
         quantity("voltage_v"), ...capacity, ...(creating ? [] : limits),
-        quantity("efficiency", true, 1), quantity("share_ratio", true, 1),
+        quantity("efficiency", true, 1), quantity("share_ratio", false, 1),
         ...ownership, description];
+      break;
     case "Link":
-      return [
+      result = [
         name, select("from_node", nodes, true),
         select("from_port", options(node(values.from_node)?.ports ?? [])),
         select("to_node", nodes),
@@ -107,8 +212,9 @@ export function fieldsFor(
         select("network", options(m.networks)), quantity("max_bandwidth_mbps"),
         ...ownership, description,
       ];
+      break;
     case "Interface":
-      return [
+      result = [
         name, select("kind", choices("service", "signal"), true),
         select("producer", functions),
         field("consumers", "list", { options: functions }),
@@ -116,18 +222,22 @@ export function fieldsFor(
           key === "payload_bytes" ? field(key, "integer") : quantity(key, key === "overhead_factor")),
         ...ownership, description,
       ];
+      break;
     case "FunctionAllocation":
-      return [
+      result = [
         select("function", functions, true, creating ? "LogicalFunction" : "function"),
         select("node", nodes, true, creating ? "Target Node" : "node"),
         select("partition", options(node(values.node)?.partitions ?? []), false,
           creating ? "ComputePartition" : "partition"), ...ownership,
       ];
+      break;
     case "InterfaceRoute":
-      return [select("interface", options(m.interfaces), true),
+      result = [select("interface", options(m.interfaces), true),
         field("path", "list", { label: "path (ordered Network/Link IDs, comma-separated)", required: true }),
         ...ownership];
+      break;
   }
+  return creating ? result : preserveDanglingSelectOptions(result, values, initialValues);
 }
 
 export function changeValue(values: Values, key: string, value: string, model: PagesModelBundle): Values {

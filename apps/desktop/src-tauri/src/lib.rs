@@ -7,8 +7,11 @@ pub use authoring::{
     LayoutMutationResponse, LayoutResetResponse, ProjectFileContent, ProjectFileWriteResponse,
 };
 
-use arction_core::{build_pages_bundle, BuildPagesError, Diagnostic, PagesModelBundle};
+use arction_core::{
+    build_pages_bundle, load_view_layout_files, BuildPagesError, Diagnostic, PagesModelBundle,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,6 +34,8 @@ pub struct DesktopProjectSnapshot {
     pub bundle: PagesModelBundle,
     pub git_status: GitStatus,
     pub loaded_at_ms: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layout_files: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -313,6 +318,7 @@ pub fn load_project_snapshot(
 ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
     let normalized = normalize_path(project_dir);
     let bundle = build_pages_bundle(&normalized).map_err(map_bundle_error)?;
+    let layout_files = load_view_layout_files(&normalized).unwrap_or_default();
     let git_status = git::read_git_status(&normalized);
 
     Ok(DesktopProjectSnapshot {
@@ -320,6 +326,7 @@ pub fn load_project_snapshot(
         bundle,
         git_status,
         loaded_at_ms: current_epoch_ms(),
+        layout_files,
     })
 }
 

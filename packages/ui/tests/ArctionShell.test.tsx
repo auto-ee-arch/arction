@@ -171,4 +171,110 @@ describe("ArctionShell", () => {
     expect(results.querySelector('[data-explorer-layer="logical"]')).toBeNull();
     expect(results.querySelector('[data-explorer-layer="allocation"]')).toBeNull();
   });
+
+  it("merges non-threshold diagnostics into BudgetDashboard badges for PowerRail, PowerChannel, Network, Link, Node, and ComputePartition", () => {
+    const model = createFixtureBundle();
+    // Set base threshold statuses to "ok" so only diagnostics drive status changes
+    model.budgets.network.networks["net-eth-backbone"].status = "ok";
+    model.budgets.network.links["link-ccu-eth"].status = "ok";
+    model.budgets.power.rails["rail-12v"].status = "ok";
+    model.budgets.power.rails["rail-12v"].modes.normal.status = "ok";
+    model.budgets.power.rails["rail-12v"].modes.sleep.status = "ok";
+    model.budgets.power.channels["ch-ccu"].status = "ok";
+    model.budgets.power.channels["ch-ccu"].modes.normal.status = "ok";
+    model.budgets.power.channels["ch-ccu"].modes.sleep.status = "ok";
+    model.budgets.compute.nodes["node-ccu"].status = "ok";
+    model.budgets.compute.nodes["node-ccu"].partitions["part-adas-soc"].status = "ok";
+
+    model.diagnostics = [
+      // Non-mode power diagnostics -> must show error in BudgetDashboard across all PowerModes
+      {
+        code: "power_topology_cycle",
+        severity: "error",
+        message: "Power topology cycle involving rail-12v",
+        entity_id: "rail-12v",
+      },
+      {
+        code: "voltage_domain_mismatch",
+        severity: "error",
+        message: "Voltage domain mismatch on ch-ccu",
+        entity_id: "ch-ccu",
+      },
+      // Mode-specific power threshold diagnostic in another mode -> must NOT override healthy normal mode
+      {
+        code: "power_rail_budget_exceeded",
+        severity: "error",
+        message: "Peak mode exceeded on rail-48v",
+        entity_id: "rail-48v",
+      },
+      // Non-threshold diagnostics on Network, Link, Node, ComputePartition
+      {
+        code: "missing_owner",
+        severity: "error",
+        message: "Network missing owner",
+        entity_id: "net-eth-backbone",
+      },
+      {
+        code: "duplicate_port_binding",
+        severity: "error",
+        message: "Duplicate port binding on link-ccu-eth",
+        entity_id: "link-ccu-eth",
+      },
+      {
+        code: "unresolved_reference",
+        severity: "error",
+        message: "Broken parent_node on node-ccu",
+        entity_id: "node-ccu",
+      },
+      {
+        code: "duplicate_partition_id",
+        severity: "warning",
+        message: "Duplicate partition warning",
+        entity_id: "part-adas-soc",
+      },
+    ];
+    model.budgets.power.rails["rail-48v"] = {
+      id: "rail-48v",
+      voltage_v: 48,
+      status: "error",
+      channels: [],
+      modes: {
+        normal: {
+          power_w: 10,
+          current_a: 0.2,
+          max_power_w: 500,
+          max_current_a: 10,
+          power_utilization_pct: 2,
+          current_utilization_pct: 2,
+          utilization_pct: 2,
+          status: "ok",
+        },
+        sleep: {
+          power_w: 1,
+          current_a: 0.02,
+          max_power_w: 50,
+          max_current_a: 1,
+          power_utilization_pct: 2,
+          current_utilization_pct: 2,
+          utilization_pct: 2,
+          status: "ok",
+        },
+      },
+    };
+
+    render(<ArctionShell mode="readonly" model={model} />);
+    const dashboard = screen.getByTestId("budget-dashboard");
+
+    const rowStatus = (entityId: string) =>
+      dashboard.querySelector(`[data-entity-id="${entityId}"]`)?.getAttribute("data-status");
+
+    expect(rowStatus("rail-12v")).toBe("error");
+    expect(rowStatus("ch-ccu")).toBe("error");
+    // Mode-specific power_rail_budget_exceeded does NOT override healthy normal mode
+    expect(rowStatus("rail-48v")).toBe("ok");
+    expect(rowStatus("net-eth-backbone")).toBe("error");
+    expect(rowStatus("link-ccu-eth")).toBe("error");
+    expect(rowStatus("node-ccu")).toBe("error");
+    expect(rowStatus("part-adas-soc")).toBe("warning");
+  });
 });

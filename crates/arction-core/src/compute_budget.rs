@@ -87,18 +87,18 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
         functions_by_id.entry(s.item.id.as_str()).or_insert(s);
     }
 
-    let mut nodes_by_id: BTreeMap<&str, &Sourced<Node>> = BTreeMap::new();
-    let mut node_partitions_by_id: BTreeMap<&str, BTreeMap<&str, &ComputePartition>> =
+    let mut nodes_by_id: BTreeMap<&str, (usize, &Sourced<Node>)> = BTreeMap::new();
+    let mut node_partitions_by_id: BTreeMap<&str, BTreeMap<&str, (usize, &ComputePartition)>> =
         BTreeMap::new();
-    for s in &project.nodes {
+    for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_id = s.item.id.as_str();
         if nodes_by_id.contains_key(node_id) {
             continue;
         }
-        nodes_by_id.insert(node_id, s);
-        let mut parts: BTreeMap<&str, &ComputePartition> = BTreeMap::new();
-        for part in &s.item.partitions {
-            parts.entry(part.id.as_str()).or_insert(part);
+        nodes_by_id.insert(node_id, (node_idx, s));
+        let mut parts: BTreeMap<&str, (usize, &ComputePartition)> = BTreeMap::new();
+        for (part_idx, part) in s.item.partitions.iter().enumerate() {
+            parts.entry(part.id.as_str()).or_insert((part_idx, part));
         }
         node_partitions_by_id.insert(node_id, parts);
     }
@@ -116,7 +116,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
             continue;
         }
         let node_id = alloc.item.node.as_str();
-        let Some(sourced_node) = nodes_by_id.get(node_id) else {
+        let Some((_, sourced_node)) = nodes_by_id.get(node_id) else {
             continue;
         };
 
@@ -151,17 +151,16 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
     }
 
     let mut node_reports: BTreeMap<String, ComputeNodeUtilization> = BTreeMap::new();
-    for (&node_id, sourced_node) in &nodes_by_id {
+    for (&node_id, &(node_idx, sourced_node)) in &nodes_by_id {
         let node = &sourced_node.item;
         let parts_map = node_partitions_by_id.get(node_id);
 
         let mut partition_reports: BTreeMap<String, ComputePartitionUtilization> = BTreeMap::new();
         let mut node_status = CheckStatus::Ok;
         let mut node_max_util: Option<f64> = None;
-        let mut partition_dim_worst_status: BTreeMap<&'static str, CheckStatus> = BTreeMap::new();
 
         if let Some(parts) = parts_map {
-            for (&part_id, part) in parts {
+            for (&part_id, &(part_idx, part)) in parts {
                 let acc = partition_demands
                     .get(&(node_id, part_id))
                     .cloned()
@@ -170,6 +169,10 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                 let mut part_max_util: Option<f64> = None;
                 let mut part_status = CheckStatus::Ok;
                 let target = ComputeTarget::Partition { node_id, part_id };
+                let part_line = project
+                    .partition_span(node_idx, part_idx)
+                    .or(sourced_node.span)
+                    .map(|sp| sp.start_line);
 
                 for dim_name in ComputeResources::DIMENSION_NAMES {
                     let demand = acc.get(dim_name);
@@ -183,6 +186,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                     let ctx = DimensionEvalContext {
                         target,
                         file: &sourced_node.file,
+                        line: part_line,
                         dim_name,
                         enforce_threshold: true,
                         thresholds,
@@ -193,10 +197,6 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                         part_max_util = Some(part_max_util.map_or(pct, |cur| cur.max(pct)));
                     }
                     part_status = worst_status(part_status, dim_util.status);
-                    partition_dim_worst_status
-                        .entry(dim_name)
-                        .and_modify(|s| *s = worst_status(*s, dim_util.status))
-                        .or_insert(dim_util.status);
                     part_dims.insert(dim_name.to_string(), dim_util);
                 }
 
@@ -245,15 +245,13 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
             let ctx = DimensionEvalContext {
                 target: node_target,
                 file: &sourced_node.file,
+                line: sourced_node.span.map(|sp| sp.start_line),
                 dim_name,
                 enforce_threshold,
                 thresholds,
             };
-            let mut dim_util =
+            let dim_util =
                 evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
-            if let Some(&part_dim_status) = partition_dim_worst_status.get(dim_name) {
-                dim_util.status = worst_status(dim_util.status, part_dim_status);
-            }
             if let Some(pct) = dim_util.utilization_pct {
                 node_max_util = Some(node_max_util.map_or(pct, |cur| cur.max(pct)));
             }
@@ -287,6 +285,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
 struct DimensionEvalContext<'a> {
     target: ComputeTarget<'a>,
     file: &'a str,
+    line: Option<usize>,
     dim_name: &'a str,
     enforce_threshold: bool,
     thresholds: Option<BudgetThresholds>,
@@ -320,7 +319,7 @@ fn evaluate_dimension(
                             ctx.dim_name
                         ),
                         file: Some(ctx.file.to_string()),
-                        line: None,
+                        line: ctx.line,
                         entity_id: Some(ctx.target.entity_id().to_string()),
                     });
                 }
@@ -340,7 +339,7 @@ fn evaluate_dimension(
                             breach.limit_pct
                         ),
                         file: Some(ctx.file.to_string()),
-                        line: None,
+                        line: ctx.line,
                         entity_id: Some(ctx.target.entity_id().to_string()),
                     });
                 }
@@ -357,14 +356,14 @@ fn evaluate_dimension(
 }
 
 fn aggregate_partition_capacity(
-    parts: &BTreeMap<&str, &ComputePartition>,
+    parts: &BTreeMap<&str, (usize, &ComputePartition)>,
     node_id: &str,
     dim_name: &str,
     partition_demands: &BTreeMap<(&str, &str), DemandAccumulator>,
 ) -> Option<f64> {
     let mut sum = 0.0;
     let mut any_cap = false;
-    for (&part_id, part) in parts {
+    for (&part_id, &(_, part)) in parts {
         let cap = part
             .compute_capacity
             .as_ref()

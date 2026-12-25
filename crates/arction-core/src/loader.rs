@@ -23,11 +23,22 @@ pub struct LoadResult {
 }
 
 pub fn load_project(project_root: &Path) -> LoadResult {
-    load_project_with_layout_error(project_root).0
+    load_project_inner(project_root, true).0
+}
+
+pub fn load_semantic_project(project_root: &Path) -> LoadResult {
+    load_project_inner(project_root, false).0
 }
 
 pub(crate) fn load_project_with_layout_error(
     project_root: &Path,
+) -> (LoadResult, Option<LayoutError>) {
+    load_project_inner(project_root, true)
+}
+
+fn load_project_inner(
+    project_root: &Path,
+    include_layouts: bool,
 ) -> (LoadResult, Option<LayoutError>) {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let mut diagnostics = Vec::new();
@@ -106,6 +117,7 @@ pub(crate) fn load_project_with_layout_error(
         interface_routes: Vec::new(),
         layouts: BTreeMap::new(),
         partition_spans: BTreeMap::new(),
+        node_partition_spans: Vec::new(),
     };
 
     fn wrap_sourced<T>(
@@ -152,14 +164,22 @@ pub(crate) fn load_project_with_layout_error(
         load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut diagnostics)
     {
         let nodes = wrap_sourced(file.nodes, &rel, &spans.sections, "nodes");
-        for (node, ranges) in nodes.iter().zip(spans.partitions) {
+        for (node_idx, node) in nodes.iter().enumerate() {
+            let ranges = spans.partitions.get(node_idx);
             // Inline nodes can share a line with other nodes and all their partitions.
             let inline = node.span.filter(|span| span.start_line == span.end_line);
+            let mut per_node_spans = Vec::with_capacity(node.item.partitions.len());
             for (index, part) in node.item.partitions.iter().enumerate() {
-                if let Some(span) = inline.or_else(|| ranges.get(index).copied()) {
-                    project.partition_spans.insert(part.id.clone(), span);
+                let span = inline.or_else(|| ranges.and_then(|r| r.get(index).copied()));
+                per_node_spans.push(span);
+                if let Some(span) = span {
+                    project
+                        .partition_spans
+                        .entry(part.id.clone())
+                        .or_insert(span);
                 }
             }
+            project.node_partition_spans.push(per_node_spans);
         }
         project.nodes.extend(nodes);
     }
@@ -212,18 +232,20 @@ pub(crate) fn load_project_with_layout_error(
     }
 
     let mut layout_error = None;
-    match load_view_layouts(project_root) {
-        Ok(layouts) => project.layouts = layouts,
-        Err(err) => {
-            diagnostics.push(Diagnostic {
-                code: "invalid_layout_file".to_string(),
-                severity: Severity::Error,
-                message: err.to_string(),
-                file: err.file().map(str::to_string),
-                line: None,
-                entity_id: None,
-            });
-            layout_error = Some(err);
+    if include_layouts {
+        match load_view_layouts(project_root) {
+            Ok(layouts) => project.layouts = layouts,
+            Err(err) => {
+                diagnostics.push(Diagnostic {
+                    code: "invalid_layout_file".to_string(),
+                    severity: Severity::Error,
+                    message: err.to_string(),
+                    file: err.file().map(str::to_string),
+                    line: None,
+                    entity_id: None,
+                });
+                layout_error = Some(err);
+            }
         }
     }
 

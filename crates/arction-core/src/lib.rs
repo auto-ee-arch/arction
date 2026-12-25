@@ -46,7 +46,9 @@ pub use layout::{
     resolve_view_layout_path, upsert_view_node_layouts, validate_view_name, write_view_layout,
     LayoutError, NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR,
 };
-pub use loader::{check_loaded_project, check_project, load_project, LoadResult};
+pub use loader::{
+    check_loaded_project, check_project, load_project, load_semantic_project, LoadResult,
+};
 pub use model::{EntityLocation, SourceSpan};
 pub use mutation::{
     create_entity, delete_entity, patch_entity, update_entity, DeleteOutcome, EntityRecord,

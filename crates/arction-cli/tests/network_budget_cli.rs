@@ -1914,3 +1914,143 @@ interface_routes:
             && d["entity_id"] == "fn-unalloc"
     }));
 }
+
+#[test]
+fn mixed_or_conflicting_signal_and_service_bandwidth_fields_emit_errors() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+
+    write_file(root, "arction.yaml", "schema_version: 1\n");
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+"#,
+    );
+    write_file(
+        root,
+        "logical/mixed_bw.yaml",
+        r#"
+functions:
+  - id: fn-a
+    name: Function A
+    domain: domain-adas
+  - id: fn-b
+    name: Function B
+    domain: domain-adas
+interfaces:
+  - id: if-sig-bw-and-payload
+    name: Signal BW + Payload
+    kind: signal
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    bandwidth_mbps: 5.0
+    payload_bytes: 64
+    rate_hz: 100.0
+  - id: if-sig-bw-and-avg
+    name: Signal BW + Avg
+    kind: signal
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    bandwidth_mbps: 5.0
+    avg_mbps: 2.0
+  - id: if-sig-avg-only
+    name: Signal Avg Only
+    kind: signal
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+  - id: if-sig-overhead-without-payload
+    name: Signal Overhead Alone
+    kind: signal
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    overhead_factor: 1.2
+  - id: if-svc-avg-and-payload
+    name: Service Avg + Payload
+    kind: service
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+    payload_bytes: 64
+    rate_hz: 100.0
+  - id: if-svc-avg-and-bw
+    name: Service Avg + BW
+    kind: service
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    avg_mbps: 10.0
+    bandwidth_mbps: 12.0
+  - id: if-svc-overhead
+    name: Service Overhead
+    kind: service
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    avg_mbps: 10.0
+    overhead_factor: 1.2
+  - id: if-sig-valid-explicit
+    name: Valid Explicit Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    bandwidth_mbps: 1.5
+  - id: if-svc-valid-explicit
+    name: Valid Explicit Service
+    kind: service
+    domain: domain-adas
+    producer: fn-a
+    consumers: [fn-b]
+    bandwidth_mbps: 3.0
+"#,
+    );
+
+    let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
+    assert!(!out.status.success(), "expected non-zero exit");
+
+    let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(report["status"], "error");
+    let diags = report["diagnostics"].as_array().unwrap();
+
+    for invalid_id in [
+        "if-sig-bw-and-payload",
+        "if-sig-bw-and-avg",
+        "if-sig-avg-only",
+        "if-sig-overhead-without-payload",
+        "if-svc-avg-and-payload",
+        "if-svc-avg-and-bw",
+        "if-svc-overhead",
+    ] {
+        assert!(
+            diags.iter().any(|d| {
+                d["code"] == "invalid_interface_bandwidth"
+                    && d["entity_id"] == invalid_id
+                    && d["severity"] == "error"
+            }),
+            "expected invalid_interface_bandwidth error on '{invalid_id}', got: {diags:#?}"
+        );
+    }
+
+    for valid_id in ["if-sig-valid-explicit", "if-svc-valid-explicit"] {
+        assert!(
+            !diags.iter().any(|d| d["entity_id"] == valid_id),
+            "did not expect error on valid interface '{valid_id}', got: {diags:#?}"
+        );
+    }
+}

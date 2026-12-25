@@ -927,7 +927,12 @@ function_allocations:
         })
         .expect("node-ccu cpu_cores delta");
     assert_approx(node_cpu["delta_demand"].as_f64().unwrap(), 1.5, "node-ccu delta cpu");
-    assert_eq!(node_cpu["state_change"], "introduced_warning");
+    assert_eq!(node_cpu["before_status"], "ok");
+    assert_eq!(node_cpu["after_status"], "ok");
+    assert_eq!(node_cpu["state_change"], "unchanged");
+
+    // Partition warning transition must be counted once in DiffSummary (ch-shared peak + part-adas cpu_cores = 2)
+    assert_eq!(report["summary"]["introduced_warnings"], 2);
 
     let node_ram = compute_deltas
         .iter()
@@ -2690,4 +2695,194 @@ fn diff_reads_the_git_baseline_for_a_nested_architecture_project() {
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let report: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(report["entities"], serde_json::json!([]));
+}
+
+#[test]
+fn diff_succeeds_even_when_visual_layout_file_is_malformed() {
+    let base_dir = TempDir::new().expect("create base tempdir");
+    let head_dir = TempDir::new().expect("create head tempdir");
+    write_base_project(base_dir.path());
+    write_base_project(head_dir.path());
+
+    write_file(
+        base_dir.path(),
+        ".arction/views/logical.layout.yaml",
+        "version: 1\nnodes:\n  fn-perception: [broken\n",
+    );
+    write_file(
+        head_dir.path(),
+        ".arction/views/communication.layout.yaml",
+        "version: 99\nnodes: {}\n",
+    );
+
+    let output = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "diff should succeed despite malformed visual layout files, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid JSON diff report");
+    assert_eq!(report["base_status"], "ok");
+    assert_eq!(report["head_status"], "ok");
+    assert_eq!(report["entities"], serde_json::json!([]));
+}
+
+#[test]
+fn diff_propagates_changes_between_integrated_switch_and_parent_host_and_escapes_backticks() {
+    let base_dir = TempDir::new().expect("create base tempdir");
+    let switch_changed_dir = TempDir::new().expect("create switch-changed tempdir");
+    let host_changed_dir = TempDir::new().expect("create host-changed tempdir");
+
+    let write_scenario = |root: &Path, sw_desc: &str, host_desc: &str| {
+        write_file(root, "arction.yaml", "schema_version: 1\n");
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+  - id: team-network
+    name: Network Team
+    github_team: "@auto-ee/network"
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+  - id: domain-network
+    name: Network
+    default_owner: team-network
+"#,
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            &format!(
+                r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    description: {host_desc:?}
+  - id: node-sw
+    name: Integrated Switch
+    kind: switch
+    parent_node: node-ccu
+    domain: domain-network
+    description: {sw_desc:?}
+"#
+            ),
+        );
+    };
+
+    write_scenario(base_dir.path(), "uses `p0` port", "hosts `ccu`");
+    write_scenario(
+        switch_changed_dir.path(),
+        "uses ``eth0`` and `p1`",
+        "hosts `ccu`",
+    );
+    write_scenario(host_changed_dir.path(), "uses `p0` port", "`host` updated");
+
+    // 1. Modifying integrated switch must notify parent host's owner team
+    let out_sw = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        switch_changed_dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        out_sw.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_sw.stderr)
+    );
+    let rep_sw: Value = serde_json::from_slice(&out_sw.stdout).expect("valid JSON");
+    let impacted_sw = rep_sw["impacted_teams"].as_array().unwrap();
+    let platform_impact = impacted_sw
+        .iter()
+        .find(|t| t["team_id"] == "team-platform")
+        .expect("team-platform should be indirectly impacted when integrated switch changes");
+    assert!(
+        platform_impact["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["affected_entity_id"] == "node-ccu" && r["via_entity_id"] == "node-sw"),
+        "expected impact reason linking node-ccu and node-sw, got: {platform_impact:#?}"
+    );
+
+    // 2. Modifying parent host must notify integrated switch's owner team
+    let out_host = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        host_changed_dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        out_host.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_host.stderr)
+    );
+    let rep_host: Value = serde_json::from_slice(&out_host.stdout).expect("valid JSON");
+    let impacted_host = rep_host["impacted_teams"].as_array().unwrap();
+    let network_impact = impacted_host
+        .iter()
+        .find(|t| t["team_id"] == "team-network")
+        .expect("team-network should be indirectly impacted when parent host changes");
+    assert!(
+        network_impact["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["affected_entity_id"] == "node-sw" && r["via_entity_id"] == "node-ccu"),
+        "expected impact reason linking node-sw and node-ccu, got: {network_impact:#?}"
+    );
+
+    // 3. Markdown rendering must safely escape embedded/leading/trailing backticks in FieldChange values
+    let md_sw_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        switch_changed_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(md_sw_out.status.success());
+    let md_sw = String::from_utf8(md_sw_out.stdout).expect("utf-8 markdown");
+    assert!(
+        md_sw.contains("``uses `p0` port`` → ``` uses ``eth0`` and `p1` ```"),
+        "expected balanced multi-backtick code spans in markdown, got:\n{md_sw}"
+    );
+
+    let md_host_out = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        host_changed_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(md_host_out.status.success());
+    let md_host = String::from_utf8(md_host_out.stdout).expect("utf-8 markdown");
+    assert!(
+        md_host.contains("`` hosts `ccu` `` → `` `host` updated ``"),
+        "expected space-padded multi-backtick code spans for edge backticks, got:\n{md_host}"
+    );
 }

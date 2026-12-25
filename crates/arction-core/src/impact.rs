@@ -168,6 +168,44 @@ where
                 }
             }
             EntityKind::Node => {
+                if let Some(hosts) = ctx.node_parent.get(entity.id.as_str()) {
+                    for host_id in hosts {
+                        if host_id == &entity.id {
+                            continue;
+                        }
+                        record(
+                            ctx.owner_of(host_id),
+                            ImpactReason {
+                                category: ImpactCategory::ComputeNode,
+                                affected_entity_id: host_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Node '{host_id}' hosts {verb} integrated switch Node '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
+                if let Some(switches) = ctx.node_integrated_switches.get(entity.id.as_str()) {
+                    for switch_id in switches {
+                        if switch_id == &entity.id {
+                            continue;
+                        }
+                        record(
+                            ctx.owner_of(switch_id),
+                            ImpactReason {
+                                category: ImpactCategory::ComputeNode,
+                                affected_entity_id: switch_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "integrated switch Node '{switch_id}' is hosted inside {verb} Node '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
                 if let Some(fns) = ctx.node_functions.get(entity.id.as_str()) {
                     for fn_id in fns {
                         record(
@@ -944,6 +982,8 @@ struct ImpactContext {
     function_interfaces: BTreeMap<String, BTreeSet<String>>,
     function_nodes: BTreeMap<String, BTreeSet<String>>,
     node_functions: BTreeMap<String, BTreeSet<String>>,
+    node_parent: BTreeMap<String, BTreeSet<String>>,
+    node_integrated_switches: BTreeMap<String, BTreeSet<String>>,
     partition_functions: BTreeMap<(String, String), BTreeSet<String>>,
     node_attached_links: BTreeMap<String, BTreeSet<String>>,
     network_interfaces: BTreeMap<String, BTreeSet<String>>,
@@ -967,6 +1007,8 @@ impl ImpactContext {
             function_interfaces: BTreeMap::new(),
             function_nodes: BTreeMap::new(),
             node_functions: BTreeMap::new(),
+            node_parent: BTreeMap::new(),
+            node_integrated_switches: BTreeMap::new(),
             partition_functions: BTreeMap::new(),
             node_attached_links: BTreeMap::new(),
             network_interfaces: BTreeMap::new(),
@@ -1000,6 +1042,19 @@ impl ImpactContext {
     fn index_project(&mut self, project: &LoadedProject, check: &CheckReport) {
         for s in &project.interfaces {
             self.index_interface(&s.item);
+        }
+
+        for s in &project.nodes {
+            if let Some(parent_id) = s.item.parent_node.as_deref() {
+                self.node_parent
+                    .entry(s.item.id.clone())
+                    .or_default()
+                    .insert(parent_id.to_string());
+                self.node_integrated_switches
+                    .entry(parent_id.to_string())
+                    .or_default()
+                    .insert(s.item.id.clone());
+            }
         }
 
         for s in &project.links {

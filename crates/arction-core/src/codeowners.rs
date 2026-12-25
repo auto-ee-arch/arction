@@ -1,5 +1,5 @@
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::loader::{load_project, normalize_rel_path};
+use crate::loader::{load_semantic_project, normalize_rel_path};
 use crate::model::LoadedProject;
 use crate::ownership::{OwnerResolver, UnresolvedOwner};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,7 +90,7 @@ impl fmt::Display for CodeownersError {
 impl std::error::Error for CodeownersError {}
 
 pub fn generate_codeowners(project_root: &Path) -> Result<CodeownersOutput, CodeownersError> {
-    let loaded = load_project(project_root);
+    let loaded = load_semantic_project(project_root);
     let load_errors: Vec<Diagnostic> = loaded
         .diagnostics
         .into_iter()
@@ -235,48 +235,84 @@ pub fn sync_codeowners(
     })
 }
 
+fn is_github_slug_segment(seg: &str) -> bool {
+    let bytes = seg.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    if !first.is_ascii_alphanumeric() || !last.is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn is_valid_email_handle(raw: &str) -> bool {
+    let Some((local, domain)) = raw.split_once('@') else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() || domain.contains('@') {
+        return false;
+    }
+    if local
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '@' | '#' | '/'))
+    {
+        return false;
+    }
+    let mut label_count = 0usize;
+    for label in domain.split('.') {
+        if label.is_empty()
+            || label
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '@' | '#' | '/' | '.'))
+        {
+            return false;
+        }
+        label_count += 1;
+    }
+    label_count >= 2
+}
+
+pub(crate) fn normalize_valid_github_team(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c == '#') {
+        return None;
+    }
+    if let Some(rest) = raw.strip_prefix('@') {
+        let valid = match rest.split_once('/') {
+            Some((org, team)) => is_github_slug_segment(org) && is_github_slug_segment(team),
+            None => is_github_slug_segment(rest),
+        };
+        return valid.then(|| raw.to_string());
+    }
+    if raw.contains('@') {
+        return is_valid_email_handle(raw).then(|| raw.to_string());
+    }
+    let valid = match raw.split_once('/') {
+        Some((org, team)) => is_github_slug_segment(org) && is_github_slug_segment(team),
+        None => is_github_slug_segment(raw),
+    };
+    valid.then(|| format!("@{raw}"))
+}
+
+pub(crate) fn is_valid_github_team(raw: &str) -> bool {
+    normalize_valid_github_team(raw).is_some()
+}
+
 fn normalize_github_handle(
     team_id: &str,
     github_team: Option<&str>,
 ) -> Result<String, CodeownersError> {
-    let raw = github_team
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CodeownersError::MissingGithubHandle {
-            team_id: team_id.to_string(),
-        })?;
-
-    if raw.chars().any(|c| c.is_whitespace() || c == '#') {
-        return Err(CodeownersError::InvalidGithubHandle {
-            team_id: team_id.to_string(),
-            handle: raw.to_string(),
-        });
-    }
-
-    if let Some(rest) = raw.strip_prefix('@') {
-        if rest.is_empty() || rest.starts_with('/') || rest.ends_with('/') {
-            return Err(CodeownersError::InvalidGithubHandle {
-                team_id: team_id.to_string(),
-                handle: raw.to_string(),
-            });
-        }
-        Ok(raw.to_string())
-    } else if raw.contains('@') {
-        if raw.ends_with('@') {
-            return Err(CodeownersError::InvalidGithubHandle {
-                team_id: team_id.to_string(),
-                handle: raw.to_string(),
-            });
-        }
-        Ok(raw.to_string())
-    } else if raw.starts_with('/') || raw.ends_with('/') {
-        Err(CodeownersError::InvalidGithubHandle {
-            team_id: team_id.to_string(),
-            handle: raw.to_string(),
-        })
-    } else {
-        Ok(format!("@{raw}"))
-    }
+    let raw = github_team.ok_or_else(|| CodeownersError::MissingGithubHandle {
+        team_id: team_id.to_string(),
+    })?;
+    normalize_valid_github_team(raw).ok_or_else(|| CodeownersError::InvalidGithubHandle {
+        team_id: team_id.to_string(),
+        handle: raw.to_string(),
+    })
 }
 
 fn escape_codeowners_path(rel_path: &str) -> String {

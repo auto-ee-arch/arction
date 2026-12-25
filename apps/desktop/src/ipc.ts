@@ -6,8 +6,11 @@ import type {
   Diagnostic,
   EntityKind,
   EntityLayer,
+  NetworkTopology,
+  NodeKind,
   NodeLayout,
   PagesModelBundle,
+  PowerDraw,
   SourceSpan,
   ViewLayout,
 } from "@arction/ui";
@@ -50,6 +53,7 @@ export type DesktopReloadEvent =
 export type DesktopErrorCode =
   | "invalid_project_path"
   | "project_load_failed"
+  | "init_project_failed"
   | "impact_preview_failed"
   | "layout_error"
   | "mutation_error"
@@ -61,6 +65,125 @@ export type DesktopErrorCode =
   | "watcher_thread_failed"
   | "task_join_error"
   | "tauri_runtime_unavailable";
+
+export type InitTemplate = "blank" | "minimal";
+
+export interface CompanionFilesConfig {
+  schemas: boolean;
+  codeowners: boolean;
+  workflows: boolean;
+  gitignore: boolean;
+  workflow_release_tag?: string | null;
+}
+
+export interface ThresholdConfigInput {
+  warning_pct?: number | null;
+  error_pct?: number | null;
+}
+
+export interface PowerBudgetConfigInput {
+  warning_pct?: number | null;
+  error_pct?: number | null;
+  modes?: Record<string, ThresholdConfigInput>;
+}
+
+export interface BudgetConfigInput {
+  network?: ThresholdConfigInput;
+  power?: PowerBudgetConfigInput;
+  compute?: ThresholdConfigInput;
+}
+
+export interface InitTeamInput {
+  id: string;
+  name: string;
+  github_team?: string | null;
+  email?: string | null;
+  description?: string | null;
+}
+
+export interface InitDomainInput {
+  id: string;
+  name: string;
+  default_owner?: string | null;
+  description?: string | null;
+}
+
+export interface InitNodeInput {
+  id: string;
+  name: string;
+  kind: NodeKind;
+  parent_node?: string | null;
+  domain?: string | null;
+  owner?: string | null;
+  voltage_v?: number | null;
+  power_draw?: Record<string, PowerDraw>;
+  compute_capacity?: ComputeResources | null;
+  description?: string | null;
+}
+
+export interface InitNetworkInput {
+  id: string;
+  name: string;
+  technology?: string | null;
+  topology?: NetworkTopology | null;
+  max_bandwidth_mbps?: number | null;
+  domain?: string | null;
+  owner?: string | null;
+  description?: string | null;
+}
+
+export interface InitPowerRailInput {
+  id: string;
+  name: string;
+  voltage_v: number;
+  max_current_a?: number | null;
+  max_power_w?: number | null;
+  domain?: string | null;
+  owner?: string | null;
+  description?: string | null;
+}
+
+export interface InitProjectRequest {
+  target_dir: string;
+  template: InitTemplate;
+  project_id?: string | null;
+  project_name?: string | null;
+  description?: string | null;
+  teams?: InitTeamInput[] | null;
+  domains?: InitDomainInput[] | null;
+  power_modes?: string[] | null;
+  budgets?: BudgetConfigInput | null;
+  nodes?: InitNodeInput[] | null;
+  networks?: InitNetworkInput[] | null;
+  power_rails?: InitPowerRailInput[] | null;
+  companion_files: CompanionFilesConfig;
+}
+
+export interface PathConflict {
+  path: string;
+  reason: string;
+}
+
+export interface InitProjectPreview {
+  target_dir: string;
+  planned_files: string[];
+  status: CheckStatus;
+  diagnostics: Diagnostic[];
+  conflicts: PathConflict[];
+  can_create: boolean;
+}
+
+export interface InitProjectOutcome {
+  target_dir: string;
+  created_files: string[];
+  status: CheckStatus;
+  diagnostics: Diagnostic[];
+}
+
+export interface InitProjectResponse {
+  outcome: InitProjectOutcome;
+  snapshot: DesktopProjectSnapshot;
+}
 
 export type IpcPatchOp = "set" | "remove";
 
@@ -220,6 +343,8 @@ export interface DesktopBackend {
   getInitialProjectPath(): Promise<string | null>;
   pickProjectDirectory(): Promise<string | null>;
   openProject(path: string): Promise<DesktopProjectSnapshot>;
+  previewInitProject(request: InitProjectRequest): Promise<InitProjectPreview>;
+  initProject(request: InitProjectRequest): Promise<InitProjectResponse>;
   reloadProject(): Promise<DesktopProjectSnapshot>;
   listGitRefs(): Promise<string[]>;
   previewImpact(base: string): Promise<DiffReport>;
@@ -320,6 +445,16 @@ export function createTauriBackend(): DesktopBackend {
     async openProject(path: string) {
       assertTauriRuntime();
       return invoke<DesktopProjectSnapshot>("open_project", { path });
+    },
+
+    async previewInitProject(request: InitProjectRequest) {
+      assertTauriRuntime();
+      return invoke<InitProjectPreview>("preview_init_project", { request });
+    },
+
+    async initProject(request: InitProjectRequest) {
+      assertTauriRuntime();
+      return invoke<InitProjectResponse>("init_project", { request });
     },
 
     async reloadProject() {

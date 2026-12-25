@@ -8,7 +8,9 @@ pub use authoring::{
 };
 
 use arction_core::{
-    build_pages_bundle, load_view_layout_files, BuildPagesError, Diagnostic, PagesModelBundle,
+    build_pages_bundle, init_project as core_init_project, load_view_layout_files,
+    preview_init_project as core_preview_init_project, BuildPagesError, Diagnostic,
+    InitProjectError, InitProjectOutcome, InitProjectPreview, InitProjectRequest, PagesModelBundle,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -54,11 +56,18 @@ pub enum DesktopReloadEvent {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InitProjectResponse {
+    pub outcome: InitProjectOutcome,
+    pub snapshot: DesktopProjectSnapshot,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopErrorCode {
     InvalidProjectPath,
     ProjectLoadFailed,
+    InitProjectFailed,
     ImpactPreviewFailed,
     LayoutError,
     MutationError,
@@ -306,6 +315,41 @@ fn map_bundle_error(err: BuildPagesError) -> DesktopCommandError {
     }
 }
 
+fn map_init_project_error(err: InitProjectError) -> DesktopCommandError {
+    let message = err.to_string().trim().to_string();
+    match err {
+        InitProjectError::InvalidTargetDir { .. } => {
+            DesktopCommandError::new(DesktopErrorCode::InvalidProjectPath, message)
+        }
+        InitProjectError::ValidationFailed(diagnostics) => DesktopCommandError::with_diagnostics(
+            DesktopErrorCode::InitProjectFailed,
+            message,
+            diagnostics,
+        ),
+        InitProjectError::PathConflicts(_) | InitProjectError::Io { .. } => {
+            DesktopCommandError::new(DesktopErrorCode::InitProjectFailed, message)
+        }
+    }
+}
+
+fn open_canonical_project<R: tauri::Runtime>(
+    canonical: PathBuf,
+    app: tauri::AppHandle<R>,
+    state: &DesktopState,
+) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+    let snapshot = load_project_snapshot(&canonical)?;
+
+    // Start the new watcher before swapping state so any failure keeps the previously
+    // open Architecture Project active and consistent with the UI.
+    let watcher = ProjectWatcher::start(canonical.clone(), state.debounce(), app)?;
+    state.replace_active(ActiveProject {
+        project_path: canonical,
+        watcher,
+    })?;
+
+    Ok(snapshot)
+}
+
 pub fn load_project_snapshot(
     project_dir: &Path,
 ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
@@ -373,17 +417,33 @@ mod commands {
         let state = state.inner().clone();
         run_blocking(move || {
             let canonical = canonicalize_project_dir(&path)?;
-            let snapshot = load_project_snapshot(&canonical)?;
+            open_canonical_project(canonical, app, &state)
+        })
+        .await
+    }
 
-            // Start the new watcher before swapping state so any failure keeps the previously
-            // open Architecture Project active and consistent with the UI.
-            let watcher = ProjectWatcher::start(canonical.clone(), state.debounce(), app)?;
-            state.replace_active(ActiveProject {
-                project_path: canonical,
-                watcher,
-            })?;
+    #[tauri::command]
+    pub async fn preview_init_project(
+        request: InitProjectRequest,
+    ) -> Result<InitProjectPreview, DesktopCommandError> {
+        run_blocking(move || {
+            core_preview_init_project(&request).map_err(map_init_project_error)
+        })
+        .await
+    }
 
-            Ok(snapshot)
+    #[tauri::command]
+    pub async fn init_project<R: tauri::Runtime>(
+        request: InitProjectRequest,
+        app: tauri::AppHandle<R>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<InitProjectResponse, DesktopCommandError> {
+        let state = state.inner().clone();
+        run_blocking(move || {
+            let outcome = core_init_project(&request).map_err(map_init_project_error)?;
+            let canonical = canonicalize_project_dir(&outcome.target_dir.to_string_lossy())?;
+            let snapshot = open_canonical_project(canonical, app, &state)?;
+            Ok(InitProjectResponse { outcome, snapshot })
         })
         .await
     }
@@ -577,6 +637,8 @@ pub fn configure_builder<R: tauri::Runtime>(
     builder.manage(state).invoke_handler(tauri::generate_handler![
         commands::get_initial_project_path,
         commands::open_project,
+        commands::preview_init_project,
+        commands::init_project,
         commands::reload_project,
         commands::get_git_status,
         commands::list_git_refs,

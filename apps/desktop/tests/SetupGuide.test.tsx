@@ -1,0 +1,351 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EntityKind, PagesModelBundle } from "@arction/ui";
+import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
+import { App } from "../src/App";
+import type {
+  DesktopBackend,
+  DesktopProjectSnapshot,
+  InitProjectRequest,
+} from "../src/ipc";
+
+function createBlankBundle(): PagesModelBundle {
+  const base = createFixtureBundle();
+  return {
+    ...base,
+    project: { id: "blank-ev", name: "Blank EV", description: null },
+    status: "ok",
+    summary: {
+      errors: 0,
+      warnings: 0,
+      entities: {
+        teams: 1,
+        domains: 1,
+        functions: 0,
+        interfaces: 0,
+        nodes: 0,
+        networks: 0,
+        links: 0,
+        power_rails: 0,
+        power_channels: 0,
+        function_allocations: 0,
+        interface_routes: 0,
+      },
+    },
+    model: {
+      teams: [base.model.teams[0]],
+      domains: [base.model.domains[0]],
+      functions: [],
+      interfaces: [],
+      nodes: [],
+      networks: [],
+      links: [],
+      power_rails: [],
+      power_channels: [],
+      function_allocations: [],
+      interface_routes: [],
+    },
+    budgets: {
+      network: { warning_pct: 70, error_pct: 85, networks: {}, links: {}, routes: {} },
+      power: {
+        power_modes: ["sleep", "standby", "normal", "peak"],
+        warning_pct: 80,
+        error_pct: 95,
+        mode_thresholds: {},
+        rails: {},
+        channels: {},
+      },
+      compute: { warning_pct: 80, error_pct: 95, nodes: {} },
+    },
+    diagnostics: [],
+    traceability: {},
+    layouts: {},
+  };
+}
+
+function createStatefulGuideBackend(initialBundle: PagesModelBundle, projectPath: string) {
+  let snapshot: DesktopProjectSnapshot = {
+    project_path: projectPath,
+    bundle: structuredClone(initialBundle),
+    git_status: {
+      is_git_repo: false,
+      branch: null,
+      modified_files: 0,
+      repo_root: null,
+    },
+    loaded_at_ms: 1735036800000,
+  };
+
+  const writeProjectFile = vi.fn();
+
+  const createEntity = vi.fn(async (kind: EntityKind, data: Record<string, unknown>) => {
+    const next = structuredClone(snapshot.bundle);
+    const id = String(data.id);
+    const name = String(data.name ?? id);
+    if (kind === "node") {
+      next.model.nodes.push({
+        id,
+        name,
+        kind: (data.kind as "ecu") ?? "ecu",
+        domain: (data.domain as string) ?? "domain-adas",
+        voltage_v: Number(data.voltage_v ?? 12),
+        power_draw: {},
+        partitions: [],
+        source_file: "physical/nodes/nodes.yaml",
+      });
+    } else if (kind === "network") {
+      next.model.networks.push({
+        id,
+        name,
+        technology: String(data.technology ?? "ethernet"),
+        max_bandwidth_mbps: Number(data.max_bandwidth_mbps ?? 1000),
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "physical/networks/networks.yaml",
+      });
+    } else if (kind === "link") {
+      next.model.links.push({
+        id,
+        name,
+        from_node: String(data.from_node),
+        to_node: data.to_node ? String(data.to_node) : null,
+        network: data.network ? String(data.network) : null,
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "physical/networks/networks.yaml",
+      });
+    } else if (kind === "power_rail") {
+      next.model.power_rails.push({
+        id,
+        name,
+        voltage_v: Number(data.voltage_v ?? 12),
+        mode_limits: {},
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "physical/power/power_rails.yaml",
+      });
+    } else if (kind === "power_channel") {
+      next.model.power_channels.push({
+        id,
+        name,
+        source: String(data.source),
+        targets: Array.isArray(data.targets) ? data.targets.map(String) : [],
+        mode_limits: {},
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "physical/power/power_rails.yaml",
+      });
+    } else if (kind === "logical_function") {
+      next.model.functions.push({
+        id,
+        name,
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "logical/functions.yaml",
+      });
+    } else if (kind === "interface") {
+      next.model.interfaces.push({
+        id,
+        name,
+        kind: "service",
+        producer: String(data.producer ?? ""),
+        consumers: Array.isArray(data.consumers) ? data.consumers.map(String) : [],
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "logical/functions.yaml",
+      });
+    } else if (kind === "function_allocation") {
+      next.model.function_allocations.push({
+        id,
+        function: String(data.function),
+        node: String(data.node),
+        domain: (data.domain as string) ?? "domain-adas",
+        source_file: "allocations/function_allocations.yaml",
+      });
+    }
+    snapshot = { ...snapshot, bundle: next };
+    return {
+      outcome: { entity_id: id, kind, file: "arction.yaml" },
+      snapshot,
+    };
+  });
+
+  const backend: DesktopBackend = {
+    getInitialProjectPath: vi.fn(async () => null),
+    pickProjectDirectory: vi.fn(async () => null),
+    openProject: vi.fn(async (path: string) => ({
+      ...snapshot,
+      project_path: path,
+    })),
+    previewInitProject: vi.fn(async (req: InitProjectRequest) => ({
+      target_dir: req.target_dir,
+      planned_files: ["arction.yaml", "teams.yaml"],
+      status: "ok" as const,
+      diagnostics: [],
+      conflicts: [],
+      can_create: true,
+    })),
+    initProject: vi.fn(async (req: InitProjectRequest) => {
+      snapshot = { ...snapshot, project_path: req.target_dir };
+      return {
+        outcome: {
+          target_dir: req.target_dir,
+          created_files: ["arction.yaml", "teams.yaml"],
+          status: "ok" as const,
+          diagnostics: [],
+        },
+        snapshot,
+      };
+    }),
+    reloadProject: vi.fn(async () => snapshot),
+    listGitRefs: vi.fn(async () => []),
+    previewImpact: vi.fn(),
+    getGitStatus: vi.fn(async () => snapshot.git_status),
+    closeProject: vi.fn(async () => {}),
+    onProjectReloaded: vi.fn(async () => () => {}),
+    patchEntityFields: vi.fn(),
+    updateComputePartition: vi.fn(),
+    createEntity,
+    deleteEntity: vi.fn(),
+    upsertViewLayout: vi.fn(),
+    resetViewLayout: vi.fn(),
+    readProjectFile: vi.fn(),
+    writeProjectFile,
+  };
+
+  return { backend, createEntity, writeProjectFile };
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe("Live BundleModel-derived Setup Guide", () => {
+  it("auto-opens on newly initialized project, switches views and opens modals on step clicks, updates live to 7/7, and persists dismissal only in localStorage", async () => {
+    const projectPath = "/tmp/blank-ev-guide";
+    const { backend, writeProjectFile } = createStatefulGuideBackend(
+      createBlankBundle(),
+      projectPath,
+    );
+    render(<App backend={backend} />);
+
+    // Create a blank project through the 5-step wizard
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const wizard = screen.getByRole("dialog", { name: /new architecture project/i });
+    fireEvent.change(within(wizard).getByLabelText("Target Directory"), {
+      target: { value: projectPath },
+    });
+    fireEvent.click(within(wizard).getByLabelText(/blank/i));
+    fireEvent.click(within(wizard).getByRole("button", { name: /^next$/i }));
+    fireEvent.click(within(wizard).getByRole("button", { name: /^next$/i }));
+    fireEvent.click(within(wizard).getByRole("button", { name: /^next$/i }));
+    fireEvent.click(within(wizard).getByRole("button", { name: /^next$/i }));
+
+    await within(wizard).findByText("arction.yaml");
+    fireEvent.click(
+      within(wizard).getByRole("button", { name: /create & open project/i }),
+    );
+
+    // Setup Guide auto-opens with live progress (Governance + Zero errors = 2 / 7)
+    const guide = await screen.findByTestId("setup-guide");
+    expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+      "2 / 7",
+    );
+
+    // Step 2 (Physical Nodes): click -> opens Create Node on Communication Topology
+    fireEvent.click(within(guide).getByTestId("setup-step-nodes"));
+    expect(
+      screen
+        .getByRole("tab", { name: "Communication Topology" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    const nodeModal = screen.getByRole("dialog", { name: /create node/i });
+    fireEvent.change(within(nodeModal).getByLabelText(/^id$/i), {
+      target: { value: "node-ecu" },
+    });
+    fireEvent.change(within(nodeModal).getByLabelText(/^name$/i), {
+      target: { value: "Main ECU" },
+    });
+    fireEvent.click(within(nodeModal).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+        "3 / 7",
+      );
+    });
+
+    // Step 4 (Power): clicking switches directly to Power Topology & opens Create PowerRail
+    fireEvent.click(within(guide).getByTestId("setup-step-power"));
+    expect(
+      screen
+        .getByRole("tab", { name: "Power Topology" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    const railModal = screen.getByRole("dialog", { name: /create powerrail/i });
+    fireEvent.change(within(railModal).getByLabelText(/^id$/i), {
+      target: { value: "rail-12v" },
+    });
+    fireEvent.change(within(railModal).getByLabelText(/^name$/i), {
+      target: { value: "12V Rail" },
+    });
+    fireEvent.click(within(railModal).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /create powerrail/i })).toBeNull();
+    });
+
+    // Clicking Power step again (rail exists, channel missing) opens Create PowerChannel
+    fireEvent.click(within(guide).getByTestId("setup-step-power"));
+    const chModal = screen.getByRole("dialog", { name: /create powerchannel/i });
+    fireEvent.change(within(chModal).getByLabelText(/^id$/i), {
+      target: { value: "ch-main" },
+    });
+    fireEvent.change(within(chModal).getByLabelText(/^name$/i), {
+      target: { value: "Main Feed" },
+    });
+    fireEvent.click(within(chModal).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
+        "4 / 7",
+      );
+    });
+
+    // Dismiss persists in localStorage keyed by project_path and never writes project files
+    fireEvent.click(within(guide).getByRole("button", { name: /dismiss/i }));
+    expect(screen.queryByTestId("setup-guide")).toBeNull();
+    expect(writeProjectFile).not.toHaveBeenCalled();
+
+    const storedKeys = Object.keys(window.localStorage);
+    expect(storedKeys.some((k) => k.includes(projectPath))).toBe(true);
+
+    // Reopenable via header "Setup Guide" button
+    fireEvent.click(screen.getByRole("button", { name: /setup guide/i }));
+    expect(screen.getByTestId("setup-guide")).toBeTruthy();
+
+    // Dismiss again, unmount, and reopen same project -> remains dismissed from localStorage
+    fireEvent.click(
+      within(screen.getByTestId("setup-guide")).getByRole("button", {
+        name: /dismiss/i,
+      }),
+    );
+    cleanup();
+
+    const reopened = createStatefulGuideBackend(createBlankBundle(), projectPath);
+    reopened.backend.getInitialProjectPath = vi.fn(async () => projectPath);
+    render(<App backend={reopened.backend} />);
+
+    await screen.findByRole("heading", { name: "Blank EV" });
+    expect(screen.queryByTestId("setup-guide")).toBeNull();
+
+    // Still reopenable from header
+    fireEvent.click(screen.getByRole("button", { name: /setup guide/i }));
+    expect(screen.getByTestId("setup-guide")).toBeTruthy();
+  });
+});

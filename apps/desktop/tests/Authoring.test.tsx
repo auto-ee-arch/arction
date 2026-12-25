@@ -339,6 +339,8 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     getInitialProjectPath: vi.fn(async () => "/workspace/authoring-arch"),
     pickProjectDirectory: vi.fn(async () => null),
     openProject: vi.fn(async () => currentSnapshot),
+    previewInitProject: vi.fn(),
+    initProject: vi.fn(),
     reloadProject: vi.fn(async () => currentSnapshot),
     listGitRefs: vi.fn(async () => ["HEAD", "main"]),
     previewImpact: vi.fn(),
@@ -1199,6 +1201,193 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(writeProjectFile).toHaveBeenCalledWith(
         ".arction/views/custom-logical.layout.yaml",
         nextDoc,
+      );
+    });
+  });
+
+  it("creates top-level entities (Node, Network, PowerRail, LogicalFunction, Team, Domain) from view toolbars with properly nested payloads", async () => {
+    const { backend, createEntity } = createAuthoringBackend(
+      createAuthoringFixtureBundle(),
+    );
+    render(<App backend={backend} />);
+
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1) Communication view: create a Node with nested compute_capacity and power_draw
+    fireEvent.click(screen.getByRole("button", { name: /\+ add node/i }));
+    const nodeDialog = screen.getByRole("dialog", { name: /create node/i });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^id$/i), {
+      target: { value: "node-zone-rear" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^name$/i), {
+      target: { value: "Rear Zone Controller" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^kind$/i), {
+      target: { value: "zone_controller" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^voltage_v$/i), {
+      target: { value: "12" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^power_w \(normal\)$/i), {
+      target: { value: "18.5" },
+    });
+    fireEvent.change(within(nodeDialog).getByLabelText(/^cpu_cores$/i), {
+      target: { value: "4" },
+    });
+    fireEvent.click(within(nodeDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "node",
+        expect.objectContaining({
+          id: "node-zone-rear",
+          name: "Rear Zone Controller",
+          kind: "zone_controller",
+          voltage_v: 12,
+          power_draw: { normal: { power_w: 18.5 } },
+          compute_capacity: { cpu_cores: 4 },
+        }),
+      );
+    });
+
+    // 2) Communication view: create a Network
+    fireEvent.click(screen.getByRole("button", { name: /\+ add network/i }));
+    const netDialog = screen.getByRole("dialog", { name: /create network/i });
+    fireEvent.change(within(netDialog).getByLabelText(/^id$/i), {
+      target: { value: "net-canfd-rear" },
+    });
+    fireEvent.change(within(netDialog).getByLabelText(/^name$/i), {
+      target: { value: "Rear CAN-FD Bus" },
+    });
+    fireEvent.change(within(netDialog).getByLabelText(/^technology$/i), {
+      target: { value: "can_fd" },
+    });
+    fireEvent.change(within(netDialog).getByLabelText(/^max_bandwidth_mbps$/i), {
+      target: { value: "5" },
+    });
+    fireEvent.click(within(netDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "network",
+        expect.objectContaining({
+          id: "net-canfd-rear",
+          name: "Rear CAN-FD Bus",
+          technology: "can_fd",
+          max_bandwidth_mbps: 5,
+        }),
+      );
+    });
+
+    // 3) Power view: create a PowerRail with nested mode_limits
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add powerrail/i }));
+    const railDialog = screen.getByRole("dialog", { name: /create powerrail/i });
+    fireEvent.change(within(railDialog).getByLabelText(/^id$/i), {
+      target: { value: "rail-48v" },
+    });
+    fireEvent.change(within(railDialog).getByLabelText(/^name$/i), {
+      target: { value: "48V Secondary Rail" },
+    });
+    fireEvent.change(within(railDialog).getByLabelText(/^voltage_v$/i), {
+      target: { value: "48" },
+    });
+    fireEvent.change(within(railDialog).getByLabelText(/^max_current_a$/i), {
+      target: { value: "60" },
+    });
+    fireEvent.change(within(railDialog).getByLabelText(/^max_current_a \(normal\)$/i), {
+      target: { value: "45" },
+    });
+    fireEvent.click(within(railDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "power_rail",
+        expect.objectContaining({
+          id: "rail-48v",
+          name: "48V Secondary Rail",
+          voltage_v: 48,
+          max_current_a: 60,
+          mode_limits: { normal: { max_current_a: 45 } },
+        }),
+      );
+    });
+
+    // 4) Logical view: create a LogicalFunction with nested compute_demand
+    fireEvent.click(screen.getByRole("tab", { name: "Logical Interfaces" }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add logicalfunction/i }));
+    const fnDialog = screen.getByRole("dialog", { name: /create logicalfunction/i });
+    fireEvent.change(within(fnDialog).getByLabelText(/^id$/i), {
+      target: { value: "fn-body-lighting" },
+    });
+    fireEvent.change(within(fnDialog).getByLabelText(/^name$/i), {
+      target: { value: "Exterior Lighting Control" },
+    });
+    fireEvent.change(within(fnDialog).getByLabelText(/^cpu_cores$/i), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(within(fnDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "logical_function",
+        expect.objectContaining({
+          id: "fn-body-lighting",
+          name: "Exterior Lighting Control",
+          compute_demand: { cpu_cores: 1.5 },
+        }),
+      );
+    });
+
+    // 5) Governance selector in toolbar: create a Team and a Domain
+    const govSelect = screen.getByLabelText("Add Team or Domain");
+    fireEvent.change(govSelect, { target: { value: "team" } });
+    const teamDialog = screen.getByRole("dialog", { name: /create team/i });
+    fireEvent.change(within(teamDialog).getByLabelText(/^id$/i), {
+      target: { value: "team-body" },
+    });
+    fireEvent.change(within(teamDialog).getByLabelText(/^name$/i), {
+      target: { value: "Body Electronics Team" },
+    });
+    fireEvent.change(within(teamDialog).getByLabelText(/^github_team$/i), {
+      target: { value: "@org/body-ee" },
+    });
+    fireEvent.click(within(teamDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "team",
+        expect.objectContaining({
+          id: "team-body",
+          name: "Body Electronics Team",
+          github_team: "@org/body-ee",
+        }),
+      );
+    });
+
+    fireEvent.change(screen.getByLabelText("Add Team or Domain"), {
+      target: { value: "domain" },
+    });
+    const domainDialog = screen.getByRole("dialog", { name: /create domain/i });
+    fireEvent.change(within(domainDialog).getByLabelText(/^id$/i), {
+      target: { value: "domain-body" },
+    });
+    fireEvent.change(within(domainDialog).getByLabelText(/^name$/i), {
+      target: { value: "Body" },
+    });
+    fireEvent.change(within(domainDialog).getByLabelText(/^default_owner$/i), {
+      target: { value: "team-adas" },
+    });
+    fireEvent.click(within(domainDialog).getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "domain",
+        expect.objectContaining({
+          id: "domain-body",
+          name: "Body",
+          default_owner: "team-adas",
+        }),
       );
     });
   });

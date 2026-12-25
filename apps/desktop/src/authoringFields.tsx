@@ -294,6 +294,41 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
   return parsed;
 }
 
+export function buildEntityPayload(fields: Field[], values: Values): Record<string, unknown> {
+  const flat = parseValues(fields, values);
+  const powerDrawModes = new Map<string, string[]>();
+  for (const spec of fields) {
+    if (flat[spec.key] === undefined) continue;
+    if (spec.path[0] === "power_draw" && spec.path.length === 3) {
+      const mode = spec.path[1];
+      const existing = powerDrawModes.get(mode) ?? [];
+      existing.push(spec.path[2]);
+      powerDrawModes.set(mode, existing);
+    }
+  }
+  for (const [mode, keys] of powerDrawModes) {
+    if (keys.length > 1) {
+      throw new Error(`Choose either power_w or current_a for ${mode}.`);
+    }
+  }
+
+  const payload: Record<string, unknown> = {};
+  for (const spec of fields) {
+    const value = flat[spec.key];
+    if (value === undefined) continue;
+    let cursor = payload;
+    for (let i = 0; i < spec.path.length - 1; i += 1) {
+      const segment = spec.path[i];
+      if (!cursor[segment] || typeof cursor[segment] !== "object") {
+        cursor[segment] = {};
+      }
+      cursor = cursor[segment] as Record<string, unknown>;
+    }
+    cursor[spec.path[spec.path.length - 1]] = value;
+  }
+  return payload;
+}
+
 export function Fields({ fields, values, busy, onChange }: {
   fields: Field[];
   values: Values;

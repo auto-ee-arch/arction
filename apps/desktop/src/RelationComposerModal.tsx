@@ -1,22 +1,42 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { EntityKind, PagesModelBundle } from "@arction/ui";
-import { changeValue, Fields, fieldsFor, parseValues, type Values } from "./authoringFields";
+import {
+  buildEntityPayload,
+  changeValue,
+  Fields,
+  fieldsFor,
+  type Values,
+} from "./authoringFields";
 
-const relations = {
+const creatableEntities = {
+  team: { prefix: "team", kind: "Team", label: "Team" },
+  domain: { prefix: "domain", kind: "Domain", label: "Domain" },
+  node: { prefix: "node", kind: "Node", label: "Node" },
+  network: { prefix: "net", kind: "Network", label: "Network" },
+  power_rail: { prefix: "rail", kind: "PowerRail", label: "PowerRail" },
+  logical_function: { prefix: "fn", kind: "LogicalFunction", label: "LogicalFunction" },
   interface: { prefix: "if", kind: "Interface", label: "Interface" },
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
   function_allocation: { prefix: "alloc", kind: "FunctionAllocation", label: "Allocation" },
 } as const;
 
-export type RelationDraftKind = keyof typeof relations;
+export type EntityDraftKind = keyof typeof creatableEntities;
+export type RelationDraftKind =
+  | "interface"
+  | "link"
+  | "power_channel"
+  | "function_allocation";
+
 export interface RelationDraftSeed {
-  kind: RelationDraftKind;
+  kind: EntityDraftKind;
   sourceId?: string;
   targetId?: string;
   sourcePort?: string;
   targetPort?: string;
 }
+
+export type EntityDraftSeed = RelationDraftSeed;
 
 export interface RelationComposerModalProps {
   model: PagesModelBundle;
@@ -26,16 +46,37 @@ export interface RelationComposerModalProps {
   onClose: () => void;
 }
 
+function defaultPowerMode(model: PagesModelBundle): string {
+  const modes = model.power_modes.length
+    ? model.power_modes
+    : model.budgets.power.power_modes;
+  if (modes.includes("normal")) return "normal";
+  return modes[0] ?? "normal";
+}
+
 function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed): Values {
   const { kind, sourceId, targetId } = seed;
   const suffix = [sourceId, targetId].filter(Boolean).map(id =>
     id!.toLowerCase().replace(/^(fn-|node-|net-|rail-|ch-|part-)/, "")
       .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")).join("-");
-  const id = `${relations[kind].prefix}-${suffix || "new"}`;
+  const id = `${creatableEntities[kind].prefix}-${suffix || "new"}`;
   const domain = m.domains[0]?.id ?? "";
+  const team = m.teams[0]?.id ?? "";
   const fn = m.functions.find(item => item.id === sourceId) ?? m.functions[0];
   const target = m.nodes.find(n => n.id === targetId);
   switch (kind) {
+    case "team":
+      return { id, name: "", github_team: "" };
+    case "domain":
+      return { id, name: "", default_owner: team };
+    case "node":
+      return { id, name: "", kind: "ecu", domain, voltage_v: "12" };
+    case "network":
+      return { id, name: "", technology: "ethernet", domain };
+    case "power_rail":
+      return { id, name: "", voltage_v: "12", domain };
+    case "logical_function":
+      return { id, name: "", domain };
     case "link":
       return {
         id, domain, from_node: sourceId ?? m.nodes[0]?.id ?? "",
@@ -59,9 +100,10 @@ function initialValues({ model: m }: PagesModelBundle, seed: RelationDraftSeed):
 export function RelationComposerModal({ model, seed, busy = false, onCreate, onClose }: RelationComposerModalProps) {
   const [values, setValues] = useState(() => initialValues(model, seed));
   const [error, setError] = useState<string | null>(null);
-  const relation = relations[seed.kind];
-  const fields = fieldsFor(relation.kind, model, values, "", true);
-  const title = `Create ${relation.label}`;
+  const entityMeta = creatableEntities[seed.kind];
+  const mode = defaultPowerMode(model);
+  const fields = fieldsFor(entityMeta.kind, model, values, mode, true);
+  const title = `Create ${entityMeta.label}`;
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
@@ -77,7 +119,7 @@ export function RelationComposerModal({ model, seed, busy = false, onCreate, onC
     try {
       const id = values.id.trim();
       if (!id) throw new Error("'id' is required.");
-      await onCreate(seed.kind, { id, ...parseValues(fields, values) });
+      await onCreate(seed.kind, { id, ...buildEntityPayload(fields, values) });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

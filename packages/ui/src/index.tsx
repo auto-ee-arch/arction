@@ -59,6 +59,8 @@ export interface ArctionShellProps {
   loading?: boolean;
   error?: string | null;
   initialView?: ArctionViewId;
+  activeView?: ArctionViewId;
+  onActiveViewChange?: (view: ArctionViewId) => void;
   headerActions?: ReactNode;
   noticeBanner?: ReactNode;
   emptyState?: ReactNode;
@@ -82,6 +84,8 @@ export function ArctionShell({
   loading = false,
   error = null,
   initialView = "communication",
+  activeView: controlledActiveView,
+  onActiveViewChange,
   headerActions,
   noticeBanner,
   emptyState,
@@ -94,7 +98,16 @@ export function ArctionShell({
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
-  const [activeView, setActiveView] = useState<ArctionViewId>(initialView);
+  const [uncontrolledActiveView, setUncontrolledActiveView] =
+    useState<ArctionViewId>(initialView);
+  const isViewControlled = controlledActiveView !== undefined;
+  const activeView = isViewControlled ? controlledActiveView : uncontrolledActiveView;
+  const setActiveView = (nextView: ArctionViewId) => {
+    if (!isViewControlled) {
+      setUncontrolledActiveView(nextView);
+    }
+    onActiveViewChange?.(nextView);
+  };
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [dockOpen, setDockOpen] = useState(true);
   const [showBudget, setShowBudget] = useState(false);

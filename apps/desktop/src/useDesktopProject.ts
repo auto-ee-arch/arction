@@ -13,12 +13,14 @@ import {
   type DesktopProjectSnapshot,
   type DesktopReloadEvent,
   type GitStatus,
+  type InitProjectRequest,
   type IpcFieldPatch,
 } from "./ipc";
 
 export interface UseDesktopProjectOptions {
   backend: DesktopBackend;
-  onProjectOpened: () => void;
+  onProjectOpened: (snapshot: DesktopProjectSnapshot) => void;
+  onProjectInitialized?: (snapshot: DesktopProjectSnapshot) => void;
   onEntityCreated: (entityId: string) => void;
   onEntityDeleted: (entityId: string) => void;
 }
@@ -26,6 +28,7 @@ export interface UseDesktopProjectOptions {
 export function useDesktopProject({
   backend,
   onProjectOpened,
+  onProjectInitialized,
   onEntityCreated,
   onEntityDeleted,
 }: UseDesktopProjectOptions) {
@@ -45,16 +48,18 @@ export function useDesktopProject({
   const openRequestSeqRef = useRef<number>(0);
   const callbacksRef = useRef({
     onProjectOpened,
+    onProjectInitialized,
     onEntityCreated,
     onEntityDeleted,
   });
   useLayoutEffect(() => {
     callbacksRef.current = {
       onProjectOpened,
+      onProjectInitialized,
       onEntityCreated,
       onEntityDeleted,
     };
-  }, [onProjectOpened, onEntityCreated, onEntityDeleted]);
+  }, [onProjectOpened, onProjectInitialized, onEntityCreated, onEntityDeleted]);
 
   const commitProjectSnapshot = useCallback(
     (nextSnapshot: DesktopProjectSnapshot) => {
@@ -121,12 +126,40 @@ export function useDesktopProject({
         setPathInput(nextSnapshot.project_path);
         setLastChangedPaths([]);
         setAuthoringError(null);
-        callbacksRef.current.onProjectOpened();
+        callbacksRef.current.onProjectOpened(nextSnapshot);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
           return;
         }
         setOpenError(formatDesktopError(err));
+      } finally {
+        if (requestId === openRequestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [backend, commitProjectSnapshot],
+  );
+
+  const handleInitProject = useCallback(
+    async (request: InitProjectRequest) => {
+      const requestId = ++openRequestSeqRef.current;
+      setLoading(true);
+      setOpenError(null);
+      setReloadError(null);
+      try {
+        const res = await backend.initProject(request);
+        if (requestId !== openRequestSeqRef.current) {
+          return;
+        }
+        commitProjectSnapshot(res.snapshot);
+        setPathInput(res.snapshot.project_path);
+        setLastChangedPaths([]);
+        setAuthoringError(null);
+        callbacksRef.current.onProjectOpened(res.snapshot);
+        callbacksRef.current.onProjectInitialized?.(res.snapshot);
+      } catch (err: unknown) {
+        throw new Error(formatDesktopError(err).message);
       } finally {
         if (requestId === openRequestSeqRef.current) {
           setLoading(false);
@@ -321,6 +354,7 @@ export function useDesktopProject({
     modelRevision,
     previewRevision,
     openProjectAtPath,
+    handleInitProject,
     handlePickFolder,
     handleManualReload,
     handlePatchFields,

@@ -4,7 +4,11 @@ import {
   type CanvasConnectRequest,
   type PagesModelBundle,
 } from "@arction/ui";
-import type { RelationDraftKind, RelationDraftSeed } from "./RelationComposerModal";
+import type {
+  EntityDraftKind,
+  RelationDraftKind,
+  RelationDraftSeed,
+} from "./RelationComposerModal";
 
 export const relationByView: Record<
   ArctionViewId,
@@ -14,6 +18,28 @@ export const relationByView: Record<
   communication: { label: "+ Add Link", kind: "link" },
   power: { label: "+ Add PowerChannel", kind: "power_channel" },
   allocation: { label: "+ Add Allocation", kind: "function_allocation" },
+};
+
+export const createActionsByView: Record<
+  ArctionViewId,
+  Array<{ label: string; kind: EntityDraftKind }>
+> = {
+  logical: [
+    { label: "+ Add LogicalFunction", kind: "logical_function" },
+    { label: "+ Add Interface", kind: "interface" },
+  ],
+  communication: [
+    { label: "+ Add Node", kind: "node" },
+    { label: "+ Add Network", kind: "network" },
+    { label: "+ Add Link", kind: "link" },
+  ],
+  power: [
+    { label: "+ Add PowerRail", kind: "power_rail" },
+    { label: "+ Add PowerChannel", kind: "power_channel" },
+  ],
+  allocation: [
+    { label: "+ Add Allocation", kind: "function_allocation" },
+  ],
 };
 
 export function resolveCanvasConnectDraft(

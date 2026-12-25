@@ -1498,3 +1498,260 @@ fn git_status_scopes_modified_file_count_to_nested_architecture_project_dir() {
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
+
+#[test]
+fn preview_and_init_project_ipc_scaffolds_opens_watches_and_never_runs_git_init() {
+    let parent = TempDir::new().expect("parent temp dir");
+    let target = parent.path().join("new-vehicle-ee");
+
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        if let Ok(parsed) = serde_json::from_str::<DesktopReloadEvent>(event.payload()) {
+            let _ = tx.send(parsed);
+        }
+    });
+
+    let request = json!({
+        "target_dir": target.to_string_lossy(),
+        "template": "minimal",
+        "project_id": "demo-ev-2027",
+        "project_name": "Demo EV 2027",
+        "description": "Offline initialized starter architecture",
+        "companion_files": {
+            "schemas": true,
+            "codeowners": true,
+            "workflows": false,
+            "gitignore": true
+        }
+    });
+
+    // 1) preview_init_project returns planned files & validation status without writing to disk
+    let preview_raw = invoke_ipc(&webview, "preview_init_project", json!({ "request": request }))
+        .expect("preview_init_project should succeed");
+    assert_eq!(preview_raw["can_create"], json!(true));
+    assert_eq!(preview_raw["status"], json!("ok"));
+    assert_eq!(preview_raw["conflicts"], json!([]));
+    let planned = preview_raw["planned_files"]
+        .as_array()
+        .expect("planned_files array");
+    assert!(planned.iter().any(|p| p == "arction.yaml"));
+    assert!(planned.iter().any(|p| p == ".vscode/settings.json"));
+    assert!(planned.iter().any(|p| p == ".github/CODEOWNERS"));
+    assert!(planned.iter().any(|p| p == ".gitignore"));
+    assert!(!target.exists(), "preview must not create target directory on disk");
+
+    // 2) init_project creates files, opens project, activates live watcher, and runs zero git init
+    let init_raw = invoke_ipc(&webview, "init_project", json!({ "request": request }))
+        .expect("init_project should succeed");
+    assert_eq!(init_raw["outcome"]["status"], json!("ok"));
+    assert!(target.join("arction.yaml").exists());
+    assert!(
+        !target.join(".git").exists(),
+        "init_project must perform zero Git write operations (no git init)"
+    );
+
+    let snapshot: DesktopProjectSnapshot =
+        serde_json::from_value(init_raw["snapshot"].clone()).expect("valid snapshot");
+    assert_eq!(snapshot.bundle.project.id, "demo-ev-2027");
+    assert_eq!(snapshot.bundle.project.name, "Demo EV 2027");
+    assert_eq!(snapshot.bundle.status, CheckStatus::Ok);
+    assert!(!snapshot.git_status.is_git_repo);
+
+    // 3) Live watcher is active on the newly initialized project
+    let functions_path = target.join("logical/functions.yaml");
+    let orig = fs::read_to_string(&functions_path).unwrap();
+    fs::write(
+        &functions_path,
+        orig.replace("Vehicle Control", "Vehicle Control Live"),
+    )
+    .unwrap();
+
+    let reloaded = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(
+            ev,
+            DesktopReloadEvent::Reloaded { snapshot, .. }
+                if snapshot.bundle.model.functions.iter().any(|f| f.item.name == "Vehicle Control Live")
+        )
+    });
+    assert!(matches!(reloaded, DesktopReloadEvent::Reloaded { .. }));
+
+    // 4) Re-previewing or re-initializing the same directory detects arction.yaml conflict
+    let conflict_preview =
+        invoke_ipc(&webview, "preview_init_project", json!({ "request": request }))
+            .expect("preview with conflicts returns preview payload");
+    assert_eq!(conflict_preview["can_create"], json!(false));
+    assert!(conflict_preview["conflicts"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|item| item["path"] == "arction.yaml")));
+
+    let conflict_err: DesktopCommandError = serde_json::from_value(
+        invoke_ipc(&webview, "init_project", json!({ "request": request }))
+            .expect_err("init_project must reject existing arction.yaml conflict"),
+    )
+    .expect("structured DesktopCommandError");
+    assert_eq!(conflict_err.code, DesktopErrorCode::InitProjectFailed);
+    assert!(conflict_err.message.contains("arction.yaml"));
+
+    // Previously active project remains open after failed init_project
+    let still_open: DesktopProjectSnapshot = serde_json::from_value(
+        invoke_ipc(&webview, "reload_project", json!({})).expect("active project stays open"),
+    )
+    .unwrap();
+    assert_eq!(still_open.bundle.project.id, "demo-ev-2027");
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn init_blank_project_and_author_all_four_layers_via_create_entity_ipc() {
+    let parent = TempDir::new().expect("parent temp dir");
+    let target = parent.path().join("blank-ee");
+    fs::create_dir_all(&target).unwrap();
+    run_git(&target, &["init", "-b", "main"]);
+    run_git(&target, &["config", "user.email", "architect@example.com"]);
+    run_git(&target, &["config", "user.name", "E/E Architect"]);
+    fs::write(target.join("README.md"), "# Blank Vehicle Repo\n").unwrap();
+    run_git(&target, &["add", "README.md"]);
+    run_git(&target, &["commit", "-m", "Initial README"]);
+
+    let (_app, webview) = build_test_app(None);
+
+    let init_raw = invoke_ipc(
+        &webview,
+        "init_project",
+        json!({
+            "request": {
+                "target_dir": target.to_string_lossy(),
+                "template": "blank",
+                "project_id": "blank-ev",
+                "project_name": "Blank EV",
+                "companion_files": {
+                    "schemas": true,
+                    "codeowners": true,
+                    "workflows": false,
+                    "gitignore": false
+                }
+            }
+        }),
+    )
+    .expect("init blank project inside pre-existing git repo should succeed");
+
+    let snap: DesktopProjectSnapshot = serde_json::from_value(init_raw["snapshot"].clone()).unwrap();
+    assert!(snap.git_status.is_git_repo);
+    assert_eq!(snap.git_status.branch.as_deref(), Some("main"));
+    assert_eq!(snap.bundle.model.nodes.len(), 0);
+    assert_eq!(snap.bundle.model.functions.len(), 0);
+
+    // Author all 4 layers using create_entity IPC (Team, Domain, Node, Network, Link, PowerRail, PowerChannel, LogicalFunction, Interface, FunctionAllocation)
+    let creations: [(&str, serde_json::Value); 11] = [
+        ("team", json!({ "id": "team-adas", "name": "ADAS Team", "github_team": "@org/adas" })),
+        ("domain", json!({ "id": "domain-adas", "name": "ADAS", "default_owner": "team-adas" })),
+        ("node", json!({
+            "id": "node-hpc",
+            "name": "Central HPC",
+            "kind": "central_compute",
+            "domain": "domain-adas",
+            "voltage_v": 12.0,
+            "power_draw": { "normal": { "power_w": 30.0 } },
+            "compute_capacity": { "cpu_cores": 8.0, "ram_mb": 8192.0 }
+        })),
+        ("node", json!({
+            "id": "node-radar",
+            "name": "Front Radar",
+            "kind": "sensor",
+            "domain": "domain-adas",
+            "voltage_v": 12.0,
+            "power_draw": { "normal": { "power_w": 6.0 } },
+            "compute_capacity": { "cpu_cores": 2.0, "ram_mb": 512.0 }
+        })),
+        ("network", json!({
+            "id": "net-eth",
+            "name": "Ethernet Backbone",
+            "technology": "ethernet",
+            "max_bandwidth_mbps": 1000.0,
+            "domain": "domain-adas"
+        })),
+        ("link", json!({
+            "id": "link-radar-hpc",
+            "name": "Radar to HPC",
+            "from_node": "node-radar",
+            "to_node": "node-hpc",
+            "network": "net-eth",
+            "max_bandwidth_mbps": 100.0,
+            "domain": "domain-adas"
+        })),
+        ("power_rail", json!({
+            "id": "rail-12v",
+            "name": "12V Primary Rail",
+            "voltage_v": 12.0,
+            "max_current_a": 100.0,
+            "domain": "domain-adas"
+        })),
+        ("power_channel", json!({
+            "id": "ch-adas",
+            "name": "ADAS Power Feed",
+            "source": "rail-12v",
+            "targets": ["node-hpc", "node-radar"],
+            "max_current_a": 20.0,
+            "domain": "domain-adas"
+        })),
+        ("logical_function", json!({
+            "id": "fn-perception",
+            "name": "Perception",
+            "domain": "domain-adas",
+            "compute_demand": { "cpu_cores": 2.0, "ram_mb": 1024.0 }
+        })),
+        ("logical_function", json!({
+            "id": "fn-radar-drv",
+            "name": "Radar Driver",
+            "domain": "domain-adas",
+            "compute_demand": { "cpu_cores": 0.5, "ram_mb": 128.0 }
+        })),
+        ("interface", json!({
+            "id": "if-tracks",
+            "name": "Radar Tracks",
+            "kind": "service",
+            "producer": "fn-radar-drv",
+            "consumers": ["fn-perception"],
+            "avg_mbps": 10.0,
+            "peak_mbps": 20.0,
+            "domain": "domain-adas"
+        })),
+    ];
+
+    for (kind, data) in creations {
+        invoke_ipc(&webview, "create_entity", json!({ "kind": kind, "data": data }))
+            .unwrap_or_else(|err| panic!("create_entity({kind}) failed: {err}"));
+    }
+
+    invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "function_allocation",
+            "data": { "id": "alloc-perception", "function": "fn-perception", "node": "node-hpc", "domain": "domain-adas" }
+        }),
+    )
+    .expect("allocate fn-perception");
+    let final_res = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "function_allocation",
+            "data": { "id": "alloc-radar", "function": "fn-radar-drv", "node": "node-radar", "domain": "domain-adas" }
+        }),
+    )
+    .expect("allocate fn-radar-drv");
+
+    let final_snap: DesktopProjectSnapshot =
+        serde_json::from_value(final_res["snapshot"].clone()).unwrap();
+    assert_eq!(final_snap.bundle.status, CheckStatus::Ok);
+    assert_eq!(final_snap.bundle.summary.errors, 0);
+    assert_eq!(final_snap.bundle.model.nodes.len(), 2);
+    assert_eq!(final_snap.bundle.model.functions.len(), 2);
+    assert_eq!(final_snap.bundle.model.interfaces.len(), 1);
+    assert_eq!(final_snap.bundle.model.function_allocations.len(), 2);
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

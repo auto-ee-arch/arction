@@ -476,6 +476,30 @@ function computeExternalSidePortsHeight(ports: DisplayPort[]): number {
   return maxRows * PORT_ROW_HEIGHT + Math.max(0, maxRows - 1) * PORT_ROW_GAP + 14;
 }
 
+function computeIntegratedHostHeaderHeight(name: string): number {
+  return INTEGRATED_HOST_HEADER_H + (name.length > 30 ? 18 : 0);
+}
+
+function computeIntegratedHostGeometry(
+  name: string,
+  externalSidePorts: DisplayPort[],
+  hostBlockHeight: number,
+  busPortCount: number,
+): {
+  hostHeaderH: number;
+  extSidePortsH: number;
+  hostPinTop: number;
+  internalGap: number;
+  busFooterH: number;
+} {
+  const hostHeaderH = computeIntegratedHostHeaderHeight(name);
+  const extSidePortsH = computeExternalSidePortsHeight(externalSidePorts);
+  const hostPinTop = hostHeaderH + extSidePortsH + hostBlockHeight;
+  const internalGap = hostBlockHeight > 0 ? INTEGRATED_HOST_INTERNAL_GAP : 12;
+  const busFooterH = busPortCount > 0 ? INTEGRATED_HOST_BUS_FOOTER_H : 0;
+  return { hostHeaderH, extSidePortsH, hostPinTop, internalGap, busFooterH };
+}
+
 function assignPortOffsets(node: CommunicationFlowNode): void {
   const data = node.data;
   const width = node.width ?? data.estimatedWidth;
@@ -520,7 +544,7 @@ function assignPortOffsets(node: CommunicationFlowNode): void {
     const extSidePorts = data.externalSidePorts ?? [];
     const leftExt = extSidePorts.filter((p) => p.side === "left");
     const rightExt = extSidePorts.filter((p) => p.side === "right");
-    const hostHeaderH = INTEGRATED_HOST_HEADER_H + (data.name.length > 30 ? 18 : 0);
+    const hostHeaderH = computeIntegratedHostHeaderHeight(data.name);
     const sideStartY = hostHeaderH + 4 + PORT_ROW_HEIGHT / 2;
     leftExt.forEach((p, idx) => {
       p.offsetPx = Math.round(sideStartY + idx * (PORT_ROW_HEIGHT + PORT_ROW_GAP));
@@ -1143,12 +1167,10 @@ export function buildCommunicationGraph(
       });
 
       const containerWidth = DEFAULT_SWITCH_WIDTH + INTEGRATED_HOST_PAD * 2;
-      const hostHeaderH = INTEGRATED_HOST_HEADER_H + (node.name.length > 30 ? 18 : 0);
-      const extSidePortsH = computeExternalSidePortsHeight(externalSidePorts);
       const hasHostBlock = hostPorts.length > 0;
       const hostBlockH = hasHostBlock ? INTEGRATED_HOST_SUBBLOCK_H : 0;
-      const hostPinTop = hostHeaderH + extSidePortsH + hostBlockH;
-      const internalGap = hasHostBlock ? INTEGRATED_HOST_INTERNAL_GAP : 12;
+      const { hostHeaderH, extSidePortsH, hostPinTop, internalGap, busFooterH } =
+        computeIntegratedHostGeometry(node.name, externalSidePorts, hostBlockH, busPorts.length);
 
       const childSpecs = hostedSwitchIds.map((swId) => {
         const swNode = nodeById.get(swId)!;
@@ -1204,7 +1226,6 @@ export function buildCommunicationGraph(
       const switchesStackH =
         childSpecs.reduce((acc, s) => acc + s.swHeight, 0) +
         Math.max(0, childSpecs.length - 1) * SWITCHED_NET_CHILD_GAP;
-      const busFooterH = busPorts.length > 0 ? INTEGRATED_HOST_BUS_FOOTER_H : 0;
       const containerHeight =
         hostHeaderH +
         extSidePortsH +
@@ -1780,6 +1801,47 @@ export async function layoutCommunicationGraph(
     }
 
     // Orient port sides on every P2P hardware node & switch to face their connected peers!
+    const orientAndBalanceSidePorts = (
+      nodeId: string,
+      myCol: number,
+      ports: DisplayPort[],
+    ) => {
+      const leftAssigned: DisplayPort[] = [];
+      const rightAssigned: DisplayPort[] = [];
+      const spares: DisplayPort[] = [];
+
+      for (const p of ports) {
+        if (p.isSpare) {
+          spares.push(p);
+          continue;
+        }
+        const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
+        const peerId = link
+          ? link.source === nodeId
+            ? resolveTop(link.target)
+            : resolveTop(link.source)
+          : undefined;
+        const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
+        if (peerCol < myCol) {
+          p.side = "left";
+          leftAssigned.push(p);
+        } else {
+          p.side = "right";
+          rightAssigned.push(p);
+        }
+      }
+      // Balance spare ports neatly across the shorter side
+      for (const sp of spares) {
+        if (leftAssigned.length <= rightAssigned.length) {
+          sp.side = "left";
+          leftAssigned.push(sp);
+        } else {
+          sp.side = "right";
+          rightAssigned.push(sp);
+        }
+      }
+    };
+
     for (const n of nodes) {
       const topId = resolveTop(n.id);
       const myCol = colByTopId.get(topId);
@@ -1791,40 +1853,7 @@ export async function layoutCommunicationGraph(
         topPorts.forEach((p) => {
           p.side = "top";
         });
-        const leftAssigned: DisplayPort[] = [];
-        const rightAssigned: DisplayPort[] = [];
-        const spares: DisplayPort[] = [];
-
-        for (const p of extPorts) {
-          if (p.isSpare) {
-            spares.push(p);
-            continue;
-          }
-          const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
-          const peerId = link
-            ? link.source === n.id
-              ? resolveTop(link.target)
-              : resolveTop(link.source)
-            : undefined;
-          const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
-          if (peerCol < myCol) {
-            p.side = "left";
-            leftAssigned.push(p);
-          } else {
-            p.side = "right";
-            rightAssigned.push(p);
-          }
-        }
-        // Balance spare ports neatly across the shorter side
-        for (const sp of spares) {
-          if (leftAssigned.length <= rightAssigned.length) {
-            sp.side = "left";
-            leftAssigned.push(sp);
-          } else {
-            sp.side = "right";
-            rightAssigned.push(sp);
-          }
-        }
+        orientAndBalanceSidePorts(n.id, myCol, extPorts);
         const h = computeSwitchCardHeight(
           n.data.name,
           n.data.ports,
@@ -1853,38 +1882,7 @@ export async function layoutCommunicationGraph(
         n.data.estimatedHeight = h;
         n.style = { ...n.style, height: h };
       } else if (n.type === "integratedHostContainer" && n.data.externalSidePorts) {
-        const leftAssigned: DisplayPort[] = [];
-        const rightAssigned: DisplayPort[] = [];
-        const spares: DisplayPort[] = [];
-        for (const p of n.data.externalSidePorts) {
-          if (p.isSpare) {
-            spares.push(p);
-            continue;
-          }
-          const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
-          const peerId = link
-            ? link.source === n.id
-              ? resolveTop(link.target)
-              : resolveTop(link.source)
-            : undefined;
-          const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
-          if (peerCol < myCol) {
-            p.side = "left";
-            leftAssigned.push(p);
-          } else {
-            p.side = "right";
-            rightAssigned.push(p);
-          }
-        }
-        for (const sp of spares) {
-          if (leftAssigned.length <= rightAssigned.length) {
-            sp.side = "left";
-            leftAssigned.push(sp);
-          } else {
-            sp.side = "right";
-            rightAssigned.push(sp);
-          }
-        }
+        orientAndBalanceSidePorts(n.id, myCol, n.data.externalSidePorts);
       }
     }
 
@@ -1892,14 +1890,14 @@ export async function layoutCommunicationGraph(
     for (const parent of topNodes) {
       if (parent.type === "integratedHostContainer") {
         const kids = nodes.filter((n) => n.parentId === parent.id);
-        const hostHeaderH = INTEGRATED_HOST_HEADER_H + (parent.data.name.length > 30 ? 18 : 0);
-        const extSidePortsH = computeExternalSidePortsHeight(parent.data.externalSidePorts ?? []);
         const hostBlockH = parent.data.hostBlockHeight ?? 0;
-        const hostPinTop = hostHeaderH + extSidePortsH + hostBlockH;
+        const { hostPinTop, internalGap, busFooterH } = computeIntegratedHostGeometry(
+          parent.data.name,
+          parent.data.externalSidePorts ?? [],
+          hostBlockH,
+          parent.data.busPorts?.length ?? 0,
+        );
         parent.data.hostPinTop = hostPinTop;
-        const internalGap = hostBlockH > 0 ? INTEGRATED_HOST_INTERNAL_GAP : 12;
-        const busFooterH =
-          (parent.data.busPorts?.length ?? 0) > 0 ? INTEGRATED_HOST_BUS_FOOTER_H : 0;
         let childY = hostPinTop + internalGap;
         for (const kid of kids) {
           kid.position = { x: INTEGRATED_HOST_PAD, y: childY };

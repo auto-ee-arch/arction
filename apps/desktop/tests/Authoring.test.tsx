@@ -963,6 +963,79 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     expect(form().queryByTestId("authoring-disk-changed-notice")).toBeNull();
   });
 
+  it("resets dirty state and clears pending-save flag after saving a normalized-equivalent value, and clears disk-changed notice when edits revert to disk values", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    let reloadHandler: ((event: import("../src/ipc").DesktopReloadEvent) => void) | null = null;
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    backend.onProjectReloaded = vi.fn(async (handler) => {
+      reloadHandler = handler;
+      return () => {
+        reloadHandler = null;
+      };
+    });
+
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const form = () => within(screen.getByTestId("entity-authoring-form"));
+    const saveBtn = () => form().getByRole("button", { name: /save changes/i }) as HTMLButtonElement;
+
+    // 1) Save a value ("60.0") that normalizes to the same numeric disk value (60)
+    const powerInput = () => form().getByLabelText("power_w (normal)") as HTMLInputElement;
+    expect(powerInput().value).toBe("60");
+    fireEvent.change(powerInput(), { target: { value: "60.0" } });
+    expect(saveBtn().disabled).toBe(false);
+
+    fireEvent.click(saveBtn());
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+        { path: ["power_draw", "normal", "power_w"], op: "set", value: 60 },
+      ]);
+    });
+
+    // Normalized value must sync back to canonical "60" and clear isDirty
+    await waitFor(() => {
+      expect(powerInput().value).toBe("60");
+      expect(saveBtn().disabled).toBe(true);
+    });
+
+    // 2) Subsequent draft + external live reload must still surface the disk-changed notice (pendingOwnSaveRef did not leak)
+    // Also test clearing diskChangedNotice when user manually edits back to match disk value
+    const nameInput = () => form().getByLabelText(/^name$/i) as HTMLInputElement;
+    fireEvent.change(nameInput(), { target: { value: "Local Draft" } });
+    const externalBundle = structuredClone(bundle);
+    externalBundle.model.nodes[0].name = "External Disk Name";
+    act(() => {
+      reloadHandler?.({
+        kind: "reloaded",
+        snapshot: {
+          project_path: "/workspace/authoring-arch",
+          bundle: externalBundle,
+          git_status: {
+            is_git_repo: true,
+            branch: "main",
+            modified_files: 1,
+            repo_root: "/workspace/authoring-arch",
+          },
+          loaded_at_ms: 1735037000000,
+        },
+        changed_paths: ["physical/nodes/compute.yaml"],
+      });
+    });
+
+    expect(form().getByTestId("authoring-disk-changed-notice")).toBeTruthy();
+    expect(nameInput().value).toBe("Local Draft");
+
+    // Manually matching the new disk value makes the form clean and auto-clears the banner
+    fireEvent.change(nameInput(), { target: { value: "External Disk Name" } });
+    await waitFor(() => {
+      expect(saveBtn().disabled).toBe(true);
+      expect(form().queryByTestId("authoring-disk-changed-notice")).toBeNull();
+    });
+  });
+
   it("emits set before remove when switching power_w to current_a on a Node", async () => {
     const bundle = createAuthoringFixtureBundle();
     const { backend, patchEntityFields } = createAuthoringBackend(bundle);
@@ -982,6 +1055,39 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
         { path: ["power_draw", "normal", "current_a"], op: "set", value: 5 },
         { path: ["power_draw", "normal", "power_w"], op: "remove" },
+      ]);
+    });
+  });
+
+  it("emits set before mode removal when replacing the sole PowerMode entry in a single save", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    // Keep only a single PowerMode entry ("normal") on node-ccu
+    bundle.model.nodes[0].power_draw = { normal: { power_w: 60 } };
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    const explorer = within(screen.getByTestId("search-results"));
+    fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+    const form = () => within(screen.getByTestId("entity-authoring-form"));
+
+    // Clear the sole existing mode ("normal")
+    fireEvent.change(form().getByLabelText("power_w (normal)"), { target: { value: "" } });
+
+    // Switch active PowerMode to "sleep" and set current_a
+    fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+    const powerModeSelect = screen.getByLabelText("Power Mode", {
+      selector: ".arction-subbar select",
+    });
+    fireEvent.change(powerModeSelect, { target: { value: "sleep" } });
+    fireEvent.change(form().getByLabelText("current_a (sleep)"), { target: { value: "0.5" } });
+
+    fireEvent.click(form().getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+        { path: ["power_draw", "sleep", "current_a"], op: "set", value: 0.5 },
+        { path: ["power_draw", "normal"], op: "remove" },
       ]);
     });
   });

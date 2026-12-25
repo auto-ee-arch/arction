@@ -36,23 +36,34 @@ pub(crate) fn load_project_with_layout_error(
     load_project_inner(project_root, true)
 }
 
-pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Diagnostic> {
-    let manifest: Manifest =
-        serde_yaml_ng::from_str(content).map_err(|err| yaml_error_diagnostic(MANIFEST_FILENAME, &err))?;
+fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Diagnostic>)> {
+    let manifest: Manifest = serde_yaml_ng::from_str(content).map_err(|err| {
+        (
+            SUPPORTED_SCHEMA_VERSION,
+            Box::new(yaml_error_diagnostic(MANIFEST_FILENAME, &err)),
+        )
+    })?;
     if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
-        return Err(Diagnostic {
-            code: "invalid_schema_version".to_string(),
-            severity: Severity::Error,
-            message: format!(
-                "unsupported schema_version {} (expected {})",
-                manifest.schema_version, SUPPORTED_SCHEMA_VERSION
-            ),
-            file: Some(MANIFEST_FILENAME.to_string()),
-            line: None,
-            entity_id: None,
-        });
+        return Err((
+            manifest.schema_version,
+            Box::new(Diagnostic {
+                code: "invalid_schema_version".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "unsupported schema_version {} (expected {})",
+                    manifest.schema_version, SUPPORTED_SCHEMA_VERSION
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: None,
+            }),
+        ));
     }
     Ok(manifest)
+}
+
+pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Diagnostic> {
+    parse_and_validate_manifest(content).map_err(|(_version, diag)| *diag)
 }
 
 fn load_project_inner(
@@ -84,42 +95,20 @@ fn load_project_inner(
         }
     };
 
-    let manifest: Manifest = match serde_yaml_ng::from_str(&manifest_content) {
+    let manifest = match parse_and_validate_manifest(&manifest_content) {
         Ok(m) => m,
-        Err(err) => {
-            diagnostics.push(yaml_error_diagnostic(MANIFEST_FILENAME, &err));
+        Err((schema_version, diag)) => {
+            diagnostics.push(*diag);
             return (
                 LoadResult {
                     project: None,
-                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    schema_version,
                     diagnostics,
                 },
                 None,
             );
         }
     };
-
-    if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
-        diagnostics.push(Diagnostic {
-            code: "invalid_schema_version".to_string(),
-            severity: Severity::Error,
-            message: format!(
-                "unsupported schema_version {} (expected {})",
-                manifest.schema_version, SUPPORTED_SCHEMA_VERSION
-            ),
-            file: Some(MANIFEST_FILENAME.to_string()),
-            line: None,
-            entity_id: None,
-        });
-        return (
-            LoadResult {
-                project: None,
-                schema_version: manifest.schema_version,
-                diagnostics,
-            },
-            None,
-        );
-    }
 
     let mut project = LoadedProject {
         manifest: manifest.clone(),

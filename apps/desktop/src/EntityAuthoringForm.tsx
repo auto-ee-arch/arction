@@ -8,10 +8,12 @@ import type {
 import {
   Fields,
   changeValue,
+  collectRelevantModes,
   fieldsFor,
+  modeGroupForKind,
   parseValues,
-  perModeFields,
   rateKeys,
+  trackableFieldsFor,
   type Field,
   type Values,
 } from "./authoringFields";
@@ -87,36 +89,6 @@ function parsePorts(ports: Values[]): CommunicationPort[] {
   });
 }
 
-function modeGroupForKind(kind: SearchableEntityKind): "power_draw" | "mode_limits" | null {
-  if (kind === "Node") return "power_draw";
-  if (kind === "PowerRail" || kind === "PowerChannel") return "mode_limits";
-  return null;
-}
-
-function collectRelevantModes(
-  group: "power_draw" | "mode_limits",
-  model: PagesModelBundle,
-  activePowerMode: string,
-  initial: Values,
-  values: Values,
-): string[] {
-  const modes = new Set<string>([
-    ...model.budgets.power.power_modes,
-    ...model.power_modes,
-    activePowerMode,
-  ]);
-  const prefix = `${group}.`;
-  for (const source of [initial, values]) {
-    for (const key of Object.keys(source)) {
-      if (!key.startsWith(prefix)) continue;
-      const rest = key.slice(prefix.length);
-      const dot = rest.indexOf(".");
-      if (dot > 0) modes.add(rest.slice(0, dot));
-    }
-  }
-  return Array.from(modes).filter(Boolean);
-}
-
 function buildPatches(
   kind: SearchableEntityKind,
   fields: Field[],
@@ -137,6 +109,7 @@ function buildPatches(
   }
   const group = modeGroupForKind(kind);
   const clearedModes = new Set<string>();
+  const modeRemoves: IpcFieldPatch[] = [];
   if (group) {
     for (const mode of modes) {
       const modeFields = fields.filter((f) => f.path[0] === group && f.path[1] === mode);
@@ -147,12 +120,13 @@ function buildPatches(
       const clearMode = !filled.length && modeFields.some((f) => initial[f.key]);
       if (clearMode) {
         clearedModes.add(mode);
-        patches.push({ path: [group, mode], op: "remove" });
+        modeRemoves.push({ path: [group, mode], op: "remove" });
       }
     }
   }
   // Emit `set` before `remove` so replacing the sole key in a nested mapping
-  // (e.g., `power_draw.<mode>.power_w` <-> `current_a`) preserves parent keys, order, and comments.
+  // (e.g., `power_draw.<mode>.power_w` <-> `current_a` or replacing the sole
+  // `<mode>` entry under `power_draw`) preserves parent keys, order, and comments.
   const fieldSets: IpcFieldPatch[] = [];
   const fieldRemoves: IpcFieldPatch[] = [];
   for (const { key, path } of fields) {
@@ -165,7 +139,7 @@ function buildPatches(
       fieldSets.push({ path, op: "set", value });
     }
   }
-  patches.push(...fieldSets, ...fieldRemoves);
+  patches.push(...fieldSets, ...fieldRemoves, ...modeRemoves);
   return patches;
 }
 
@@ -185,6 +159,7 @@ export function EntityAuthoringForm({
   const [values, setValues] = useState(initial.values);
   const [ports, setPorts] = useState(initial.ports);
   const [diskChangedNotice, setDiskChangedNotice] = useState(false);
+  const [saveSyncSeq, setSaveSyncSeq] = useState(0);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -217,21 +192,10 @@ export function EntityAuthoringForm({
     () => (group ? collectRelevantModes(group, model, activePowerMode, initial.values, values) : []),
     [group, model, activePowerMode, initial.values, values],
   );
-  const allTrackableFields = useMemo(() => {
-    if (!group) return fields;
-    const seen = new Set(fields.map((f) => f.key));
-    const extra: Field[] = [];
-    for (const mode of relevantModes) {
-      if (mode === activePowerMode) continue;
-      for (const mf of perModeFields(group, mode)) {
-        if (!seen.has(mf.key)) {
-          seen.add(mf.key);
-          extra.push(mf);
-        }
-      }
-    }
-    return [...fields, ...extra];
-  }, [fields, group, relevantModes, activePowerMode]);
+  const allTrackableFields = useMemo(
+    () => trackableFieldsFor(fields, group, relevantModes, activePowerMode),
+    [fields, group, relevantModes, activePowerMode],
+  );
 
   const portsChanged = !portsEqual(ports, initial.ports);
   const isDirty = portsChanged || allTrackableFields.some(({ key }) =>
@@ -239,7 +203,13 @@ export function EntityAuthoringForm({
   isDirtyRef.current = isDirty;
 
   useEffect(() => {
-    if (lastInitialSigRef.current === initialSignature) return;
+    if (!isDirty && diskChangedNotice) {
+      setDiskChangedNotice(false);
+    }
+  }, [isDirty, diskChangedNotice]);
+
+  useEffect(() => {
+    if (lastInitialSigRef.current === initialSignature && !pendingOwnSaveRef.current) return;
     lastInitialSigRef.current = initialSignature;
     if (pendingOwnSaveRef.current || !isDirtyRef.current) {
       pendingOwnSaveRef.current = false;
@@ -252,7 +222,7 @@ export function EntityAuthoringForm({
     }
     // Preserve unsaved draft on external live reload; surface explicit reload/overwrite banner.
     setDiskChangedNotice(true);
-  }, [initial, initialSignature]);
+  }, [initial, initialSignature, saveSyncSeq]);
 
   if (!entity || !kind) return null;
 
@@ -291,6 +261,7 @@ export function EntityAuthoringForm({
         await onPatchFields(entityId, patches);
       }
       setDiskChangedNotice(false);
+      setSaveSyncSeq((seq) => seq + 1);
       setSaveSuccess("Saved minimal YAML diff.");
     } catch (err) {
       pendingOwnSaveRef.current = false;

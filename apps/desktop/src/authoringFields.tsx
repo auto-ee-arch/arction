@@ -54,9 +54,62 @@ function perMode(group: string, mode: string, keys: string[]) {
   }));
 }
 
-export function perModeFields(group: "power_draw" | "mode_limits", mode: string): Field[] {
+export type ModeFieldGroup = "power_draw" | "mode_limits";
+
+export function perModeFields(group: ModeFieldGroup, mode: string): Field[] {
   const keys = group === "power_draw" ? ["power_w", "current_a"] : ["max_current_a", "max_power_w"];
   return perMode(group, mode, keys);
+}
+
+export function modeGroupForKind(kind: SearchableEntityKind): ModeFieldGroup | null {
+  if (kind === "Node") return "power_draw";
+  if (kind === "PowerRail" || kind === "PowerChannel") return "mode_limits";
+  return null;
+}
+
+export function collectRelevantModes(
+  group: ModeFieldGroup,
+  model: PagesModelBundle,
+  activePowerMode: string,
+  initial: Values,
+  values: Values,
+): string[] {
+  const modes = new Set<string>([
+    ...model.budgets.power.power_modes,
+    ...model.power_modes,
+    activePowerMode,
+  ]);
+  const prefix = `${group}.`;
+  for (const source of [initial, values]) {
+    for (const key of Object.keys(source)) {
+      if (!key.startsWith(prefix)) continue;
+      const rest = key.slice(prefix.length);
+      const dot = rest.indexOf(".");
+      if (dot > 0) modes.add(rest.slice(0, dot));
+    }
+  }
+  return Array.from(modes).filter(Boolean);
+}
+
+export function trackableFieldsFor(
+  fields: Field[],
+  group: ModeFieldGroup | null,
+  relevantModes: string[],
+  activePowerMode: string,
+): Field[] {
+  if (!group) return fields;
+  const seen = new Set(fields.map((f) => f.key));
+  const extra: Field[] = [];
+  for (const mode of relevantModes) {
+    if (mode === activePowerMode) continue;
+    for (const mf of perModeFields(group, mode)) {
+      if (!seen.has(mf.key)) {
+        seen.add(mf.key);
+        extra.push(mf);
+      }
+    }
+  }
+  return [...fields, ...extra];
 }
 
 function preserveDanglingSelectOptions(
@@ -109,7 +162,7 @@ export function fieldsFor(
   const functions = options(m.functions);
   const node = (id: string) => m.nodes.find(n => n.id === id);
   const ownership = [select("domain", options(m.domains)), select("owner", options(m.teams))];
-  const limits = perMode("mode_limits", mode, ["max_current_a", "max_power_w"]);
+  const limits = perModeFields("mode_limits", mode);
   let result: Field[];
   switch (kind) {
     case "Team":
@@ -131,7 +184,7 @@ export function fieldsFor(
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
-        ...perMode("power_draw", mode, ["power_w", "current_a"]),
+        ...perModeFields("power_draw", mode),
         ...compute("compute_capacity"), description,
       ];
       break;

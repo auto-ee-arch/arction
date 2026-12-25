@@ -172,6 +172,52 @@ fn list_layout_files(project_root: &Path) -> Result<Vec<PathBuf>, LayoutError> {
     Ok(files)
 }
 
+fn parse_and_validate_layout_file(
+    rel: &str,
+    default_view: String,
+    content: &str,
+) -> Result<ViewLayout, LayoutError> {
+    let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(content)
+        .map_err(|err| LayoutError::ParseError {
+            file: rel.to_string(),
+            message: err.to_string(),
+        })?
+        .unwrap_or_default();
+
+    let view_name = match parsed.view {
+        Some(v) if !v.trim().is_empty() => v,
+        Some(_) => {
+            return Err(LayoutError::ParseError {
+                file: rel.to_string(),
+                message: "'view' must not be empty".to_string(),
+            });
+        }
+        None => default_view,
+    };
+
+    validate_view_name(&view_name)?;
+    for (node_id, pos) in &parsed.nodes {
+        validate_node_layout(rel, node_id, pos)?;
+    }
+
+    Ok(ViewLayout {
+        view: view_name,
+        nodes: parsed.nodes,
+    })
+}
+
+fn read_effective_view(path: &Path) -> Option<String> {
+    let stem = layout_view_stem(path).unwrap_or_default();
+    let content = fs::read_to_string(path).ok()?;
+    let parsed = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content).ok()?;
+    Some(
+        parsed
+            .and_then(|f| f.view)
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(stem),
+    )
+}
+
 fn load_view_layouts_with_paths(
     project_root: &Path,
 ) -> Result<BTreeMap<String, (PathBuf, ViewLayout)>, LayoutError> {
@@ -184,47 +230,16 @@ fn load_view_layouts_with_paths(
         let content = fs::read_to_string(&path).map_err(|err| {
             LayoutError::IoError(format!("failed to read layout file '{rel}': {err}"))
         })?;
-        let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content)
-            .map_err(|err| LayoutError::ParseError {
-                file: rel.clone(),
-                message: err.to_string(),
-            })?
-            .unwrap_or_default();
+        let layout = parse_and_validate_layout_file(&rel, default_view, &content)?;
 
-        let view_name = match parsed.view {
-            Some(v) if !v.trim().is_empty() => v,
-            Some(_) => {
-                return Err(LayoutError::ParseError {
-                    file: rel,
-                    message: "'view' must not be empty".to_string(),
-                });
-            }
-            None => default_view,
-        };
-
-        validate_view_name(&view_name)?;
-
-        for (node_id, pos) in &parsed.nodes {
-            validate_node_layout(&rel, node_id, pos)?;
-        }
-
-        if layouts.contains_key(&view_name) {
+        if layouts.contains_key(&layout.view) {
             return Err(LayoutError::DuplicateView {
                 file: rel,
-                view: view_name,
+                view: layout.view,
             });
         }
 
-        layouts.insert(
-            view_name.clone(),
-            (
-                path,
-                ViewLayout {
-                    view: view_name,
-                    nodes: parsed.nodes,
-                },
-            ),
-        );
+        layouts.insert(layout.view.clone(), (path, layout));
     }
 
     Ok(layouts)
@@ -236,20 +251,9 @@ fn find_existing_files_for_view(project_root: &Path, view: &str) -> Result<Vec<P
     let files = list_layout_files(project_root)?;
     let mut matched = Vec::new();
     for path in files {
-        let stem = layout_view_stem(&path).unwrap_or_default();
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_yaml_ng::from_str::<Option<LayoutFile>>(&content) {
-                let effective_view = parsed
-                    .and_then(|f| f.view)
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(stem);
-                if effective_view == view {
-                    matched.push(path);
-                }
-            } else if stem == view {
-                matched.push(path);
-            }
-        } else if stem == view {
+        let effective_view = read_effective_view(&path)
+            .unwrap_or_else(|| layout_view_stem(&path).unwrap_or_default());
+        if effective_view == view {
             matched.push(path);
         }
     }
@@ -292,57 +296,22 @@ pub fn validate_view_layout_content(
 ) -> Result<ViewLayout, LayoutError> {
     let clean_rel = rel_path.replace('\\', "/");
     let default_view = layout_view_stem(Path::new(&clean_rel)).unwrap_or_default();
-    let parsed: LayoutFile = serde_yaml_ng::from_str::<Option<LayoutFile>>(content)
-        .map_err(|err| LayoutError::ParseError {
-            file: clean_rel.clone(),
-            message: err.to_string(),
-        })?
-        .unwrap_or_default();
-
-    let view_name = match parsed.view {
-        Some(v) if !v.trim().is_empty() => v,
-        Some(_) => {
-            return Err(LayoutError::ParseError {
-                file: clean_rel,
-                message: "'view' must not be empty".to_string(),
-            });
-        }
-        None => default_view,
-    };
-
-    validate_view_name(&view_name)?;
-    for (node_id, pos) in &parsed.nodes {
-        validate_node_layout(&clean_rel, node_id, pos)?;
-    }
+    let layout = parse_and_validate_layout_file(&clean_rel, default_view, content)?;
 
     for existing_path in list_layout_files(project_root)? {
         let existing_rel = normalize_rel_path(project_root, &existing_path);
         if existing_rel == clean_rel {
             continue;
         }
-        let existing_stem = layout_view_stem(&existing_path).unwrap_or_default();
-        if let Ok(existing_content) = fs::read_to_string(&existing_path) {
-            if let Ok(existing_parsed) =
-                serde_yaml_ng::from_str::<Option<LayoutFile>>(&existing_content)
-            {
-                let effective_view = existing_parsed
-                    .and_then(|f| f.view)
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(existing_stem);
-                if effective_view == view_name {
-                    return Err(LayoutError::DuplicateView {
-                        file: clean_rel,
-                        view: view_name,
-                    });
-                }
-            }
+        if read_effective_view(&existing_path).as_deref() == Some(layout.view.as_str()) {
+            return Err(LayoutError::DuplicateView {
+                file: clean_rel,
+                view: layout.view,
+            });
         }
     }
 
-    Ok(ViewLayout {
-        view: view_name,
-        nodes: parsed.nodes,
-    })
+    Ok(layout)
 }
 
 /// Load a single view's decoupled layout override from `.arction/views/`.

@@ -118,6 +118,72 @@ function FallbackHandles() {
   );
 }
 
+function buildNodeStateClasses(
+  data: CommunicationNodeData,
+  baseClasses: string[],
+  statusPrefix = "arction-rf-node--status-",
+): string {
+  return [
+    ...baseClasses,
+    `${statusPrefix}${data.status}`,
+    data.isContext ? "arction-rf-node--context" : "",
+    data.isHighlighted ? "arction-rf-node--highlighted" : "",
+    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function buildNodeDataAttributes(
+  data: CommunicationNodeData,
+  extra?: {
+    includeNodeKind?: boolean;
+    includeNetworkTopology?: boolean;
+    includeParentId?: boolean;
+    integratedHost?: boolean;
+  },
+) {
+  return {
+    "data-testid": `rf-node-${data.entityId}`,
+    "data-node-id": data.entityId,
+    "data-node-role": data.role,
+    ...(extra?.includeNodeKind ? { "data-node-kind": data.nodeKind } : {}),
+    ...(extra?.includeNetworkTopology
+      ? { "data-network-topology": data.networkTopology }
+      : {}),
+    ...(extra?.includeParentId ? { "data-parent-id": data.parentEntityId } : {}),
+    ...(extra?.integratedHost ? { "data-integrated-host": "true" } : {}),
+    "data-status": data.status,
+    "data-highlighted": data.isHighlighted ? "true" : "false",
+    "data-trace-role": data.traceRole,
+    "data-layout-source": data.layoutSource,
+    "data-x": String(data.layoutX),
+    "data-y": String(data.layoutY),
+  };
+}
+
+function UtilizationBar({
+  pct,
+  status,
+  trackClass,
+}: {
+  pct: number | null | undefined;
+  status: CommunicationNodeData["status"];
+  trackClass: string;
+}) {
+  if (pct === null || pct === undefined) {
+    return null;
+  }
+  return (
+    <div className={`arction-dim-bar__track ${trackClass}`}>
+      <div
+        className={`arction-dim-bar__fill arction-dim-bar__fill--${status}`}
+        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+      />
+    </div>
+  );
+}
+
 interface TopologyNodeFrameProps {
   data: CommunicationNodeData;
   roleClass?: string;
@@ -133,32 +199,16 @@ function TopologyNodeFrame({
   icon,
   children,
 }: TopologyNodeFrameProps) {
-  const classes = [
-    "arction-rf-node",
-    roleClass ?? "",
-    `arction-rf-node--status-${data.status}`,
-    data.isContext ? "arction-rf-node--context" : "",
-    data.isHighlighted ? "arction-rf-node--highlighted" : "",
-    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const classes = buildNodeStateClasses(data, ["arction-rf-node", roleClass ?? ""]);
 
   return (
     <div
       className={classes}
-      data-testid={`rf-node-${data.entityId}`}
-      data-node-id={data.entityId}
-      data-node-role={data.role}
-      data-node-kind={data.nodeKind}
-      data-network-topology={data.networkTopology}
-      data-parent-id={data.parentEntityId}
-      data-status={data.status}
-      data-highlighted={data.isHighlighted ? "true" : "false"}
-      data-trace-role={data.traceRole}
-      data-layout-source={data.layoutSource}
-      data-x={String(data.layoutX)}
-      data-y={String(data.layoutY)}
+      {...buildNodeDataAttributes(data, {
+        includeNodeKind: true,
+        includeNetworkTopology: true,
+        includeParentId: true,
+      })}
     >
       {showFallbackHandles && <FallbackHandles />}
       <div className="arction-rf-node__header">
@@ -306,31 +356,18 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
   const hostBlockH = data.hostBlockHeight ?? 74;
   const hostPortTop = data.hostPortTop ?? 82 + hostBlockH;
 
-  const classes = [
+  const classes = buildNodeStateClasses(data, [
     "arction-alloc-container",
     "arction-integrated-host-container",
-    `arction-rf-node--status-${data.status}`,
-    data.isContext ? "arction-rf-node--context" : "",
-    data.isHighlighted ? "arction-rf-node--highlighted" : "",
-    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ]);
 
   return (
     <div
       className={classes}
-      data-testid={`rf-node-${data.entityId}`}
-      data-node-id={data.entityId}
-      data-node-role={data.role}
-      data-node-kind={data.nodeKind}
-      data-integrated-host="true"
-      data-status={data.status}
-      data-highlighted={data.isHighlighted ? "true" : "false"}
-      data-trace-role={data.traceRole}
-      data-layout-source={data.layoutSource}
-      data-x={String(data.layoutX)}
-      data-y={String(data.layoutY)}
+      {...buildNodeDataAttributes(data, {
+        includeNodeKind: true,
+        integratedHost: true,
+      })}
     >
       {hostPorts.length + externalSidePorts.length + busPorts.length === 0 && (
         <FallbackHandles />
@@ -430,29 +467,16 @@ function BusNetworkRail({ data }: NodeProps<CommunicationFlowNode>) {
   const pillW = data.busRailPillWidth ?? 286;
   const tapAnchors = data.busTapAnchors ?? [];
 
-  const classes = [
-    "arction-bus-rail-node",
-    `arction-bus-rail-node--status-${data.status}`,
-    data.isContext ? "arction-rf-node--context" : "",
-    data.isHighlighted ? "arction-rf-node--highlighted" : "",
-    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const classes = buildNodeStateClasses(
+    data,
+    ["arction-bus-rail-node"],
+    "arction-bus-rail-node--status-",
+  );
 
   return (
     <div
       className={classes}
-      data-testid={`rf-node-${data.entityId}`}
-      data-node-id={data.entityId}
-      data-node-role={data.role}
-      data-network-topology={data.networkTopology}
-      data-status={data.status}
-      data-highlighted={data.isHighlighted ? "true" : "false"}
-      data-trace-role={data.traceRole}
-      data-layout-source={data.layoutSource}
-      data-x={String(data.layoutX)}
-      data-y={String(data.layoutY)}
+      {...buildNodeDataAttributes(data, { includeNetworkTopology: true })}
     >
       {tapAnchors.length > 0 ? (
         tapAnchors.map((tap) => {
@@ -499,14 +523,11 @@ function BusNetworkRail({ data }: NodeProps<CommunicationFlowNode>) {
         </div>
         <div className="arction-bus-rail__metric-row arction-mono">
           <span>{bwText}</span>
-          {utilPct !== null && utilPct !== undefined && (
-            <div className="arction-dim-bar__track arction-bus-rail__bar">
-              <div
-                className={`arction-dim-bar__fill arction-dim-bar__fill--${data.status}`}
-                style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
-              />
-            </div>
-          )}
+          <UtilizationBar
+            pct={utilPct}
+            status={data.status}
+            trackClass="arction-bus-rail__bar"
+          />
         </div>
       </div>
 
@@ -521,7 +542,6 @@ function BusNetworkRail({ data }: NodeProps<CommunicationFlowNode>) {
 
 function SwitchedNetworkCard({ data }: NodeProps<CommunicationFlowNode>) {
   const { bwText, utilText } = formatBandwidthSummary(data);
-  const utilPct = data.peakUtilizationPct;
 
   return (
     <TopologyNodeFrame
@@ -534,46 +554,26 @@ function SwitchedNetworkCard({ data }: NodeProps<CommunicationFlowNode>) {
         <span>{bwText}</span>
         <strong>{utilText}</strong>
       </div>
-      {utilPct !== null && utilPct !== undefined && (
-        <div className="arction-dim-bar__track arction-power-bar">
-          <div
-            className={`arction-dim-bar__fill arction-dim-bar__fill--${data.status}`}
-            style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
-          />
-        </div>
-      )}
+      <UtilizationBar
+        pct={data.peakUtilizationPct}
+        status={data.status}
+        trackClass="arction-power-bar"
+      />
     </TopologyNodeFrame>
   );
 }
 
 function SwitchedNetworkContainer({ data }: NodeProps<CommunicationFlowNode>) {
   const { bwText, utilText } = formatBandwidthSummary(data);
-  const utilPct = data.peakUtilizationPct;
-
-  const classes = [
+  const classes = buildNodeStateClasses(data, [
     "arction-alloc-container",
     "arction-switched-container",
-    `arction-rf-node--status-${data.status}`,
-    data.isContext ? "arction-rf-node--context" : "",
-    data.isHighlighted ? "arction-rf-node--highlighted" : "",
-    data.traceRole !== "none" ? `arction-rf-node--trace-${data.traceRole}` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ]);
 
   return (
     <div
       className={classes}
-      data-testid={`rf-node-${data.entityId}`}
-      data-node-id={data.entityId}
-      data-node-role={data.role}
-      data-network-topology={data.networkTopology}
-      data-status={data.status}
-      data-highlighted={data.isHighlighted ? "true" : "false"}
-      data-trace-role={data.traceRole}
-      data-layout-source={data.layoutSource}
-      data-x={String(data.layoutX)}
-      data-y={String(data.layoutY)}
+      {...buildNodeDataAttributes(data, { includeNetworkTopology: true })}
     >
       <div className="arction-alloc-container__header">
         <div className="arction-rf-node__header">
@@ -590,14 +590,11 @@ function SwitchedNetworkContainer({ data }: NodeProps<CommunicationFlowNode>) {
           <span>{bwText}</span>
           <strong>{utilText}</strong>
         </div>
-        {utilPct !== null && utilPct !== undefined && (
-          <div className="arction-dim-bar__track arction-power-bar">
-            <div
-              className={`arction-dim-bar__fill arction-dim-bar__fill--${data.status}`}
-              style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
-            />
-          </div>
-        )}
+        <UtilizationBar
+          pct={data.peakUtilizationPct}
+          status={data.status}
+          trackClass="arction-power-bar"
+        />
       </div>
     </div>
   );

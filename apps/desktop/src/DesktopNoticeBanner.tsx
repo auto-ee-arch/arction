@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { DesktopErrorDisplay } from "./ipc";
 
 export interface ReloadBannerState extends DesktopErrorDisplay {
@@ -14,6 +15,44 @@ export interface DesktopNoticeBannerProps {
   onDismissOpenError: () => void;
 }
 
+function NoticeBanner({
+  testId,
+  label,
+  message,
+  actionLabel,
+  onAction,
+  children,
+}: {
+  testId: string;
+  label: string;
+  message: string;
+  actionLabel: string;
+  onAction: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className="arction-desktop-reload-banner"
+      role="alert"
+      data-testid={testId}
+    >
+      <div>
+        <strong>{label}</strong> {message}
+        {children}
+      </div>
+      <div className="arction-desktop-banner-actions">
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function DesktopNoticeBanner({
   hasOpenProject,
   reloadError,
@@ -25,85 +64,54 @@ export function DesktopNoticeBanner({
 }: DesktopNoticeBannerProps) {
   if (reloadError) {
     return (
-      <div
-        className="arction-desktop-reload-banner"
-        role="alert"
-        data-testid="desktop-reload-error-banner"
+      <NoticeBanner
+        testId="desktop-reload-error-banner"
+        label="Live reload error:"
+        message={reloadError.message}
+        actionLabel="Retry Reload"
+        onAction={onRetryReload}
       >
-        <div>
-          <strong>Live reload error:</strong> {reloadError.message}
-          {reloadError.changedPaths.length > 0 && (
-            <span> [{reloadError.changedPaths.join(", ")}]</span>
-          )}
-          {reloadError.diagnostics.length > 0 && (
-            <span>
-              {" "}
-              ({reloadError.diagnostics.map((d) => d.message).join("; ")})
-            </span>
-          )}
-        </div>
-        <div className="arction-desktop-banner-actions">
-          <button
-            type="button"
-            className="arction-desktop-btn arction-desktop-btn--secondary"
-            onClick={onRetryReload}
-          >
-            Retry Reload
-          </button>
-        </div>
-      </div>
+        {reloadError.changedPaths.length > 0 && (
+          <span> [{reloadError.changedPaths.join(", ")}]</span>
+        )}
+        {reloadError.diagnostics.length > 0 && (
+          <span>
+            {" "}
+            ({reloadError.diagnostics.map((d) => d.message).join("; ")})
+          </span>
+        )}
+      </NoticeBanner>
     );
   }
 
   if (authoringError) {
     return (
-      <div
-        className="arction-desktop-reload-banner"
-        role="alert"
-        data-testid="desktop-authoring-error-banner"
-      >
-        <div>
-          <strong>Authoring error:</strong> {authoringError}
-        </div>
-        <div className="arction-desktop-banner-actions">
-          <button
-            type="button"
-            className="arction-desktop-btn arction-desktop-btn--secondary"
-            onClick={onDismissAuthoringError}
-          >
-            Dismiss
-          </button>
-        </div>
-      </div>
+      <NoticeBanner
+        testId="desktop-authoring-error-banner"
+        label="Authoring error:"
+        message={authoringError}
+        actionLabel="Dismiss"
+        onAction={onDismissAuthoringError}
+      />
     );
   }
 
   if (hasOpenProject && openError) {
     return (
-      <div
-        className="arction-desktop-reload-banner"
-        role="alert"
-        data-testid="desktop-open-error-banner"
+      <NoticeBanner
+        testId="desktop-open-error-banner"
+        label="Unable to open Architecture Project:"
+        message={openError.message}
+        actionLabel="Dismiss"
+        onAction={onDismissOpenError}
       >
-        <div>
-          <strong>Unable to open Architecture Project:</strong> {openError.message}
-          {openError.diagnostics.length > 0 && (
-            <span>
-              {" "}
-              ({openError.diagnostics.map((d) => d.message).join("; ")})
-            </span>
-          )}
-        </div>
-        <div className="arction-desktop-banner-actions">
-          <button
-            type="button"
-            className="arction-desktop-btn arction-desktop-btn--secondary"
-            onClick={onDismissOpenError}
-          >
-            Dismiss
-          </button>
-        </div>
-      </div>
+        {openError.diagnostics.length > 0 && (
+          <span>
+            {" "}
+            ({openError.diagnostics.map((d) => d.message).join("; ")})
+          </span>
+        )}
+      </NoticeBanner>
     );
   }
 

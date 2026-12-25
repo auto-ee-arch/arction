@@ -120,7 +120,7 @@ export function useAsyncFlowLayout<TNode extends Node, TEdge extends Edge>({
 export interface FlowCanvasProps<TNode extends Node, TEdge extends Edge> {
   testId: string;
   withSubbar?: boolean;
-  hostDataAttributes?: Record<string, string>;
+  hostDataAttributes?: Record<`data-${string}`, string>;
   subbar?: ReactNode;
   layoutState: AsyncFlowLayoutState<TNode, TEdge>;
   nodes: TNode[];

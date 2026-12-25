@@ -8,6 +8,11 @@ EOF
   exit 2
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
 VERSION=""
 DIST_DIR=""
 OUT_DIR=""
@@ -15,17 +20,17 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       VERSION="$2"
       shift 2
       ;;
     --dist-dir)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       DIST_DIR="$2"
       shift 2
       ;;
     --out-dir)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       OUT_DIR="$2"
       shift 2
       ;;
@@ -35,11 +40,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=scripts/release/common.sh
-source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
 require_license_files "$REPO_ROOT"

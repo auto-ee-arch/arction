@@ -1,63 +1,29 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
 import { workspaceRoot } from "./helpers";
+import {
+  loadWorkflowYaml,
+  type WorkflowDoc,
+  type WorkflowJob,
+  type WorkflowStep,
+} from "./workflowHelpers";
 
-interface WorkflowStep {
-  id?: string;
-  name?: string;
-  uses?: string;
-  run?: string;
-  env?: Record<string, string>;
-  with?: Record<string, unknown>;
-}
-
-interface WorkflowJob {
-  name?: string;
-  "runs-on"?: string;
-  strategy?: {
-    "fail-fast"?: boolean;
-    matrix?: {
-      os?: string[];
-      [key: string]: unknown;
-    };
-  };
-  needs?: string | string[];
-  permissions?: Record<string, string>;
-  "timeout-minutes"?: number;
-  steps?: WorkflowStep[];
-}
-
-interface CiWorkflowDoc {
-  name?: string;
+interface CiWorkflowDoc extends WorkflowDoc {
   on?: {
     push?: {
       branches?: string[];
     };
     pull_request?: Record<string, unknown> | null;
   };
-  permissions?: Record<string, string>;
-  env?: Record<string, string>;
-  concurrency?: {
-    group?: string;
-    "cancel-in-progress"?: boolean | string;
-  };
-  jobs?: Record<string, WorkflowJob>;
 }
-
-const ciWorkflowPath = path.join(workspaceRoot, ".github/workflows/ci.yml");
 
 function readJsonFile<T>(relativePath: string): T {
   return JSON.parse(fs.readFileSync(path.join(workspaceRoot, relativePath), "utf-8")) as T;
 }
 
 function loadCiWorkflow(): CiWorkflowDoc {
-  expect(fs.existsSync(ciWorkflowPath), "missing .github/workflows/ci.yml").toBe(true);
-  const raw = fs.readFileSync(ciWorkflowPath, "utf-8");
-  const parsed = parseYaml(raw) as CiWorkflowDoc;
-  expect(parsed, "ci.yml must parse to a YAML object").toBeTruthy();
-  return parsed;
+  return loadWorkflowYaml<CiWorkflowDoc>(".github/workflows/ci.yml");
 }
 
 function getJob(workflow: CiWorkflowDoc, jobId: string): WorkflowJob {

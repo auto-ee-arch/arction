@@ -205,6 +205,17 @@ function orientP2PPortsAndContainers(
   colByTopId: Map<string, number>,
   resolveTop: (id: string) => string,
 ): void {
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const resolvePeerCol = (nodeId: string, port: DisplayPort): number => {
+    const link = edgeById.get(port.connectedLinkIds[0]);
+    const peerId = link
+      ? link.source === nodeId
+        ? resolveTop(link.target)
+        : resolveTop(link.source)
+      : undefined;
+    return peerId ? (colByTopId.get(peerId) ?? 0) : 0;
+  };
+
   const orientAndBalanceSidePorts = (
     nodeId: string,
     myCol: number,
@@ -219,13 +230,7 @@ function orientP2PPortsAndContainers(
         spares.push(p);
         continue;
       }
-      const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
-      const peerId = link
-        ? link.source === nodeId
-          ? resolveTop(link.target)
-          : resolveTop(link.source)
-        : undefined;
-      const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
+      const peerCol = resolvePeerCol(nodeId, p);
       if (peerCol < myCol) {
         p.side = "left";
         leftAssigned.push(p);
@@ -271,14 +276,7 @@ function orientP2PPortsAndContainers(
           p.side = "bottom";
           continue;
         }
-        const link = edges.find((e) => e.id === p.connectedLinkIds[0]);
-        const peerId = link
-          ? link.source === n.id
-            ? resolveTop(link.target)
-            : resolveTop(link.source)
-          : undefined;
-        const peerCol = peerId ? (colByTopId.get(peerId) ?? 0) : 0;
-        p.side = peerCol < myCol ? "left" : "right";
+        p.side = resolvePeerCol(n.id, p) < myCol ? "left" : "right";
       }
       const h = computeHardwareCardHeight(n.data.name, n.data.ports);
       n.height = h;
@@ -887,7 +885,7 @@ export async function layoutCommunicationGraph(
     }
   }
 
-  const { claimedLeafIds, busSectionBottomY } = layoutBusRailSection(
+  const { busSectionBottomY } = layoutBusRailSection(
     topo.busNodes,
     nodeById,
     topo.busAttachedTop,
@@ -898,9 +896,13 @@ export async function layoutCommunicationGraph(
     layoutOverride,
   );
 
-  const placeRow = (rowNodes: CommunicationFlowNode[], startY: number) => {
+  const isolatedNodes = topo.topNodes
+    .filter((n) => topo.isolatedTopIds.has(n.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  if (isolatedNodes.length > 0) {
     let cursorX = 60;
-    for (const n of rowNodes) {
+    const startY = busSectionBottomY + 72;
+    for (const n of isolatedNodes) {
       const override = layoutOverride?.nodes[n.id];
       const fx = override ? override.x : cursorX;
       const fy = override ? override.y : startY;
@@ -911,20 +913,6 @@ export async function layoutCommunicationGraph(
       assignPortOffsets(n);
       cursorX += (n.width ?? n.data.estimatedWidth) + 28;
     }
-  };
-
-  const isolatedNodes = topo.topNodes
-    .filter((n) => topo.isolatedTopIds.has(n.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  if (isolatedNodes.length > 0) {
-    placeRow(isolatedNodes, busSectionBottomY + 72);
-  }
-
-  const unclaimedLeaves = topo.topNodes.filter(
-    (n) => topo.pureBusLeafIds.has(n.id) && !claimedLeafIds.has(n.id),
-  );
-  if (unclaimedLeaves.length > 0) {
-    placeRow(unclaimedLeaves, busSectionBottomY + 72);
   }
 
   computeBusTapAnchors(topo.busNodes, edges, nodeById);

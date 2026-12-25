@@ -4,7 +4,7 @@ import type {
   EntityKind,
   NodeLayout,
 } from "@arction/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReloadBannerState } from "./DesktopNoticeBanner";
 import {
   formatDesktopError,
@@ -48,21 +48,54 @@ export function useDesktopProject({
     onEntityCreated,
     onEntityDeleted,
   });
-  callbacksRef.current = {
-    onProjectOpened,
-    onEntityCreated,
-    onEntityDeleted,
-  };
+  useLayoutEffect(() => {
+    callbacksRef.current = {
+      onProjectOpened,
+      onEntityCreated,
+      onEntityDeleted,
+    };
+  }, [onProjectOpened, onEntityCreated, onEntityDeleted]);
 
-  const applyUpdatedSnapshot = useCallback(
+  const commitProjectSnapshot = useCallback(
     (nextSnapshot: DesktopProjectSnapshot) => {
       activeProjectPathRef.current = nextSnapshot.project_path;
       setSnapshot(nextSnapshot);
       setGitStatus(nextSnapshot.git_status);
-      setReloadError(null);
-      setAuthoringError(null);
       setModelRevision((r) => r + 1);
       setPreviewRevision((r) => r + 1);
+    },
+    [],
+  );
+
+  const applyUpdatedSnapshot = useCallback(
+    (nextSnapshot: DesktopProjectSnapshot) => {
+      commitProjectSnapshot(nextSnapshot);
+      setReloadError(null);
+      setAuthoringError(null);
+    },
+    [commitProjectSnapshot],
+  );
+
+  const runAuthoringAction = useCallback(
+    async (
+      action: () => Promise<void>,
+      errorMode: "throw" | "banner",
+    ) => {
+      setAuthoringBusy(true);
+      if (errorMode === "banner") {
+        setAuthoringError(null);
+      }
+      try {
+        await action();
+      } catch (err: unknown) {
+        const message = formatDesktopError(err).message;
+        if (errorMode === "throw") {
+          throw new Error(message);
+        }
+        setAuthoringError(message);
+      } finally {
+        setAuthoringBusy(false);
+      }
     },
     [],
   );
@@ -84,15 +117,11 @@ export function useDesktopProject({
         if (requestId !== openRequestSeqRef.current) {
           return;
         }
-        activeProjectPathRef.current = nextSnapshot.project_path;
-        setSnapshot(nextSnapshot);
-        setGitStatus(nextSnapshot.git_status);
+        commitProjectSnapshot(nextSnapshot);
         setPathInput(nextSnapshot.project_path);
         setLastChangedPaths([]);
         setAuthoringError(null);
         callbacksRef.current.onProjectOpened();
-        setModelRevision((r) => r + 1);
-        setPreviewRevision((r) => r + 1);
       } catch (err: unknown) {
         if (requestId !== openRequestSeqRef.current) {
           return;
@@ -104,7 +133,7 @@ export function useDesktopProject({
         }
       }
     },
-    [backend],
+    [backend, commitProjectSnapshot],
   );
 
   const handlePickFolder = useCallback(async () => {
@@ -126,11 +155,7 @@ export function useDesktopProject({
     setOpenError(null);
     try {
       const nextSnapshot = await backend.reloadProject();
-      activeProjectPathRef.current = nextSnapshot.project_path;
-      setSnapshot(nextSnapshot);
-      setGitStatus(nextSnapshot.git_status);
-      setModelRevision((r) => r + 1);
-      setPreviewRevision((r) => r + 1);
+      commitProjectSnapshot(nextSnapshot);
     } catch (err: unknown) {
       const formatted = formatDesktopError(err);
       setReloadError({
@@ -140,69 +165,44 @@ export function useDesktopProject({
       });
       setPreviewRevision((r) => r + 1);
     }
-  }, [backend, snapshot]);
+  }, [backend, snapshot, commitProjectSnapshot]);
 
   const handlePatchFields = useCallback(
-    async (entityId: string, patches: IpcFieldPatch[]) => {
-      setAuthoringBusy(true);
-      try {
+    async (entityId: string, patches: IpcFieldPatch[]) =>
+      runAuthoringAction(async () => {
         const res = await backend.patchEntityFields(entityId, patches);
         applyUpdatedSnapshot(res.snapshot);
-      } catch (err: unknown) {
-        throw new Error(formatDesktopError(err).message);
-      } finally {
-        setAuthoringBusy(false);
-      }
-    },
-    [backend, applyUpdatedSnapshot],
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
   const handleUpdatePartition = useCallback(
-    async (nodeId: string, partition: ComputePartition) => {
-      setAuthoringBusy(true);
-      try {
+    async (nodeId: string, partition: ComputePartition) =>
+      runAuthoringAction(async () => {
         const res = await backend.updateComputePartition(nodeId, partition);
         applyUpdatedSnapshot(res.snapshot);
-      } catch (err: unknown) {
-        throw new Error(formatDesktopError(err).message);
-      } finally {
-        setAuthoringBusy(false);
-      }
-    },
-    [backend, applyUpdatedSnapshot],
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
   const handleCreateEntity = useCallback(
-    async (kind: EntityKind, data: Record<string, unknown>) => {
-      setAuthoringBusy(true);
-      try {
+    async (kind: EntityKind, data: Record<string, unknown>) =>
+      runAuthoringAction(async () => {
         const res = await backend.createEntity(kind, data);
         applyUpdatedSnapshot(res.snapshot);
         callbacksRef.current.onEntityCreated(res.outcome.entity_id);
-      } catch (err: unknown) {
-        throw new Error(formatDesktopError(err).message);
-      } finally {
-        setAuthoringBusy(false);
-      }
-    },
-    [backend, applyUpdatedSnapshot],
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
   const handleDeleteEntity = useCallback(
-    async (entityId: string) => {
-      setAuthoringBusy(true);
-      setAuthoringError(null);
-      try {
+    async (entityId: string) =>
+      runAuthoringAction(async () => {
         const res = await backend.deleteEntity(entityId);
         applyUpdatedSnapshot(res.snapshot);
         callbacksRef.current.onEntityDeleted(entityId);
-      } catch (err: unknown) {
-        setAuthoringError(formatDesktopError(err).message);
-      } finally {
-        setAuthoringBusy(false);
-      }
-    },
-    [backend, applyUpdatedSnapshot],
+      }, "banner"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
   const handleSaveNodeLayouts = useCallback(
@@ -218,19 +218,12 @@ export function useDesktopProject({
   );
 
   const handleResetViewLayout = useCallback(
-    async (view: ArctionViewId) => {
-      setAuthoringBusy(true);
-      setAuthoringError(null);
-      try {
+    async (view: ArctionViewId) =>
+      runAuthoringAction(async () => {
         const res = await backend.resetViewLayout(view);
         applyUpdatedSnapshot(res.snapshot);
-      } catch (err: unknown) {
-        setAuthoringError(formatDesktopError(err).message);
-      } finally {
-        setAuthoringBusy(false);
-      }
-    },
-    [backend, applyUpdatedSnapshot],
+      }, "banner"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
   const handleReadProjectFile = useCallback(
@@ -277,14 +270,10 @@ export function useDesktopProject({
       }
 
       if (event.kind === "reloaded") {
-        activeProjectPathRef.current = event.snapshot.project_path;
-        setSnapshot(event.snapshot);
-        setGitStatus(event.snapshot.git_status);
+        commitProjectSnapshot(event.snapshot);
         setReloadError(null);
         setOpenError(null);
         setLastChangedPaths(event.changed_paths);
-        setModelRevision((r) => r + 1);
-        setPreviewRevision((r) => r + 1);
       } else {
         setGitStatus(event.git_status);
         setReloadError({
@@ -314,7 +303,7 @@ export function useDesktopProject({
       active = false;
       unlisten?.();
     };
-  }, [backend, openProjectAtPath]);
+  }, [backend, openProjectAtPath, commitProjectSnapshot]);
 
   return {
     snapshot,

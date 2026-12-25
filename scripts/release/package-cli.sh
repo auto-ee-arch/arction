@@ -8,6 +8,11 @@ EOF
   exit 2
 }
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=scripts/release/common.sh
+source "${SCRIPT_DIR}/common.sh"
+
 VERSION=""
 TARGET_OS=""
 TARGET_ARCH=""
@@ -17,27 +22,27 @@ OUT_DIR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       VERSION="$2"
       shift 2
       ;;
     --os)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       TARGET_OS="$2"
       shift 2
       ;;
     --arch)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       TARGET_ARCH="$2"
       shift 2
       ;;
     --binary)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       BINARY_PATH="$2"
       shift 2
       ;;
     --out-dir)
-      [[ $# -ge 2 ]] || { echo "ERROR: missing value for $1" >&2; usage; }
+      require_arg_value "$1" "$#"
       OUT_DIR="$2"
       shift 2
       ;;
@@ -47,11 +52,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=scripts/release/common.sh
-source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
 require_license_files "$REPO_ROOT"
@@ -109,9 +109,9 @@ else
       zip -q "$ARCHIVE_PATH" ./*
     )
   elif command -v powershell.exe >/dev/null 2>&1; then
-    WIN_STAGE="$(escape_ps_single_quotes "$(to_windows_path "$STAGE_DIR")")"
-    WIN_ARCHIVE="$(escape_ps_single_quotes "$(to_windows_path "$ARCHIVE_PATH")")"
-    powershell.exe -NoProfile -Command "Compress-Archive -Path '${WIN_STAGE}\*' -DestinationPath '${WIN_ARCHIVE}' -Force"
+    ARCTION_PS_STAGE="$(to_windows_path "$STAGE_DIR")" \
+    ARCTION_PS_ARCHIVE="$(to_windows_path "$ARCHIVE_PATH")" \
+      powershell.exe -NoProfile -Command 'Compress-Archive -LiteralPath (Get-ChildItem -LiteralPath $env:ARCTION_PS_STAGE -Force | ForEach-Object { $_.FullName }) -DestinationPath $env:ARCTION_PS_ARCHIVE -Force'
   elif command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
     PY_STAGE="$STAGE_DIR"
     PY_ARCHIVE="$ARCHIVE_PATH"

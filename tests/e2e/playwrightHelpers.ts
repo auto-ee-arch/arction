@@ -1,20 +1,8 @@
 import { execFileSync } from "node:child_process";
-import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import path from "node:path";
 import type { Page } from "playwright";
-import { workspaceRoot } from "./helpers";
-
-const MIME_TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-};
+import { serveStaticFile, workspaceRoot } from "./helpers";
 
 let pagesBuilt = false;
 
@@ -39,7 +27,6 @@ export async function startSubPathStaticServer(
   mountSubPath: string,
 ): Promise<SubPathStaticServer> {
   const normalizedPrefix = `/${mountSubPath.replace(/^\/+|\/+$/g, "")}`;
-  const resolvedRoot = path.resolve(rootDir);
 
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -58,29 +45,7 @@ export async function startSubPathStaticServer(
     }
 
     const relPath = pathname.slice(normalizedPrefix.length + 1);
-    const targetPath = path.resolve(resolvedRoot, relPath || "index.html");
-    if (!targetPath.startsWith(resolvedRoot)) {
-      res.writeHead(403);
-      res.end("Forbidden");
-      return;
-    }
-
-    const filePath =
-      fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()
-        ? path.join(targetPath, "index.html")
-        : targetPath;
-
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-      res.writeHead(404);
-      res.end("Not Found");
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-    });
-    fs.createReadStream(filePath).pipe(res);
+    serveStaticFile(rootDir, relPath, res);
   });
 
   await new Promise<void>((resolve) => {
@@ -98,17 +63,17 @@ export async function startSubPathStaticServer(
   };
 }
 
-export interface PageTelemetry {
+export interface PageRequestMonitor {
   requestedUrls: string[];
   outboundRequests: string[];
   failedResponses: string[];
   pageErrors: string[];
 }
 
-export function attachPageTelemetry(
+export function attachPageRequestMonitor(
   page: Page,
   allowedOrigin: string,
-): PageTelemetry {
+): PageRequestMonitor {
   const requestedUrls: string[] = [];
   const outboundRequests: string[] = [];
   const failedResponses: string[] = [];

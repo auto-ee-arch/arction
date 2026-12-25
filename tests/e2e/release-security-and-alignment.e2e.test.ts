@@ -5,12 +5,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCli,
+  requireExample2Dir,
   stageReleaseFixture,
   workspaceRoot,
 } from "./helpers";
 import {
   loadWorkflowYaml,
-  requireExample2Dir,
   runBashStep,
   type WorkflowDoc,
 } from "./workflowHelpers";
@@ -428,26 +428,33 @@ describe("license packaging and desktop bundle configuration", () => {
 });
 
 describe("cross-workflow pinned version alignment and README hygiene", () => {
-  it("aligns default and documented pinned release versions across reusable workflows, README, and sibling ee-arch-example2 when present", () => {
-    const prReview = loadWorkflow(".github/workflows/pr-review.yml");
+  const getCanonicalReleaseVersion = (): string => {
     const deployPages = loadWorkflow(".github/workflows/deploy-pages.yml");
+    return String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
+  };
 
-    const canonicalVersion = String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
+  const assertAllWorkflowRefsMatch = (
+    content: string,
+    canonicalVersion: string,
+    sourceLabel: string,
+  ) => {
+    const matches = Array.from(
+      content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
+    );
+    expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
+    for (const match of matches) {
+      expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
+    }
+  };
+
+  it("aligns default and documented pinned release versions across reusable workflows and README", () => {
+    const prReview = loadWorkflow(".github/workflows/pr-review.yml");
+    const canonicalVersion = getCanonicalReleaseVersion();
     expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
 
-    const assertAllWorkflowRefsMatch = (content: string, sourceLabel: string) => {
-      const matches = Array.from(
-        content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
-      );
-      expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
-      for (const match of matches) {
-        expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
-      }
-    };
-
     const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf-8");
-    assertAllWorkflowRefsMatch(readme, "arction/README.md");
+    assertAllWorkflowRefsMatch(readme, canonicalVersion, "arction/README.md");
     expect(readme).toContain(`arction-pages-ui-${canonicalVersion}.tar.gz`);
   });
 
@@ -457,17 +464,7 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
       return;
     }
 
-    const deployPages = loadWorkflow(".github/workflows/deploy-pages.yml");
-    const canonicalVersion = String(deployPages.on?.workflow_call?.inputs?.version?.default ?? "");
-    const assertAllWorkflowRefsMatch = (content: string, sourceLabel: string) => {
-      const matches = Array.from(
-        content.matchAll(/auto-ee-arch\/arction\/\.github\/workflows\/(pr-review|deploy-pages)\.yml@(v[^\s`")]+)/g),
-      );
-      expect(matches.length, `expected workflow refs in ${sourceLabel}`).toBeGreaterThanOrEqual(2);
-      for (const match of matches) {
-        expect(match[2], `stale workflow ref '${match[0]}' in ${sourceLabel}`).toBe(canonicalVersion);
-      }
-    };
+    const canonicalVersion = getCanonicalReleaseVersion();
 
     const examplePr = loadWorkflow(path.join(exampleRepo, ".github/workflows/pr-review.yml"));
     const examplePages = loadWorkflow(path.join(exampleRepo, ".github/workflows/deploy-pages.yml"));
@@ -483,7 +480,7 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
     expect(examplePages.jobs?.["arction-pages"]?.with?.version).toBe(canonicalVersion);
 
     const exampleReadme = fs.readFileSync(path.join(exampleRepo, "README.md"), "utf-8");
-    assertAllWorkflowRefsMatch(exampleReadme, "ee-arch-example2/README.md");
+    assertAllWorkflowRefsMatch(exampleReadme, canonicalVersion, "ee-arch-example2/README.md");
 
     const bin = buildCli();
     const schemaCheck = spawnSync(
@@ -509,6 +506,68 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
       expect(res.status, `${label} should exit 2 with usage`).toBe(2);
       expect(res.stderr, `${label} should report missing value`).toMatch(/missing value/i);
       expect(res.stderr, `${label} should print usage`).toContain("Usage:");
+    }
+  });
+
+  it("passes Windows paths to PowerShell Compress-Archive via env vars and -LiteralPath in package-cli.sh", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ps-cli-"));
+    try {
+      const fakeBinDir = path.join(tmpDir, "fake-bin");
+      fs.mkdirSync(fakeBinDir, { recursive: true });
+      for (const tool of ["bash", "dirname", "tr", "mkdir", "mktemp", "cp", "rm"]) {
+        const resolved = execFileSync("which", [tool], { encoding: "utf-8" }).trim();
+        fs.symlinkSync(resolved, path.join(fakeBinDir, tool));
+      }
+
+      const psLog = path.join(tmpDir, "compress-ps.log");
+      fs.writeFileSync(
+        path.join(fakeBinDir, "cygpath"),
+        '#!/usr/bin/env bash\nshift\nprintf "C:\\\\win%s" "$1"\n',
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(
+        path.join(fakeBinDir, "powershell.exe"),
+        `#!/usr/bin/env bash
+{
+  printf 'CMD=%s\\n' "$*"
+  printf 'STAGE=%s\\n' "\${ARCTION_PS_STAGE:-}"
+  printf 'ARCHIVE=%s\\n' "\${ARCTION_PS_ARCHIVE:-}"
+} > "${psLog}"
+`,
+        { mode: 0o755 },
+      );
+
+      const fakeExe = path.join(tmpDir, "arction-cli.exe");
+      fs.writeFileSync(fakeExe, "stub-exe");
+      const outDir = path.join(tmpDir, "out's-[dir]");
+      const res = spawnSync(
+        "bash",
+        [
+          "scripts/release/package-cli.sh",
+          "--version", "v0.4.0",
+          "--os", "windows",
+          "--arch", "x86_64",
+          "--binary", fakeExe,
+          "--out-dir", outDir,
+        ],
+        {
+          cwd: workspaceRoot,
+          env: { ...process.env, PATH: fakeBinDir },
+          encoding: "utf-8",
+        },
+      );
+      expect(res.status, res.stderr).toBe(0);
+      const log = fs.readFileSync(psLog, "utf-8");
+      const cmdLine = log.split("\n").find((l) => l.startsWith("CMD=")) ?? "";
+      expect(cmdLine).toContain("Compress-Archive");
+      expect(cmdLine).toContain("-LiteralPath");
+      expect(cmdLine).toContain("$env:ARCTION_PS_STAGE");
+      expect(cmdLine).toContain("$env:ARCTION_PS_ARCHIVE");
+      expect(cmdLine).not.toContain("out's-[dir]");
+      expect(log).toContain("ARCHIVE=C:\\win");
+      expect(log).toContain("out's-[dir]");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

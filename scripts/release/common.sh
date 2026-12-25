@@ -112,6 +112,15 @@ for (const doc of required) {
 JS
 }
 
+require_arg_value() {
+  local flag="$1"
+  local argc="$2"
+  if [[ "$argc" -lt 2 ]]; then
+    echo "ERROR: missing value for ${flag}" >&2
+    usage
+  fi
+}
+
 to_windows_path() {
   local input_path="$1"
   if command -v cygpath >/dev/null 2>&1; then
@@ -119,11 +128,6 @@ to_windows_path() {
   else
     printf '%s' "$input_path"
   fi
-}
-
-escape_ps_single_quotes() {
-  local sq="'"
-  printf '%s' "${1//"$sq"/"$sq$sq"}"
 }
 
 # Preserve the original tag for asset names. Tauri needs a numeric version

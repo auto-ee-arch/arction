@@ -4,14 +4,19 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
+import {
+  AMBIENT_GITHUB_ENV_VARS,
+  buildCli,
+  fixtureRoot,
+  requireExample2Dir,
+  startStaticServer,
+  workspaceRoot,
+} from "./helpers";
 import {
   getWorkflowStep,
   loadWorkflowYaml,
-  requireExample2Dir,
   runBashStep,
   runBashStepAsync,
-  startStaticMirrorServer,
   type ReusableWorkflowInput,
   type WorkflowStep,
 } from "./workflowHelpers";
@@ -37,12 +42,6 @@ function loadPrReviewWorkflow(): PrReviewWorkflowDoc {
 function getReviewStep(workflow: PrReviewWorkflowDoc, stepId: string): WorkflowStep {
   return getWorkflowStep(workflow, "review", stepId, "pr-review.yml");
 }
-
-const AMBIENT_GITHUB_ENV_VARS = [
-  "GITHUB_STEP_SUMMARY",
-  "GITHUB_ENV",
-  "GITHUB_PATH",
-] as const;
 
 function runGit(repoDir: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -516,10 +515,16 @@ describe("arction-cli release packaging and workflow contract", () => {
         { mode: 0o755 },
       );
 
-      // Simulate powershell.exe capturing the Compress-Archive command
+      // Simulate powershell.exe capturing the Compress-Archive command and env vars
       fs.writeFileSync(
         path.join(fakeBinDir, "powershell.exe"),
-        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${psLog}"\n`,
+        `#!/usr/bin/env bash
+{
+  printf 'CMD=%s\\n' "$*"
+  printf 'STAGE=%s\\n' "\${ARCTION_PS_STAGE:-}"
+  printf 'ARCHIVE=%s\\n' "\${ARCTION_PS_ARCHIVE:-}"
+} > "${psLog}"
+`,
         { mode: 0o755 },
       );
 
@@ -550,10 +555,15 @@ describe("arction-cli release packaging and workflow contract", () => {
 
       expect(res.status, res.stderr).toBe(0);
       expect(fs.existsSync(psLog)).toBe(true);
-      const psCmd = fs.readFileSync(psLog, "utf-8");
-      expect(psCmd).toContain("Compress-Archive");
-      expect(psCmd).toContain("C:\\msys");
-      expect(psCmd).toContain("o''brien-dist");
+      const psLogText = fs.readFileSync(psLog, "utf-8");
+      const cmdLine = psLogText.split("\n").find((l) => l.startsWith("CMD=")) ?? "";
+      expect(cmdLine).toContain("Compress-Archive");
+      expect(cmdLine).toContain("-LiteralPath");
+      expect(cmdLine).toContain("$env:ARCTION_PS_STAGE");
+      expect(cmdLine).toContain("$env:ARCTION_PS_ARCHIVE");
+      expect(cmdLine).not.toContain("o'brien-dist");
+      expect(psLogText).toContain("ARCHIVE=C:\\msys");
+      expect(psLogText).toContain("o'brien-dist");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -680,7 +690,7 @@ describe("reusable pr-review.yml workflow contract", () => {
       encoding: "utf-8",
     });
 
-    const server = await startStaticMirrorServer(mirrorRoot);
+    const server = await startStaticServer(mirrorRoot);
     try {
       const resolved = runBashStep(resolveStep.run!, {
         ARCTION_VERSION: "v0.1.0",
@@ -880,6 +890,71 @@ describe("reusable pr-review.yml workflow contract", () => {
         expect(brokenGate.stdout).not.toContain("CODEOWNERS is out of date");
       } finally {
         fs.rmSync(brokenOutDir, { recursive: true, force: true });
+      }
+
+      // 5. CLI usage error (clap exit code 2) -> codeowners_status=error (NOT out_of_date)
+      const usageErrOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-usage-err-out-"));
+      try {
+        const fakeCliPath = path.join(usageErrOutDir, "fake-arction-cli");
+        fs.writeFileSync(
+          fakeCliPath,
+          `#!/usr/bin/env bash
+if [[ "$1" == "sync-codeowners" ]]; then
+  echo "error: unexpected argument" >&2
+  exit 2
+fi
+exec "${bin}" "$@"
+`,
+          { mode: 0o755 },
+        );
+        const usageErr = runBashStep(
+          analysisStep.run!,
+          {
+            ARCTION_CLI: fakeCliPath,
+            ARCTION_PROJECT_PATH: ".",
+            ARCTION_CHECK_CODEOWNERS: "true",
+            ARCTION_BASE_REF: fixture.baseSha,
+            ARCTION_HEAD_REF: staleSha,
+            ARCTION_OUT_DIR: usageErrOutDir,
+          },
+          fixture.repoDir,
+        );
+        expect(usageErr.status, usageErr.stderr).toBe(0);
+        expect(usageErr.outputs.codeowners_status).toBe("error");
+        expect(usageErr.outputs.has_failure).toBe("true");
+        const usageErrGate = runBashStep(gateStep.run!, gateEnvFromOutputs(usageErr.outputs));
+        expect(usageErrGate.status).not.toBe(0);
+        expect(usageErrGate.stdout).toContain("sync-codeowners --check failed");
+        expect(usageErrGate.stdout).not.toContain("CODEOWNERS is out of date");
+      } finally {
+        fs.rmSync(usageErrOutDir, { recursive: true, force: true });
+      }
+
+      // 6. Leading-dash project_path is passed after `--` so clap does not parse it as a flag
+      const dashTmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-dash-proj-"));
+      try {
+        const dashProject = path.join(dashTmp, "-dash-project");
+        fs.cpSync(fixtureRoot, dashProject, { recursive: true });
+        execFileSync(bin, ["sync-codeowners", "--", dashProject], { encoding: "utf-8" });
+        const dashOutDir = path.join(dashTmp, "out");
+        fs.mkdirSync(dashOutDir, { recursive: true });
+        const dashAnalysis = runBashStep(
+          analysisStep.run!,
+          {
+            ARCTION_CLI: bin,
+            ARCTION_PROJECT_PATH: "-dash-project",
+            ARCTION_CHECK_CODEOWNERS: "true",
+            ARCTION_BASE_REF: "",
+            ARCTION_HEAD_REF: "HEAD",
+            ARCTION_OUT_DIR: dashOutDir,
+          },
+          dashTmp,
+        );
+        expect(dashAnalysis.status, dashAnalysis.stderr).toBe(0);
+        expect(dashAnalysis.outputs.check_exit_code).toBe("0");
+        expect(dashAnalysis.outputs.codeowners_status).toBe("ok");
+      } finally {
+        fs.rmSync(dashTmp, { recursive: true, force: true });
       }
     } finally {
       fixture.cleanup();
@@ -1170,7 +1245,7 @@ describe("reusable pr-review.yml workflow contract", () => {
     }
   });
 
-  it("escapes single quotes in PowerShell Expand-Archive paths in pr-review.yml install-cli", async () => {
+  it("passes PowerShell Expand-Archive paths via env vars and -LiteralPath in pr-review.yml install-cli", async () => {
     const workflow = loadPrReviewWorkflow();
     const installStep = getReviewStep(workflow, "install-cli");
     expect(installStep.run).toBeDefined();
@@ -1193,7 +1268,7 @@ describe("reusable pr-review.yml workflow contract", () => {
       { cwd: workspaceRoot },
     );
 
-    const server = await startStaticMirrorServer(mirrorRoot);
+    const server = await startStaticServer(mirrorRoot);
     try {
       const fakeBinDir = path.join(tmpDir, "fake-bin");
       fs.mkdirSync(fakeBinDir, { recursive: true });
@@ -1202,7 +1277,7 @@ describe("reusable pr-review.yml workflow contract", () => {
         fs.symlinkSync(resolved, path.join(fakeBinDir, tool));
       }
 
-      const runnerTemp = path.join(tmpDir, "runner's-temp");
+      const runnerTemp = path.join(tmpDir, "runner's-[temp]");
       fs.mkdirSync(runnerTemp, { recursive: true });
       const psLog = path.join(tmpDir, "expand-ps.log");
       fs.writeFileSync(
@@ -1212,7 +1287,15 @@ describe("reusable pr-review.yml workflow contract", () => {
       );
       fs.writeFileSync(
         path.join(fakeBinDir, "powershell.exe"),
-        `#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "${psLog}"\nmkdir -p "${runnerTemp}/arction-cli-bin"\n: > "${runnerTemp}/arction-cli-bin/arction-cli.exe"\n`,
+        `#!/usr/bin/env bash
+{
+  printf 'CMD=%s\\n' "$*"
+  printf 'ARCHIVE=%s\\n' "\${ARCTION_PS_ARCHIVE:-}"
+  printf 'EXTRACT=%s\\n' "\${ARCTION_PS_EXTRACT:-}"
+} > "${psLog}"
+mkdir -p "${runnerTemp}/arction-cli-bin"
+: > "${runnerTemp}/arction-cli-bin/arction-cli.exe"
+`,
         { mode: 0o755 },
       );
 
@@ -1226,9 +1309,16 @@ describe("reusable pr-review.yml workflow contract", () => {
         ARCTION_OS: "windows",
       });
       expect(res.status, res.stderr).toBe(0);
-      const psCmd = fs.readFileSync(psLog, "utf-8");
-      expect(psCmd).toContain("Expand-Archive");
-      expect(psCmd).toContain("runner''s-temp");
+      const psLogText = fs.readFileSync(psLog, "utf-8");
+      const cmdLine = psLogText.split("\n").find((l) => l.startsWith("CMD=")) ?? "";
+      expect(cmdLine).toContain("Expand-Archive");
+      expect(cmdLine).toContain("-LiteralPath");
+      expect(cmdLine).toContain("$env:ARCTION_PS_ARCHIVE");
+      expect(cmdLine).toContain("$env:ARCTION_PS_EXTRACT");
+      expect(cmdLine).not.toContain("runner's-[temp]");
+      expect(psLogText).toContain("ARCHIVE=C:\\win");
+      expect(psLogText).toContain("EXTRACT=C:\\win");
+      expect(psLogText).toContain("runner's-[temp]");
     } finally {
       await server.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

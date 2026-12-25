@@ -5,8 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
-import { requireExample2Dir } from "./workflowHelpers";
+import { buildCli, fixtureRoot, requireExample2Dir, workspaceRoot } from "./helpers";
 
 function collectYamlFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) {

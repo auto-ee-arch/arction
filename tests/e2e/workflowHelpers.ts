@@ -7,9 +7,7 @@ import { parse as parseYaml } from "yaml";
 import {
   buildIsolatedStepEnv,
   parseGithubOutputs,
-  startStaticServer,
   workspaceRoot,
-  type StaticServer,
 } from "./helpers";
 
 export interface WorkflowStep {
@@ -149,23 +147,4 @@ export function runBashStepAsync(
       resolve({ status: code, stdout, stderr, outputs });
     });
   });
-}
-
-export function startStaticMirrorServer(rootDir: string): Promise<StaticServer> {
-  return startStaticServer(rootDir);
-}
-
-/**
- * Resolves the sibling `ee-arch-example2` reference Architecture Project directory.
- * When absent (e.g. standalone `arction` CI runs), explicitly skips the test via `ctx.skip()`.
- */
-export function requireExample2Dir(ctx: { skip: () => void }): string | null {
-  const candidate =
-    process.env.ARCTION_EXAMPLE2_DIR ??
-    path.resolve(workspaceRoot, "../ee-arch-example2");
-  if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
-    ctx.skip();
-    return null;
-  }
-  return candidate;
 }

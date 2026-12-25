@@ -17,7 +17,9 @@ import {
 import {
   resolveNetworkTopology,
   type CheckStatus,
+  type NetworkEntity,
   type NetworkTopology,
+  type NodeEntity,
   type PagesModelBundle,
 } from "../types";
 import { resolveNodePorts } from "./ports";
@@ -46,28 +48,42 @@ import {
   type IncidentLinkInfo,
 } from "./types";
 
-export function buildCommunicationGraph(
+interface GraphIndex {
+  nodeById: Map<string, NodeEntity>;
+  netById: Map<string, NetworkEntity>;
+  netTopologyById: Map<string, NetworkTopology>;
+  ownerById: Map<string, string | undefined>;
+  directVertexIds: Set<string>;
+}
+
+interface FilteredGraphEdges {
+  edges: CommunicationFlowEdge[];
+  visibleVertexIds: Set<string>;
+  incidentByNode: Map<string, IncidentLinkInfo[]>;
+  switchPortCounts: Map<string, number>;
+  switchAttachedSwitchedNets: Map<string, Set<string>>;
+}
+
+interface SwitchGrouping {
+  integratedSwitchesByHost: Map<string, string[]>;
+  integratedSwitchParent: Map<string, string>;
+  switchedNetsHandledByIntegratedSwitch: Set<string>;
+  switchChildrenByNet: Map<string, string[]>;
+  switchParentNet: Map<string, string>;
+}
+
+function indexBundleEntities(
   bundle: PagesModelBundle,
   scope: ScopeCriteria,
-  selectedNetworkIds?: string[],
-): CommunicationGraphInput {
-  const hasScopeFilter =
-    scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
-  const normalizedSelectedNets = (selectedNetworkIds ?? [])
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0);
-  const hasNetworkFilter = normalizedSelectedNets.length > 0;
-  const selectedNetSet = new Set(normalizedSelectedNets);
-
+  hasScopeFilter: boolean,
+): GraphIndex {
   const nodeById = new Map(bundle.model.nodes.map((n) => [n.id, n]));
   const netById = new Map(bundle.model.networks.map((n) => [n.id, n]));
   const netTopologyById = new Map<string, NetworkTopology>(
     bundle.model.networks.map((n) => [n.id, resolveNetworkTopology(n)]),
   );
   const ownerById = new Map<string, string | undefined>();
-
   const directVertexIds = new Set<string>();
-  const contextVertexIds = new Set<string>();
 
   for (const node of bundle.model.nodes) {
     const owner = resolveEntityOwner(node, bundle);
@@ -85,7 +101,20 @@ export function buildCommunicationGraph(
     }
   }
 
+  return { nodeById, netById, netTopologyById, ownerById, directVertexIds };
+}
+
+function collectFilteredEdgesAndVertices(
+  bundle: PagesModelBundle,
+  index: GraphIndex,
+  scope: ScopeCriteria,
+  hasScopeFilter: boolean,
+  selectedNetSet: Set<string>,
+): FilteredGraphEdges {
+  const { nodeById, netById, netTopologyById, directVertexIds } = index;
+  const hasNetworkFilter = selectedNetSet.size > 0;
   const sortedLinks = [...bundle.model.links].sort((a, b) => a.id.localeCompare(b.id));
+  const contextVertexIds = new Set<string>();
 
   const nodesInSelectedNetworks = new Set<string>();
   const networkFilteredLinkIds = new Set<string>();
@@ -130,6 +159,20 @@ export function buildCommunicationGraph(
     const list = incidentByNode.get(nodeId) ?? [];
     list.push(info);
     incidentByNode.set(nodeId, list);
+  };
+
+  const recordSwitchAttachment = (
+    node: NodeEntity | undefined,
+    networkId: string | null | undefined,
+    netTopology: NetworkTopology | undefined,
+  ) => {
+    if (node?.kind !== "switch") return;
+    switchPortCounts.set(node.id, (switchPortCounts.get(node.id) ?? 0) + 1);
+    if (networkId && netTopology === "switched") {
+      const set = switchAttachedSwitchedNets.get(node.id) ?? new Set<string>();
+      set.add(networkId);
+      switchAttachedSwitchedNets.set(node.id, set);
+    }
   };
 
   for (const link of sortedLinks) {
@@ -206,22 +249,8 @@ export function buildCommunicationGraph(
       });
     }
 
-    if (fromNode?.kind === "switch") {
-      switchPortCounts.set(sourceId, (switchPortCounts.get(sourceId) ?? 0) + 1);
-      if (link.network && netTopology === "switched") {
-        const set = switchAttachedSwitchedNets.get(sourceId) ?? new Set<string>();
-        set.add(link.network);
-        switchAttachedSwitchedNets.set(sourceId, set);
-      }
-    }
-    if (toNode?.kind === "switch") {
-      switchPortCounts.set(toNode.id, (switchPortCounts.get(toNode.id) ?? 0) + 1);
-      if (link.network && netTopology === "switched") {
-        const set = switchAttachedSwitchedNets.get(toNode.id) ?? new Set<string>();
-        set.add(link.network);
-        switchAttachedSwitchedNets.set(toNode.id, set);
-      }
-    }
+    recordSwitchAttachment(fromNode, link.network, netTopology);
+    recordSwitchAttachment(toNode, link.network, netTopology);
 
     const util = bundle.budgets.network.links[link.id];
     const status: CheckStatus = worstStatus(
@@ -320,7 +349,20 @@ export function buildCommunicationGraph(
     }
   }
 
-  // Group integrated switches under their host Node (Node.parent_node)
+  return {
+    edges,
+    visibleVertexIds,
+    incidentByNode,
+    switchPortCounts,
+    switchAttachedSwitchedNets,
+  };
+}
+
+function groupSwitchContainers(
+  bundle: PagesModelBundle,
+  visibleVertexIds: Set<string>,
+  switchAttachedSwitchedNets: Map<string, Set<string>>,
+): SwitchGrouping {
   const integratedSwitchesByHost = new Map<string, string[]>();
   const integratedSwitchParent = new Map<string, string>();
   const switchedNetsHandledByIntegratedSwitch = new Set<string>();
@@ -344,7 +386,6 @@ export function buildCommunicationGraph(
     }
   }
 
-  // Group standalone switch Nodes inside their parent switched Network container when uniquely attached
   const switchChildrenByNet = new Map<string, string[]>();
   const switchParentNet = new Map<string, string>();
   for (const [switchId, netIds] of switchAttachedSwitchedNets.entries()) {
@@ -366,7 +407,22 @@ export function buildCommunicationGraph(
     switchChildrenByNet.set(netId, list);
   }
 
-  // Resolve display ports and link->port handle bindings for every visible hardware Node
+  return {
+    integratedSwitchesByHost,
+    integratedSwitchParent,
+    switchedNetsHandledByIntegratedSwitch,
+    switchChildrenByNet,
+    switchParentNet,
+  };
+}
+
+function bindVisibleNodePorts(
+  bundle: PagesModelBundle,
+  visibleVertexIds: Set<string>,
+  integratedSwitchesByHost: Map<string, string[]>,
+  incidentByNode: Map<string, IncidentLinkInfo[]>,
+  edges: CommunicationFlowEdge[],
+): Map<string, DisplayPort[]> {
   const portsByNode = new Map<string, DisplayPort[]>();
   const edgeSourceHandle = new Map<string, string>();
   const edgeTargetHandle = new Map<string, string>();
@@ -408,9 +464,21 @@ export function buildCommunicationGraph(
     }
   }
 
+  return portsByNode;
+}
+
+function buildNetworkFlowNodes(
+  bundle: PagesModelBundle,
+  index: GraphIndex,
+  filtered: FilteredGraphEdges,
+  grouping: SwitchGrouping,
+  portsByNode: Map<string, DisplayPort[]>,
+): CommunicationFlowNode[] {
+  const { nodeById, netTopologyById, ownerById, directVertexIds } = index;
+  const { edges, visibleVertexIds, switchPortCounts } = filtered;
+  const { switchChildrenByNet, switchedNetsHandledByIntegratedSwitch } = grouping;
   const nodes: CommunicationFlowNode[] = [];
 
-  // 1. Networks (bus rails + standalone switched network containers/cards)
   const sortedNetworks = [...bundle.model.networks].sort((a, b) =>
     a.id.localeCompare(b.id),
   );
@@ -584,7 +652,209 @@ export function buildCommunicationGraph(
     });
   }
 
-  // 2. Hardware Nodes (including integratedHostContainer with nested switchNode children)
+  return nodes;
+}
+
+function buildIntegratedHostNodes(
+  bundle: PagesModelBundle,
+  node: NodeEntity,
+  owner: string | undefined,
+  status: CheckStatus,
+  hostedSwitchIds: string[],
+  nodePorts: DisplayPort[],
+  index: GraphIndex,
+  filtered: FilteredGraphEdges,
+  portsByNode: Map<string, DisplayPort[]>,
+): CommunicationFlowNode[] {
+  const { nodeById, netById, ownerById, directVertexIds } = index;
+  const { switchPortCounts, switchAttachedSwitchedNets } = filtered;
+  const result: CommunicationFlowNode[] = [];
+
+  const hostPorts = nodePorts.filter((p) => p.isInternalHost);
+  const busPorts = nodePorts.filter(
+    (p) => !p.isInternalHost && (p.protocolKind === "can" || p.protocolKind === "lin"),
+  );
+  const externalSidePorts = nodePorts.filter(
+    (p) => !p.isInternalHost && p.protocolKind !== "can" && p.protocolKind !== "lin",
+  );
+  for (const hp of hostPorts) {
+    hp.side = "bottom";
+  }
+  for (const bp of busPorts) {
+    bp.side = "bottom";
+  }
+  externalSidePorts.forEach((ep, idx) => {
+    ep.side = idx % 2 === 0 ? "left" : "right";
+  });
+
+  const containerWidth = DEFAULT_SWITCH_WIDTH + INTEGRATED_HOST_PAD * 2;
+  const hostBlockH = hostPorts.length > 0 ? INTEGRATED_HOST_SUBBLOCK_H : 0;
+  const { hostHeaderH, extSidePortsH, hostPortTop, internalGap, busFooterH } =
+    computeIntegratedHostGeometry(
+      node.name,
+      externalSidePorts,
+      hostBlockH,
+      busPorts.length,
+    );
+
+  const childSpecs = hostedSwitchIds.map((swId) => {
+    const swNode = nodeById.get(swId)!;
+    const swPorts = portsByNode.get(swId) ?? [];
+    const swNets = [...(switchAttachedSwitchedNets.get(swId) ?? [])];
+    const primaryNetId = swNets[0];
+    const primaryNet = primaryNetId ? netById.get(primaryNetId) : undefined;
+    const primaryNetUtil = primaryNetId
+      ? bundle.budgets.network.networks[primaryNetId]
+      : undefined;
+    const hostedNetworkLabel = primaryNet
+      ? `${primaryNet.name}${
+          primaryNetUtil?.peak_utilization_pct != null
+            ? ` · ${formatPct(primaryNetUtil.peak_utilization_pct)}`
+            : ""
+        }`
+      : undefined;
+    const hostedNetworkStatus: CheckStatus | undefined =
+      swNets.length > 0
+        ? worstStatus(
+            ...swNets.flatMap((netId) => [
+              bundle.budgets.network.networks[netId]?.status,
+              getDiagnosticStatus(bundle, netId),
+            ]),
+          )
+        : undefined;
+
+    const topPorts = swPorts.filter((p) => p.isInternalHost);
+    const extPorts = swPorts.filter((p) => !p.isInternalHost);
+    topPorts.forEach((p) => {
+      p.side = "top";
+    });
+    const half = Math.ceil(extPorts.length / 2);
+    extPorts.forEach((p, i) => {
+      p.side = i < half ? "left" : "right";
+    });
+
+    const swHeight = computeSwitchCardHeight(
+      swNode.name,
+      swPorts,
+      Boolean(hostedNetworkLabel),
+    );
+    return {
+      swNode,
+      swPorts,
+      swHeight,
+      hostedNetworkLabel,
+      hostedNetworkStatus,
+    };
+  });
+
+  const switchesStackH =
+    childSpecs.reduce((acc, s) => acc + s.swHeight, 0) +
+    Math.max(0, childSpecs.length - 1) * SWITCHED_NET_CHILD_GAP;
+  const containerHeight =
+    hostHeaderH +
+    extSidePortsH +
+    hostBlockH +
+    internalGap +
+    switchesStackH +
+    busFooterH +
+    INTEGRATED_HOST_PAD;
+
+  result.push({
+    id: node.id,
+    type: "integratedHostContainer",
+    position: { x: 0, y: 0 },
+    width: containerWidth,
+    height: containerHeight,
+    style: { width: containerWidth, height: containerHeight },
+    data: {
+      entityId: node.id,
+      name: node.name,
+      role: "node",
+      nodeKind: node.kind,
+      isContainer: true,
+      isIntegratedHost: true,
+      hostBlockHeight: hostBlockH,
+      hostPortTop,
+      hostPorts,
+      externalSidePorts,
+      busPorts,
+      ports: nodePorts,
+      subtitle: node.kind.replace(/_/g, " "),
+      domain: node.domain ?? undefined,
+      owner,
+      status,
+      estimatedWidth: containerWidth,
+      estimatedHeight: containerHeight,
+      isContext: !directVertexIds.has(node.id),
+      isHighlighted: false,
+      traceRole: "none",
+      layoutSource: "auto",
+      layoutX: 0,
+      layoutY: 0,
+    },
+  });
+
+  let childY = hostPortTop + internalGap;
+  for (const spec of childSpecs) {
+    const swOwner = ownerById.get(spec.swNode.id);
+    const swCompute = bundle.budgets.compute.nodes[spec.swNode.id];
+    const swStatus: CheckStatus = worstStatus(
+      swCompute?.status,
+      getDiagnosticStatus(bundle, spec.swNode.id),
+      spec.hostedNetworkStatus,
+    );
+
+    result.push({
+      id: spec.swNode.id,
+      type: "switchNode",
+      parentId: node.id,
+      extent: "parent",
+      position: { x: INTEGRATED_HOST_PAD, y: childY },
+      width: DEFAULT_SWITCH_WIDTH,
+      height: spec.swHeight,
+      style: { width: DEFAULT_SWITCH_WIDTH, height: spec.swHeight },
+      data: {
+        entityId: spec.swNode.id,
+        name: spec.swNode.name,
+        role: "node",
+        nodeKind: spec.swNode.kind,
+        parentEntityId: node.id,
+        connectedPortCount: switchPortCounts.get(spec.swNode.id) ?? 0,
+        hostedNetworkLabel: spec.hostedNetworkLabel,
+        hostedNetworkStatus: spec.hostedNetworkStatus,
+        ports: spec.swPorts,
+        subtitle: "Integrated Switch",
+        domain: spec.swNode.domain ?? undefined,
+        owner: swOwner,
+        status: swStatus,
+        estimatedWidth: DEFAULT_SWITCH_WIDTH,
+        estimatedHeight: spec.swHeight,
+        isContext: !directVertexIds.has(spec.swNode.id),
+        isHighlighted: false,
+        traceRole: "none",
+        layoutSource: "auto",
+        layoutX: INTEGRATED_HOST_PAD,
+        layoutY: childY,
+      },
+    });
+    childY += spec.swHeight + SWITCHED_NET_CHILD_GAP;
+  }
+
+  return result;
+}
+
+function buildHardwareFlowNodes(
+  bundle: PagesModelBundle,
+  index: GraphIndex,
+  filtered: FilteredGraphEdges,
+  grouping: SwitchGrouping,
+  portsByNode: Map<string, DisplayPort[]>,
+): CommunicationFlowNode[] {
+  const { ownerById, directVertexIds } = index;
+  const { visibleVertexIds, switchPortCounts } = filtered;
+  const { integratedSwitchesByHost, integratedSwitchParent, switchParentNet } = grouping;
+  const nodes: CommunicationFlowNode[] = [];
+
   const sortedNodes = [...bundle.model.nodes].sort((a, b) => a.id.localeCompare(b.id));
   for (const node of sortedNodes) {
     if (
@@ -605,176 +875,19 @@ export function buildCommunicationGraph(
     const nodePorts = portsByNode.get(node.id) ?? [];
 
     if (hostedSwitchIds.length > 0) {
-      const hostPorts = nodePorts.filter((p) => p.isInternalHost);
-      const busPorts = nodePorts.filter(
-        (p) => !p.isInternalHost && (p.protocolKind === "can" || p.protocolKind === "lin"),
-      );
-      const externalSidePorts = nodePorts.filter(
-        (p) => !p.isInternalHost && p.protocolKind !== "can" && p.protocolKind !== "lin",
-      );
-      for (const hp of hostPorts) {
-        hp.side = "bottom";
-      }
-      for (const bp of busPorts) {
-        bp.side = "bottom";
-      }
-      externalSidePorts.forEach((ep, idx) => {
-        ep.side = idx % 2 === 0 ? "left" : "right";
-      });
-
-      const containerWidth = DEFAULT_SWITCH_WIDTH + INTEGRATED_HOST_PAD * 2;
-      const hasHostBlock = hostPorts.length > 0;
-      const hostBlockH = hasHostBlock ? INTEGRATED_HOST_SUBBLOCK_H : 0;
-      const { hostHeaderH, extSidePortsH, hostPortTop, internalGap, busFooterH } =
-        computeIntegratedHostGeometry(
-          node.name,
-          externalSidePorts,
-          hostBlockH,
-          busPorts.length,
-        );
-
-      const childSpecs = hostedSwitchIds.map((swId) => {
-        const swNode = nodeById.get(swId)!;
-        const swPorts = portsByNode.get(swId) ?? [];
-        const swNets = [...(switchAttachedSwitchedNets.get(swId) ?? [])];
-        const primaryNetId = swNets[0];
-        const primaryNet = primaryNetId ? netById.get(primaryNetId) : undefined;
-        const primaryNetUtil = primaryNetId
-          ? bundle.budgets.network.networks[primaryNetId]
-          : undefined;
-        const hostedNetworkLabel = primaryNet
-          ? `${primaryNet.name}${
-              primaryNetUtil?.peak_utilization_pct != null
-                ? ` · ${formatPct(primaryNetUtil.peak_utilization_pct)}`
-                : ""
-            }`
-          : undefined;
-        const hostedNetworkStatus: CheckStatus | undefined =
-          swNets.length > 0
-            ? worstStatus(
-                ...swNets.flatMap((netId) => [
-                  bundle.budgets.network.networks[netId]?.status,
-                  getDiagnosticStatus(bundle, netId),
-                ]),
-              )
-            : undefined;
-
-        const topPorts = swPorts.filter((p) => p.isInternalHost);
-        const extPorts = swPorts.filter((p) => !p.isInternalHost);
-        topPorts.forEach((p) => {
-          p.side = "top";
-        });
-        const half = Math.ceil(extPorts.length / 2);
-        extPorts.forEach((p, i) => {
-          p.side = i < half ? "left" : "right";
-        });
-
-        const swHeight = computeSwitchCardHeight(
-          swNode.name,
-          swPorts,
-          Boolean(hostedNetworkLabel),
-        );
-        return {
-          swNode,
-          swPorts,
-          swHeight,
-          hostedNetworkLabel,
-          hostedNetworkStatus,
-        };
-      });
-
-      const switchesStackH =
-        childSpecs.reduce((acc, s) => acc + s.swHeight, 0) +
-        Math.max(0, childSpecs.length - 1) * SWITCHED_NET_CHILD_GAP;
-      const containerHeight =
-        hostHeaderH +
-        extSidePortsH +
-        hostBlockH +
-        internalGap +
-        switchesStackH +
-        busFooterH +
-        INTEGRATED_HOST_PAD;
-
-      nodes.push({
-        id: node.id,
-        type: "integratedHostContainer",
-        position: { x: 0, y: 0 },
-        width: containerWidth,
-        height: containerHeight,
-        style: { width: containerWidth, height: containerHeight },
-        data: {
-          entityId: node.id,
-          name: node.name,
-          role: "node",
-          nodeKind: node.kind,
-          isContainer: true,
-          isIntegratedHost: true,
-          hostBlockHeight: hostBlockH,
-          hostPortTop,
-          hostPorts,
-          externalSidePorts,
-          busPorts,
-          ports: nodePorts,
-          subtitle: node.kind.replace(/_/g, " "),
-          domain: node.domain ?? undefined,
+      nodes.push(
+        ...buildIntegratedHostNodes(
+          bundle,
+          node,
           owner,
           status,
-          estimatedWidth: containerWidth,
-          estimatedHeight: containerHeight,
-          isContext: !directVertexIds.has(node.id),
-          isHighlighted: false,
-          traceRole: "none",
-          layoutSource: "auto",
-          layoutX: 0,
-          layoutY: 0,
-        },
-      });
-
-      let childY = hostPortTop + internalGap;
-      for (const spec of childSpecs) {
-        const swOwner = ownerById.get(spec.swNode.id);
-        const swCompute = bundle.budgets.compute.nodes[spec.swNode.id];
-        const swStatus: CheckStatus = worstStatus(
-          swCompute?.status,
-          getDiagnosticStatus(bundle, spec.swNode.id),
-          spec.hostedNetworkStatus,
-        );
-
-        nodes.push({
-          id: spec.swNode.id,
-          type: "switchNode",
-          parentId: node.id,
-          extent: "parent",
-          position: { x: INTEGRATED_HOST_PAD, y: childY },
-          width: DEFAULT_SWITCH_WIDTH,
-          height: spec.swHeight,
-          style: { width: DEFAULT_SWITCH_WIDTH, height: spec.swHeight },
-          data: {
-            entityId: spec.swNode.id,
-            name: spec.swNode.name,
-            role: "node",
-            nodeKind: spec.swNode.kind,
-            parentEntityId: node.id,
-            connectedPortCount: switchPortCounts.get(spec.swNode.id) ?? 0,
-            hostedNetworkLabel: spec.hostedNetworkLabel,
-            hostedNetworkStatus: spec.hostedNetworkStatus,
-            ports: spec.swPorts,
-            subtitle: "Integrated Switch",
-            domain: spec.swNode.domain ?? undefined,
-            owner: swOwner,
-            status: swStatus,
-            estimatedWidth: DEFAULT_SWITCH_WIDTH,
-            estimatedHeight: spec.swHeight,
-            isContext: !directVertexIds.has(spec.swNode.id),
-            isHighlighted: false,
-            traceRole: "none",
-            layoutSource: "auto",
-            layoutX: INTEGRATED_HOST_PAD,
-            layoutY: childY,
-          },
-        });
-        childY += spec.swHeight + SWITCHED_NET_CHILD_GAP;
-      }
+          hostedSwitchIds,
+          nodePorts,
+          index,
+          filtered,
+          portsByNode,
+        ),
+      );
       continue;
     }
 
@@ -820,7 +933,12 @@ export function buildCommunicationGraph(
     });
   }
 
-  // Strict parent-before-child ordering
+  return nodes;
+}
+
+function orderParentBeforeChild(
+  nodes: CommunicationFlowNode[],
+): CommunicationFlowNode[] {
   const topLevel = nodes
     .filter((n) => !n.parentId)
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -840,8 +958,47 @@ export function buildCommunicationGraph(
       orderedNodes.push(...kids);
     }
   }
+  return orderedNodes;
+}
 
-  return { nodes: orderedNodes, edges };
+export function buildCommunicationGraph(
+  bundle: PagesModelBundle,
+  scope: ScopeCriteria,
+  selectedNetworkIds?: string[],
+): CommunicationGraphInput {
+  const hasScopeFilter =
+    scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
+  const selectedNetSet = new Set(
+    (selectedNetworkIds ?? []).map((id) => id.trim()).filter((id) => id.length > 0),
+  );
+
+  const index = indexBundleEntities(bundle, scope, hasScopeFilter);
+  const filtered = collectFilteredEdgesAndVertices(
+    bundle,
+    index,
+    scope,
+    hasScopeFilter,
+    selectedNetSet,
+  );
+  const grouping = groupSwitchContainers(
+    bundle,
+    filtered.visibleVertexIds,
+    filtered.switchAttachedSwitchedNets,
+  );
+  const portsByNode = bindVisibleNodePorts(
+    bundle,
+    filtered.visibleVertexIds,
+    grouping.integratedSwitchesByHost,
+    filtered.incidentByNode,
+    filtered.edges,
+  );
+
+  const nodes = [
+    ...buildNetworkFlowNodes(bundle, index, filtered, grouping, portsByNode),
+    ...buildHardwareFlowNodes(bundle, index, filtered, grouping, portsByNode),
+  ];
+
+  return { nodes: orderParentBeforeChild(nodes), edges: filtered.edges };
 }
 
 export function applyCommunicationHighlights(

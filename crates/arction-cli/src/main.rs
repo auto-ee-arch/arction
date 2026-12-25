@@ -178,7 +178,9 @@ fn run_sync_codeowners(path: &Path, output: Option<&Path>, check: bool) -> ExitC
                 "ERROR: {} is out of date. Run `arction-cli sync-codeowners` to update it.\n{diff}",
                 path.display()
             );
-            ExitCode::from(2)
+            // Exit 3 for CODEOWNERS drift so callers can distinguish it from general errors (1)
+            // and clap argument-parsing errors (2).
+            ExitCode::from(3)
         }
         Err(err) => {
             eprintln!("ERROR: {err}");

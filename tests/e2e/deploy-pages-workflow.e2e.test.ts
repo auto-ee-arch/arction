@@ -5,19 +5,23 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
 import {
-  attachPageTelemetry,
+  buildCli,
+  fixtureRoot,
+  requireExample2Dir,
+  startStaticServer,
+  workspaceRoot,
+} from "./helpers";
+import {
+  attachPageRequestMonitor,
   ensurePagesBuilt,
   startSubPathStaticServer,
 } from "./playwrightHelpers";
 import {
   getWorkflowStep,
   loadWorkflowYaml,
-  requireExample2Dir,
   runBashStep,
   runBashStepAsync,
-  startStaticMirrorServer,
   type ReusableWorkflowInput,
   type WorkflowJob,
   type WorkflowStep,
@@ -344,7 +348,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
       { cwd: workspaceRoot, encoding: "utf-8" },
     );
 
-    const server = await startStaticMirrorServer(mirrorRoot);
+    const server = await startStaticServer(mirrorRoot);
     try {
       const resolved = runBashStep(resolveStep.run!, {
         ARCTION_VERSION: "v0.3.0",
@@ -528,7 +532,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         );
 
         server = await startSubPathStaticServer(siteDir, "/minimal-repo");
-        const { outboundRequests, failedResponses, pageErrors } = attachPageTelemetry(
+        const { outboundRequests, failedResponses, pageErrors } = attachPageRequestMonitor(
           page,
           server.origin,
         );
@@ -618,7 +622,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         const siteDir = built.outputs.site_dir;
         server = await startSubPathStaticServer(siteDir, "/ee-arch-example2");
         const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
-          attachPageTelemetry(page, server.origin);
+          attachPageRequestMonitor(page, server.origin);
 
         await page.goto(server.siteUrl, { waitUntil: "networkidle" });
         await page.waitForSelector(

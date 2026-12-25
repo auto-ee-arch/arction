@@ -7,16 +7,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildCli,
   fixtureRoot,
+  requireExample2Dir,
   startStaticServer,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
 import {
-  attachPageTelemetry,
+  attachPageRequestMonitor,
   ensurePagesBuilt,
   findSvgEdgeCardCrossings,
 } from "./playwrightHelpers";
-import { requireExample2Dir } from "./workflowHelpers";
 
 const pagesDistDir = path.join(workspaceRoot, "apps/pages/dist");
 
@@ -87,7 +87,7 @@ async function withServedPagesSite(
     server = await startStaticServer(siteDir);
 
     page = await options.browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const { requestedUrls, outboundRequests, pageErrors } = attachPageTelemetry(
+    const { requestedUrls, outboundRequests, pageErrors } = attachPageRequestMonitor(
       page,
       server.baseUrl,
     );

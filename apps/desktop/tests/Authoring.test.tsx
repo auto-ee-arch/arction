@@ -494,14 +494,31 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     change("kind", "switch");
     change("parent_node", "node-ccu");
     fireEvent.click(form.getByText("Add port"));
+    const portTech = form.getByLabelText("port.technology") as HTMLSelectElement;
+    expect(portTech.tagName).toBe("SELECT");
+    expect(Array.from(portTech.options).map((o) => o.textContent)).toEqual([
+      "(none)",
+      "Ethernet",
+      "CAN-FD",
+      "CAN",
+      "LIN",
+      "FlexRay",
+      "GMSL SerDes",
+      "LVDS",
+    ]);
     change("port.id", "eth0");
+    change("port.technology", "ethernet");
     change("port.max_bandwidth_mbps", "100");
     save();
     await screen.findByText("Saved minimal YAML diff.");
     expect(patchEntityFields).toHaveBeenLastCalledWith("node-front-radar", [
       { path: ["kind"], op: "set", value: "switch" },
       { path: ["parent_node"], op: "set", value: "node-ccu" },
-      { path: ["ports"], op: "set", value: [{ id: "eth0", max_bandwidth_mbps: 100 }] },
+      {
+        path: ["ports"],
+        op: "set",
+        value: [{ id: "eth0", technology: "ethernet", max_bandwidth_mbps: 100 }],
+      },
     ]);
   });
 

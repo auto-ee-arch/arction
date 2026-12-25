@@ -693,7 +693,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByTestId("search-results").getByRole("button", { name: /Central Compute Unit/ }).click();
       await form.getByRole("button", { name: "Add port" }).click();
       await form.getByLabel("port.id", { exact: true }).last().fill("eth2");
-      await form.getByLabel("port.technology", { exact: true }).last().fill("ethernet");
+      await form.getByLabel("port.technology", { exact: true }).last().selectOption("ethernet");
       await form.getByLabel("port.phy", { exact: true }).last().fill("1000BASE-T1");
       await form.getByRole("button", { name: "Save Changes" }).click();
       await form.getByText("Saved minimal YAML diff.").waitFor();

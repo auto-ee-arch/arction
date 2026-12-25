@@ -7,6 +7,7 @@ import type {
 } from "@arction/ui";
 import {
   Fields,
+  NETWORK_TECHNOLOGY_OPTIONS,
   changeValue,
   collectRelevantModes,
   fieldsFor,
@@ -35,11 +36,26 @@ export interface EntityAuthoringFormProps {
 }
 
 const deletable = new Set<SearchableEntityKind>(["Interface", "PowerChannel", "Link", "FunctionAllocation"]);
-const portFields: Field[] = ["id", "name", "technology", "phy", "max_bandwidth_mbps", "description"]
-  .map(key => ({
-    key, label: `port.${key}`, path: [key], required: key === "id",
-    type: key === "max_bandwidth_mbps" ? "number" : "text",
+const PORT_KEYS = ["id", "name", "technology", "phy", "max_bandwidth_mbps", "description"] as const;
+
+function portFieldsFor(port: Values): Field[] {
+  const currentTech = (port.technology ?? "").trim();
+  const techOptions = [
+    { value: "", label: "(none)" },
+    ...NETWORK_TECHNOLOGY_OPTIONS,
+    ...(currentTech && !NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
+      ? [{ value: currentTech, label: currentTech }]
+      : []),
+  ];
+  return PORT_KEYS.map((key) => ({
+    key,
+    label: `port.${key}`,
+    path: [key],
+    required: key === "id",
+    type: key === "max_bandwidth_mbps" ? "number" : key === "technology" ? "select" : "text",
+    options: key === "technology" ? techOptions : undefined,
   }));
+}
 
 function asValues(item: object): Values {
   const values: Values = {};
@@ -57,7 +73,7 @@ function asValues(item: object): Values {
 
 function normalizePortValues(port: Values): Values {
   const normalized: Values = {};
-  for (const { key } of portFields) {
+  for (const key of PORT_KEYS) {
     const val = (port[key] ?? "").trim();
     if (val !== "") {
       normalized[key] = val;
@@ -71,7 +87,7 @@ function portsEqual(a: Values[], b: Values[]): boolean {
   for (let i = 0; i < a.length; i += 1) {
     const na = normalizePortValues(a[i]);
     const nb = normalizePortValues(b[i]);
-    for (const { key } of portFields) {
+    for (const key of PORT_KEYS) {
       if ((na[key] ?? "") !== (nb[key] ?? "")) return false;
     }
   }
@@ -80,8 +96,8 @@ function portsEqual(a: Values[], b: Values[]): boolean {
 
 function parsePorts(ports: Values[]): CommunicationPort[] {
   const ids = new Set<string>();
-  return ports.map(port => {
-    const parsed = parseValues(portFields, port);
+  return ports.map((port) => {
+    const parsed = parseValues(portFieldsFor(port), port);
     const id = String(parsed.id);
     if (ids.has(id)) throw new Error(`Duplicate port ID '${id}'.`);
     ids.add(id);
@@ -358,7 +374,7 @@ export function EntityAuthoringForm({
             <legend>Communication ports</legend>
             {ports.map((port, index) => (
               <div key={index} className="arction-port-fields">
-                <Fields fields={portFields} busy={busy} values={port} onChange={(key, value) => {
+                <Fields fields={portFieldsFor(port)} busy={busy} values={port} onChange={(key, value) => {
                   pendingOwnSaveRef.current = false;
                   setPorts(ports.map((p, i) => i === index ? { ...p, [key]: value } : p));
                   clearMessages();

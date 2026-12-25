@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeKind } from "@arction/ui";
+import { NETWORK_TECHNOLOGY_OPTIONS } from "./authoringFields";
 import {
   buildInitProjectRequest,
   createInitialWizardState,
@@ -921,9 +922,8 @@ export function NewProjectWizardModal({
                       }))
                     }
                   />
-                  <input
+                  <select
                     aria-label={`Network ${idx + 1} Technology`}
-                    placeholder="ethernet"
                     value={net.technology}
                     onChange={(e) =>
                       setState((prev) => ({
@@ -934,7 +934,13 @@ export function NewProjectWizardModal({
                         ),
                       }))
                     }
-                  />
+                  >
+                    {NETWORK_TECHNOLOGY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   <div className="arction-wizard-unit-field">
                     <input
                       type="number"

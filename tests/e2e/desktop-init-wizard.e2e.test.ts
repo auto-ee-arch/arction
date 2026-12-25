@@ -421,7 +421,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await submitCreate("Create Network", [
         ["id", "net-eth", "fill"],
         ["name", "Ethernet Backbone", "fill"],
-        ["technology", "ethernet", "fill"],
+        ["technology", "ethernet", "select"],
         ["max_bandwidth_mbps", "1000", "fill"],
         ["domain", "domain-adas", "select"],
       ]);

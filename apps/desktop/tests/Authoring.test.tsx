@@ -1259,7 +1259,11 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(netDialog).getByLabelText(/^name$/i), {
       target: { value: "Rear CAN-FD Bus" },
     });
-    fireEvent.change(within(netDialog).getByLabelText(/^technology$/i), {
+    const techSelect = within(netDialog).getByLabelText(
+      /^technology$/i,
+    ) as HTMLSelectElement;
+    expect(techSelect.tagName).toBe("SELECT");
+    fireEvent.change(techSelect, {
       target: { value: "can_fd" },
     });
     fireEvent.change(within(netDialog).getByLabelText(/^max_bandwidth_mbps$/i), {

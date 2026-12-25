@@ -38,6 +38,17 @@ function quantity(key: string, positive = true, max?: number): Field {
 const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
+export const NETWORK_TECHNOLOGY_OPTIONS: ReadonlyArray<Option> = [
+  { value: "ethernet", label: "Ethernet (ethernet)" },
+  { value: "automotive_ethernet_10g", label: "Automotive Ethernet 10G" },
+  { value: "can_fd", label: "CAN-FD (can_fd)" },
+  { value: "can", label: "CAN (can)" },
+  { value: "lin", label: "LIN (lin)" },
+  { value: "flexray", label: "FlexRay (flexray)" },
+  { value: "gmsl", label: "GMSL SerDes (gmsl)" },
+  { value: "lvds", label: "LVDS (lvds)" },
+];
+
 export const rateKeys = {
   signal: ["payload_bytes", "rate_hz", "overhead_factor", "bandwidth_mbps"],
   service: ["avg_mbps", "peak_mbps"],
@@ -188,10 +199,23 @@ export function fieldsFor(
         ...compute("compute_capacity"), description,
       ];
       break;
-    case "Network":
-      result = [name, field("technology"), select("topology", choices("bus", "switched", "point_to_point")),
-        quantity("max_bandwidth_mbps"), ...ownership, description];
+    case "Network": {
+      const currentTech = (values.technology ?? "").trim();
+      const techOptions: Option[] =
+        currentTech &&
+        !NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
+          ? [...NETWORK_TECHNOLOGY_OPTIONS, { value: currentTech, label: currentTech }]
+          : [...NETWORK_TECHNOLOGY_OPTIONS];
+      result = [
+        name,
+        select("technology", techOptions),
+        select("topology", choices("bus", "switched", "point_to_point")),
+        quantity("max_bandwidth_mbps"),
+        ...ownership,
+        description,
+      ];
       break;
+    }
     case "PowerRail":
       result = [name, field("voltage_v", "number", { positive: true, required: true }),
         ...capacity, ...limits, ...ownership, description];

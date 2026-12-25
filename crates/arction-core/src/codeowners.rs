@@ -250,6 +250,17 @@ fn is_github_slug_segment(seg: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+fn is_github_handle_slug(candidate: &str) -> bool {
+    match candidate.split_once('/') {
+        Some((org, team)) => is_github_slug_segment(org) && is_github_slug_segment(team),
+        None => is_github_slug_segment(candidate),
+    }
+}
+
+fn is_invalid_email_part_char(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '@' | '#' | '/')
+}
+
 fn is_valid_email_handle(raw: &str) -> bool {
     let Some((local, domain)) = raw.split_once('@') else {
         return false;
@@ -257,19 +268,12 @@ fn is_valid_email_handle(raw: &str) -> bool {
     if local.is_empty() || domain.is_empty() || domain.contains('@') {
         return false;
     }
-    if local
-        .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '@' | '#' | '/'))
-    {
+    if local.chars().any(is_invalid_email_part_char) {
         return false;
     }
     let mut label_count = 0usize;
     for label in domain.split('.') {
-        if label.is_empty()
-            || label
-                .chars()
-                .any(|c| c.is_whitespace() || matches!(c, '@' | '#' | '/' | '.'))
-        {
+        if label.is_empty() || label.chars().any(is_invalid_email_part_char) {
             return false;
         }
         label_count += 1;
@@ -281,21 +285,18 @@ pub(crate) fn normalize_valid_github_team(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c == '#') {
         return None;
     }
-    if let Some(rest) = raw.strip_prefix('@') {
-        let valid = match rest.split_once('/') {
-            Some((org, team)) => is_github_slug_segment(org) && is_github_slug_segment(team),
-            None => is_github_slug_segment(rest),
-        };
-        return valid.then(|| raw.to_string());
-    }
-    if raw.contains('@') {
+    if !raw.starts_with('@') && raw.contains('@') {
         return is_valid_email_handle(raw).then(|| raw.to_string());
     }
-    let valid = match raw.split_once('/') {
-        Some((org, team)) => is_github_slug_segment(org) && is_github_slug_segment(team),
-        None => is_github_slug_segment(raw),
-    };
-    valid.then(|| format!("@{raw}"))
+    let slug = raw.strip_prefix('@').unwrap_or(raw);
+    if !is_github_handle_slug(slug) {
+        return None;
+    }
+    Some(if raw.starts_with('@') {
+        raw.to_string()
+    } else {
+        format!("@{raw}")
+    })
 }
 
 pub(crate) fn is_valid_github_team(raw: &str) -> bool {

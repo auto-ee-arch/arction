@@ -768,7 +768,7 @@ pub struct LoadedProject {
     pub interface_routes: Vec<Sourced<InterfaceRoute>>,
     pub layouts: BTreeMap<String, ViewLayout>,
     pub partition_spans: BTreeMap<String, SourceSpan>,
-    pub(crate) node_partition_spans: Vec<Vec<Option<SourceSpan>>>,
+    pub node_partition_spans: Vec<Vec<Option<SourceSpan>>>,
 }
 
 impl LoadedProject {
@@ -778,6 +778,12 @@ impl LoadedProject {
             .and_then(|parts| parts.get(part_idx))
             .copied()
             .flatten()
+    }
+
+    pub(crate) fn partition_start_line(&self, node_idx: usize, part_idx: usize) -> Option<usize> {
+        self.partition_span(node_idx, part_idx)
+            .or_else(|| self.nodes.get(node_idx).and_then(|n| n.span))
+            .map(|sp| sp.start_line)
     }
     /// Look up an optional decoupled visual layout override for an entity in a given view.
     pub fn entity_layout(&self, view: &str, entity_id: &str) -> Option<&NodeLayout> {

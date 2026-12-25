@@ -13,9 +13,9 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
     writeln!(out).unwrap();
     writeln!(
         out,
-        "- **Comparison:** `{}` → `{}`",
-        escape_code(&report.base),
-        escape_code(&report.head)
+        "- **Comparison:** {} → {}",
+        format_code_span(&report.base),
+        format_code_span(&report.head)
     )
     .unwrap();
     writeln!(
@@ -333,6 +333,9 @@ fn compact_json(v: &Value) -> String {
 
 fn format_code_span(raw: &str) -> String {
     let s = raw.replace(['\r', '\n'], " ");
+    if s.is_empty() {
+        return "`\"\"`".to_string();
+    }
     let mut max_run = 0usize;
     let mut cur_run = 0usize;
     for ch in s.chars() {
@@ -342,9 +345,6 @@ fn format_code_span(raw: &str) -> String {
         } else {
             cur_run = 0;
         }
-    }
-    if max_run == 0 {
-        return format!("`{s}`");
     }
     let fence = "`".repeat(max_run + 1);
     let needs_padding = s.starts_with('`')
@@ -403,10 +403,6 @@ fn format_state_change(
             format!("{transition} (Error Resolved, Warning Remains)")
         }
     }
-}
-
-fn escape_code(s: &str) -> String {
-    s.replace('`', "'")
 }
 
 fn escape_table_cell(s: &str) -> String {

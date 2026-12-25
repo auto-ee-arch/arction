@@ -2886,3 +2886,125 @@ nodes:
         "expected space-padded multi-backtick code spans for edge backticks, got:\n{md_host}"
     );
 }
+
+#[test]
+fn diff_markdown_renders_empty_string_field_change_without_bare_double_backticks() {
+    let base_dir = TempDir::new().expect("create base tempdir");
+    let head_dir = TempDir::new().expect("create head tempdir");
+
+    let write_node_desc = |root: &Path, desc: &str| {
+        write_file(root, "arction.yaml", "schema_version: 1\n");
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            &format!(
+                r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    description: {desc:?}
+"#
+            ),
+        );
+    };
+
+    write_node_desc(base_dir.path(), "");
+    write_node_desc(head_dir.path(), "uses `p0` port");
+
+    let output = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let md = String::from_utf8(output.stdout).expect("utf-8 markdown");
+    assert!(
+        md.contains("`description`: `\"\"` → ``uses `p0` port``"),
+        "expected non-empty code span token for empty string before backtick value, got:\n{md}"
+    );
+}
+
+#[test]
+fn diff_markdown_preserves_leading_and_trailing_spaces_in_non_backtick_code_spans() {
+    let base_dir = TempDir::new().expect("create base tempdir");
+    let head_dir = TempDir::new().expect("create head tempdir");
+
+    let write_node_desc = |root: &Path, desc: &str| {
+        write_file(root, "arction.yaml", "schema_version: 1\n");
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+domains:
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+        );
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            &format!(
+                r#"
+nodes:
+  - id: node-ccu
+    name: Central Compute
+    kind: central_compute
+    domain: domain-platform
+    description: {desc:?}
+"#
+            ),
+        );
+    };
+
+    write_node_desc(base_dir.path(), " foo ");
+    write_node_desc(head_dir.path(), "foo");
+
+    let output = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_dir.path().to_str().unwrap(),
+        "--head",
+        head_dir.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let md = String::from_utf8(output.stdout).expect("utf-8 markdown");
+    assert!(
+        md.contains("`description`: `  foo  ` → `foo`"),
+        "expected CommonMark space padding for leading/trailing spaces without backticks, got:\n{md}"
+    );
+}

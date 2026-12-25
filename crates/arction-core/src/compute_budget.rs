@@ -87,18 +87,23 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
         functions_by_id.entry(s.item.id.as_str()).or_insert(s);
     }
 
-    let mut nodes_by_id: BTreeMap<&str, (usize, &Sourced<Node>)> = BTreeMap::new();
-    let mut node_partitions_by_id: BTreeMap<&str, BTreeMap<&str, (usize, &ComputePartition)>> =
+    let mut nodes_by_id: BTreeMap<&str, &Sourced<Node>> = BTreeMap::new();
+    let mut node_partitions_by_id: BTreeMap<&str, BTreeMap<&str, &ComputePartition>> =
         BTreeMap::new();
+    let mut partition_lines: BTreeMap<(&str, &str), Option<usize>> = BTreeMap::new();
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_id = s.item.id.as_str();
         if nodes_by_id.contains_key(node_id) {
             continue;
         }
-        nodes_by_id.insert(node_id, (node_idx, s));
-        let mut parts: BTreeMap<&str, (usize, &ComputePartition)> = BTreeMap::new();
+        nodes_by_id.insert(node_id, s);
+        let mut parts: BTreeMap<&str, &ComputePartition> = BTreeMap::new();
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
-            parts.entry(part.id.as_str()).or_insert((part_idx, part));
+            let part_id = part.id.as_str();
+            parts.entry(part_id).or_insert(part);
+            partition_lines
+                .entry((node_id, part_id))
+                .or_insert_with(|| project.partition_start_line(node_idx, part_idx));
         }
         node_partitions_by_id.insert(node_id, parts);
     }
@@ -116,7 +121,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
             continue;
         }
         let node_id = alloc.item.node.as_str();
-        let Some((_, sourced_node)) = nodes_by_id.get(node_id) else {
+        let Some(sourced_node) = nodes_by_id.get(node_id) else {
             continue;
         };
 
@@ -151,7 +156,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
     }
 
     let mut node_reports: BTreeMap<String, ComputeNodeUtilization> = BTreeMap::new();
-    for (&node_id, &(node_idx, sourced_node)) in &nodes_by_id {
+    for (&node_id, &sourced_node) in &nodes_by_id {
         let node = &sourced_node.item;
         let parts_map = node_partitions_by_id.get(node_id);
 
@@ -160,7 +165,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
         let mut node_max_util: Option<f64> = None;
 
         if let Some(parts) = parts_map {
-            for (&part_id, &(part_idx, part)) in parts {
+            for (&part_id, &part) in parts {
                 let acc = partition_demands
                     .get(&(node_id, part_id))
                     .cloned()
@@ -169,10 +174,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                 let mut part_max_util: Option<f64> = None;
                 let mut part_status = CheckStatus::Ok;
                 let target = ComputeTarget::Partition { node_id, part_id };
-                let part_line = project
-                    .partition_span(node_idx, part_idx)
-                    .or(sourced_node.span)
-                    .map(|sp| sp.start_line);
+                let part_line = partition_lines.get(&(node_id, part_id)).copied().flatten();
 
                 for dim_name in ComputeResources::DIMENSION_NAMES {
                     let demand = acc.get(dim_name);
@@ -356,14 +358,14 @@ fn evaluate_dimension(
 }
 
 fn aggregate_partition_capacity(
-    parts: &BTreeMap<&str, (usize, &ComputePartition)>,
+    parts: &BTreeMap<&str, &ComputePartition>,
     node_id: &str,
     dim_name: &str,
     partition_demands: &BTreeMap<(&str, &str), DemandAccumulator>,
 ) -> Option<f64> {
     let mut sum = 0.0;
     let mut any_cap = false;
-    for (&part_id, &(_, part)) in parts {
+    for (&part_id, &part) in parts {
         let cap = part
             .compute_capacity
             .as_ref()

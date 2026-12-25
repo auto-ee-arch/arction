@@ -2,6 +2,7 @@ use crate::codeowners::is_valid_github_team;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::model::{
     CommunicationPort, ComputeResources, Link, LoadedProject, NodeKind, PowerLimit, RuleSeverity,
+    Sourced,
 };
 use crate::ownership::{OwnerResolutionIssue, OwnerResolver};
 use std::collections::{BTreeMap, BTreeSet};
@@ -190,10 +191,28 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
     }
 }
 
+#[derive(Clone, Copy)]
+struct DiagSite<'a> {
+    file: &'a str,
+    line: Option<usize>,
+}
+
+impl<'a> DiagSite<'a> {
+    fn new(file: &'a str, line: Option<usize>) -> Self {
+        Self { file, line }
+    }
+
+    fn from_sourced<T>(sourced: &'a Sourced<T>) -> Self {
+        Self {
+            file: &sourced.file,
+            line: sourced.span.map(|sp| sp.start_line),
+        }
+    }
+}
+
 fn check_positive(
     diagnostics: &mut Vec<Diagnostic>,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     field: &str,
     value: Option<f64>,
@@ -206,8 +225,8 @@ fn check_positive(
                 message: format!(
                     "field '{field}' on '{entity_id}' must be a finite positive number (got {v})"
                 ),
-                file: Some(file.to_string()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(entity_id.to_string()),
             });
         }
@@ -216,8 +235,7 @@ fn check_positive(
 
 fn check_non_negative(
     diagnostics: &mut Vec<Diagnostic>,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     field: &str,
     value: Option<f64>,
@@ -230,8 +248,8 @@ fn check_non_negative(
                 message: format!(
                     "field '{field}' on '{entity_id}' must be a finite non-negative number (got {v})"
                 ),
-                file: Some(file.to_string()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(entity_id.to_string()),
             });
         }
@@ -242,8 +260,7 @@ fn check_mode_limits(
     diagnostics: &mut Vec<Diagnostic>,
     declared_modes: &BTreeSet<&str>,
     kind: &str,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     mode_limits: &BTreeMap<String, PowerLimit>,
 ) {
@@ -255,23 +272,21 @@ fn check_mode_limits(
                 message: format!(
                     "mode_limits on {kind} '{entity_id}' references undeclared PowerMode '{mode}'"
                 ),
-                file: Some(file.to_string()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(entity_id.to_string()),
             });
         }
         check_non_negative(
             diagnostics,
-            file,
-            line,
+            site,
             entity_id,
             &format!("mode_limits.{mode}.max_current_a"),
             limit.max_current_a,
         );
         check_non_negative(
             diagnostics,
-            file,
-            line,
+            site,
             entity_id,
             &format!("mode_limits.{mode}.max_power_w"),
             limit.max_power_w,
@@ -281,8 +296,7 @@ fn check_mode_limits(
 
 fn check_compute_resources(
     diagnostics: &mut Vec<Diagnostic>,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     prefix: &str,
     res: &ComputeResources,
@@ -290,8 +304,7 @@ fn check_compute_resources(
     for (dim_name, value) in res.dimensions() {
         check_non_negative(
             diagnostics,
-            file,
-            line,
+            site,
             entity_id,
             &format!("{prefix}.{dim_name}"),
             value,
@@ -302,8 +315,7 @@ fn check_compute_resources(
 fn check_non_empty_name(
     diagnostics: &mut Vec<Diagnostic>,
     kind: &str,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     name: &str,
 ) {
@@ -312,17 +324,35 @@ fn check_non_empty_name(
             code: "invalid_name".to_string(),
             severity: Severity::Error,
             message: format!("{kind} '{entity_id}' must have a non-empty 'name'"),
-            file: Some(file.to_string()),
-            line,
+            file: Some(site.file.to_string()),
+            line: site.line,
             entity_id: Some(entity_id.to_string()),
         });
     }
 }
 
+fn check_slice_names<T>(
+    items: &[Sourced<T>],
+    kind: &str,
+    id_of: impl Fn(&T) -> &str,
+    name_of: impl Fn(&T) -> &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for s in items {
+        check_non_empty_name(
+            diagnostics,
+            kind,
+            DiagSite::from_sourced(s),
+            id_of(&s.item),
+            name_of(&s.item),
+        );
+    }
+}
+
 fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
     for s in &project.teams {
-        let line = s.span.map(|sp| sp.start_line);
-        check_non_empty_name(diagnostics, "Team", &s.file, line, &s.item.id, &s.item.name);
+        let site = DiagSite::from_sourced(s);
+        check_non_empty_name(diagnostics, "Team", site, &s.item.id, &s.item.name);
         if let Some(handle) = s.item.github_team.as_deref() {
             if !is_valid_github_team(handle) {
                 diagnostics.push(Diagnostic {
@@ -332,56 +362,43 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
                         "Team '{}' declares invalid 'github_team' handle '{handle}' (expected a GitHub user, '@org/team', or email without whitespace or '#')",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
         }
     }
-    for s in &project.domains {
-        check_non_empty_name(
-            diagnostics,
-            "Domain",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
-    for s in &project.functions {
-        check_non_empty_name(
-            diagnostics,
-            "LogicalFunction",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
-    for s in &project.interfaces {
-        check_non_empty_name(
-            diagnostics,
-            "Interface",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
+    check_slice_names(
+        &project.domains,
+        "Domain",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
+    check_slice_names(
+        &project.functions,
+        "LogicalFunction",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
+    check_slice_names(
+        &project.interfaces,
+        "Interface",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_line = s.span.map(|sp| sp.start_line);
-        check_non_empty_name(diagnostics, "Node", &s.file, node_line, &s.item.id, &s.item.name);
+        let node_site = DiagSite::from_sourced(s);
+        check_non_empty_name(diagnostics, "Node", node_site, &s.item.id, &s.item.name);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
-            let part_line = project
-                .partition_span(node_idx, part_idx)
-                .or(s.span)
-                .map(|sp| sp.start_line);
+            let part_site = DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             check_non_empty_name(
                 diagnostics,
                 "ComputePartition",
-                &s.file,
-                part_line,
+                part_site,
                 &part.id,
                 &part.name,
             );
@@ -396,54 +413,36 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
                             "CommunicationPort '{}' on Node '{}' must have a non-empty 'name' when specified",
                             port.id, s.item.id
                         ),
-                        file: Some(s.file.clone()),
-                        line: node_line,
+                        file: Some(node_site.file.to_string()),
+                        line: node_site.line,
                         entity_id: Some(s.item.id.clone()),
                     });
                 }
             }
         }
     }
-    for s in &project.networks {
-        check_non_empty_name(
-            diagnostics,
-            "Network",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
-    for s in &project.links {
-        check_non_empty_name(
-            diagnostics,
-            "Link",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
-    for s in &project.power_rails {
-        check_non_empty_name(
-            diagnostics,
-            "PowerRail",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
-    for s in &project.power_channels {
-        check_non_empty_name(
-            diagnostics,
-            "PowerChannel",
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-            &s.item.id,
-            &s.item.name,
-        );
-    }
+    check_slice_names(
+        &project.networks,
+        "Network",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
+    check_slice_names(&project.links, "Link", |v| &v.id, |v| &v.name, diagnostics);
+    check_slice_names(
+        &project.power_rails,
+        "PowerRail",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
+    check_slice_names(
+        &project.power_channels,
+        "PowerChannel",
+        |v| &v.id,
+        |v| &v.name,
+        diagnostics,
+    );
 }
 
 fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
@@ -451,8 +450,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         if let Some(res) = &s.item.compute_demand {
             check_compute_resources(
                 diagnostics,
-                &s.file,
-                s.span.map(|sp| sp.start_line),
+                DiagSite::from_sourced(s),
                 &s.item.id,
                 "compute_demand",
                 res,
@@ -460,40 +458,24 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         }
     }
     for s in &project.interfaces {
-        let line = s.span.map(|sp| sp.start_line);
-        check_non_negative(diagnostics, &s.file, line, &s.item.id, "rate_hz", s.item.rate_hz);
+        let site = DiagSite::from_sourced(s);
+        check_non_negative(diagnostics, site, &s.item.id, "rate_hz", s.item.rate_hz);
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "overhead_factor",
             s.item.overhead_factor,
         );
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "bandwidth_mbps",
             s.item.bandwidth_mbps,
         );
-        check_non_negative(
-            diagnostics,
-            &s.file,
-            line,
-            &s.item.id,
-            "avg_mbps",
-            s.item.avg_mbps,
-        );
-        check_non_negative(
-            diagnostics,
-            &s.file,
-            line,
-            &s.item.id,
-            "peak_mbps",
-            s.item.peak_mbps,
-        );
+        check_non_negative(diagnostics, site, &s.item.id, "avg_mbps", s.item.avg_mbps);
+        check_non_negative(diagnostics, site, &s.item.id, "peak_mbps", s.item.peak_mbps);
     }
     let declared_modes: BTreeSet<&str> = project
         .manifest
@@ -503,20 +485,12 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         .collect();
 
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_line = s.span.map(|sp| sp.start_line);
-        check_positive(
-            diagnostics,
-            &s.file,
-            node_line,
-            &s.item.id,
-            "voltage_v",
-            s.item.voltage_v,
-        );
+        let node_site = DiagSite::from_sourced(s);
+        check_positive(diagnostics, node_site, &s.item.id, "voltage_v", s.item.voltage_v);
         if let Some(res) = &s.item.compute_capacity {
             check_compute_resources(
                 diagnostics,
-                &s.file,
-                node_line,
+                node_site,
                 &s.item.id,
                 "compute_capacity",
                 res,
@@ -531,8 +505,8 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                         "power_draw on Node '{}' references undeclared PowerMode '{mode}'",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line: node_line,
+                    file: Some(node_site.file.to_string()),
+                    line: node_site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
@@ -544,8 +518,8 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                         "power_draw.{mode} on Node '{}' must specify either 'power_w' or 'current_a', not both",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line: node_line,
+                    file: Some(node_site.file.to_string()),
+                    line: node_site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             } else if draw.power_w.is_none() && draw.current_a.is_none() {
@@ -556,23 +530,21 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                         "power_draw.{mode} on Node '{}' must specify 'power_w' or 'current_a'",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line: node_line,
+                    file: Some(node_site.file.to_string()),
+                    line: node_site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
             check_non_negative(
                 diagnostics,
-                &s.file,
-                node_line,
+                node_site,
                 &s.item.id,
                 &format!("power_draw.{mode}.power_w"),
                 draw.power_w,
             );
             check_non_negative(
                 diagnostics,
-                &s.file,
-                node_line,
+                node_site,
                 &s.item.id,
                 &format!("power_draw.{mode}.current_a"),
                 draw.current_a,
@@ -580,14 +552,11 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         }
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
             if let Some(res) = &part.compute_capacity {
-                let part_line = project
-                    .partition_span(node_idx, part_idx)
-                    .or(s.span)
-                    .map(|sp| sp.start_line);
+                let part_site =
+                    DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
                 check_compute_resources(
                     diagnostics,
-                    &s.file,
-                    part_line,
+                    part_site,
                     &part.id,
                     "compute_capacity",
                     res,
@@ -597,8 +566,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         for port in &s.item.ports {
             check_non_negative(
                 diagnostics,
-                &s.file,
-                node_line,
+                node_site,
                 &s.item.id,
                 &format!("ports.{}.max_bandwidth_mbps", port.id),
                 port.max_bandwidth_mbps,
@@ -608,8 +576,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
     for s in &project.networks {
         check_non_negative(
             diagnostics,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
+            DiagSite::from_sourced(s),
             &s.item.id,
             "max_bandwidth_mbps",
             s.item.max_bandwidth_mbps,
@@ -618,35 +585,31 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
     for s in &project.links {
         check_non_negative(
             diagnostics,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
+            DiagSite::from_sourced(s),
             &s.item.id,
             "max_bandwidth_mbps",
             s.item.max_bandwidth_mbps,
         );
     }
     for s in &project.power_rails {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_positive(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "voltage_v",
             Some(s.item.voltage_v),
         );
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "max_current_a",
             s.item.max_current_a,
         );
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "max_power_w",
             s.item.max_power_w,
@@ -655,34 +618,24 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             diagnostics,
             &declared_modes,
             "PowerRail",
-            &s.file,
-            line,
+            site,
             &s.item.id,
             &s.item.mode_limits,
         );
     }
     for s in &project.power_channels {
-        let line = s.span.map(|sp| sp.start_line);
-        check_positive(
-            diagnostics,
-            &s.file,
-            line,
-            &s.item.id,
-            "voltage_v",
-            s.item.voltage_v,
-        );
+        let site = DiagSite::from_sourced(s);
+        check_positive(diagnostics, site, &s.item.id, "voltage_v", s.item.voltage_v);
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "max_current_a",
             s.item.max_current_a,
         );
         check_non_negative(
             diagnostics,
-            &s.file,
-            line,
+            site,
             &s.item.id,
             "max_power_w",
             s.item.max_power_w,
@@ -691,8 +644,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             diagnostics,
             &declared_modes,
             "PowerChannel",
-            &s.file,
-            line,
+            site,
             &s.item.id,
             &s.item.mode_limits,
         );
@@ -705,8 +657,8 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                         "field 'efficiency' on '{}' must be in (0.0, 1.0] (got {eff})",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
@@ -720,8 +672,8 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                         "field 'share_ratio' on '{}' must be in [0.0, 1.0] (got {ratio})",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
@@ -743,8 +695,7 @@ fn register_id<'a>(
     diagnostics: &mut Vec<Diagnostic>,
     kind: &'static str,
     id: &'a str,
-    file: &'a str,
-    line: Option<usize>,
+    site: DiagSite<'a>,
 ) {
     if !is_valid_slug(id) {
         diagnostics.push(Diagnostic {
@@ -753,8 +704,8 @@ fn register_id<'a>(
             message: format!(
                 "{kind} id '{id}' is not a valid slug (expected lowercase ASCII letters, digits, '-', or '_', starting with a letter or digit)"
             ),
-            file: Some(file.to_string()),
-            line,
+            file: Some(site.file.to_string()),
+            line: site.line,
             entity_id: Some(id.to_string()),
         });
     }
@@ -766,73 +717,69 @@ fn register_id<'a>(
             message: format!(
                 "duplicate id '{id}' on {kind} (already defined on {first_kind} in {first_file})"
             ),
-            file: Some(file.to_string()),
-            line,
+            file: Some(site.file.to_string()),
+            line: site.line,
             entity_id: Some(id.to_string()),
         });
     } else {
-        seen.insert(id, (kind, file));
+        seen.insert(id, (kind, site.file));
+    }
+}
+
+fn register_slice_ids<'a, T>(
+    items: &'a [Sourced<T>],
+    kind: &'static str,
+    id_of: impl Fn(&'a T) -> &'a str,
+    seen: &mut BTreeMap<&'a str, (&'static str, &'a str)>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for s in items {
+        register_id(
+            seen,
+            diagnostics,
+            kind,
+            id_of(&s.item),
+            DiagSite::from_sourced(s),
+        );
     }
 }
 
 fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
     let mut seen: BTreeMap<&str, (&'static str, &str)> = BTreeMap::new();
 
-    for s in &project.teams {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "Team",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.domains {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "Domain",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.functions {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "LogicalFunction",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.interfaces {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "Interface",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
+    register_slice_ids(&project.teams, "Team", |v| &v.id, &mut seen, diagnostics);
+    register_slice_ids(
+        &project.domains,
+        "Domain",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(
+        &project.functions,
+        "LogicalFunction",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(
+        &project.interfaces,
+        "Interface",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_line = s.span.map(|sp| sp.start_line);
-        register_id(&mut seen, diagnostics, "Node", &s.item.id, &s.file, node_line);
+        let node_site = DiagSite::from_sourced(s);
+        register_id(&mut seen, diagnostics, "Node", &s.item.id, node_site);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
-            let part_line = project
-                .partition_span(node_idx, part_idx)
-                .or(s.span)
-                .map(|sp| sp.start_line);
+            let part_site = DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             register_id(
                 &mut seen,
                 diagnostics,
                 "ComputePartition",
                 &part.id,
-                &s.file,
-                part_line,
+                part_site,
             );
         }
         let mut seen_ports: BTreeSet<&str> = BTreeSet::new();
@@ -845,8 +792,8 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
                         "CommunicationPort id '{}' on Node '{}' is not a valid slug",
                         port.id, s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line: node_line,
+                    file: Some(node_site.file.to_string()),
+                    line: node_site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
@@ -858,79 +805,54 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
                         "duplicate CommunicationPort id '{}' on Node '{}'",
                         port.id, s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line: node_line,
+                    file: Some(node_site.file.to_string()),
+                    line: node_site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
         }
     }
-    for s in &project.networks {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "Network",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.links {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "Link",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.power_rails {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "PowerRail",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.power_channels {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "PowerChannel",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.function_allocations {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "FunctionAllocation",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
-    for s in &project.interface_routes {
-        register_id(
-            &mut seen,
-            diagnostics,
-            "InterfaceRoute",
-            &s.item.id,
-            &s.file,
-            s.span.map(|sp| sp.start_line),
-        );
-    }
+    register_slice_ids(
+        &project.networks,
+        "Network",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(&project.links, "Link", |v| &v.id, &mut seen, diagnostics);
+    register_slice_ids(
+        &project.power_rails,
+        "PowerRail",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(
+        &project.power_channels,
+        "PowerChannel",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(
+        &project.function_allocations,
+        "FunctionAllocation",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
+    register_slice_ids(
+        &project.interface_routes,
+        "InterfaceRoute",
+        |v| &v.id,
+        &mut seen,
+        diagnostics,
+    );
 }
 
 fn push_dangling(
     diagnostics: &mut Vec<Diagnostic>,
-    file: &str,
-    line: Option<usize>,
+    site: DiagSite<'_>,
     entity_id: &str,
     field: &str,
     target_kind: &str,
@@ -942,16 +864,10 @@ fn push_dangling(
         message: format!(
             "field '{field}' on '{entity_id}' references unknown {target_kind} '{target_id}'"
         ),
-        file: Some(file.to_string()),
-        line,
+        file: Some(site.file.to_string()),
+        line: site.line,
         entity_id: Some(entity_id.to_string()),
     });
-}
-
-#[derive(Clone, Copy)]
-struct DiagSite<'a> {
-    file: &'a str,
-    line: Option<usize>,
 }
 
 fn check_owner_and_domain_refs(
@@ -965,20 +881,12 @@ fn check_owner_and_domain_refs(
 ) {
     if let Some(team_id) = owner {
         if !team_ids.contains(team_id) {
-            push_dangling(diagnostics, site.file, site.line, entity_id, "owner", "Team", team_id);
+            push_dangling(diagnostics, site, entity_id, "owner", "Team", team_id);
         }
     }
     if let Some(domain_id) = domain {
         if !domain_ids.contains(domain_id) {
-            push_dangling(
-                diagnostics,
-                site.file,
-                site.line,
-                entity_id,
-                "domain",
-                "Domain",
-                domain_id,
-            );
+            push_dangling(diagnostics, site, entity_id, "domain", "Domain", domain_id);
         }
     }
 }
@@ -1030,8 +938,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             if !team_ids.contains(owner) {
                 push_dangling(
                     diagnostics,
-                    &s.file,
-                    s.span.map(|sp| sp.start_line),
+                    DiagSite::from_sourced(s),
                     &s.item.id,
                     "default_owner",
                     "Team",
@@ -1046,10 +953,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite {
-                file: &s.file,
-                line: s.span.map(|sp| sp.start_line),
-            },
+            DiagSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1057,12 +961,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 
     for s in &project.interfaces {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1071,8 +975,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             if !function_ids.contains(producer) {
                 push_dangling(
                     diagnostics,
-                    &s.file,
-                    line,
+                    site,
                     &s.item.id,
                     "producer",
                     "LogicalFunction",
@@ -1084,8 +987,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             if !function_ids.contains(consumer.as_str()) {
                 push_dangling(
                     diagnostics,
-                    &s.file,
-                    line,
+                    site,
                     &s.item.id,
                     "consumers",
                     "LogicalFunction",
@@ -1096,12 +998,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 
     for s in &project.nodes {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1110,8 +1012,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             if !node_ids.contains(parent_id) {
                 push_dangling(
                     diagnostics,
-                    &s.file,
-                    line,
+                    site,
                     &s.item.id,
                     "parent_node",
                     "Node",
@@ -1122,8 +1023,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     code: "invalid_parent_node".to_string(),
                     severity: Severity::Error,
                     message: format!("Node '{}' cannot reference itself as 'parent_node'", s.item.id),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             } else if s.item.kind != NodeKind::Switch {
@@ -1134,8 +1035,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                         "Node '{}' cannot declare 'parent_node' because only 'switch' Nodes can be integrated inside a host Node",
                         s.item.id
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             } else if node_kinds.get(parent_id) == Some(&NodeKind::Switch)
@@ -1148,8 +1049,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                         "switch Node '{}' cannot use '{}' as 'parent_node' because the parent must be a top-level non-switch host Node",
                         s.item.id, parent_id
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
@@ -1161,10 +1062,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite {
-                file: &s.file,
-                line: s.span.map(|sp| sp.start_line),
-            },
+            DiagSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1173,12 +1071,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
 
     let mut port_bindings: BTreeMap<(&str, &str), PortBinding<'_>> = BTreeMap::new();
     for s in &project.links {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1187,8 +1085,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         if !from_exists {
             push_dangling(
                 diagnostics,
-                &s.file,
-                line,
+                site,
                 &s.item.id,
                 "from_node",
                 "Node",
@@ -1203,8 +1100,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     "Link '{}' must specify either 'to_node' or 'network' in addition to 'from_node'",
                     s.item.id
                 ),
-                file: Some(s.file.clone()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(s.item.id.clone()),
             });
         }
@@ -1216,15 +1113,15 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     "Link '{}' cannot specify 'to_port' without 'to_node'",
                     s.item.id
                 ),
-                file: Some(s.file.clone()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(s.item.id.clone()),
             });
         }
         let mut to_exists = false;
         if let Some(to_node) = s.item.to_node.as_deref() {
             if !node_ids.contains(to_node) {
-                push_dangling(diagnostics, &s.file, line, &s.item.id, "to_node", "Node", to_node);
+                push_dangling(diagnostics, site, &s.item.id, "to_node", "Node", to_node);
             } else if to_node == s.item.from_node.as_str() {
                 diagnostics.push(Diagnostic {
                     code: "invalid_link_endpoints".to_string(),
@@ -1233,8 +1130,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                         "Link '{}' cannot connect Node '{}' to itself",
                         s.item.id, to_node
                     ),
-                    file: Some(s.file.clone()),
-                    line,
+                    file: Some(site.file.to_string()),
+                    line: site.line,
                     entity_id: Some(s.item.id.clone()),
                 });
             } else {
@@ -1243,15 +1140,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         }
         if let Some(network) = s.item.network.as_deref() {
             if !network_ids.contains(network) {
-                push_dangling(
-                    diagnostics,
-                    &s.file,
-                    line,
-                    &s.item.id,
-                    "network",
-                    "Network",
-                    network,
-                );
+                push_dangling(diagnostics, site, &s.item.id, "network", "Network", network);
             }
         }
         if let Some(from_port_id) = s.item.from_port.as_deref() {
@@ -1260,8 +1149,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     diagnostics,
                     &node_ports,
                     &mut port_bindings,
-                    s.file.as_str(),
-                    line,
+                    site,
                     &s.item,
                     LinkPortEndpoint {
                         field: "from_port",
@@ -1279,8 +1167,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     diagnostics,
                     &node_ports,
                     &mut port_bindings,
-                    s.file.as_str(),
-                    line,
+                    site,
                     &s.item,
                     LinkPortEndpoint {
                         field: "to_port",
@@ -1297,10 +1184,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite {
-                file: &s.file,
-                line: s.span.map(|sp| sp.start_line),
-            },
+            DiagSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1308,12 +1192,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 
     for s in &project.power_channels {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1323,8 +1207,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         {
             push_dangling(
                 diagnostics,
-                &s.file,
-                line,
+                site,
                 &s.item.id,
                 "source",
                 "PowerRail or Node",
@@ -1333,19 +1216,19 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         }
         for target in &s.item.targets {
             if !node_ids.contains(target.as_str()) {
-                push_dangling(diagnostics, &s.file, line, &s.item.id, "targets", "Node", target);
+                push_dangling(diagnostics, site, &s.item.id, "targets", "Node", target);
             }
         }
     }
 
     let mut allocated_functions: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for s in &project.function_allocations {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1353,8 +1236,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         if !function_ids.contains(s.item.function.as_str()) {
             push_dangling(
                 diagnostics,
-                &s.file,
-                line,
+                site,
                 &s.item.id,
                 "function",
                 "LogicalFunction",
@@ -1370,8 +1252,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     "LogicalFunction '{}' is already allocated by FunctionAllocation '{}' in {first_file}",
                     s.item.function, first_alloc_id
                 ),
-                file: Some(s.file.clone()),
-                line,
+                file: Some(site.file.to_string()),
+                line: site.line,
                 entity_id: Some(s.item.id.clone()),
             });
         } else {
@@ -1381,15 +1263,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             );
         }
         if !node_ids.contains(s.item.node.as_str()) {
-            push_dangling(
-                diagnostics,
-                &s.file,
-                line,
-                &s.item.id,
-                "node",
-                "Node",
-                &s.item.node,
-            );
+            push_dangling(diagnostics, site, &s.item.id, "node", "Node", &s.item.node);
         } else {
             let parts = node_partitions.get(s.item.node.as_str());
             match s.item.partition.as_deref() {
@@ -1398,8 +1272,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                     if !valid {
                         push_dangling(
                             diagnostics,
-                            &s.file,
-                            line,
+                            site,
                             &s.item.id,
                             "partition",
                             "ComputePartition",
@@ -1420,8 +1293,8 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                                     s.item.node,
                                     available.join(", ")
                                 ),
-                                file: Some(s.file.clone()),
-                                line,
+                                file: Some(site.file.to_string()),
+                                line: site.line,
                                 entity_id: Some(s.item.id.clone()),
                             });
                         }
@@ -1432,12 +1305,12 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     }
 
     for s in &project.interface_routes {
-        let line = s.span.map(|sp| sp.start_line);
+        let site = DiagSite::from_sourced(s);
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,
             &domain_ids,
-            DiagSite { file: &s.file, line },
+            site,
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1445,8 +1318,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         if !interface_ids.contains(s.item.interface.as_str()) {
             push_dangling(
                 diagnostics,
-                &s.file,
-                line,
+                site,
                 &s.item.id,
                 "interface",
                 "Interface",
@@ -1457,8 +1329,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
             if !network_ids.contains(hop.as_str()) && !link_ids.contains(hop.as_str()) {
                 push_dangling(
                     diagnostics,
-                    &s.file,
-                    line,
+                    site,
                     &s.item.id,
                     "path",
                     "Network or Link",
@@ -1615,20 +1486,24 @@ struct LinkPortEndpoint<'a> {
     port_id: &'a str,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PortBindingKind<'a> {
+    PointToPoint,
+    SharedNetwork(&'a str),
+}
+
 #[derive(Clone, Copy)]
 struct PortBinding<'a> {
     link_id: &'a str,
     file: &'a str,
-    is_p2p: bool,
-    network: Option<&'a str>,
+    kind: PortBindingKind<'a>,
 }
 
 fn validate_link_port<'a>(
     diagnostics: &mut Vec<Diagnostic>,
     node_ports: &BTreeMap<&'a str, BTreeMap<&'a str, &'a CommunicationPort>>,
     port_bindings: &mut BTreeMap<(&'a str, &'a str), PortBinding<'a>>,
-    file: &'a str,
-    line: Option<usize>,
+    site: DiagSite<'a>,
     link: &'a Link,
     endpoint: LinkPortEndpoint<'a>,
 ) {
@@ -1639,8 +1514,7 @@ fn validate_link_port<'a>(
     match port_opt {
         None => push_dangling(
             diagnostics,
-            file,
-            line,
+            site,
             &link.id,
             endpoint.field,
             "CommunicationPort",
@@ -1658,24 +1532,30 @@ fn validate_link_port<'a>(
                             "Link '{}' max_bandwidth_mbps ({link_bw}) exceeds port '{}.{}' max_bandwidth_mbps ({port_bw})",
                             link.id, endpoint.node_id, endpoint.port_id
                         ),
-                        file: Some(file.to_string()),
-                        line,
+                        file: Some(site.file.to_string()),
+                        line: site.line,
                         entity_id: Some(link.id.clone()),
                     });
                 }
             }
-            let is_p2p = link.to_node.is_some();
-            if !is_p2p && link.network.is_none() {
+            let kind = if link.to_node.is_some() {
+                PortBindingKind::PointToPoint
+            } else if let Some(net) = link.network.as_deref() {
+                PortBindingKind::SharedNetwork(net)
+            } else {
                 return;
-            }
+            };
             match port_bindings.get(&(endpoint.node_id, endpoint.port_id)) {
-                Some(&other)
-                    if is_p2p
-                        || other.is_p2p
-                        || link.network.as_deref() != other.network =>
-                {
-                    let detail = match (is_p2p, other.is_p2p, link.network.as_deref(), other.network) {
-                        (false, false, Some(net), Some(other_net)) if net != other_net => format!(
+                Some(&other) => {
+                    let detail = match (kind, other.kind) {
+                        (
+                            PortBindingKind::SharedNetwork(net),
+                            PortBindingKind::SharedNetwork(other_net),
+                        ) if net == other_net => return,
+                        (
+                            PortBindingKind::SharedNetwork(net),
+                            PortBindingKind::SharedNetwork(other_net),
+                        ) => format!(
                             "Link '{}' binds port '{}.{}' to Network '{net}', conflicting with Link '{}' bound to Network '{other_net}' in {}",
                             link.id, endpoint.node_id, endpoint.port_id, other.link_id, other.file
                         ),
@@ -1688,8 +1568,8 @@ fn validate_link_port<'a>(
                         code: "port_conflict".to_string(),
                         severity: Severity::Error,
                         message: detail,
-                        file: Some(file.to_string()),
-                        line,
+                        file: Some(site.file.to_string()),
+                        line: site.line,
                         entity_id: Some(link.id.clone()),
                     });
                 }
@@ -1698,13 +1578,11 @@ fn validate_link_port<'a>(
                         (endpoint.node_id, endpoint.port_id),
                         PortBinding {
                             link_id: link.id.as_str(),
-                            file,
-                            is_p2p,
-                            network: link.network.as_deref(),
+                            file: site.file,
+                            kind,
                         },
                     );
                 }
-                Some(_) => {}
             }
         }
     }

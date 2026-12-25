@@ -489,7 +489,7 @@ pub(super) fn prune_null_values(val: Value) -> Value {
     }
 }
 
-pub(super) fn prune_empty_defaults(val: Value) -> Value {
+pub(crate) fn prune_empty_defaults(val: Value) -> Value {
     match val {
         Value::Mapping(map) => {
             let mut out = serde_yaml_ng::Mapping::new();

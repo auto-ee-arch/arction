@@ -14,6 +14,7 @@ pub mod network_budget;
 pub mod ownership;
 pub mod pages_bundle;
 pub mod power_budget;
+pub mod scaffold;
 pub mod schema;
 pub mod validator;
 mod yaml_cst;
@@ -59,6 +60,11 @@ pub use pages_bundle::{
     assemble_pages_site, build_pages_bundle, resolve_model_json_path, write_pages_bundle,
     BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, PagesModelBundle,
     TraceabilityEntry, PAGES_BUNDLE_VERSION,
+};
+pub use scaffold::{
+    init_project, preview_init_project, CompanionFilesConfig, InitProjectError, InitProjectOutcome,
+    InitProjectPreview, InitProjectRequest, InitTemplate, PathConflict,
+    DEFAULT_WORKFLOW_RELEASE_TAG,
 };
 pub use schema::{
     check_schemas_in_dir, export_schemas_to_dir, generate_schemas, ExportedSchema,

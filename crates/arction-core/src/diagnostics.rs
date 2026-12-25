@@ -191,6 +191,37 @@ pub struct CheckReport {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+pub(crate) fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
+    diagnostics.sort_by(|a, b| {
+        (
+            a.severity,
+            a.file.as_deref().unwrap_or(""),
+            a.line.unwrap_or(0),
+            a.code.as_str(),
+            a.entity_id.as_deref().unwrap_or(""),
+            a.message.as_str(),
+        )
+            .cmp(&(
+                b.severity,
+                b.file.as_deref().unwrap_or(""),
+                b.line.unwrap_or(0),
+                b.code.as_str(),
+                b.entity_id.as_deref().unwrap_or(""),
+                b.message.as_str(),
+            ))
+    });
+}
+
+pub(crate) fn status_from_diagnostics(diagnostics: &[Diagnostic]) -> CheckStatus {
+    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        CheckStatus::Error
+    } else if diagnostics.iter().any(|d| d.severity == Severity::Warning) {
+        CheckStatus::Warning
+    } else {
+        CheckStatus::Ok
+    }
+}
+
 impl CheckReport {
     pub fn finalize(
         schema_version: u32,
@@ -200,24 +231,7 @@ impl CheckReport {
         budgets: BudgetReport,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
-        diagnostics.sort_by(|a, b| {
-            (
-                a.severity,
-                a.file.as_deref().unwrap_or(""),
-                a.line.unwrap_or(0),
-                a.code.as_str(),
-                a.entity_id.as_deref().unwrap_or(""),
-                a.message.as_str(),
-            )
-                .cmp(&(
-                    b.severity,
-                    b.file.as_deref().unwrap_or(""),
-                    b.line.unwrap_or(0),
-                    b.code.as_str(),
-                    b.entity_id.as_deref().unwrap_or(""),
-                    b.message.as_str(),
-                ))
-        });
+        sort_diagnostics(&mut diagnostics);
 
         let errors = diagnostics
             .iter()
@@ -228,13 +242,7 @@ impl CheckReport {
             .filter(|d| d.severity == Severity::Warning)
             .count();
 
-        let status = if errors > 0 {
-            CheckStatus::Error
-        } else if warnings > 0 {
-            CheckStatus::Warning
-        } else {
-            CheckStatus::Ok
-        };
+        let status = status_from_diagnostics(&diagnostics);
 
         Self {
             schema_version,

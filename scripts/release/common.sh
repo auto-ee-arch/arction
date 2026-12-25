@@ -3,18 +3,34 @@
 
 normalize_release_version() {
   local raw="${1:-}"
-  local version
-  version="$(printf '%s' "$raw" | tr -d '[:space:]')"
+  local version="$raw"
+  version="${version#"${version%%[![:blank:]]*}"}"
+  version="${version%"${version##*[![:blank:]]}"}"
   local lower_version
   lower_version="$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')"
   if [[ -z "$version" || "$lower_version" == "latest" ]]; then
-    echo "ERROR: release version must be a pinned release tag (e.g. v0.1.0), got '${version}'" >&2
+    echo "ERROR: release version must be a pinned release tag (e.g. v0.4.0), got '${version}'" >&2
+    return 1
+  fi
+  if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$version" == *".."* ]]; then
+    echo "ERROR: release version '${version}' contains disallowed characters" >&2
     return 1
   fi
   if [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]]; then
     version="v${version}"
   fi
   printf '%s' "$version"
+}
+
+require_license_files() {
+  local repo_root="$1"
+  local doc
+  for doc in LICENSE COMMERCIAL_LICENSE.md; do
+    if [[ ! -s "${repo_root}/${doc}" ]]; then
+      echo "ERROR: required license file missing or empty at '${repo_root}/${doc}'" >&2
+      return 1
+    fi
+  done
 }
 
 to_windows_path() {

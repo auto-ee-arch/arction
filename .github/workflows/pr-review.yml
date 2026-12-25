@@ -4,10 +4,10 @@ on:
   workflow_call:
     inputs:
       version:
-        description: "Pinned arction-cli release tag (e.g. v0.1.0)"
+        description: "Pinned arction-cli release tag (e.g. v0.4.0)"
         required: false
         type: string
-        default: "v0.2.0"
+        default: "v0.4.0"
       release_base_url:
         description: "Base URL for prebuilt arction-cli release artifacts (<base>/<version>/<asset>); override for GHES or air-gapped mirrors"
         required: false
@@ -58,13 +58,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          version="$(printf '%s' "${ARCTION_VERSION:-}" | tr -d '[:space:]')"
+          version="${ARCTION_VERSION:-}"
+          version="${version#"${version%%[![:blank:]]*}"}"
+          version="${version%"${version##*[![:blank:]]}"}"
           lower_version="$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')"
           if [[ -z "$version" || "$lower_version" == "latest" ]]; then
-            echo "ERROR: version input must be a pinned release tag (e.g. v0.1.0), got '${version}'" >&2
+            echo "ERROR: version input must be a pinned release tag (e.g. v0.4.0), got '${version}'" >&2
             exit 1
           fi
-          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-].+)?$ ]]; then
+          if [[ ! "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ || "$version" == *".."* ]]; then
+            echo "ERROR: version input '${version}' contains disallowed characters" >&2
+            exit 1
+          fi
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-].+)?$ ]]; then
             version="v${version}"
           fi
 

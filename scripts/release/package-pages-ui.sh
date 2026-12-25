@@ -39,6 +39,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 VERSION="$(normalize_release_version "$VERSION")"
+require_license_files "$REPO_ROOT"
 
 if [[ -z "$DIST_DIR" || ! -d "$DIST_DIR" ]]; then
   echo "ERROR: built Pages UI directory not found at '${DIST_DIR}'" >&2
@@ -68,9 +69,7 @@ cp -R "${DIST_DIR}/." "$STAGE_DIR/"
 rm -f "${STAGE_DIR}/model.json"
 
 for doc in LICENSE COMMERCIAL_LICENSE.md; do
-  if [[ -f "${REPO_ROOT}/${doc}" ]]; then
-    cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
-  fi
+  cp "${REPO_ROOT}/${doc}" "${STAGE_DIR}/${doc}"
 done
 
 (

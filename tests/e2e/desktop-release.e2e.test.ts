@@ -88,9 +88,17 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arction-tag-"));
   try {
     fs.cpSync(path.join(workspaceRoot, "scripts/release"), path.join(tmp, "scripts/release"), { recursive: true });
+    for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
+      fs.copyFileSync(path.join(workspaceRoot, doc), path.join(tmp, doc));
+    }
+    fs.mkdirSync(path.join(tmp, "apps/desktop/src-tauri"), { recursive: true });
+    fs.copyFileSync(
+      path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
+      path.join(tmp, "apps/desktop/src-tauri/tauri.conf.json"),
+    );
     for (const row of build.strategy.matrix.include) {
-      const command = step.run.replace(/\$\{\{ matrix\.(\w+) \}\}/g,
-        (_: string, key: string) => row[key]);
+      expect(step.env?.TARGET_OS).toBe("${{ matrix.os }}");
+      expect(step.env?.TARGET_ARCH).toBe("${{ matrix.arch }}");
       const desktop = path.join(tmp, "apps/desktop");
       for (const [platform, target, ext] of installers) {
         if (row.os !== platform) continue;
@@ -103,8 +111,15 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
       ]) {
         const expectedAssetTag = tag === "1.2" ? "v1.2" : tag;
         // Only the native Tauri build is substituted. Run the workflow's actual version and staging logic.
-        execFileSync("bash", ["-c", 'pnpm() { test "$1 $2 $3 $4 $5" = "exec tauri build --bundles $EXPECTED"; }\n' + command], {
-          cwd: tmp, env: { ...process.env, RELEASE_VERSION: tag, EXPECTED: row.os === "linux" ? "appimage,deb" : "msi,nsis" },
+        execFileSync("bash", ["-c", 'pnpm() { test "$1 $2 $3 $4 $5" = "exec tauri build --bundles $EXPECTED"; }\n' + step.run], {
+          cwd: tmp,
+          env: {
+            ...process.env,
+            RELEASE_VERSION: tag,
+            TARGET_OS: row.os,
+            TARGET_ARCH: row.arch,
+            EXPECTED: row.os === "linux" ? "appimage,deb" : "msi,nsis",
+          },
         });
         const config = JSON.parse(fs.readFileSync(path.join(desktop, "release.conf.json"), "utf8"));
         expect(config.version).toBe(expected);
@@ -127,6 +142,14 @@ it("enforces LF line endings for shell scripts and handles CRLF desktop installe
   try {
     const scriptsDir = path.join(tmp, "scripts/release");
     fs.cpSync(path.join(workspaceRoot, "scripts/release"), scriptsDir, { recursive: true });
+    for (const doc of ["LICENSE", "COMMERCIAL_LICENSE.md"]) {
+      fs.copyFileSync(path.join(workspaceRoot, doc), path.join(tmp, doc));
+    }
+    fs.mkdirSync(path.join(tmp, "apps/desktop/src-tauri"), { recursive: true });
+    fs.copyFileSync(
+      path.join(workspaceRoot, "apps/desktop/src-tauri/tauri.conf.json"),
+      path.join(tmp, "apps/desktop/src-tauri/tauri.conf.json"),
+    );
     // Simulate a Windows runner emitting CRLF from desktop_installers()
     const commonPath = path.join(scriptsDir, "common.sh");
     const commonSource = fs.readFileSync(commonPath, "utf8");

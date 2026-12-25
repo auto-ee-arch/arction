@@ -56,7 +56,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v0.3.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v0.4.0.tar.gz --out dist-site
 ```
 
 `arction-cli check` validates an Architecture Project and reports quantitative **Budgets** (human-readable or JSON) with configurable `Warning` / `Error` thresholds and rule severities in `arction.yaml`:
@@ -75,7 +75,7 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 
 `apps/pages` bundles `@arction/ui` into an offline-safe, zero-CDN static web application (`base: "./"`) that loads `./model.json` and renders in strict read-only mode (no editing, drag-mutating, or save controls):
 
-- **Four Interactive Views (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, `Networks`, and `Links` with live bandwidth utilization, integrated switches, per-port PHY/speed pins, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four views overlay optional `.arction/views/<view>.layout.yaml` coordinates.
+- **Four Interactive Views (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, `Networks`, and `Links` with live bandwidth utilization, integrated switches, `CommunicationPort` PHY/speed badges, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four views overlay optional `.arction/views/<view>.layout.yaml` coordinates.
 - **Budget Utilization Heatmaps & Traceability Highlighting**: All four views reflect `ok`/`warning`/`error` status colors and badges consistent with `model.json` diagnostics. Clicking any element on the canvas or in the Explorer switches the right panel from **Budget** to the read-only **Inspector** (metadata, budgets, diagnostics, and clickable dependency chips) and highlights its transitive upstream dependency and downstream impact chain across all four views.
 - **Global Search & Domain/Team Filtering**: Instant search across all Logical, Physical, and Allocation entities alongside **Domain** and **Team** filters that narrow both the element explorer and active diagram view.
 - **Budget Summary Dashboard**: Live Network, multi-mode Power (synchronized with the Power Topology **PowerMode** selector), and Compute (including nested **ComputePartitions**) utilization figures, diagnostics, and `Warning`/`Error` counts matching `model.json`.
@@ -133,9 +133,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v0.1.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v0.4.0
     with:
-      version: v0.1.0
+      version: v0.4.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -173,9 +173,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v0.3.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v0.4.0
     with:
-      version: v0.3.0
+      version: v0.4.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -188,7 +188,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v0.3.0` to build and publish the following assets via `.github/workflows/release.yml`. A manual run builds the same artifacts for inspection without publishing a GitHub Release.
+Push a version tag such as `v0.4.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. A manual run builds the same artifacts for inspection without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)
@@ -243,7 +243,7 @@ Rebuild the dev container after changes to `Dockerfile.dev` so it includes `stra
 
 ```bash
 docker compose build dev
-docker compose run --rm dev bash -lc "cargo test --workspace && pnpm test && pnpm build && pnpm test:e2e"
+docker compose run --rm dev bash -lc "cargo check --workspace --all-targets && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:e2e && cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml"
 ```
 
 ## License

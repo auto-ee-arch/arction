@@ -26,7 +26,7 @@ Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `se
 
 ### Highlighting Ethernet wiring
 
-In **Communication Topology**, connect two device ports with a **Link** and assign its **Network**. The canvas draws the physical Link directly between the devices. Ethernet Networks group Links for VLAN configuration, routing and bandwidth budgets. They have no canvas card or connection handle. Shared buses such as CAN-FD and LIN still appear as rails.
+In **Communication Topology**, connect two device ports with a **Link**. If either port already specifies a **VLAN Network**, the Link can inherit it. The canvas draws the physical Link directly between the devices. Ethernet Networks group Links for VLAN configuration, routing and bandwidth budgets. They have no canvas card or connection handle. Shared buses such as CAN-FD and LIN still appear as rails.
 
 1. Select an Ethernet Network in the **Networks** bar or Explorer. Its devices, ports and Links light up while unrelated wiring stays visible. The Inspector shows the Network configuration and Budget retains its utilization.
 2. Choose a **VLAN** by VID or name to narrow the highlight within that Network. The counts reflect the devices, ports and Links on the diagram. A provisioned spare port can light up before it has a cable.
@@ -36,7 +36,13 @@ A highlighted Link permits the selected VID under its allowlist and both endpoin
 
 ### Protocol and timing declarations
 
-Define VLANs **once per Ethernet Network**. In Communication Topology click **+ Add Network**, choose Ethernet, then use **+ VLAN** to create the catalog. Assign the Network to each Link and bind its endpoint ports. In the switch Inspector, open **Manage Ports…** and select the same **Untagged VLAN (PVID)** for multiple ports. Select additional **Tagged VLANs** for a trunk. The Network Inspector lists members by VID and links back to their Nodes.
+Define VLANs **once per Ethernet Network**. In Communication Topology click **+ Add Network**, choose Ethernet, then use **+ VLAN** to create the catalog. In the switch Inspector, open **Manage Ports…**, choose the **VLAN Network** and select the same **Untagged VLAN (PVID)** for multiple ports. Select additional **Tagged VLANs** for a trunk. The Network Inspector lists members by VID and links back to their Nodes.
+
+For point-to-point Ethernet, bind the actual ports using **From Port** and **To Port**. Leave **Network** on **(inherit: net-backbone)** to follow the port configuration. Existing Links also inherit on load. The editor keeps `Link.network` absent in YAML until you explicitly select a Network.
+
+- If one endpoint declares `ethernet.vlan_network`, or both declare the same Network, the Link and its other endpoint can use that catalog. Inherited Links count toward Network attachment, VLAN highlighting and routed bandwidth.
+- If the endpoints disagree, the editor names both ports and Networks and blocks saving. In **Manage Ports…**, align the two catalogs or clear the incorrect assignment. An explicit Link Network must agree with the ports.
+- With no catalog at either end, a direct Link can remain independent. A VID alone cannot identify a Network. An unwired port alone leaves the Network unattached. Shared bus taps still require an explicit Network.
 
 CAN-FD bitrates can also be declared on CommunicationPorts. The following snippets illustrate the optional protocol fields.
 
@@ -46,20 +52,25 @@ technology: can_fd
 can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 2000}
 ---
 # On an Ethernet Network
+id: net-backbone
 technology: ethernet
 ethernet:
   vlans: [{id: 10, name: ADAS}, {id: 20, name: Cockpit}]
   queues: [{id: 6, name: Control, vlan_id: 10}]
 ---
 # On a switch Node
+id: node-switch
 ports:
-  - {id: p1, technology: ethernet, ethernet: {pvid: 10}}
-  - {id: p2, technology: ethernet, ethernet: {pvid: 10}}
-  - {id: uplink, technology: ethernet, ethernet: {pvid: 10, tagged_vlans: [20]}}
+  - {id: p1, technology: ethernet, ethernet: {vlan_network: net-backbone, pvid: 10}}
+  - {id: p2, technology: ethernet, ethernet: {vlan_network: net-backbone, pvid: 10}}
+  - {id: uplink, technology: ethernet, ethernet: {vlan_network: net-backbone, pvid: 10, tagged_vlans: [20]}}
   - {id: spare, technology: ethernet, ethernet: {vlan_network: net-backbone, pvid: 10}}
 ---
-# On the uplink Link
-network: net-backbone
+# The uplink Link inherits net-backbone from node-switch.uplink
+from_node: node-ccu
+from_port: eth0
+to_node: node-switch
+to_port: uplink
 ethernet: {allowed_vlans: [10, 20]}
 ---
 # On an Interface
@@ -70,7 +81,7 @@ priority: 6
 
 CAN-FD requires positive arbitration and data rates with data at least as fast as arbitration. Explicit `max_bandwidth_mbps` takes precedence. Without it the CAN-FD Network above has a 2 Mbps budget. Load and capacity share a unit selected by capacity, in kbps below 1 Mbps, Mbps below 1000 Mbps and Gbps thereafter. A LIN row at 10% reads `1.92 / 19.2 kbps (10.0%)`.
 
-VLAN IDs range from 1 to 4094. VID uniqueness applies within one Network catalog. Different Networks can reuse a VID. An attached port inherits its Link's Network. For an unwired port use **VLAN Network** (`vlan_network`) to choose a catalog in advance. If both references are present, they must agree.
+VLAN IDs range from 1 to 4094. VID uniqueness applies within one Network catalog. Different Networks can reuse a VID. A port can use its Link's resolved Network or specify a catalog in advance.
 
 - `pvid` assigns one untagged VLAN. `tagged_vlans` lists distinct tagged VIDs and excludes the PVID. A tagged-only trunk is valid. Omitting both leaves port membership unspecified.
 - **Restrict allowed VLANs** writes `allowed_vlans` on a Link. Omission imposes no extra restriction. An empty list blocks all VLANs. Both configured endpoints of a point-to-point Link must agree on tagging for each routed VID.

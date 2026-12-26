@@ -7,7 +7,7 @@ import {
   NODE_KIND_OPTIONS,
   type SelectOption,
 } from "./communicationCatalog";
-import { portOccupancy, withLinkBandwidth } from "./linkPorts";
+import { linkNetwork, portOccupancy, withLinkBandwidth } from "./linkPorts";
 import { defaultPartitionId } from "./partitionHelpers";
 import { RoutePathBuilder } from "./RoutePathBuilder";
 
@@ -20,6 +20,8 @@ export interface Field {
   yamlKey?: string;
   type: "text" | "number" | "integer" | "select" | "list";
   scope?: "network" | "port" | "link";
+  networkId?: string;
+  error?: string;
   editor?: "protocol" | "route_path" | "signal_mode";
   hint?: string;
   required?: boolean;
@@ -346,17 +348,23 @@ export function fieldsFor(
         { ...quantity("share_ratio", false, 1), hint: "N-1: use 1 for full load, 0 for cold standby." },
         ...ownership, description];
       break;
-    case "Link":
+    case "Link": {
+      const { inherited, effective, error } = linkNetwork(bundle, values);
+      const technology = m.networks.find(n => n.id === effective)?.technology ?? "ethernet";
       result = [
         name, select("from_node", nodes, true),
         select("from_port", ports(values.from_node)),
         select("to_node", nodes),
         select("to_port", ports(values.to_node)),
-        select("network", options(m.networks)), quantity("max_bandwidth_mbps", false),
-        ...protocolFields(m.networks.find(n => n.id === values.network)?.technology ?? "ethernet", "link").filter(f => f.key === "ethernet"),
+        { ...select("network", options(m.networks), false, undefined,
+          inherited ? "(inherit: " + inherited + ")" : "(none)"), error },
+        quantity("max_bandwidth_mbps", false),
+        ...protocolFields(technology, "link").filter(f => f.key === "ethernet")
+          .map(f => ({ ...f, networkId: effective })),
         ...ownership, description,
       ];
       break;
+    }
     case "Interface":
       result = [
         name, select("kind", choices("service", "signal"), true),
@@ -615,7 +623,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, scope, options, required, hint }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, scope, networkId, options, required, hint, error }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -635,7 +643,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
         </fieldset>
       );
     }
-    if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value} scope={scope} networkId={values.network} model={model} nodeId={nodeId} portId={values.id}
+    if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value} scope={scope} networkId={networkId} model={model} nodeId={nodeId} portId={values.id}
       busy={busy} onChange={next => onChange(key, next)} />;
     if (editor === "route_path" && model) {
       return (
@@ -686,6 +694,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
             step={type === "integer" ? "1" : "any"} value={value}
             onChange={e => onChange(key, e.currentTarget.value)} />
         )}
+        {error && <div role="alert" className="arction-authoring-error">{error}</div>}
         {hint && <small id={hintId} className="arction-muted">{hint}</small>}
       </div>
     );

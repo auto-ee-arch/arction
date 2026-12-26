@@ -845,7 +845,68 @@ pub struct LoadedProject {
     pub node_partition_spans: Vec<Vec<Option<SourceSpan>>>,
 }
 
+/// Only explicitly bound Ethernet ports supply a catalog. Display-only port
+/// assignments and numeric VIDs cannot establish Network identity.
+pub(crate) struct PortNetworks<'a>(BTreeMap<(&'a str, &'a str), &'a str>);
+
+impl<'a> PortNetworks<'a> {
+    pub(crate) fn effective(&self, link: &'a Link) -> Option<&'a str> {
+        link.network
+            .as_deref()
+            .or_else(|| self.inherited(link).ok().flatten())
+    }
+
+    pub(crate) fn inherited(&self, link: &Link) -> Result<Option<&'a str>, String> {
+        let Some(to_node) = link.to_node.as_deref() else {
+            return Ok(None);
+        };
+        let from = link
+            .from_port
+            .as_deref()
+            .and_then(|port| self.0.get(&(link.from_node.as_str(), port)))
+            .copied();
+        let to = link
+            .to_port
+            .as_deref()
+            .and_then(|port| self.0.get(&(to_node, port)))
+            .copied();
+        match (from, to) {
+            (Some(a), Some(b)) if a != b => Err(format!(
+                "Network conflict: {}.{} uses '{a}' but {}.{} uses '{b}'. Choose the same Network on both ports.",
+                link.from_node, link.from_port.as_deref().unwrap_or_default(),
+                to_node, link.to_port.as_deref().unwrap_or_default()
+            )),
+            _ => Ok(from.or(to)),
+        }
+    }
+}
+
 impl LoadedProject {
+    pub(crate) fn port_networks(&self) -> PortNetworks<'_> {
+        let catalogs: BTreeSet<_> = self
+            .networks
+            .iter()
+            .filter(|n| n.item.is_ethernet())
+            .map(|n| n.item.id.as_str())
+            .collect();
+        let mut ports = BTreeMap::new();
+        for node in &self.nodes {
+            for port in &node.item.ports {
+                if let Some(net) = port
+                    .ethernet
+                    .as_ref()
+                    .and_then(|eth| eth.vlan_network.as_deref())
+                {
+                    if catalogs.contains(net) && port.technology.as_deref().is_some_and(is_ethernet)
+                    {
+                        ports.insert((node.item.id.as_str(), port.id.as_str()), net);
+                    }
+                }
+            }
+        }
+        PortNetworks(ports)
+    }
+
     pub(crate) fn partition_span(&self, node_idx: usize, part_idx: usize) -> Option<SourceSpan> {
         self.node_partition_spans
             .get(node_idx)

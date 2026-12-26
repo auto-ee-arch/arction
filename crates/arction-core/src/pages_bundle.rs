@@ -121,6 +121,9 @@ pub struct PagesModelBundle {
     pub diagnostics: Vec<Diagnostic>,
     pub traceability: BTreeMap<String, TraceabilityEntry>,
     pub layouts: BTreeMap<String, ViewLayout>,
+    /// Links whose effective Network comes from a port, not a YAML field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited_link_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub partition_spans: BTreeMap<String, SourceSpan>,
 }
@@ -152,8 +155,18 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
             description: None,
         });
 
-    let model = build_bundle_model(&project, &report.resolved_owners);
-    let traceability = build_traceability_index(&project, &report.budgets);
+    let mut model = build_bundle_model(&project, &report.resolved_owners);
+    let networks_by_port = project.port_networks();
+    let mut inherited_link_ids = Vec::new();
+    for link in &mut model.links {
+        if link.item.network.is_none() {
+            if let Ok(Some(network)) = networks_by_port.inherited(&link.item) {
+                link.item.network = Some(network.to_owned());
+                inherited_link_ids.push(link.item.id.clone());
+            }
+        }
+    }
+    let traceability = build_traceability_index(&project, &model.links, &report.budgets);
 
     Ok(PagesModelBundle {
         bundle_version: PAGES_BUNDLE_VERSION,
@@ -167,6 +180,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         budgets: report.budgets,
         diagnostics: report.diagnostics,
         traceability,
+        inherited_link_ids,
         partition_spans: project.partition_spans,
         layouts,
     })
@@ -811,6 +825,7 @@ impl TraceBuilder {
 
 fn build_traceability_index(
     project: &LoadedProject,
+    links: &[BundleOwnedEntity<Link>],
     budgets: &BudgetReport,
 ) -> BTreeMap<String, TraceabilityEntry> {
     let mut tb = TraceBuilder::new();
@@ -861,7 +876,7 @@ fn build_traceability_index(
     }
 
     // Physical communication connectivity: Nodes <-> Links <-> Networks
-    for s in &project.links {
+    for s in links {
         let link = &s.item;
         tb.add_related(&link.from_node, &link.id);
         if let Some(to_node) = link.to_node.as_deref() {

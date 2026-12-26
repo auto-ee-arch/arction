@@ -418,6 +418,7 @@ export interface ViewLayout {
 }
 
 export interface PagesModelBundle {
+  inherited_link_ids?: string[];
   partition_spans?: Record<string, SourceSpan>;
   bundle_version: number;
   schema_version: number;

@@ -1485,3 +1485,157 @@ links:
         }
     }
 }
+
+#[test]
+fn ethernet_link_inherits_its_network_from_either_or_both_bound_ports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - {id: main, name: Main, technology: ethernet, ethernet: {vlans: [{id: 10}]}}
+links:
+  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: rx, ethernet: {allowed_vlans: [10]}}
+"#,
+    );
+    write_file(
+        root,
+        "logical/stream.yaml",
+        r#"
+functions: [{id: send, name: Camera}, {id: receive, name: Display}]
+interfaces:
+  - {id: video, name: Video, kind: service, producer: send, consumers: [receive], vlan_id: 10, peak_mbps: 8}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/map.yaml",
+        r#"
+function_allocations: [{id: fa, function: send, node: a}, {id: fb, function: receive, node: b}]
+"#,
+    );
+    let catalog = "vlan_network: main, ";
+    for (from, to) in [(catalog, ""), ("", catalog), (catalog, catalog)] {
+        write_file(
+            root,
+            "physical/nodes/devices.yaml",
+            &format!(
+                r#"
+nodes:
+  - {{id: a, name: A, kind: ecu, ports: [{{id: tx, technology: ethernet, ethernet: {{{from}pvid: 10}}}}]}}
+  - {{id: b, name: B, kind: switch, ports: [{{id: rx, technology: ethernet, ethernet: {{{to}pvid: 10}}}}]}}
+"#
+            ),
+        );
+        let report = check_project(root);
+        assert_eq!(report.status, CheckStatus::Ok, "{:?}", report.diagnostics);
+        assert_eq!(
+            report.budgets.network.routes["video"].traversed_networks,
+            ["main"]
+        );
+        assert_eq!(report.budgets.network.networks["main"].peak_mbps, 8.0);
+    }
+}
+
+#[test]
+fn ethernet_link_conflict_identifies_both_ports_and_does_not_pick_a_network() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - {id: main, name: Main, technology: ethernet}
+  - {id: aux, name: Aux, technology: ethernet}
+links:
+  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: rx}
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/devices.yaml",
+        r#"
+nodes:
+  - {id: a, name: A, kind: ecu, ports: [{id: tx, technology: ethernet, ethernet: {vlan_network: main}}]}
+  - {id: b, name: B, kind: switch, ports: [{id: rx, technology: ethernet, ethernet: {vlan_network: aux}}]}
+"#,
+    );
+    let r = check_project(root);
+    let errors: Vec<_> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{:?}", r.diagnostics);
+    assert_eq!(errors[0].entity_id.as_deref(), Some("cable"));
+    for token in ["a.tx", "main", "b.rx", "aux"] {
+        assert!(errors[0].message.contains(token), "{errors:?}");
+    }
+    assert_eq!(
+        r.diagnostics
+            .iter()
+            .filter(|d| d.code == "unattached_network")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn bundle_marks_inherited_links_without_rewriting_explicit_or_unbound_connections() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    let yaml = r#"
+networks:
+  - {id: main, name: Main, technology: ethernet}
+links:
+  - {id: auto, name: Auto, from_node: a, to_node: b, to_port: rx}
+  - {id: manual, name: Manual, from_node: a, to_node: b, to_port: second, network: main}
+  - {id: unbound, name: Unbound, from_node: a, to_node: b}
+"#;
+    write_file(root, "physical/networks/backbone.yaml", yaml);
+    write_file(
+        root,
+        "physical/nodes/devices.yaml",
+        r#"
+nodes:
+  - {id: a, name: A, kind: ecu}
+  - id: b
+    name: B
+    kind: switch
+    ports:
+      - {id: rx, technology: ethernet, ethernet: {vlan_network: main}}
+      - {id: second, technology: ethernet, ethernet: {vlan_network: main}}
+"#,
+    );
+    let bundle = arction_core::build_pages_bundle(root).unwrap();
+    let model = serde_json::to_value(&bundle.model).unwrap();
+    assert_eq!(model["links"][0]["network"], "main");
+    assert_eq!(bundle.inherited_link_ids, ["auto"]);
+    assert!(model["links"][2]["network"].is_null());
+    assert!(bundle.traceability["main"]
+        .related
+        .iter()
+        .any(|id| id == "auto"));
+    assert_eq!(
+        fs::read_to_string(root.join("physical/networks/backbone.yaml")).unwrap(),
+        yaml
+    );
+}

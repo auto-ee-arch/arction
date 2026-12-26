@@ -1,4 +1,4 @@
-import { boundNetwork } from "@arction/ui";
+import { portCatalog } from "./linkPorts";
 import type { CanFd, Ethernet, PagesModelBundle, LinkEthernet, PortEthernet } from "@arction/ui";
 
 type Row = { id: string | number; name?: string; vlan_id?: string | number | null };
@@ -69,9 +69,9 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
   const fd: CanDraft = JSON.parse(value || "{}");
   const eth: EthernetDraft = JSON.parse(value || "{}");
   const networks = model?.model.networks.filter(n => /ethernet|^eth$/i.test(n.technology ?? "")) ?? [];
-  const bound = scope === "port" && nodeId && portId && model
-    ? boundNetwork(model.model.links, nodeId, portId) : undefined;
-  const network = networks.find(n => n.id === (networkId ?? bound ?? eth.vlan_network));
+  const { bound, peer } = scope === "port" && nodeId && portId && model
+    ? portCatalog(model, nodeId, portId) : {};
+  const network = networks.find(n => n.id === (networkId ?? bound ?? eth.vlan_network ?? peer));
   const options = scope === "network" ? eth.vlans : network?.ethernet?.vlans;
   function updateEthernet(next: EthernetDraft) {
     onChange(next.vlans?.length || next.queues?.length || next.pvid || next.tagged_vlans?.length ||
@@ -149,7 +149,7 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
         <label>VLAN Network
           <select aria-label={portId + " VLAN Network"} value={eth.vlan_network ?? ""}
             onChange={e => changeCatalog(e.target.value)}>
-            <option value="">Select a Network</option>
+            <option value="">{peer ? "(inherit: " + peer + ")" : "Select a Network"}</option>
             {networks.map(n => <option key={n.id} value={n.id}>{n.name} · {n.id}</option>)}
           </select>
         </label>}

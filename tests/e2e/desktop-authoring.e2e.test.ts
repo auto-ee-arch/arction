@@ -128,7 +128,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       page.setDefaultTimeout(6000);
       await page.getByLabel("Architecture Project Path").fill(repo);
       await page.getByText("Open Path").click();
-      await page.getByTestId("search-results").getByText("node-eth-switch",{exact:true}).click();
+      const explorer = page.getByTestId("search-results");
+      const inheritedLink = explorer.getByText("link-zcu-front-backbone", { exact: true });
+      await inheritedLink.click();
+      const network = page.getByTestId("entity-authoring-form").getByLabel("Network", { exact: true });
+      expect(await network.locator("option:checked").textContent()).toBe("(inherit: net-eth-backbone)");
+      expect(await page.getByLabel("Allow 10 · ADAS").isChecked()).toBe(true);
+      await explorer.getByText("node-eth-switch",{exact:true}).click();
       const manage = page.getByRole("button",{name:/Manage Ports/});
       await manage.click();
       expect(await page.getByLabel("p1 Untagged VLAN (PVID)").inputValue()).toBe("10");
@@ -143,6 +149,12 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       execFileSync(cliBin, ["check",repo]);
       await manage.click();
       expect(await page.getByLabel("p5 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      await page.getByRole("button", { name: "Close port manager" }).click();
+      await inheritedLink.click();
+      expect(await network.locator("option:checked").textContent()).toBe("(inherit: net-eth-backbone)");
+      await page.locator('[data-network-filter-id="net-eth-backbone"]').click();
+      await page.getByTestId("network-filter-bar").getByLabel("VLAN").selectOption("10");
+      await page.locator('.react-flow__edge.arction-rf-edge--highlighted[data-id="link-zcu-front-backbone"]').waitFor();
       session.assertCleanOffline();
       await context.close();
     } finally {

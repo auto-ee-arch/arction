@@ -126,6 +126,7 @@ impl<'a> TopologyGraph<'a> {
             .collect();
         let link_ids: BTreeSet<&str> = project.links.iter().map(|s| s.item.id.as_str()).collect();
 
+        let port_networks = project.port_networks();
         let mut edges = Vec::new();
         let mut adj: BTreeMap<Vertex<'a>, Vec<usize>> = BTreeMap::new();
         let mut edge_by_link: BTreeMap<&'a str, usize> = BTreeMap::new();
@@ -142,7 +143,9 @@ impl<'a> TopologyGraph<'a> {
                 if !node_ids.contains(to_node) || to_node == link.from_node.as_str() {
                     continue;
                 }
-                let net_opt = link.network.as_deref().filter(|n| network_ids.contains(*n));
+                let net_opt = port_networks
+                    .effective(link)
+                    .filter(|n| network_ids.contains(*n));
                 GraphEdge {
                     link_id: link.id.as_str(),
                     network_id: net_opt,

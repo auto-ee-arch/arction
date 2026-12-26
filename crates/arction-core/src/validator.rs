@@ -39,8 +39,9 @@ pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     validate_manifest(project, &mut diagnostics);
     validate_ids(project, &mut diagnostics);
     validate_names_and_handles(project, &mut diagnostics);
-    validate_numeric_fields(project, &mut diagnostics);
-    validate_references(project, &mut diagnostics);
+    let networks = project.port_networks();
+    validate_numeric_fields(project, &networks, &mut diagnostics);
+    validate_references(project, &networks, &mut diagnostics);
     let resolved_owners = resolve_and_validate_owners(project, &mut diagnostics);
     validate_warnings(project, &mut diagnostics);
 
@@ -538,7 +539,11 @@ fn validate_membership(
     validate_queues(queues, catalog)
 }
 
-fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_numeric_fields(
+    project: &LoadedProject,
+    networks: &crate::model::PortNetworks,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let mut catalogs = BTreeMap::new();
     for net in &project.networks {
         let n = &net.item;
@@ -569,12 +574,20 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
     let mut bindings = BTreeMap::new();
     for link in &project.links {
         let l = &link.item;
-        if let Some(net) = &l.network {
+        if let Err(message) = networks.inherited(l) {
+            diagnostics.push(protocol_error(
+                DiagSite::from_sourced(link),
+                &l.id,
+                &message,
+            ));
+            continue;
+        }
+        if let Some(net) = networks.effective(l) {
             if let Some(port) = &l.from_port {
-                bindings.insert((&l.from_node, port), net.as_str());
+                bindings.insert((&l.from_node, port), net);
             }
             if let Some(pair) = l.to_node.as_ref().zip(l.to_port.as_ref()) {
-                bindings.insert(pair, net.as_str());
+                bindings.insert(pair, net);
             }
         }
     }
@@ -764,11 +777,9 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
     }
     for s in &project.links {
         if let Some(eth) = &s.item.ethernet {
-            let technology = s
-                .item
-                .network
-                .as_ref()
-                .and_then(|id| project.networks.iter().find(|n| n.item.id == *id))
+            let network = networks.effective(&s.item);
+            let technology = network
+                .and_then(|id| project.networks.iter().find(|n| n.item.id == id))
                 .and_then(|n| n.item.technology.as_deref())
                 .unwrap_or("ethernet");
             check_protocol(
@@ -781,7 +792,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             );
             if let Err(message) = validate_membership(
                 &catalogs,
-                s.item.network.as_deref(),
+                network,
                 eth.allowed_vlans.iter().flatten().copied(),
                 &eth.queues,
             ) {
@@ -1119,7 +1130,11 @@ fn check_owner_and_domain_refs(
     }
 }
 
-fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_references(
+    project: &LoadedProject,
+    networks: &crate::model::PortNetworks,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let team_ids: BTreeSet<&str> = project.teams.iter().map(|s| s.item.id.as_str()).collect();
     let domain_ids: BTreeSet<&str> = project.domains.iter().map(|s| s.item.id.as_str()).collect();
     let function_ids: BTreeSet<&str> = project
@@ -1291,7 +1306,7 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
     let attached: BTreeSet<_> = project
         .links
         .iter()
-        .filter_map(|s| s.item.network.as_deref())
+        .filter_map(|s| networks.effective(&s.item))
         .collect();
     for s in &project.networks {
         if !attached.contains(s.item.id.as_str()) {

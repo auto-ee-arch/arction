@@ -353,3 +353,29 @@ it("keeps deleted VLAN references visible and removable after catalog changes", 
     {path:["ports"], op:"set", value:[{id:"p1",technology:"ethernet",ethernet:{tagged_vlans:[20]}}]},
   ]));
 });
+
+it("keeps the catalog editable on an inherited Link and rejects a conflicting port change", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  const m = bundle.model;
+  m.networks[0].ethernet = { vlans: [{ id: 10 }], queues: [] };
+  m.networks.push({ ...m.networks[0], id: "aux", name: "Auxiliary" });
+  m.nodes[0].ports = [{ id: "p1", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" } }];
+  m.nodes[1].ports = [{ id: "rx", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" } }];
+  Object.assign(m.links[0], { from_port: "p1", to_node: m.nodes[1].id, to_port: "rx" });
+  bundle.inherited_link_ids = [m.links[0].id];
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  fireEvent.click(screen.getByText("Manage Ports…"));
+  const catalog = screen.getByLabelText("p1 VLAN Network");
+  fireEvent.change(catalog, { target: { value: "aux" } });
+  fireEvent.click(screen.getByText("Save Ports"));
+  expect(screen.getByRole("alert").textContent).toMatch(/link-ccu-eth.*node-ccu.p1.*aux.*node-front-radar.rx.*net-eth-backbone/);
+  expect(patchEntityFields).not.toHaveBeenCalled();
+  fireEvent.change(catalog, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("p1 Untagged VLAN (PVID)"), { target: { value: "10" } });
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    { path: ["ports"], op: "set", value: [{ id: "p1", technology: "ethernet", ethernet: { pvid: 10 } }] },
+  ]));
+});

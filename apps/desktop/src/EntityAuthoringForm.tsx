@@ -152,15 +152,16 @@ export function EntityAuthoringForm({
   onUpdatePartition, onSetPartitions, onDeleteEntity, onJumpToYaml,
 }: EntityAuthoringFormProps) {
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
+  const inherited = entity?.kind === "Link" && model.inherited_link_ids?.includes(entityId);
   const initial = useMemo(() => ({
-    values: asValues(entity?.item ?? {}),
+    values: asValues(inherited ? { ...entity.item, network: null } : entity?.item ?? {}),
     ports: entity?.kind === "Node" && "ports" in entity.item
       ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
       : [],
     partitions: entity?.kind === "Node" && "partitions" in entity.item
       ? (entity.item.partitions ?? []).map(partitionToDraft)
       : [],
-  }), [entity]);
+  }), [entity, inherited]);
   const initialSignature = useMemo(() => JSON.stringify(initial), [initial]);
 
   const [draft, setDraft] = useState(initial.values);
@@ -267,9 +268,10 @@ export function EntityAuthoringForm({
 
   if (!entity || !kind) return null;
 
-  const invalidRoute = kind === "InterfaceRoute" && !planRoute(model.model, values).valid;
+  const invalidDraft = fields.some(f => f.error) ||
+    (kind === "InterfaceRoute" && !planRoute(model.model, values).valid);
   const submitDraft = async () => {
-    if (busy || invalidRoute) return;
+    if (busy || invalidDraft) return;
     clearMessages();
     let fieldsSaved = false;
     try {
@@ -573,7 +575,7 @@ export function EntityAuthoringForm({
           <button
             type="submit"
             className="arction-desktop-btn arction-desktop-btn--sm"
-            disabled={busy || !isDirty || invalidRoute}
+            disabled={busy || !isDirty || invalidDraft}
           >
             Save Changes
           </button>

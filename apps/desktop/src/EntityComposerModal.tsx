@@ -210,10 +210,11 @@ export function EntityComposerModal({
 
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
-  const invalidRoute = seed.kind === "interface_route" && !planRoute(model.model, values).valid;
+  const invalidDraft = fields.some(f => f.error) ||
+    (seed.kind === "interface_route" && !planRoute(model.model, values).valid);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || invalidRoute) return;
+    if (busy || invalidDraft) return;
     try {
       const id = values.id.trim();
       if (!id) throw new Error("'ID' is required.");
@@ -273,7 +274,7 @@ export function EntityComposerModal({
           )}
           {error && <div className="arction-authoring-error" role="alert">{error}</div>}
           <div className="arction-authoring-form__actions">
-            <button type="submit" className="arction-desktop-btn" disabled={busy || invalidRoute}>Create</button>
+            <button type="submit" className="arction-desktop-btn" disabled={busy || invalidDraft}>Create</button>
             <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary"
               disabled={busy} onClick={closeGuard.requestClose}>Cancel</button>
           </div>

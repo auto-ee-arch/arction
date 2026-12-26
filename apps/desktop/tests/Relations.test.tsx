@@ -220,3 +220,74 @@ it("keeps a dragged partition ahead of the default when creating an allocation",
     function: "fn-planning", node: "node-ccu", partition: "part-safe",
   }));
 });
+
+function portCatalogs() {
+  const bundle = createFixtureBundle();
+  const m = bundle.model;
+  m.networks[0].ethernet = { vlans: [{ id: 10, name: "ADAS" }], queues: [] };
+  m.networks.push({ ...m.networks[0], id: "aux", name: "Auxiliary" });
+  m.nodes[0].ports = [
+    { id: "tx", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" } },
+    { id: "spare", technology: "ethernet" },
+  ];
+  m.nodes[1].ports = [
+    { id: "rx", technology: "ethernet" },
+    { id: "other", technology: "ethernet", ethernet: { vlan_network: "aux" } },
+  ];
+  return bundle;
+}
+
+const cable = { kind: "link", sourceId: "node-ccu", sourcePort: "tx",
+  targetId: "node-front-radar", targetPort: "rx" } as const;
+
+it("inherits a port catalog live without pinning the Network in a new Link", async () => {
+  const save = form(portCatalogs(), cable);
+  const selected = () => (field("network") as HTMLSelectElement).selectedOptions[0].textContent;
+  expect(selected()).toMatch(/inherit.*net-eth-backbone/i);
+  change("from_port", "spare");
+  expect(selected()).toBe("(none)");
+  change("from_port", "tx");
+  fireEvent.click(screen.getByLabelText("Restrict allowed VLANs"));
+  fireEvent.click(screen.getByLabelText("Allow 10 · ADAS"));
+  fireEvent.click(screen.getByText("Create"));
+  expect(save).toHaveBeenCalledWith("link", expect.objectContaining({ ethernet: { allowed_vlans: [10] } }));
+  expect(save.mock.calls[0][1]).not.toHaveProperty("network");
+});
+
+it("blocks a conflicting Link before creation and names both endpoints until resolved", () => {
+  const save = form(portCatalogs(), { ...cable, targetPort: "other" });
+  const create = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
+  const message = screen.getByRole("alert").textContent;
+  for (const token of ["node-ccu.tx", "net-eth-backbone", "node-front-radar.other", "aux"]) {
+    expect(message).toContain(token);
+  }
+  expect(create.disabled).toBe(true);
+  fireEvent.submit(create.form!);
+  expect(save).not.toHaveBeenCalled();
+  change("to_port", "rx");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(create.disabled).toBe(false);
+  change("network", "aux");
+  expect(screen.getByRole("alert").textContent).toMatch(/net-eth-backbone.*aux/);
+  expect(create.disabled).toBe(true);
+});
+
+it("recomputes an inherited Network when editing a Link without writing a stale override", async () => {
+  const bundle = portCatalogs();
+  const link = bundle.model.links[0];
+  Object.assign(link, { from_port: "tx", to_node: cable.targetId, to_port: "rx" });
+  bundle.inherited_link_ids = [link.id];
+  const save = form(bundle, link.id);
+  const selected = () => (field("network") as HTMLSelectElement).selectedOptions[0].textContent;
+  expect(selected()).toMatch(/inherit.*net-eth-backbone/i);
+  change("to_port", "other");
+  expect(screen.getByRole("alert").textContent).toContain("node-front-radar.other");
+  expect((screen.getByText("Save Changes") as HTMLButtonElement).disabled).toBe(true);
+  change("from_port", "spare");
+  expect(selected()).toMatch(/inherit.*aux/i);
+  await saveChanges();
+  expect(save).toHaveBeenCalledWith(link.id, [
+    { path: ["from_port"], op: "set", value: "spare" },
+    { path: ["to_port"], op: "set", value: "other" },
+  ]);
+});

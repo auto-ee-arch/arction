@@ -1,5 +1,6 @@
 import type { PagesModelBundle } from "@arction/ui";
 import { useMemo, useState } from "react";
+import { linkNetwork } from "./linkPorts";
 import { Fields, protocolFields } from "./authoringFields";
 import type { Values } from "./authoringFields";
 import {
@@ -190,7 +191,17 @@ export function ManagePortsModal({
     if (isBusy) return;
     setError(null);
     try {
-      parsePorts(draftPorts);
+      const ports = parsePorts(draftPorts);
+      if (model) {
+        const nodes = model.model.nodes.map(n => n.id === nodeId ? { ...n, ports } : n);
+        const draft = { ...model, model: { ...model.model, nodes } };
+        for (const link of model.model.links) {
+          if (link.from_node !== nodeId && link.to_node !== nodeId) continue;
+          const network = model.inherited_link_ids?.includes(link.id) ? undefined : link.network;
+          const { error } = linkNetwork(draft, { ...link, network });
+          if (error) throw new Error(link.id + " · " + error);
+        }
+      }
       setSubmitting(true);
       await onCommit(draftPorts);
       onClose();

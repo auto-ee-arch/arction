@@ -132,12 +132,16 @@ export interface Ethernet {
   vlans: { id: number; name?: string }[];
   queues: { id: number; name?: string; vlan_id?: number | null }[];
 }
-export interface ProtocolParameters {
-  can_fd?: CanFd;
-  ethernet?: Ethernet;
+export interface PortEthernet {
+  vlan_network?: string;
+  pvid?: number;
+  tagged_vlans?: number[];
+  queues?: Ethernet["queues"];
 }
 
-export interface CommunicationPort extends ProtocolParameters {
+export interface CommunicationPort {
+  can_fd?: CanFd;
+  ethernet?: PortEthernet;
   id: string;
   name?: string | null;
   technology?: string | null;
@@ -161,7 +165,9 @@ export interface NodeEntity extends OwnedBundleFields {
 
 export type NetworkTopology = "bus" | "switched" | "point_to_point";
 
-export interface NetworkEntity extends OwnedBundleFields, ProtocolParameters {
+export interface NetworkEntity extends OwnedBundleFields {
+  can_fd?: CanFd;
+  ethernet?: Ethernet;
   id: string;
   name: string;
   technology?: string | null;
@@ -193,8 +199,13 @@ export function resolveNetworkTopology(
   return "bus";
 }
 
+export interface LinkEthernet {
+  allowed_vlans?: number[];
+  queues?: Ethernet["queues"];
+}
+
 export interface LinkEntity extends OwnedBundleFields {
-  ethernet?: Ethernet;
+  ethernet?: LinkEthernet;
   id: string;
   name: string;
   from_node: string;

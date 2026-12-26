@@ -121,19 +121,19 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       summary: needsNodeOrNetworkForLink
         ? m.nodes.length === 0
           ? `${m.links.length} Links · Add Nodes first`
-          : `${m.links.length} Links · Add 2nd Node or Bus Network`
-        : `${m.links.length} Links · ${m.networks.length} Bus Networks`,
+          : `${m.links.length} Links · Add 2nd Node or Network`
+        : `${m.links.length} Links · ${m.networks.length} Networks`,
       done: m.links.length > 0 && !unattachedNetworks(bundle).length,
       targetView: "communication",
       primaryKind: needsNodeOrNetworkForLink ? "node" : "link",
       quickActions: needsNodeOrNetworkForLink
         ? [
             { label: "+ Node", kind: "node" },
-            { label: "+ Bus Network", kind: "network" },
+            { label: "+ Network", kind: "network" },
           ]
         : [
             { label: "+ Link", kind: "link" },
-            { label: "+ Bus Network", kind: "network" },
+            { label: "+ Network", kind: "network" },
           ],
     },
     {

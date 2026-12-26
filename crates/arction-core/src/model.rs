@@ -416,6 +416,28 @@ pub struct Ethernet {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct PortEthernet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vlan_network: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pvid: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tagged_vlans: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<EthernetQueue>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkEthernet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_vlans: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queues: Vec<EthernetQueue>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanFd {
     pub arbitration_bitrate_kbps: f64,
     pub data_bitrate_kbps: f64,
@@ -427,7 +449,7 @@ pub struct CommunicationPort {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_fd: Option<CanFd>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ethernet: Option<Ethernet>,
+    pub ethernet: Option<PortEthernet>,
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -554,7 +576,7 @@ impl Network {
 #[serde(deny_unknown_fields)]
 pub struct Link {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ethernet: Option<Ethernet>,
+    pub ethernet: Option<LinkEthernet>,
     pub id: String,
     pub name: String,
     pub from_node: String,

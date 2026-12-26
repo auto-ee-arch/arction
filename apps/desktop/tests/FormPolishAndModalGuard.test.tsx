@@ -645,3 +645,34 @@ it("prefers an uncovered ambiguous consumer and saves only the chosen bus destin
   expect((screen.getByRole("button",{name:"Create"}) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/already routed/i)).toBeTruthy();
 });
+
+it("restricts a Link using the selected Network VLANs without creating a second catalog", async () => {
+  const model = createFixtureBundle();
+  model.model.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"},{id:20,name:"Video"}],queues:[]};
+  const onPatchFields = vi.fn();
+  render(<EntityAuthoringForm model={model} entityId="link-ccu-eth" activePowerMode="normal"
+    onPatchFields={onPatchFields} onUpdatePartition={vi.fn()} onSetPartitions={vi.fn()} onDeleteEntity={vi.fn()} />);
+  expect(screen.queryByText("+ VLAN")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Restrict allowed VLANs"));
+  fireEvent.click(screen.getByLabelText("Allow 10 · ADAS"));
+  fireEvent.click(screen.getByRole("button", {name:/save changes/i}));
+  await screen.findByText("Saved minimal YAML diff.");
+  expect(onPatchFields).toHaveBeenCalledWith("link-ccu-eth", [
+    {path:["ethernet"],op:"set",value:{allowed_vlans:[10]}},
+  ]);
+});
+
+it("reports missing, out-of-range and duplicate VIDs in the Network catalog separately", () => {
+  const model = createFixtureBundle();
+  model.model.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"}], queues:[]};
+  const onPatchFields = vi.fn();
+  render(<EntityAuthoringForm model={model} entityId="net-eth-backbone" activePowerMode="normal"
+    onPatchFields={onPatchFields} onUpdatePartition={vi.fn()} onSetPartitions={vi.fn()} onDeleteEntity={vi.fn()} />);
+  fireEvent.click(screen.getByText("+ VLAN"));
+  for (const [value,message] of [["","Enter a VLAN ID"],["4095","1–4094"],["10","VLAN 10 is already defined on this Network"]]) {
+    fireEvent.change(screen.getByLabelText("VLAN 2 ID"),{target:{value}});
+    fireEvent.click(screen.getByRole("button",{name:/save changes/i}));
+    expect(screen.getByRole("alert").textContent).toContain(message);
+  }
+  expect(onPatchFields).not.toHaveBeenCalled();
+});

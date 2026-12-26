@@ -19,6 +19,7 @@ export interface Field {
   label: string;
   yamlKey?: string;
   type: "text" | "number" | "integer" | "select" | "list";
+  scope?: "network" | "port" | "link";
   editor?: "protocol" | "route_path" | "signal_mode";
   hint?: string;
   required?: boolean;
@@ -262,9 +263,9 @@ function preserveDanglingSelectOptions(
   });
 }
 
-export function protocolFields(technology = ""): Field[] {
+export function protocolFields(technology = "", scope: Field["scope"] = "network"): Field[] {
   const key = /^can[_-]?fd$/i.test(technology) ? "can_fd" : /ethernet|^eth$/i.test(technology) ? "ethernet" : "";
-  return key ? [field(key,"text",{editor:"protocol"})] : [];
+  return key ? [field(key,"text",{editor:"protocol",scope})] : [];
 }
 
 export function fieldsFor(
@@ -352,7 +353,7 @@ export function fieldsFor(
         select("to_node", nodes),
         select("to_port", ports(values.to_node)),
         select("network", options(m.networks)), quantity("max_bandwidth_mbps", false),
-        ...protocolFields(m.networks.find(n => n.id === values.network)?.technology ?? "ethernet").filter(f => f.key === "ethernet"),
+        ...protocolFields(m.networks.find(n => n.id === values.network)?.technology ?? "ethernet", "link").filter(f => f.key === "ethernet"),
         ...ownership, description,
       ];
       break;
@@ -425,7 +426,7 @@ export function parseField(field: Field, raw = "") {
     if (field.required) throw new Error(`${display} is required.`);
     return undefined;
   }
-  if (field.editor === "protocol") return parseProtocol(field.key, text);
+  if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
   if (field.type === "list") {
     const items = parseList(text);
     if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
@@ -605,7 +606,8 @@ export function FieldHeader({
   );
 }
 
-export function Fields({ fields, values, busy, model, onChange }: {
+export function Fields({ fields, values, busy, model, nodeId, onChange }: {
+  nodeId?: string;
   fields: Field[];
   values: Values;
   busy: boolean;
@@ -613,7 +615,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, options, required, hint }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, scope, options, required, hint }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -633,7 +635,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
         </fieldset>
       );
     }
-    if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value}
+    if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value} scope={scope} networkId={values.network} model={model} nodeId={nodeId} portId={values.id}
       busy={busy} onChange={next => onChange(key, next)} />;
     if (editor === "route_path" && model) {
       return (

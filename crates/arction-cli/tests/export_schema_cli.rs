@@ -349,6 +349,14 @@ fn exported_schemas_enforce_link_dependencies_github_team_interface_constraints_
     );
 
     let (_, networks) = read_schema("networks.schema.json");
+    let port = &nodes["definitions"]["CommunicationPort"]["properties"]["ethernet"]["properties"];
+    let cable = &networks["definitions"]["Link"]["properties"]["ethernet"]["properties"];
+    let catalog = &networks["definitions"]["Network"]["properties"]["ethernet"]["properties"];
+    assert_eq!(port["pvid"]["maximum"], 4094);
+    assert_eq!(port["tagged_vlans"]["uniqueItems"], true);
+    assert_eq!(cable["allowed_vlans"]["uniqueItems"], true);
+    assert!(port.get("vlans").is_none() && cable.get("vlans").is_none());
+    assert_eq!(catalog["vlans"]["items"]["properties"]["id"]["minimum"], 1);
     assert_eq!(
         networks["definitions"]["Network"]["properties"]["name"]["pattern"],
         "\\S"

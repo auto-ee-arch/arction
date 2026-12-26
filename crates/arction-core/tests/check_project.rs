@@ -1239,8 +1239,13 @@ fn protocol_constraints_follow_the_routed_ethernet_network() {
         "physical/nodes/hw.yaml",
         r#"
 nodes:
-  - {id: a, name: Camera, kind: sensor, ports: [{id: tx, technology: ethernet, ethernet: {vlans: [{id: 10, name: ADAS}, {id: 11}, {id: 12}]}}]}
-  - {id: b, name: Compute, kind: ecu}
+  - {id: a, name: Camera, kind: sensor, ports: [{id: tx, technology: ethernet, ethernet: {pvid: 10, tagged_vlans: [12], queues: [{id: 6}, {id: 5}]}}]}
+  - id: b
+    name: Switch
+    kind: switch
+    ports:
+      - {id: p1, technology: ethernet, ethernet: {pvid: 10, tagged_vlans: [12]}}
+      - {id: p2, technology: ethernet, ethernet: {vlan_network: net, pvid: 10}}
 "#,
     );
     write_file(
@@ -1264,7 +1269,7 @@ networks:
       vlans: [{id: 10}, {id: 12}]
       queues: [{id: 6, vlan_id: 10}]
 links:
-  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, network: net, ethernet: {vlans: [{id: 10, name: ADAS}, {id: 11}, {id: 12}]}}
+  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: p1, network: net, ethernet: {allowed_vlans: [10, 12]}}
 "#,
     );
     for (vlan, priority) in [(10, 6), (11, 6), (10, 5), (12, 6)] {
@@ -1290,8 +1295,8 @@ interfaces:
         );
         let r = check_project(root);
         assert_eq!(
-            r.summary.errors,
-            usize::from((vlan, priority) != (10, 6)),
+            r.summary.errors == 0,
+            (vlan, priority) == (10, 6),
             "{:?}",
             r.diagnostics
         );
@@ -1325,6 +1330,7 @@ networks:
   - {id: zero, name: CAN, technology: can_fd, can_fd: {arbitration_bitrate_kbps: 0, data_bitrate_kbps: 500}}
   - {id: wrong, name: CAN, technology: can, can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 500}}
   - {id: bad-vlan, name: ETH, technology: ethernet, ethernet: {vlans: [{id: 4095, name: Reserved}]}}
+  - {id: repeated, name: ETH, technology: ethernet, ethernet: {vlans: [{id: 10}, {id: 10}]}}
   - {id: bad-queue, name: ETH, technology: ethernet, ethernet: {queues: [{id: 8, name: Queue}]}}
   - {id: bad-ref, name: ETH, technology: ethernet, ethernet: {queues: [{id: 6, name: Queue, vlan_id: 10}]}}
 "#,
@@ -1347,10 +1353,135 @@ networks:
             "{id}"
         );
     }
+    assert!(r.diagnostics.iter().any(|d| d.entity_id.as_deref() == Some("repeated")
+        && d.message.contains("VLAN 10 is already defined on this Network")));
     for field in ["max_latency_ms", "priority", "vlan_id"] {
         assert!(r
             .diagnostics
             .iter()
             .any(|d| d.message.contains(field) && d.entity_id.as_deref() == Some("signal")));
+    }
+}
+
+#[test]
+fn vlan_memberships_resolve_in_the_attached_network_even_without_traffic() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/networks/backbone.yaml",
+        r#"
+networks:
+  - {id: main, name: Main, technology: ethernet, ethernet: {vlans: [{id: 10}, {id: 20}]}}
+  - {id: aux, name: Aux, technology: ethernet, ethernet: {vlans: [{id: 10}, {id: 30}]}}
+links:
+  - {id: cable, name: Cable, from_node: sw, from_port: p1, network: main, ethernet: {allowed_vlans: [30]}}
+  - {id: repeat, name: Repeat, from_node: sw, from_port: p2, network: aux, ethernet: {allowed_vlans: [10, 10]}}
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/switch.yaml",
+        r#"
+nodes:
+  - id: sw
+    name: Switch
+    kind: switch
+    ports:
+      - {id: p1, technology: ethernet, ethernet: {pvid: 30}}
+      - {id: p2, technology: ethernet, ethernet: {vlan_network: main, pvid: 10}}
+      - {id: p3, technology: ethernet, ethernet: {vlan_network: aux, pvid: 10, tagged_vlans: [10]}}
+      - {id: p4, technology: ethernet, ethernet: {vlan_network: main, tagged_vlans: [20, 20]}}
+      - {id: p5, technology: ethernet, ethernet: {vlan_network: aux, queues: [{id: 6, vlan_id: 20}]}}
+      - {id: p6, technology: ethernet, ethernet: {pvid: 10}}
+      - {id: p7, technology: ethernet, ethernet: {vlan_network: main, pvid: 10, queues: [{id: 6, vlan_id: 20}]}}
+"#,
+    );
+    let result = check_project(root);
+    for id in ["cable", "repeat", "p1", "p2", "p3", "p4", "p5", "p6"] {
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "invalid_protocol" && d.message.contains(id)),
+            "{id}: {:?}",
+            result.diagnostics
+        );
+    }
+    assert_eq!(result.summary.errors, 8, "{:?}", result.diagnostics);
+}
+
+#[test]
+fn routed_vlan_requires_link_permission_and_matching_wire_tags() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "logical/stream.yaml",
+        r#"
+functions: [{id: send, name: Camera}, {id: receive, name: Display}]
+interfaces:
+  - {id: video, name: Video, kind: service, producer: send, consumers: [receive], vlan_id: 10}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/map.yaml",
+        r#"
+function_allocations: [{id: fa, function: send, node: a}, {id: fb, function: receive, node: b}]
+"#,
+    );
+    for (receiver, allowed, problem) in [
+        ("tagged_vlans: [10]", "[10]", None),
+        ("pvid: 10", "[10]", Some("tagging")),
+        ("pvid: 20", "[10]", Some("b.rx")),
+        ("tagged_vlans: [10]", "[20]", Some("cable")),
+    ] {
+        write_file(
+            root,
+            "physical/nodes/devices.yaml",
+            &format!(
+                r#"
+nodes:
+  - {{id: a, name: A, kind: switch, ports: [{{id: tx, technology: ethernet, ethernet: {{pvid: 20, tagged_vlans: [10]}}}}]}}
+  - {{id: b, name: B, kind: switch, ports: [{{id: rx, technology: ethernet, ethernet: {{{receiver}}}}}]}}
+"#
+            ),
+        );
+        write_file(
+            root,
+            "physical/networks/backbone.yaml",
+            &format!(
+                r#"
+networks:
+  - {{id: net, name: Main, technology: ethernet, ethernet: {{vlans: [{{id: 10}}, {{id: 20}}]}}}}
+links:
+  - {{id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: rx, network: net, ethernet: {{allowed_vlans: {allowed}}}}}
+"#
+            ),
+        );
+        let result = check_project(root);
+        assert_eq!(
+            result.summary.errors,
+            usize::from(problem.is_some()),
+            "{receiver}: {:?}",
+            result.diagnostics
+        );
+        if let Some(reason) = problem {
+            assert!(result
+                .diagnostics
+                .iter()
+                .any(|d| d.entity_id.as_deref() == Some("video") && d.message.contains(reason)));
+        }
     }
 }

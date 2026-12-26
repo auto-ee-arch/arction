@@ -462,7 +462,7 @@ fn check_protocol(
     id: &str,
     technology: Option<&str>,
     fd: Option<&crate::model::CanFd>,
-    ethernet: Option<&crate::model::Ethernet>,
+    has_ethernet: bool,
 ) {
     let mut fail = |message| diagnostics.push(protocol_error(site, id, message));
     if let Some(fd) = fd {
@@ -482,35 +482,102 @@ fn check_protocol(
             fail("can_fd requires data_bitrate_kbps >= arbitration_bitrate_kbps > 0");
         }
     }
-    if let Some(eth) = ethernet {
-        if !technology.is_some_and(crate::model::is_ethernet) {
-            fail("ethernet requires Ethernet technology");
-        }
-        let mut vlans = BTreeSet::new();
-        for v in &eth.vlans {
-            if !(1..=4094).contains(&v.id)
-                || !vlans.insert(v.id)
-                || v.name.as_deref().is_some_and(|s| s.trim().is_empty())
-            {
-                fail("VLAN requires a unique id in 1..4094 and a non-empty name if provided");
-            }
-        }
-        let mut queues = BTreeSet::new();
-        for q in &eth.queues {
-            if q.id > 7
-                || !queues.insert(q.id)
-                || q.name.as_deref().is_some_and(|s| s.trim().is_empty())
-            {
-                fail("Queue requires a unique id in 0..7 and a non-empty name if provided");
-            }
-            if q.vlan_id.is_some_and(|v| !vlans.contains(&v)) {
-                fail("Queue vlan_id must reference a local VLAN");
-            }
-        }
+    if has_ethernet && !technology.is_some_and(crate::model::is_ethernet) {
+        fail("ethernet requires Ethernet technology");
     }
 }
 
+fn validate_queues(
+    queues: &[crate::model::EthernetQueue],
+    catalog: &BTreeSet<u16>,
+) -> Result<(), String> {
+    let mut ids = BTreeSet::new();
+    for q in queues {
+        if q.id > 7 || !ids.insert(q.id) || q.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            return Err(
+                "Queue requires a unique id in 0..7 and a non-empty name if provided".into(),
+            );
+        }
+        if let Some(vid) = q.vlan_id {
+            if !catalog.contains(&vid) {
+                return Err(format!(
+                    "Queue {} references undeclared Network VLAN {vid}",
+                    q.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_membership(
+    catalogs: &BTreeMap<&str, BTreeSet<u16>>,
+    network: Option<&str>,
+    members: impl Iterator<Item = u16>,
+    queues: &[crate::model::EthernetQueue],
+) -> Result<(), String> {
+    let empty = BTreeSet::new();
+    let catalog = match network {
+        Some(id) => catalogs
+            .get(id)
+            .ok_or_else(|| format!("'{id}' is not an Ethernet Network"))?,
+        None => &empty,
+    };
+    let mut seen = BTreeSet::new();
+    for vid in members {
+        if !seen.insert(vid) {
+            return Err(format!("VLAN {vid} occurs twice in the same membership list or as both tagged and untagged"));
+        }
+        if !catalog.contains(&vid) {
+            return Err(format!(
+                "VLAN {vid} is missing from Ethernet Network '{}'",
+                network.unwrap_or("unassigned")
+            ));
+        }
+    }
+    validate_queues(queues, catalog)
+}
+
 fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+    let mut catalogs = BTreeMap::new();
+    for net in &project.networks {
+        let n = &net.item;
+        if !n.is_ethernet() {
+            continue;
+        }
+        let mut vlans = BTreeSet::new();
+        if let Some(eth) = &n.ethernet {
+            let site = DiagSite::from_sourced(net);
+            for v in &eth.vlans {
+                let message = if !(1..=4094).contains(&v.id) {
+                    format!("VLAN ID {} must be in 1..4094", v.id)
+                } else if !vlans.insert(v.id) {
+                    format!("VLAN {} is already defined on this Network", v.id)
+                } else if v.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                    format!("VLAN {} name cannot be blank", v.id)
+                } else {
+                    continue;
+                };
+                diagnostics.push(protocol_error(site, &n.id, &message));
+            }
+            if let Err(message) = validate_queues(&eth.queues, &vlans) {
+                diagnostics.push(protocol_error(site, &n.id, &message));
+            }
+        }
+        catalogs.insert(n.id.as_str(), vlans);
+    }
+    let mut bindings = BTreeMap::new();
+    for link in &project.links {
+        let l = &link.item;
+        if let Some(net) = &l.network {
+            if let Some(port) = &l.from_port {
+                bindings.insert((&l.from_node, port), net.as_str());
+            }
+            if let Some(pair) = l.to_node.as_ref().zip(l.to_port.as_ref()) {
+                bindings.insert(pair, net.as_str());
+            }
+        }
+    }
     for s in &project.functions {
         if let Some(res) = &s.item.compute_demand {
             check_compute_resources(
@@ -646,8 +713,29 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                 &s.item.id,
                 port.technology.as_deref(),
                 port.can_fd.as_ref(),
-                port.ethernet.as_ref(),
+                port.ethernet.is_some(),
             );
+            if let Some(eth) = &port.ethernet {
+                let bound = bindings.get(&(&s.item.id, &port.id)).copied();
+                let explicit = eth.vlan_network.as_deref();
+                let result = if bound.is_some() && explicit.is_some() && bound != explicit {
+                    Err("vlan_network conflicts with the attached Link Network".to_string())
+                } else {
+                    validate_membership(
+                        &catalogs,
+                        bound.or(explicit),
+                        eth.pvid.into_iter().chain(eth.tagged_vlans.iter().copied()),
+                        &eth.queues,
+                    )
+                };
+                if let Err(message) = result {
+                    diagnostics.push(protocol_error(
+                        node_site,
+                        &s.item.id,
+                        &format!("Port '{}': {message}", port.id),
+                    ));
+                }
+            }
             check_non_negative(
                 diagnostics,
                 node_site,
@@ -664,7 +752,7 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             &s.item.id,
             s.item.technology.as_deref(),
             s.item.can_fd.as_ref(),
-            s.item.ethernet.as_ref(),
+            s.item.ethernet.is_some(),
         );
         check_non_negative(
             diagnostics,
@@ -689,8 +777,20 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
                 &s.item.id,
                 Some(technology),
                 None,
-                Some(eth),
+                true,
             );
+            if let Err(message) = validate_membership(
+                &catalogs,
+                s.item.network.as_deref(),
+                eth.allowed_vlans.iter().flatten().copied(),
+                &eth.queues,
+            ) {
+                diagnostics.push(protocol_error(
+                    DiagSite::from_sourced(s),
+                    &s.item.id,
+                    &message,
+                ));
+            }
             for (node, port) in [
                 (Some(&s.item.from_node), s.item.from_port.as_ref()),
                 (s.item.to_node.as_ref(), s.item.to_port.as_ref()),

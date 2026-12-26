@@ -123,7 +123,7 @@ export function portFieldsFor(port: Values): Field[] {
         : key === "phy"
           ? phyOptions
           : undefined,
-  })).concat(protocolFields(port.technology));
+  })).concat(protocolFields(port.technology, "port"));
 }
 
 export function updatePortField(

@@ -538,6 +538,7 @@ export function EntityAuthoringForm({
         )}
         {kind === "Node" && portsModalOpen && (
           <ManagePortsModal
+            model={model}
             nodeId={entityId}
             draftPorts={ports}
             savedPorts={initial.ports}

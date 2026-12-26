@@ -255,8 +255,8 @@ describe("Live BundleModel-derived Setup Guide", () => {
         .getByRole("tab", { name: "Communication Topology" })
         .getAttribute("aria-selected"),
     ).toBe("true");
-    // Toolbar button label is consistent with Setup Guide ("Bus Network")
-    expect(screen.getByRole("button", { name: "+ Add Bus Network" })).toBeTruthy();
+    // Toolbar button label is consistent with Setup Guide ("Network")
+    expect(screen.getByRole("button", { name: "+ Add Network" })).toBeTruthy();
 
     const nodeModal = screen.getByRole("dialog", { name: /create node/i });
     fireEvent.change(within(nodeModal).getByLabelText(/^id$/i), {

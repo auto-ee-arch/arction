@@ -1,4 +1,5 @@
 import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import { boundNetwork, vlanLabel } from "./vlan";
 import { resolveEntityOwner } from "./search";
 import {
   getDiagnosticStatus,
@@ -656,6 +657,22 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
   const ports = m.nodes.find(n => n.id === entityId)?.ports?.filter(p => p.ethernet || p.can_fd) ?? [];
   if (!iface && !net && !link && !ports.length) return null;
   const protocols = net ? [net] : link ? [link] : ports;
+  const members = new Map<number, {node: string; port: string; mode: string}[]>();
+  if (net?.ethernet) {
+    for (const node of m.nodes) {
+      for (const port of node.ports ?? []) {
+        const eth = port.ethernet;
+        if (!eth || (boundNetwork(m.links, node.id, port.id) ?? eth.vlan_network) !== net.id) continue;
+        const add = (vid: number, mode: string) => {
+          const list = members.get(vid) ?? [];
+          list.push({node:node.id, port:port.id, mode});
+          members.set(vid, list);
+        };
+        if (eth.pvid != null) add(eth.pvid, "Untagged");
+        eth.tagged_vlans?.forEach(vid => add(vid, "Tagged"));
+      }
+    }
+  }
   const tags = (i: typeof m.interfaces[number]) => [
     i.vlan_id != null && `VLAN ${i.vlan_id}`,
     i.priority != null && `PCP ${i.priority}`,
@@ -668,14 +685,32 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
     {iface && <p>{tags(iface) || "No declared constraints"}</p>}
     {protocols.map(p => {
       const fd = "can_fd" in p ? p.can_fd : undefined;
+      const membership = ports.find(port => port.id === p.id)?.ethernet;
+      const networkId = link?.network ?? boundNetwork(m.links, entityId, p.id) ?? membership?.vlan_network;
+      const catalog = net ?? m.networks.find(n => n.id === networkId);
+      const label = (vid: number) => vlanLabel(catalog, vid);
+      const allowed = link?.ethernet?.allowed_vlans;
       const ids = net || link ? (budget.networks[p.id] ?? budget.links[p.id])?.interfaces :
         m.links.filter(l => (l.from_node === entityId && l.from_port === p.id) ||
           (l.to_node === entityId && l.to_port === p.id)).flatMap(l => budget.links[l.id]?.interfaces ?? []);
       return <div key={p.id}>
         <strong>{p.id} · {"technology" in p ? p.technology : p.ethernet ? "Ethernet" : "Link"}</strong>
         {fd && <p>CAN-FD arbitration {fd.arbitration_bitrate_kbps} kbps · data {fd.data_bitrate_kbps} kbps</p>}
-        {p.ethernet?.vlans.map(v => <p key={v.id}>VLAN {v.id}{v.name && ` · ${v.name}`}</p>)}
-        {p.ethernet?.queues.map(q => <p key={q.id}>Queue {q.id}{q.name && ` · ${q.name}`}{q.vlan_id != null && ` · VLAN ${q.vlan_id}`}</p>)}
+        {net?.ethernet?.vlans.map(v =>
+          <div key={v.id} role="group" aria-label={"VLAN " + label(v.id)}>
+            <p>VLAN {label(v.id)}</p>
+            {members.get(v.id)?.map(member =>
+              <button type="button" className="arction-view-tab-btn" key={member.node + "." + member.port}
+                onClick={() => onSelectEntity(member.node)}>
+                {member.node}.{member.port} · {member.mode}
+              </button>)}
+          </div>)}
+        {membership && catalog && <button type="button" className="arction-view-tab-btn"
+          onClick={() => onSelectEntity(catalog.id)}>{catalog.name}</button>}
+        {membership?.pvid != null && <p>Untagged (PVID) · {label(membership.pvid)}</p>}
+        {!!membership?.tagged_vlans?.length && <p>Tagged · {membership.tagged_vlans.map(label).join(", ")}</p>}
+        {allowed && <p>Allowed VLANs · {allowed.map(label).join(", ") || "None"}</p>}
+        {p.ethernet?.queues?.map(q => <p key={q.id}>Queue {q.id}{q.name && ` · ${q.name}`}{q.vlan_id != null && ` · VLAN ${q.vlan_id}`}</p>)}
         {m.interfaces.filter(i => ids?.includes(i.id)).sort((a,b) =>
           (a.vlan_id ?? 0) - (b.vlan_id ?? 0) || (a.priority ?? 0) - (b.priority ?? 0)).map(i =>
           <button type="button" className="arction-view-tab-btn" key={i.id} onClick={() => onSelectEntity(i.id)}>

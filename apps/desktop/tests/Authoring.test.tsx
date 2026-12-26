@@ -1316,7 +1316,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
 
     // 2) Communication view: create a Bus Network
-    fireEvent.click(screen.getByRole("button", { name: /\+ add bus network/i }));
+    fireEvent.click(screen.getByRole("button", { name: /\+ add network/i }));
     const netDialog = screen.getByRole("dialog", { name: /create network/i });
     fireEvent.change(within(netDialog).getByLabelText(/^id$/i), {
       target: { value: "net-canfd-rear" },

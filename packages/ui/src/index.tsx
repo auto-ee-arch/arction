@@ -15,6 +15,7 @@ import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
+export * from "./vlan";
 export * from "./format";
 export * from "./search";
 export * from "./traceability";

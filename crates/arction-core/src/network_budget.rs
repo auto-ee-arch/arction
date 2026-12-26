@@ -5,7 +5,9 @@ use crate::diagnostics::{
     BandwidthUtilization, CheckStatus, Diagnostic, NetworkBudgetReport, ResolvedInterfaceRoute,
     RouteKind, Severity,
 };
-use crate::model::{Ethernet, Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced};
+use crate::model::{
+    EthernetQueue, Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced,
+};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
@@ -463,7 +465,8 @@ pub struct NetworkBudgetOutput {
 
 fn check_ethernet(
     iface: &Sourced<Interface>,
-    ethernet: Option<&Ethernet>,
+    permits_vlan: impl FnOnce(u16) -> bool,
+    queues: &[EthernetQueue],
     kind: &str,
     id: &str,
     diagnostics: &mut Vec<Diagnostic>,
@@ -482,17 +485,15 @@ fn check_ethernet(
         })
     };
     let iface = &iface.item;
-    let vlans = ethernet.map_or(&[][..], |e| e.vlans.as_slice());
     if let Some(vlan) = iface.vlan_id {
-        if (kind == "Network" || !vlans.is_empty()) && !vlans.iter().any(|v| v.id == vlan) {
+        if !permits_vlan(vlan) {
             fail("undeclared_vlan", format!("uses undeclared VLAN {vlan}"));
             return;
         }
     }
-    if let (Some(priority), Some(eth)) = (iface.priority, ethernet) {
-        if !eth.queues.is_empty()
-            && !eth
-                .queues
+    if let Some(priority) = iface.priority {
+        if !queues.is_empty()
+            && !queues
                 .iter()
                 .any(|q| q.id == priority && q.vlan_id.is_none_or(|v| iface.vlan_id == Some(v)))
         {
@@ -767,7 +768,14 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
         for net_id in &traversed_networks {
             if let Some(eth) = networks.get(net_id) {
-                check_ethernet(iface, *eth, "Network", net_id, &mut diagnostics);
+                check_ethernet(
+                    iface,
+                    |vid| eth.is_some_and(|e| e.vlans.iter().any(|v| v.id == vid)),
+                    eth.map_or(&[][..], |e| &e.queues),
+                    "Network",
+                    net_id,
+                    &mut diagnostics,
+                );
             }
             if let Some(load) = network_loads.get_mut(*net_id) {
                 load.add(&iface.item.id, demand);
@@ -776,17 +784,51 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         for link_id in &traversed_links {
             if let Some(link) = links.get(link_id) {
                 if let Some(eth) = &link.ethernet {
-                    check_ethernet(iface, Some(eth), "Link", link_id, &mut diagnostics);
+                    check_ethernet(
+                        iface,
+                        |vid| {
+                            eth.allowed_vlans
+                                .as_ref()
+                                .is_none_or(|ids| ids.contains(&vid))
+                        },
+                        &eth.queues,
+                        "Link",
+                        link_id,
+                        &mut diagnostics,
+                    );
                 }
+                let mut wire_tagged = None;
                 for (node, port) in [
                     (Some(&link.from_node), link.from_port.as_ref()),
                     (link.to_node.as_ref(), link.to_port.as_ref()),
                 ] {
                     if let Some((node, port)) = node.zip(port) {
                         if let Some(eth) = ports.get(&(node, port)) {
+                            if let Some(vid) = iface.item.vlan_id {
+                                let tagged = eth.tagged_vlans.contains(&vid);
+                                if (tagged || eth.pvid == Some(vid))
+                                    && wire_tagged
+                                        .replace(tagged)
+                                        .is_some_and(|prev| prev != tagged)
+                                {
+                                    diagnostics.push(Diagnostic {
+                                        code: "vlan_tag_mismatch".into(),
+                                        severity: Severity::Error,
+                                        message: format!("Interface '{}' has incompatible VLAN {vid} tagging across Link '{link_id}'", iface.item.id),
+                                        file: Some(iface.file.clone()),
+                                        line: iface.span.map(|s| s.start_line),
+                                        entity_id: Some(iface.item.id.clone()),
+                                    });
+                                }
+                            }
                             check_ethernet(
                                 iface,
-                                Some(eth),
+                                |vid| {
+                                    (eth.pvid.is_none() && eth.tagged_vlans.is_empty())
+                                        || eth.pvid == Some(vid)
+                                        || eth.tagged_vlans.contains(&vid)
+                                },
+                                &eth.queues,
                                 "Port",
                                 &format!("{node}.{port}"),
                                 &mut diagnostics,

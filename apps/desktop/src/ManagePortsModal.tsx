@@ -1,3 +1,4 @@
+import type { PagesModelBundle } from "@arction/ui";
 import { useMemo, useState } from "react";
 import { Fields, protocolFields } from "./authoringFields";
 import type { Values } from "./authoringFields";
@@ -21,6 +22,7 @@ import {
 } from "./portHelpers";
 
 export interface ManagePortsModalProps {
+  model?: PagesModelBundle;
   nodeId: string;
   draftPorts: Values[];
   savedPorts: Values[];
@@ -57,7 +59,7 @@ function createInitialBatchForm(existingPorts: Values[]): BatchFormState {
 }
 
 export function ManagePortsModal({
-  nodeId,
+  model, nodeId,
   draftPorts: initialDraftPorts,
   savedPorts,
   saveDirectly,
@@ -449,7 +451,7 @@ export function ManagePortsModal({
                         Remove
                       </button>
                     </div>
-                    <Fields fields={protocolFields(port.technology)} values={port} busy={isBusy}
+                    <Fields model={model} nodeId={nodeId} fields={protocolFields(port.technology, "port")} values={port} busy={isBusy}
                       onChange={(key,value) => updateRowField(idx,key,value)} />
                   </div>
                 );

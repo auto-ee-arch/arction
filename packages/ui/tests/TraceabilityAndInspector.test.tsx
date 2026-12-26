@@ -230,3 +230,28 @@ it("traces routed VLAN and queue assignments separately from the bandwidth budge
   fireEvent.click(protocol.getByRole("button", {name:/if-objects.*VLAN 10.*PCP 6/}));
   expect(inspector.getByText(/20 ms/)).toBeTruthy();
 });
+
+it("shows which switch ports share each Network VLAN and resolves membership names", async () => {
+  const bundle = createFixtureBundle();
+  const m = bundle.model;
+  m.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"},{id:20,name:"Video"}],queues:[]};
+  m.nodes[1].kind = "switch";
+  m.nodes[1].ports = [
+    {id:"p1",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20]}},
+    {id:"p2",technology:"ethernet",ethernet:{vlan_network:m.networks[0].id,pvid:10}},
+  ];
+  m.links[0].to_node = m.nodes[1].id;
+  m.links[0].to_port = "p1";
+  m.links[0].ethernet = {allowed_vlans:[10,20]};
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  const select = (id:string) => fireEvent.click(within(screen.getByTestId("search-results")).getByText(id));
+  select("net-eth-backbone");
+  const membership = within(screen.getByRole("group",{name:"VLAN 10 · ADAS"}));
+  expect(membership.getByText(/node-front-radar.p2.*Untagged/)).toBeTruthy();
+  fireEvent.click(membership.getByText(/node-front-radar.p1.*Untagged/));
+  expect(screen.getAllByText("Untagged (PVID) · 10 · ADAS")).toHaveLength(2);
+  expect(screen.getByText("Tagged · 20 · Video")).toBeTruthy();
+  select("link-ccu-eth");
+  expect(screen.getByText("Allowed VLANs · 10 · ADAS, 20 · Video")).toBeTruthy();
+});

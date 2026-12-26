@@ -661,7 +661,7 @@ fn nodes_schema() -> Value {
                 "dependencies": protocol_dependencies(),
                 "properties": {
                     "can_fd": can_fd_def(),
-                    "ethernet": ethernet_def(),
+                    "ethernet": ethernet_def(EthernetScope::Port),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -783,7 +783,7 @@ fn networks_schema() -> Value {
                 "dependencies": protocol_dependencies(),
                 "properties": {
                     "can_fd": can_fd_def(),
-                    "ethernet": ethernet_def(),
+                    "ethernet": ethernet_def(EthernetScope::Network),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -842,7 +842,7 @@ fn networks_schema() -> Value {
                     }
                 ],
                 "properties": {
-                    "ethernet": ethernet_def(),
+                    "ethernet": ethernet_def(EthernetScope::Link),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -1141,19 +1141,34 @@ fn protocol_dependencies() -> Value {
     })
 }
 
-fn ethernet_def() -> Value {
+enum EthernetScope {
+    Network,
+    Port,
+    Link,
+}
+
+fn ethernet_def(scope: EthernetScope) -> Value {
     let name = json!({"type":"string","pattern":NON_EMPTY_TEXT_PATTERN});
-    json!({
-        "type":"object", "additionalProperties":false,
-        "properties":{
-            "vlans":{"type":"array","items":{
+    let vid_list = json!({"type":"array", "uniqueItems":true, "items":vlan_id_def()});
+    let mut props = json!({
+        "queues":{"type":"array","items":{
+            "type":"object","additionalProperties":false,"required":["id"],
+            "properties":{"id":pcp_def(),"name":name,"vlan_id":vlan_id_def()}
+        }}
+    });
+    match scope {
+        EthernetScope::Network => {
+            props["vlans"] = json!({"type":"array","items":{
                 "type":"object","additionalProperties":false,"required":["id"],
                 "properties":{"id":vlan_id_def(),"name":name}
-            }},
-            "queues":{"type":"array","items":{
-                "type":"object","additionalProperties":false,"required":["id"],
-                "properties":{"id":pcp_def(),"name":name,"vlan_id":vlan_id_def()}
-            }}
+            }})
         }
-    })
+        EthernetScope::Port => {
+            props["vlan_network"] = json!({"$ref":"#/definitions/SlugId"});
+            props["pvid"] = vlan_id_def();
+            props["tagged_vlans"] = vid_list;
+        }
+        EthernetScope::Link => props["allowed_vlans"] = vid_list,
+    }
+    json!({"type":"object", "additionalProperties":false, "properties":props})
 }

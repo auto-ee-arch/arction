@@ -236,7 +236,7 @@ export function WizardBackboneStep({
         </button>
       </div>
       <p className="arction-muted">
-        Only shared bus networks (CAN-FD, CAN, LIN, FlexRay) need a Network; Ethernet connects directly between Node/Switch ports via Links.
+        Add shared buses here. For VLANs, create an Ethernet Network after setup and assign it to the Links between ports.
       </p>
       {state.networks.length > 0 && (
         <div className="arction-wizard-item-row arction-wizard-item-row--backbone arction-wizard-col-headers">

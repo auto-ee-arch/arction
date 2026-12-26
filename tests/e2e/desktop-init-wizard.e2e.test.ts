@@ -359,7 +359,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       ]);
 
       // Step 3 (Communication): Bus Network (CAN-FD) + direct Ethernet Link via Setup Guide
-      await guide.getByRole("button", { name: "+ Bus Network" }).click();
+      await guide.getByRole("button", { name: "+ Network" }).click();
       await submitCreate("Create Network", [
         ["ID", "net-canfd-front", "fill"],
         ["Name", "Front CAN-FD Bus", "fill"],

@@ -15,6 +15,7 @@ import {
 import {
   buildCli,
   fixtureRoot,
+  requireExample2Dir,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
@@ -111,6 +112,45 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await browser.close();
     }
   });
+
+  it("saves a shared VLAN membership on a spare switch port in the example project", async ctx => {
+    const source = requireExample2Dir(ctx);
+    if (!source) return;
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vlan-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+    try {
+      fs.cpSync(source, repo, {recursive:true, filter: file => path.basename(file) !== ".git"});
+      commitBaseline(repo);
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const {page, context} = session;
+      page.setDefaultTimeout(6000);
+      await page.getByLabel("Architecture Project Path").fill(repo);
+      await page.getByText("Open Path").click();
+      await page.getByTestId("search-results").getByText("node-eth-switch",{exact:true}).click();
+      const manage = page.getByRole("button",{name:/Manage Ports/});
+      await manage.click();
+      expect(await page.getByLabel("p1 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      expect(await page.getByLabel("p2 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      expect(await page.getByLabel("p0 Tagged 20 · Cockpit").isChecked()).toBe(true);
+      await page.getByLabel("p5 VLAN Network").selectOption("net-eth-backbone");
+      await page.getByLabel("p5 Untagged VLAN (PVID)").selectOption("10");
+      await page.getByRole("button",{name:"Save Ports"}).click();
+      await page.getByRole("dialog",{name:/Manage Communication Ports/}).waitFor({state:"detached"});
+      expect(runGit(repo,["diff","--name-only"]).trim()).toBe("physical/nodes/central-compute.yaml");
+      expect(runGit(repo,["diff"])).toContain("vlan_network: net-eth-backbone");
+      execFileSync(cliBin, ["check",repo]);
+      await manage.click();
+      expect(await page.getByLabel("p5 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      await server?.close();
+      fs.rmSync(repo,{recursive:true,force:true});
+    }
+  }, 60_000);
 
   it("fits laptop toolbars and repairs saved Owner drift offline with CLI parity", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-owners-"));

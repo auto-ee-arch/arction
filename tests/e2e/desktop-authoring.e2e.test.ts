@@ -148,8 +148,14 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       const form = page.getByTestId("entity-authoring-form");
       await form.getByLabel("github_team").fill("@auto-ee-arch/vision");
       await form.getByText("Save Changes").click();
+      await sync.waitFor();
+      fs.writeFileSync(path.join(repo, ".arction/views/communication.layout.yaml"), "nodes: [");
+      await page.getByLabel("Project actions").selectOption("reload");
+      const layoutError = page.getByTestId("desktop-reload-error-banner");
+      await layoutError.waitFor();
       await sync.click();
       await page.getByText("CODEOWNERS current").waitFor();
+      expect(await layoutError.isVisible()).toBe(true);
       expect(fs.readFileSync(path.join(repo, ".github/CODEOWNERS"), "utf8")).toContain("@auto-ee-arch/vision");
       execFileSync(cliBin, ["sync-codeowners", repo, "--check"]);
       expect(runGit(repo, ["diff", "--cached"])).toBe("");

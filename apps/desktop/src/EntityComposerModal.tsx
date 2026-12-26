@@ -15,6 +15,7 @@ import {
   type Values,
 } from "./authoringFields";
 import { withLinkBandwidth } from "./linkPorts";
+import { defaultPartitionId } from "./partitionHelpers";
 import { PowerModeTable } from "./PowerModeTable";
 
 const creatableEntities = {
@@ -100,7 +101,7 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
       const candidate = selectedFunction ?? m.functions.find(f => !allocated.has(f.id)) ?? fn;
       const node = host ?? target ?? m.nodes[0];
       return { id, domain: candidate?.domain ?? domain, function: candidate?.id ?? "",
-        node: node?.id ?? "", partition: host ? targetId! : node?.partitions[0]?.id ?? "" };
+        node: node?.id ?? "", partition: host ? targetId! : defaultPartitionId(node) };
     }
     case "interface_route": {
       const ambiguousIds = new Set(

@@ -100,14 +100,14 @@ cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle di
 
 #### Authoring connections and allocations
 
-- The **Node** Inspector lists each port’s ID, PHY, speed and occupying Links. Use **Manage Ports…** to edit the list. When both selected ports have speeds, the Link form suggests the slower speed. Enter a manual limit to keep it while changing endpoints. Clear it and select a port to resume automatic calculation. On reopening a Link, a saved limit below both port speeds is treated as manual.
+- The **Node** Inspector lists each port’s ID, PHY, speed and occupying Links. Use **Manage Ports…** to edit the list. When both selected ports have speeds, the Link form suggests the slower speed. Enter a manual limit to keep it while changing endpoints. Clear it and select a port to resume automatic calculation. On reopening a Link, the form treats a saved limit as manual if it is below both port speeds or if either speed is unknown. A port speed of zero is valid.
 - **Allocation** starts with the first unallocated LogicalFunction. A partitioned target requires a ComputePartition and defaults to its first partition. Dragging directly to a partition selects it.
 - Filter and check **targets** or **consumers** to select several entries. Search preserves checked entries. Changing the PowerChannel source removes it from the targets.
 - For a Signal, choose **Payload × Rate** with an optional `overhead_factor` of at least 1, or **Explicit Bandwidth**. For a Service, clear `bandwidth_mbps` before entering average and peak rates. Peak must be at least the average.
 
 #### Sync CODEOWNERS offline
 
-Save Team, Domain and Owner edits first. When `.github/CODEOWNERS` is missing or differs from the rules generated from saved YAML, the status bar shows **CODEOWNERS out of date**. Click **Sync** to replace that file with the same rules used by `arction-cli sync-codeowners --check`. The command runs offline, including outside Git, and leaves the Git index and history untouched. Hover over **CODEOWNERS unavailable** for the reason generation failed, such as a missing `github_team` handle.
+Save Team, Domain and Owner edits first. When `.github/CODEOWNERS` is missing or differs from the rules generated from saved YAML, the status bar shows **CODEOWNERS out of date**. Click **Sync** to replace that file with the same rules used by `arction-cli sync-codeowners --check`. The command runs offline, including outside Git, and leaves the Git index and history untouched. Moving the entire `.github` directory in or out also refreshes the status. A layout error leaves the last loaded model and its warning visible while sync runs. Hover over **CODEOWNERS unavailable** to see the cause, such as a missing `github_team` handle or an unreadable file. Sync preserves files that cannot be read as UTF-8.
 
 #### Local Impact Preview
 

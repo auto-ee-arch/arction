@@ -179,6 +179,31 @@ pub fn generate_codeowners_for_project(
     Ok(CodeownersOutput { rules, content })
 }
 
+/// A drifted file retains its previous text for the CLI's line diff.
+/// Missing files have no previous text. Unreadable files are errors.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CodeownersFileState {
+    Current,
+    Drift { existing: Option<String> },
+}
+
+impl CodeownersOutput {
+    pub fn compare_file(&self, path: &Path) -> Result<CodeownersFileState, CodeownersError> {
+        let existing = match fs::read_to_string(path) {
+            Ok(content) if content == self.content => return Ok(CodeownersFileState::Current),
+            Ok(content) => Some(content),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(source) => {
+                return Err(CodeownersError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        Ok(CodeownersFileState::Drift { existing })
+    }
+}
+
 pub fn sync_codeowners(
     project_root: &Path,
     output_override: Option<&Path>,
@@ -190,27 +215,15 @@ pub fn sync_codeowners(
         None => project_root.join(DEFAULT_CODEOWNERS_REL_PATH),
     };
 
-    let display_path = normalize_rel_path(project_root, &target_path);
-
-    let existing = match fs::read_to_string(&target_path) {
-        Ok(content) => Some(content),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => {
-            return Err(CodeownersError::Io {
-                path: target_path,
-                source,
-            });
-        }
-    };
-
-    if existing.as_deref() == Some(generated.content.as_str()) {
+    let CodeownersFileState::Drift { existing } = generated.compare_file(&target_path)? else {
         return Ok(SyncCodeownersOutcome::UpToDate {
             path: target_path,
             rule_count: generated.rules.len(),
         });
-    }
+    };
 
     if check_only {
+        let display_path = normalize_rel_path(project_root, &target_path);
         let diff = format_line_diff(&display_path, existing.as_deref(), &generated.content);
         return Ok(SyncCodeownersOutcome::OutOfDate {
             path: target_path,

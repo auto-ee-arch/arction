@@ -2356,3 +2356,65 @@ fn codeowners_external_edits_report_drift_without_manual_reload() {
     let event = serde_json::to_value(event).unwrap();
     assert_eq!(event["snapshot"]["codeowners"]["status"], "drift");
 }
+
+#[test]
+fn codeowners_drift_tracks_whole_github_directory_moves() {
+    let tmp = create_temp_project(false);
+    let github = tmp.path().join(".github");
+    let parked = tmp.path().join("parked");
+    arction_core::sync_codeowners(tmp.path(), None, false).unwrap();
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+    });
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "current");
+
+    for (from, to, expected) in [(&github, &parked, "drift"), (&parked, &github, "current")] {
+        fs::rename(from, to).unwrap();
+        recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+            matches!(ev, DesktopReloadEvent::Reloaded { snapshot, .. }
+                if serde_json::to_value(snapshot).unwrap()["codeowners"]["status"] == expected)
+        });
+    }
+}
+
+#[test]
+fn codeowners_invalid_utf8_is_unavailable_and_never_overwritten() {
+    let tmp = create_temp_project(false);
+    let target = tmp.path().join(".github/CODEOWNERS");
+    fs::create_dir(tmp.path().join(".github")).unwrap();
+    let original = b"# existing rules\n\xff";
+    fs::write(&target, original).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "unavailable");
+    assert!(opened["codeowners"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("CODEOWNERS"));
+    assert!(invoke_ipc(&webview, "sync_codeowners", json!({})).is_err());
+    assert_eq!(fs::read(target).unwrap(), original);
+}
+
+#[test]
+fn codeowners_sync_succeeds_when_a_layout_breaks_after_open() {
+    let tmp = create_temp_project(false);
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    let views = tmp.path().join(".arction/views");
+    fs::create_dir_all(&views).unwrap();
+    fs::write(views.join("logical.layout.yaml"), "nodes: [").unwrap();
+    assert!(invoke_ipc(&webview, "reload_project", json!({})).is_err());
+
+    let result = invoke_ipc(&webview, "sync_codeowners", json!({})).unwrap();
+    assert_eq!(result["project_path"], opened["project_path"]);
+    assert_eq!(result["codeowners"]["status"], "current");
+    assert_eq!(result["git_status"], opened["git_status"]);
+    assert!(matches!(
+        arction_core::sync_codeowners(tmp.path(), None, true).unwrap(),
+        arction_core::SyncCodeownersOutcome::UpToDate { .. }
+    ));
+}

@@ -466,7 +466,7 @@ mod commands {
     #[tauri::command]
     pub async fn sync_codeowners(
         state: tauri::State<'_, DesktopState>,
-    ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+    ) -> Result<codeowners::SyncResponse, DesktopCommandError> {
         run_project_write(state, codeowners::sync).await
     }
 

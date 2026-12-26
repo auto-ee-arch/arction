@@ -6,6 +6,7 @@ import {
   type SelectOption,
 } from "./communicationCatalog";
 import { portOccupancy, withLinkBandwidth } from "./linkPorts";
+import { defaultPartitionId } from "./partitionHelpers";
 import { RoutePathBuilder } from "./RoutePathBuilder";
 
 export type Values = Record<string, string> & { bandwidthMode?: "auto" | "manual" };
@@ -258,7 +259,7 @@ export function fieldsFor(
         select("from_port", ports(values.from_node)),
         select("to_node", nodes),
         select("to_port", ports(values.to_node)),
-        select("network", options(m.networks)), quantity("max_bandwidth_mbps"),
+        select("network", options(m.networks)), quantity("max_bandwidth_mbps", false),
         ...ownership, description,
       ];
       break;
@@ -296,7 +297,7 @@ export function changeValue(values: Values, key: string, value: string, model: P
   const next = { ...values, [key]: value };
   if (key === "bandwidth_mbps" && values.kind === "signal") next.signalMode = "explicit";
   if (key === "source") next.targets = parseList(values.targets ?? "").filter(id => id !== value).join(", ");
-  if (key === "node") next.partition = model.model.nodes.find(n => n.id === value)?.partitions[0]?.id ?? "";
+  if (key === "node") next.partition = defaultPartitionId(model.model.nodes.find(n => n.id === value));
   if (key === "from_node") next.from_port = "";
   if (key === "to_node") next.to_port = "";
   if (key === "max_bandwidth_mbps" && values.from_node) next.bandwidthMode = value ? "manual" : "auto";

@@ -1,9 +1,14 @@
 import type {
   ComputePartition,
+  NodeEntity,
   ComputeResources,
   PagesModelBundle,
 } from "@arction/ui";
 import { allEntityLists } from "./entitySources";
+
+export function defaultPartitionId(node: NodeEntity | undefined): string {
+  return node?.partitions[0]?.id ?? "";
+}
 
 export interface PartitionDraft {
   id: string;

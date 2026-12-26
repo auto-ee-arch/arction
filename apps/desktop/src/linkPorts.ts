@@ -17,9 +17,10 @@ function portLimit(bundle: PagesModelBundle, values: Values) {
 }
 
 export function withLinkBandwidth(bundle: PagesModelBundle, next: Values, previous?: Values): Values {
-  // YAML stores only a number. A lower saved cap is evidence of an intentional limit.
+  // YAML has no override flag. Preserve an existing cap if the old limit is unknown.
   const oldLimit = previous && portLimit(bundle, previous);
-  const savedCap = previous && oldLimit != null && Number(previous.max_bandwidth_mbps) < oldLimit;
+  const savedCap = previous?.max_bandwidth_mbps &&
+    (oldLimit == null || Number(previous.max_bandwidth_mbps) < oldLimit);
   const mode = next.bandwidthMode ?? (savedCap ? "manual" : "auto");
   if (mode === "manual") return { ...next, bandwidthMode: mode };
   const limit = portLimit(bundle, next);

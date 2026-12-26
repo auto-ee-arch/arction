@@ -1,8 +1,8 @@
-use crate::{load_project_snapshot, DesktopCommandError, DesktopErrorCode, DesktopProjectSnapshot};
+use crate::{git::read_git_status, DesktopCommandError, DesktopErrorCode, GitStatus};
+use arction_core::codeowners::CodeownersFileState;
 use arction_core::mutation::{atomic_write_file, WriteObserver};
 use arction_core::{generate_codeowners, DEFAULT_CODEOWNERS_REL_PATH};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -36,12 +36,13 @@ fn pending_content(root: &Path) -> Result<Option<String>, String> {
             return Err(format!("Unsafe CODEOWNERS path: {}", path.display()));
         }
     }
-    match fs::read(target) {
-        Ok(bytes) if bytes == generated.content.as_bytes() => return Ok(None),
-        Err(err) if err.kind() != ErrorKind::NotFound => return Err(err.to_string()),
-        _ => {}
+    match generated
+        .compare_file(&target)
+        .map_err(|err| err.to_string())?
+    {
+        CodeownersFileState::Current => Ok(None),
+        CodeownersFileState::Drift { .. } => Ok(Some(generated.content)),
     }
-    Ok(Some(generated.content))
 }
 
 pub fn status(root: &Path) -> Status {
@@ -52,15 +53,27 @@ pub fn status(root: &Path) -> Status {
     }
 }
 
+#[derive(Serialize)]
+pub struct SyncResponse {
+    project_path: String,
+    codeowners: Status,
+    git_status: GitStatus,
+}
+
 pub fn sync(
     root: &Path,
     observer: &dyn WriteObserver,
-) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+) -> Result<SyncResponse, DesktopCommandError> {
     let error = |message| DesktopCommandError::new(DesktopErrorCode::FileError, message);
     if let Some(content) = pending_content(root).map_err(error)? {
         observer.before_write(DEFAULT_CODEOWNERS_REL_PATH, content.as_bytes());
         atomic_write_file(&root.join(DEFAULT_CODEOWNERS_REL_PATH), content.as_bytes())
             .map_err(|err| error(err.to_string()))?;
     }
-    load_project_snapshot(root)
+    // A broken visual layout must not turn a successful semantic write into an IPC error.
+    Ok(SyncResponse {
+        project_path: root.to_string_lossy().into_owned(),
+        codeowners: Status::Current,
+        git_status: read_git_status(root),
+    })
 }

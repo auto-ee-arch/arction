@@ -156,6 +156,9 @@ export function EntityAuthoringForm({
 
   const [draft, setDraft] = useState(initial.values);
   const values = useMemo(() => {
+    if (entity?.kind === "PowerChannel") {
+      return changeValue(draft, "source", draft.source, model);
+    }
     if (entity?.kind === "FunctionAllocation" && !draft.partition) {
       return changeValue(draft, "node", draft.node, model);
     }

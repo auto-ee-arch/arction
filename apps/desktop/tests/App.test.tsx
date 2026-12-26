@@ -597,13 +597,27 @@ it("repairs CODEOWNERS drift offline even outside Git and reports unavailable ow
     loaded_at_ms: 1,
   };
   const { backend, emitReload } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
-  backend.syncCodeowners = async () => ({ ...snapshot, codeowners: { status: "current" } });
+  backend.syncCodeowners = async () => ({
+    project_path: snapshot.project_path,
+    git_status: snapshot.git_status,
+    codeowners: { status: "current" },
+  });
   render(<App backend={backend} />);
   await screen.findByTestId("search-results");
   const bar = within(screen.getByTestId("desktop-status-bar"));
   expect(bar.getByText("CODEOWNERS out of date")).toBeTruthy();
+  act(() => emitReload({
+    kind: "reload_error",
+    project_path: snapshot.project_path,
+    git_status: snapshot.git_status,
+    message: "Invalid layout override",
+    diagnostics: [],
+    changed_paths: [".arction/views/logical.layout.yaml"],
+  }));
   fireEvent.click(await bar.findByRole("button", { name: "Sync CODEOWNERS" }));
   expect(await bar.findByText("CODEOWNERS current")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" })).toBeTruthy();
+  expect(screen.getByTestId("desktop-reload-error-banner").textContent).toContain("Invalid layout override");
   act(() => emitReload({
     kind: "reloaded", changed_paths: ["teams.yaml"],
     snapshot: { ...snapshot, codeowners: { status: "unavailable", message: "Missing github_team" } },

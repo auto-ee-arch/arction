@@ -88,12 +88,11 @@ describe("Manage Communication Ports Modal (Batch Add + Table + Duplicate)", () 
       name: /manage communication ports/i,
     });
 
-    // Accidental backdrop click and Escape do NOT close the modal
+    // Accidental backdrop click does NOT close the modal
     const backdrop = container.querySelector(
       ".arction-modal-backdrop",
     ) as HTMLElement;
     fireEvent.click(backdrop);
-    fireEvent.keyDown(window, { key: "Escape" });
     expect(
       screen.getByRole("dialog", { name: /manage communication ports/i }),
     ).toBeTruthy();

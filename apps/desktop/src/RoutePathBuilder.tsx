@@ -5,6 +5,7 @@ import { parseList } from "./authoringFields";
 export interface RoutePathBuilderProps {
   model: PagesModelBundle;
   label?: string;
+  yamlKey?: string;
   value: string;
   busy?: boolean;
   required?: boolean;
@@ -13,7 +14,8 @@ export interface RoutePathBuilderProps {
 
 export function RoutePathBuilder({
   model,
-  label = "path (ordered Networks / Links)",
+  label = "Route Path (ordered Networks / Links)",
+  yamlKey = "path",
   value,
   busy = false,
   required = true,
@@ -56,11 +58,22 @@ export function RoutePathBuilder({
   };
 
   return (
-    <div className="arction-route-builder">
+    <div className="arction-route-builder" data-yaml-key={yamlKey}>
       <span
-        className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}
+        className="arction-authoring-field__head"
+        title={yamlKey ? `YAML field: ${yamlKey}` : undefined}
       >
-        {label}
+        <span
+          className={`arction-authoring-field__label${required ? " arction-authoring-field__label--required" : ""}`}
+        >
+          {label}
+        </span>
+        {yamlKey && (
+          <>
+            {" "}
+            <code className="arction-authoring-field__yaml-key">{yamlKey}</code>
+          </>
+        )}
       </span>
 
       {hops.length === 0 ? (

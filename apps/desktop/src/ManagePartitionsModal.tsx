@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import {
   collectOtherEntityIds,
   nextPartitionDraft,
   parsePartitionDrafts,
+  partitionsEqual,
   type PartitionDraft,
 } from "./partitionHelpers";
 
@@ -33,6 +35,15 @@ export function ManagePartitionsModal({
   const [submitting, setSubmitting] = useState(false);
 
   const isBusy = busy || submitting;
+  const isDirty = useMemo(
+    () => !partitionsEqual(drafts, initialDrafts),
+    [drafts, initialDrafts],
+  );
+  const closeGuard = useModalCloseGuard({
+    isDirty,
+    busy: isBusy,
+    onClose,
+  });
 
   const otherEntityIds = useMemo(
     () => collectOtherEntityIds(model, nodeId),
@@ -123,11 +134,18 @@ export function ManagePartitionsModal({
             className="arction-inspector__close"
             aria-label="Close partition manager"
             disabled={isBusy}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             ×
           </button>
         </div>
+
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={isBusy}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
 
         <div className="arction-table-modal__wrap">
           {drafts.length === 0 ? (
@@ -273,7 +291,7 @@ export function ManagePartitionsModal({
               type="button"
               className="arction-desktop-btn arction-desktop-btn--secondary"
               disabled={isBusy}
-              onClick={onClose}
+              onClick={closeGuard.requestClose}
             >
               Cancel
             </button>

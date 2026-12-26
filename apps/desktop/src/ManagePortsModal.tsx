@@ -9,11 +9,13 @@ import {
   portPhyOptions,
   portTechnologyOptions,
 } from "./communicationCatalog";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import {
   duplicatePort,
   generateBatchPorts,
   nextPortNumber,
   parsePorts,
+  portsEqual,
   updatePortField,
 } from "./portHelpers";
 
@@ -72,6 +74,15 @@ export function ManagePortsModal({
   const [submitting, setSubmitting] = useState(false);
 
   const isBusy = busy || submitting;
+  const isDirty = useMemo(
+    () => !portsEqual(draftPorts, initialDraftPorts),
+    [draftPorts, initialDraftPorts],
+  );
+  const closeGuard = useModalCloseGuard({
+    isDirty,
+    busy: isBusy,
+    onClose,
+  });
   const batchPhyOptions = phyStandardsForTechnology(batchForm.technology);
 
   const savedPortById = useMemo(() => {
@@ -207,11 +218,18 @@ export function ManagePortsModal({
             className="arction-inspector__close"
             aria-label="Close port manager"
             disabled={isBusy}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             ×
           </button>
         </div>
+
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={isBusy}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
 
         <section className="arction-ports-batch" aria-label="Batch Add Ports">
           <div className="arction-ports-batch__title">Batch Add Ports</div>

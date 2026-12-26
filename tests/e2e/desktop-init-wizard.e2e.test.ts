@@ -80,16 +80,21 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       );
       await wizard.getByRole("button", { name: "Next" }).click();
 
-      // Step 2: Teams & Domains with ADAS preset
+      // Step 2: Teams & Domains with ADAS preset (default @org/ placeholder shows soft warning)
+      await wizard.getByRole("status").filter({ hasText: /@org\// }).waitFor();
       await wizard.getByRole("button", { name: "+ ADAS" }).click();
       await wizard.getByRole("button", { name: "Next" }).click();
 
-      // Step 3: PowerModes, Budgets & Companion Files
+      // Step 3: PowerModes, Budgets (including collapsible Per-PowerMode Thresholds) & Companion Files
+      await wizard.getByRole("button", { name: /Per-PowerMode Thresholds/i }).click();
+      await wizard.getByLabel("sleep Warning (%)").fill("55");
+      await wizard.getByLabel("sleep Error (%)").fill("75");
       await wizard.getByLabel(/\.gitignore/i).check();
       await wizard.getByRole("button", { name: "Next" }).click();
 
-      // Step 4: Initial Physical Backbone (pre-populated for minimal)
+      // Step 4: Initial Physical Backbone (pre-populated for minimal with Domain column)
       expect(await wizard.getByLabel("Node 1 ID").inputValue()).toBe("node-ccu");
+      expect(await wizard.getByLabel("Node 2 Domain").inputValue()).toBe("domain-platform");
       expect(await wizard.getByLabel("Network 1 ID").inputValue()).toBe(
         "net-canfd-front",
       );
@@ -135,15 +140,36 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       );
       expect(fs.existsSync(path.join(projectDir, ".gitignore"))).toBe(true);
 
-      // Passes arction-cli check with zero errors & zero warnings
+      // Passes arction-cli check with zero errors & zero warnings, 2 functions, 2 allocations, and live cross-node link utilization
       const checkOut = JSON.parse(
         execFileSync(cliBin, ["check", projectDir, "--format", "json"], {
           encoding: "utf-8",
         }),
-      ) as { status: string; summary: { errors: number; warnings: number } };
+      ) as {
+        status: string;
+        summary: {
+          errors: number;
+          warnings: number;
+          entities: { functions: number; function_allocations: number };
+        };
+        budgets: {
+          network: {
+            links: Record<string, { peak_mbps: number; peak_utilization_pct: number | null }>;
+          };
+        };
+      };
       expect(checkOut.status).toBe("ok");
       expect(checkOut.summary.errors).toBe(0);
       expect(checkOut.summary.warnings).toBe(0);
+      expect(checkOut.summary.entities.functions).toBe(2);
+      expect(checkOut.summary.entities.function_allocations).toBe(2);
+      expect(checkOut.budgets.network.links["link-ccu-zone-front"].peak_mbps).toBeGreaterThan(0);
+      expect(
+        checkOut.budgets.network.links["link-ccu-zone-front"].peak_utilization_pct ?? 0,
+      ).toBeGreaterThan(0);
+      expect(fs.readFileSync(path.join(projectDir, "arction.yaml"), "utf-8")).toContain(
+        "sleep:",
+      );
 
       // Re-running wizard on existing directory detects arction.yaml conflict and blocks overwrite
       const originalManifest = fs.readFileSync(
@@ -167,10 +193,13 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .getByRole("button", { name: "Create & Open Project" })
           .isDisabled(),
       ).toBe(true);
-      // Clicking outside the wizard modal does not close it; only the × button exits
+      // Clicking outside the wizard modal does not close it; closing a dirty wizard prompts before discarding
       await page.mouse.click(10, 10);
       await conflictWizard.waitFor({ state: "visible" });
       await conflictWizard.getByRole("button", { name: "Close wizard" }).click();
+      const discardPrompt = conflictWizard.getByTestId("modal-discard-confirm");
+      await discardPrompt.waitFor();
+      await discardPrompt.getByRole("button", { name: "Discard Changes" }).click();
       await conflictWizard.waitFor({ state: "detached" });
       expect(
         fs.readFileSync(path.join(projectDir, "arction.yaml"), "utf-8"),
@@ -235,27 +264,30 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         "main",
       );
 
-      // Setup Guide auto-opens with 2 / 7 complete (Governance + Zero Errors)
+      // Setup Guide auto-opens with 1 / 7 complete (Governance only; Zero Errors requires non-empty model)
       const guide = page.getByTestId("setup-guide");
       await guide.waitFor();
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
-      ).toContain("2 / 7");
+      ).toContain("1 / 7");
 
       await guide.getByRole("button", { name: "Collapse Setup Guide" }).click();
-      const compact = guide.getByRole("button", { name: /2\/7 complete · Next: Physical Nodes/ });
+      const compact = guide.getByRole("button", { name: /1\/7 complete · Next: Physical Nodes/ });
       expect((await compact.boundingBox())!.height).toBeLessThan(40);
       await compact.click();
 
-      // Helper to fill & submit entity creation modal
+      // Helper to fill & submit entity creation modal (matches human-readable or YAML key labels)
       const submitCreate = async (
         modalName: string,
-        fields: Array<[string, string, "fill" | "select"]>,
+        fields: Array<[string | RegExp, string, "fill" | "select"]>,
       ) => {
         const dialog = page.getByRole("dialog", { name: modalName });
         await dialog.waitFor();
         for (const [label, value, kind] of fields) {
-          const control = dialog.getByLabel(label, { exact: true });
+          const control =
+            typeof label === "string"
+              ? dialog.getByLabel(label, { exact: true })
+              : dialog.getByLabel(label);
           if (kind === "select") {
             await control.selectOption(value);
           } else {
@@ -268,29 +300,42 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
 
       // Step 1 (Governance): add ADAS Team & ADAS Domain via Setup Guide quick buttons
       await guide.getByRole("button", { name: "+ Team" }).click();
+      expect(
+        await page.getByRole("dialog", { name: "Create Team" }).getByLabel("ID", { exact: true }).inputValue(),
+      ).toBe("team-1");
       await submitCreate("Create Team", [
-        ["id", "team-adas", "fill"],
-        ["name", "ADAS Team", "fill"],
-        ["github_team", "@org/adas", "fill"],
+        ["ID", "team-adas", "fill"],
+        ["Name", "ADAS Team", "fill"],
+        [/github_team/i, "@org/adas", "fill"],
       ]);
       await guide.getByRole("button", { name: "+ Domain" }).click();
       await submitCreate("Create Domain", [
-        ["id", "domain-adas", "fill"],
-        ["name", "ADAS", "fill"],
-        ["default_owner", "team-adas", "select"],
+        ["ID", "domain-adas", "fill"],
+        ["Name", "ADAS", "fill"],
+        [/default_owner/i, "team-adas", "select"],
       ]);
 
-      // Step 2 (Physical Nodes): click milestone -> switches to Communication & creates two Nodes
+      // Step 2 (Physical Nodes): click milestone -> switches to Communication & creates Node 1 (checks dynamic Owner inheritance)
       await guide.getByTestId("setup-step-nodes").click();
+      const firstNodeDialog = page.getByRole("dialog", { name: "Create Node" });
+      expect(await firstNodeDialog.getByLabel("ID", { exact: true }).inputValue()).toBe("node-1");
+      await firstNodeDialog.getByLabel("Domain", { exact: true }).selectOption("domain-adas");
+      expect(
+        await firstNodeDialog
+          .getByLabel("Owner", { exact: true })
+          .locator("option")
+          .first()
+          .textContent(),
+      ).toBe("(inherit: domain-adas → team-adas)");
       await submitCreate("Create Node", [
-        ["id", "node-hpc", "fill"],
-        ["name", "Central HPC", "fill"],
-        ["kind", "central_compute", "select"],
-        ["domain", "domain-adas", "select"],
-        ["voltage_v", "12", "fill"],
+        ["ID", "node-hpc", "fill"],
+        ["Name", "Central HPC", "fill"],
+        ["Kind", "central_compute", "select"],
+        ["Domain", "domain-adas", "select"],
+        [/voltage_v/i, "12", "fill"],
         ["power_w (normal)", "30", "fill"],
-        ["cpu_cores", "8", "fill"],
-        ["ram_mb", "8192", "fill"],
+        [/cpu_cores/i, "8", "fill"],
+        [/ram_mb/i, "8192", "fill"],
       ]);
       await page.waitForFunction(() =>
         document
@@ -298,35 +343,36 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           ?.textContent?.includes("3 / 7"),
       );
 
-      await page.getByRole("button", { name: "+ Add Node" }).click();
+      // Step 3 (Communication) with only 1 Node and 0 Bus Networks guides creating a 2nd Node before Create Link
+      await guide.getByTestId("setup-step-communication").click();
       await submitCreate("Create Node", [
-        ["id", "node-radar", "fill"],
-        ["name", "Front Radar", "fill"],
-        ["kind", "sensor", "select"],
-        ["domain", "domain-adas", "select"],
-        ["voltage_v", "12", "fill"],
+        ["ID", "node-radar", "fill"],
+        ["Name", "Front Radar", "fill"],
+        ["Kind", "sensor", "select"],
+        ["Domain", "domain-adas", "select"],
+        [/voltage_v/i, "12", "fill"],
         ["power_w (normal)", "6", "fill"],
-        ["cpu_cores", "2", "fill"],
-        ["ram_mb", "512", "fill"],
+        [/cpu_cores/i, "2", "fill"],
+        [/ram_mb/i, "512", "fill"],
       ]);
 
       // Step 3 (Communication): Bus Network (CAN-FD) + direct Ethernet Link via Setup Guide
       await guide.getByRole("button", { name: "+ Bus Network" }).click();
       await submitCreate("Create Network", [
-        ["id", "net-canfd-front", "fill"],
-        ["name", "Front CAN-FD Bus", "fill"],
-        ["technology", "can_fd", "select"],
-        ["max_bandwidth_mbps", "5", "fill"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "net-canfd-front", "fill"],
+        ["Name", "Front CAN-FD Bus", "fill"],
+        ["Technology", "can_fd", "select"],
+        [/max_bandwidth_mbps/i, "5", "fill"],
+        ["Domain", "domain-adas", "select"],
       ]);
       await guide.getByTestId("setup-step-communication").click();
       await submitCreate("Create Link", [
-        ["id", "link-radar-hpc", "fill"],
-        ["name", "Radar to HPC", "fill"],
-        ["from_node", "node-radar", "select"],
-        ["to_node", "node-hpc", "select"],
-        ["max_bandwidth_mbps", "100", "fill"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "link-radar-hpc", "fill"],
+        ["Name", "Radar to HPC", "fill"],
+        [/from_node/i, "node-radar", "select"],
+        [/to_node/i, "node-hpc", "select"],
+        [/max_bandwidth_mbps/i, "100", "fill"],
+        ["Domain", "domain-adas", "select"],
       ]);
       await page.waitForFunction(() =>
         document
@@ -342,23 +388,23 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .getAttribute("aria-selected"),
       ).toBe("true");
       await submitCreate("Create PowerRail", [
-        ["id", "rail-12v", "fill"],
-        ["name", "12V Primary Rail", "fill"],
-        ["voltage_v", "12", "fill"],
-        ["max_current_a", "100", "fill"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "rail-12v", "fill"],
+        ["Name", "12V Primary Rail", "fill"],
+        [/voltage_v/i, "12", "fill"],
+        [/Max Current \(A\)/i, "100", "fill"],
+        ["Domain", "domain-adas", "select"],
       ]);
       await guide.getByTestId("setup-step-power").click();
       const chDialog = page.getByRole("dialog", { name: "Create PowerChannel" });
       await chDialog.waitFor();
-      await chDialog.getByLabel("id", { exact: true }).fill("ch-adas");
-      await chDialog.getByLabel("name", { exact: true }).fill("ADAS Supply");
-      await chDialog.getByLabel("source", { exact: true }).selectOption("rail-12v");
+      await chDialog.getByLabel("ID", { exact: true }).fill("ch-adas");
+      await chDialog.getByLabel("Name", { exact: true }).fill("ADAS Supply");
+      await chDialog.getByLabel("Source", { exact: true }).selectOption("rail-12v");
       await chDialog.getByRole("checkbox", { name: /node-hpc/ }).check();
-      await chDialog.getByLabel("Search targets").fill("radar");
+      await chDialog.getByLabel("Search Targets").fill("radar");
       await chDialog.getByRole("checkbox", { name: /node-radar/ }).check();
-      await chDialog.getByLabel("max_current_a", { exact: true }).fill("20");
-      await chDialog.getByLabel("domain", { exact: true }).selectOption("domain-adas");
+      await chDialog.getByLabel(/Max Current \(A\)/i).fill("20");
+      await chDialog.getByLabel("Domain", { exact: true }).selectOption("domain-adas");
       await chDialog.getByRole("button", { name: "Create", exact: true }).click();
       await chDialog.waitFor({ state: "detached" });
       await page.waitForFunction(() =>
@@ -367,7 +413,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           ?.textContent?.includes("5 / 7"),
       );
 
-      // Step 5 (Logical): 2 LogicalFunctions + 1 Interface via Setup Guide
+      // Step 5 (Logical): 2 LogicalFunctions (Step 5 keeps + LogicalFunction primary while < 2 exist) + 1 Interface
       await guide.getByTestId("setup-step-logical").click();
       expect(
         await page
@@ -375,32 +421,34 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .getAttribute("aria-selected"),
       ).toBe("true");
       await submitCreate("Create LogicalFunction", [
-        ["id", "fn-perception", "fill"],
-        ["name", "Perception", "fill"],
-        ["domain", "domain-adas", "select"],
-        ["cpu_cores", "2", "fill"],
-        ["ram_mb", "1024", "fill"],
+        ["ID", "fn-perception", "fill"],
+        ["Name", "Perception", "fill"],
+        ["Domain", "domain-adas", "select"],
+        [/cpu_cores/i, "2", "fill"],
+        [/ram_mb/i, "1024", "fill"],
       ]);
-      await page.getByRole("button", { name: "+ Add LogicalFunction" }).click();
-      await submitCreate("Create LogicalFunction", [
-        ["id", "fn-radar-drv", "fill"],
-        ["name", "Radar Driver", "fill"],
-        ["domain", "domain-adas", "select"],
-        ["cpu_cores", "0.5", "fill"],
-        ["ram_mb", "128", "fill"],
-      ]);
+      // Clicking Milestone 5 with 1 LogicalFunction still opens Create LogicalFunction
       await guide.getByTestId("setup-step-logical").click();
-      const consumers = page.getByRole("dialog").getByRole("group", { name: "consumers" });
+      await submitCreate("Create LogicalFunction", [
+        ["ID", "fn-radar-drv", "fill"],
+        ["Name", "Radar Driver", "fill"],
+        ["Domain", "domain-adas", "select"],
+        [/cpu_cores/i, "0.5", "fill"],
+        [/ram_mb/i, "128", "fill"],
+      ]);
+      // Now with 2 LogicalFunctions, clicking Milestone 5 opens Create Interface
+      await guide.getByTestId("setup-step-logical").click();
+      const consumers = page.getByRole("dialog").getByRole("group", { name: "Consumers" });
       await consumers.getByRole("checkbox", { name: /fn-radar-drv/ }).uncheck();
       await consumers.getByRole("checkbox", { name: /fn-perception/ }).check();
       await submitCreate("Create Interface", [
-        ["id", "if-tracks", "fill"],
-        ["name", "Radar Tracks", "fill"],
-        ["kind", "service", "select"],
-        ["producer", "fn-radar-drv", "select"],
-        ["avg_mbps", "10", "fill"],
-        ["peak_mbps", "20", "fill"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "if-tracks", "fill"],
+        ["Name", "Radar Tracks", "fill"],
+        ["Kind", "service", "select"],
+        ["Producer", "fn-radar-drv", "select"],
+        [/avg_mbps/i, "10", "fill"],
+        [/peak_mbps/i, "20", "fill"],
+        ["Domain", "domain-adas", "select"],
       ]);
       await page.waitForFunction(() =>
         document
@@ -416,17 +464,17 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .getAttribute("aria-selected"),
       ).toBe("true");
       await submitCreate("Create Allocation", [
-        ["id", "alloc-perception", "fill"],
-        ["LogicalFunction", "fn-perception", "select"],
-        ["Target Node", "node-hpc", "select"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "alloc-perception", "fill"],
+        [/LogicalFunction/i, "fn-perception", "select"],
+        [/Target Node/i, "node-hpc", "select"],
+        ["Domain", "domain-adas", "select"],
       ]);
       await page.getByRole("button", { name: "+ Add Allocation" }).click();
-      expect(await page.getByRole("dialog").getByLabel("LogicalFunction").inputValue()).toBe("fn-radar-drv");
+      expect(await page.getByRole("dialog").getByLabel(/LogicalFunction/i).inputValue()).toBe("fn-radar-drv");
       await submitCreate("Create Allocation", [
-        ["id", "alloc-radar", "fill"],
-        ["Target Node", "node-radar", "select"],
-        ["domain", "domain-adas", "select"],
+        ["ID", "alloc-radar", "fill"],
+        [/Target Node/i, "node-radar", "select"],
+        ["Domain", "domain-adas", "select"],
       ]);
 
       await page.waitForFunction(() =>
@@ -434,6 +482,14 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           .querySelector('[data-testid="setup-guide-progress"]')
           ?.textContent?.includes("7 / 7"),
       );
+
+      // Step 7 (Zero Errors): collapse Details dock, click Milestone 7 -> reopens Details dock & reveals Diagnostics in Budget
+      const detailsBtn = page.getByRole("button", { name: "Details", exact: true });
+      await detailsBtn.click();
+      expect(await detailsBtn.getAttribute("aria-expanded")).toBe("false");
+      await guide.getByTestId("setup-step-validation").click();
+      await page.getByTestId("diagnostics-section").waitFor({ state: "visible" });
+      expect(await detailsBtn.getAttribute("aria-expanded")).toBe("true");
 
       // Verify arction-cli check passes with zero errors & zero warnings
       const checkOut = JSON.parse(

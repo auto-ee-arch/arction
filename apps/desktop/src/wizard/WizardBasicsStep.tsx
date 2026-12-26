@@ -1,22 +1,40 @@
 import type { Dispatch, SetStateAction } from "react";
-import { deriveProjectId, type InitWizardState } from "../initWizardState";
+import {
+  deriveProjectId,
+  isValidSlugId,
+  type InitWizardState,
+} from "../initWizardState";
 import type { InitTemplate } from "../ipc";
 
 export interface WizardBasicsStepProps {
   state: InitWizardState;
   resolvedTargetDir: string;
+  browseError?: string | null;
+  pendingBlankSwitch?: boolean;
   setState: Dispatch<SetStateAction<InitWizardState>>;
   onBrowse: () => void;
+  onClearBrowseError?: () => void;
   onTemplateChange: (template: InitTemplate) => void;
+  onConfirmBlankSwitch?: (mode: "clear" | "keep") => void;
+  onCancelBlankSwitch?: () => void;
 }
 
 export function WizardBasicsStep({
   state,
   resolvedTargetDir,
+  browseError = null,
+  pendingBlankSwitch = false,
   setState,
   onBrowse,
+  onClearBrowseError,
   onTemplateChange,
+  onConfirmBlankSwitch,
+  onCancelBlankSwitch,
 }: WizardBasicsStepProps) {
+  const trimmedProjectId = state.projectId.trim();
+  const projectIdInvalid =
+    trimmedProjectId.length > 0 && !isValidSlugId(trimmedProjectId);
+
   return (
     <div className="arction-wizard-section">
       <div className="arction-wizard-row-inline">
@@ -31,6 +49,7 @@ export function WizardBasicsStep({
             value={state.targetDir}
             onChange={(e) => {
               const val = e.target.value;
+              onClearBrowseError?.();
               setState((prev) => {
                 const next = { ...prev, targetDir: val };
                 return { ...next, projectId: deriveProjectId(next) };
@@ -46,6 +65,12 @@ export function WizardBasicsStep({
           Browse…
         </button>
       </div>
+
+      {browseError && (
+        <div className="arction-authoring-error" role="alert">
+          {browseError}
+        </div>
+      )}
 
       <label className="arction-authoring-field">
         <span className="arction-authoring-field__label">
@@ -95,6 +120,8 @@ export function WizardBasicsStep({
           <input
             type="text"
             aria-label="Project ID"
+            aria-invalid={projectIdInvalid || undefined}
+            className={projectIdInvalid ? "arction-wizard-input--invalid" : undefined}
             placeholder="next-gen-vehicle-ee"
             value={state.projectId}
             onChange={(e) =>
@@ -107,6 +134,12 @@ export function WizardBasicsStep({
           />
         </label>
       </div>
+
+      {projectIdInvalid && (
+        <div className="arction-authoring-error" role="alert">
+          Project ID &apos;{trimmedProjectId}&apos; must be a valid slug (lowercase letters, digits, &apos;-&apos;, &apos;_&apos;).
+        </div>
+      )}
 
       <label className="arction-authoring-field">
         <span className="arction-authoring-field__label">
@@ -137,7 +170,7 @@ export function WizardBasicsStep({
             <span>
               <strong>Minimal Starter</strong>
               <small>
-                Connected 4-layer baseline (CCU, Front Zone, Direct Ethernet Link, Front CAN-FD Bus, 12V Rail, starter function &amp; allocation) with zero warnings.
+                Connected 4-layer baseline (CCU, Front Zone, Direct Ethernet Link with live cross-node routing, Front CAN-FD Bus, 12V Rail, starter functions &amp; allocations) with zero warnings.
               </small>
             </span>
           </label>
@@ -157,6 +190,41 @@ export function WizardBasicsStep({
             </span>
           </label>
         </div>
+        {pendingBlankSwitch && (
+          <div
+            className="arction-wizard-warning-box arction-wizard-confirm-box"
+            role="status"
+            data-testid="wizard-template-switch-confirm"
+          >
+            <div>
+              You customized the physical backbone in Step 4. Switch to Blank by
+              clearing those entities or keeping them?
+            </div>
+            <div className="arction-authoring-section__quick-actions">
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
+                onClick={() => onConfirmBlankSwitch?.("clear")}
+              >
+                Clear to Blank
+              </button>
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--sm"
+                onClick={() => onConfirmBlankSwitch?.("keep")}
+              >
+                Keep Physical Backbone
+              </button>
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+                onClick={onCancelBlankSwitch}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </fieldset>
     </div>
   );

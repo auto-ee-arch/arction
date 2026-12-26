@@ -321,14 +321,16 @@ describe("New Project 5-Step Initialization Wizard", () => {
     expect(initProject).not.toHaveBeenCalled();
   });
 
-  it("does not close on backdrop click or Escape key and only exits when explicitly closed via the close button", () => {
+  it("ignores backdrop clicks, closes immediately on Escape/× when clean, and prompts before discarding unsaved edits", () => {
     const { backend } = createWizardTestBackend();
     const { container } = render(<App backend={backend} />);
 
     fireEvent.click(
       screen.getAllByRole("button", { name: /new project/i })[0],
     );
-    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    expect(
+      screen.getByRole("dialog", { name: /new architecture project/i }),
+    ).toBeTruthy();
     const backdrop = container.querySelector(".arction-modal-backdrop") as HTMLElement;
     expect(backdrop).toBeTruthy();
 
@@ -338,14 +340,35 @@ describe("New Project 5-Step Initialization Wizard", () => {
       screen.getByRole("dialog", { name: /new architecture project/i }),
     ).toBeTruthy();
 
-    // Pressing Escape must NOT accidentally close the wizard
+    // Pressing Escape when clean closes immediately
     fireEvent.keyDown(window, { key: "Escape" });
     expect(
-      screen.getByRole("dialog", { name: /new architecture project/i }),
-    ).toBeTruthy();
+      screen.queryByRole("dialog", { name: /new architecture project/i }),
+    ).toBeNull();
 
-    // Explicitly clicking the × close button exits the wizard
-    fireEvent.click(within(dialog).getByRole("button", { name: /close wizard/i }));
+    // Reopen, make an edit, then verify Escape and × both prompt before discarding
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /new project/i })[0],
+    );
+    const dirtyDialog = screen.getByRole("dialog", {
+      name: /new architecture project/i,
+    });
+    fireEvent.change(within(dirtyDialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/dirty-wizard" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(dirtyDialog).getByTestId("modal-discard-confirm")).toBeTruthy();
+    fireEvent.click(
+      within(dirtyDialog).getByRole("button", { name: /keep editing/i }),
+    );
+    expect(within(dirtyDialog).queryByTestId("modal-discard-confirm")).toBeNull();
+
+    fireEvent.click(
+      within(dirtyDialog).getByRole("button", { name: /close wizard/i }),
+    );
+    fireEvent.click(
+      within(dirtyDialog).getByRole("button", { name: /discard changes/i }),
+    );
     expect(
       screen.queryByRole("dialog", { name: /new architecture project/i }),
     ).toBeNull();
@@ -463,5 +486,216 @@ describe("New Project 5-Step Initialization Wizard", () => {
     expect(req.power_rails?.[1].max_power_w).toBeNull();
     // Empty voltage on rail 1 must NOT silently coerce to 12V
     expect(req.power_rails?.[0].voltage_v).toBe(0);
+  });
+
+  it("displays Step 1 directory-picker errors inline and confirms Clear to Blank vs Keep Physical Backbone when switching from minimal after customizing Step 4", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    backend.pickProjectDirectory = vi.fn(async () => {
+      throw new Error("Native folder dialog cancelled by OS policy");
+    });
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+
+    // Directory picker error shows immediately inline on Step 1
+    fireEvent.click(within(dialog).getByRole("button", { name: /browse/i }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "Native folder dialog cancelled by OS policy",
+    );
+
+    // Fill Target Directory, customize Step 4, then return to Step 1 and switch minimal -> blank
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/switch-template-test" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /4\s*initial physical backbone/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("Node 1 Name"), {
+      target: { value: "Custom HPC" },
+    });
+
+    // Return to Step 1 and select Blank -> prompts Clear to Blank vs Keep Physical Backbone
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /1\s*basics & location/i }),
+    );
+    fireEvent.click(within(dialog).getByLabelText(/blank/i));
+
+    const confirmBox = within(dialog).getByTestId("wizard-template-switch-confirm");
+    expect(within(confirmBox).getByRole("button", { name: /clear to blank/i })).toBeTruthy();
+    expect(
+      within(confirmBox).getByRole("button", { name: /keep physical backbone/i }),
+    ).toBeTruthy();
+
+    // First choose Keep Physical Backbone -> switches to blank while preserving customized node
+    fireEvent.click(
+      within(confirmBox).getByRole("button", { name: /keep physical backbone/i }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /4\s*initial physical backbone/i }),
+    );
+    expect(within(dialog).getByDisplayValue("Custom HPC")).toBeTruthy();
+
+    // Switch back to minimal, then switch to blank and choose Clear to Blank -> clears backbone
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /1\s*basics & location/i }),
+    );
+    fireEvent.click(within(dialog).getByLabelText(/minimal/i));
+    fireEvent.click(within(dialog).getByLabelText(/blank/i));
+    const confirmBox2 = within(dialog).getByTestId("wizard-template-switch-confirm");
+    fireEvent.click(
+      within(confirmBox2).getByRole("button", { name: /clear to blank/i }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalled();
+    });
+    const req = previewInitProject.mock.calls.at(-1)![0];
+    expect(req.template).toBe("blank");
+    expect(req.nodes).toBeUndefined();
+  });
+
+  it("warns softly on placeholder @org/ handles, validates slugs/handles/thresholds inline on Steps 2-3, and supports collapsible per-PowerMode thresholds", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/wizard-validation" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
+
+    // Step 2: soft placeholder warning for default @org/ee-architecture when CODEOWNERS is enabled
+    expect(within(dialog).getByRole("status").textContent).toMatch(/@org\//i);
+
+    // Inline validation for invalid slug ID and invalid GitHub handle
+    fireEvent.change(within(dialog).getByLabelText("Team 1 ID"), {
+      target: { value: "Bad Team!" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Team 1 GitHub Team"), {
+      target: { value: "bad handle#1" },
+    });
+    const step2Alert = within(dialog).getByRole("alert");
+    expect(step2Alert.textContent).toMatch(/slug/i);
+    expect(step2Alert.textContent).toMatch(/github/i);
+
+    // Fix Team 1 with a real org handle -> both error and soft @org/ warning clear
+    fireEvent.change(within(dialog).getByLabelText("Team 1 ID"), {
+      target: { value: "team-arch" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Team 1 GitHub Team"), {
+      target: { value: "@acme/ee-arch" },
+    });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).queryByRole("status")).toBeNull();
+
+    // Step 3: inline threshold validation (warning_pct <= error_pct) + collapsible Per-PowerMode Thresholds
+    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
+    fireEvent.change(within(dialog).getByLabelText("Network Warning (%)"), {
+      target: { value: "90" },
+    });
+    expect(within(dialog).getByRole("alert").textContent).toMatch(/warning.*error|<=|network/i);
+    fireEvent.change(within(dialog).getByLabelText("Network Warning (%)"), {
+      target: { value: "70" },
+    });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    // Expand collapsible Per-PowerMode Thresholds and configure dedicated sleep limits
+    const toggleBtn = within(dialog).getByRole("button", {
+      name: /per-powermode thresholds/i,
+    });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.change(within(dialog).getByLabelText("sleep Warning (%)"), {
+      target: { value: "75" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("sleep Error (%)"), {
+      target: { value: "60" },
+    });
+    expect(within(dialog).getByRole("alert").textContent).toMatch(/sleep/i);
+
+    fireEvent.change(within(dialog).getByLabelText("sleep Warning (%)"), {
+      target: { value: "50" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("sleep Error (%)"), {
+      target: { value: "75" },
+    });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalled();
+    });
+    const req = previewInitProject.mock.calls.at(-1)![0];
+    expect(req.budgets?.power?.modes).toEqual({
+      sleep: { warning_pct: 50, error_pct: 75 },
+    });
+  });
+
+  it("supports Domain selection per Step 4 entity and omits default compute_capacity for non-compute Node kinds", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/step4-domains-and-kinds" },
+    });
+
+    // Step 2: add ADAS domain alongside Platform
+    fireEvent.click(within(dialog).getByRole("button", { name: /^next$/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ adas/i }));
+
+    // Step 4: assign domain-adas to Node 2, Network 1, PowerRail 1; add a switch Node and a sensor Node
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /4\s*initial physical backbone/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("Node 2 Domain"), {
+      target: { value: "domain-adas" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Network 1 Domain"), {
+      target: { value: "domain-adas" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("PowerRail 1 Domain"), {
+      target: { value: "domain-adas" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ add node/i }));
+    fireEvent.change(within(dialog).getByLabelText("Node 3 Kind"), {
+      target: { value: "switch" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ add node/i }));
+    fireEvent.change(within(dialog).getByLabelText("Node 4 Kind"), {
+      target: { value: "sensor" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Node 4 Domain"), {
+      target: { value: "domain-adas" },
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalled();
+    });
+    const req = previewInitProject.mock.calls.at(-1)![0];
+    expect(req.nodes?.[1].domain).toBe("domain-adas");
+    expect(req.networks?.[0].domain).toBe("domain-adas");
+    expect(req.power_rails?.[0].domain).toBe("domain-adas");
+    // Non-compute kinds (switch, sensor) must omit default compute_capacity
+    expect(req.nodes?.[2].kind).toBe("switch");
+    expect(req.nodes?.[2].compute_capacity).toBeNull();
+    expect(req.nodes?.[3].kind).toBe("sensor");
+    expect(req.nodes?.[3].compute_capacity).toBeNull();
+    // Compute kinds retain their compute_capacity
+    expect(req.nodes?.[0].compute_capacity).not.toBeNull();
   });
 });

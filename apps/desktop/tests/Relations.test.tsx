@@ -15,8 +15,12 @@ function form(model: ReturnType<typeof createFixtureBundle>, draft: EntityDraftS
   return save;
 }
 
-const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement | HTMLSelectElement;
-const change = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const field = (label: string | RegExp) =>
+  screen.getByLabelText(typeof label === "string" ? new RegExp(`\\b${label}\\b`, "i") : label) as
+    | HTMLInputElement
+    | HTMLSelectElement;
+const change = (label: string | RegExp, value: string) =>
+  fireEvent.change(field(label), { target: { value } });
 
 async function saveChanges() {
   fireEvent.click(screen.getByText("Save Changes"));
@@ -60,11 +64,11 @@ it("defaults to an unallocated function and requires a partition only on partiti
 
 it("filters targets without losing selections and removes a new power source from its targets", async () => {
   const save = form(createFixtureBundle(), "ch-ccu");
-  const targets = within(screen.getByRole("group", { name: "targets" }));
-  change("Search targets", "RADAR");
+  const targets = within(screen.getByRole("group", { name: /^targets$/i }));
+  change(/^search targets$/i, "RADAR");
   expect(targets.queryByRole("checkbox", { name: /node-ccu/ })).toBeNull();
   fireEvent.click(targets.getByRole("checkbox", { name: /node-front-radar/ }));
-  change("Search targets", "");
+  change(/^search targets$/i, "");
   expect((targets.getByRole("checkbox", { name: /node-ccu/ }) as HTMLInputElement).checked).toBe(true);
   change("source", "node-ccu");
   expect(targets.queryByRole("checkbox", { name: /node-ccu/ })).toBeNull();
@@ -88,7 +92,7 @@ it("switches Signal modes, validating overhead and removing incompatible saved r
   expect(screen.getByRole("alert").textContent).toContain(">= 1.0");
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("Explicit Bandwidth"));
-  expect(screen.queryByLabelText("payload_bytes")).toBeNull();
+  expect(screen.queryByLabelText(/payload_bytes/i)).toBeNull();
   change("bandwidth_mbps", "4");
   await saveChanges();
   expect(save).toHaveBeenCalledWith(iface.id, expect.arrayContaining([
@@ -197,7 +201,7 @@ it("repairs a saved PowerChannel self-reference by checking a valid target", asy
   const model = createFixtureBundle();
   Object.assign(model.model.power_channels[0], { source: "node-ccu", targets: ["node-ccu"] });
   const save = form(model, "ch-ccu");
-  const targets = within(screen.getByRole("group", { name: "targets" }));
+  const targets = within(screen.getByRole("group", { name: /^targets$/i }));
   expect(targets.queryByRole("checkbox", { name: /node-ccu/ })).toBeNull();
   fireEvent.click(targets.getByRole("checkbox", { name: /node-front-radar/ }));
   await saveChanges();

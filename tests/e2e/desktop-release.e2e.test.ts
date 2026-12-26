@@ -99,7 +99,7 @@ it("keeps the release tag on assets while supplying Tauri a compatible version",
         fs.writeFileSync(path.join(dir, `Desktop.${ext}`), target);
       }
       for (const [tag, expected] of [
-        ["v1.2", "1.2.0"], ["1.2", "1.2.0"], ["v1.2.3", "1.2.3"], ["v1.2.3-rc.1", "1.2.3"], ["vnext", undefined],
+        ["v1.2", "1.2.0"], ["1.2", "1.2.0"], ["v1.2.3", "1.2.3"], ["v1.2.3-rc.1", "1.2.3"], ["vnext", undefined], ["main-abcdef1", undefined],
       ]) {
         const expectedAssetTag = tag === "1.2" ? "v1.2" : tag;
         // Only the native Tauri build is substituted. Run the workflow's actual version and staging logic.

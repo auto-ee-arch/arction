@@ -84,7 +84,7 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
     m.interface_routes.length > 0;
   const zeroErrors =
     hasModelEntities && bundle.summary.errors === 0 && bundle.status !== "error";
-  const needsNodeOrBusForLink =
+  const needsNodeOrNetworkForLink =
     m.nodes.length === 0 || (m.nodes.length < 2 && m.networks.length === 0);
 
   return [
@@ -113,15 +113,15 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       id: "communication",
       stepNumber: 3,
       title: "Communication",
-      summary: needsNodeOrBusForLink
+      summary: needsNodeOrNetworkForLink
         ? m.nodes.length === 0
           ? `${m.links.length} Links · Add Nodes first`
           : `${m.links.length} Links · Add 2nd Node or Bus Network`
         : `${m.links.length} Links · ${m.networks.length} Bus Networks`,
       done: m.links.length > 0,
       targetView: "communication",
-      primaryKind: needsNodeOrBusForLink ? "node" : "link",
-      quickActions: needsNodeOrBusForLink
+      primaryKind: needsNodeOrNetworkForLink ? "node" : "link",
+      quickActions: needsNodeOrNetworkForLink
         ? [
             { label: "+ Node", kind: "node" },
             { label: "+ Bus Network", kind: "network" },

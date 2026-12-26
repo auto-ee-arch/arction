@@ -258,6 +258,7 @@
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .arction-authoring-field__label--required::after {
@@ -334,6 +335,23 @@
   border-radius: 10px;
   padding: 16px;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+}
+
+.arction-composer-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.arction-composer-modal .arction-authoring-form {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.arction-composer-modal .arction-authoring-form__actions {
+  bottom: 0;
 }
 
 .arction-modal__header {

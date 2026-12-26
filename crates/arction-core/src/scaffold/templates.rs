@@ -206,19 +206,20 @@ fn build_minimal_layers(
     }
 }
 
-fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link> {
-    let from = nodes
+fn select_starter_node_pair(nodes: &[Node]) -> Option<(&Node, Option<&Node>)> {
+    let primary = nodes
         .iter()
         .find(|n| n.id == "node-ccu")
-        .or_else(|| nodes.first());
-    let Some(from_node) = from else {
-        return Vec::new();
-    };
-    let to = nodes
+        .or_else(|| nodes.first())?;
+    let secondary = nodes
         .iter()
-        .find(|n| n.id == "node-zone-front" && n.id != from_node.id)
-        .or_else(|| nodes.iter().find(|n| n.id != from_node.id));
-    let Some(to_node) = to else {
+        .find(|n| n.id == "node-zone-front" && n.id != primary.id)
+        .or_else(|| nodes.iter().find(|n| n.id != primary.id));
+    Some((primary, secondary))
+}
+
+fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link> {
+    let Some((from_node, Some(to_node))) = select_starter_node_pair(nodes) else {
         return Vec::new();
     };
 
@@ -386,18 +387,9 @@ fn build_starter_logical_and_allocations(
     nodes: &[Node],
     ownership: &DefaultOwnership,
 ) -> (Vec<LogicalFunction>, Vec<Interface>, Vec<FunctionAllocation>) {
-    let Some(primary_node) = nodes
-        .iter()
-        .find(|n| n.id == "node-ccu")
-        .or_else(|| nodes.first())
-    else {
+    let Some((primary_node, secondary_node)) = select_starter_node_pair(nodes) else {
         return (Vec::new(), Vec::new(), Vec::new());
     };
-
-    let secondary_node = nodes
-        .iter()
-        .find(|n| n.id == "node-zone-front" && n.id != primary_node.id)
-        .or_else(|| nodes.iter().find(|n| n.id != primary_node.id));
 
     let (primary_partition, primary_demand) =
         build_starter_compute_demand(primary_node, 1.0, 512.0, 1024.0);

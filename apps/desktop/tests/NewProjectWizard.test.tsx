@@ -751,4 +751,55 @@ describe("New Project 5-Step Initialization Wizard", () => {
     });
     expect(req.nodes?.[0].domain).toBeNull();
   });
+
+  it("clears orphaned PowerMode thresholds when a PowerMode input is cleared to empty before renaming", async () => {
+    const { backend } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/orphan-powermode" },
+    });
+
+    // Step 3: configure sleep threshold, then clear PowerMode 1 to "" and type deep_sleep
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /3\s*powermodes/i }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /per-powermode thresholds/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("sleep Warning (%)"), {
+      target: { value: "50" },
+    });
+
+    fireEvent.change(within(dialog).getByLabelText("PowerMode 1"), {
+      target: { value: "" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("PowerMode 1"), {
+      target: { value: "deep_sleep" },
+    });
+
+    // Leave Step 3 and return -> collapsible section must stay collapsed (no orphaned key in state)
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /2\s*teams & domains/i }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /3\s*powermodes/i }),
+    );
+    const toggleBtn = within(dialog).getByRole("button", {
+      name: /per-powermode thresholds/i,
+    });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+
+    // Re-adding a PowerMode named "sleep" must not resurrect the discarded "50" threshold
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ add powermode/i }));
+    fireEvent.change(within(dialog).getByLabelText("PowerMode 5"), {
+      target: { value: "sleep" },
+    });
+    fireEvent.click(toggleBtn);
+    expect(
+      (within(dialog).getByLabelText("sleep Warning (%)") as HTMLInputElement).value,
+    ).toBe("");
+  });
 });

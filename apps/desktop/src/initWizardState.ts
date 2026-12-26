@@ -8,6 +8,19 @@ import type {
   InitTeamInput,
   InitTemplate,
 } from "./ipc";
+import { DEFAULT_BUDGET_THRESHOLDS } from "./wizard/wizardValidation";
+
+export {
+  BUDGET_DIMENSIONS,
+  DEFAULT_BUDGET_THRESHOLDS,
+  isPlaceholderOrgHandle,
+  isValidGithubHandle,
+  isValidSlugId,
+  validateConfigStep,
+  validateGovernanceStep,
+  type ConfigValidation,
+  type GovernanceValidation,
+} from "./wizard/wizardValidation";
 
 export const WIZARD_STEPS = [
   { id: 1, title: "Basics & Location" },
@@ -107,217 +120,6 @@ export function isNonComputeNodeKind(kind: NodeKind): boolean {
   return NON_COMPUTE_NODE_KINDS.has(kind);
 }
 
-export function isValidSlugId(raw: string): boolean {
-  return /^[a-z0-9][a-z0-9_-]*$/.test(raw);
-}
-
-function isGithubSlugSegment(seg: string): boolean {
-  return seg.length > 0 && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(seg);
-}
-
-function isValidEmailHandle(raw: string): boolean {
-  const atIndex = raw.indexOf("@");
-  if (atIndex <= 0 || raw.indexOf("@", atIndex + 1) !== -1) return false;
-  const local = raw.slice(0, atIndex);
-  const domain = raw.slice(atIndex + 1);
-  if (!local || !domain || /[\s@#/]/.test(local)) return false;
-  const labels = domain.split(".");
-  return labels.length >= 2 && labels.every((l) => l.length > 0 && !/[\s@#/]/.test(l));
-}
-
-export function isValidGithubHandle(raw: string): boolean {
-  if (!raw || /[\s#]/.test(raw)) return false;
-  if (!raw.startsWith("@") && raw.includes("@")) {
-    return isValidEmailHandle(raw);
-  }
-  const slug = raw.startsWith("@") ? raw.slice(1) : raw;
-  const parts = slug.split("/");
-  if (parts.length === 1) return isGithubSlugSegment(parts[0]);
-  if (parts.length === 2) {
-    return isGithubSlugSegment(parts[0]) && isGithubSlugSegment(parts[1]);
-  }
-  return false;
-}
-
-export function isPlaceholderOrgHandle(raw: string): boolean {
-  const trimmed = raw.trim();
-  return /^@?org\//i.test(trimmed);
-}
-
-export interface GovernanceValidation {
-  errors: string[];
-  invalidTeamIds: Set<number>;
-  invalidTeamHandles: Set<number>;
-  invalidDomainIds: Set<number>;
-  placeholderOrgTeams: string[];
-}
-
-export function validateGovernanceStep(state: InitWizardState): GovernanceValidation {
-  const errors: string[] = [];
-  const invalidTeamIds = new Set<number>();
-  const invalidTeamHandles = new Set<number>();
-  const invalidDomainIds = new Set<number>();
-  const placeholderOrgTeams: string[] = [];
-  const seenIds = new Set<string>();
-
-  state.teams.forEach((team, idx) => {
-    const id = team.id.trim();
-    if (!id) {
-      invalidTeamIds.add(idx);
-      errors.push(`Team ${idx + 1} ID is required.`);
-    } else if (!isValidSlugId(id)) {
-      invalidTeamIds.add(idx);
-      errors.push(
-        `Team ${idx + 1} ID '${id}' must be a valid slug (lowercase letters, digits, '-', '_').`,
-      );
-    } else if (seenIds.has(id)) {
-      invalidTeamIds.add(idx);
-      errors.push(`Duplicate ID '${id}' on Team ${idx + 1}.`);
-    } else {
-      seenIds.add(id);
-    }
-
-    const handle = team.github_team.trim();
-    if (handle) {
-      if (!isValidGithubHandle(handle)) {
-        invalidTeamHandles.add(idx);
-        errors.push(
-          `Team ${idx + 1} GitHub Team '${handle}' is invalid (expected '@org/team', '@user', or email without spaces or '#').`,
-        );
-      } else if (isPlaceholderOrgHandle(handle)) {
-        placeholderOrgTeams.push(`${team.id.trim() || `Team ${idx + 1}`} (${handle})`);
-      }
-    }
-  });
-
-  state.domains.forEach((domain, idx) => {
-    const id = domain.id.trim();
-    if (!id) {
-      invalidDomainIds.add(idx);
-      errors.push(`Domain ${idx + 1} ID is required.`);
-    } else if (!isValidSlugId(id)) {
-      invalidDomainIds.add(idx);
-      errors.push(
-        `Domain ${idx + 1} ID '${id}' must be a valid slug (lowercase letters, digits, '-', '_').`,
-      );
-    } else if (seenIds.has(id)) {
-      invalidDomainIds.add(idx);
-      errors.push(`Duplicate ID '${id}' on Domain ${idx + 1}.`);
-    } else {
-      seenIds.add(id);
-    }
-  });
-
-  return {
-    errors,
-    invalidTeamIds,
-    invalidTeamHandles,
-    invalidDomainIds,
-    placeholderOrgTeams,
-  };
-}
-
-export interface ConfigValidation {
-  errors: string[];
-  invalidPowerModes: Set<number>;
-  invalidBudgets: Set<string>;
-}
-
-const DEFAULT_BUDGET_THRESHOLDS: Record<BudgetDimension, [number, number]> = {
-  network: [70, 85],
-  power: [80, 95],
-  compute: [80, 95],
-};
-
-function parseThresholdInput(raw: string): { value: number | null; invalid: boolean } {
-  const trimmed = raw.trim();
-  if (!trimmed) return { value: null, invalid: false };
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return { value: null, invalid: true };
-  }
-  return { value: parsed, invalid: false };
-}
-
-export function validateConfigStep(state: InitWizardState): ConfigValidation {
-  const errors: string[] = [];
-  const invalidPowerModes = new Set<number>();
-  const invalidBudgets = new Set<string>();
-  const seenModes = new Set<string>();
-
-  state.powerModes.forEach((rawMode, idx) => {
-    const mode = rawMode.trim();
-    if (!mode) {
-      invalidPowerModes.add(idx);
-      errors.push(`PowerMode ${idx + 1} cannot be empty.`);
-    } else if (!isValidSlugId(mode)) {
-      invalidPowerModes.add(idx);
-      errors.push(
-        `PowerMode '${mode}' must be a valid slug (lowercase letters, digits, '-', '_').`,
-      );
-    } else if (seenModes.has(mode)) {
-      invalidPowerModes.add(idx);
-      errors.push(`Duplicate PowerMode '${mode}'.`);
-    } else {
-      seenModes.add(mode);
-    }
-  });
-
-  const dims: ReadonlyArray<{ key: BudgetDimension; label: string }> = [
-    { key: "network", label: "Network" },
-    { key: "power", label: "Power" },
-    { key: "compute", label: "Compute" },
-  ];
-
-  let resolvedPowerWarn = DEFAULT_BUDGET_THRESHOLDS.power[0];
-  let resolvedPowerErr = DEFAULT_BUDGET_THRESHOLDS.power[1];
-
-  for (const { key, label } of dims) {
-    const draft = state.budgets[key];
-    const w = parseThresholdInput(draft.warn);
-    const e = parseThresholdInput(draft.err);
-    if (w.invalid || e.invalid) {
-      invalidBudgets.add(key);
-      errors.push(`${label} thresholds must be non-negative numbers.`);
-      continue;
-    }
-    const effWarn = w.value ?? DEFAULT_BUDGET_THRESHOLDS[key][0];
-    const effErr = e.value ?? DEFAULT_BUDGET_THRESHOLDS[key][1];
-    if (key === "power") {
-      resolvedPowerWarn = effWarn;
-      resolvedPowerErr = effErr;
-    }
-    if (effWarn > effErr) {
-      invalidBudgets.add(key);
-      errors.push(
-        `${label} Warning (${effWarn}%) must be <= Error (${effErr}%).`,
-      );
-    }
-  }
-
-  for (const mode of seenModes) {
-    const draft = state.powerModeBudgets[mode];
-    if (!draft || (!draft.warn.trim() && !draft.err.trim())) continue;
-    const w = parseThresholdInput(draft.warn);
-    const e = parseThresholdInput(draft.err);
-    if (w.invalid || e.invalid) {
-      invalidBudgets.add(`mode:${mode}`);
-      errors.push(`PowerMode '${mode}' thresholds must be non-negative numbers.`);
-      continue;
-    }
-    const effWarn = w.value ?? resolvedPowerWarn;
-    const effErr = e.value ?? resolvedPowerErr;
-    if (effWarn > effErr) {
-      invalidBudgets.add(`mode:${mode}`);
-      errors.push(
-        `PowerMode '${mode}' Warning (${effWarn}%) must be <= Error (${effErr}%).`,
-      );
-    }
-  }
-
-  return { errors, invalidPowerModes, invalidBudgets };
-}
-
 export function renamePowerModeInState(
   prev: InitWizardState,
   idx: number,
@@ -334,12 +136,10 @@ export function renamePowerModeInState(
     return { ...prev, powerModes };
   }
   const nextModeBudgets = { ...prev.powerModeBudgets };
-  if (nextTrimmed) {
-    const existing = nextModeBudgets[oldName];
-    delete nextModeBudgets[oldName];
-    if (!(nextTrimmed in nextModeBudgets)) {
-      nextModeBudgets[nextTrimmed] = existing;
-    }
+  const existing = nextModeBudgets[oldName];
+  delete nextModeBudgets[oldName];
+  if (nextTrimmed && !(nextTrimmed in nextModeBudgets)) {
+    nextModeBudgets[nextTrimmed] = existing;
   }
   return { ...prev, powerModes, powerModeBudgets: nextModeBudgets };
 }
@@ -538,6 +338,78 @@ export function defaultMinimalPowerRails(defaultDomain: string): WizardPowerRail
   ];
 }
 
+export function shouldConfirmBlankTemplateSwitch(
+  state: InitWizardState,
+  nextTemplate: InitTemplate,
+): boolean {
+  const hasBackboneEntities =
+    state.nodes.length > 0 ||
+    state.networks.length > 0 ||
+    state.powerRails.length > 0;
+  return (
+    state.template === "minimal" &&
+    nextTemplate === "blank" &&
+    state.backboneCustomized &&
+    hasBackboneEntities
+  );
+}
+
+export function applyTemplateSelection(
+  prev: InitWizardState,
+  template: InitTemplate,
+  blankMode?: "clear" | "keep",
+): InitWizardState {
+  if (template === "blank" && blankMode === "clear") {
+    return {
+      ...prev,
+      template: "blank",
+      nodes: [],
+      networks: [],
+      powerRails: [],
+      backboneCustomized: false,
+    };
+  }
+  if (template === "blank" && blankMode === "keep") {
+    return { ...prev, template: "blank" };
+  }
+  if (prev.template === template) return prev;
+  const defaultDomain = prev.domains[0]?.id ?? "domain-platform";
+  if (prev.backboneCustomized) {
+    return { ...prev, template };
+  }
+  return {
+    ...prev,
+    template,
+    nodes: template === "minimal" ? defaultMinimalNodes(defaultDomain) : [],
+    networks: template === "minimal" ? defaultMinimalNetworks(defaultDomain) : [],
+    powerRails: template === "minimal" ? defaultMinimalPowerRails(defaultDomain) : [],
+  };
+}
+
+export function isWizardStateDirty(
+  current: InitWizardState,
+  initial: InitWizardState,
+): boolean {
+  const semanticSnapshot = (s: InitWizardState) => ({
+    targetDir: s.targetDir,
+    subfolder: s.subfolder,
+    projectName: s.projectName,
+    projectId: s.projectId,
+    description: s.description,
+    template: s.template,
+    teams: s.teams,
+    domains: s.domains,
+    powerModes: s.powerModes,
+    budgets: s.budgets,
+    powerModeBudgets: s.powerModeBudgets,
+    companionFiles: s.companionFiles,
+    nodes: s.nodes,
+    networks: s.networks,
+    powerRails: s.powerRails,
+  });
+  return JSON.stringify(semanticSnapshot(current)) !== JSON.stringify(semanticSnapshot(initial));
+}
+
 export function createInitialWizardState(): InitWizardState {
   const defaultDomain = "domain-platform";
   return {
@@ -566,9 +438,18 @@ export function createInitialWizardState(): InitWizardState {
     domainsCustomized: false,
     powerModes: ["sleep", "standby", "normal", "peak"],
     budgets: {
-      network: { warn: "70", err: "85" },
-      power: { warn: "80", err: "95" },
-      compute: { warn: "80", err: "95" },
+      network: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.network[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.network[1]),
+      },
+      power: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.power[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.power[1]),
+      },
+      compute: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.compute[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.compute[1]),
+      },
     },
     powerModeBudgets: {},
     companionFiles: {

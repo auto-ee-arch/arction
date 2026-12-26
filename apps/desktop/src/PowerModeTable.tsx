@@ -66,18 +66,25 @@ export function PowerModeTable({
     <fieldset
       className="arction-power-modes-table"
       data-testid="power-mode-table"
+      data-yaml-key={group}
     >
-      <legend>
+      <legend title={`YAML field: ${group}`}>
         {group === "power_draw"
           ? "Power Draw by PowerMode"
-          : "Mode Limits by PowerMode"}
+          : "Mode Limits by PowerMode"}{" "}
+        <code className="arction-authoring-field__yaml-key">{group}</code>
       </legend>
 
       {group === "power_draw" ? (
         <div className="arction-power-modes-grid arction-power-modes-grid--draw">
           <div className="arction-power-mode-header">
             <span>Mode</span>
-            <span>Draw</span>
+            <span title="YAML fields: power_w / current_a">
+              Draw{" "}
+              <code className="arction-authoring-field__yaml-key">
+                power_w / current_a
+              </code>
+            </span>
             <span>Unit</span>
           </div>
           {modes.map((mode) => {
@@ -162,8 +169,18 @@ export function PowerModeTable({
         <div className="arction-power-modes-grid arction-power-modes-grid--limits">
           <div className="arction-power-mode-header">
             <span>Mode</span>
-            <span>Max A</span>
-            <span>Max W</span>
+            <span title="YAML field: max_current_a" data-yaml-key="max_current_a">
+              Max Current (A){" "}
+              <code className="arction-authoring-field__yaml-key">
+                max_current_a
+              </code>
+            </span>
+            <span title="YAML field: max_power_w" data-yaml-key="max_power_w">
+              Max Power (W){" "}
+              <code className="arction-authoring-field__yaml-key">
+                max_power_w
+              </code>
+            </span>
           </div>
           {modes.map((mode) => {
             const isActive = mode === activePowerMode;

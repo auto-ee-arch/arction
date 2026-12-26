@@ -46,6 +46,8 @@ const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
   max_bandwidth_mbps: "Max Bandwidth (Mbps)",
   max_current_a: "Max Current (A)",
   max_power_w: "Max Power (W)",
+  power_w: "Power (W)",
+  current_a: "Current (A)",
   source: "Source",
   targets: "Targets",
   efficiency: "Efficiency",
@@ -54,7 +56,7 @@ const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
   from_port: "From Port",
   to_node: "To Node",
   to_port: "To Port",
-  network: "Bus Network",
+  network: "Network",
   producer: "Producer",
   consumers: "Consumers",
   payload_bytes: "Payload (bytes)",
@@ -148,7 +150,9 @@ function compute(group: string) {
 
 function perMode(group: string, mode: string, keys: string[]) {
   return keys.map(key => field(`${group}.${mode}.${key}`, "number", {
-    path: [group, mode, key], label: `${key} (${mode})`,
+    path: [group, mode, key],
+    label: `${humanLabelForKey(key)} [${mode}]`,
+    yamlKey: key,
   }));
 }
 
@@ -540,6 +544,51 @@ function CheckboxList({ label, yamlKey, options, value, busy, required, onChange
   );
 }
 
+export function FieldHeader({
+  label,
+  yamlKey,
+  yamlPath,
+  required,
+  htmlFor,
+}: {
+  label: string;
+  yamlKey?: string;
+  yamlPath?: string;
+  required?: boolean;
+  htmlFor?: string;
+}) {
+  const showYamlKey =
+    Boolean(yamlKey) && yamlKey !== label.toLowerCase();
+  const title = yamlPath || yamlKey ? `YAML field: ${yamlPath ?? yamlKey}` : undefined;
+  const content = (
+    <>
+      <span
+        className={`arction-authoring-field__label${required ? " arction-authoring-field__label--required" : ""}`}
+      >
+        {label}
+      </span>
+      {showYamlKey && (
+        <>
+          {" "}
+          <code className="arction-authoring-field__yaml-key">{yamlKey}</code>
+        </>
+      )}
+    </>
+  );
+  if (htmlFor) {
+    return (
+      <label htmlFor={htmlFor} className="arction-authoring-field__head" title={title}>
+        {content}
+      </label>
+    );
+  }
+  return (
+    <span className="arction-authoring-field__head" title={title}>
+      {content}
+    </span>
+  );
+}
+
 export function Fields({ fields, values, busy, model, onChange }: {
   fields: Field[];
   values: Values;
@@ -587,29 +636,19 @@ export function Fields({ fields, values, busy, model, onChange }: {
       return <CheckboxList key={key} label={label} yamlKey={resolvedYamlKey} options={options} value={value}
         busy={busy} required={required} onChange={next => onChange(key, next)} />;
     }
-    const showYamlKey =
-      Boolean(resolvedYamlKey) && resolvedYamlKey !== label.toLowerCase();
     return (
       <div
         key={key}
         className={`arction-authoring-field${numeric ? " arction-authoring-field--number" : ""}`}
         data-yaml-key={resolvedYamlKey}
       >
-        <label
+        <FieldHeader
+          label={label}
+          yamlKey={resolvedYamlKey}
+          yamlPath={yamlPath}
+          required={required}
           htmlFor={controlId}
-          className="arction-authoring-field__head"
-          title={`YAML field: ${yamlPath}`}
-        >
-          <span className={`arction-authoring-field__label${required ? " arction-authoring-field__label--required" : ""}`}>
-            {label}
-          </span>
-          {showYamlKey && (
-            <>
-              {" "}
-              <code className="arction-authoring-field__yaml-key">{resolvedYamlKey}</code>
-            </>
-          )}
-        </label>
+        />
         {options ? (
           <select id={controlId} required={required} disabled={busy}
             aria-describedby={hintId}

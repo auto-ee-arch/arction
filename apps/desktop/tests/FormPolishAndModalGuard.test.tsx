@@ -343,4 +343,224 @@ describe("Form consistency: human-readable unit labels, Owner inheritance, auto-
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCloseLinkReverted).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps EntityComposerModal discard confirmation outside the scrollable form and scrolls/focuses it into view", () => {
+    const model = createFixtureBundle();
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+
+    render(
+      <EntityComposerModal
+        model={model}
+        seed={{ kind: "node" }}
+        onCreate={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Create Node" });
+    expect(dialog.classList.contains("arction-composer-modal")).toBe(true);
+
+    fireEvent.change(within(dialog).getByLabelText(/^Name$/i), {
+      target: { value: "Long Form Node" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+
+    const confirm = within(dialog).getByTestId("modal-discard-confirm");
+    const form = dialog.querySelector("form");
+    expect(form).not.toBeNull();
+    expect(form!.contains(confirm)).toBe(false);
+    expect(scrollIntoViewMock).toHaveBeenCalled();
+  });
+
+  it("ignores hidden Interface fields when determining EntityComposerModal dirty state", () => {
+    const model = createFixtureBundle();
+    const onClose = vi.fn();
+    render(
+      <EntityComposerModal
+        model={model}
+        seed={{ kind: "interface" }}
+        onCreate={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Create Interface" });
+    const kindSelect = within(dialog).getByLabelText(/^Kind$/i);
+    fireEvent.change(kindSelect, { target: { value: "signal" } });
+    fireEvent.change(within(dialog).getByLabelText(/Payload \(bytes\)/i), {
+      target: { value: "64" },
+    });
+    // Switching back to service hides payload_bytes; all active fields match initial snapshot
+    fireEvent.change(kindSelect, { target: { value: "service" } });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("modal-discard-confirm")).toBeNull();
+  });
+
+  it("treats NewProjectWizardModal as clean after reverting edits back to initial values (ignoring internal customization flags)", () => {
+    const backend = createMockDesktopBackend();
+    const onClose = vi.fn();
+    render(
+      <NewProjectWizardModal
+        backend={backend}
+        onCreateProject={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "New Architecture Project" });
+
+    // Enter target directory to navigate to Step 2 and Step 4
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/temp-edit" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /2\s*teams & domains/i }));
+    fireEvent.change(within(dialog).getByLabelText("Team 1 Name"), {
+      target: { value: "Temporary Name" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Team 1 Name"), {
+      target: { value: "E/E Architecture Team" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /4\s*initial physical backbone/i }));
+    fireEvent.change(within(dialog).getByLabelText("Node 1 Name"), {
+      target: { value: "Temporary CCU" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Node 1 Name"), {
+      target: { value: "Central Compute Unit" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /1\s*basics & location/i }));
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "" },
+    });
+
+    // All visible wizard fields now match the initial state
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("modal-discard-confirm")).toBeNull();
+  });
+
+  it("exposes YAML field keys on PowerModeTable and sub-table modals, formats per-mode validation errors cleanly, and labels Link.network as Network", () => {
+    const model = createFixtureBundle();
+
+    // 1) Node PowerModeTable shows power_draw / power_w / current_a YAML keys and formats negative error cleanly
+    render(
+      <EntityAuthoringForm
+        model={model}
+        entityId="node-ccu"
+        activePowerMode="normal"
+        onPatchFields={vi.fn()}
+        onUpdatePartition={vi.fn()}
+        onSetPartitions={vi.fn()}
+        onDeleteEntity={vi.fn()}
+      />,
+    );
+    const nodeForm = screen.getByTestId("entity-authoring-form");
+    const powerTable = within(nodeForm).getByTestId("power-mode-table");
+    expect(within(powerTable).getByText("power_draw")).toBeTruthy();
+    expect(within(powerTable).getByText("power_w / current_a")).toBeTruthy();
+
+    fireEvent.change(within(powerTable).getByLabelText("power_w (normal)"), {
+      target: { value: "-5" },
+    });
+    fireEvent.click(within(nodeForm).getByRole("button", { name: /save changes/i }));
+    const alert = within(nodeForm).getByRole("alert");
+    expect(alert.textContent).toBe("'Power (W) [normal]' (power_w) must be >= 0.");
+    cleanup();
+
+    // 2) PowerRail PowerModeTable shows mode_limits / max_current_a / max_power_w YAML keys
+    render(
+      <EntityAuthoringForm
+        model={model}
+        entityId="rail-12v"
+        activePowerMode="normal"
+        onPatchFields={vi.fn()}
+        onUpdatePartition={vi.fn()}
+        onSetPartitions={vi.fn()}
+        onDeleteEntity={vi.fn()}
+      />,
+    );
+    const railTable = within(
+      screen.getByTestId("entity-authoring-form"),
+    ).getByTestId("power-mode-table");
+    expect(within(railTable).getByText("mode_limits")).toBeTruthy();
+    expect(within(railTable).getByText("max_current_a")).toBeTruthy();
+    expect(within(railTable).getByText("max_power_w")).toBeTruthy();
+    cleanup();
+
+    // 3) Link form labels network field as "Network" (not narrowed to "Bus Network")
+    render(
+      <EntityComposerModal
+        model={model}
+        seed={{ kind: "link" }}
+        onCreate={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const linkDialog = screen.getByRole("dialog", { name: "Create Link" });
+    expect(within(linkDialog).getByLabelText(/^Network$/i)).toBeTruthy();
+    expect(within(linkDialog).queryByText("Bus Network")).toBeNull();
+    cleanup();
+
+    // 4) ManagePortsModal and ManagePartitionsModal table headers expose YAML field keys
+    render(
+      <ManagePortsModal
+        nodeId="node-ccu"
+        draftPorts={[
+          {
+            id: "eth0",
+            name: "ETH 0",
+            technology: "ethernet",
+            phy: "1000BASE-T1",
+            max_bandwidth_mbps: "1000",
+            description: "",
+          },
+        ]}
+        savedPorts={[]}
+        saveDirectly={true}
+        onCommit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const portsDialog = screen.getByRole("dialog", {
+      name: "Manage Communication Ports",
+    });
+    expect(
+      portsDialog.querySelector('[data-yaml-key="max_bandwidth_mbps"]'),
+    ).not.toBeNull();
+    cleanup();
+
+    render(
+      <ManagePartitionsModal
+        model={model}
+        nodeId="node-front-radar"
+        draftPartitions={[
+          {
+            id: "part-1",
+            name: "MCU",
+            cpu_cores: "2",
+            ram_mb: "512",
+            flash_mb: "2048",
+            npu_tops: "",
+            description: "",
+          },
+        ]}
+        saveDirectly={true}
+        onCommit={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const partsDialog = screen.getByRole("dialog", {
+      name: "Manage Compute Partitions",
+    });
+    expect(
+      partsDialog.querySelector('[data-yaml-key="cpu_cores"]'),
+    ).not.toBeNull();
+    expect(
+      partsDialog.querySelector('[data-yaml-key="npu_tops"]'),
+    ).not.toBeNull();
+  });
 });

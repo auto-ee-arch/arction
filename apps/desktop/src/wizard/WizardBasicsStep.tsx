@@ -1,39 +1,52 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import {
+  applyTemplateSelection,
   deriveProjectId,
-  isValidSlugId,
+  shouldConfirmBlankTemplateSwitch,
   type InitWizardState,
 } from "../initWizardState";
 import type { InitTemplate } from "../ipc";
+import { isValidSlugId } from "./wizardValidation";
 
 export interface WizardBasicsStepProps {
   state: InitWizardState;
   resolvedTargetDir: string;
-  browseError?: string | null;
-  pendingBlankSwitch?: boolean;
+  browseError: string | null;
   setState: Dispatch<SetStateAction<InitWizardState>>;
   onBrowse: () => void;
-  onClearBrowseError?: () => void;
-  onTemplateChange: (template: InitTemplate) => void;
-  onConfirmBlankSwitch?: (mode: "clear" | "keep") => void;
-  onCancelBlankSwitch?: () => void;
+  onClearBrowseError: () => void;
 }
 
 export function WizardBasicsStep({
   state,
   resolvedTargetDir,
-  browseError = null,
-  pendingBlankSwitch = false,
+  browseError,
   setState,
   onBrowse,
   onClearBrowseError,
-  onTemplateChange,
-  onConfirmBlankSwitch,
-  onCancelBlankSwitch,
 }: WizardBasicsStepProps) {
+  const [pendingBlankSwitch, setPendingBlankSwitch] = useState(false);
   const trimmedProjectId = state.projectId.trim();
   const projectIdInvalid =
     trimmedProjectId.length > 0 && !isValidSlugId(trimmedProjectId);
+
+  const handleTemplateChange = (template: InitTemplate) => {
+    if (state.template === template) {
+      setPendingBlankSwitch(false);
+      return;
+    }
+    if (shouldConfirmBlankTemplateSwitch(state, template)) {
+      setPendingBlankSwitch(true);
+      return;
+    }
+    setPendingBlankSwitch(false);
+    setState((prev) => applyTemplateSelection(prev, template));
+  };
+
+  const handleConfirmBlankSwitch = (mode: "clear" | "keep") => {
+    setPendingBlankSwitch(false);
+    setState((prev) => applyTemplateSelection(prev, "blank", mode));
+  };
 
   return (
     <div className="arction-wizard-section">
@@ -49,7 +62,7 @@ export function WizardBasicsStep({
             value={state.targetDir}
             onChange={(e) => {
               const val = e.target.value;
-              onClearBrowseError?.();
+              onClearBrowseError();
               setState((prev) => {
                 const next = { ...prev, targetDir: val };
                 return { ...next, projectId: deriveProjectId(next) };
@@ -165,12 +178,12 @@ export function WizardBasicsStep({
               name="wizard-template"
               value="minimal"
               checked={state.template === "minimal"}
-              onChange={() => onTemplateChange("minimal")}
+              onChange={() => handleTemplateChange("minimal")}
             />
             <span>
               <strong>Minimal Starter</strong>
               <small>
-                Connected 4-layer baseline (CCU, Front Zone, Direct Ethernet Link with live cross-node routing, Front CAN-FD Bus, 12V Rail, starter functions &amp; allocations) with zero warnings.
+                Connected 4-layer baseline (CCU, Front Zone, Direct Ethernet Link with live cross-node routing, Front CAN-FD Bus, 12V Rail, starter LogicalFunctions &amp; Allocations) with zero warnings.
               </small>
             </span>
           </label>
@@ -180,7 +193,7 @@ export function WizardBasicsStep({
               name="wizard-template"
               value="blank"
               checked={state.template === "blank"}
-              onChange={() => onTemplateChange("blank")}
+              onChange={() => handleTemplateChange("blank")}
             />
             <span>
               <strong>Blank Project</strong>
@@ -204,21 +217,21 @@ export function WizardBasicsStep({
               <button
                 type="button"
                 className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
-                onClick={() => onConfirmBlankSwitch?.("clear")}
+                onClick={() => handleConfirmBlankSwitch("clear")}
               >
                 Clear to Blank
               </button>
               <button
                 type="button"
                 className="arction-desktop-btn arction-desktop-btn--sm"
-                onClick={() => onConfirmBlankSwitch?.("keep")}
+                onClick={() => handleConfirmBlankSwitch("keep")}
               >
                 Keep Physical Backbone
               </button>
               <button
                 type="button"
                 className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-                onClick={onCancelBlankSwitch}
+                onClick={() => setPendingBlankSwitch(false)}
               >
                 Cancel
               </button>

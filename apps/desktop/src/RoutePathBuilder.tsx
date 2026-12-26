@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
-import { parseList } from "./authoringFields";
+import { FieldHeader, parseList } from "./authoringFields";
 
 export interface RoutePathBuilderProps {
   model: PagesModelBundle;
@@ -59,22 +59,7 @@ export function RoutePathBuilder({
 
   return (
     <div className="arction-route-builder" data-yaml-key={yamlKey}>
-      <span
-        className="arction-authoring-field__head"
-        title={yamlKey ? `YAML field: ${yamlKey}` : undefined}
-      >
-        <span
-          className={`arction-authoring-field__label${required ? " arction-authoring-field__label--required" : ""}`}
-        >
-          {label}
-        </span>
-        {yamlKey && (
-          <>
-            {" "}
-            <code className="arction-authoring-field__yaml-key">{yamlKey}</code>
-          </>
-        )}
-      </span>
+      <FieldHeader label={label} yamlKey={yamlKey} required={required} />
 
       {hops.length === 0 ? (
         <div className="arction-muted arction-route-builder__empty">

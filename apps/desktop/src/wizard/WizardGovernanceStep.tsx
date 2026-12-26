@@ -5,9 +5,9 @@ import {
   removeTeamInState,
   renameDomainInState,
   renameTeamInState,
-  validateGovernanceStep,
   type InitWizardState,
 } from "../initWizardState";
+import { validateGovernanceStep } from "./wizardValidation";
 
 export interface WizardGovernanceStepProps {
   state: InitWizardState;

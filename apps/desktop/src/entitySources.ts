@@ -23,3 +23,24 @@ export function findEntity(bundle: PagesModelBundle, id: string) {
   }
   return null;
 }
+
+export function collectEntityIds(
+  bundle: PagesModelBundle,
+  excludePartitionsOfNodeId?: string,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const { items } of allEntityLists(bundle)) {
+    for (const item of items) {
+      ids.add(item.id);
+    }
+  }
+  for (const node of bundle.model.nodes) {
+    if (excludePartitionsOfNodeId && node.id === excludePartitionsOfNodeId) {
+      continue;
+    }
+    for (const part of node.partitions) {
+      ids.add(part.id);
+    }
+  }
+  return ids;
+}

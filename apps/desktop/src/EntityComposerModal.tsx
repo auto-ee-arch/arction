@@ -11,11 +11,10 @@ import {
   Fields,
   fieldsFor,
   modeGroupForKind,
-  signalMode,
   trackableFieldsFor,
   type Values,
 } from "./authoringFields";
-import { allEntityLists } from "./entitySources";
+import { collectEntityIds } from "./entitySources";
 import { withLinkBandwidth } from "./linkPorts";
 import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import { defaultPartitionId } from "./partitionHelpers";
@@ -59,21 +58,6 @@ export interface EntityComposerModalProps {
   onClose: () => void;
 }
 
-function collectAllEntityIds(bundle: PagesModelBundle): Set<string> {
-  const ids = new Set<string>();
-  for (const { items } of allEntityLists(bundle)) {
-    for (const item of items) {
-      ids.add(item.id);
-    }
-  }
-  for (const node of bundle.model.nodes) {
-    for (const part of node.partitions) {
-      ids.add(part.id);
-    }
-  }
-  return ids;
-}
-
 export function nextUniqueEntityId(
   prefix: string,
   suffix: string | null,
@@ -98,7 +82,7 @@ export function nextUniqueEntityId(
 
 function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values {
   const m = bundle.model;
-  const existingIds = collectAllEntityIds(bundle);
+  const existingIds = collectEntityIds(bundle);
   const { kind, sourceId, targetId } = seed;
   const suffix = [sourceId, targetId]
     .filter(Boolean)
@@ -221,23 +205,17 @@ export function EntityComposerModal({
 
   const isDirty = useMemo(() => {
     const baseline = initialSnapshotRef.current!;
-    if (
-      seed.kind === "interface" &&
-      values.kind === "signal" &&
-      baseline.kind === "signal" &&
-      signalMode(values) !== signalMode(baseline)
-    ) {
+    if ((baseline.id ?? "") !== (values.id ?? "")) {
       return true;
     }
-    const keys = new Set([...Object.keys(baseline), ...Object.keys(values)]);
-    for (const key of keys) {
-      if (key === "bandwidthMode" || key === "signalMode") continue;
-      if ((baseline[key] ?? "") !== (values[key] ?? "")) {
+    for (const spec of allFields) {
+      if (spec.editor === "signal_mode") continue;
+      if ((baseline[spec.key] ?? "") !== (values[spec.key] ?? "")) {
         return true;
       }
     }
     return false;
-  }, [seed.kind, values]);
+  }, [allFields, values]);
 
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
@@ -256,7 +234,12 @@ export function EntityComposerModal({
 
   return (
     <div className="arction-modal-backdrop" role="presentation">
-      <div className="arction-modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        className="arction-modal arction-composer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <div className="arction-modal__header">
           <h3>{title}</h3>
           <button type="button" className="arction-inspector__close" aria-label="Close modal"

@@ -2,17 +2,15 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import {
   removePowerModeInState,
   renamePowerModeInState,
-  validateConfigStep,
   type BudgetDimension,
   type CompanionFilesDraft,
   type InitWizardState,
 } from "../initWizardState";
-
-const BUDGET_ROWS: ReadonlyArray<{ key: BudgetDimension; label: string }> = [
-  { key: "network", label: "Network" },
-  { key: "power", label: "Power" },
-  { key: "compute", label: "Compute" },
-];
+import {
+  BUDGET_DIMENSIONS,
+  DEFAULT_BUDGET_THRESHOLDS,
+  validateConfigStep,
+} from "./wizardValidation";
 
 export interface WizardConfigStepProps {
   state: InitWizardState;
@@ -119,7 +117,7 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
 
       <h4>Budget Thresholds (%)</h4>
       <div className="arction-wizard-grid-2">
-        {BUDGET_ROWS.flatMap(({ key, label }) => {
+        {BUDGET_DIMENSIONS.flatMap(({ key, label }) => {
           const invalid = validation.invalidBudgets.has(key);
           return [
             <label key={`${key}-warn`} className="arction-authoring-field">
@@ -179,7 +177,7 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
               </div>
               {declaredModes.map((mode) => {
                 const draft = state.powerModeBudgets[mode] ?? { warn: "", err: "" };
-                const invalid = validation.invalidBudgets.has(`mode:${mode}`);
+                const invalid = validation.invalidPowerModeBudgets.has(mode);
                 return (
                   <div key={mode} className="arction-wizard-mode-threshold-row">
                     <span className="arction-mono">{mode}</span>
@@ -188,7 +186,10 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
                       aria-label={`${mode} Warning (%)`}
                       aria-invalid={invalid || undefined}
                       className={invalid ? "arction-wizard-input--invalid" : undefined}
-                      placeholder={state.budgets.power.warn || "80"}
+                      placeholder={
+                        state.budgets.power.warn ||
+                        String(DEFAULT_BUDGET_THRESHOLDS.power[0])
+                      }
                       value={draft.warn}
                       onChange={(e) =>
                         updatePowerModeBudget(mode, "warn", e.target.value)
@@ -199,7 +200,10 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
                       aria-label={`${mode} Error (%)`}
                       aria-invalid={invalid || undefined}
                       className={invalid ? "arction-wizard-input--invalid" : undefined}
-                      placeholder={state.budgets.power.err || "95"}
+                      placeholder={
+                        state.budgets.power.err ||
+                        String(DEFAULT_BUDGET_THRESHOLDS.power[1])
+                      }
                       value={draft.err}
                       onChange={(e) =>
                         updatePowerModeBudget(mode, "err", e.target.value)

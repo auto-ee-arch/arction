@@ -3,10 +3,8 @@ import {
   WIZARD_STEPS,
   buildInitProjectRequest,
   createInitialWizardState,
-  defaultMinimalNetworks,
-  defaultMinimalNodes,
-  defaultMinimalPowerRails,
   deriveProjectId,
+  isWizardStateDirty,
   resolveTargetDir,
   type InitWizardState,
   type WizardStepId,
@@ -16,7 +14,6 @@ import {
   type DesktopBackend,
   type InitProjectPreview,
   type InitProjectRequest,
-  type InitTemplate,
 } from "./ipc";
 import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import { WizardBackboneStep } from "./wizard/WizardBackboneStep";
@@ -42,24 +39,24 @@ export function NewProjectWizardModal({
   onCreateProject,
   onClose,
 }: NewProjectWizardModalProps) {
-  const initialStateRef = useRef<string | null>(null);
+  const initialStateRef = useRef<InitWizardState | null>(null);
+  if (initialStateRef.current === null) {
+    initialStateRef.current = createInitialWizardState();
+  }
   const [step, setStep] = useState<WizardStepId>(1);
-  const [state, setState] = useState<InitWizardState>(() => {
-    const initial = createInitialWizardState();
-    initialStateRef.current = JSON.stringify(initial);
-    return initial;
-  });
+  const [state, setState] = useState<InitWizardState>(
+    () => initialStateRef.current!,
+  );
   const [preview, setPreview] = useState<InitProjectPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [browseError, setBrowseError] = useState<string | null>(null);
-  const [pendingBlankSwitch, setPendingBlankSwitch] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const previewSeqRef = useRef(0);
 
   const isDirty = useMemo(
-    () => JSON.stringify(state) !== initialStateRef.current,
+    () => isWizardStateDirty(state, initialStateRef.current!),
     [state],
   );
   const closeGuard = useModalCloseGuard({
@@ -100,12 +97,6 @@ export function NewProjectWizardModal({
   );
 
   useEffect(() => {
-    if (step !== 1 && pendingBlankSwitch) {
-      setPendingBlankSwitch(false);
-    }
-  }, [step, pendingBlankSwitch]);
-
-  useEffect(() => {
     if (step === 5) {
       setCreateError(null);
       void runPreview(requestPayload);
@@ -125,60 +116,6 @@ export function NewProjectWizardModal({
     } catch (err: unknown) {
       setBrowseError(formatDesktopError(err).message);
     }
-  };
-
-  const handleTemplateChange = (template: InitTemplate) => {
-    if (state.template === template) {
-      setPendingBlankSwitch(false);
-      return;
-    }
-    const hasBackboneEntities =
-      state.nodes.length > 0 ||
-      state.networks.length > 0 ||
-      state.powerRails.length > 0;
-    if (
-      state.template === "minimal" &&
-      template === "blank" &&
-      state.backboneCustomized &&
-      hasBackboneEntities
-    ) {
-      setPendingBlankSwitch(true);
-      return;
-    }
-    setPendingBlankSwitch(false);
-    setState((prev) => {
-      if (prev.template === template) return prev;
-      const defaultDomain = prev.domains[0]?.id ?? "domain-platform";
-      if (prev.backboneCustomized) {
-        return { ...prev, template };
-      }
-      return {
-        ...prev,
-        template,
-        nodes: template === "minimal" ? defaultMinimalNodes(defaultDomain) : [],
-        networks: template === "minimal" ? defaultMinimalNetworks(defaultDomain) : [],
-        powerRails: template === "minimal" ? defaultMinimalPowerRails(defaultDomain) : [],
-      };
-    });
-  };
-
-  const handleConfirmBlankSwitch = (mode: "clear" | "keep") => {
-    setPendingBlankSwitch(false);
-    setState((prev) =>
-      mode === "clear"
-        ? {
-            ...prev,
-            template: "blank",
-            nodes: [],
-            networks: [],
-            powerRails: [],
-            backboneCustomized: false,
-          }
-        : {
-            ...prev,
-            template: "blank",
-          },
-    );
   };
 
   const handleCreateConfirm = async () => {
@@ -263,13 +200,9 @@ export function NewProjectWizardModal({
               state={state}
               resolvedTargetDir={resolvedTargetDir}
               browseError={browseError}
-              pendingBlankSwitch={pendingBlankSwitch}
               setState={setState}
               onBrowse={() => void handleBrowse()}
               onClearBrowseError={() => setBrowseError(null)}
-              onTemplateChange={handleTemplateChange}
-              onConfirmBlankSwitch={handleConfirmBlankSwitch}
-              onCancelBlankSwitch={() => setPendingBlankSwitch(false)}
             />
           )}
           {step === 2 && <WizardGovernanceStep state={state} setState={setState} />}

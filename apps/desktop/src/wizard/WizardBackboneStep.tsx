@@ -17,6 +17,12 @@ export interface WizardBackboneStepProps {
   setState: Dispatch<SetStateAction<InitWizardState>>;
 }
 
+const DEFAULT_NODE_COMPUTE = {
+  cpu_cores: "2",
+  ram_mb: "512",
+  flash_mb: "2048",
+} as const;
+
 function DomainSelect({
   ariaLabel,
   value,
@@ -75,9 +81,7 @@ export function WizardBackboneStep({
         return {
           ...n,
           kind: nextKind,
-          ...(hadNoCompute
-            ? { cpu_cores: "2", ram_mb: "512", flash_mb: "2048" }
-            : {}),
+          ...(hadNoCompute ? DEFAULT_NODE_COMPUTE : {}),
         };
       }),
     }));
@@ -122,9 +126,7 @@ export function WizardBackboneStep({
                   kind: "ecu",
                   domain: prev.domains[0]?.id ?? "",
                   voltage_v: "12",
-                  cpu_cores: "2",
-                  ram_mb: "512",
-                  flash_mb: "2048",
+                  ...DEFAULT_NODE_COMPUTE,
                   power_scale: 0.4,
                 },
               ],

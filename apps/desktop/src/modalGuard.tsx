@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface UseModalCloseGuardOptions {
   isDirty: boolean;
@@ -79,9 +79,23 @@ export function ModalDiscardConfirm({
   onDiscard,
   onKeepEditing,
 }: ModalDiscardConfirmProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = containerRef.current;
+    if (!el) return;
+    if (typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+    el.focus();
+  }, [open]);
+
   if (!open) return null;
   return (
     <div
+      ref={containerRef}
+      tabIndex={-1}
       className="arction-warning-box arction-modal-discard-confirm"
       role="alertdialog"
       aria-label="Discard unsaved changes"

@@ -1,6 +1,6 @@
 import { bandwidthRow, bandwidthUnit } from "./format";
 import { ConnectionMode, type EdgeTypes } from "@xyflow/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { COMMUNICATION_NODE_TYPES } from "./communication/CommunicationNodes";
 import { NetworkFilterBar } from "./communication/NetworkFilterBar";
 import {
@@ -17,8 +17,10 @@ import { formatPct } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
-import { resolveNetworkTopology, type PagesModelBundle, type ViewLayout } from "./types";
+import { ethernetHighlight, vlanLabel } from "./vlan";
+import { isEthernetNetwork, resolveNetworkTopology, type PagesModelBundle, type ViewLayout } from "./types";
 
+const NO_FILTERS: string[] = [];
 const EDGE_TYPES: EdgeTypes = {
   orthogonalElk: OrthogonalElkEdge,
 };
@@ -103,17 +105,35 @@ export function CommunicationTopologyView({
           id: net.id,
           name: net.name,
           topology: resolveNetworkTopology(net),
+          ethernet: isEthernetNetwork(net),
           status: model.budgets.network.networks[net.id]?.status ?? "ok",
         })),
     [model],
   );
 
+  const ethernet = model.model.networks.find(n => n.id === selectedEntityId && isEthernetNetwork(n));
+  const [selectedVid, setSelectedVid] = useState<number>();
+  useEffect(() => setSelectedVid(undefined), [ethernet?.id]);
+  const vlans = ethernet?.ethernet?.vlans ?? [];
+  const vid = vlans.find(v => v.id === selectedVid)?.id;
+  const highlight = useMemo(
+    () => ethernet && ethernetHighlight(model.model, ethernet, vid),
+    [model, ethernet, vid],
+  );
+
   const activeSelectedNetworkIds = useMemo(() => {
+    if (ethernet || !selectedNetworkIds.length) return NO_FILTERS;
     const validIds = new Set(availableNetworks.map((n) => n.id));
     return selectedNetworkIds.filter((id) => validIds.has(id));
-  }, [availableNetworks, selectedNetworkIds]);
+  }, [availableNetworks, selectedNetworkIds, ethernet]);
 
   const toggleNetworkFilter = (netId: string) => {
+    if (model.model.networks.some(n => n.id === netId && isEthernetNetwork(n))) {
+      setSelectedNetworkIds(NO_FILTERS);
+      onSelectEntity?.(ethernet?.id === netId ? null : netId);
+      return;
+    }
+    if (ethernet) onSelectEntity?.(null);
     setSelectedNetworkIds((prev) =>
       prev.includes(netId) ? prev.filter((id) => id !== netId) : [...prev, netId],
     );
@@ -136,6 +156,12 @@ export function CommunicationTopologyView({
         const nets = byNode.get(id) ?? new Set<string>();
         nets.add(link.to_node ? link.id : link.network ?? link.id);
         byNode.set(id, nets);
+      }
+    }
+    // A folded bus must not hide an unwired member of an Ethernet Network.
+    for (const node of model.model.nodes) {
+      for (const port of node.ports ?? []) {
+        if (port.ethernet?.vlan_network) byNode.get(node.id)?.add(port.ethernet.vlan_network);
       }
     }
     for (const bus of graph.nodes.filter(n => n.type === "busNetworkNode")) {
@@ -184,6 +210,7 @@ export function CommunicationTopologyView({
       filter.query,
       selectedEntityId,
       traceChain,
+      highlight,
     );
     const nodes = decorateNodes(
       highlighted.nodes,
@@ -196,29 +223,59 @@ export function CommunicationTopologyView({
     filter.query,
     selectedEntityId,
     traceChain,
+    highlight,
     readonly,
     decorateNodes,
     decorateEdgesForDrag,
   ]);
 
+  const members = highlight && displayedGraph.nodes.filter(n => n.data.isHighlighted);
+  const portCount = members?.reduce((count, n) =>
+    count + (n.data.ports?.filter(p => p.highlighted).length ?? 0), 0);
+  const linkCount = highlight && displayedGraph.edges.filter(e => e.data?.isHighlighted).length;
+
   return (
     <FlowCanvas
       selectedEntityId={selectedEntityId} initialFocus={initialFocus}
+      focusTargets={highlight}
       onFocusEntity={id => {
+        if (highlight) return;
         const branches = model.model.links.filter(l => !l.to_node && l.network &&
           (l.id === id || l.from_node === id || l.network === id));
         setFolds(prev => ({...prev, ...Object.fromEntries(branches.map(l => [l.network, false]))}));
       }}
-      onOverview={() => {setSelectedNetworkIds([]); setFolds({});}}
+      onOverview={() => {
+        setSelectedNetworkIds(NO_FILTERS);
+        setFolds(prev => Object.keys(prev).length ? {} : prev);
+      }}
       testId="communication-topology-view"
       withSubbar
       subbar={
         <NetworkFilterBar
           networks={availableNetworks}
-          selectedNetworkIds={activeSelectedNetworkIds}
-          onClearSelection={() => setSelectedNetworkIds([])}
+          selectedNetworkIds={ethernet ? [ethernet.id] : activeSelectedNetworkIds}
+          onClearSelection={() => {
+            setSelectedNetworkIds(NO_FILTERS);
+            if (ethernet) onSelectEntity?.(null);
+          }}
           onToggleNetwork={toggleNetworkFilter}
-        />
+        >
+          {vlans.length > 0 && (
+            <label className="arction-inline-label">
+              VLAN{" "}
+              <select aria-label="VLAN" value={vid ?? ""}
+                onChange={event => setSelectedVid(Number(event.target.value) || undefined)}>
+                <option value="">All VLANs</option>
+                {vlans.map(v => <option key={v.id} value={v.id}>{vlanLabel(ethernet, v.id)}</option>)}
+              </select>
+            </label>
+          )}
+          {members && (
+            <span role="status" className="arction-inline-label">
+              {members.length} device{members.length === 1 ? "" : "s"} · {portCount} port{portCount === 1 ? "" : "s"} · {linkCount} Link{linkCount === 1 ? "" : "s"}
+            </span>
+          )}
+        </NetworkFilterBar>
       }
       layoutState={layoutState}
       nodes={displayedGraph.nodes}

@@ -17,6 +17,7 @@ afterEach(() => {
 describe("Communication Topology (React Flow + ELKjs)", () => {
   it("computes deterministic ELKjs auto-layout, overlays .layout.yaml coordinates, and highlights matching Links", async () => {
     const model = createFixtureBundle();
+    model.model.links[0].to_node = "node-front-radar";
     const graph = buildCommunicationGraph(model, {
       domainId: "",
       teamId: "",
@@ -95,11 +96,17 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     expect(canfdNode.textContent).toContain("76.4%");
 
     // Zero-capacity network must NOT be mislabeled "unbounded"
-    const ethNode = screen.getByTestId("rf-node-net-eth-backbone");
+    expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
+    const ethNode = screen.getByTestId("budget-network-section")
+      .querySelector('[data-entity-id="net-eth-backbone"]')!;
     expect(ethNode.getAttribute("data-status")).toBe("error");
     expect(ethNode.textContent).toContain("5000 / 0 kbps");
     expect(ethNode.textContent).toContain("n/a");
     expect(ethNode.textContent).not.toContain("unbounded");
+    fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!);
+    expect(ccuNode.dataset.highlighted).toBe("true");
+    expect(layoutSpy).toHaveBeenCalledTimes(initialLayoutCalls);
+    fireEvent.click(screen.getByRole("button", { name: /^All \(/ }));
 
     // Search keystrokes update highlight synchronously WITHOUT triggering another ELK layout pass
     fireEvent.change(screen.getByRole("searchbox", { name: /search/i }), {
@@ -131,7 +138,7 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     expect(layoutSpy.mock.calls.length).toBeGreaterThan(initialLayoutCalls);
   });
 
-  it("distinguishes switched Ethernet with switch Nodes from shared bus networks and filters by multiple Networks including attached direct P2P links", async () => {
+  it("switches from a filtered bus with direct P2P links to a standalone Ethernet switch", async () => {
     const model = createFixtureBundle();
     // Upgrade model with an explicit Ethernet switch Node, switched Ethernet P2P links, a CAN-FD bus, and a direct P2P camera link
     model.model.nodes.push(
@@ -222,16 +229,15 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
       },
     ];
 
-    // Pure graph checks: topology roles, switch container nesting, and link kinds
+    // The physical switch stands alone. Its Ethernet Network is a logical grouping.
     const fullGraph = buildCommunicationGraph(model, { domainId: "", teamId: "" });
     const ethNet = fullGraph.nodes.find((n) => n.id === "net-eth-backbone");
     const switchNode = fullGraph.nodes.find((n) => n.id === "node-eth-switch");
     const canBus = fullGraph.nodes.find((n) => n.id === "net-canfd-front");
 
-    expect(ethNet?.type).toBe("switchedNetworkContainer");
-    expect(ethNet?.data.networkTopology).toBe("switched");
+    expect(ethNet).toBeUndefined();
     expect(switchNode?.type).toBe("switchNode");
-    expect(switchNode?.parentId).toBe("net-eth-backbone");
+    expect(switchNode?.parentId).toBeUndefined();
     expect(switchNode?.data.connectedPortCount).toBe(2);
     expect(canBus?.type).toBe("busNetworkNode");
     expect(canBus?.data.networkTopology).toBe("bus");
@@ -282,11 +288,11 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
       expect(screen.queryByTestId("rf-node-node-eth-switch")).toBeNull();
     });
 
-    // Multi-select second network restores Ethernet backbone + switch
+    // Highlighting Ethernet clears the bus filter and restores the physical switch.
     const ethChip = filterBar.querySelector('[data-network-filter-id="net-eth-backbone"]') as HTMLButtonElement;
     fireEvent.click(ethChip);
     await waitFor(() => {
-      expect(screen.getByTestId("rf-node-net-eth-backbone")).toBeTruthy();
+      expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
       expect(screen.getByTestId("rf-node-node-eth-switch")).toBeTruthy();
     });
   });
@@ -712,4 +718,129 @@ it("keeps LIN precision on compact canvas labels", () => {
   bundle.model.links[1].max_bandwidth_mbps = 0.0192;
   const graph = buildCommunicationGraph(bundle, {domainId:"",teamId:""});
   expect(graph.edges.find(e => e.id === "link-radar-canfd")?.label).toContain("19.2 kbps");
+});
+
+it("never creates a canvas endpoint for an Ethernet catalog or a one-ended Ethernet attachment", () => {
+  const bundle = createFixtureBundle();
+  bundle.model.networks.push({...bundle.model.networks[0], id:"empty-eth", topology:"point_to_point"});
+  const graph = buildCommunicationGraph(bundle, {domainId:"",teamId:""});
+  expect(graph.nodes.filter(n => n.data.role === "network").map(n => n.id)).toEqual(["net-canfd-front"]);
+  expect(graph.edges.map(e => e.id)).toEqual(["link-radar-canfd"]);
+  expect(graph.nodes.find(n => n.id === "node-ccu")?.data.ports?.length).toBe(1);
+});
+
+function switchedVehicle() {
+  const bundle = createFixtureBundle();
+  const m = bundle.model;
+  m.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"},{id:20,name:"Video"}], queues:[]};
+  m.networks.push({...m.networks[0], id:"other-eth", name:"Other backbone"});
+  m.nodes[0].ports = [{id:"host",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20]}}];
+  m.nodes.push({...m.nodes[1], id:"sw", name:"Cabin switch", kind:"switch", ports:[
+    {id:"p0",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20]}},
+    {id:"p1",technology:"ethernet",ethernet:{pvid:10}},
+    {id:"p2",technology:"ethernet",ethernet:{vlan_network:"net-eth-backbone",pvid:20}},
+    {id:"p3",technology:"ethernet",ethernet:{vlan_network:"other-eth",pvid:10}},
+  ]});
+  Object.assign(m.links[0], {from_port:"host", to_node:"sw", to_port:"p0"});
+  m.links.push({...m.links[0], id:"radar", from_node:"node-front-radar", from_port:null, to_port:"p1"});
+  return bundle;
+}
+
+it("highlights Ethernet members from the toolbar without hiding other wiring or moving the switch", async () => {
+  render(<ArctionShell model={switchedVehicle()} mode="readonly" />);
+  const sw = await screen.findByTestId("rf-node-sw");
+  const chip = screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!;
+  const port = (id:string) => sw.querySelector('[data-port-id="'+id+'"]') as HTMLElement;
+  fireEvent.click(chip);
+  expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("net-eth-backbone");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-sw")).toBe(sw);
+  expect(sw.dataset.highlighted).toBe("true");
+  expect(port("p0").dataset.highlighted).toBe("true");
+  expect(port("p2").dataset.highlighted).toBe("true");
+  expect(port("p3").dataset.highlighted).toBe("false");
+  fireEvent.click(screen.getByRole("button",{name:/^All \(/}));
+  expect(sw.dataset.highlighted).toBe("false");
+  expect(port("p0").dataset.highlighted).toBeUndefined();
+});
+
+it("scopes VLAN highlighting to the selected Network, including trunks and provisioned spare ports", async () => {
+  render(<ArctionShell model={switchedVehicle()} mode="readonly" />);
+  const sw = await screen.findByTestId("rf-node-sw");
+  const radar = screen.getByTestId("rf-node-node-front-radar");
+  const port = (id:string) => (sw.querySelector('[data-port-id="'+id+'"]') as HTMLElement).dataset.highlighted;
+  const select = (vid:string) => fireEvent.change(screen.getByLabelText("VLAN"),{target:{value:vid}});
+  fireEvent.click(screen.getByTestId("search-results").querySelector('[data-entity-id="net-eth-backbone"] button')!);
+  expect(screen.getByRole("option",{name:"20 · Video"})).toBeTruthy();
+  select("20");
+  expect([port("p0"),port("p1"),port("p2"),port("p3")]).toEqual(["true","false","true","false"]);
+  expect(radar.dataset.traceRole).toBe("dimmed");
+  expect(screen.getByText("2 devices · 3 ports · 1 Link")).toBeTruthy();
+  select("10");
+  expect([port("p0"),port("p1"),port("p2"),port("p3")]).toEqual(["true","true","false","false"]);
+  expect(radar.dataset.highlighted).toBe("true");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="other-eth"]')!);
+  expect((screen.getByLabelText("VLAN") as HTMLSelectElement).value).toBe("");
+  select("10");
+  expect([port("p0"),port("p1"),port("p2"),port("p3")]).toEqual(["false","false","false","true"]);
+  fireEvent.click(screen.getByRole("button",{name:"Back to Overview"}));
+  expect(screen.queryByLabelText("VLAN")).toBeNull();
+  expect(radar.dataset.traceRole).toBe("none");
+});
+
+it("keeps a device with a provisioned Ethernet port visible when its CAN branch is folded", async () => {
+  const bundle = vehicle();
+  bundle.model.networks.push(switchedVehicle().model.networks[0]);
+  bundle.model.nodes[1].ports = [
+    { id: "spare", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone", pvid: 20 } },
+  ];
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-bus-0");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!);
+  fireEvent.change(screen.getByLabelText("VLAN"), { target: { value: "20" } });
+  expect(screen.getByText("1 device · 1 port · 0 Links")).toBeTruthy();
+  expect(screen.getByTestId("rf-node-hw-1").dataset.highlighted).toBe("true");
+  expect(screen.queryByTestId("rf-node-hw-11")).toBeNull();
+});
+
+it("keeps configured members on blocked Links and disables Focus for an unused VID", async () => {
+  const bundle = switchedVehicle();
+  bundle.model.networks[0].ethernet!.vlans.push({ id: 30, name: "Unused" });
+  bundle.model.links[0].ethernet = { allowed_vlans: [] };
+  bundle.model.links.find(link => link.id === "radar")!.ethernet = { allowed_vlans: [20] };
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-sw");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!);
+  const vlan = screen.getByLabelText("VLAN");
+  fireEvent.change(vlan, { target: { value: "10" } });
+  expect(screen.getByText("2 devices · 3 ports · 0 Links")).toBeTruthy();
+  expect(screen.getByTestId("rf-node-node-front-radar").dataset.traceRole).toBe("dimmed");
+  fireEvent.change(vlan, { target: { value: "30" } });
+  expect(screen.getByText("0 devices · 0 ports · 0 Links")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Focus" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("does not borrow a reserved port on another Network for a Link with no port binding", async () => {
+  const bundle = switchedVehicle();
+  bundle.model.nodes[1].ports = [
+    { id: "reserved", technology: "ethernet", ethernet: { vlan_network: "other-eth", pvid: 10 } },
+  ];
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  const radar = await screen.findByTestId("rf-node-node-front-radar");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!);
+  fireEvent.change(screen.getByLabelText("VLAN"), { target: { value: "10" } });
+  const reserved = radar.querySelector('[data-port-id="reserved"]')!;
+  expect(reserved.getAttribute("data-highlighted")).toBe("false");
+  expect(reserved.getAttribute("data-port-spare")).toBe("true");
+  expect(radar.querySelectorAll('.arction-port-chip[data-highlighted="true"]')).toHaveLength(1);
+});
+
+it("highlights both member ports but excludes a Link with mismatched VLAN tagging", async () => {
+  const bundle = switchedVehicle();
+  bundle.model.nodes[0].ports![0].ethernet = { pvid: 20 };
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-sw");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-eth-backbone"]')!);
+  fireEvent.change(screen.getByLabelText("VLAN"), { target: { value: "20" } });
+  expect(screen.getByText("2 devices · 3 ports · 0 Links")).toBeTruthy();
 });

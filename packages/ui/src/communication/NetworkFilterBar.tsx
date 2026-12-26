@@ -1,13 +1,16 @@
+import type { ReactNode } from "react";
 import type { CheckStatus, NetworkTopology } from "../types";
 
 export interface NetworkFilterItem {
   id: string;
   name: string;
   topology: NetworkTopology;
+  ethernet: boolean;
   status: CheckStatus;
 }
 
 export interface NetworkFilterBarProps {
+  children?: ReactNode;
   networks: NetworkFilterItem[];
   selectedNetworkIds: string[];
   onClearSelection: () => void;
@@ -15,6 +18,7 @@ export interface NetworkFilterBarProps {
 }
 
 export function NetworkFilterBar({
+  children,
   networks,
   selectedNetworkIds,
   onClearSelection,
@@ -42,9 +46,10 @@ export function NetworkFilterBar({
       >
         All ({networks.length})
       </button>
+      {children}
       {networks.map((net) => {
         const isSelected = selectedNetworkIds.includes(net.id);
-        const topoTag =
+        const topoTag = net.ethernet ? "Ethernet" :
           net.topology === "bus"
             ? "Bus"
             : net.topology === "switched"

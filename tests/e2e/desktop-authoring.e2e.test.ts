@@ -722,19 +722,25 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       };
       await page.getByRole("tab", { name: "Communication Topology" }).click();
       const spare = node("node-spare").locator('[data-handleid="port-port-a"]');
-      await connect(page, node("net-eth-backbone").locator(".source").first(), spare);
+      expect(await node("net-eth-backbone").count()).toBe(0);
+      const ccuSpare = node("node-ccu").locator('[data-handleid="port-eth1"]');
+      await connect(page, spare, ccuSpare);
       await modalFor("Link").waitFor();
-      expect(await field("network").inputValue()).toBe("net-eth-backbone");
+      expect(await field("to_node").inputValue()).toBe("node-ccu");
       expect(await field("from_node").inputValue()).toBe("node-spare");
       expect(await field("from_port").inputValue()).toBe("port-a");
       await page.keyboard.press("Escape");
       await modalFor("Link").waitFor({ state: "detached" });
-      await connect(page, node("node-ccu").locator('[data-handleid="port-eth1"]'), spare);
+      await connect(page, ccuSpare, spare);
+      await field("network").selectOption("net-eth-backbone");
       expect(await field("from_port").inputValue()).toBe("eth1");
       expect(await field("to_port").inputValue()).toBe("port-a");
       expect(await field("max_bandwidth_mbps").inputValue()).toBe("100");
       await submit("link-spare", "Spare Link");
       expect(await form.getByLabel("to_port").textContent()).toContain("used by link-spare");
+      await page.locator('[data-network-filter-id="net-eth-backbone"]').click();
+      await page.locator('.react-flow__edge.arction-rf-edge--highlighted[data-id="link-spare"]').waitFor();
+      expect(await node("node-spare").locator('[data-port-id="port-a"]').getAttribute("data-highlighted")).toBe("true");
 
       await page.getByRole("tab", { name: "Power Topology" }).click();
       await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());

@@ -41,6 +41,7 @@ export interface DisplayPort {
   handleId: string;
   offsetPx: number;
   connectedLinkIds: string[];
+  highlighted?: boolean;
   isSpare: boolean;
   isInternalHost?: boolean;
 }

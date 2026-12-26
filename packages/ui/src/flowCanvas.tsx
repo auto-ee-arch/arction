@@ -122,6 +122,7 @@ export interface FlowCanvasProps<TNode extends Node, TEdge extends Edge> {
   selectedEntityId?: string | null;
   initialFocus?: string | null;
   edgesOnSelect?: boolean;
+  focusTargets?: { nodes: ReadonlySet<string>; links: ReadonlySet<string> };
   onFocusEntity?: (id: string) => void;
   onOverview?: () => void;
   overlay?: ReactNode;
@@ -145,7 +146,7 @@ export interface FlowCanvasProps<TNode extends Node, TEdge extends Edge> {
 }
 
 export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
-  testId, selectedEntityId, initialFocus, edgesOnSelect, onFocusEntity, onOverview, overlay,
+  testId, selectedEntityId, initialFocus, edgesOnSelect, focusTargets, onFocusEntity, onOverview, overlay,
   withSubbar = false,
   hostDataAttributes,
   subbar,
@@ -166,9 +167,13 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
 }: FlowCanvasProps<TNode, TEdge>) {
   const [focused, setFocused] = useState(Boolean(initialFocus));
   const [overview, setOverview] = useState(0);
-  const focusId = focused ? selectedEntityId : null;
-  const adjacent = new Set<string>();
-  if (focusId) {
+  // Guide and Budget jumps request focus before the asynchronous layout arrives.
+  const canFocus = !!selectedEntityId && (!focusTargets || (layoutState.ready
+    ? nodes.some(n => focusTargets.nodes.has(n.id))
+    : focusTargets.nodes.size > 0));
+  const focusId = focused && canFocus ? selectedEntityId : null;
+  const adjacent = new Set(focusId ? focusTargets?.nodes : undefined);
+  if (focusId && !focusTargets) {
     adjacent.add(focusId);
     for (const e of edges) {
       if ([e.source, e.target, e.id, e.data?.entityId, e.data?.networkId, e.data?.linkId].includes(focusId) ||
@@ -177,6 +182,8 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
         adjacent.add(e.target);
       }
     }
+  }
+  if (focusId) {
     for (const node of nodes) {
       if (node.parentId && adjacent.has(node.id)) adjacent.add(node.parentId);
     }
@@ -184,7 +191,7 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
   const inFocus = nodes.filter(n => adjacent.has(n.id));
   const isolate = inFocus.length > 0;
   const visibleEdges = isolate
-    ? edges.filter(e => adjacent.has(e.source) && adjacent.has(e.target))
+    ? edges.filter(e => focusTargets?.links.has(e.id) ?? (adjacent.has(e.source) && adjacent.has(e.target)))
     : edgesOnSelect
       ? edges.filter(e => e.source === selectedEntityId || e.target === selectedEntityId || e.data?.entityId === selectedEntityId)
       : edges;
@@ -232,7 +239,7 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
         <Controls showInteractive={!readonly} />
         <MiniMap pannable zoomable style={{width:124,height:82}} />
         <Panel position="top-right" className="arction-focus-controls">
-          <button type="button" className="arction-view-tab-btn" disabled={!selectedEntityId}
+          <button type="button" className="arction-view-tab-btn" disabled={!canFocus}
             aria-pressed={!!focusId} onClick={() => {
               if (!focused && selectedEntityId) onFocusEntity?.(selectedEntityId);
               setFocused(!focused);

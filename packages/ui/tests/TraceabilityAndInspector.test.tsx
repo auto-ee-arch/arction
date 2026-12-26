@@ -198,7 +198,7 @@ describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", (
     // Communication Topology nodes reflect upstream traceability roles synchronously (no extra ELKjs run)
     expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("upstream");
     expect(screen.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("upstream");
-    expect(screen.getByTestId("rf-node-net-eth-backbone").getAttribute("data-trace-role")).toBe("dimmed");
+    expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
 
     // Clicking an upstream chip navigates the inspector to that entity (and shows its diagnostics)

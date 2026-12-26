@@ -15,6 +15,7 @@ import {
   type TraceabilityChain,
 } from "../traceability";
 import {
+  isEthernetNetwork,
   resolveNetworkTopology,
   type CheckStatus,
   type NetworkEntity,
@@ -22,6 +23,7 @@ import {
   type NodeEntity,
   type PagesModelBundle,
 } from "../types";
+import type { EthernetHighlight } from "../vlan";
 import { resolveNodePorts } from "./ports";
 import {
   BUS_PILL_WIDTH,
@@ -217,7 +219,7 @@ function collectFilteredEdgesAndVertices(
 
     const linkKind: CommunicationLinkKind = !link.network
       ? "direct_p2p"
-      : netTopology === "bus"
+      : netTopology === "bus" && !(netEntity && isEthernetNetwork(netEntity))
         ? "bus_tap"
         : "switched_p2p";
 
@@ -251,6 +253,9 @@ function collectFilteredEdgesAndVertices(
 
     recordSwitchAttachment(fromNode, link.network, netTopology);
     recordSwitchAttachment(toNode, link.network, netTopology);
+
+    // Keep an attachment's port, but never invent a physical peer for an Ethernet catalog.
+    if (!toNode && netEntity && isEthernetNetwork(netEntity)) continue;
 
     const util = bundle.budgets.network.links[link.id];
     const status: CheckStatus = worstStatus(
@@ -980,6 +985,10 @@ export function buildCommunicationGraph(
     hasScopeFilter,
     selectedNetSet,
   );
+  // Ethernet scopes Links and VLAN definitions. Only hardware can parent its switches.
+  for (const net of bundle.model.networks) {
+    if (isEthernetNetwork(net)) filtered.visibleVertexIds.delete(net.id);
+  }
   const grouping = groupSwitchContainers(
     bundle,
     filtered.visibleVertexIds,
@@ -1006,11 +1015,14 @@ export function applyCommunicationHighlights(
   query: string,
   selectedEntityId?: string | null,
   traceChain?: TraceabilityChain | null,
+  ethernet?: EthernetHighlight,
 ): CommunicationGraphLayout {
-  const trimmedQuery = query.trim();
+  const trimmedQuery = ethernet ? "" : query.trim();
 
   const nodes = layout.nodes.map((node) => {
-    const traceRole = getEntityTraceRole(node.id, traceChain);
+    const traceRole = ethernet
+      ? ethernet.nodes.has(node.id) ? "related" : "dimmed"
+      : getEntityTraceRole(node.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const portSearchTokens = (node.data.ports ?? []).flatMap((p) => [
       p.id,
@@ -1035,15 +1047,26 @@ export function applyCommunicationHighlights(
         trimmedQuery,
       );
     if (
-      node.data.isHighlighted === isHighlighted &&
+      !ethernet && node.data.isHighlighted === isHighlighted &&
       node.data.traceRole === traceRole
     ) {
       return node;
     }
+    const markPorts = (ports?: DisplayPort[]) => ports?.map(port => ({
+      ...port,
+      highlighted: !!ethernet?.ports.get(node.id)?.has(port.id) ||
+        port.connectedLinkIds.some(id => ethernet?.links.has(id)),
+    }));
     return {
       ...node,
       data: {
         ...node.data,
+        ...(ethernet && {
+          ports: markPorts(node.data.ports),
+          hostPorts: markPorts(node.data.hostPorts),
+          externalSidePorts: markPorts(node.data.externalSidePorts),
+          busPorts: markPorts(node.data.busPorts),
+        }),
         isHighlighted,
         traceRole,
       },
@@ -1054,7 +1077,9 @@ export function applyCommunicationHighlights(
     const data = edge.data;
     const status: CheckStatus = data?.status ?? "ok";
     const linkKind: CommunicationLinkKind = data?.linkKind ?? "switched_p2p";
-    const traceRole = getEdgeTraceRole(edge.id, edge.source, edge.target, traceChain);
+    const traceRole = ethernet
+      ? ethernet.links.has(edge.id) ? "related" : "dimmed"
+      : getEdgeTraceRole(edge.id, edge.source, edge.target, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
       [

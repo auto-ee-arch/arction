@@ -176,6 +176,10 @@ export interface NetworkEntity extends OwnedBundleFields {
   description?: string | null;
 }
 
+export function isEthernetNetwork(network: NetworkEntity): boolean {
+  return !!network.ethernet || /ethernet|^eth$/i.test(network.technology?.trim() ?? "");
+}
+
 export function resolveNetworkTopology(
   network: Pick<NetworkEntity, "topology" | "technology">,
 ): NetworkTopology {

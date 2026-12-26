@@ -45,6 +45,7 @@ function PortChip({
         .filter(Boolean)
         .join(" ")}
       data-port-id={port.id}
+      data-highlighted={port.highlighted}
       data-port-phy={port.phy ?? ""}
       data-port-spare={port.isSpare ? "true" : "false"}
       title={`${port.label}${port.phy ? ` (${port.phy})` : ""}${port.isSpare ? " · unused" : ""}`}

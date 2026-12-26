@@ -358,8 +358,32 @@ nodes:
           });
           expect(commCrossings).toEqual([]);
 
-          // Multi-select Network filter in Communication Topology retains attached direct P2P links
           const netFilterBar = page.getByTestId("network-filter-bar");
+          expect(await page.getByTestId("rf-node-net-eth-backbone").count()).toBe(0);
+          await netFilterBar.locator('[data-network-filter-id="net-eth-backbone"]').click();
+          const highlightedLinks = page.locator(".react-flow__edge.arction-rf-edge--highlighted");
+          const switchPorts = () => ethSwitch.locator('.arction-port-chip[data-highlighted="true"]')
+            .evaluateAll(ports => ports.map(port => port.getAttribute("data-port-id")).sort());
+          expect(await highlightedLinks.count()).toBe(4);
+          const vlan = netFilterBar.getByLabel("VLAN", { exact: true });
+          await vlan.selectOption("20");
+          expect(await switchPorts()).toEqual(["p0", "p3"]);
+          expect(await ccuNode.locator('[data-port-id="eth0"]').getAttribute("data-highlighted")).toBe("true");
+          expect(await highlightedLinks.evaluateAll(edges => edges.map(e => e.getAttribute("data-id")).sort()))
+            .toEqual(["link-ccu-backbone", "link-ivi-display-backbone"]);
+          expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
+          await vlan.selectOption("10");
+          expect(await switchPorts()).toEqual(["p0", "p1", "p2"]);
+          await vlan.selectOption("30");
+          await page.getByRole("button", { name: "Focus", exact: true }).click();
+          expect(await page.locator(".react-flow__edge").count()).toBe(1);
+          expect(await highlightedLinks.getAttribute("data-id")).toBe("link-ccu-backbone");
+          expect(await switchPorts()).toEqual(["p0", "p4"]);
+          await page.getByRole("button", { name: "Back to Overview" }).click();
+          expect(await highlightedLinks.count()).toBe(0);
+          expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
+
+          // Multi-select Network filter in Communication Topology retains attached direct P2P links
           await netFilterBar.locator('[data-network-filter-id="net-canfd-front"]').click();
           await page.waitForFunction(
             () => !document.querySelector('[data-testid="rf-node-node-eth-switch"]'),

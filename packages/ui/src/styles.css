@@ -1808,3 +1808,11 @@ select option {
 }
 .arction-rf-node--power-channel .arction-ellipsis { min-width:0; }
 .arction-rf-node--power-channel small { color:var(--arction-accent); }
+
+.arction-port-chip[data-highlighted="true"] {
+  opacity: 1;
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--arction-accent);
+  box-shadow: inset 0 0 0 1px var(--arction-accent);
+}
+.arction-port-chip[data-highlighted="false"] { opacity: 0.42; }

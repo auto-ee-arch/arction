@@ -451,9 +451,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       fireEvent.change(form().getByLabelText(label), { target: { value } });
     const save = () => fireEvent.click(form().getByText("Save Changes"));
     change("node", "node-front-radar");
-    expect((form().getByLabelText("partition") as HTMLSelectElement).value).toBe("");
+    expect((form().getByLabelText("partition") as HTMLSelectElement).value).toBe("part-radar");
     expect(form().queryByText(/ADAS SoC/)).toBeNull();
-    change("partition", "part-radar");
     save();
     await screen.findByText("Saved minimal YAML diff.");
     expect(patchEntityFields).toHaveBeenCalledWith("alloc-perception", [
@@ -510,8 +509,9 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     const form = open("node-front-radar");
     change("kind", "switch");
     change("parent_node", "node-ccu");
-    fireEvent.click(form.getByText("Add port"));
-    const portTech = form.getByLabelText("port.technology") as HTMLSelectElement;
+    fireEvent.click(form.getByText("Manage Ports…"));
+    fireEvent.click(screen.getByText("+ Add Single Port"));
+    const portTech = form.getByLabelText("Port 1 Technology") as HTMLSelectElement;
     expect(portTech.tagName).toBe("SELECT");
     expect(Array.from(portTech.options).map((o) => o.textContent)).toEqual([
       "(none)",
@@ -523,21 +523,24 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       "GMSL SerDes",
       "LVDS",
     ]);
-    change("port.id", "eth0");
-    change("port.technology", "ethernet");
-    const portPhy = form.getByLabelText("port.phy") as HTMLSelectElement;
+    change("Port 1 ID", "eth0");
+    change("Port 1 Technology", "ethernet");
+    const portPhy = form.getByLabelText("Port 1 PHY") as HTMLSelectElement;
     expect(portPhy.tagName).toBe("SELECT");
     expect(Array.from(portPhy.options).map((o) => o.value)).toEqual(
       expect.arrayContaining(["100BASE-T1", "1000BASE-T1", "2.5GBASE-T1", "10GBASE-T1"]),
     );
-    change("port.phy", "1000BASE-T1");
+    change("Port 1 PHY", "1000BASE-T1");
     expect(
-      (form.getByLabelText("port.max_bandwidth_mbps") as HTMLInputElement).value,
+      (form.getByLabelText("Port 1 Max Bandwidth (Mbps)") as HTMLInputElement).value,
     ).toBe("1000");
-    change("port.phy", "100BASE-T1");
+    change("Port 1 PHY", "100BASE-T1");
     expect(
-      (form.getByLabelText("port.max_bandwidth_mbps") as HTMLInputElement).value,
+      (form.getByLabelText("Port 1 Max Bandwidth (Mbps)") as HTMLInputElement).value,
     ).toBe("100");
+    change("Port 1 Description", "Radar uplink");
+    fireEvent.click(screen.getByText("Apply Ports"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     save();
     await screen.findByText("Saved minimal YAML diff.");
     expect(patchEntityFields).toHaveBeenLastCalledWith("node-front-radar", [
@@ -549,6 +552,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
         value: [
           {
             id: "eth0",
+            name: "ETH0",
+            description: "Radar uplink",
             technology: "ethernet",
             phy: "100BASE-T1",
             max_bandwidth_mbps: 100,
@@ -646,9 +651,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(ifaceDialog).getByLabelText(/producer/i), {
       target: { value: "fn-planning" },
     });
-    fireEvent.change(within(ifaceDialog).getByLabelText(/consumer/i), {
-      target: { value: "fn-perception" },
-    });
+    fireEvent.click(within(ifaceDialog).getByRole("checkbox", { name: /fn-planning/ }));
+    fireEvent.click(within(ifaceDialog).getByRole("checkbox", { name: /fn-perception/ }));
     fireEvent.change(within(ifaceDialog).getByLabelText(/peak_mbps/i), {
       target: { value: "12.5" },
     });
@@ -694,9 +698,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(powerDialog).getByLabelText(/source/i), {
       target: { value: "rail-12v" },
     });
-    fireEvent.change(within(powerDialog).getByLabelText(/target/i), {
-      target: { value: "node-front-radar" },
-    });
+    fireEvent.click(within(powerDialog).getByRole("checkbox", { name: /node-ccu/ }));
+    fireEvent.click(within(powerDialog).getByRole("checkbox", { name: /node-front-radar/ }));
     fireEvent.change(within(powerDialog).getByLabelText(/^max_current_a$/i), {
       target: { value: "5" },
     });
@@ -930,10 +933,13 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
 
     // 1) Clearing an optional CommunicationPort field back to empty must NOT leave isDirty stuck at true
     expect(saveBtn().disabled).toBe(true);
-    const phyInput = form().getByLabelText("port.phy") as HTMLInputElement;
+    fireEvent.click(form().getByText("Manage Ports…"));
+    const phyInput = form().getByLabelText("Port 1 PHY") as HTMLSelectElement;
     fireEvent.change(phyInput, { target: { value: "1000BASE-T1" } });
-    expect(saveBtn().disabled).toBe(false);
+    expect(phyInput.value).toBe("1000BASE-T1");
     fireEvent.change(phyInput, { target: { value: "" } });
+    fireEvent.click(screen.getByText("Save Ports"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(saveBtn().disabled).toBe(true);
 
     // 2) Unsaved edits survive PowerMode switches (e.g. normal -> sleep -> normal)
@@ -1160,8 +1166,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     // 1) PowerChannel accepts share_ratio: 0 (cold standby) and preserves dangling target in select
     fireEvent.click(explorer.getByText("ch-ccu", { selector: ".arction-mono" }));
     const chForm = within(screen.getByTestId("entity-authoring-form"));
-    const targetsSelect = chForm.getByLabelText("targets") as HTMLSelectElement;
-    expect(Array.from(targetsSelect.options).some((o) => o.value === "node-deleted-target")).toBe(true);
+    expect((chForm.getByRole("checkbox", { name: /node-deleted-target/ }) as HTMLInputElement).checked).toBe(true);
 
     fireEvent.change(chForm.getByLabelText("share_ratio"), { target: { value: "0" } });
     fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
@@ -1410,8 +1415,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       );
     });
 
-    // 5) Governance selector in toolbar: create a Team and a Domain
-    const govSelect = screen.getByLabelText("Add Team or Domain");
+    // 5) Unified Create menu: create a Team and a Domain
+    const govSelect = screen.getByLabelText("Create entity");
     fireEvent.change(govSelect, { target: { value: "team" } });
     const teamDialog = screen.getByRole("dialog", { name: /create team/i });
     fireEvent.change(within(teamDialog).getByLabelText(/^id$/i), {
@@ -1436,7 +1441,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       );
     });
 
-    fireEvent.change(screen.getByLabelText("Add Team or Domain"), {
+    fireEvent.change(screen.getByLabelText("Create entity"), {
       target: { value: "domain" },
     });
     const domainDialog = screen.getByRole("dialog", { name: /create domain/i });

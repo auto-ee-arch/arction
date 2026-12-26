@@ -457,7 +457,7 @@ describe("Arction Desktop App", () => {
       ],
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Folder…" }));
+    fireEvent.change(screen.getByLabelText("Project actions"), { target: { value: "open" } });
 
     const openBanner = await screen.findByTestId("desktop-open-error-banner");
     expect(openBanner.textContent).toContain("Missing arction.yaml manifest");
@@ -586,4 +586,60 @@ describe("Arction Desktop App", () => {
     const explorer = screen.getByTestId("search-results");
     expect(within(explorer).getByText("Central Compute Unit")).toBeTruthy();
   });
+});
+
+it("repairs CODEOWNERS drift offline even outside Git and reports unavailable ownership", async () => {
+  const snapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/car",
+    bundle: createDesktopFixtureBundle(),
+    git_status: { is_git_repo: false, branch: null, modified_files: 0, repo_root: null },
+    codeowners: { status: "drift" },
+    loaded_at_ms: 1,
+  };
+  const { backend, emitReload } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
+  backend.syncCodeowners = async () => ({
+    project_path: snapshot.project_path,
+    git_status: snapshot.git_status,
+    codeowners: { status: "current" },
+  });
+  render(<App backend={backend} />);
+  await screen.findByTestId("search-results");
+  const bar = within(screen.getByTestId("desktop-status-bar"));
+  expect(bar.getByText("CODEOWNERS out of date")).toBeTruthy();
+  act(() => emitReload({
+    kind: "reload_error",
+    project_path: snapshot.project_path,
+    git_status: snapshot.git_status,
+    message: "Invalid layout override",
+    diagnostics: [],
+    changed_paths: [".arction/views/logical.layout.yaml"],
+  }));
+  fireEvent.click(await bar.findByRole("button", { name: "Sync CODEOWNERS" }));
+  expect(await bar.findByText("CODEOWNERS current")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" })).toBeTruthy();
+  expect(screen.getByTestId("desktop-reload-error-banner").textContent).toContain("Invalid layout override");
+  act(() => emitReload({
+    kind: "reloaded", changed_paths: ["teams.yaml"],
+    snapshot: { ...snapshot, codeowners: { status: "unavailable", message: "Missing github_team" } },
+  }));
+  expect(bar.getByTitle("Missing github_team").textContent).toContain("unavailable");
+  expect(bar.queryByRole("button", { name: "Sync CODEOWNERS" })).toBeNull();
+});
+
+it("groups project actions and governance creation in the header across diagram views", async () => {
+  const snapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/car", bundle: createDesktopFixtureBundle(), loaded_at_ms: 1,
+    git_status: { is_git_repo: false, branch: null, modified_files: 0, repo_root: null },
+  };
+  const { backend, reloadProjectMock } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
+  render(<App backend={backend} />);
+  await screen.findByTestId("search-results");
+  const header = within(screen.getByRole("region", { name: "Search and Filters" }));
+  const files = header.getByLabelText("Project actions");
+  expect(files.textContent).toMatch(/New Project….*Open Folder….*Reload/);
+  fireEvent.change(files, { target: { value: "reload" } });
+  await waitFor(() => expect(reloadProjectMock).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+  fireEvent.change(header.getByLabelText("Create entity"), { target: { value: "team" } });
+  expect(screen.getByRole("dialog", { name: "Create Team" })).toBeTruthy();
 });

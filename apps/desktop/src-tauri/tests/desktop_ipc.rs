@@ -1085,10 +1085,12 @@ fn desktop_reports_partition_spans_and_resolves_custom_empty_layer_paths() {
 #[test]
 fn reset_suppresses_every_removed_layout_including_custom_stems() {
     let tmp = create_temp_project(true);
+    let dir = tmp.path().join(".arction/views");
+    fs::create_dir_all(&dir).unwrap();
     let (app, webview) = build_test_app(None);
     let (tx, rx) = mpsc::channel();
     app.listen(PROJECT_RELOADED_EVENT, move |event| {
-        let _ = tx.send(event.payload().to_owned());
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
     });
     invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
     invoke_ipc(
@@ -1097,13 +1099,27 @@ fn reset_suppresses_every_removed_layout_including_custom_stems() {
         json!({"view":"logical","nodes":{"fn-perception":{"x":1.0,"y":2.0}}}),
     )
     .unwrap();
-    let dir = tmp.path().join(".arction/views");
+    // Each external copy declares a duplicate view. Observe its reload error
+    // before testing suppression of the desktop's own deletions.
     for name in ["logical.layout.yml", "custom.layout.yaml"] {
         fs::copy(dir.join("logical.layout.yaml"), dir.join(name)).unwrap();
+        let copied = format!(".arction/views/{name}");
+        recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+            matches!(ev, DesktopReloadEvent::ReloadError { changed_paths, .. }
+                if changed_paths.contains(&copied))
+        });
     }
+
     invoke_ipc(&webview, "reset_view_layout", json!({"view":"logical"})).unwrap();
-    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
-    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert_no_reload(&rx);
+
+    // Recreating a removed file externally must still reload the view.
+    fs::write(dir.join("custom.layout.yaml"), "view: logical\nnodes: {}\n").unwrap();
+    recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(ev, DesktopReloadEvent::Reloaded { snapshot, .. }
+            if snapshot.bundle.layouts.contains_key("logical"))
+    });
 }
 
 #[test]
@@ -2299,4 +2315,122 @@ fn patch_entity_fields_updates_multiple_power_modes_in_one_save_with_comment_pre
     );
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
+}
+
+#[test]
+fn codeowners_drift_and_sync_follow_saved_owners_without_git_writes() {
+    let tmp = create_temp_project(true);
+    let project = tmp.path();
+    let target = project.join(".github/CODEOWNERS");
+    let (_app, webview) = build_test_app(None);
+    let sync = || invoke_ipc(&webview, "sync_codeowners", json!({}));
+    assert!(sync().is_err());
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": project})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "drift");
+    assert!(!target.exists());
+    let index = fs::read(project.join(".git/index")).unwrap();
+    assert_eq!(sync().unwrap()["codeowners"]["status"], "current");
+    assert!(fs::read_to_string(&target).unwrap().contains("@auto-ee-arch/adas"));
+    let teams = project.join("teams.yaml");
+    fs::write(&teams, fs::read_to_string(&teams).unwrap().replace("/adas", "/vision")).unwrap();
+    let reloaded = invoke_ipc(&webview, "reload_project", json!({})).unwrap();
+    assert_eq!(reloaded["codeowners"]["status"], "drift");
+    assert_eq!(sync().unwrap()["codeowners"]["status"], "current");
+    assert!(fs::read_to_string(target).unwrap().contains("@auto-ee-arch/vision"));
+    assert_eq!(index, fs::read(project.join(".git/index")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn codeowners_sync_rejects_redirected_github_directory() {
+    let tmp = create_temp_project(false);
+    let outside = TempDir::new().unwrap();
+    std::os::unix::fs::symlink(outside.path(), tmp.path().join(".github")).unwrap();
+    let (_app, webview) = build_test_app(None);
+    let snapshot = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert!(invoke_ipc(&webview, "sync_codeowners", json!({})).is_err());
+    assert_eq!(snapshot["codeowners"]["status"], "unavailable");
+    assert!(!outside.path().join("CODEOWNERS").exists());
+}
+
+#[test]
+fn codeowners_external_edits_report_drift_without_manual_reload() {
+    let tmp = create_temp_project(false);
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+    });
+
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    invoke_ipc(&webview, "sync_codeowners", json!({})).unwrap();
+    fs::write(tmp.path().join(".github/CODEOWNERS"), "# stale").unwrap();
+    let event = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(ev, DesktopReloadEvent::Reloaded { changed_paths, .. }
+            if changed_paths.iter().any(|path| path == ".github/CODEOWNERS"))
+    });
+    let event = serde_json::to_value(event).unwrap();
+    assert_eq!(event["snapshot"]["codeowners"]["status"], "drift");
+}
+
+#[test]
+fn codeowners_drift_tracks_whole_github_directory_moves() {
+    let tmp = create_temp_project(false);
+    let github = tmp.path().join(".github");
+    let parked = tmp.path().join("parked");
+    arction_core::sync_codeowners(tmp.path(), None, false).unwrap();
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+    });
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "current");
+
+    for (from, to, expected) in [(&github, &parked, "drift"), (&parked, &github, "current")] {
+        fs::rename(from, to).unwrap();
+        recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+            matches!(ev, DesktopReloadEvent::Reloaded { snapshot, .. }
+                if serde_json::to_value(snapshot).unwrap()["codeowners"]["status"] == expected)
+        });
+    }
+}
+
+#[test]
+fn codeowners_invalid_utf8_is_unavailable_and_never_overwritten() {
+    let tmp = create_temp_project(false);
+    let target = tmp.path().join(".github/CODEOWNERS");
+    fs::create_dir(tmp.path().join(".github")).unwrap();
+    let original = b"# existing rules\n\xff";
+    fs::write(&target, original).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "unavailable");
+    assert!(opened["codeowners"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("CODEOWNERS"));
+    assert!(invoke_ipc(&webview, "sync_codeowners", json!({})).is_err());
+    assert_eq!(fs::read(target).unwrap(), original);
+}
+
+#[test]
+fn codeowners_sync_succeeds_when_a_layout_breaks_after_open() {
+    let tmp = create_temp_project(false);
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    let views = tmp.path().join(".arction/views");
+    fs::create_dir_all(&views).unwrap();
+    fs::write(views.join("logical.layout.yaml"), "nodes: [").unwrap();
+    assert!(invoke_ipc(&webview, "reload_project", json!({})).is_err());
+
+    let result = invoke_ipc(&webview, "sync_codeowners", json!({})).unwrap();
+    assert_eq!(result["project_path"], opened["project_path"]);
+    assert_eq!(result["codeowners"]["status"], "current");
+    assert_eq!(result["git_status"], opened["git_status"]);
+    assert!(matches!(
+        arction_core::sync_codeowners(tmp.path(), None, true).unwrap(),
+        arction_core::SyncCodeownersOutcome::UpToDate { .. }
+    ));
 }

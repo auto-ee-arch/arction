@@ -109,11 +109,7 @@ describe("New Project 5-Step Initialization Wizard", () => {
     });
     render(<App backend={backend} />);
 
-    // Both header and empty state expose "New Project…"
-    const newProjectBtns = screen.getAllByRole("button", { name: /new project/i });
-    expect(newProjectBtns.length).toBeGreaterThanOrEqual(2);
-
-    fireEvent.click(newProjectBtns[0]);
+    fireEvent.change(screen.getByLabelText("Project actions"), { target: { value: "new" } });
     const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
 
     // Step 1: Basics & Location

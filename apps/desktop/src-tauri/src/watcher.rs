@@ -408,6 +408,13 @@ fn classify_relevant_path(
             return None;
         }
 
+        // Moving the whole directory may produce no events for its children.
+        if lower == ".github"
+            || rel_str.eq_ignore_ascii_case(arction_core::DEFAULT_CODEOWNERS_REL_PATH)
+        {
+            return Some(arction_core::DEFAULT_CODEOWNERS_REL_PATH.to_owned());
+        }
+
         if lower.ends_with(".yaml") || lower.ends_with(".yml") {
             return Some(rel_str);
         }

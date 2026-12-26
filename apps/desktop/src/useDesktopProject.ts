@@ -369,6 +369,14 @@ export function useDesktopProject({
     handleInitProject,
     handlePickFolder,
     handleManualReload,
+    handleSyncCodeowners: () => runAuthoringAction(async () => {
+      const result = await backend.syncCodeowners();
+      if (result.project_path !== activeProjectPathRef.current) return;
+      setSnapshot((prev) => prev?.project_path === result.project_path
+        ? { ...prev, codeowners: result.codeowners, git_status: result.git_status }
+        : prev);
+      setGitStatus(result.git_status);
+    }, "banner"),
     handlePatchFields,
     handleUpdatePartition,
     handleSetPartitions,

@@ -32,8 +32,13 @@ export interface DesktopProjectSnapshot {
   bundle: PagesModelBundle;
   git_status: GitStatus;
   loaded_at_ms: number;
+  codeowners?: { status: "current" | "drift" } | { status: "unavailable"; message: string };
   layout_files?: Record<string, string>;
 }
+
+export type CodeownersSyncResponse = Required<
+  Pick<DesktopProjectSnapshot, "project_path" | "git_status" | "codeowners">
+>;
 
 export type DesktopReloadEvent =
   | {
@@ -345,6 +350,7 @@ export interface DesktopBackend {
   openProject(path: string): Promise<DesktopProjectSnapshot>;
   previewInitProject(request: InitProjectRequest): Promise<InitProjectPreview>;
   initProject(request: InitProjectRequest): Promise<InitProjectResponse>;
+  syncCodeowners(): Promise<CodeownersSyncResponse>;
   reloadProject(): Promise<DesktopProjectSnapshot>;
   listGitRefs(): Promise<string[]>;
   previewImpact(base: string): Promise<DiffReport>;
@@ -459,6 +465,11 @@ export function createTauriBackend(): DesktopBackend {
     async initProject(request: InitProjectRequest) {
       assertTauriRuntime();
       return invoke<InitProjectResponse>("init_project", { request });
+    },
+
+    async syncCodeowners() {
+      assertTauriRuntime();
+      return invoke<CodeownersSyncResponse>("sync_codeowners");
     },
 
     async reloadProject() {

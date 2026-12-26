@@ -1,19 +1,23 @@
+import { useState } from "react";
 import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
 import {
   BUS_NETWORK_TECHNOLOGY_OPTIONS,
   NODE_KIND_OPTIONS,
   type SelectOption,
 } from "./communicationCatalog";
+import { portOccupancy, withLinkBandwidth } from "./linkPorts";
+import { defaultPartitionId } from "./partitionHelpers";
 import { RoutePathBuilder } from "./RoutePathBuilder";
 
-export type Values = Record<string, string>;
+export type Values = Record<string, string> & { bandwidthMode?: "auto" | "manual" };
 type Option = SelectOption;
 export interface Field {
   key: string;
   path: string[];
   label: string;
   type: "text" | "number" | "integer" | "select" | "list";
-  editor?: "route_path";
+  editor?: "route_path" | "signal_mode";
+  hint?: string;
   required?: boolean;
   positive?: boolean;
   max?: number;
@@ -46,10 +50,25 @@ const name = field("name", "text", { required: true });
 const description = field("description");
 const capacity = [quantity("max_current_a"), quantity("max_power_w")];
 
-export const rateKeys = {
-  signal: ["payload_bytes", "rate_hz", "overhead_factor", "bandwidth_mbps"],
-  service: ["avg_mbps", "peak_mbps"],
-};
+const payloadRates = [
+  field("payload_bytes", "integer"), quantity("rate_hz", false), quantity("overhead_factor", false),
+];
+const serviceRates = [quantity("avg_mbps", false), quantity("peak_mbps", false)];
+const bandwidth = quantity("bandwidth_mbps", false);
+export const rateKeys = [...payloadRates, ...serviceRates, bandwidth].map(f => f.key);
+
+export function signalMode(values: Values) {
+  return values.signalMode ?? (values.bandwidth_mbps ? "explicit" : "payload");
+}
+
+function interfaceRates(values: Values): Field[] {
+  if (values.kind !== "signal") return [
+    ...serviceRates,
+    { ...bandwidth, hint: "Use instead of average and peak rates." },
+  ];
+  const rates = signalMode(values) === "explicit" ? [bandwidth] : payloadRates;
+  return [field("signalMode", "text", { editor: "signal_mode" }), ...rates];
+}
 
 function compute(group: string) {
   return ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"].map(key =>
@@ -152,6 +171,7 @@ function preserveDanglingSelectOptions(
       const extra: Option[] = [];
       for (const item of parseList(values[f.key] ?? "")) {
         if (
+          !(f.key === "targets" && item === values.source) &&
           baselineSet.has(item) &&
           !f.options.some((o) => o.value === item) &&
           !extra.some((o) => o.value === item)
@@ -176,6 +196,9 @@ export function fieldsFor(
   const nodes = options(m.nodes);
   const functions = options(m.functions);
   const node = (id: string) => m.nodes.find(n => n.id === id);
+  const ports = (id: string) => options(node(id)?.ports ?? []).map(opt => ({
+    ...opt, label: `${opt.label} [${portOccupancy(bundle, id, opt.value)}]`,
+  }));
   const ownership = [select("domain", options(m.domains)), select("owner", options(m.teams))];
   let result: Field[];
   switch (kind) {
@@ -224,18 +247,19 @@ export function fieldsFor(
       break;
     case "PowerChannel":
       result = [name, select("source", [...options(m.power_rails), ...nodes], true),
-        field("targets", "list", { required: true, options: nodes }),
+        field("targets", "list", { required: true, options: nodes.filter(n => n.value !== values.source) }),
         quantity("voltage_v"), ...capacity,
-        quantity("efficiency", true, 1), quantity("share_ratio", false, 1),
+        { ...quantity("efficiency", true, 1), hint: "Cross-voltage conversion: enter output/input power, e.g. 0.9 for 90%." },
+        { ...quantity("share_ratio", false, 1), hint: "N-1: use 1 for full load, 0 for cold standby." },
         ...ownership, description];
       break;
     case "Link":
       result = [
         name, select("from_node", nodes, true),
-        select("from_port", options(node(values.from_node)?.ports ?? [])),
+        select("from_port", ports(values.from_node)),
         select("to_node", nodes),
-        select("to_port", options(node(values.to_node)?.ports ?? [])),
-        select("network", options(m.networks)), quantity("max_bandwidth_mbps"),
+        select("to_port", ports(values.to_node)),
+        select("network", options(m.networks)), quantity("max_bandwidth_mbps", false),
         ...ownership, description,
       ];
       break;
@@ -244,8 +268,7 @@ export function fieldsFor(
         name, select("kind", choices("service", "signal"), true),
         select("producer", functions),
         field("consumers", "list", { options: functions }),
-        ...rateKeys[values.kind === "signal" ? "signal" : "service"].map(key =>
-          key === "payload_bytes" ? field(key, "integer") : quantity(key, key === "overhead_factor")),
+        ...interfaceRates(values),
         ...ownership, description,
       ];
       break;
@@ -253,7 +276,7 @@ export function fieldsFor(
       result = [
         select("function", functions, true, creating ? "LogicalFunction" : "function"),
         select("node", nodes, true, creating ? "Target Node" : "node"),
-        select("partition", options(node(values.node)?.partitions ?? []), false,
+        select("partition", options(node(values.node)?.partitions ?? []), !!node(values.node)?.partitions.length,
           creating ? "ComputePartition" : "partition"), ...ownership,
       ];
       break;
@@ -272,9 +295,15 @@ export function fieldsFor(
 
 export function changeValue(values: Values, key: string, value: string, model: PagesModelBundle): Values {
   const next = { ...values, [key]: value };
-  if (key === "node") next.partition = "";
+  if (key === "bandwidth_mbps" && values.kind === "signal") next.signalMode = "explicit";
+  if (key === "source") next.targets = parseList(values.targets ?? "").filter(id => id !== value).join(", ");
+  if (key === "node") next.partition = defaultPartitionId(model.model.nodes.find(n => n.id === value));
   if (key === "from_node") next.from_port = "";
   if (key === "to_node") next.to_port = "";
+  if (key === "max_bandwidth_mbps" && values.from_node) next.bandwidthMode = value ? "manual" : "auto";
+  if (["from_node", "to_node", "from_port", "to_port"].includes(key)) {
+    return withLinkBandwidth(model, next, values);
+  }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
   if (key === "interface") next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
   if (key === "kind" && value !== "switch") next.parent_node = "";
@@ -312,8 +341,25 @@ export function parseField(field: Field, raw = "") {
 export function parseValues(fields: Field[], values: Values): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};
   for (const spec of fields) {
+    if (spec.editor === "signal_mode") continue;
     const value = parseField(spec, values[spec.key]);
     if (value !== undefined) parsed[spec.key] = value;
+  }
+  if (parsed.kind === "service") {
+    if (parsed.bandwidth_mbps !== undefined && (parsed.avg_mbps !== undefined || parsed.peak_mbps !== undefined)) {
+      throw new Error("Clear 'bandwidth_mbps' before using 'avg_mbps' or 'peak_mbps'.");
+    }
+    if (Number(parsed.peak_mbps) < Number(parsed.avg_mbps)) {
+      throw new Error("'peak_mbps' must be >= 'avg_mbps'.");
+    }
+  }
+  if (parsed.kind === "signal") {
+    if (Number(parsed.overhead_factor) < 1) throw new Error("'overhead_factor' must be >= 1.0.");
+    const hasPayload = parsed.payload_bytes !== undefined;
+    const hasRate = parsed.rate_hz !== undefined;
+    if (hasPayload !== hasRate || (!hasPayload && parsed.overhead_factor !== undefined)) {
+      throw new Error("Specify both 'payload_bytes' and 'rate_hz'.");
+    }
   }
   if (parsed.from_node) {
     if (!parsed.to_node && !parsed.network) throw new Error("Specify 'to_node' or 'network'.");
@@ -370,6 +416,38 @@ export function buildEntityPayload(fields: Field[], values: Values): Record<stri
   return payload;
 }
 
+function CheckboxList({ label, options, value, busy, required, onChange }: {
+  label: string;
+  options: Option[];
+  value: string;
+  busy: boolean;
+  required?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const selected = parseList(value);
+  const matches = options.filter(o => o.label.toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <fieldset className="arction-subitems arction-authoring-field" disabled={busy}>
+      <legend className={required ? "arction-authoring-field__label--required" : ""}>{label}</legend>
+      <input type="search" aria-label={`Search ${label}`} placeholder={`Search ${label} · ${selected.length} selected`}
+        value={query} onChange={e => setQuery(e.currentTarget.value)} />
+      <div className="arction-checkbox-list">
+        {matches.map(option => (
+          <label key={option.value}>
+            <input type="checkbox" checked={selected.includes(option.value)}
+              onChange={e => onChange((e.currentTarget.checked
+                ? [...selected, option.value]
+                : selected.filter(id => id !== option.value)).join(", "))} />
+            {option.label}
+          </label>
+        ))}
+        {!matches.length && <span className="arction-muted">No matches</span>}
+      </div>
+    </fieldset>
+  );
+}
+
 export function Fields({ fields, values, busy, model, onChange }: {
   fields: Field[];
   values: Values;
@@ -377,8 +455,22 @@ export function Fields({ fields, values, busy, model, onChange }: {
   model?: PagesModelBundle;
   onChange: (key: string, value: string) => void;
 }) {
-  return fields.map(({ key, label, type, editor, options, required }) => {
+  return fields.map(({ key, label, type, editor, options, required, hint }) => {
     const value = values[key] ?? "";
+    if (editor === "signal_mode") {
+      return (
+        <fieldset key={key} className="arction-subitems" disabled={busy}>
+          <legend>Signal bandwidth</legend>
+          {["payload", "explicit"].map(mode => (
+            <label key={mode}>
+              <input type="radio" name="signalMode" checked={signalMode(values) === mode}
+                onChange={() => onChange(key, mode)} />
+              {mode === "payload" ? "Payload × Rate" : "Explicit Bandwidth"}
+            </label>
+          ))}
+        </fieldset>
+      );
+    }
     if (editor === "route_path" && model) {
       return (
         <RoutePathBuilder
@@ -393,16 +485,16 @@ export function Fields({ fields, values, busy, model, onChange }: {
       );
     }
     const numeric = type === "number" || type === "integer";
-    const multiple = type === "list" && !!options;
+    if (type === "list" && options) {
+      return <CheckboxList key={key} label={label} options={options} value={value}
+        busy={busy} required={required} onChange={next => onChange(key, next)} />;
+    }
     return (
       <label key={key} className={`arction-authoring-field${numeric ? " arction-authoring-field--number" : ""}`}>
         <span className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}>{label}</span>
         {options ? (
-          <select aria-label={label} disabled={busy} multiple={multiple}
-            value={multiple ? parseList(value) : value}
-            onChange={e => onChange(key, multiple
-              ? Array.from(e.currentTarget.selectedOptions, opt => opt.value).join(", ")
-              : e.currentTarget.value)}>
+          <select required={required} aria-label={label} disabled={busy}
+            value={value} onChange={e => onChange(key, e.currentTarget.value)}>
             {options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         ) : (
@@ -410,6 +502,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
             step={type === "integer" ? "1" : "any"} value={value}
             onChange={e => onChange(key, e.currentTarget.value)} />
         )}
+        {hint && <small className="arction-muted">{hint}</small>}
       </label>
     );
   });

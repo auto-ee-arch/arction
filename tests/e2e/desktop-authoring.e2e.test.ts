@@ -548,13 +548,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       );
 
       // Reset Auto-Layout removes .arction/views/logical.layout.yaml
-      await page.getByTestId("reset-layout-logical").click();
-      await page.waitForFunction(() => {
-        const btn = document.querySelector(
-          '[data-testid="reset-layout-logical"]',
-        ) as HTMLButtonElement | null;
-        return btn?.disabled === true;
-      });
+      const resetLayout = page.getByTestId("reset-layout-logical");
+      await resetLayout.click();
+      // The button is also disabled while the reset IPC is still in flight.
+      await perceptionNode.and(page.locator('[data-layout-source="auto"]')).waitFor();
+      expect(await resetLayout.isDisabled()).toBe(true);
       expect(fs.existsSync(logicalLayoutPath)).toBe(false);
 
       // 3) Create a new Interface relation directly in the UI

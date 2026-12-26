@@ -273,6 +273,7 @@ export interface BundleModel {
 }
 
 export interface ResolvedInterfaceRoute {
+  vlan_id?: number;
   interface_id: string;
   avg_mbps: number;
   peak_mbps: number;

@@ -1639,3 +1639,239 @@ nodes:
         yaml
     );
 }
+
+fn vlan_route_project(ports: &str, links: &str, interface_fields: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "logical/stream.yaml",
+        &format!(
+            r#"
+functions: [{{id: send, name: Sender}}, {{id: receive, name: Receiver}}]
+interfaces:
+  - {{id: video, name: Video, kind: service, producer: send, consumers: [receive]{interface_fields}}}
+"#
+        ),
+    );
+    write_file(
+        root,
+        "allocations/map.yaml",
+        r#"
+function_allocations: [{id: fa, function: send, node: a}, {id: fb, function: receive, node: b}]
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/devices.yaml",
+        &format!("nodes:\n{ports}"),
+    );
+    write_file(
+        root,
+        "physical/networks/backbone.yaml",
+        &format!(
+            r#"
+networks:
+  - {{id: net, name: Main, technology: ethernet, ethernet: {{vlans: [{{id: 10}}, {{id: 20}}]}}}}
+links:
+{links}
+"#
+        ),
+    );
+    dir
+}
+
+#[test]
+fn vlan_route_rejects_disjoint_links_even_for_zero_demand_without_a_vid() {
+    let dir = vlan_route_project(
+        r#"
+  - {id: a, name: A, kind: ecu}
+  - {id: b, name: B, kind: ecu}
+  - id: sw
+    name: Switch
+    kind: switch
+    ports:
+      - {id: p1, technology: ethernet, ethernet: {vlan_network: net, pvid: 10}}
+      - {id: p2, technology: ethernet, ethernet: {vlan_network: net, pvid: 20}}"#,
+        r#"
+  - {id: left, name: Left, from_node: a, to_node: sw, to_port: p1}
+  - {id: right, name: Right, from_node: b, to_node: sw, to_port: p2}"#,
+        "",
+    );
+    let r = check_project(dir.path());
+    assert!(r.budgets.network.routes["video"].traversed_links.is_empty());
+    assert!(r.budgets.network.links["left"].interfaces.is_empty());
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "vlan_unreachable"
+            && d.entity_id.as_deref() == Some("video")
+            && d.severity == Severity::Error
+            && d.message.contains("left")
+            && d.message.contains("right")),
+        "{:?}",
+        r.diagnostics
+    );
+}
+
+#[test]
+fn vlan_route_tag_mismatch_is_visible_even_without_a_declared_vid() {
+    let dir = vlan_route_project(
+        r#"
+  - {id: a, name: A, kind: ecu, ports: [{id: tx, technology: ethernet, ethernet: {pvid: 10}}]}
+  - {id: b, name: B, kind: switch, ports: [{id: rx, technology: ethernet, ethernet: {tagged_vlans: [10]}}]}"#,
+        "  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: rx, network: net}", "");
+    let r = check_project(dir.path());
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "vlan_tag_mismatch"
+            && d.message.contains("cable")
+            && d.message.contains("a.tx untagged")
+            && d.message.contains("b.rx tagged")
+            && d.message.contains("10")),
+        "{:?}",
+        r.diagnostics
+    );
+}
+
+#[test]
+fn vlan_route_infers_a_single_vid_across_access_and_trunk() {
+    let dir = vlan_route_project(
+        r#"
+  - {id: a, name: A, kind: ecu}
+  - {id: b, name: B, kind: ecu}
+  - id: sw
+    name: Switch
+    kind: switch
+    ports:
+      - {id: p1, technology: ethernet, ethernet: {vlan_network: net, tagged_vlans: [10, 20]}}
+      - {id: p2, technology: ethernet, ethernet: {vlan_network: net, pvid: 20}}"#,
+        r#"
+  - {id: left, name: Left, from_node: a, to_node: sw, to_port: p1}
+  - {id: right, name: Right, from_node: b, to_node: sw, to_port: p2}"#,
+        "",
+    );
+    let r = check_project(dir.path());
+    assert!(
+        !r.diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{:?}",
+        r.diagnostics
+    );
+    assert_eq!(
+        serde_json::to_value(&r.budgets.network.routes["video"]).unwrap()["vlan_id"],
+        20
+    );
+}
+
+#[test]
+fn vlan_route_warns_on_multiple_common_vids_without_guessing() {
+    let dir = vlan_route_project(
+        "  - {id: a, name: A, kind: ecu}\n  - {id: b, name: B, kind: ecu}",
+        "  - {id: cable, name: Cable, from_node: a, to_node: b, network: net}",
+        "",
+    );
+    let r = check_project(dir.path());
+    assert!(
+        r.diagnostics.iter().any(|d| d.code == "ambiguous_vlan"
+            && d.severity == Severity::Warning
+            && d.message.contains("10")
+            && d.message.contains("20")),
+        "{:?}",
+        r.diagnostics
+    );
+    assert!(!r.diagnostics.iter().any(|d| d.severity == Severity::Error));
+    assert_eq!(r.budgets.network.routes["video"].vlan_id, None);
+}
+
+#[test]
+fn vlan_route_auto_skips_shorter_tag_conflicts_and_honours_explicit_vid() {
+    for fields in ["", ", vlan_id: 20"] {
+        let dir = vlan_route_project(
+            r#"
+  - {id: a, name: A, kind: ecu, ports: [{id: tx, technology: ethernet, ethernet: {pvid: 20}}]}
+  - {id: b, name: B, kind: ecu, ports: [{id: rx, technology: ethernet, ethernet: {tagged_vlans: [20]}}]}
+  - {id: sw, name: Switch, kind: switch}"#,
+            r#"
+  - {id: short, name: Direct, from_node: a, from_port: tx, to_node: b, to_port: rx, network: net}
+  - {id: blocked, name: Blocked, from_node: a, to_node: b, network: net, ethernet: {allowed_vlans: []}}
+  - {id: left, name: Left, from_node: a, to_node: sw, network: net}
+  - {id: right, name: Right, from_node: b, to_node: sw, network: net, ethernet: {allowed_vlans: [20]}}"#,
+            fields,
+        );
+        let r = check_project(dir.path());
+        assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+        let route = &r.budgets.network.routes["video"];
+        assert_eq!(route.traversed_links, ["left", "right"]);
+        assert_eq!(route.vlan_id, Some(20));
+    }
+}
+
+#[test]
+fn vlan_route_keeps_user_path_even_when_a_compatible_alternative_exists() {
+    let dir = vlan_route_project(
+        "  - {id: a, name: A, kind: ecu}\n  - {id: b, name: B, kind: ecu}",
+        r#"
+  - {id: old, name: Old, from_node: a, to_node: b, network: net, ethernet: {allowed_vlans: [10]}}
+  - {id: new, name: New, from_node: a, to_node: b, network: net, ethernet: {allowed_vlans: [20]}}"#,
+        ", vlan_id: 20, peak_mbps: 8",
+    );
+    let auto = check_project(dir.path());
+    assert_eq!(auto.summary.errors, 0, "{:?}", auto.diagnostics);
+    assert_eq!(
+        auto.budgets.network.routes["video"].traversed_links,
+        ["new"]
+    );
+    write_file(
+        dir.path(),
+        "allocations/path.yaml",
+        "interface_routes: [{id: saved, interface: video, path: [old]}]",
+    );
+    let r = check_project(dir.path());
+    assert!(r
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "undeclared_vlan" && d.message.contains("old")));
+    assert_eq!(r.budgets.network.routes["video"].traversed_links, ["old"]);
+    assert_eq!(r.budgets.network.links["old"].peak_mbps, 8.0);
+    assert_eq!(r.budgets.network.links["new"].peak_mbps, 0.0);
+}
+
+#[test]
+fn vlan_route_uses_one_vid_for_pinned_and_automatic_consumers() {
+    let dir = vlan_route_project(
+        r#"
+  - {id: a, name: A, kind: ecu}
+  - {id: b, name: B, kind: ecu}
+  - {id: c, name: C, kind: ecu}"#,
+        r#"
+  - {id: ab, name: AB, from_node: a, to_node: b, network: net, ethernet: {allowed_vlans: [10]}}
+  - {id: bc, name: BC, from_node: b, to_node: c, network: net, ethernet: {allowed_vlans: [10]}}
+  - {id: ac, name: AC, from_node: a, to_node: c, network: net, ethernet: {allowed_vlans: [20]}}"#,
+        "",
+    );
+    write_file(
+        dir.path(),
+        "logical/stream.yaml",
+        r#"
+functions: [{id: send, name: Sender}, {id: receive, name: Receiver}, {id: other, name: Other}]
+interfaces: [{id: video, name: Video, kind: service, producer: send, consumers: [receive, other]}]
+"#,
+    );
+    write_file(
+        dir.path(),
+        "allocations/path.yaml",
+        r#"
+function_allocations: [{id: fc, function: other, node: c}]
+interface_routes: [{id: saved, interface: video, path: [ab]}]
+"#,
+    );
+    let r = check_project(dir.path());
+    assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+    assert_eq!(
+        r.budgets.network.routes["video"].traversed_links,
+        ["ab", "bc"]
+    );
+    assert_eq!(r.budgets.network.routes["video"].vlan_id, Some(10));
+}

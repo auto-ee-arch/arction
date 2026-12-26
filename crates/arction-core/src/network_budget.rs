@@ -225,7 +225,12 @@ impl<'a> TopologyGraph<'a> {
         }
     }
 
-    fn shortest_path(&self, from_node: &'a str, to_node: &'a str) -> PathResult<'a> {
+    fn shortest_path(
+        &self,
+        from_node: &'a str,
+        to_node: &'a str,
+        permits: impl Fn(&str) -> bool,
+    ) -> (usize, PathResult<'a>) {
         let start = Vertex::Node(from_node);
         let goal = Vertex::Node(to_node);
 
@@ -251,6 +256,9 @@ impl<'a> TopologyGraph<'a> {
             if let Some(edge_indices) = self.adj.get(&u) {
                 for &edge_idx in edge_indices {
                     let edge = &self.edges[edge_idx];
+                    if !permits(edge.link_id) {
+                        continue;
+                    }
                     let Some(v) = edge.other(u) else {
                         continue;
                     };
@@ -278,7 +286,7 @@ impl<'a> TopologyGraph<'a> {
             }
         }
 
-        match path_count.get(&goal).copied().unwrap_or(0) {
+        let path = match path_count.get(&goal).copied().unwrap_or(0) {
             0 => PathResult::Unreachable,
             1 => {
                 let mut networks = BTreeSet::new();
@@ -302,6 +310,91 @@ impl<'a> TopologyGraph<'a> {
                 PathResult::Unique { networks, links }
             }
             _ => PathResult::Ambiguous,
+        };
+        (dist.get(&goal).copied().unwrap_or_default(), path)
+    }
+
+    // One VID must work for all consumers, including the paths pinned by the user.
+    fn vlan_paths(
+        &self,
+        start: &'a str,
+        targets: &[&'a str],
+        pinned: &BTreeSet<&str>,
+        wires: &BTreeMap<&str, WireVlans>,
+        declared: Option<u16>,
+    ) -> (Vec<PathResult<'a>>, bool) {
+        if targets.is_empty() {
+            return (vec![], false);
+        }
+        let physical: Vec<_> = targets
+            .iter()
+            .map(|end| self.shortest_path(start, end, |_| true).1)
+            .collect();
+        let candidates = if let Some(vid) = declared {
+            BTreeSet::from([Some(vid)])
+        } else {
+            // None covers paths that run entirely over unconstrained Links.
+            std::iter::once(None)
+                .chain(
+                    wires
+                        .values()
+                        .filter_map(|w| w.allowed.as_ref())
+                        .flatten()
+                        .copied()
+                        .map(Some),
+                )
+                .collect()
+        };
+        // A unique physical minimum that already works cannot be improved by filtering.
+        if candidates.iter().any(|&vid| {
+            let permits = |id: &&str| wires[id].permits(vid);
+            pinned.iter().all(permits)
+                && physical.iter().all(|path| match path {
+                    PathResult::Unique { links, .. } => links.iter().all(permits),
+                    PathResult::Unreachable => true,
+                    PathResult::Ambiguous => false,
+                })
+        }) {
+            return (physical, false);
+        }
+        let mut best = Vec::new();
+        let mut best_cost = usize::MAX;
+        for vid in candidates {
+            let permits = |id: &str| wires[id].permits(vid);
+            if !pinned.iter().all(|id| permits(id)) {
+                continue;
+            }
+            let mut cost = 0;
+            let mut paths = Vec::new();
+            for (end, original) in targets.iter().zip(&physical) {
+                let (distance, path) = self.shortest_path(start, end, permits);
+                if matches!(path, PathResult::Unreachable)
+                    && !matches!(original, PathResult::Unreachable)
+                {
+                    break;
+                }
+                cost += distance;
+                paths.push(path);
+            }
+            if paths.len() != targets.len() {
+                continue;
+            }
+            if cost < best_cost {
+                best = paths;
+                best_cost = cost;
+            } else if cost == best_cost {
+                for (prev, next) in best.iter_mut().zip(paths) {
+                    if *prev != next {
+                        *prev = PathResult::Ambiguous;
+                    }
+                }
+            }
+        }
+        // Keep physical evidence for diagnostics only. Never charge a rejected auto route.
+        if best.is_empty() {
+            (physical, true)
+        } else {
+            (best, false)
         }
     }
 
@@ -442,6 +535,7 @@ impl<'a> TopologyGraph<'a> {
     }
 }
 
+#[derive(PartialEq, Eq)]
 enum PathResult<'a> {
     Unique {
         networks: BTreeSet<&'a str>,
@@ -468,6 +562,7 @@ pub struct NetworkBudgetOutput {
 
 fn check_ethernet(
     iface: &Sourced<Interface>,
+    vlan_id: Option<u16>,
     permits_vlan: impl FnOnce(u16) -> bool,
     queues: &[EthernetQueue],
     kind: &str,
@@ -488,7 +583,7 @@ fn check_ethernet(
         })
     };
     let iface = &iface.item;
-    if let Some(vlan) = iface.vlan_id {
+    if let Some(vlan) = vlan_id {
         if !permits_vlan(vlan) {
             fail("undeclared_vlan", format!("uses undeclared VLAN {vlan}"));
             return;
@@ -498,17 +593,131 @@ fn check_ethernet(
         if !queues.is_empty()
             && !queues
                 .iter()
-                .any(|q| q.id == priority && q.vlan_id.is_none_or(|v| iface.vlan_id == Some(v)))
+                .any(|q| q.id == priority && q.vlan_id.is_none_or(|v| vlan_id == Some(v)))
         {
             fail(
                 "undeclared_queue",
                 format!(
                     "has no matching queue for priority {priority} and VLAN {}",
-                    iface.vlan_id.map_or("untagged".into(), |v| v.to_string())
+                    vlan_id.map_or("untagged".into(), |v| v.to_string())
                 ),
             );
         }
     }
+}
+
+#[derive(Default)]
+struct WireVlans {
+    // None leaves the wire unconstrained. An empty set blocks every VID.
+    allowed: Option<BTreeSet<u16>>,
+    mismatches: BTreeMap<u16, String>,
+    empty_catalog: bool,
+}
+
+impl WireVlans {
+    fn permits(&self, vid: Option<u16>) -> bool {
+        match vid {
+            None => self.allowed.is_none(),
+            Some(id) => {
+                !self.empty_catalog
+                    && self.allowed.as_ref().is_none_or(|ids| ids.contains(&id))
+                    && !self.mismatches.contains_key(&id)
+            }
+        }
+    }
+
+    fn restrict(&mut self, ids: impl Iterator<Item = u16>) {
+        let ids: BTreeSet<_> = ids.collect();
+        if let Some(current) = &mut self.allowed {
+            current.retain(|v| ids.contains(v));
+        } else {
+            self.allowed = Some(ids);
+        }
+    }
+}
+
+fn resolve_vlan(
+    iface: &Sourced<Interface>,
+    wires: &BTreeMap<&str, WireVlans>,
+    links: &BTreeSet<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<u16> {
+    let declared = iface.item.vlan_id;
+    let mut report = |code: &str, severity, problem: String| {
+        diagnostics.push(Diagnostic {
+            code: code.into(),
+            severity,
+            message: format!("Interface '{}' {problem}", iface.item.id),
+            file: Some(iface.file.clone()),
+            line: iface.span.map(|s| s.start_line),
+            entity_id: Some(iface.item.id.clone()),
+        })
+    };
+    let mut common = WireVlans::default();
+    for id in links {
+        let wire = &wires[id];
+        if let Some(ids) = &wire.allowed {
+            common.restrict(ids.iter().copied());
+        }
+        common.empty_catalog |= wire.empty_catalog;
+    }
+    let mut usable = common.allowed.unwrap_or_default();
+    if common.empty_catalog {
+        usable.clear();
+    }
+    let disjoint = usable.is_empty();
+    for id in links {
+        usable.retain(|vid| wires[id].permits(Some(*vid)));
+    }
+    if declared.is_some() || usable.is_empty() {
+        for id in links {
+            let wire = &wires[id];
+            for (vid, ends) in &wire.mismatches {
+                let relevant = match declared {
+                    Some(v) => v == *vid,
+                    None => wire.allowed.as_ref().is_some_and(|ids| ids.contains(vid)),
+                };
+                if relevant {
+                    report(
+                        "vlan_tag_mismatch",
+                        Severity::Error,
+                        format!("has incompatible VLAN {vid} tagging across Link '{id}' ({ends})"),
+                    );
+                }
+            }
+        }
+    }
+    // Declared VIDs receive per-resource diagnostics from check_ethernet.
+    if declared.is_some() {
+        return declared;
+    }
+    if disjoint && links.iter().any(|id| wires[id].allowed.is_some()) {
+        let details = links
+            .iter()
+            .filter_map(|id| {
+                let wire = &wires[id];
+                if wire.empty_catalog {
+                    return Some(format!("{id} (empty VLAN catalog)"));
+                }
+                wire.allowed.as_ref().map(|ids| format!("{id} {ids:?}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        report(
+            "vlan_unreachable",
+            Severity::Error,
+            format!("has no common VLAN across Links {details}"),
+        );
+    }
+    if usable.len() > 1 {
+        report(
+            "ambiguous_vlan",
+            Severity::Warning,
+            format!("can use multiple VLANs {usable:?}. Specify vlan_id."),
+        );
+        return None;
+    }
+    usable.first().copied()
 }
 
 pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
@@ -538,6 +747,48 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                 .filter_map(move |p| p.ethernet.as_ref().map(|eth| ((&node.item.id, &p.id), eth)))
         })
         .collect();
+    let mut wires = BTreeMap::new();
+    let bindings = project.port_networks();
+    for (&id, link) in &links {
+        let mut wire = WireVlans::default();
+        if let Some(net) = bindings.effective(link).and_then(|id| networks.get(id)) {
+            if let Some(eth) = net.filter(|eth| !eth.vlans.is_empty()) {
+                wire.restrict(eth.vlans.iter().map(|v| v.id));
+            } else {
+                wire.empty_catalog = true;
+            }
+        }
+        if let Some(ids) = link
+            .ethernet
+            .as_ref()
+            .and_then(|eth| eth.allowed_vlans.as_ref())
+        {
+            wire.restrict(ids.iter().copied());
+        }
+        let from = link.from_port.as_ref().map(|p| (&link.from_node, p));
+        let to = link.to_node.as_ref().zip(link.to_port.as_ref());
+        let endpoint = |key| ports.get(&key).map(|p| (key, *p));
+        let from = from.and_then(endpoint);
+        let to = to.and_then(endpoint);
+        for (_, port) in [from, to].into_iter().flatten() {
+            if port.pvid.is_some() || !port.tagged_vlans.is_empty() {
+                wire.restrict(
+                    port.pvid
+                        .into_iter()
+                        .chain(port.tagged_vlans.iter().copied()),
+                );
+            }
+        }
+        if let (Some(a), Some(b)) = (from, to) {
+            for (((n, p), native), ((m, q), tagged)) in [(a, b), (b, a)] {
+                if let Some(vid) = native.pvid.filter(|vid| tagged.tagged_vlans.contains(vid)) {
+                    wire.mismatches
+                        .insert(vid, format!("{n}.{p} untagged, {m}.{q} tagged"));
+                }
+            }
+        }
+        wires.insert(id, wire);
+    }
     let function_ids: BTreeSet<&str> = project
         .functions
         .iter()
@@ -594,6 +845,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let mut traversed_networks: BTreeSet<&str> = BTreeSet::new();
         let mut traversed_links: BTreeSet<&str> = BTreeSet::new();
 
+        let mut pinned = None;
         let kind = match producer_node {
             None => {
                 for route in explicit_routes {
@@ -718,15 +970,36 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     }
 
                     if !explicit_failed {
-                        for &c_node in &remote_consumer_nodes {
-                            if explicit_covered.contains(c_node) {
-                                continue;
-                            }
-                            match graph.shortest_path(p_node, c_node) {
+                        let targets: Vec<_> = remote_consumer_nodes
+                            .difference(&explicit_covered)
+                            .copied()
+                            .collect();
+                        let (paths, blocked) = graph.vlan_paths(
+                            p_node,
+                            &targets,
+                            &traversed_links,
+                            &wires,
+                            iface.item.vlan_id,
+                        );
+                        if blocked {
+                            pinned = Some((traversed_networks.clone(), traversed_links.clone()));
+                        }
+                        for (c_node, path) in targets.into_iter().zip(paths) {
+                            match path {
                                 PathResult::Unique { networks, links } => {
                                     traversed_networks.extend(networks);
                                     traversed_links.extend(links);
-                                    saw_inferred = true;
+                                    saw_inferred = !blocked;
+                                }
+                                PathResult::Ambiguous if blocked => {
+                                    diagnostics.push(Diagnostic {
+                                        code: "vlan_unreachable".into(),
+                                        severity: Severity::Error,
+                                        message: format!("Interface '{}' has no VLAN-compatible path from '{p_node}' to '{c_node}'", iface.item.id),
+                                        file: Some(iface.file.clone()),
+                                        line: iface.span.map(|s| s.start_line),
+                                        entity_id: Some(iface.item.id.clone()),
+                                    });
                                 }
                                 PathResult::Ambiguous => {
                                     diagnostics.push(Diagnostic {
@@ -769,10 +1042,12 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             }
         };
 
+        let vlan_id = resolve_vlan(iface, &wires, &traversed_links, &mut diagnostics);
         for net_id in &traversed_networks {
             if let Some(eth) = networks.get(net_id) {
                 check_ethernet(
                     iface,
+                    vlan_id,
                     |vid| eth.is_some_and(|e| e.vlans.iter().any(|v| v.id == vid)),
                     eth.map_or(&[][..], |e| &e.queues),
                     "Network",
@@ -780,15 +1055,13 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     &mut diagnostics,
                 );
             }
-            if let Some(load) = network_loads.get_mut(*net_id) {
-                load.add(&iface.item.id, demand);
-            }
         }
         for link_id in &traversed_links {
             if let Some(link) = links.get(link_id) {
                 if let Some(eth) = &link.ethernet {
                     check_ethernet(
                         iface,
+                        vlan_id,
                         |vid| {
                             eth.allowed_vlans
                                 .as_ref()
@@ -800,32 +1073,15 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                         &mut diagnostics,
                     );
                 }
-                let mut wire_tagged = None;
                 for (node, port) in [
                     (Some(&link.from_node), link.from_port.as_ref()),
                     (link.to_node.as_ref(), link.to_port.as_ref()),
                 ] {
                     if let Some((node, port)) = node.zip(port) {
                         if let Some(eth) = ports.get(&(node, port)) {
-                            if let Some(vid) = iface.item.vlan_id {
-                                let tagged = eth.tagged_vlans.contains(&vid);
-                                if (tagged || eth.pvid == Some(vid))
-                                    && wire_tagged
-                                        .replace(tagged)
-                                        .is_some_and(|prev| prev != tagged)
-                                {
-                                    diagnostics.push(Diagnostic {
-                                        code: "vlan_tag_mismatch".into(),
-                                        severity: Severity::Error,
-                                        message: format!("Interface '{}' has incompatible VLAN {vid} tagging across Link '{link_id}'", iface.item.id),
-                                        file: Some(iface.file.clone()),
-                                        line: iface.span.map(|s| s.start_line),
-                                        entity_id: Some(iface.item.id.clone()),
-                                    });
-                                }
-                            }
                             check_ethernet(
                                 iface,
+                                vlan_id,
                                 |vid| {
                                     (eth.pvid.is_none() && eth.tagged_vlans.is_empty())
                                         || eth.pvid == Some(vid)
@@ -840,6 +1096,17 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     }
                 }
             }
+        }
+        if let Some((nets, links)) = pinned {
+            traversed_networks = nets;
+            traversed_links = links;
+        }
+        for net_id in &traversed_networks {
+            if let Some(load) = network_loads.get_mut(*net_id) {
+                load.add(&iface.item.id, demand);
+            }
+        }
+        for link_id in &traversed_links {
             if let Some(load) = link_loads.get_mut(*link_id) {
                 load.add(&iface.item.id, demand);
             }
@@ -848,6 +1115,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         routes.insert(
             iface.item.id.clone(),
             ResolvedInterfaceRoute {
+                vlan_id,
                 interface_id: iface.item.id.clone(),
                 avg_mbps: demand.avg_mbps,
                 peak_mbps: demand.peak_mbps,

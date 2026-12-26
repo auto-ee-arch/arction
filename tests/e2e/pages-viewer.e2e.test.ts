@@ -826,6 +826,9 @@ nodes:
             .count();
           expect(nestedSwitchInCcu).toBe(1);
 
+          await explorer.locator('[data-entity-id="if-display-video"] button').click();
+          expect(await inspector.textContent()).toContain("Inferred VLAN 20");
+
           // Select part-adas-soc from Explorer -> inspector shows compute_partition_budget_warning & highlights node-ccu upstream / fn-perception downstream
           await page.locator('[data-testid="search-results"] [data-entity-id="part-adas-soc"] button').click();
           expect(await inspector.isVisible()).toBe(true);

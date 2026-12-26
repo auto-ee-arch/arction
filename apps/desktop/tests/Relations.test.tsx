@@ -291,3 +291,41 @@ it("recomputes an inherited Network when editing a Link without writing a stale 
     { path: ["to_port"], op: "set", value: "other" },
   ]);
 });
+
+it("prefills only VLAN-compatible routes and blocks disjoint hops", () => {
+  const bundle = createFixtureBundle();
+  const m = bundle.model;
+  m.function_allocations[1].node = "node-front-radar";
+  m.interface_routes = [];
+  m.networks[0].ethernet = { vlans: [{id: 10}, {id: 20}], queues: [] };
+  m.nodes[0].ports = [{id: "tx", ethernet: {pvid: 20}}];
+  m.nodes[1].ports = [{id: "rx", ethernet: {tagged_vlans: [20]}}];
+  m.nodes.push({...m.nodes[1], id: "sw", kind: "switch", ports: []});
+  const base = m.links[0];
+  m.links = [
+    {...base, id: "direct", from_port: "tx", to_node: "node-front-radar", to_port: "rx"},
+    {...base, id: "uplink", to_node: "sw", ethernet: {allowed_vlans: [20]}},
+    {...base, id: "access", from_node: "sw", to_node: "node-front-radar", ethernet: {allowed_vlans: [20]}},
+  ];
+  form(bundle, {kind: "interface_route"});
+  const hops = screen.getByRole("list", {name: "Ordered route hops"});
+  expect(hops.textContent).toContain("uplink");
+  expect(hops.textContent).toContain("access");
+  expect(hops.textContent).not.toContain("direct");
+  cleanup();
+  const saved = createFixtureBundle().model.interface_routes[0];
+  m.interface_routes = [{...saved, path: ["direct"]}];
+  form(bundle, saved.id);
+  expect(screen.getByText(/no VLAN-compatible path/i)).toBeTruthy();
+  expect((screen.getByText("Save Changes") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", {name: "Remove hop 1"}));
+  expect(field("Add path hop").textContent).toContain("uplink");
+  expect(field("Add path hop").textContent).not.toContain("direct");
+  cleanup();
+  m.interface_routes = [];
+  m.links[2].ethernet = {allowed_vlans: [10]};
+  form(bundle, {kind: "interface_route"});
+  expect(screen.getByText(/no VLAN-compatible path/i)).toBeTruthy();
+  expect(field("Add path hop").disabled).toBe(true);
+  expect((screen.getByRole("button", {name: "Create"}) as HTMLButtonElement).disabled).toBe(true);
+});

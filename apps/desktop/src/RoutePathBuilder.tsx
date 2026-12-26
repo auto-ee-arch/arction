@@ -84,6 +84,7 @@ export function RoutePathBuilder({
             </select></label>}
           {plan.allConsumers && plan.targets.length > 1 && <p>This bus route covers all remote consumers.</p>}
           {plan.duplicate ? <p role="alert">This consumer is already routed. Edit its existing route.</p> :
+          plan.vlanBlocked ? <p role="alert">No VLAN-compatible path to {plan.target} with the current hops. Check port tags and allowed VLANs.</p> :
           !plan.valid && <p role="alert">{plan.paths.length ? "Path must reach" : "No reachable path to"} {plan.target}.</p>}
         </>}
       {hops.length === 0 ? (

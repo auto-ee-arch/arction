@@ -1,4 +1,4 @@
-import type { PagesModelBundle } from "@arction/ui";
+import { vlanLinkSets, type PagesModelBundle } from "@arction/ui";
 
 type Model = PagesModelBundle["model"];
 type Draft = Record<string, string>;
@@ -36,10 +36,11 @@ export function defaultInterface(bundle: PagesModelBundle) {
 }
 
 // As in arction-core, two attachment Links cost one point-to-point hop.
-function adjacency(m: Model) {
+function adjacency(m: Model, allowed?: Set<string>) {
   const graph = new Map<string, Step[]>();
   for (const n of [...m.nodes, ...m.networks]) graph.set(n.id, []);
   for (const link of m.links) {
+    if (allowed && !allowed.has(link.id)) continue;
     const from = link.from_node;
     const to = link.to_node || link.network;
     if (!to || !graph.has(from) || !graph.has(to)) continue;
@@ -77,7 +78,7 @@ function shortestPaths(graph: Map<string, Step[]>, start: string, goal: string) 
     }
   }
   collect(start, []);
-  return paths;
+  return {paths, cost: distances.get(start) ?? Infinity};
 }
 
 function walk(graph: Map<string, Step[]>, start: string, hops: string[]) {
@@ -123,24 +124,51 @@ export function planRoute(m: Model, draft: Draft) {
   // A standalone Network hop is shorthand for *all* remote consumers in core.
   const shared = (net: string) => targets.length > 0 && [start, ...targets].every(n => taps(n, net).length === 1);
   const covered = new Set<string>();
+  const pinned = new Set<string>();
+  const busLinks = (net: string) => [start, ...targets].map(n => taps(n, net)[0].id);
   for (const route of m.interface_routes) {
     if (route.interface !== draft.interface || route.id === draft.id) continue;
     if (route.path.length === 1 && shared(route.path[0])) {
       targets.forEach(t => covered.add(t));
+      busLinks(route.path[0]).forEach(id => pinned.add(id));
     } else {
-      const dest = walk(graph, start, route.path)?.at;
-      if (dest && targets.includes(dest)) covered.add(dest);
+      const routeWalk = walk(graph, start, route.path);
+      if (routeWalk && targets.includes(routeWalk.at)) {
+        covered.add(routeWalk.at);
+        routeWalk.used.forEach(id => pinned.add(id));
+      }
     }
   }
 
   const hops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);
   const frontier = group === "cross" ? walk(graph, start, hops) : null;
   const available = targets.filter(t => !covered.has(t));
-  const suggested = (goal: string) => shortestPaths(graph, start, goal).map(path => {
-    const first = graph.get(start)?.find(e => e.id === path[0]);
-    return targets.length === 1 && path.length === 2 && first?.weight === 1 && shared(first.to)
-      ? [first.to] : path;
+  const declared = m.interfaces.find(i => i.id === draft.interface)?.vlan_id;
+  const reachable = reachableFrom(graph, start, new Set());
+  const remote = available.filter(t => reachable.has(t));
+  const options = vlanLinkSets(m, declared).flatMap(ids => {
+    const permits = (id: string) => ids.has(id) || m.networks.some(n => n.id === id);
+    if (![...pinned].every(permits)) return [];
+    const filtered = adjacency(m, ids);
+    const routes = new Map(remote.map(goal => [goal, shortestPaths(filtered, start, goal)]));
+    const cost = [...routes.values()].reduce((sum, r) => sum + r.cost, 0);
+    return Number.isFinite(cost) ? [{filtered, permits, routes, cost}] : [];
   });
+  const best = Math.min(...options.map(o => o.cost));
+  const suggested = (goal: string) => {
+    const unique = new Map<string, string[]>();
+    for (const option of options) {
+      if (option.cost !== best) continue;
+      for (const path of option.routes.get(goal)?.paths ?? []) {
+        if (unique.size < 32) unique.set(JSON.stringify(path), path);
+      }
+    }
+    return [...unique.values()].map(path => {
+      const first = graph.get(start)?.find(e => e.id === path[0]);
+      return targets.length === 1 && path.length === 2 && first?.weight === 1 && shared(first.to)
+        ? [first.to] : path;
+    });
+  };
   const selected = targets.includes(draft.target) ? draft.target : frontier?.at;
   const target = selected && targets.includes(selected) ? selected :
     (available.length > 1 && available.find(t => suggested(t).length > 1)) || available[0] || targets[0];
@@ -148,18 +176,23 @@ export function planRoute(m: Model, draft: Draft) {
   const paths = group === "cross" && !duplicate ? suggested(target) : [];
   const allConsumers = hops.length === 1 && shared(hops[0]) &&
     (targets.length === 1 || (!draft.target && !covered.size));
-  const valid = !!frontier && !duplicate && hops.length > 0 && (frontier.at === target || allConsumers);
+  const usedLinks = allConsumers ? busLinks(hops[0]) : [...(frontier?.used ?? [])];
+  const compatible = options.filter(o => usedLinks.every(o.permits));
+  const vlanBlocked = reachable.has(target) && !compatible.length;
+  const valid = !!frontier && !vlanBlocked && !duplicate && hops.length > 0 && (frontier.at === target || allConsumers);
   const candidates = new Set<string>();
   if (frontier && !duplicate && !valid && !frontier.seen.has(target)) {
     const {at, seen, used} = frontier;
-    const reachable = reachableFrom(graph, target, seen);
-    for (const step of graph.get(at) ?? []) {
-      if (used.has(step.id) || !reachable.has(step.to)) continue;
-      candidates.add(step.id);
-      if (step.weight === 1 && !used.has(step.to) && taps(at, step.to).length === 1) candidates.add(step.to);
+    for (const {filtered} of compatible) {
+      const remaining = reachableFrom(filtered, target, seen);
+      for (const step of filtered.get(at) ?? []) {
+        if (used.has(step.id) || !remaining.has(step.to)) continue;
+        candidates.add(step.id);
+        if (step.weight === 1 && !used.has(step.to) && taps(at, step.to).length === 1) candidates.add(step.to);
+      }
     }
   }
-  return { ...info, target, covered, duplicate, allConsumers, valid, paths, candidates };
+  return { ...info, target, covered, duplicate, allConsumers, vlanBlocked, valid, paths, candidates };
 }
 
 export function prefillRoute(m: Model, id: string, target = "", routeId = "") {

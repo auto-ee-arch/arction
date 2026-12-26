@@ -89,6 +89,21 @@ VLAN IDs range from 1 to 4094. VID uniqueness applies within one Network catalog
 
 **Migration from the v1 preview** — move any port or Link `ethernet.vlans` definitions to their Network, resolving conflicting names. Replace each port list with its untagged and tagged references and each Link list with `allowed_vlans`. Re-export schemas with `arction-cli export-schema` and run `arction-cli check .`. The old lists do not specify tagging, so this migration needs a choice for each port.
 
+### Checking VLAN reachability
+
+Arction checks each cross-node Interface, even with zero bandwidth demand. One VID must work across all Ethernet hops and remote consumers. Each Network catalog, Link allowlist and configured port narrows the choices. On a given wire both configured endpoints must carry that VID in the same mode. A switch may receive a tagged frame and forward it untagged on another Link.
+
+| Configuration | Result |
+|---|---|
+| Explicit `vlan_id` | Require that VID. A catalog, Link or port that excludes it produces `undeclared_vlan`. |
+| No VID and no VLAN constraints | Use ordinary physical routing. |
+| One usable VID | Show **Inferred VLAN** in the Inspector and include `vlan_id` in the resolved route. The source YAML stays unchanged. |
+| Several usable VIDs on one path | Warn with `ambiguous_vlan`. Set `vlan_id` on the Interface to choose one. |
+| No common VID | Report `vlan_unreachable` with the affected Links. |
+| Incompatible tagging blocks the VID | Report `vlan_tag_mismatch` with both ports and their tag modes. |
+
+Automatic routing and Desktop's **InterfaceRoute** editor consider only VLAN-compatible paths. A longer working path can win over a blocked shortcut. Equal-cost alternatives still require an explicit path. If no compatible path exists, check the Link allowlists and the ports on both ends. An explicit path stays in the model and budget while you correct it. An unsuccessful automatic route adds no bandwidth.
+
 Every traversed Ethernet Network must declare the Interface VLAN. Where a Network, Link or port lists queues, the Interface priority must match a queue and any VLAN it specifies. Follow the links in **Protocol & Timing Constraints** to inspect routed traffic by VLAN and priority. A positive maximum latency records intent. Signal, frame and service scheduling, worst-case response time analysis and LIN frame schedule tables are deferred to v2.
 
 ## Workspace Layout

@@ -255,3 +255,15 @@ it("shows which switch ports share each Network VLAN and resolves membership nam
   select("link-ccu-eth");
   expect(screen.getByText("Allowed VLANs · 10 · ADAS, 20 · Video")).toBeTruthy();
 });
+
+it("labels an inferred VLAN without requiring a declared Interface VID", async () => {
+  const bundle = createFixtureBundle();
+  bundle.budgets.network.routes["if-objects"] = {
+    interface_id: "if-objects", kind: "inferred", vlan_id: 20,
+    avg_mbps: 0, peak_mbps: 0, traversed_links: [], traversed_networks: ["net-eth-backbone"],
+  };
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("if-objects"));
+  expect(within(screen.getByTestId("entity-inspector")).getByText("Inferred VLAN 20")).toBeTruthy();
+});

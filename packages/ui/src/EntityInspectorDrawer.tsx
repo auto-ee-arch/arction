@@ -673,12 +673,13 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
       }
     }
   }
+  const budget = model.budgets.network;
+  const vid = (i: typeof m.interfaces[number]) => i.vlan_id ?? budget.routes[i.id]?.vlan_id;
   const tags = (i: typeof m.interfaces[number]) => [
-    i.vlan_id != null && `VLAN ${i.vlan_id}`,
+    vid(i) != null && `${i.vlan_id == null ? "Inferred " : ""}VLAN ${vid(i)}`,
     i.priority != null && `PCP ${i.priority}`,
     i.max_latency_ms != null && `Max latency ${i.max_latency_ms} ms`,
   ].filter(Boolean).join(" · ");
-  const budget = model.budgets.network;
   return <section aria-label="Protocol & Timing Constraints" className="arction-inspector__section">
     <h4>Protocol &amp; Timing Constraints</h4>
     <small>Declarative only · no timing simulation</small>
@@ -712,7 +713,7 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
         {allowed && <p>Allowed VLANs · {allowed.map(label).join(", ") || "None"}</p>}
         {p.ethernet?.queues?.map(q => <p key={q.id}>Queue {q.id}{q.name && ` · ${q.name}`}{q.vlan_id != null && ` · VLAN ${q.vlan_id}`}</p>)}
         {m.interfaces.filter(i => ids?.includes(i.id)).sort((a,b) =>
-          (a.vlan_id ?? 0) - (b.vlan_id ?? 0) || (a.priority ?? 0) - (b.priority ?? 0)).map(i =>
+          (vid(a) ?? 0) - (vid(b) ?? 0) || (a.priority ?? 0) - (b.priority ?? 0)).map(i =>
           <button type="button" className="arction-view-tab-btn" key={i.id} onClick={() => onSelectEntity(i.id)}>
             {i.id} {tags(i)}
           </button>)}

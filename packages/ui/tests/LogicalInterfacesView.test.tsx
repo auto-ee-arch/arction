@@ -229,3 +229,19 @@ describe("Logical Interfaces View (React Flow + ELKjs)", () => {
     });
   });
 });
+
+it("groups functions by domain and shows selected interface edges by default at vehicle scale", async () => {
+  const bundle = createLogicalFixture();
+  bundle.model.nodes.push(...Array.from({length:33},(_,i) => ({...bundle.model.nodes[1],id:"device-"+i})));
+  render(<ArctionShell model={bundle} mode="readonly" initialView="logical" />);
+  await screen.findByTestId("rf-node-fn-hmi");
+  const edges = screen.getByLabelText("Interface Edges") as HTMLSelectElement;
+  expect(edges.value).toBe("selected");
+  fireEvent.change(edges,{target:{value:"all"}});
+  expect(edges.value).toBe("all");
+  fireEvent.click(screen.getByRole("button",{name:"Collapse Cockpit"}));
+  await waitFor(() => expect(screen.queryByTestId("rf-node-fn-hmi")).toBeNull());
+  expect(screen.getByTestId("rf-node-fn-planning")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Expand Cockpit"}));
+  await screen.findByTestId("rf-node-fn-hmi");
+});

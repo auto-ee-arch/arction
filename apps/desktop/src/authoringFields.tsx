@@ -1,3 +1,5 @@
+import { ProtocolFields, parseProtocol } from "./ProtocolFields";
+import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
 import {
@@ -17,7 +19,7 @@ export interface Field {
   label: string;
   yamlKey?: string;
   type: "text" | "number" | "integer" | "select" | "list";
-  editor?: "route_path" | "signal_mode";
+  editor?: "protocol" | "route_path" | "signal_mode";
   hint?: string;
   required?: boolean;
   positive?: boolean;
@@ -260,6 +262,11 @@ function preserveDanglingSelectOptions(
   });
 }
 
+export function protocolFields(technology = ""): Field[] {
+  const key = /^can[_-]?fd$/i.test(technology) ? "can_fd" : /ethernet|^eth$/i.test(technology) ? "ethernet" : "";
+  return key ? [field(key,"text",{editor:"protocol"})] : [];
+}
+
 export function fieldsFor(
   kind: SearchableEntityKind,
   bundle: PagesModelBundle,
@@ -314,12 +321,13 @@ export function fieldsFor(
         currentTech &&
         !BUS_NETWORK_TECHNOLOGY_OPTIONS.some((o) => o.value === currentTech)
           ? [...BUS_NETWORK_TECHNOLOGY_OPTIONS, { value: currentTech, label: currentTech }]
-          : [...BUS_NETWORK_TECHNOLOGY_OPTIONS];
+          : [...BUS_NETWORK_TECHNOLOGY_OPTIONS, {value:"ethernet", label:"Ethernet"}];
       result = [
         name,
         select("technology", techOptions),
-        select("topology", creating ? choices("bus") : choices("bus", "switched", "point_to_point")),
+        select("topology", creating ? currentTech === "ethernet" ? choices("switched") : choices("bus") : choices("bus", "switched", "point_to_point")),
         quantity("max_bandwidth_mbps"),
+        ...protocolFields(currentTech),
         ...ownership,
         description,
       ];
@@ -344,6 +352,7 @@ export function fieldsFor(
         select("to_node", nodes),
         select("to_port", ports(values.to_node)),
         select("network", options(m.networks)), quantity("max_bandwidth_mbps", false),
+        ...protocolFields(m.networks.find(n => n.id === values.network)?.technology ?? "ethernet").filter(f => f.key === "ethernet"),
         ...ownership, description,
       ];
       break;
@@ -353,6 +362,9 @@ export function fieldsFor(
         select("producer", functions),
         field("consumers", "list", { options: functions }),
         ...interfaceRates(values),
+        field("max_latency_ms", "number", { positive:true, label:"Maximum latency (ms)", hint:"Declarative constraint only · no timing simulation" }),
+        field("vlan_id","integer",{ positive:true, max:4094, label:"VLAN ID" }),
+        field("priority","integer",{ max:7, label:"Priority (PCP)" }),
         ...ownership, description,
       ];
       break;
@@ -388,6 +400,9 @@ export function changeValue(values: Values, key: string, value: string, model: P
     return withLinkBandwidth(model, next, values);
   }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
+  if (key === "interface" || key === "target") {
+    Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
+  }
   if (key === "interface") next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
   if (key === "kind" && value !== "switch") next.parent_node = "";
   return next;
@@ -410,6 +425,7 @@ export function parseField(field: Field, raw = "") {
     if (field.required) throw new Error(`${display} is required.`);
     return undefined;
   }
+  if (field.editor === "protocol") return parseProtocol(field.key, text);
   if (field.type === "list") {
     const items = parseList(text);
     if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
@@ -617,11 +633,15 @@ export function Fields({ fields, values, busy, model, onChange }: {
         </fieldset>
       );
     }
+    if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value}
+      busy={busy} onChange={next => onChange(key, next)} />;
     if (editor === "route_path" && model) {
       return (
         <RoutePathBuilder
           key={key}
           model={model}
+          draft={values}
+          onTarget={id => onChange("target", id)}
           label={label}
           yamlKey={resolvedYamlKey}
           value={value}
@@ -653,7 +673,10 @@ export function Fields({ fields, values, busy, model, onChange }: {
           <select id={controlId} required={required} disabled={busy}
             aria-describedby={hintId}
             value={value} onChange={e => onChange(key, e.currentTarget.value)}>
-            {options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            {key === "interface" && model ? [...new Set(options.map(opt => endpoints(model.model, opt.value).group))]
+              .map(group => <optgroup key={group} label={routeLabels[group]}>
+                {options.filter(opt => endpoints(model.model, opt.value).group === group).map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </optgroup>) : options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         ) : (
           <input id={controlId} disabled={busy} type={numeric ? "number" : "text"}

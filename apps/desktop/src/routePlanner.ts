@@ -1,0 +1,168 @@
+import type { PagesModelBundle } from "@arction/ui";
+
+type Model = PagesModelBundle["model"];
+type Draft = Record<string, string>;
+type Step = { id: string; to: string; weight: number; network?: string };
+
+export const routeLabels = {
+  cross: "Cross-node",
+  local: "Intra-node — no physical hops needed",
+  unallocated: "Unallocated",
+};
+
+export function endpoints(model: Model, id: string) {
+  const iface = model.interfaces.find(i => i.id === id);
+  const resolve = (fn: string) => {
+    const allocation = model.function_allocations.find(a => a.function === fn);
+    const node = model.nodes.find(n => n.id === allocation?.node)?.id;
+    return { node, label: [fn || "Missing", node ?? "Unallocated", allocation?.partition].filter(Boolean).join(" → ") };
+  };
+  const producer = resolve(iface?.producer ?? "");
+  const consumers = (iface?.consumers ?? []).map(resolve);
+  const targets = [...new Set(consumers.flatMap(c => c.node && c.node !== producer.node ? [c.node] : []))];
+  const group: keyof typeof routeLabels = !producer.node || !consumers.length || consumers.some(c => !c.node)
+    ? "unallocated" : targets.length ? "cross" : "local";
+  return { producer, consumers, targets, group };
+}
+
+export function defaultInterface(bundle: PagesModelBundle) {
+  const m = bundle.model;
+  const cross = m.interfaces.filter(i => endpoints(m, i.id).group === "cross");
+  return cross.find(i => bundle.diagnostics.some(d => d.entity_id === i.id && d.code === "ambiguous_network_path"))
+    ?? cross.find(i => {
+      const plan = planRoute(m, {interface: i.id});
+      return plan.targets.some(t => !plan.covered.has(t));
+    }) ?? cross[0] ?? m.interfaces[0];
+}
+
+// As in arction-core, two attachment Links cost one point-to-point hop.
+function adjacency(m: Model) {
+  const graph = new Map<string, Step[]>();
+  for (const n of [...m.nodes, ...m.networks]) graph.set(n.id, []);
+  for (const link of m.links) {
+    const from = link.from_node;
+    const to = link.to_node || link.network;
+    if (!to || !graph.has(from) || !graph.has(to)) continue;
+    const step = { id: link.id, weight: link.to_node ? 2 : 1, network: link.network ?? undefined };
+    graph.get(from)?.push({ ...step, to });
+    graph.get(to)?.push({ ...step, to: from });
+  }
+  return graph;
+}
+
+function shortestPaths(graph: Map<string, Step[]>, start: string, goal: string) {
+  // Compute distances from the consumer, then follow strictly decreasing distances.
+  const distances = new Map([[goal, 0]]);
+  const pending = new Set([goal]);
+  while (pending.size) {
+    const current = [...pending].reduce((a,b) => distances.get(a)! <= distances.get(b)! ? a : b);
+    pending.delete(current);
+    if (current === start) break;
+    for (const step of graph.get(current) ?? []) {
+      const cost = distances.get(current)! + step.weight;
+      if (cost < (distances.get(step.to) ?? Infinity)) {
+        distances.set(step.to, cost);
+        pending.add(step.to);
+      }
+    }
+  }
+  const paths: string[][] = [];
+  function collect(at: string, path: string[]) {
+    if (paths.length >= 32) return; // Bound the switcher on highly redundant graphs.
+    if (at === goal) paths.push(path);
+    else for (const step of graph.get(at) ?? []) {
+      if (distances.get(at) === (distances.get(step.to) ?? Infinity) + step.weight) {
+        collect(step.to, [...path, step.id]);
+      }
+    }
+  }
+  collect(start, []);
+  return paths;
+}
+
+function walk(graph: Map<string, Step[]>, start: string, hops: string[]) {
+  let at = start;
+  const seen = new Set([at]);
+  const used = new Set<string>();
+  let previousNetwork: string | undefined;
+  for (const id of hops) {
+    if (used.has(id)) return null;
+    used.add(id);
+    if (previousNetwork === id || at === id) {
+      previousNetwork = undefined;
+      continue;
+    }
+    const incident = graph.get(at) ?? [];
+    const taps = incident.filter(e => e.to === id && e.weight === 1);
+    const step = incident.find(e => e.id === id) ?? (taps.length === 1 ? taps[0] : undefined);
+    if (!step || seen.has(step.to)) return null;
+    at = step.to;
+    seen.add(at);
+    used.add(step.id);
+    previousNetwork = step.network;
+  }
+  return {at, seen, used};
+}
+
+function reachableFrom(graph: Map<string, Step[]>, goal: string, blocked: Set<string>) {
+  const reachable = new Set([goal]);
+  for (const node of reachable) {
+    for (const step of graph.get(node) ?? []) {
+      if (!blocked.has(step.to)) reachable.add(step.to);
+    }
+  }
+  return reachable;
+}
+
+export function planRoute(m: Model, draft: Draft) {
+  const info = endpoints(m, draft.interface);
+  const { producer, targets, group } = info;
+  const graph = adjacency(m);
+  const start = producer.node ?? "";
+  const taps = (at: string, net: string) => (graph.get(at) ?? []).filter(e => e.to === net && e.weight === 1);
+  // A standalone Network hop is shorthand for *all* remote consumers in core.
+  const shared = (net: string) => targets.length > 0 && [start, ...targets].every(n => taps(n, net).length === 1);
+  const covered = new Set<string>();
+  for (const route of m.interface_routes) {
+    if (route.interface !== draft.interface || route.id === draft.id) continue;
+    if (route.path.length === 1 && shared(route.path[0])) {
+      targets.forEach(t => covered.add(t));
+    } else {
+      const dest = walk(graph, start, route.path)?.at;
+      if (dest && targets.includes(dest)) covered.add(dest);
+    }
+  }
+
+  const hops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  const frontier = group === "cross" ? walk(graph, start, hops) : null;
+  const available = targets.filter(t => !covered.has(t));
+  const suggested = (goal: string) => shortestPaths(graph, start, goal).map(path => {
+    const first = graph.get(start)?.find(e => e.id === path[0]);
+    return targets.length === 1 && path.length === 2 && first?.weight === 1 && shared(first.to)
+      ? [first.to] : path;
+  });
+  const selected = targets.includes(draft.target) ? draft.target : frontier?.at;
+  const target = selected && targets.includes(selected) ? selected :
+    (available.length > 1 && available.find(t => suggested(t).length > 1)) || available[0] || targets[0];
+  const duplicate = covered.has(target);
+  const paths = group === "cross" && !duplicate ? suggested(target) : [];
+  const allConsumers = hops.length === 1 && shared(hops[0]) &&
+    (targets.length === 1 || (!draft.target && !covered.size));
+  const valid = !!frontier && !duplicate && hops.length > 0 && (frontier.at === target || allConsumers);
+  const candidates = new Set<string>();
+  if (frontier && !duplicate && !valid && !frontier.seen.has(target)) {
+    const {at, seen, used} = frontier;
+    const reachable = reachableFrom(graph, target, seen);
+    for (const step of graph.get(at) ?? []) {
+      if (used.has(step.id) || !reachable.has(step.to)) continue;
+      candidates.add(step.id);
+      if (step.weight === 1 && !used.has(step.to) && taps(at, step.to).length === 1) candidates.add(step.to);
+    }
+  }
+  return { ...info, target, covered, duplicate, allConsumers, valid, paths, candidates };
+}
+
+export function prefillRoute(m: Model, id: string, target = "", routeId = "") {
+  const plan = planRoute(m, { interface: id, target, id: routeId });
+  return { target: plan.target ?? "", path: plan.paths[0]?.join(", ") ?? "" };
+}

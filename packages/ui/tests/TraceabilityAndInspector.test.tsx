@@ -214,3 +214,19 @@ describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", (
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
   });
 });
+
+it("traces routed VLAN and queue assignments separately from the bandwidth budget", async () => {
+  const bundle = createFixtureBundle();
+  bundle.model.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"}], queues:[{id:6,name:"Control",vlan_id:10}]};
+  bundle.budgets.network.networks["net-eth-backbone"].interfaces = ["if-objects"];
+  Object.assign(bundle.model.interfaces[0], {vlan_id:10, priority:6, max_latency_ms:20});
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("net-eth-backbone"));
+  const inspector = within(screen.getByTestId("entity-inspector"));
+  expect(inspector.getByText("Bandwidth Budget")).toBeTruthy();
+  const protocol = within(inspector.getByRole("region", {name:"Protocol & Timing Constraints"}));
+  expect(protocol.getByText(/Queue 6.*Control/)).toBeTruthy();
+  fireEvent.click(protocol.getByRole("button", {name:/if-objects.*VLAN 10.*PCP 6/}));
+  expect(inspector.getByText(/20 ms/)).toBeTruthy();
+});

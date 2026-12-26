@@ -1,3 +1,5 @@
+import { formatBandwidthLimit } from "@arction/ui";
+import { planRoute } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
@@ -75,7 +77,8 @@ function asValues(item: object): Values {
   function visit(obj: object, prefix: string) {
     for (const [key, value] of Object.entries(obj)) {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
-      if (Array.isArray(value)) values[prefix + key] = value.join(", ");
+      if (key === "ethernet" || key === "can_fd") values[key] = JSON.stringify(value);
+      else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
       else values[prefix + key] = String(value);
     }
@@ -93,6 +96,12 @@ function buildPatches(
   modes: string[],
 ): IpcFieldPatch[] {
   const patches: IpcFieldPatch[] = [];
+  for (const key of ["can_fd", "ethernet"]) {
+    if (initial[key] && !fields.some(f => f.key === key) &&
+        (values.technology !== initial.technology || values.network !== initial.network)) {
+      patches.push({path:[key], op:"remove"});
+    }
+  }
   if (kind === "Interface" && (values.kind !== initial.kind || signalMode(values) !== signalMode(initial))) {
     for (const key of rateKeys.filter(key => !fields.some(f => f.key === key))) {
       if (initial[key]) patches.push({ path: [key], op: "remove" });
@@ -258,8 +267,9 @@ export function EntityAuthoringForm({
 
   if (!entity || !kind) return null;
 
+  const invalidRoute = kind === "InterfaceRoute" && !planRoute(model.model, values).valid;
   const submitDraft = async () => {
-    if (busy) return;
+    if (busy || invalidRoute) return;
     clearMessages();
     let fieldsSaved = false;
     try {
@@ -519,7 +529,7 @@ export function EntityAuthoringForm({
             <ul className="arction-port-summary">
               {ports.map(port => (
                 <li key={port.id}>
-                  <strong>{port.id}</strong> · {port.phy || "—"} · {port.max_bandwidth_mbps ? `${port.max_bandwidth_mbps} Mbps` : "—"}
+                  <strong>{port.id}</strong> · {port.phy || "—"} · {port.max_bandwidth_mbps ? formatBandwidthLimit(Number(port.max_bandwidth_mbps)) : "—"}
                   <span className="arction-muted"> [{portOccupancy(model, entityId, port.id)}]</span>
                 </li>
               ))}
@@ -562,7 +572,7 @@ export function EntityAuthoringForm({
           <button
             type="submit"
             className="arction-desktop-btn arction-desktop-btn--sm"
-            disabled={busy || !isDirty}
+            disabled={busy || !isDirty || invalidRoute}
           >
             Save Changes
           </button>

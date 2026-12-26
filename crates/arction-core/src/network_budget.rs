@@ -5,7 +5,7 @@ use crate::diagnostics::{
     BandwidthUtilization, CheckStatus, Diagnostic, NetworkBudgetReport, ResolvedInterfaceRoute,
     RouteKind, Severity,
 };
-use crate::model::{Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced};
+use crate::model::{Ethernet, Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
@@ -140,10 +140,7 @@ impl<'a> TopologyGraph<'a> {
                 if !node_ids.contains(to_node) || to_node == link.from_node.as_str() {
                     continue;
                 }
-                let net_opt = link
-                    .network
-                    .as_deref()
-                    .filter(|n| network_ids.contains(*n));
+                let net_opt = link.network.as_deref().filter(|n| network_ids.contains(*n));
                 GraphEdge {
                     link_id: link.id.as_str(),
                     network_id: net_opt,
@@ -464,11 +461,79 @@ pub struct NetworkBudgetOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+fn check_ethernet(
+    iface: &Sourced<Interface>,
+    ethernet: Option<&Ethernet>,
+    kind: &str,
+    id: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut fail = |code: &str, problem: String| {
+        diagnostics.push(Diagnostic {
+            code: code.into(),
+            severity: Severity::Error,
+            message: format!(
+                "Interface '{}' {problem} on Ethernet {kind} '{id}'",
+                iface.item.id
+            ),
+            file: Some(iface.file.clone()),
+            line: iface.span.map(|s| s.start_line),
+            entity_id: Some(iface.item.id.clone()),
+        })
+    };
+    let iface = &iface.item;
+    let vlans = ethernet.map_or(&[][..], |e| e.vlans.as_slice());
+    if let Some(vlan) = iface.vlan_id {
+        if (kind == "Network" || !vlans.is_empty()) && !vlans.iter().any(|v| v.id == vlan) {
+            fail("undeclared_vlan", format!("uses undeclared VLAN {vlan}"));
+            return;
+        }
+    }
+    if let (Some(priority), Some(eth)) = (iface.priority, ethernet) {
+        if !eth.queues.is_empty()
+            && !eth
+                .queues
+                .iter()
+                .any(|q| q.id == priority && q.vlan_id.is_none_or(|v| iface.vlan_id == Some(v)))
+        {
+            fail(
+                "undeclared_queue",
+                format!(
+                    "has no matching queue for priority {priority} and VLAN {}",
+                    iface.vlan_id.map_or("untagged".into(), |v| v.to_string())
+                ),
+            );
+        }
+    }
+}
+
 pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let mut diagnostics = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
     let graph = TopologyGraph::build(project);
+    let networks: BTreeMap<_, _> = project
+        .networks
+        .iter()
+        .map(|n| &n.item)
+        .filter(|n| n.is_ethernet())
+        .map(|n| (n.id.as_str(), n.ethernet.as_ref()))
+        .collect();
+    let links: BTreeMap<_, _> = project
+        .links
+        .iter()
+        .map(|l| (l.item.id.as_str(), &l.item))
+        .collect();
+    let ports: BTreeMap<_, _> = project
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.item
+                .ports
+                .iter()
+                .filter_map(move |p| p.ethernet.as_ref().map(|eth| ((&node.item.id, &p.id), eth)))
+        })
+        .collect();
     let function_ids: BTreeSet<&str> = project
         .functions
         .iter()
@@ -701,11 +766,35 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         };
 
         for net_id in &traversed_networks {
+            if let Some(eth) = networks.get(net_id) {
+                check_ethernet(iface, *eth, "Network", net_id, &mut diagnostics);
+            }
             if let Some(load) = network_loads.get_mut(*net_id) {
                 load.add(&iface.item.id, demand);
             }
         }
         for link_id in &traversed_links {
+            if let Some(link) = links.get(link_id) {
+                if let Some(eth) = &link.ethernet {
+                    check_ethernet(iface, Some(eth), "Link", link_id, &mut diagnostics);
+                }
+                for (node, port) in [
+                    (Some(&link.from_node), link.from_port.as_ref()),
+                    (link.to_node.as_ref(), link.to_port.as_ref()),
+                ] {
+                    if let Some((node, port)) = node.zip(port) {
+                        if let Some(eth) = ports.get(&(node, port)) {
+                            check_ethernet(
+                                iface,
+                                Some(eth),
+                                "Port",
+                                &format!("{node}.{port}"),
+                                &mut diagnostics,
+                            );
+                        }
+                    }
+                }
+            }
             if let Some(load) = link_loads.get_mut(*link_id) {
                 load.add(&iface.item.id, demand);
             }
@@ -738,7 +827,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             id,
             file: &s.file,
             line: s.span.map(|sp| sp.start_line),
-            max_bandwidth_mbps: s.item.max_bandwidth_mbps,
+            max_bandwidth_mbps: s.item.capacity_mbps(),
         };
         let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
         networks.insert(id.clone(), util);
@@ -784,9 +873,10 @@ fn build_and_check_utilization(
     let avg_mbps = load.avg_mbps;
     let peak_mbps = load.peak_mbps;
     let (avg_utilization_pct, peak_utilization_pct) = match spec.max_bandwidth_mbps {
-        Some(cap) if cap > 0.0 && cap.is_finite() => {
-            (Some((avg_mbps / cap) * 100.0), Some((peak_mbps / cap) * 100.0))
-        }
+        Some(cap) if cap > 0.0 && cap.is_finite() => (
+            Some((avg_mbps / cap) * 100.0),
+            Some((peak_mbps / cap) * 100.0),
+        ),
         Some(cap) if cap == 0.0 && avg_mbps == 0.0 && peak_mbps == 0.0 => (Some(0.0), Some(0.0)),
         _ => (None, None),
     };
@@ -799,15 +889,20 @@ fn build_and_check_utilization(
 
     if let Some(thresholds) = thresholds {
         if let Some(cap) = spec.max_bandwidth_mbps {
+            let unit = crate::bandwidth::BandwidthUnit::for_capacity(Some(cap));
+            let avg = unit.measurement(avg_mbps);
+            let peak = unit.number(peak_mbps);
+            let limit = unit.measurement(cap);
             if cap == 0.0 && (avg_mbps > 0.0 || peak_mbps > 0.0) {
-                if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code)
+                if let Some((code, sev)) =
+                    resolve_zero_capacity_breach(project, warn_code, err_code)
                 {
                     status = severity_to_status(sev);
                     diagnostics.push(Diagnostic {
                         code: code.to_string(),
                         severity: sev,
                         message: format!(
-                            "{kind_label} '{id}' carries load (avg {avg_mbps:.2} Mbps, peak {peak_mbps:.2} Mbps) but has 0.00 Mbps capacity"
+                            "{kind_label} '{id}' carries load (avg {avg}, peak {peak} / {limit}) with zero capacity"
                         ),
                         file: Some(spec.file.to_string()),
                         line: spec.line,
@@ -826,7 +921,7 @@ fn build_and_check_utilization(
                         code: breach.code.to_string(),
                         severity: breach.severity,
                         message: format!(
-                            "{kind_label} '{id}' bandwidth utilization (avg {avg_mbps:.2} Mbps / {avg_pct:.1}%, peak {peak_mbps:.2} Mbps / {peak_pct:.1}% of {cap:.2} Mbps) exceeds {} threshold {:.1}%",
+                            "{kind_label} '{id}' bandwidth utilization (avg {avg} / {avg_pct:.1}%, peak {peak} / {limit} ({peak_pct:.1}%)) exceeds {} threshold {:.1}%",
                             breach.level_name, breach.limit_pct
                         ),
                         file: Some(spec.file.to_string()),
@@ -901,9 +996,8 @@ fn compute_interface_demand(
         }
     }
 
-    let has_payload_fields = iface.payload_bytes.is_some()
-        || iface.rate_hz.is_some()
-        || iface.overhead_factor.is_some();
+    let has_payload_fields =
+        iface.payload_bytes.is_some() || iface.rate_hz.is_some() || iface.overhead_factor.is_some();
     let has_avg_peak = iface.avg_mbps.is_some() || iface.peak_mbps.is_some();
 
     match iface.kind {

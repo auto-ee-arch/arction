@@ -1775,3 +1775,36 @@ select option {
   opacity: 0.8;
   pointer-events: none;
 }
+
+.arction-dashboard { display: flex; flex-direction: column; overflow: hidden; }
+.arction-dashboard [data-testid="diagnostics-section"] { max-height: 28%; overflow-y: auto; flex: none; }
+.arction-dashboard [data-testid="diagnostics-section"] h3 { position: sticky; top: 0; background: var(--arction-surface-alt); }
+.arction-budget-scroll { overflow: auto; flex: 1; min-height: 0; }
+.arction-budget-scroll summary { cursor: pointer; font-size: 13px; font-weight: 600; padding-block: 8px; }
+.arction-budget-scroll details details summary { font-size: 12px; }
+.arction-locate { color: inherit; background: none; border: 0; text-align: left; width: 100%; padding: 0; overflow-wrap: anywhere; cursor: pointer; }
+.arction-locate:hover { color: var(--arction-accent); }
+.arction-locate:disabled { cursor: default; }
+.arction-focus-controls { background:var(--arction-surface-alt); border:1px solid var(--arction-border); border-radius:6px; }
+.arction-branch-toggle { background:none; border:none; color:inherit; font:inherit; cursor:pointer; padding:2px; }
+.arction-branch-toggle:hover { color:var(--arction-accent); }
+.arction-domain-frame {
+  position: absolute;
+  border: 2px dashed #475e79;
+  border-radius: 14px;
+  padding: 9px 16px;
+  pointer-events: none;
+  color: #94b9d8;
+  font-weight: 600;
+  background: rgba(56,189,248,.035);
+}
+.arction-rf-node--power-channel {
+  min-width: 0;
+  display: grid;
+  padding: 5px 9px;
+  height: 60px;
+  font-size: 11px;
+  border-radius: 12px;
+}
+.arction-rf-node--power-channel .arction-ellipsis { min-width:0; }
+.arction-rf-node--power-channel small { color:var(--arction-accent); }

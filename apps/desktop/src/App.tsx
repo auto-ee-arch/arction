@@ -44,6 +44,7 @@ export function App({ backend }: AppProps) {
   const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [locateRequest, setLocateRequest] = useState<{id: string}>();
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -126,7 +127,7 @@ export function App({ backend }: AppProps) {
       if (kind) {
         setEntityDraft({ kind });
       } else {
-        // Step 7 (Zero Errors): reveal the right Details dock, switch to Budget, and scroll to Diagnostics
+        // Step 7 (Model Validation): reveal the right Details dock, switch to Budget, and scroll to Diagnostics
         setDiagnosticsRevealRequest((seq) => seq + 1);
       }
     },
@@ -278,6 +279,7 @@ export function App({ backend }: AppProps) {
         headerActions={headerActions}
         activeView={activeView}
         onActiveViewChange={setActiveView}
+        locateRequest={locateRequest}
         activePowerMode={activePowerMode}
         onActivePowerModeChange={setSelectedPowerMode}
         noticeBanner={
@@ -296,6 +298,7 @@ export function App({ backend }: AppProps) {
                 model={snapshot.bundle}
                 busy={project.authoringBusy}
                 onTriggerStep={handleSetupGuideTrigger}
+                onLocate={id => { setActiveView("communication"); setSelectedEntityId(id); setLocateRequest({id}); }}
                 onDismiss={handleDismissSetupGuide}
               />
             )}

@@ -751,7 +751,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "nodes:",
         "  - id: node-ccu",
         "    name: Central Compute Unit",
-        "    kind: central_compute",
+        "    kind: ecu",
         "    domain: domain-platform",
         "    voltage_v: 12.0",
         "    # Power budget draw",
@@ -889,6 +889,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
       // 3) BudgetDashboard merges non-threshold diagnostics (voltage_domain_mismatch -> error)
       const dashboard = page.getByTestId("budget-dashboard");
+      await dashboard.getByTestId("budget-power-section").locator("summary").click();
       const mismatchRow = dashboard.locator('[data-entity-id="ch-ccu-mismatch"]');
       await mismatchRow.waitFor();
       expect(await mismatchRow.getAttribute("data-status")).toBe("error");
@@ -994,7 +995,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
           "nodes:",
           "  - id: node-ccu",
           "    name: Central Compute Unit",
-          "    kind: central_compute",
+          "    kind: ecu",
           "    domain: domain-platform",
           "    voltage_v: 12.0",
           "    # CCU power draw comment",
@@ -1102,8 +1103,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByRole("button", { name: "+ Add InterfaceRoute" }).click();
       const routeDialog = page.getByRole("dialog", { name: "Create InterfaceRoute" });
       await routeDialog.getByLabel("ID", { exact: true }).fill("route-obj-primary");
-      await routeDialog.getByLabel("Add path hop").selectOption("link-path-a");
-      await routeDialog.getByRole("button", { name: "+ Add Hop" }).click();
+      const alternatives = routeDialog.getByLabel("Equal shortest paths");
+      expect(await alternatives.locator("option:enabled").count()).toBe(2);
+      await alternatives.selectOption({ label: "link-path-a" });
+      expect(await routeDialog.getByRole("list").textContent()).toContain("link-path-a");
       await routeDialog.getByRole("button", { name: "Create", exact: true }).click();
       await routeDialog.waitFor({ state: "detached" });
 

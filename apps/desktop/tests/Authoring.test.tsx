@@ -324,7 +324,7 @@ function createAuthoringBackend(initialBundle: PagesModelBundle) {
     ],
     [
       "physical/nodes/compute.yaml",
-      "nodes:\n  - id: node-ccu\n    name: Central Compute Unit\n    kind: central_compute\n",
+      "nodes:\n  - id: node-ccu\n    name: Central Compute Unit\n    kind: ecu\n",
     ],
   ]);
 
@@ -1288,7 +1288,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       target: { value: "Rear Zone Controller" },
     });
     fireEvent.change(within(nodeDialog).getByLabelText(/^kind$/i), {
-      target: { value: "zone_controller" },
+      target: { value: "ecu" },
     });
     fireEvent.change(within(nodeDialog).getByLabelText(/voltage_v/i), {
       target: { value: "12" },
@@ -1307,7 +1307,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
         expect.objectContaining({
           id: "node-zone-rear",
           name: "Rear Zone Controller",
-          kind: "zone_controller",
+          kind: "ecu",
           voltage_v: 12,
           power_draw: { normal: { power_w: 18.5 } },
           compute_capacity: { cpu_cores: 4 },
@@ -1334,6 +1334,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       "CAN",
       "LIN",
       "FlexRay",
+      "Ethernet",
     ]);
     const topologySelect = within(netDialog).getByLabelText(
       /^topology$/i,
@@ -1476,11 +1477,18 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
   });
 
-  it("creates, edits (preserving custom/dangling path IDs), and deletes InterfaceRoutes via the ordered path builder", async () => {
+  it("prefills cross-node camera routes, blocks intra-node and repairs dangling paths", async () => {
     const bundle = createAuthoringFixtureBundle();
+    const m = bundle.model;
+    m.functions.push({ ...m.functions[0], id: "fn-camera", name: "Camera" });
+    m.function_allocations.push({ ...m.function_allocations[0], id: "alloc-cam", function: "fn-camera", node: "node-front-radar", partition: null });
+    m.interfaces.push({ ...m.interfaces[0], id: "if-video", name: "Video", consumers: ["fn-camera"] });
+    m.links[1].network = "net-eth-backbone";
+    m.interfaces.push({ ...m.interfaces[1], id: "if-legacy", name: "Legacy video", consumers: ["fn-camera"] });
+    m.interface_routes = [];
     bundle.model.interface_routes.push({
       id: "route-legacy",
-      interface: "if-objects",
+      interface: "if-legacy",
       path: ["link-dangling-custom"],
       domain: "domain-adas",
       source_file: "allocations/compute.yaml",
@@ -1503,11 +1511,19 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(routeDialog).getByLabelText(/^id$/i), {
       target: { value: "route-objects-explicit" },
     });
-    fireEvent.change(within(routeDialog).getByLabelText(/^interface$/i), {
-      target: { value: "if-objects" },
-    });
-
-    // Build ordered path using hop selector: add link-ccu-eth, then net-eth-backbone, reorder up then down
+    const formDialog = within(routeDialog);
+    const iface = formDialog.getByLabelText(/^interface$/i) as HTMLSelectElement;
+    expect(iface.value).toBe("if-video");
+    expect(formDialog.getByText(/Producer.*fn-perception.*node-ccu.*part-adas-soc/)).toBeTruthy();
+    expect(formDialog.getByText(/Consumer.*fn-camera.*node-front-radar/)).toBeTruthy();
+    expect(formDialog.getByRole("list").textContent).toContain("net-eth-backbone");
+    const save = formDialog.getByRole("button", {name: "Create"}) as HTMLButtonElement;
+    fireEvent.change(iface, {target: {value: "if-objects"}});
+    expect(formDialog.getByText(/zero external hops/i)).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(iface, {target: {value: "if-video"}});
+    fireEvent.click(formDialog.getByLabelText("Remove hop 1"));
+    expect(save.disabled).toBe(true);
     const hopSelect = within(routeDialog).getByLabelText(
       /add path hop/i,
     ) as HTMLSelectElement;
@@ -1519,13 +1535,16 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     // Selector resets after adding a hop to prevent accidental duplicate hops
     expect(hopSelect.value).toBe("");
     expect(addHopBtn.disabled).toBe(true);
-    fireEvent.change(hopSelect, { target: { value: "net-eth-backbone" } });
+    expect(save.disabled).toBe(true);
+    expect(Array.from(hopSelect.options).map(o => o.value)).toEqual(["", "link-radar-canfd"]);
+    fireEvent.change(hopSelect, { target: { value: "link-radar-canfd" } });
     fireEvent.click(addHopBtn);
 
-    // Move hop 2 up -> order becomes [net-eth-backbone, link-ccu-eth], then move hop 1 down -> back to [link-ccu-eth, net-eth-backbone]
+    expect(save.disabled).toBe(false);
     fireEvent.click(
       within(routeDialog).getByRole("button", { name: /move hop 2 up/i }),
     );
+    expect(save.disabled).toBe(true);
     fireEvent.click(
       within(routeDialog).getByRole("button", { name: /move hop 1 down/i }),
     );
@@ -1539,14 +1558,14 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
         "interface_route",
         expect.objectContaining({
           id: "route-objects-explicit",
-          interface: "if-objects",
-          path: ["link-ccu-eth", "net-eth-backbone"],
+          interface: "if-video",
+          path: ["link-ccu-eth", "link-radar-canfd"],
           domain: "domain-adas",
         }),
       );
     });
 
-    // 2) Inspect route-legacy with custom/dangling hop ID: preserve it while appending a known hop, then delete it
+    // 2) Inspect route-legacy with custom/dangling hop ID: replace it with a single shared bus, then delete it
     const explorer = within(screen.getByTestId("search-results"));
     fireEvent.click(
       explorer.getByText("route-legacy", { selector: ".arction-mono" }),
@@ -1554,6 +1573,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     const form = within(screen.getByTestId("entity-authoring-form"));
     expect(form.getByText(/link-dangling-custom/)).toBeTruthy();
 
+    fireEvent.click(form.getByLabelText("Remove hop 1"));
     fireEvent.change(form.getByLabelText(/add path hop/i), {
       target: { value: "net-eth-backbone" },
     });
@@ -1565,7 +1585,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       {
         path: ["path"],
         op: "set",
-        value: ["link-dangling-custom", "net-eth-backbone"],
+        value: ["net-eth-backbone"],
       },
     ]);
 

@@ -29,10 +29,7 @@ export interface PortTechnologySpec {
 }
 
 export const NODE_KIND_OPTIONS: ReadonlyArray<NodeKind> = [
-  "central_compute",
-  "zone_controller",
   "ecu",
-  "gateway",
   "switch",
   "sensor",
   "actuator",

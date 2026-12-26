@@ -1,9 +1,12 @@
+import { planRoute } from "./routePlanner";
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
 import { FieldHeader, parseList } from "./authoringFields";
 
 export interface RoutePathBuilderProps {
   model: PagesModelBundle;
+  draft: Record<string, string>;
+  onTarget: (id: string) => void;
   label?: string;
   yamlKey?: string;
   value: string;
@@ -13,7 +16,7 @@ export interface RoutePathBuilderProps {
 }
 
 export function RoutePathBuilder({
-  model,
+  model, draft, onTarget,
   label = "Route Path (ordered Networks / Links)",
   yamlKey = "path",
   value,
@@ -21,6 +24,8 @@ export function RoutePathBuilder({
   required = true,
   onChange,
 }: RoutePathBuilderProps) {
+  const plan = planRoute(model.model, draft);
+  const blocked = busy || plan.group !== "cross" || plan.duplicate;
   const hops = useMemo(() => parseList(value), [value]);
   const [selectedHop, setSelectedHop] = useState("");
 
@@ -39,7 +44,7 @@ export function RoutePathBuilder({
 
   const handleAddHop = () => {
     const trimmed = selectedHop.trim();
-    if (!trimmed) return;
+    if (!plan.candidates.has(trimmed)) return;
     emit([...hops, trimmed]);
     setSelectedHop("");
   };
@@ -61,6 +66,26 @@ export function RoutePathBuilder({
     <div className="arction-route-builder" data-yaml-key={yamlKey}>
       <FieldHeader label={label} yamlKey={yamlKey} required={required} />
 
+      <p>Producer · {plan.producer.label}</p>
+      {plan.consumers.map((c,i) => <p key={i}>Consumer · {c.label}</p>)}
+      {plan.group === "local" ?
+        <p>Intra-node communication has zero external hops and needs no InterfaceRoute.</p> :
+        plan.group === "unallocated" ? <p>Allocate producer and consumers before routing.</p> :
+        <>
+          {plan.targets.length > 1 && <label>Target consumer Node
+            <select value={plan.target} onChange={e => onTarget(e.target.value)} disabled={busy}>
+              {plan.targets.map(t => <option key={t} value={t} disabled={plan.covered.has(t)}>{t}</option>)}
+            </select></label>}
+          {plan.paths.length > 1 && <label>Equal shortest paths
+            <select value={plan.paths.findIndex(p => p.join(", ") === hops.join(", "))}
+              disabled={busy} onChange={e => emit(plan.paths[Number(e.target.value)])}>
+              <option value="-1" disabled>Custom path</option>
+              {plan.paths.map((path,i) => <option key={i} value={i}>{path.join(" → ")}</option>)}
+            </select></label>}
+          {plan.allConsumers && plan.targets.length > 1 && <p>This bus route covers all remote consumers.</p>}
+          {plan.duplicate ? <p role="alert">This consumer is already routed. Edit its existing route.</p> :
+          !plan.valid && <p role="alert">{plan.paths.length ? "Path must reach" : "No reachable path to"} {plan.target}.</p>}
+        </>}
       {hops.length === 0 ? (
         <div className="arction-muted arction-route-builder__empty">
           No hops selected. Add Links and/or Networks in traversal order below.
@@ -101,7 +126,7 @@ export function RoutePathBuilder({
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
                     aria-label={`Move hop ${idx + 1} up`}
-                    disabled={busy || idx === 0}
+                    disabled={blocked || idx === 0}
                     onClick={() => handleMove(idx, -1)}
                   >
                     ↑
@@ -110,7 +135,7 @@ export function RoutePathBuilder({
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
                     aria-label={`Move hop ${idx + 1} down`}
-                    disabled={busy || idx === hops.length - 1}
+                    disabled={blocked || idx === hops.length - 1}
                     onClick={() => handleMove(idx, 1)}
                   >
                     ↓
@@ -119,7 +144,7 @@ export function RoutePathBuilder({
                     type="button"
                     className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
                     aria-label={`Remove hop ${idx + 1}`}
-                    disabled={busy}
+                    disabled={blocked}
                     onClick={() => handleRemove(idx)}
                   >
                     ×
@@ -135,14 +160,14 @@ export function RoutePathBuilder({
         <select
           aria-label="Add path hop"
           className="arction-desktop-select"
-          disabled={busy}
-          value={selectedHop}
+          disabled={blocked || !plan.candidates.size}
+          value={plan.candidates.has(selectedHop) ? selectedHop : ""}
           onChange={(e) => setSelectedHop(e.target.value)}
         >
           <option value="">Select Link or Network…</option>
           {model.model.links.length > 0 && (
             <optgroup label="Links">
-              {model.model.links.map((link) => {
+              {model.model.links.filter(l => plan.candidates.has(l.id)).map((link) => {
                 const endpoint = link.to_node
                   ? `${link.from_node} → ${link.to_node}`
                   : link.network
@@ -158,7 +183,7 @@ export function RoutePathBuilder({
           )}
           {model.model.networks.length > 0 && (
             <optgroup label="Networks">
-              {model.model.networks.map((net) => (
+              {model.model.networks.filter(n => plan.candidates.has(n.id)).map((net) => (
                 <option key={net.id} value={net.id}>
                   {net.name} ({net.id})
                 </option>
@@ -169,7 +194,7 @@ export function RoutePathBuilder({
         <button
           type="button"
           className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-          disabled={busy || !selectedHop}
+          disabled={blocked || !plan.candidates.has(selectedHop)}
           onClick={handleAddHop}
         >
           + Add Hop

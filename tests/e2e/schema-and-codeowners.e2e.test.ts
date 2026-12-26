@@ -399,7 +399,7 @@ interfaces:
         `nodes:
   - id: node-a
     name: Central Node
-    kind: central_compute
+    kind: ecu
     domain: domain-core
     owner: team-core
     voltage_v: 12.0
@@ -425,7 +425,7 @@ interfaces:
     description: Central node description
   - id: node-b
     name: Zone Node
-    kind: zone_controller
+    kind: ecu
     domain: domain-core
     voltage_v: 12.0
     power_draw:

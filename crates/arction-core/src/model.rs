@@ -305,6 +305,12 @@ impl InterfaceKind {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interface {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_latency_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
     pub id: String,
     pub name: String,
     pub kind: InterfaceKind,
@@ -350,10 +356,7 @@ pub struct LogicalFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
-    CentralCompute,
-    ZoneController,
     Ecu,
-    Gateway,
     Switch,
     Sensor,
     Actuator,
@@ -361,16 +364,7 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    pub const VARIANTS: [&'static str; 8] = [
-        "central_compute",
-        "zone_controller",
-        "ecu",
-        "gateway",
-        "switch",
-        "sensor",
-        "actuator",
-        "pdu",
-    ];
+    pub const VARIANTS: [&'static str; 5] = ["ecu", "switch", "sensor", "actuator", "pdu"];
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -395,7 +389,45 @@ pub struct ComputePartition {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct Vlan {
+    pub id: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EthernetQueue {
+    pub id: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<u16>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ethernet {
+    #[serde(default)]
+    pub vlans: Vec<Vlan>,
+    #[serde(default)]
+    pub queues: Vec<EthernetQueue>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanFd {
+    pub arbitration_bitrate_kbps: f64,
+    pub data_bitrate_kbps: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CommunicationPort {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_fd: Option<CanFd>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ethernet: Option<Ethernet>,
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -477,12 +509,16 @@ impl NetworkTopology {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ethernet: Option<Ethernet>,
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub technology: Option<String>,
     #[serde(default)]
     pub topology: Option<NetworkTopology>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_fd: Option<CanFd>,
     #[serde(default)]
     pub max_bandwidth_mbps: Option<f64>,
     #[serde(default)]
@@ -493,7 +529,21 @@ pub struct Network {
     pub description: Option<String>,
 }
 
+pub fn is_ethernet(tech: &str) -> bool {
+    let tech = tech.to_ascii_lowercase();
+    tech.contains("ethernet") || tech == "eth"
+}
+
 impl Network {
+    pub fn is_ethernet(&self) -> bool {
+        self.technology.as_deref().is_some_and(is_ethernet)
+    }
+
+    pub fn capacity_mbps(&self) -> Option<f64> {
+        self.max_bandwidth_mbps
+            .or_else(|| self.can_fd.as_ref().map(|fd| fd.data_bitrate_kbps / 1000.0))
+    }
+
     pub fn resolved_topology(&self) -> NetworkTopology {
         self.topology
             .unwrap_or_else(|| NetworkTopology::infer_from_technology(self.technology.as_deref()))
@@ -503,6 +553,8 @@ impl Network {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ethernet: Option<Ethernet>,
     pub id: String,
     pub name: String,
     pub from_node: String,
@@ -798,7 +850,11 @@ impl LoadedProject {
     /// Return all parsed entity IDs across every layer in deterministic order.
     pub fn all_entity_ids(&self) -> BTreeSet<String> {
         let mut ids = BTreeSet::new();
-        fn extend_ids<T>(items: &[Sourced<T>], id_of: impl Fn(&T) -> &str, out: &mut BTreeSet<String>) {
+        fn extend_ids<T>(
+            items: &[Sourced<T>],
+            id_of: impl Fn(&T) -> &str,
+            out: &mut BTreeSet<String>,
+        ) {
             for s in items {
                 out.insert(id_of(&s.item).to_string());
             }
@@ -853,12 +909,7 @@ impl LoadedProject {
             |f| &f.id,
             &mut map,
         );
-        collect(
-            &self.interfaces,
-            EntityKind::Interface,
-            |i| &i.id,
-            &mut map,
-        );
+        collect(&self.interfaces, EntityKind::Interface, |i| &i.id, &mut map);
         collect(&self.nodes, EntityKind::Node, |n| &n.id, &mut map);
         collect(&self.networks, EntityKind::Network, |n| &n.id, &mut map);
         collect(&self.links, EntityKind::Link, |l| &l.id, &mut map);
@@ -923,6 +974,8 @@ mod tests {
         );
 
         let explicit = Network {
+            can_fd: None,
+            ethernet: None,
             id: "net-custom".to_string(),
             name: "Custom".to_string(),
             technology: Some("can_fd".to_string()),

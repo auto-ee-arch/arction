@@ -519,3 +519,22 @@ it("keeps + Interface quick action on Logical step with 1 function and reveals D
   ).toBe("true");
   expect(scrollIntoView).toHaveBeenCalled();
 });
+
+it("locates an unattached starter bus even with diagnostics suppressed", async () => {
+  const bundle = createFixtureBundle();
+  bundle.model.links = bundle.model.links.filter(l => l.network !== "net-canfd-front");
+  bundle.model.networks[1].name = "Front CAN-FD Bus";
+  bundle.summary.errors = bundle.summary.warnings = 0;
+  bundle.diagnostics = [];
+  const { backend } = createStatefulGuideBackend(bundle, "/tmp/minimal");
+  backend.getInitialProjectPath = async () => "/tmp/minimal";
+  render(<App backend={backend} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Setup Guide" }));
+  const guide = within(screen.getByTestId("setup-guide"));
+  expect(guide.getByText("Modeling Completeness")).toBeTruthy();
+  expect(guide.getByTestId("setup-step-validation").textContent).toContain("0 Errors · 0 Warnings");
+  expect(guide.getByTestId("setup-step-communication").textContent).not.toContain("✓");
+  fireEvent.click(guide.getByRole("button", { name: /unattached.*Front CAN-FD Bus/i }));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("net-canfd-front");
+  expect((await screen.findByTestId("rf-node-net-canfd-front")).dataset.traceRole).toBe("selected");
+});

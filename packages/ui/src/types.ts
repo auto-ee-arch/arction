@@ -93,6 +93,9 @@ export interface LogicalFunction extends OwnedBundleFields {
 }
 
 export interface InterfaceEntity extends OwnedBundleFields {
+  max_latency_ms?: number;
+  vlan_id?: number;
+  priority?: number;
   id: string;
   name: string;
   kind: "signal" | "service";
@@ -115,16 +118,26 @@ export interface ComputePartition {
 }
 
 export type NodeKind =
-  | "central_compute"
-  | "zone_controller"
   | "ecu"
-  | "gateway"
   | "switch"
   | "sensor"
   | "actuator"
   | "pdu";
 
-export interface CommunicationPort {
+export interface CanFd {
+  arbitration_bitrate_kbps: number;
+  data_bitrate_kbps: number;
+}
+export interface Ethernet {
+  vlans: { id: number; name?: string }[];
+  queues: { id: number; name?: string; vlan_id?: number | null }[];
+}
+export interface ProtocolParameters {
+  can_fd?: CanFd;
+  ethernet?: Ethernet;
+}
+
+export interface CommunicationPort extends ProtocolParameters {
   id: string;
   name?: string | null;
   technology?: string | null;
@@ -148,7 +161,7 @@ export interface NodeEntity extends OwnedBundleFields {
 
 export type NetworkTopology = "bus" | "switched" | "point_to_point";
 
-export interface NetworkEntity extends OwnedBundleFields {
+export interface NetworkEntity extends OwnedBundleFields, ProtocolParameters {
   id: string;
   name: string;
   technology?: string | null;
@@ -181,6 +194,7 @@ export function resolveNetworkTopology(
 }
 
 export interface LinkEntity extends OwnedBundleFields {
+  ethernet?: Ethernet;
   id: string;
   name: string;
   from_node: string;

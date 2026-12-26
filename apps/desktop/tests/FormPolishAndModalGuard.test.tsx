@@ -564,3 +564,84 @@ describe("Form consistency: human-readable unit labels, Owner inheritance, auto-
     ).not.toBeNull();
   });
 });
+
+it("authors structured protocol declarations without changing bandwidth", async () => {
+  const bundle = createFixtureBundle();
+  const onPatchFields = vi.fn();
+  const props = {model: bundle, activePowerMode: "normal", onPatchFields, onUpdatePartition: vi.fn(),
+    onSetPartitions: vi.fn(), onDeleteEntity: vi.fn()};
+  const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label,{exact:false}), {target:{value}});
+  const save = () => fireEvent.click(screen.getByRole("button", {name:/save changes/i}));
+  const {unmount} = render(<EntityAuthoringForm {...props} entityId="net-eth-backbone" />);
+  fireEvent.click(screen.getByText("+ VLAN"));
+  change("VLAN 1 ID", "10");
+  change("VLAN 1 Name", "ADAS");
+  fireEvent.click(screen.getByText("+ Queue"));
+  change("Queue 1 PCP", "6");
+  change("Queue 1 VLAN", "10");
+  save();
+  await screen.findByText("Saved minimal YAML diff.");
+  expect(onPatchFields).toHaveBeenCalledWith("net-eth-backbone", [{path:["ethernet"], op:"set",
+    value:{vlans:[{id:10,name:"ADAS"}], queues:[{id:6,vlan_id:10}]}}]);
+  unmount();
+  const can = render(<EntityAuthoringForm {...props} entityId="net-canfd-front" />);
+  change("Arbitration bitrate (kbps)", "500");
+  change("Data bitrate (kbps)", "2000");
+  save();
+  await screen.findByText("Saved minimal YAML diff.");
+  expect(onPatchFields).toHaveBeenCalledWith("net-canfd-front", [{path:["can_fd"], op:"set",
+    value:{arbitration_bitrate_kbps:500, data_bitrate_kbps:2000}}]);
+  can.unmount();
+  render(<EntityAuthoringForm {...props} entityId="if-objects" />);
+  change("Maximum latency (ms)", "20");
+  change("VLAN ID", "10");
+  change("Priority (PCP)", "6");
+  save();
+  await screen.findByText("Saved minimal YAML diff.");
+  expect(onPatchFields).toHaveBeenCalledWith("if-objects", expect.arrayContaining([
+    {path:["max_latency_ms"],op:"set",value:20}, {path:["vlan_id"],op:"set",value:10}, {path:["priority"],op:"set",value:6}
+  ]));
+});
+
+it("keeps an explicit topology when changing technology in the Inspector", async () => {
+  const model = createFixtureBundle();
+  model.model.networks[1].topology = "point_to_point";
+  const onPatchFields = vi.fn();
+  render(<EntityAuthoringForm model={model} entityId="net-canfd-front" activePowerMode="normal"
+    onPatchFields={onPatchFields} onUpdatePartition={vi.fn()} onSetPartitions={vi.fn()} onDeleteEntity={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText(/^Technology$/), {target:{value:"can"}});
+  fireEvent.click(screen.getByRole("button", {name:/save changes/i}));
+  await screen.findByText("Saved minimal YAML diff.");
+  expect(onPatchFields).toHaveBeenCalledWith("net-canfd-front", [{path:["technology"],op:"set",value:"can"}]);
+});
+
+it("prefers an uncovered ambiguous consumer and saves only the chosen bus destination", () => {
+  const model = createFixtureBundle();
+  const m = model.model;
+  const nodes = ["node-front-radar", "camera", "recorder"];
+  m.interfaces[0].consumers = nodes.map(node => "fn-" + node);
+  m.links = [m.links[0]];
+  m.interface_routes[0].path = ["link-ccu-eth", "tap-node-front-radar"];
+  for (const id of nodes) {
+    if (!m.nodes.some(n => n.id === id)) m.nodes.push({...m.nodes[1],id});
+    m.functions.push({...m.functions[0],id:"fn-" + id});
+    m.function_allocations.push({...m.function_allocations[0], id:"alloc-"+id, node:id, partition:null, function:"fn-"+id});
+    m.links.push({...m.links[0],id:"tap-"+id, from_node:id});
+  }
+  m.links.push({...m.links[0],id:"direct",to_node:"recorder"});
+  const onCreate = vi.fn();
+  const show = () => render(<EntityComposerModal model={model} seed={{kind:"interface_route"}} onCreate={onCreate} onClose={vi.fn()}/>);
+  const form = show();
+  const target = screen.getByLabelText(/Target consumer Node/) as HTMLSelectElement;
+  expect(target.value).toBe("recorder");
+  expect(screen.getByLabelText(/Equal shortest paths/)).toBeTruthy();
+  expect(target.options[0].disabled).toBe(true);
+  fireEvent.change(target,{target:{value:"camera"}});
+  fireEvent.click(screen.getByRole("button",{name:"Create"}));
+  expect(onCreate).toHaveBeenCalledWith("interface_route", expect.objectContaining({path:["link-ccu-eth","tap-camera"]}));
+  form.unmount();
+  m.interface_routes[0].path = ["net-eth-backbone"];
+  show();
+  expect((screen.getByRole("button",{name:"Create"}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/already routed/i)).toBeTruthy();
+});

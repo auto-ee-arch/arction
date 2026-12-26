@@ -27,7 +27,7 @@ import type {
 } from "./types";
 
 const DEFAULT_RAIL_WIDTH = 264;
-const DEFAULT_CHANNEL_WIDTH = 264;
+const DEFAULT_CHANNEL_WIDTH = 190;
 const DEFAULT_NODE_WIDTH = 248;
 
 export type PowerVertexRole = "power_rail" | "power_channel" | "node";
@@ -46,6 +46,7 @@ export interface PowerNodeData extends Record<string, unknown> {
   isRedundant: boolean;
   redundancyLabel?: string;
   powerChannelCount?: number;
+  branch?: { collapsed:boolean; toggle:() => void };
   efficiencyPct?: number;
   estimatedWidth: number;
   estimatedHeight: number;
@@ -496,17 +497,7 @@ export function buildPowerGraph(
         : "N-1 100%"
       : undefined;
     const efficiencyPct = eff < 1 ? Math.round(eff * 100) : undefined;
-    const estHeight = Math.max(
-      ...allPowerModes.map((mode) => {
-        const modeMetrics = computePowerMetricsForMode(bundle, "power_channel", ch.id, mode);
-        return estimatePowerCardHeight({
-          name: ch.name,
-          hasTags: Boolean(redundancyLabel || efficiencyPct !== undefined),
-          hasBar: modeMetrics.utilizationPct !== null,
-          metricText: modeMetrics.metricText,
-        });
-      }),
-    );
+    const estHeight = 60;
 
     nodes.push({
       id: ch.id,

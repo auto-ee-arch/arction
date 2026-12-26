@@ -103,7 +103,7 @@ function formatCompactLogicalLabel(
     return `${kindTag} · intra-node`;
   }
   if (peakMbps !== undefined && peakMbps > 0) {
-    const rate = peakMbps >= 10 ? peakMbps.toFixed(1) : peakMbps.toFixed(2);
+    const rate = peakMbps;
     return `${kindTag} · ${rate} Mbps`;
   }
   return kindTag;
@@ -398,7 +398,9 @@ export async function layoutLogicalGraph(
   graph: LogicalGraphInput,
   layoutOverride?: ViewLayout | null,
 ): Promise<LogicalGraphLayout> {
+  const domains = new Map(graph.nodes.map(n => [n.id, n.data.domain]));
   return layoutLayeredElkGraph(graph, layoutOverride, {
+    groupBy: id => domains.get(id),
     rootId: "logical-root",
     direction: "RIGHT",
     spacingNodeNode: 68,

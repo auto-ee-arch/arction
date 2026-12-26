@@ -503,6 +503,9 @@ fn logical_schema() -> Value {
                     }
                 ],
                 "properties": {
+                    "max_latency_ms": {"type":"number","exclusiveMinimum":0},
+                    "priority": pcp_def(),
+                    "vlan_id": vlan_id_def(),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -655,7 +658,10 @@ fn nodes_schema() -> Value {
                 "additionalProperties": false,
                 "required": ["id"],
                 "description": "Physical or logical CommunicationPort on a hardware Node (e.g., ETH0, P1, CAN0, LIN0).",
+                "dependencies": protocol_dependencies(),
                 "properties": {
+                    "can_fd": can_fd_def(),
+                    "ethernet": ethernet_def(),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -703,7 +709,7 @@ fn nodes_schema() -> Value {
                     },
                     "parent_node": {
                         "$ref": "#/definitions/SlugId",
-                        "description": "Optional host Node ID when a switch Node is integrated inside a host Node (e.g., central_compute, gateway, zone_controller, or ecu)."
+                        "description": "Optional host Node ID when a switch Node is integrated inside a host Node (e.g., ecu)."
                     },
                     "domain": {
                         "$ref": "#/definitions/SlugId",
@@ -774,7 +780,10 @@ fn networks_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["id", "name"],
+                "dependencies": protocol_dependencies(),
                 "properties": {
+                    "can_fd": can_fd_def(),
+                    "ethernet": ethernet_def(),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -833,6 +842,7 @@ fn networks_schema() -> Value {
                     }
                 ],
                 "properties": {
+                    "ethernet": ethernet_def(),
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
                         "type": "string",
@@ -1101,6 +1111,49 @@ fn allocations_schema() -> Value {
                     }
                 }
             }
+        }
+    })
+}
+
+fn can_fd_def() -> Value {
+    json!({
+        "type":"object", "additionalProperties":false,
+        "required":["arbitration_bitrate_kbps","data_bitrate_kbps"],
+        "properties":{
+            "arbitration_bitrate_kbps":{"type":"number","exclusiveMinimum":0},
+            "data_bitrate_kbps":{"type":"number","exclusiveMinimum":0}
+        }
+    })
+}
+
+fn vlan_id_def() -> Value {
+    json!({"type":"integer","minimum":1,"maximum":4094})
+}
+
+fn pcp_def() -> Value {
+    json!({"type":"integer","minimum":0,"maximum":7})
+}
+
+fn protocol_dependencies() -> Value {
+    json!({
+        "can_fd": { "required": ["technology"], "properties": { "technology": {"type":"string","pattern":"^[Cc][Aa][Nn][_-]?[Ff][Dd]$"} } },
+        "ethernet": { "required": ["technology"], "properties": { "technology": {"type":"string","pattern":"[Ee][Tt][Hh][Ee][Rr][Nn][Ee][Tt]|^[Ee][Tt][Hh]$"} } }
+    })
+}
+
+fn ethernet_def() -> Value {
+    let name = json!({"type":"string","pattern":NON_EMPTY_TEXT_PATTERN});
+    json!({
+        "type":"object", "additionalProperties":false,
+        "properties":{
+            "vlans":{"type":"array","items":{
+                "type":"object","additionalProperties":false,"required":["id"],
+                "properties":{"id":vlan_id_def(),"name":name}
+            }},
+            "queues":{"type":"array","items":{
+                "type":"object","additionalProperties":false,"required":["id"],
+                "properties":{"id":pcp_def(),"name":name,"vlan_id":vlan_id_def()}
+            }}
         }
     })
 }

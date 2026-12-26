@@ -108,16 +108,25 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
     let nodes: Value =
         serde_json::from_str(&fs::read_to_string(out1.join("nodes.schema.json")).unwrap())
             .unwrap();
+    let port = &nodes["definitions"]["CommunicationPort"]["properties"];
+    assert_eq!(
+        port["can_fd"]["properties"]["data_bitrate_kbps"]["exclusiveMinimum"],
+        0
+    );
+    assert_eq!(
+        port["ethernet"]["properties"]["queues"]["items"]["properties"]["id"]["maximum"],
+        7
+    );
+    assert_eq!(iface_props["max_latency_ms"]["exclusiveMinimum"], 0);
+    assert_eq!(iface_props["priority"]["maximum"], 7);
+    assert_eq!(iface_props["vlan_id"]["maximum"], 4094);
     let node_props = &nodes["definitions"]["Node"]["properties"];
     assert_eq!(node_props["voltage_v"]["type"], "number");
     assert_eq!(node_props["voltage_v"]["exclusiveMinimum"], 0.0);
     assert_eq!(
         node_props["kind"]["enum"],
         serde_json::json!([
-            "central_compute",
-            "zone_controller",
             "ecu",
-            "gateway",
             "switch",
             "sensor",
             "actuator",

@@ -291,7 +291,7 @@ export function defaultMinimalNodes(defaultDomain: string): WizardNodeDraft[] {
     {
       id: "node-ccu",
       name: "Central Compute Unit",
-      kind: "central_compute",
+      kind: "ecu",
       domain: defaultDomain,
       voltage_v: "12",
       cpu_cores: "8",
@@ -302,7 +302,7 @@ export function defaultMinimalNodes(defaultDomain: string): WizardNodeDraft[] {
     {
       id: "node-zone-front",
       name: "Front Zone Controller",
-      kind: "zone_controller",
+      kind: "ecu",
       domain: defaultDomain,
       voltage_v: "12",
       cpu_cores: "2",

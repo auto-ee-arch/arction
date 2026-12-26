@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Fields, protocolFields } from "./authoringFields";
 import type { Values } from "./authoringFields";
 import {
   PORT_TECHNOLOGY_OPTIONS,
@@ -448,6 +449,8 @@ export function ManagePortsModal({
                         Remove
                       </button>
                     </div>
+                    <Fields fields={protocolFields(port.technology)} values={port} busy={isBusy}
+                      onChange={(key,value) => updateRowField(idx,key,value)} />
                   </div>
                 );
               })}

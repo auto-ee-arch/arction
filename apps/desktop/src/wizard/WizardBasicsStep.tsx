@@ -183,7 +183,7 @@ export function WizardBasicsStep({
             <span>
               <strong>Minimal Starter</strong>
               <small>
-                Connected 4-layer baseline (CCU, Front Zone, Direct Ethernet Link with live cross-node routing, Front CAN-FD Bus, 12V Rail, starter LogicalFunctions &amp; Allocations) with zero warnings.
+                A four-layer model with live Ethernet traffic and a 12V rail. The Setup Guide points to the unattached Front CAN-FD Bus so you can wire it next.
               </small>
             </span>
           </label>

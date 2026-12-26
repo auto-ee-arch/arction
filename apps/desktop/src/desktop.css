@@ -1591,3 +1591,16 @@
   .arction-desktop-view-actions .arction-desktop-btn--sm { padding: 4px 6px; }
   .arction-desktop-view-actions .arction-muted { font-size: 11px; }
 }
+
+.arction-protocol {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 12px;
+}
+.arction-protocol label { display: grid; gap: 4px; min-width: 0; margin-bottom: 6px; }
+.arction-protocol :is(input, select) { min-width: 0; width: 100%; }
+.arction-protocol-row { display: flex; align-items: center; gap: 6px; }
+.arction-protocol-row label { flex: 1; }

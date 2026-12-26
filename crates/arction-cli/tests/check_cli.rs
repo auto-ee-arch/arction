@@ -88,7 +88,7 @@ functions:
 nodes:
   - id: node-ccu
     name: Central Compute Unit
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     partitions:
@@ -104,7 +104,7 @@ nodes:
 nodes:
   - id: node-front-zone
     name: Front Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
 "#,

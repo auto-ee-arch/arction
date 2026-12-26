@@ -97,7 +97,7 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
     // Zero-capacity network must NOT be mislabeled "unbounded"
     const ethNode = screen.getByTestId("rf-node-net-eth-backbone");
     expect(ethNode.getAttribute("data-status")).toBe("error");
-    expect(ethNode.textContent).toContain("5.00 / 0.0 Mbps");
+    expect(ethNode.textContent).toContain("5000 / 0 kbps");
     expect(ethNode.textContent).toContain("n/a");
     expect(ethNode.textContent).not.toContain("unbounded");
 
@@ -148,7 +148,7 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
       {
         id: "node-zcu-front",
         name: "Front Zone Controller",
-        kind: "zone_controller",
+        kind: "ecu",
         domain: "domain-platform",
         resolved_owner: "team-platform",
         power_draw: {},
@@ -323,7 +323,7 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
       {
         id: "node-zcu-front",
         name: "Front Zone Controller",
-        kind: "zone_controller",
+        kind: "ecu",
         domain: "domain-platform",
         resolved_owner: "team-platform",
         power_draw: {},
@@ -658,4 +658,58 @@ describe("Communication Topology (React Flow + ELKjs)", () => {
       }
     }
   });
+});
+
+function vehicle() {
+  const bundle = createFixtureBundle();
+  bundle.layouts = {};
+  const m = bundle.model;
+  m.nodes = Array.from({length:35}, (_,i) => ({...m.nodes[1], id:"hw-"+i, name:"Device "+i}));
+  m.networks = Array.from({length:10}, (_,i) => ({...m.networks[1], id:"bus-"+i, name:"Chassis "+i}));
+  m.links = m.nodes.slice(1).map((node,i) => ({
+    ...m.links[1],id:"tap-"+i, from_node:node.id, network:"bus-"+(i%10)
+  }));
+  m.networks.forEach((net,i) => m.links.push({...m.links[1],id:"bridge-"+i, from_node:"hw-0", network:net.id}));
+  return bundle;
+}
+
+it("lays out 35 devices on 10 bridged buses as non-overlapping rows and columns", async () => {
+  const layout = await layoutCommunicationGraph(buildCommunicationGraph(vehicle(), {domainId:"",teamId:""}));
+  const buses = layout.nodes.filter(n => n.id.startsWith("bus-"));
+  expect(buses).toHaveLength(10);
+  expect(new Set(buses.map(b => b.position.x)).size).toBeGreaterThan(1);
+  expect(new Set(buses.map(b => b.position.y)).size).toBeGreaterThan(1);
+  for (const [i,a] of layout.nodes.entries()) for (const b of layout.nodes.slice(i+1)) {
+    expect(a.position.x + a.data.estimatedWidth <= b.position.x ||
+      b.position.x + b.data.estimatedWidth <= a.position.x ||
+      a.position.y + a.data.estimatedHeight <= b.position.y ||
+      b.position.y + b.data.estimatedHeight <= a.position.y, a.id + " overlaps " + b.id).toBe(true);
+  }
+});
+
+it("drills into a collapsed branch and restores the vehicle overview with MiniMap", async () => {
+  render(<ArctionShell model={vehicle()} mode="readonly" />);
+  const bus = await screen.findByTestId("rf-node-bus-0");
+  expect(bus.textContent).toContain("5 nodes");
+  expect(screen.queryByTestId("rf-node-hw-1")).toBeNull();
+  expect(document.querySelector(".react-flow__minimap")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Expand Chassis 0"}));
+  await screen.findByTestId("rf-node-hw-1");
+  expect(screen.queryByTestId("rf-node-hw-2")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Collapse Chassis 0"}));
+  await waitFor(() => expect(screen.queryByTestId("rf-node-hw-1")).toBeNull());
+  fireEvent.click(screen.getByTestId("rf-node-bus-0"));
+  fireEvent.click(screen.getByRole("button",{name:"Focus"}));
+  expect(screen.getByRole("button",{name:"Focus"}).getAttribute("aria-pressed")).toBe("true");
+  await screen.findByTestId("rf-node-hw-1");
+  fireEvent.click(screen.getByRole("button",{name:"Back to Overview"}));
+  await waitFor(() => expect(screen.queryByTestId("rf-node-hw-1")).toBeNull());
+});
+
+it("keeps LIN precision on compact canvas labels", () => {
+  const bundle = createFixtureBundle();
+  bundle.budgets.network.links["link-radar-canfd"].max_bandwidth_mbps = 0.0192;
+  bundle.model.links[1].max_bandwidth_mbps = 0.0192;
+  const graph = buildCommunicationGraph(bundle, {domainId:"",teamId:""});
+  expect(graph.edges.find(e => e.id === "link-radar-canfd")?.label).toContain("19.2 kbps");
 });

@@ -48,7 +48,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     partitions:
       - id: part-soc
@@ -271,7 +271,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     ports:
       - id: eth0
@@ -372,7 +372,7 @@ links:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     ports:
       - id: eth0
@@ -563,14 +563,14 @@ domains:
             "nodes:\n",                      // 1
             "  - id: node-a\n",              // 2
             "    name: Node A\n",            // 3
-            "    kind: central_compute\n",   // 4
+            "    kind: ecu\n",   // 4
             "    domain: domain-platform\n", // 5
             "    partitions:\n",             // 6
             "      - id: part-shared\n",     // 7
             "        name: Partition A\n",   // 8
             "  - id: node-b\n",              // 9
             "    name: Node B\n",            // 10
-            "    kind: central_compute\n",   // 11
+            "    kind: ecu\n",   // 11
             "    domain: domain-platform\n", // 12
             "    partitions:\n",             // 13
             "      - id: part-shared\n",     // 14
@@ -636,7 +636,7 @@ domains:
 nodes:
   - id: node-a
     name: Node A
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     ports:
       - id: can0
@@ -644,7 +644,7 @@ nodes:
         max_bandwidth_mbps: 5.0
   - id: node-b
     name: Node B
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     ports:
       - id: can0
@@ -1013,7 +1013,7 @@ budgets:
             "nodes:\n",                             // 1
             "  - id: node-a\n",                     // 2
             "    name: Node A\n",                   // 3
-            "    kind: central_compute\n",          // 4
+            "    kind: ecu\n",          // 4
             "    domain: domain-a\n",               // 5
             "    voltage_v: 12.0\n",                // 6
             "    power_draw:\n",                    // 7
@@ -1127,4 +1127,230 @@ budgets:
     assert_eq!(find_line("power_rail_budget_exceeded", "rail-12v"), Some(2));
     assert_eq!(find_line("power_channel_budget_exceeded", "ch-a"), Some(8));
     assert_eq!(find_line("compute_partition_budget_exceeded", "part-a"), Some(11));
+}
+
+#[test]
+fn unattached_network_warns_only_for_unused_buses_unless_disabled() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "physical/networks/buses.yaml",
+        r#"
+networks:
+  - {id: spare, name: Spare}
+  - {id: active, name: Active}
+links:
+  - {id: tap, name: Tap, from_node: ecu, network: active}
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/hw.yaml",
+        "nodes: [{id: ecu, name: ECU, kind: ecu}]",
+    );
+    for (rules, expected) in [
+        ("", vec![("spare", Severity::Warning)]),
+        ("  unattached_network: off", vec![]),
+    ] {
+        write_file(
+            root,
+            "arction.yaml",
+            &format!("schema_version: 1\nrules:\n  unowned_element: off\n{rules}\n"),
+        );
+        let report = check_project(root);
+        assert_eq!(
+            report
+                .diagnostics
+                .iter()
+                .map(|d| (d.entity_id.as_deref().unwrap_or(""), d.severity))
+                .collect::<Vec<_>>(),
+            expected,
+            "{:?}",
+            report.diagnostics
+        );
+    }
+}
+
+#[test]
+fn legacy_node_roles_are_rejected_as_hardware_kinds() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "arction.yaml", "schema_version: 1");
+    for kind in ["central_compute", "zone_controller", "gateway"] {
+        write_file(
+            dir.path(),
+            "physical/nodes/legacy.yaml",
+            &format!("nodes: [{{id: hw, name: HW, kind: {kind}}}]"),
+        );
+        assert!(check_project(dir.path())
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains(kind) && d.message.contains("ecu")));
+    }
+}
+
+#[test]
+fn can_fd_data_rate_supplies_missing_capacity_but_never_overrides_an_explicit_limit() {
+    let dir = TempDir::new().unwrap();
+    write_file(
+        dir.path(),
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        dir.path(),
+        "physical/networks/buses.yaml",
+        r#"
+networks:
+  - id: front
+    name: Front
+    technology: can_fd
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 2000}
+  - id: rear
+    name: Rear
+    technology: can_fd
+    max_bandwidth_mbps: 1.5
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 2000}
+"#,
+    );
+    let r = check_project(dir.path());
+    assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+    assert_eq!(
+        r.budgets.network.networks["front"].max_bandwidth_mbps,
+        Some(2.0)
+    );
+    assert_eq!(
+        r.budgets.network.networks["rear"].max_bandwidth_mbps,
+        Some(1.5)
+    );
+}
+
+#[test]
+fn protocol_constraints_follow_the_routed_ethernet_network() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/nodes/hw.yaml",
+        r#"
+nodes:
+  - {id: a, name: Camera, kind: sensor, ports: [{id: tx, technology: ethernet, ethernet: {vlans: [{id: 10, name: ADAS}, {id: 11}, {id: 12}]}}]}
+  - {id: b, name: Compute, kind: ecu}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/map.yaml",
+        r#"
+function_allocations:
+  - {id: fa, function: send, node: a}
+  - {id: fb, function: receive, node: b}
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/eth.yaml",
+        r#"
+networks:
+  - id: net
+    name: Backbone
+    technology: ethernet
+    ethernet:
+      vlans: [{id: 10}, {id: 12}]
+      queues: [{id: 6, vlan_id: 10}]
+links:
+  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, network: net, ethernet: {vlans: [{id: 10, name: ADAS}, {id: 11}, {id: 12}]}}
+"#,
+    );
+    for (vlan, priority) in [(10, 6), (11, 6), (10, 5), (12, 6)] {
+        write_file(
+            root,
+            "logical/stream.yaml",
+            &format!(
+                r#"
+functions:
+  - {{id: send, name: Camera}}
+  - {{id: receive, name: Perception}}
+interfaces:
+  - id: video
+    name: Video
+    kind: service
+    producer: send
+    consumers: [receive]
+    vlan_id: {vlan}
+    priority: {priority}
+    max_latency_ms: 20
+"#
+            ),
+        );
+        let r = check_project(root);
+        assert_eq!(
+            r.summary.errors,
+            usize::from((vlan, priority) != (10, 6)),
+            "{:?}",
+            r.diagnostics
+        );
+        if vlan == 11 {
+            assert!(r
+                .diagnostics
+                .iter()
+                .any(|d| d.entity_id.as_deref() == Some("video")
+                    && d.message.contains("11")
+                    && d.message.contains("net")));
+        }
+    }
+}
+
+#[test]
+fn rejects_invalid_protocol_bounds_references_and_technologies() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/networks/bad.yaml",
+        r#"
+networks:
+  - {id: mismatch, name: LIN, technology: lin, ethernet: {}}
+  - {id: reversed, name: CAN, technology: can_fd, can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 100}}
+  - {id: zero, name: CAN, technology: can_fd, can_fd: {arbitration_bitrate_kbps: 0, data_bitrate_kbps: 500}}
+  - {id: wrong, name: CAN, technology: can, can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 500}}
+  - {id: bad-vlan, name: ETH, technology: ethernet, ethernet: {vlans: [{id: 4095, name: Reserved}]}}
+  - {id: bad-queue, name: ETH, technology: ethernet, ethernet: {queues: [{id: 8, name: Queue}]}}
+  - {id: bad-ref, name: ETH, technology: ethernet, ethernet: {queues: [{id: 6, name: Queue, vlan_id: 10}]}}
+"#,
+    );
+    write_file(root, "logical/bad.yaml", "interfaces: [{id: signal, kind: signal, name: Signal, max_latency_ms: 0, priority: 8, vlan_id: 0}]");
+    let r = check_project(root);
+    for id in [
+        "mismatch",
+        "reversed",
+        "zero",
+        "wrong",
+        "bad-vlan",
+        "bad-queue",
+        "bad-ref",
+    ] {
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.entity_id.as_deref() == Some(id) && d.severity == Severity::Error),
+            "{id}"
+        );
+    }
+    for field in ["max_latency_ms", "priority", "vlan_id"] {
+        assert!(r
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains(field) && d.entity_id.as_deref() == Some("signal")));
+    }
 }

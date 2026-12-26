@@ -103,7 +103,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute Unit
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -124,7 +124,7 @@ nodes:
           npu_tops: 100.0
   - id: node-zcu-front
     name: Front Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -577,7 +577,7 @@ fn build_pages_supports_switch_nodes_and_explicit_network_topology() {
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -598,7 +598,7 @@ nodes:
     domain: domain-platform
   - id: node-zcu-front
     name: Front Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -722,7 +722,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     ports:
       - id: eth0
@@ -753,7 +753,7 @@ nodes:
         max_bandwidth_mbps: 100.0
   - id: node-zcu
     name: Zonal Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-platform
     ports:
       - id: eth0

@@ -93,7 +93,7 @@ fn load_project_and_build_pages_expose_exact_source_file_and_line_spans_for_ever
             "nodes:\n",                                // 1
             "  - id: node-ccu\n",                      // 2
             "    name: Central Compute\n",             // 3
-            "    kind: central_compute\n",             // 4
+            "    kind: ecu\n",             // 4
             "    domain: domain-adas\n",               // 5
             "    voltage_v: 12.0\n",                   // 6
             "    power_draw:\n",                       // 7
@@ -357,11 +357,11 @@ fn decoupled_layout_persistence_writes_deterministic_yaml_and_merges_in_load_and
             "nodes:\n",
             "  - id: node-zcu\n",
             "    name: Zone Controller\n",
-            "    kind: zone_controller\n",
+            "    kind: ecu\n",
             "    domain: domain-platform\n",
             "  - id: node-ccu\n",
             "    name: Central Compute\n",
-            "    kind: central_compute\n",
+            "    kind: ecu\n",
             "    domain: domain-platform\n",
         ),
     );
@@ -631,7 +631,7 @@ fn create_commented_git_project() -> TempDir {
             "  # Central Compute Unit\n",
             "  - id: node-ccu\n",
             "    name: Central Compute Unit\n",
-            "    kind: central_compute\n",
+            "    kind: ecu\n",
             "    domain: domain-platform\n",
             "    voltage_v: 12.0\n",
             "    # Power profile across modes\n",
@@ -1073,7 +1073,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         &EntityRecord::Node(Node {
             id: "node-zcu-front".to_string(),
             name: "Front ZCU".to_string(),
-            kind: NodeKind::ZoneController,
+            kind: NodeKind::Ecu,
             parent_node: None,
             domain: Some("domain-platform".to_string()),
             owner: None,
@@ -1091,6 +1091,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         root,
         "physical/networks/net.yaml",
         &EntityRecord::Link(Link {
+            ethernet: None,
             id: "link-zcu-can".to_string(),
             name: "ZCU CAN Drop".to_string(),
             from_node: "node-zcu-front".to_string(),
@@ -1209,6 +1210,9 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         root,
         "logical/adas.yaml",
         &EntityRecord::Interface(Interface {
+            max_latency_ms: None,
+            vlan_id: None,
+            priority: None,
             id: "if-aeb-brake".to_string(),
             name: "AEB Brake Command".to_string(),
             kind: InterfaceKind::Signal,
@@ -1855,6 +1859,9 @@ fn utf8_bom_doc_end_marker_non_recursive_glob_and_empty_id_edge_cases() {
         root,
         "logical/adas.yaml",
         &EntityRecord::Interface(Interface {
+            max_latency_ms: None,
+            vlan_id: None,
+            priority: None,
             id: "if-after-bom".to_string(),
             name: "After BOM".to_string(),
             kind: InterfaceKind::Signal,
@@ -1948,7 +1955,7 @@ fn update_entity_preserves_sibling_sequence_comments_and_removes_empty_mappings(
             "nodes:\n",
             "  - id: node-ccu\n",
             "    name: CCU\n",
-            "    kind: central_compute\n",
+            "    kind: ecu\n",
             "    domain: domain-adas\n",
             "    power_draw:\n",
             "      sleep: {}\n",
@@ -2096,7 +2103,7 @@ fn mutations_and_layout_writes_replace_files_atomically_and_leave_no_temp_files(
             "nodes:\n",
             "  - id: node-ccu\n",
             "    name: Central Compute\n",
-            "    kind: central_compute\n",
+            "    kind: ecu\n",
             "    domain: domain-adas\n",
             "    # Power draw section\n",
             "    power_draw: # draw inline\n",
@@ -2142,7 +2149,7 @@ fn mutations_and_layout_writes_replace_files_atomically_and_leave_no_temp_files(
             "nodes:\n",
             "  - id: node-ccu\n",
             "    name: Central Compute\n",
-            "    kind: central_compute\n",
+            "    kind: ecu\n",
             "    domain: domain-adas\n",
             "    # Power draw section\n",
             "    power_draw: # draw inline\n",

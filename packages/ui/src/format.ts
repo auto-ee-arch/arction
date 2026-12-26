@@ -14,17 +14,26 @@ export function statusBadgeClass(status: CheckStatus): string {
   return `arction-badge arction-badge--${status}`;
 }
 
-export function formatBandwidthLimit(
-  maxBandwidthMbps: number | null | undefined,
-): string {
-  if (
-    maxBandwidthMbps !== null &&
-    maxBandwidthMbps !== undefined &&
-    Number.isFinite(maxBandwidthMbps)
-  ) {
-    return `${maxBandwidthMbps.toFixed(1)} Mbps`;
-  }
-  return "unbounded";
+export function bandwidthUnit(capacity?: number | null) {
+  const scale = capacity == null ? 1 : capacity < 1 ? 1000 : capacity >= 1000 ? 0.001 : 1;
+  const label = scale === 1 ? "Mbps" : scale === 1000 ? "kbps" : "Gbps";
+  const number = (mbps: number, detail = false) => {
+    const value = Number((mbps * scale).toPrecision(detail ? 15 : 6));
+    return value.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: detail ? 15 : 6 });
+  };
+  return { label, number };
+}
+
+export function formatBandwidthLimit(capacity?: number | null): string {
+  if (capacity == null || !Number.isFinite(capacity)) return "unbounded";
+  const unit = bandwidthUnit(capacity);
+  return `${unit.number(capacity, true)} ${unit.label}`;
+}
+
+export function bandwidthRow(load: number, capacity?: number | null, detail = false) {
+  const unit = bandwidthUnit(capacity);
+  return capacity == null ? `${unit.number(load, detail)} Mbps / unbounded`
+    : `${unit.number(load, detail)} / ${unit.number(capacity, detail)} ${unit.label}`;
 }
 
 export function formatBandwidthUtilization(

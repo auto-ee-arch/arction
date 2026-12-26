@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatBandwidthLimit, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
+import { bandwidthRow, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
 import {
   getDiagnosticStatus,
   getNonModePowerDiagnosticStatus,
@@ -14,37 +14,22 @@ import type {
 
 export interface BudgetDashboardProps {
   model: PagesModelBundle;
+  view?: import("./index").ArctionViewId;
+  onLocate?: (id: string, view?: import("./index").ArctionViewId) => void;
   powerMode?: string;
   onPowerModeChange?: (mode: string) => void;
   diagnosticsScrollRequest?: number;
   visible?: boolean;
 }
 
-function BandwidthBudgetRow({
-  item,
-  status,
-  sub = false,
-}: {
-  item: BandwidthUtilization;
+interface Row {
+  id: string;
   status: CheckStatus;
+  usage?: number | null;
+  title?: string;
+  metric: string;
   sub?: boolean;
-}) {
-  return (
-    <li
-      className={sub ? "arction-budget-row arction-budget-row--sub" : "arction-budget-row"}
-      data-entity-id={item.id}
-      data-status={status}
-    >
-      <div className="arction-budget-row__title">
-        <span className="arction-mono">{item.id}</span>
-        <span className={statusBadgeClass(status)}>{status}</span>
-      </div>
-      <div className="arction-budget-row__metric arction-mono">
-        {item.peak_mbps.toFixed(2)} / {formatBandwidthLimit(item.max_bandwidth_mbps)} (
-        {formatPct(item.peak_utilization_pct)})
-      </div>
-    </li>
-  );
+  children?: Row[];
 }
 
 function formatPowerMetric(modeUtil: PowerModeUtilization): string {
@@ -64,7 +49,7 @@ function formatPowerMetric(modeUtil: PowerModeUtilization): string {
 }
 
 export function BudgetDashboard({
-  model,
+  model, view = "communication", onLocate,
   powerMode,
   onPowerModeChange,
   diagnosticsScrollRequest = 0,
@@ -108,15 +93,80 @@ export function BudgetDashboard({
     }
   };
 
-  const networkItems = Object.values(model.budgets.network.networks);
-  const linkItems = Object.values(model.budgets.network.links);
-  const railItems = Object.values(model.budgets.power.rails);
-  const channelItems = Object.values(model.budgets.power.channels);
-  const computeNodes = Object.values(model.budgets.compute.nodes).filter(
-    (node) =>
-      Object.keys(node.dimensions).length > 0 ||
-      Object.keys(node.partitions).length > 0,
-  );
+  const [sort, setSort] = useState("severity");
+  const rank = {error: 0, warning: 1, ok: 2};
+  const compare = (a: Row, b: Row) => (sort === "id" ? 0 :
+    rank[a.status] - rank[b.status] || (b.usage ?? -1) - (a.usage ?? -1)) || a.id.localeCompare(b.id);
+  const status = (item: {id:string; status:CheckStatus}) =>
+    worstStatus(item.status, getDiagnosticStatus(model, item.id));
+  const bandwidth = (item: BandwidthUtilization): Row => ({
+    id: item.id, status: status(item), usage: item.peak_utilization_pct,
+    metric: `${bandwidthRow(item.peak_mbps, item.max_bandwidth_mbps)} (${formatPct(item.peak_utilization_pct)})`,
+  });
+  const {network, power, compute} = model.budgets;
+  const taps = new Set(model.model.links.filter(l => l.network && !l.to_node).map(l => l.id));
+  const access: Row[] = [];
+  const backbone = Object.values(network.networks).map(bandwidth);
+  for (const link of Object.values(network.links)) {
+    (taps.has(link.id) ? access : backbone).push({...bandwidth(link), sub:true});
+  }
+  const supplies: Row[] = [...Object.values(power.rails), ...Object.values(power.channels)].map(item => {
+    const mode = item.modes[activeMode];
+    return {id:item.id, usage: mode?.utilization_pct, sub: !(item.id in power.rails),
+      title: item.id in power.rails ? `${item.id} (${power.rails[item.id].voltage_v.toFixed(0)}V)` : item.id,
+      status: worstStatus(getNonModePowerDiagnosticStatus(model,item.id), mode?.status ?? item.status),
+      metric: mode ? formatPowerMetric(mode) : "n/a"};
+  });
+  const processors: Row[] = Object.values(compute.nodes).map(node => ({
+    id:node.id, status:status(node), usage:node.max_utilization_pct, metric:"Peak: " + formatPct(node.max_utilization_pct),
+    children:Object.values(node.partitions).map(part => ({
+      id:part.id, status:status(part), usage:part.max_utilization_pct, metric:formatPct(part.max_utilization_pct)
+    })),
+  }));
+  function list(rows: Row[], target: "communication" | "power" | "allocation", nested = false): React.ReactNode {
+    return <ul className={nested ? "arction-partition-list" : "arction-budget-list"}>
+      {rows.sort(compare).map(row => <li key={row.id} data-entity-id={row.id} data-status={row.status}
+        className={nested ? "arction-partition-item" : "arction-budget-row" + (row.sub ? " arction-budget-row--sub" : "")}>
+        <button type="button" className="arction-locate" onClick={() => onLocate?.(row.id, target)}>
+          <span className="arction-budget-row__title">
+            <span className="arction-mono">{row.title ?? row.id}</span>
+            <span className={statusBadgeClass(row.status)}>{row.status}</span>
+          </span>
+          <span className="arction-budget-row__metric arction-mono">{row.metric}</span>
+        </button>
+        {!!row.children?.length && list(row.children, target, true)}
+      </li>)}
+    </ul>;
+  }
+  const sections = {
+    network: <details key="network" open={view === "communication" || view === "logical"}
+      className="arction-budget-section" data-testid="budget-network-section">
+      <summary>Network Budget</summary>
+      <small>Warn &gt; {network.warning_pct}% · Error &gt; {network.error_pct}%</small>
+      <details open><summary>Shared Buses &amp; Backbone ({backbone.length})</summary>{list(backbone, "communication")}</details>
+      <details><summary>Bus Access Links ({access.length}){" "}
+        {(["error","warning"] as const).map(s => <span key={s} className={statusBadgeClass(s)}>
+          {access.filter(row => row.status === s).length} {s}
+        </span>)}
+      </summary>{list(access,"communication")}</details>
+    </details>,
+    power: <details key="power" open={view === "power"} className="arction-budget-section" data-testid="budget-power-section">
+      <summary>Power Budget</summary>
+      <label className="arction-inline-label">Power Mode
+        <select aria-label="Power Mode" value={activeMode} onChange={e => handlePowerModeChange(e.target.value)}>
+          {powerModes.map(mode => <option key={mode}>{mode}</option>)}
+        </select>
+      </label>
+      {list(supplies, "power")}
+    </details>,
+    compute: <details key="compute" open={view === "allocation" || view === "logical"}
+      className="arction-budget-section" data-testid="budget-compute-section">
+      <summary>Compute Budget</summary>
+      <small>Warn &gt; {compute.warning_pct}% · Error &gt; {compute.error_pct}%</small>
+      {list(processors, "allocation")}
+    </details>
+  };
+  const {network: netSection, power: powerSection, compute: computeSection} = sections;
 
   return (
     <section
@@ -144,169 +194,6 @@ export function BudgetDashboard({
         </div>
       </div>
 
-      <div className="arction-budget-section" data-testid="budget-network-section">
-        <h3>
-          Network Budget{" "}
-          <span className="arction-muted">
-            (warn &gt; {model.budgets.network.warning_pct.toFixed(0)}%, err &gt;{" "}
-            {model.budgets.network.error_pct.toFixed(0)}%)
-          </span>
-        </h3>
-        <ul className="arction-budget-list">
-          {networkItems.map((net) => (
-            <BandwidthBudgetRow
-              key={net.id}
-              item={net}
-              status={worstStatus(net.status, getDiagnosticStatus(model, net.id))}
-            />
-          ))}
-          {linkItems.map((link) => (
-            <BandwidthBudgetRow
-              key={link.id}
-              item={link}
-              status={worstStatus(link.status, getDiagnosticStatus(model, link.id))}
-              sub
-            />
-          ))}
-        </ul>
-      </div>
-
-      <div className="arction-budget-section" data-testid="budget-power-section">
-        <div className="arction-budget-section__row">
-          <h3>Power Budget</h3>
-          {powerModes.length > 0 && (
-            <label className="arction-inline-label">
-              <span>Power Mode</span>
-              <select
-                aria-label="Power Mode"
-                value={activeMode}
-                onChange={(e) => handlePowerModeChange(e.target.value)}
-              >
-                {powerModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {mode}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        <ul className="arction-budget-list">
-          {railItems.map((rail) => {
-            const modeUtil = rail.modes[activeMode];
-            const status = worstStatus(
-              getNonModePowerDiagnosticStatus(model, rail.id),
-              modeUtil?.status ?? rail.status,
-            );
-            return (
-              <li
-                key={rail.id}
-                className="arction-budget-row"
-                data-entity-id={rail.id}
-                data-status={status}
-              >
-                <div className="arction-budget-row__title">
-                  <span className="arction-mono">
-                    {rail.id} ({rail.voltage_v.toFixed(0)}V)
-                  </span>
-                  <span className={statusBadgeClass(status)}>{status}</span>
-                </div>
-                {modeUtil && (
-                  <div className="arction-budget-row__metric arction-mono">
-                    {formatPowerMetric(modeUtil)}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-          {channelItems.map((ch) => {
-            const modeUtil = ch.modes[activeMode];
-            const status = worstStatus(
-              getNonModePowerDiagnosticStatus(model, ch.id),
-              modeUtil?.status ?? ch.status,
-            );
-            return (
-              <li
-                key={ch.id}
-                className="arction-budget-row arction-budget-row--sub"
-                data-entity-id={ch.id}
-                data-status={status}
-              >
-                <div className="arction-budget-row__title">
-                  <span className="arction-mono">{ch.id}</span>
-                  <span className={statusBadgeClass(status)}>{status}</span>
-                </div>
-                {modeUtil && (
-                  <div className="arction-budget-row__metric arction-mono">
-                    {formatPowerMetric(modeUtil)}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
-      <div className="arction-budget-section" data-testid="budget-compute-section">
-        <h3>
-          Compute Budget{" "}
-          <span className="arction-muted">
-            (warn &gt; {model.budgets.compute.warning_pct.toFixed(0)}%, err &gt;{" "}
-            {model.budgets.compute.error_pct.toFixed(0)}%)
-          </span>
-        </h3>
-        <ul className="arction-budget-list">
-          {computeNodes.map((node) => {
-            const nodeStatus = worstStatus(
-              node.status,
-              getDiagnosticStatus(model, node.id),
-            );
-            return (
-              <li
-                key={node.id}
-                className="arction-budget-row"
-                data-entity-id={node.id}
-                data-status={nodeStatus}
-              >
-                <div className="arction-budget-row__title">
-                  <span className="arction-mono">{node.id}</span>
-                  <span className={statusBadgeClass(nodeStatus)}>{nodeStatus}</span>
-                </div>
-                <div className="arction-budget-row__metric arction-mono">
-                  Peak: {formatPct(node.max_utilization_pct)}
-                </div>
-                {Object.values(node.partitions).length > 0 && (
-                  <ul className="arction-partition-list">
-                    {Object.values(node.partitions).map((part) => {
-                      const partStatus = worstStatus(
-                        part.status,
-                        getDiagnosticStatus(model, part.id),
-                      );
-                      return (
-                        <li
-                          key={part.id}
-                          className="arction-partition-item"
-                          data-entity-id={part.id}
-                          data-status={partStatus}
-                        >
-                          <span className="arction-mono">{part.id}</span>
-                          <span className="arction-mono">
-                            {formatPct(part.max_utilization_pct)}
-                          </span>
-                          <span className={statusBadgeClass(partStatus)}>
-                            {partStatus}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
       <div
         ref={diagnosticsRef}
         className="arction-budget-section"
@@ -322,7 +209,9 @@ export function BudgetDashboard({
                 key={`${diag.code}-${diag.entity_id ?? ""}-${idx}`}
                 className={`arction-diag arction-diag--${diag.severity}`}
               >
-                <div className="arction-diag__head">
+                <button type="button" className="arction-locate" disabled={!diag.entity_id}
+                  onClick={() => diag.entity_id && onLocate?.(diag.entity_id)}>
+                <span className="arction-diag__head">
                   <span
                     className={statusBadgeClass(
                       diag.severity === "error" ? "error" : "warning",
@@ -336,12 +225,24 @@ export function BudgetDashboard({
                       [{diag.entity_id}]
                     </span>
                   )}
-                </div>
-                <p className="arction-diag__msg">{diag.message}</p>
+                </span>
+                <span className="arction-diag__msg">{diag.message}</span>
+                </button>
               </li>
             ))}
           </ul>
         )}
+      </div>
+      <div key={view} className="arction-budget-scroll">
+        <label className="arction-inline-label">Sort budgets
+          <select value={sort} onChange={e => setSort(e.target.value)}>
+            <option value="severity">Severity and usage</option>
+            <option value="id">ID</option>
+          </select>
+        </label>
+        {view === "power" ? [powerSection, netSection, computeSection] :
+          view === "allocation" ? [computeSection, netSection, powerSection] :
+          [netSection, computeSection, powerSection]}
       </div>
     </section>
   );

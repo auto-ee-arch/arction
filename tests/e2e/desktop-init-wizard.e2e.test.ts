@@ -119,7 +119,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await wizard.getByRole("button", { name: "Create & Open Project" }).click();
       await wizard.waitFor({ state: "detached" });
 
-      // Project opens immediately & Setup Guide auto-opens at 7 / 7 complete
+      // Project opens immediately & Setup Guide auto-opens with an unattached starter bus
       await page
         .getByRole("heading", { name: "EV Minimal Starter" })
         .waitFor();
@@ -127,7 +127,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await guide.waitFor();
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
-      ).toContain("7 / 7");
+      ).toContain("6 / 7");
+      await guide.getByRole("button", {name:/Unattached.*Front CAN-FD Bus/}).click();
+      expect(await page.getByTestId("entity-inspector").getAttribute("data-entity-id")).toBe("net-canfd-front");
 
       // Zero Git write operations (no .git created)
       expect(fs.existsSync(path.join(projectDir, ".git"))).toBe(false);
@@ -140,7 +142,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       );
       expect(fs.existsSync(path.join(projectDir, ".gitignore"))).toBe(true);
 
-      // Passes arction-cli check with zero errors & zero warnings, 2 functions, 2 allocations, and live cross-node link utilization
+      // Passes arction-cli check with one unattached bus warning, 2 functions, 2 allocations, and live cross-node link utilization
       const checkOut = JSON.parse(
         execFileSync(cliBin, ["check", projectDir, "--format", "json"], {
           encoding: "utf-8",
@@ -158,9 +160,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           };
         };
       };
-      expect(checkOut.status).toBe("ok");
+      expect(checkOut.status).toBe("warning");
       expect(checkOut.summary.errors).toBe(0);
-      expect(checkOut.summary.warnings).toBe(0);
+      expect(checkOut.summary.warnings).toBe(1);
       expect(checkOut.summary.entities.functions).toBe(2);
       expect(checkOut.summary.entities.function_allocations).toBe(2);
       expect(checkOut.budgets.network.links["link-ccu-zone-front"].peak_mbps).toBeGreaterThan(0);
@@ -330,7 +332,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await submitCreate("Create Node", [
         ["ID", "node-hpc", "fill"],
         ["Name", "Central HPC", "fill"],
-        ["Kind", "central_compute", "select"],
+        ["Kind", "ecu", "select"],
         ["Domain", "domain-adas", "select"],
         [/voltage_v/i, "12", "fill"],
         ["power_w (normal)", "30", "fill"],
@@ -362,6 +364,8 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["ID", "net-canfd-front", "fill"],
         ["Name", "Front CAN-FD Bus", "fill"],
         ["Technology", "can_fd", "select"],
+        ["Arbitration bitrate (kbps)", "500", "fill"],
+        ["Data bitrate (kbps)", "2000", "fill"],
         [/max_bandwidth_mbps/i, "5", "fill"],
         ["Domain", "domain-adas", "select"],
       ]);
@@ -372,6 +376,14 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/from_node/i, "node-radar", "select"],
         [/to_node/i, "node-hpc", "select"],
         [/max_bandwidth_mbps/i, "100", "fill"],
+        ["Domain", "domain-adas", "select"],
+      ]);
+      await guide.getByRole("button", { name: /Unattached.*Front CAN-FD Bus/ }).waitFor();
+      await guide.getByTestId("setup-step-communication").click();
+      await submitCreate("Create Link", [
+        ["ID", "link-hpc-can", "fill"],
+        [/from_node/i, "node-hpc", "select"],
+        ["Network", "net-canfd-front", "select"],
         ["Domain", "domain-adas", "select"],
       ]);
       await page.waitForFunction(() =>

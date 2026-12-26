@@ -95,7 +95,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -108,7 +108,7 @@ nodes:
       ram_mb: 8192.0
   - id: node-zone
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-body
     voltage_v: 12.0
     power_draw:
@@ -272,7 +272,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -285,7 +285,7 @@ nodes:
       ram_mb: 8192.0
   - id: node-zone
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-body
     voltage_v: 12.0
     power_draw:
@@ -618,7 +618,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -639,7 +639,7 @@ nodes:
           ram_mb: 4096.0
   - id: node-zone
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-body
     voltage_v: 12.0
     power_draw:
@@ -744,7 +744,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -765,7 +765,7 @@ nodes:
           ram_mb: 4096.0
   - id: node-zone
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-body
     voltage_v: 12.0
     power_draw:
@@ -1086,7 +1086,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     compute_capacity:
@@ -1439,7 +1439,7 @@ interfaces:
     assert!(md.contains("@auto-ee/platform"), "missing impacted platform team mention:\n{md}");
     assert!(md.contains("if-objects"), "missing changed entity id:\n{md}");
     assert!(md.contains("net-eth"), "missing affected network budget:\n{md}");
-    assert!(md.contains("40.00") && md.contains("90.00"), "missing before/after peak Mbps:\n{md}");
+    assert!(md.contains("40 → 90 Mbps (+50 Mbps)"), "missing before/after peak Mbps:\n{md}");
     assert!(md.contains("New Error"), "missing highlighted newly introduced Error state:\n{md}");
 
     // Invalid/missing target fails cleanly with exit code != 0
@@ -1562,7 +1562,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     compute_capacity:
@@ -1800,7 +1800,7 @@ function_allocations:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     compute_capacity:
@@ -1936,7 +1936,7 @@ nodes:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     compute_capacity:
@@ -2162,7 +2162,7 @@ functions:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     power_draw:
@@ -2771,7 +2771,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     description: {host_desc:?}
   - id: node-sw
@@ -2916,7 +2916,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     description: {desc:?}
 "#
@@ -2977,7 +2977,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     description: {desc:?}
 "#

@@ -51,6 +51,7 @@ export interface CanvasConnection {
 }
 
 export interface FlowActions {
+  initialFocus?: string | null;
   onSaveNodeLayouts?: (updates: Record<string, { x: number; y: number }>) => void;
   onCanvasConnect?: (connection: CanvasConnection) => void;
 }

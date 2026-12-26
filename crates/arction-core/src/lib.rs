@@ -1,3 +1,4 @@
+pub mod bandwidth;
 mod budget_common;
 pub mod codeowners;
 pub mod compute_budget;

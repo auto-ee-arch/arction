@@ -408,7 +408,10 @@ fn classify_relevant_path(
             return None;
         }
 
-        if lower.ends_with(".yaml") || lower.ends_with(".yml") {
+        if rel_str.eq_ignore_ascii_case(arction_core::DEFAULT_CODEOWNERS_REL_PATH)
+            || lower.ends_with(".yaml")
+            || lower.ends_with(".yml")
+        {
             return Some(rel_str);
         }
 

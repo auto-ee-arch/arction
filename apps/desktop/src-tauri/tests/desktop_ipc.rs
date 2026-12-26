@@ -2300,3 +2300,59 @@ fn patch_entity_fields_updates_multiple_power_modes_in_one_save_with_comment_pre
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
+
+#[test]
+fn codeowners_drift_and_sync_follow_saved_owners_without_git_writes() {
+    let tmp = create_temp_project(true);
+    let project = tmp.path();
+    let target = project.join(".github/CODEOWNERS");
+    let (_app, webview) = build_test_app(None);
+    let sync = || invoke_ipc(&webview, "sync_codeowners", json!({}));
+    assert!(sync().is_err());
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": project})).unwrap();
+    assert_eq!(opened["codeowners"]["status"], "drift");
+    assert!(!target.exists());
+    let index = fs::read(project.join(".git/index")).unwrap();
+    assert_eq!(sync().unwrap()["codeowners"]["status"], "current");
+    assert!(fs::read_to_string(&target).unwrap().contains("@auto-ee-arch/adas"));
+    let teams = project.join("teams.yaml");
+    fs::write(&teams, fs::read_to_string(&teams).unwrap().replace("/adas", "/vision")).unwrap();
+    let reloaded = invoke_ipc(&webview, "reload_project", json!({})).unwrap();
+    assert_eq!(reloaded["codeowners"]["status"], "drift");
+    assert_eq!(sync().unwrap()["codeowners"]["status"], "current");
+    assert!(fs::read_to_string(target).unwrap().contains("@auto-ee-arch/vision"));
+    assert_eq!(index, fs::read(project.join(".git/index")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn codeowners_sync_rejects_redirected_github_directory() {
+    let tmp = create_temp_project(false);
+    let outside = TempDir::new().unwrap();
+    std::os::unix::fs::symlink(outside.path(), tmp.path().join(".github")).unwrap();
+    let (_app, webview) = build_test_app(None);
+    let snapshot = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    assert!(invoke_ipc(&webview, "sync_codeowners", json!({})).is_err());
+    assert_eq!(snapshot["codeowners"]["status"], "unavailable");
+    assert!(!outside.path().join("CODEOWNERS").exists());
+}
+
+#[test]
+fn codeowners_external_edits_report_drift_without_manual_reload() {
+    let tmp = create_temp_project(false);
+    let (app, webview) = build_test_app(None);
+    let (tx, rx) = mpsc::channel::<DesktopReloadEvent>();
+    app.listen(PROJECT_RELOADED_EVENT, move |event| {
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+    });
+
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    invoke_ipc(&webview, "sync_codeowners", json!({})).unwrap();
+    fs::write(tmp.path().join(".github/CODEOWNERS"), "# stale").unwrap();
+    let event = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(ev, DesktopReloadEvent::Reloaded { changed_paths, .. }
+            if changed_paths.iter().any(|path| path == ".github/CODEOWNERS"))
+    });
+    let event = serde_json::to_value(event).unwrap();
+    assert_eq!(event["snapshot"]["codeowners"]["status"], "drift");
+}

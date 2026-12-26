@@ -112,6 +112,56 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
+  it("fits laptop toolbars and repairs saved Owner drift offline with CLI parity", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-owners-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+    try {
+      copyDirRecursive(fixtureRoot, repo);
+      fs.mkdirSync(path.join(repo, ".arction/views"), { recursive: true });
+      fs.writeFileSync(path.join(repo, ".arction/views/communication.layout.yaml"),
+        "view: communication\nnodes:\n  node-ccu: { x: 120, y: 220 }\n");
+      commitBaseline(repo);
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+      await page.getByLabel("Architecture Project Path").fill(repo);
+      await page.getByText("Open Path").click();
+      const sync = page.getByRole("button", { name: "Sync CODEOWNERS" });
+      await sync.waitFor();
+      await page.getByLabel("Search architecture").fill("adas");
+      for (const width of [1280, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const tab of await page.getByRole("tablist", { name: "Architecture Views" }).getByRole("tab").all()) {
+          await tab.click();
+          const overflow = await page.locator(".arction-topbar, .arction-topbar h1, .arction-view-bar, .arction-subbar").evaluateAll(
+            bars => bars.filter(bar => bar.scrollWidth > bar.clientWidth || bar.getBoundingClientRect().right > innerWidth)
+              .map(bar => [bar.className, bar.scrollWidth, bar.clientWidth]),
+          );
+          expect(overflow, `Toolbar overflow at ${width}px`).toEqual([]);
+        }
+      }
+      await page.getByText("Reset Filters").click();
+      await sync.click();
+      await page.getByText("CODEOWNERS current").waitFor();
+      await page.getByTestId("search-results").getByRole("button", { name: /^ADAS Team team-adas/ }).click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("github_team").fill("@auto-ee-arch/vision");
+      await form.getByText("Save Changes").click();
+      await sync.click();
+      await page.getByText("CODEOWNERS current").waitFor();
+      expect(fs.readFileSync(path.join(repo, ".github/CODEOWNERS"), "utf8")).toContain("@auto-ee-arch/vision");
+      execFileSync(cliBin, ["sync-codeowners", repo, "--check"]);
+      expect(runGit(repo, ["diff", "--cached"])).toBe("");
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      await server?.close();
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("matches CLI diff for HEAD and local tracking refs without changing the index or worktree", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-impact-"));
     const bridge = startIpcBridge();
@@ -268,11 +318,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
 
       // Rules-only edit transitions validation status without touching entities or budgets.
-      const reload = page.getByRole("button", { name: "Reload", exact: true });
+      const reload = () => page.getByLabel("Project actions").selectOption("reload");
       const diagnostics = page.getByTestId("diagnostics-section");
       await diagnostics.getByText("No validation errors or warnings.").waitFor();
       fs.writeFileSync(manifestPath, manifest.replace("function: off", "function: error"));
-      await reload.click();
+      await reload();
       await diagnostics.getByText("unallocated_function").waitFor();
       expect(await page.getByTestId("summary-error-count").textContent()).toBe("1");
       await page.getByRole("button", { name: "Local Impact Preview" }).click();
@@ -281,7 +331,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(await rulesPreview.textContent()).toContain("No entity or budget changes.");
       await rulesPreview.getByRole("button", { name: "Close" }).click();
       fs.writeFileSync(manifestPath, manifest);
-      await reload.click();
+      await reload();
       await diagnostics.getByText("No validation errors or warnings.").waitFor();
       expect(await page.getByTestId("summary-error-count").textContent()).toBe("0");
 
@@ -363,6 +413,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       - id: eth1
         phy: 100BASE-T1 # existing port order
         technology: ethernet
+        max_bandwidth_mbps: 100
   - id: node-spare
     name: Spare ECU
     kind: ecu
@@ -370,6 +421,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     ports:
       - id: port-a
         technology: ethernet
+        max_bandwidth_mbps: 1000
 `);
       const adasPath = path.join(tmpRepo, "logical/adas.yaml");
       const commentedAdas = [
@@ -512,8 +564,18 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await dialog.getByLabel("id", { exact: true }).fill("if-trajectory");
       await dialog.getByLabel("name", { exact: true }).fill("Planned Trajectory");
       expect(await dialog.getByLabel("producer", { exact: true }).inputValue()).toBe("fn-planning");
-      expect(await dialog.getByLabel(/consumer/i).inputValue()).toBe("fn-perception");
+      expect(await dialog.getByRole("checkbox", { name: /fn-perception/ }).isChecked()).toBe(true);
+      await dialog.getByLabel("kind").selectOption("signal");
+      await dialog.getByLabel("overhead_factor").fill("0.5");
+      await dialog.getByRole("button", { name: "Create" }).click();
+      await dialog.getByRole("alert").filter({ hasText: "overhead_factor" }).waitFor();
+      await dialog.getByLabel("Explicit Bandwidth").check();
+      expect(await dialog.getByLabel("payload_bytes").count()).toBe(0);
+      await dialog.getByLabel("kind").selectOption("service");
       await dialog.getByLabel("avg_mbps").fill("4");
+      await dialog.getByLabel("peak_mbps").fill("3");
+      await dialog.getByRole("button", { name: "Create" }).click();
+      await dialog.getByRole("alert").filter({ hasText: "peak_mbps" }).waitFor();
       await dialog.getByLabel("peak_mbps").fill("8");
       await dialog.getByRole("button", { name: "Create" }).click();
 
@@ -589,12 +651,14 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       // Appending a port follows the adjacent port's field order, including custom layouts.
       const beforePort = fs.readFileSync(nodesPath, "utf-8");
       await page.getByTestId("search-results").getByRole("button", { name: /Central Compute Unit/ }).click();
-      await form.getByRole("button", { name: "Add port" }).click();
-      await form.getByLabel("port.id", { exact: true }).last().fill("eth2");
-      await form.getByLabel("port.technology", { exact: true }).last().selectOption("ethernet");
-      await form.getByLabel("port.phy", { exact: true }).last().selectOption("1000BASE-T1");
-      expect(await form.getByLabel("port.max_bandwidth_mbps", { exact: true }).last().inputValue()).toBe("1000");
-      await form.getByRole("button", { name: "Save Changes" }).click();
+      const summary = form.getByRole("group", { name: "Communication ports" });
+      expect(await summary.textContent()).toMatch(/eth1.*100BASE-T1.*100 Mbps.*free/);
+      await summary.getByRole("button", { name: "Manage Ports…" }).click();
+      const ports = page.getByRole("dialog", { name: /Manage Communication Ports/ });
+      await ports.getByText("+ Add Single Port").click();
+      await ports.getByLabel("Port 3 Name").fill("");
+      expect(await ports.getByLabel("Port 3 Max Bandwidth (Mbps)").inputValue()).toBe("1000");
+      await ports.getByText("Save Ports").click();
       await form.getByText("Saved minimal YAML diff.").waitFor();
       expect(fs.readFileSync(nodesPath, "utf-8")).toBe(beforePort.replace(
         "  - id: node-spare",
@@ -623,12 +687,15 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await connect(page, node("node-ccu").locator('[data-handleid="port-eth1"]'), spare);
       expect(await field("from_port").inputValue()).toBe("eth1");
       expect(await field("to_port").inputValue()).toBe("port-a");
+      expect(await field("max_bandwidth_mbps").inputValue()).toBe("100");
       await submit("link-spare", "Spare Link");
+      expect(await form.getByLabel("to_port").textContent()).toContain("used by link-spare");
 
       await page.getByRole("tab", { name: "Power Topology" }).click();
       await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());
       expect(await field("source").inputValue()).toBe("node-ccu");
-      expect(await field("targets").inputValue()).toBe("node-spare");
+      expect(await modalFor("PowerChannel").getByRole("checkbox", { name: /node-spare/ }).isChecked()).toBe(true);
+      expect(await modalFor("PowerChannel").getByRole("checkbox", { name: /node-ccu/ }).count()).toBe(0);
       await submit("ch-spare", "Spare Feed");
 
       // Free the original allocation before reconnecting this function.
@@ -849,7 +916,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         nodesPath,
         afterPowerSwitch.replace("Central Compute Unit", "CCU External Edit"),
       );
-      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await page.getByLabel("Project actions").selectOption("reload");
       const diskNotice = form.getByTestId("authoring-disk-changed-notice");
       await diskNotice.waitFor();
       expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");

@@ -150,7 +150,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         path.join(projectDir, "arction.yaml"),
         "utf-8",
       );
-      await page.getByRole("button", { name: "New Project…" }).click();
+      await page.getByLabel("Project actions").selectOption("new");
       const conflictWizard = page.getByRole("dialog", {
         name: "New Architecture Project",
       });
@@ -241,6 +241,11 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
       ).toContain("2 / 7");
+
+      await guide.getByRole("button", { name: "Collapse Setup Guide" }).click();
+      const compact = guide.getByRole("button", { name: /2\/7 complete · Next: Physical Nodes/ });
+      expect((await compact.boundingBox())!.height).toBeLessThan(40);
+      await compact.click();
 
       // Helper to fill & submit entity creation modal
       const submitCreate = async (
@@ -349,9 +354,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await chDialog.getByLabel("id", { exact: true }).fill("ch-adas");
       await chDialog.getByLabel("name", { exact: true }).fill("ADAS Supply");
       await chDialog.getByLabel("source", { exact: true }).selectOption("rail-12v");
-      await chDialog
-        .getByLabel("targets", { exact: true })
-        .selectOption(["node-hpc", "node-radar"]);
+      await chDialog.getByRole("checkbox", { name: /node-hpc/ }).check();
+      await chDialog.getByLabel("Search targets").fill("radar");
+      await chDialog.getByRole("checkbox", { name: /node-radar/ }).check();
       await chDialog.getByLabel("max_current_a", { exact: true }).fill("20");
       await chDialog.getByLabel("domain", { exact: true }).selectOption("domain-adas");
       await chDialog.getByRole("button", { name: "Create", exact: true }).click();
@@ -385,12 +390,14 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["ram_mb", "128", "fill"],
       ]);
       await guide.getByTestId("setup-step-logical").click();
+      const consumers = page.getByRole("dialog").getByRole("group", { name: "consumers" });
+      await consumers.getByRole("checkbox", { name: /fn-radar-drv/ }).uncheck();
+      await consumers.getByRole("checkbox", { name: /fn-perception/ }).check();
       await submitCreate("Create Interface", [
         ["id", "if-tracks", "fill"],
         ["name", "Radar Tracks", "fill"],
         ["kind", "service", "select"],
         ["producer", "fn-radar-drv", "select"],
-        ["consumers", "fn-perception", "select"],
         ["avg_mbps", "10", "fill"],
         ["peak_mbps", "20", "fill"],
         ["domain", "domain-adas", "select"],
@@ -415,9 +422,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["domain", "domain-adas", "select"],
       ]);
       await page.getByRole("button", { name: "+ Add Allocation" }).click();
+      expect(await page.getByRole("dialog").getByLabel("LogicalFunction").inputValue()).toBe("fn-radar-drv");
       await submitCreate("Create Allocation", [
         ["id", "alloc-radar", "fill"],
-        ["LogicalFunction", "fn-radar-drv", "select"],
         ["Target Node", "node-radar", "select"],
         ["domain", "domain-adas", "select"],
       ]);

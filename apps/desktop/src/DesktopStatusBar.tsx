@@ -1,4 +1,4 @@
-import type { GitStatus } from "./ipc";
+import type { DesktopProjectSnapshot, GitStatus } from "./ipc";
 
 function formatGitStatusLabel(git: GitStatus): string {
   if (!git.is_git_repo) {
@@ -17,6 +17,8 @@ export interface DesktopStatusBarProps {
   yamlPaneExpanded: boolean;
   loading: boolean;
   authoringBusy: boolean;
+  codeowners: DesktopProjectSnapshot["codeowners"];
+  onSyncCodeowners: () => void;
   gitStatus: GitStatus | null;
   onOpenImpactPreview: () => void;
 }
@@ -27,6 +29,8 @@ export function DesktopStatusBar({
   yamlPaneExpanded,
   loading,
   authoringBusy,
+  codeowners,
+  onSyncCodeowners,
   gitStatus,
   onOpenImpactPreview,
 }: DesktopStatusBarProps) {
@@ -54,6 +58,26 @@ export function DesktopStatusBar({
       </div>
 
       <div className="arction-desktop-status-bar__group">
+        {codeowners?.status === "drift" && (
+          <>
+            <span className="arction-desktop-status-pill arction-desktop-status-pill--git-dirty">
+              CODEOWNERS out of date
+            </span>
+            <button
+              className="arction-desktop-btn arction-desktop-btn--sm"
+              disabled={loading || authoringBusy}
+              aria-label="Sync CODEOWNERS"
+              title="Regenerate .github/CODEOWNERS from saved Owners"
+              onClick={onSyncCodeowners}
+            >
+              Sync
+            </button>
+          </>
+        )}
+        {codeowners?.status === "current" && <span>CODEOWNERS current</span>}
+        {codeowners?.status === "unavailable" && (
+          <span title={codeowners.message}>CODEOWNERS unavailable</span>
+        )}
         {yamlPaneExpanded && <span>Ctrl/Cmd+S · Save YAML</span>}
         {projectPath && (
           <button

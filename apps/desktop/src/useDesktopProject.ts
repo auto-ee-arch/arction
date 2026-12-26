@@ -369,6 +369,9 @@ export function useDesktopProject({
     handleInitProject,
     handlePickFolder,
     handleManualReload,
+    handleSyncCodeowners: () => runAuthoringAction(async () => {
+      applyUpdatedSnapshot(await backend.syncCodeowners());
+    }, "banner"),
     handlePatchFields,
     handleUpdatePartition,
     handleSetPartitions,

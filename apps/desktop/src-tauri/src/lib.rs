@@ -1,4 +1,5 @@
 mod authoring;
+mod codeowners;
 mod git;
 mod watcher;
 
@@ -35,6 +36,7 @@ pub struct DesktopProjectSnapshot {
     pub project_path: String,
     pub bundle: PagesModelBundle,
     pub git_status: GitStatus,
+    pub codeowners: codeowners::Status,
     pub loaded_at_ms: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layout_files: BTreeMap<String, String>,
@@ -362,6 +364,7 @@ pub fn load_project_snapshot(
         project_path: normalized.to_string_lossy().into_owned(),
         bundle,
         git_status,
+        codeowners: codeowners::status(&normalized),
         loaded_at_ms: current_epoch_ms(),
         layout_files,
     })
@@ -458,6 +461,13 @@ mod commands {
             load_project_snapshot(&project_path)
         })
         .await
+    }
+
+    #[tauri::command]
+    pub async fn sync_codeowners(
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+        run_project_write(state, codeowners::sync).await
     }
 
     #[derive(Serialize)]
@@ -657,6 +667,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::preview_init_project,
         commands::init_project,
         commands::reload_project,
+        commands::sync_codeowners,
         commands::get_git_status,
         commands::list_git_refs,
         commands::preview_impact,

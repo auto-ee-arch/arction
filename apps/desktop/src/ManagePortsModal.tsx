@@ -347,6 +347,7 @@ export function ManagePortsModal({
                 <span>Technology</span>
                 <span>PHY</span>
                 <span>Max BW (Mbps)</span>
+                <span>Description</span>
                 <span aria-hidden="true" />
               </div>
               {draftPorts.map((port, idx) => {
@@ -405,6 +406,12 @@ export function ManagePortsModal({
                         Mbps
                       </span>
                     </div>
+                    <input
+                      aria-label={`Port ${idx + 1} Description`}
+                      disabled={isBusy}
+                      value={port.description ?? ""}
+                      onChange={(e) => updateRowField(idx, "description", e.target.value)}
+                    />
                     <div className="arction-table-modal__actions">
                       <button
                         type="button"

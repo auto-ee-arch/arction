@@ -165,11 +165,6 @@
   cursor: pointer;
 }
 
-.arction-desktop-select--sm {
-  padding: 4px 7px;
-  font-size: 12px;
-}
-
 .arction-desktop-btn--danger {
   background: rgba(239, 68, 68, 0.14);
   color: #fecaca;
@@ -178,6 +173,15 @@
 
 .arction-desktop-btn--danger:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.25);
+}
+
+.arction-topbar__actions select[aria-label] {
+  width: 100px;
+  background-color: var(--arction-surface-alt);
+  color: var(--arction-text);
+  border: 1px solid var(--arction-border);
+  border-radius: 6px;
+  padding: 6px 8px;
 }
 
 .arction-desktop-view-actions {
@@ -451,17 +455,23 @@
   background: var(--arction-bg);
 }
 
-.arction-port-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.arction-port-summary {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+  max-height: 13rem;
+  overflow-y: auto;
 }
-.arction-authoring-form > *, .arction-port-fields > * { grid-column: 1 / -1; min-width: 0; }
+.arction-authoring-form > * { grid-column: 1 / -1; min-width: 0; }
 .arction-authoring-field--number { grid-column: auto; }
 .arction-authoring-field :is(input, select) { min-width: 0; width: 100%; }
-.arction-authoring-field select[multiple] { height: 76px; }
+.arction-checkbox-list { max-height: 9rem; overflow: auto; }
+.arction-checkbox-list label { display: flex; gap: 6px; align-items: center; padding: 3px; overflow-wrap: anywhere; }
+.arction-checkbox-list input[type="checkbox"] { width: auto; flex: none; accent-color: var(--arction-accent); }
 .arction-subitems { border: 1px solid var(--arction-border); margin: 0; }
-.arction-port-fields { margin-bottom: 12px; }
 .arction-authoring-section__quick-actions { flex-wrap: wrap; }
 .arction-modal .arction-authoring-form__actions { background: var(--arction-surface); }
 
@@ -912,7 +922,19 @@
   gap: 8px;
 }
 
+.arction-setup-guide__compact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+  background: transparent;
+  border: none;
+  color: var(--arction-text);
+  cursor: pointer;
+}
+.arction-setup-guide__compact progress { flex: 1; height: 6px; accent-color: var(--arction-accent); }
 .arction-setup-guide__title {
+  flex: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1036,7 +1058,7 @@
 }
 
 .arction-ports-modal {
-  max-width: 960px;
+  max-width: 1100px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1100,6 +1122,7 @@
     minmax(105px, 0.9fr)
     minmax(175px, 1.45fr)
     minmax(115px, 0.9fr)
+    minmax(120px, 1.25fr)
     144px;
   gap: 6px;
   align-items: center;
@@ -1426,4 +1449,13 @@
 .arction-unit-toggle__btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+@media (max-width: 1440px) {
+  [data-arction-mode="desktop"] .arction-mode-pill { display: none; }
+  .arction-topbar, .arction-toolbar, .arction-topbar__actions { gap: 6px; }
+  .arction-topbar__actions button { padding-inline: 8px; }
+  .arction-toolbar select { max-width: 125px; }
+  .arction-view-tab-btn { padding-inline: 6px; }
+  .arction-desktop-view-actions .arction-muted { font-size: 11px; }
 }

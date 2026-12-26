@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ArctionViewId, PagesModelBundle } from "@arction/ui";
 import type { EntityDraftKind } from "./EntityComposerModal";
 
@@ -177,7 +178,9 @@ export function SetupGuide({
   onTriggerStep,
   onDismiss,
 }: SetupGuideProps) {
+  const [collapsed, setCollapsed] = useState(false);
   const milestones = computeSetupMilestones(model);
+  const next = milestones.find(m => !m.done);
   const completedCount = milestones.filter((m) => m.done).length;
 
   return (
@@ -186,69 +189,84 @@ export function SetupGuide({
       aria-label="Setup Guide"
       data-testid="setup-guide"
     >
-      <div className="arction-setup-guide__header">
-        <div className="arction-setup-guide__title">
-          <strong>Setup Guide</strong>
-          <span
-            className="arction-setup-guide__progress"
-            data-testid="setup-guide-progress"
-          >
-            {completedCount} / {milestones.length} complete
-          </span>
-          <span className="arction-muted">
-            Computed live from your model · Click any milestone to author that layer
-          </span>
-        </div>
-        <button
-          type="button"
-          className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-          onClick={onDismiss}
-        >
-          Dismiss
+      {collapsed ? (
+        <button type="button" className="arction-setup-guide__compact" aria-expanded={false}
+          onClick={() => setCollapsed(false)}>
+          Setup Guide · {completedCount}/{milestones.length} complete{next && ` · Next: ${next.title}`}
+          <progress value={completedCount} max={milestones.length} aria-hidden="true" />
+          <span aria-hidden="true">▾</span>
         </button>
-      </div>
-
-      <ol className="arction-setup-guide__steps">
-        {milestones.map((step) => (
-          <li
-            key={step.id}
-            className={`arction-setup-guide__item${
-              step.done ? " arction-setup-guide__item--done" : ""
-            }`}
-          >
+      ) : (
+        <>
+          <div className="arction-setup-guide__header">
+            <div className="arction-setup-guide__title">
+              <strong>Setup Guide</strong>
+              <span
+                className="arction-setup-guide__progress"
+                data-testid="setup-guide-progress"
+              >
+                {completedCount} / {milestones.length} complete
+              </span>
+              <span className="arction-muted">
+                Computed live from your model · Click any milestone to author that layer
+              </span>
+            </div>
+            <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+              aria-label="Collapse Setup Guide" aria-expanded onClick={() => setCollapsed(true)}>
+              Collapse
+            </button>
             <button
               type="button"
-              className="arction-setup-guide__step-btn"
-              data-testid={`setup-step-${step.id}`}
-              disabled={busy}
-              onClick={() => onTriggerStep(step.targetView, step.primaryKind)}
+              className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+              onClick={onDismiss}
             >
-              <span className="arction-setup-guide__badge" aria-hidden="true">
-                {step.done ? "✓" : step.stepNumber}
-              </span>
-              <span className="arction-setup-guide__copy">
-                <span className="arction-setup-guide__name">{step.title}</span>
-                <span className="arction-setup-guide__summary">{step.summary}</span>
-              </span>
+              Dismiss
             </button>
-            {step.quickActions && (
-              <div className="arction-setup-guide__quick">
-                {step.quickActions.map((qa) => (
-                  <button
-                    key={qa.kind}
-                    type="button"
-                    className="arction-setup-guide__quick-btn"
-                    disabled={busy}
-                    onClick={() => onTriggerStep(step.targetView, qa.kind)}
-                  >
-                    {qa.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
+          </div>
+
+          <ol className="arction-setup-guide__steps">
+            {milestones.map((step) => (
+              <li
+                key={step.id}
+                className={`arction-setup-guide__item${
+                  step.done ? " arction-setup-guide__item--done" : ""
+                }`}
+              >
+                <button
+                  type="button"
+                  className="arction-setup-guide__step-btn"
+                  data-testid={`setup-step-${step.id}`}
+                  disabled={busy}
+                  onClick={() => onTriggerStep(step.targetView, step.primaryKind)}
+                >
+                  <span className="arction-setup-guide__badge" aria-hidden="true">
+                    {step.done ? "✓" : step.stepNumber}
+                  </span>
+                  <span className="arction-setup-guide__copy">
+                    <span className="arction-setup-guide__name">{step.title}</span>
+                    <span className="arction-setup-guide__summary">{step.summary}</span>
+                  </span>
+                </button>
+                {step.quickActions && (
+                  <div className="arction-setup-guide__quick">
+                    {step.quickActions.map((qa) => (
+                      <button
+                        key={qa.kind}
+                        type="button"
+                        className="arction-setup-guide__quick-btn"
+                        disabled={busy}
+                        onClick={() => onTriggerStep(step.targetView, qa.kind)}
+                      >
+                        {qa.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
     </section>
   );
 }

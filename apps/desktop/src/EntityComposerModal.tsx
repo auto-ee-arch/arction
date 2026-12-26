@@ -14,6 +14,7 @@ import {
   trackableFieldsFor,
   type Values,
 } from "./authoringFields";
+import { withLinkBandwidth } from "./linkPorts";
 import { PowerModeTable } from "./PowerModeTable";
 
 const creatableEntities = {
@@ -63,7 +64,8 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
   const id = `${creatableEntities[kind].prefix}-${suffix || "new"}`;
   const domain = m.domains[0]?.id ?? "";
   const team = m.teams[0]?.id ?? "";
-  const fn = m.functions.find(item => item.id === sourceId) ?? m.functions[0];
+  const selectedFunction = m.functions.find(item => item.id === sourceId);
+  const fn = selectedFunction ?? m.functions[0];
   const target = m.nodes.find(n => n.id === targetId);
   switch (kind) {
     case "team":
@@ -79,21 +81,26 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
     case "logical_function":
       return { id, name: "", domain };
     case "link":
-      return {
+      return withLinkBandwidth(bundle, {
         id, name: id, domain, from_node: sourceId ?? m.nodes[0]?.id ?? "",
         from_port: seed.sourcePort ?? "", to_node: target?.id ?? "", to_port: seed.targetPort ?? "",
         network: m.networks.find(n => n.id === targetId)?.id ?? "",
-      };
+      });
     case "interface":
       return { id, domain: fn?.domain ?? domain, kind: "service", producer: fn?.id ?? "",
         consumers: targetId ?? m.functions[1]?.id ?? "" };
-    case "power_channel":
-      return { id, domain, source: sourceId ?? m.power_rails[0]?.id ?? m.nodes[0]?.id ?? "",
-        targets: targetId ?? m.nodes[0]?.id ?? "" };
+    case "power_channel": {
+      const source = sourceId ?? m.power_rails[0]?.id ?? m.nodes[0]?.id ?? "";
+      const targets = targetId !== source ? targetId ?? m.nodes.find(n => n.id !== source)?.id : "";
+      return { id, domain, source, targets: targets ?? "" };
+    }
     case "function_allocation": {
       const host = m.nodes.find(n => n.partitions.some(p => p.id === targetId));
-      return { id, domain: fn?.domain ?? domain, function: fn?.id ?? "",
-        node: host?.id ?? target?.id ?? m.nodes[0]?.id ?? "", partition: host ? targetId! : "" };
+      const allocated = new Set(m.function_allocations.map(a => a.function));
+      const candidate = selectedFunction ?? m.functions.find(f => !allocated.has(f.id)) ?? fn;
+      const node = host ?? target ?? m.nodes[0];
+      return { id, domain: candidate?.domain ?? domain, function: candidate?.id ?? "",
+        node: node?.id ?? "", partition: host ? targetId! : node?.partitions[0]?.id ?? "" };
     }
     case "interface_route": {
       const ambiguousIds = new Set(

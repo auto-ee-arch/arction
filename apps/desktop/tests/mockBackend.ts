@@ -10,6 +10,7 @@ export function createMockDesktopBackend(
     openProject: vi.fn(),
     previewInitProject: vi.fn(),
     initProject: vi.fn(),
+    syncCodeowners: vi.fn(),
     reloadProject: vi.fn(),
     listGitRefs: vi.fn(async () => ["HEAD"]),
     previewImpact: vi.fn(),

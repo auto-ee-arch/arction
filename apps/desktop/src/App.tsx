@@ -168,22 +168,6 @@ export function App({ backend }: AppProps) {
               {action.label}
             </button>
           ))}
-          <select
-            className="arction-desktop-select arction-desktop-select--sm"
-            aria-label="Add Team or Domain"
-            disabled={authoringBusy}
-            value=""
-            onChange={(event) => {
-              const chosen = event.currentTarget.value;
-              if (chosen === "team" || chosen === "domain") {
-                setEntityDraft({ kind: chosen });
-              }
-            }}
-          >
-            <option value="">+ Team / Domain</option>
-            <option value="team">+ Add Team</option>
-            <option value="domain">+ Add Domain</option>
-          </select>
           {hasCustomLayout && (
             <span className="arction-muted">Custom layout · saved</span>
           )}
@@ -229,24 +213,37 @@ export function App({ backend }: AppProps) {
 
   const headerActions = (
     <>
-      <button
-        type="button"
-        className="arction-desktop-btn"
-        onClick={() => setWizardOpen(true)}
-        disabled={project.loading}
-      >
-        New Project…
-      </button>
-      <button
-        type="button"
-        className="arction-desktop-btn arction-desktop-btn--secondary"
-        onClick={() => void project.handlePickFolder()}
-        disabled={project.loading}
-      >
-        Open Folder…
-      </button>
+      <select aria-label="Project actions" value="" disabled={project.loading || authoringBusy}
+        onChange={event => {
+          switch (event.currentTarget.value) {
+            case "new": setWizardOpen(true); break;
+            case "open": void project.handlePickFolder(); break;
+            case "reload": void project.handleManualReload(); break;
+          }
+        }}>
+        <option value="">Project</option>
+        <option value="new">New Project…</option>
+        <option value="open">Open Folder…</option>
+        {snapshot && <option value="reload">Reload</option>}
+      </select>
       {snapshot && (
         <>
+          <select aria-label="Create entity" value="" disabled={project.loading || authoringBusy}
+            onChange={event => {
+              const kind = event.currentTarget.value;
+              if (kind) setEntityDraft({ kind: kind as EntityDraftKind });
+            }}>
+            <option value="">+ Create</option>
+            <optgroup label="Governance">
+              <option value="team">Team</option>
+              <option value="domain">Domain</option>
+            </optgroup>
+            <optgroup label="Architecture">
+              {Object.values(createActionsByView).flat().map(({ kind, label }) => (
+                <option key={kind} value={kind}>{label.replace("+ Add ", "")}</option>
+              ))}
+            </optgroup>
+          </select>
           <button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary"
@@ -262,14 +259,6 @@ export function App({ backend }: AppProps) {
             onClick={() => setYamlPaneExpanded((prev) => !prev)}
           >
             YAML Source
-          </button>
-          <button
-            type="button"
-            className="arction-desktop-btn arction-desktop-btn--secondary"
-            onClick={() => void project.handleManualReload()}
-            disabled={project.loading}
-          >
-            Reload
           </button>
         </>
       )}
@@ -329,6 +318,8 @@ export function App({ backend }: AppProps) {
             loading={project.loading}
             authoringBusy={project.authoringBusy}
             gitStatus={project.activeGitStatus}
+            codeowners={snapshot?.codeowners}
+            onSyncCodeowners={project.handleSyncCodeowners}
             onOpenImpactPreview={() => setPreviewOpen(true)}
           />
         }

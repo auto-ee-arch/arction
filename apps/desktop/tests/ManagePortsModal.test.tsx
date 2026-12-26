@@ -254,3 +254,27 @@ describe("Manage Communication Ports Modal (Batch Add + Table + Duplicate)", () 
     ).toBe("5");
   });
 });
+
+it("summarizes occupied and free ports and edits descriptions in Manage Ports", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  bundle.model.nodes[0].ports = [
+    { id: "p0", phy: "100BASE-T1", max_bandwidth_mbps: 100 },
+    { id: "p1" },
+  ];
+  bundle.model.links[0].from_port = "p0";
+  render(<App backend={backend} />);
+  const explorer = within(await screen.findByTestId("search-results"));
+  fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+  const ports = within(screen.getByRole("group", { name: "Communication ports" }));
+  expect(ports.queryByRole("textbox")).toBeNull();
+  const rows = ports.getAllByRole("listitem");
+  expect(rows[0].textContent).toMatch(/p0.*100BASE-T1.*100 Mbps.*used by link-ccu-eth/i);
+  expect(rows[1].textContent).toMatch(/p1.*free/i);
+  fireEvent.click(ports.getByText("Manage Ports…"));
+  fireEvent.change(screen.getByLabelText("Port 1 Description"), { target: { value: "Uplink" } });
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    { path: ["ports"], op: "set", value: [expect.objectContaining({ description: "Uplink" }), { id: "p1" }] },
+  ]));
+});

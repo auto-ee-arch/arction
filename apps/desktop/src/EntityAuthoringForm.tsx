@@ -13,6 +13,7 @@ import {
   modeGroupForKind,
   parseValues,
   rateKeys,
+  signalMode,
   trackableFieldsFor,
   type Field,
   type Values,
@@ -22,6 +23,7 @@ import { collectDeleteImpact } from "./deleteImpact";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
+import { portOccupancy } from "./linkPorts";
 import { ManagePortsModal } from "./ManagePortsModal";
 import {
   collectOtherEntityIds,
@@ -32,9 +34,7 @@ import {
 import {
   normalizePortValues,
   parsePorts,
-  portFieldsFor,
   portsEqual,
-  updatePortField,
 } from "./portHelpers";
 import { PowerModeTable } from "./PowerModeTable";
 
@@ -93,9 +93,8 @@ function buildPatches(
   modes: string[],
 ): IpcFieldPatch[] {
   const patches: IpcFieldPatch[] = [];
-  if (kind === "Interface" && values.kind !== initial.kind) {
-    const obsolete = values.kind === "signal" ? rateKeys.service : rateKeys.signal;
-    for (const key of obsolete) {
+  if (kind === "Interface" && (values.kind !== initial.kind || signalMode(values) !== signalMode(initial))) {
+    for (const key of rateKeys.filter(key => !fields.some(f => f.key === key))) {
       if (initial[key]) patches.push({ path: [key], op: "remove" });
     }
   }
@@ -124,7 +123,8 @@ function buildPatches(
   // `<mode>` entry under `power_draw`) preserves parent keys, order, and comments.
   const fieldSets: IpcFieldPatch[] = [];
   const fieldRemoves: IpcFieldPatch[] = [];
-  for (const { key, path } of fields) {
+  for (const { key, path, editor } of fields) {
+    if (editor === "signal_mode") continue;
     if (group && path[0] === group && clearedModes.has(path[1])) continue;
     if ((initial[key] ?? "") === (values[key] ?? "")) continue;
     const value = parsed[key];
@@ -154,7 +154,13 @@ export function EntityAuthoringForm({
   }), [entity]);
   const initialSignature = useMemo(() => JSON.stringify(initial), [initial]);
 
-  const [values, setValues] = useState(initial.values);
+  const [draft, setDraft] = useState(initial.values);
+  const values = useMemo(() => {
+    if (entity?.kind === "FunctionAllocation" && !draft.partition) {
+      return changeValue(draft, "node", draft.node, model);
+    }
+    return draft;
+  }, [draft, entity, model]);
   const [ports, setPorts] = useState(initial.ports);
   const [partitions, setPartitions] = useState(initial.partitions);
   const [diskChangedNotice, setDiskChangedNotice] = useState(false);
@@ -177,7 +183,7 @@ export function EntityAuthoringForm({
 
   function resetFromDisk() {
     pendingOwnSaveRef.current = "none";
-    setValues(initial.values);
+    setDraft(initial.values);
     setPorts(initial.ports);
     setPartitions(initial.partitions);
     setDiskChangedNotice(false);
@@ -199,7 +205,8 @@ export function EntityAuthoringForm({
     [fields, group, relevantModes],
   );
 
-  const fieldsDirty = allTrackableFields.some(({ key }) =>
+  const fieldsDirty = allTrackableFields.some(({ key, editor }) =>
+    editor === "signal_mode" ? signalMode(values) !== signalMode(initial.values) :
     (values[key] ?? "") !== (initial.values[key] ?? ""));
   const portsChanged = !portsEqual(ports, initial.ports);
   const partitionsChanged = !partitionsEqual(partitions, initial.partitions);
@@ -222,14 +229,14 @@ export function EntityAuthoringForm({
     lastInitialSigRef.current = initialSignature;
     if (pendingOwnSaveRef.current === "fields_only") {
       pendingOwnSaveRef.current = "none";
-      setValues(initial.values);
+      setDraft(initial.values);
       setPorts(initial.ports);
       setDiskChangedNotice(false);
       return;
     }
     if (pendingOwnSaveRef.current === "all" || !isDirtyRef.current) {
       pendingOwnSaveRef.current = "none";
-      setValues(initial.values);
+      setDraft(initial.values);
       setPorts(initial.ports);
       setPartitions(initial.partitions);
       setDiskChangedNotice(false);
@@ -424,7 +431,7 @@ export function EntityAuthoringForm({
         )}
         <Fields fields={fields} values={values} busy={busy} model={model} onChange={(key, value) => {
           pendingOwnSaveRef.current = "none";
-          setValues(changeValue(values, key, value, model));
+          setDraft(changeValue(values, key, value, model));
           clearMessages();
         }} />
         {group && (
@@ -436,7 +443,7 @@ export function EntityAuthoringForm({
             busy={busy}
             onChangeValues={(updates) => {
               pendingOwnSaveRef.current = "none";
-              setValues((prev) => ({ ...prev, ...updates }));
+              setDraft((prev) => ({ ...prev, ...updates }));
               clearMessages();
             }}
           />
@@ -496,24 +503,6 @@ export function EntityAuthoringForm({
         {kind === "Node" && (
           <fieldset className="arction-subitems">
             <legend>Communication ports</legend>
-            {ports.map((port, index) => (
-              <div key={index} className="arction-port-fields">
-                <Fields fields={portFieldsFor(port)} busy={busy} values={port} onChange={(key, value) => {
-                  pendingOwnSaveRef.current = "none";
-                  const savedById = initial.ports.find(
-                    (saved) => (saved.id ?? "").trim() !== "" && (saved.id ?? "").trim() === (port.id ?? "").trim(),
-                  );
-                  setPorts(ports.map((p, i) => i === index ? updatePortField(p, key, value, savedById) : p));
-                  clearMessages();
-                }} />
-                <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
-                  disabled={busy} onClick={() => {
-                    pendingOwnSaveRef.current = "none";
-                    setPorts(ports.filter((_, i) => i !== index));
-                    clearMessages();
-                  }}>Remove port</button>
-              </div>
-            ))}
             <div className="arction-authoring-section__quick-actions">
               <button
                 type="button"
@@ -523,13 +512,15 @@ export function EntityAuthoringForm({
               >
                 Manage Ports…
               </button>
-              <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-                disabled={busy} onClick={() => {
-                  pendingOwnSaveRef.current = "none";
-                  setPorts([...ports, {}]);
-                  clearMessages();
-                }}>Add port</button>
             </div>
+            <ul className="arction-port-summary">
+              {ports.map(port => (
+                <li key={port.id}>
+                  <strong>{port.id}</strong> · {port.phy || "—"} · {port.max_bandwidth_mbps ? `${port.max_bandwidth_mbps} Mbps` : "—"}
+                  <span className="arction-muted"> [{portOccupancy(model, entityId, port.id)}]</span>
+                </li>
+              ))}
+            </ul>
           </fieldset>
         )}
         {kind === "Node" && portsModalOpen && (

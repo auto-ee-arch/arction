@@ -447,3 +447,16 @@ describe("Live BundleModel-derived Setup Guide", () => {
     expect(screen.getByTestId("setup-guide")).toBeTruthy();
   });
 });
+
+it("collapses Setup Guide to live progress and expands without dismissal", async () => {
+  const { backend } = createStatefulGuideBackend(createBlankBundle(), "/tmp/blank");
+  backend.getInitialProjectPath = async () => "/tmp/blank";
+  render(<App backend={backend} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Setup Guide" }));
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Setup Guide" }));
+  expect(screen.queryByTestId("setup-step-nodes")).toBeNull();
+  const bar = screen.getByRole("button", { name: /Setup Guide · 2\/7 complete · Next: Physical Nodes/ });
+  expect(bar.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(bar);
+  expect(screen.getByTestId("setup-step-nodes")).toBeTruthy();
+});

@@ -1085,10 +1085,12 @@ fn desktop_reports_partition_spans_and_resolves_custom_empty_layer_paths() {
 #[test]
 fn reset_suppresses_every_removed_layout_including_custom_stems() {
     let tmp = create_temp_project(true);
+    let dir = tmp.path().join(".arction/views");
+    fs::create_dir_all(&dir).unwrap();
     let (app, webview) = build_test_app(None);
     let (tx, rx) = mpsc::channel();
     app.listen(PROJECT_RELOADED_EVENT, move |event| {
-        let _ = tx.send(event.payload().to_owned());
+        let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
     });
     invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
     invoke_ipc(
@@ -1097,13 +1099,27 @@ fn reset_suppresses_every_removed_layout_including_custom_stems() {
         json!({"view":"logical","nodes":{"fn-perception":{"x":1.0,"y":2.0}}}),
     )
     .unwrap();
-    let dir = tmp.path().join(".arction/views");
+    // Each external copy declares a duplicate view. Observe its reload error
+    // before testing suppression of the desktop's own deletions.
     for name in ["logical.layout.yml", "custom.layout.yaml"] {
         fs::copy(dir.join("logical.layout.yaml"), dir.join(name)).unwrap();
+        let copied = format!(".arction/views/{name}");
+        recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+            matches!(ev, DesktopReloadEvent::ReloadError { changed_paths, .. }
+                if changed_paths.contains(&copied))
+        });
     }
+
     invoke_ipc(&webview, "reset_view_layout", json!({"view":"logical"})).unwrap();
-    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
-    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert_no_reload(&rx);
+
+    // Recreating a removed file externally must still reload the view.
+    fs::write(dir.join("custom.layout.yaml"), "view: logical\nnodes: {}\n").unwrap();
+    recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+        matches!(ev, DesktopReloadEvent::Reloaded { snapshot, .. }
+            if snapshot.bundle.layouts.contains_key("logical"))
+    });
 }
 
 #[test]

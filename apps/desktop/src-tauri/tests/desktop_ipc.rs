@@ -1971,7 +1971,9 @@ fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_d
 
     // Introduce a second node and two equal-length links so cross-node routing is ambiguous
     let nodes_path = tmp.path().join("physical/nodes/compute.yaml");
-    let orig_nodes = fs::read_to_string(&nodes_path).unwrap();
+    let orig_nodes = fs::read_to_string(&nodes_path)
+        .unwrap()
+        .replace("\r\n", "\n");
     fs::write(
         &nodes_path,
         format!(
@@ -2012,17 +2014,21 @@ fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_d
 
     // Move fn-planning to node-ecu-b so if-object-list crosses node-ccu -> node-ecu-b via ambiguous paths
     let alloc_path = tmp.path().join("allocations/compute.yaml");
-    let alloc_orig = fs::read_to_string(&alloc_path).unwrap();
-    fs::write(
-        &alloc_path,
-        format!(
-            "# Allocation baseline comment\n{}",
-            alloc_orig
-                .replace("id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
-                         "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b")
-        ),
-    )
-    .unwrap();
+    let alloc_orig = fs::read_to_string(&alloc_path)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let alloc_updated = format!(
+        "# Allocation baseline comment\n{}",
+        alloc_orig.replace(
+            "id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
+            "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b",
+        )
+    );
+    assert!(
+        alloc_updated.contains("node: node-ecu-b"),
+        "fixture allocation update did not match: {alloc_updated}"
+    );
+    fs::write(&alloc_path, alloc_updated).unwrap();
 
     let (_app, webview) = build_test_app(None);
     let initial_snap: DesktopProjectSnapshot = serde_json::from_value(

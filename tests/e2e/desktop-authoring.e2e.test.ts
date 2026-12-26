@@ -1001,14 +1001,15 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       );
 
       const allocPath = path.join(tmpRepo, "allocations/compute.yaml");
-      const allocOrig = fs.readFileSync(allocPath, "utf-8");
-      fs.writeFileSync(
-        allocPath,
-        `# Allocations comment\n${allocOrig.replace(
-          "id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
-          "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b",
-        )}`,
-      );
+      const allocOrig = fs
+        .readFileSync(allocPath, "utf-8")
+        .replace(/\r\n/g, "\n");
+      const allocUpdated = `# Allocations comment\n${allocOrig.replace(
+        "id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
+        "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b",
+      )}`;
+      expect(allocUpdated).toContain("node: node-ecu-b");
+      fs.writeFileSync(allocPath, allocUpdated);
 
       commitBaseline(tmpRepo);
 

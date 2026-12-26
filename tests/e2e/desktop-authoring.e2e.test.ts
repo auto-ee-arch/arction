@@ -152,7 +152,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   }, 60_000);
 
-  it("fits laptop toolbars and repairs saved Owner drift offline with CLI parity", async () => {
+  it("fits laptop toolbars and inspector labels and repairs saved Owner drift offline with CLI parity", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-owners-"));
     const bridge = startIpcBridge();
     let server: StaticServer | null = null;
@@ -182,6 +182,23 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         }
       }
       await page.getByText("Reset Filters").click();
+      const link = page.getByTestId("search-results").getByText("link-ccu-eth", { exact: true });
+      await link.click();
+      const bandwidth = page.getByTestId("entity-authoring-form").locator('[data-yaml-key="max_bandwidth_mbps"]');
+      const layout = await bandwidth.evaluate(field => {
+        const lines = (selector: string) => {
+          const range = document.createRange();
+          range.selectNodeContents(field.querySelector(selector)!);
+          return range.getClientRects().length;
+        };
+        return {
+          labelLines: lines("label span"),
+          keyLines: lines("label code"),
+          fits: field.scrollWidth <= field.clientWidth,
+        };
+      });
+      expect(layout).toEqual({ labelLines: 1, keyLines: 1, fits: true });
+      await link.click();
       await sync.click();
       await page.getByText("CODEOWNERS current").waitFor();
       await page.getByTestId("search-results").getByRole("button", { name: /^ADAS Team team-adas/ }).click();

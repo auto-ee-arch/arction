@@ -4,16 +4,50 @@ import {
   BUS_NETWORK_TECHNOLOGY_OPTIONS,
   NODE_KIND_OPTIONS,
 } from "../communicationCatalog";
-import type {
-  InitWizardState,
-  WizardNetworkDraft,
-  WizardNodeDraft,
-  WizardPowerRailDraft,
+import {
+  isNonComputeNodeKind,
+  type InitWizardState,
+  type WizardNetworkDraft,
+  type WizardNodeDraft,
+  type WizardPowerRailDraft,
 } from "../initWizardState";
 
 export interface WizardBackboneStepProps {
   state: InitWizardState;
   setState: Dispatch<SetStateAction<InitWizardState>>;
+}
+
+const DEFAULT_NODE_COMPUTE = {
+  cpu_cores: "2",
+  ram_mb: "512",
+  flash_mb: "2048",
+} as const;
+
+function DomainSelect({
+  ariaLabel,
+  value,
+  domains,
+  onChange,
+}: {
+  ariaLabel: string;
+  value: string;
+  domains: InitWizardState["domains"];
+  onChange: (domain: string) => void;
+}) {
+  return (
+    <select
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">(none)</option>
+      {domains.map((d, dIdx) => (
+        <option key={`${d.id}-${dIdx}`} value={d.id}>
+          {d.name || d.id} ({d.id})
+        </option>
+      ))}
+    </select>
+  );
 }
 
 export function WizardBackboneStep({
@@ -26,6 +60,32 @@ export function WizardBackboneStep({
       backboneCustomized: true,
       nodes: prev.nodes.map((n, i) => (i === idx ? { ...n, ...patch } : n)),
     }));
+
+  const handleNodeKindChange = (idx: number, nextKind: NodeKind) => {
+    setState((prev) => ({
+      ...prev,
+      backboneCustomized: true,
+      nodes: prev.nodes.map((n, i) => {
+        if (i !== idx) return n;
+        if (isNonComputeNodeKind(nextKind)) {
+          return {
+            ...n,
+            kind: nextKind,
+            cpu_cores: "",
+            ram_mb: "",
+            flash_mb: "",
+          };
+        }
+        const hadNoCompute =
+          !n.cpu_cores.trim() && !n.ram_mb.trim() && !n.flash_mb.trim();
+        return {
+          ...n,
+          kind: nextKind,
+          ...(hadNoCompute ? DEFAULT_NODE_COMPUTE : {}),
+        };
+      }),
+    }));
+  };
 
   const patchNetwork = (idx: number, patch: Partial<WizardNetworkDraft>) =>
     setState((prev) => ({
@@ -45,7 +105,7 @@ export function WizardBackboneStep({
     <div className="arction-wizard-section">
       <p className="arction-muted">
         {state.template === "blank"
-          ? "Optional — skip this step to start with an empty physical layer, or add initial top-level Nodes, Networks, or PowerRails below. Relations and LogicalFunctions are authored on the interactive canvas."
+          ? "Optional — skip this step to start with an empty physical layer, or add initial top-level Nodes, Bus Networks, or PowerRails below. Relations and LogicalFunctions are authored on the interactive canvas."
           : "Review or customize the starter physical backbone (top-level Nodes, Bus Networks, and PowerRails). Starter Links, PowerChannels, and LogicalFunctions are wired automatically when creating a Minimal project."}
       </p>
 
@@ -66,9 +126,7 @@ export function WizardBackboneStep({
                   kind: "ecu",
                   domain: prev.domains[0]?.id ?? "",
                   voltage_v: "12",
-                  cpu_cores: "2",
-                  ram_mb: "512",
-                  flash_mb: "2048",
+                  ...DEFAULT_NODE_COMPUTE,
                   power_scale: 0.4,
                 },
               ],
@@ -79,16 +137,20 @@ export function WizardBackboneStep({
         </button>
       </div>
       {state.nodes.length > 0 && (
-        <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+        <div className="arction-wizard-item-row arction-wizard-item-row--backbone arction-wizard-col-headers">
           <span>ID</span>
           <span>Name</span>
           <span>Kind</span>
+          <span>Domain</span>
           <span>Voltage (V)</span>
           <span aria-hidden="true" />
         </div>
       )}
       {state.nodes.map((node, idx) => (
-        <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
+        <div
+          key={idx}
+          className="arction-wizard-item-row arction-wizard-item-row--backbone"
+        >
           <input
             aria-label={`Node ${idx + 1} ID`}
             placeholder="node-ccu"
@@ -104,7 +166,9 @@ export function WizardBackboneStep({
           <select
             aria-label={`Node ${idx + 1} Kind`}
             value={node.kind}
-            onChange={(e) => patchNode(idx, { kind: e.target.value as NodeKind })}
+            onChange={(e) =>
+              handleNodeKindChange(idx, e.target.value as NodeKind)
+            }
           >
             {NODE_KIND_OPTIONS.map((k) => (
               <option key={k} value={k}>
@@ -112,6 +176,12 @@ export function WizardBackboneStep({
               </option>
             ))}
           </select>
+          <DomainSelect
+            ariaLabel={`Node ${idx + 1} Domain`}
+            value={node.domain}
+            domains={state.domains}
+            onChange={(domain) => patchNode(idx, { domain })}
+          />
           <div className="arction-wizard-unit-field">
             <input
               type="number"
@@ -162,23 +232,27 @@ export function WizardBackboneStep({
             }))
           }
         >
-          + Add Network
+          + Add Bus Network
         </button>
       </div>
       <p className="arction-muted">
         Only shared bus networks (CAN-FD, CAN, LIN, FlexRay) need a Network; Ethernet connects directly between Node/Switch ports via Links.
       </p>
       {state.networks.length > 0 && (
-        <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+        <div className="arction-wizard-item-row arction-wizard-item-row--backbone arction-wizard-col-headers">
           <span>ID</span>
           <span>Name</span>
           <span>Technology</span>
+          <span>Domain</span>
           <span>Max Bandwidth (Mbps)</span>
           <span aria-hidden="true" />
         </div>
       )}
       {state.networks.map((net, idx) => (
-        <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
+        <div
+          key={idx}
+          className="arction-wizard-item-row arction-wizard-item-row--backbone"
+        >
           <input
             aria-label={`Network ${idx + 1} ID`}
             placeholder="net-canfd-front"
@@ -202,6 +276,12 @@ export function WizardBackboneStep({
               </option>
             ))}
           </select>
+          <DomainSelect
+            ariaLabel={`Network ${idx + 1} Domain`}
+            value={net.domain}
+            domains={state.domains}
+            onChange={(domain) => patchNetwork(idx, { domain })}
+          />
           <div className="arction-wizard-unit-field">
             <input
               type="number"
@@ -257,16 +337,20 @@ export function WizardBackboneStep({
         </button>
       </div>
       {state.powerRails.length > 0 && (
-        <div className="arction-wizard-item-row arction-wizard-item-row--wide arction-wizard-col-headers">
+        <div className="arction-wizard-item-row arction-wizard-item-row--backbone arction-wizard-col-headers">
           <span>ID</span>
           <span>Name</span>
+          <span>Domain</span>
           <span>Voltage (V)</span>
           <span>Max Current (A)</span>
           <span aria-hidden="true" />
         </div>
       )}
       {state.powerRails.map((rail, idx) => (
-        <div key={idx} className="arction-wizard-item-row arction-wizard-item-row--wide">
+        <div
+          key={idx}
+          className="arction-wizard-item-row arction-wizard-item-row--backbone"
+        >
           <input
             aria-label={`PowerRail ${idx + 1} ID`}
             placeholder="rail-12v"
@@ -278,6 +362,12 @@ export function WizardBackboneStep({
             placeholder="12V Primary Rail"
             value={rail.name}
             onChange={(e) => patchPowerRail(idx, { name: e.target.value })}
+          />
+          <DomainSelect
+            ariaLabel={`PowerRail ${idx + 1} Domain`}
+            value={rail.domain}
+            domains={state.domains}
+            onChange={(domain) => patchPowerRail(idx, { domain })}
           />
           <div className="arction-wizard-unit-field">
             <input

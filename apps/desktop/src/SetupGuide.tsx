@@ -72,7 +72,20 @@ export interface SetupMilestone {
 
 export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
   const m = bundle.model;
-  const zeroErrors = bundle.summary.errors === 0 && bundle.status !== "error";
+  const hasModelEntities =
+    m.nodes.length > 0 ||
+    m.networks.length > 0 ||
+    m.links.length > 0 ||
+    m.power_rails.length > 0 ||
+    m.power_channels.length > 0 ||
+    m.functions.length > 0 ||
+    m.interfaces.length > 0 ||
+    m.function_allocations.length > 0 ||
+    m.interface_routes.length > 0;
+  const zeroErrors =
+    hasModelEntities && bundle.summary.errors === 0 && bundle.status !== "error";
+  const needsNodeOrNetworkForLink =
+    m.nodes.length === 0 || (m.nodes.length < 2 && m.networks.length === 0);
 
   return [
     {
@@ -100,14 +113,23 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       id: "communication",
       stepNumber: 3,
       title: "Communication",
-      summary: `${m.links.length} Links · ${m.networks.length} Bus Networks`,
+      summary: needsNodeOrNetworkForLink
+        ? m.nodes.length === 0
+          ? `${m.links.length} Links · Add Nodes first`
+          : `${m.links.length} Links · Add 2nd Node or Bus Network`
+        : `${m.links.length} Links · ${m.networks.length} Bus Networks`,
       done: m.links.length > 0,
       targetView: "communication",
-      primaryKind: "link",
-      quickActions: [
-        { label: "+ Link", kind: "link" },
-        { label: "+ Bus Network", kind: "network" },
-      ],
+      primaryKind: needsNodeOrNetworkForLink ? "node" : "link",
+      quickActions: needsNodeOrNetworkForLink
+        ? [
+            { label: "+ Node", kind: "node" },
+            { label: "+ Bus Network", kind: "network" },
+          ]
+        : [
+            { label: "+ Link", kind: "link" },
+            { label: "+ Bus Network", kind: "network" },
+          ],
     },
     {
       id: "power",
@@ -129,9 +151,9 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       summary: `${m.functions.length} Functions · ${m.interfaces.length} Interfaces`,
       done: m.functions.length > 0 && m.interfaces.length > 0,
       targetView: "logical",
-      primaryKind: m.functions.length === 0 ? "logical_function" : "interface",
+      primaryKind: m.functions.length < 2 ? "logical_function" : "interface",
       quickActions: [
-        { label: "+ Function", kind: "logical_function" },
+        { label: "+ LogicalFunction", kind: "logical_function" },
         { label: "+ Interface", kind: "interface" },
       ],
     },
@@ -148,11 +170,13 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       id: "validation",
       stepNumber: 7,
       title: "Zero Errors",
-      summary: zeroErrors
-        ? bundle.summary.warnings > 0
-          ? `0 errors · ${bundle.summary.warnings} warnings`
-          : "0 errors · Clean"
-        : `${bundle.summary.errors} error(s)`,
+      summary: !hasModelEntities
+        ? "Add model entities to validate"
+        : zeroErrors
+          ? bundle.summary.warnings > 0
+            ? `0 errors · ${bundle.summary.warnings} warnings`
+            : "0 errors · Clean"
+          : `${bundle.summary.errors} error(s)`,
       done: zeroErrors,
     },
   ];

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { PagesModelBundle, SearchableEntityKind } from "@arction/ui";
 import {
   BUS_NETWORK_TECHNOLOGY_OPTIONS,
@@ -15,6 +15,7 @@ export interface Field {
   key: string;
   path: string[];
   label: string;
+  yamlKey?: string;
   type: "text" | "number" | "integer" | "select" | "list";
   editor?: "route_path" | "signal_mode";
   hint?: string;
@@ -24,8 +25,68 @@ export interface Field {
   options?: Option[];
 }
 
+const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
+  id: "ID",
+  name: "Name",
+  description: "Description",
+  github_team: "GitHub Team",
+  email: "Email",
+  default_owner: "Default Owner",
+  domain: "Domain",
+  owner: "Owner",
+  kind: "Kind",
+  parent_node: "Parent Node",
+  voltage_v: "Voltage (V)",
+  cpu_cores: "CPU (cores)",
+  ram_mb: "RAM (MB)",
+  flash_mb: "Flash (MB)",
+  npu_tops: "NPU (TOPS)",
+  technology: "Technology",
+  topology: "Topology",
+  max_bandwidth_mbps: "Max Bandwidth (Mbps)",
+  max_current_a: "Max Current (A)",
+  max_power_w: "Max Power (W)",
+  power_w: "Power (W)",
+  current_a: "Current (A)",
+  source: "Source",
+  targets: "Targets",
+  efficiency: "Efficiency",
+  share_ratio: "Share Ratio",
+  from_node: "From Node",
+  from_port: "From Port",
+  to_node: "To Node",
+  to_port: "To Port",
+  network: "Network",
+  producer: "Producer",
+  consumers: "Consumers",
+  payload_bytes: "Payload (bytes)",
+  rate_hz: "Rate (Hz)",
+  overhead_factor: "Overhead Factor",
+  bandwidth_mbps: "Bandwidth (Mbps)",
+  avg_mbps: "Average Bandwidth (Mbps)",
+  peak_mbps: "Peak Bandwidth (Mbps)",
+  function: "LogicalFunction",
+  node: "Target Node",
+  partition: "ComputePartition",
+  interface: "Interface",
+  path: "Route Path (ordered Networks / Links)",
+};
+
+export function humanLabelForKey(key: string): string {
+  return HUMAN_FIELD_LABELS[key] ?? key;
+}
+
 function field(key: string, type: Field["type"] = "text", props: Partial<Field> = {}): Field {
-  return { key, path: [key], label: key, type, ...props };
+  const path = props.path ?? [key];
+  const leaf = path[path.length - 1];
+  return {
+    key,
+    path,
+    label: props.label ?? humanLabelForKey(leaf),
+    yamlKey: props.yamlKey ?? leaf,
+    type,
+    ...props,
+  };
 }
 
 function options(items: { id: string; name?: string | null }[]): Option[] {
@@ -36,9 +97,17 @@ function choices(...values: string[]): Option[] {
   return values.map(value => ({ value, label: value }));
 }
 
-function select(key: string, items: Option[], required = false, label = key): Field {
+function select(
+  key: string,
+  items: Option[],
+  required = false,
+  label?: string,
+  emptyLabel = "(none)",
+): Field {
   return field(key, "select", {
-    label, required, options: required ? items : [{ value: "", label: "(none)" }, ...items],
+    label: label ?? humanLabelForKey(key),
+    required,
+    options: required ? items : [{ value: "", label: emptyLabel }, ...items],
   });
 }
 
@@ -72,12 +141,18 @@ function interfaceRates(values: Values): Field[] {
 
 function compute(group: string) {
   return ["cpu_cores", "ram_mb", "flash_mb", "npu_tops"].map(key =>
-    field(`${group}.${key}`, "number", { path: [group, key], label: key }));
+    field(`${group}.${key}`, "number", {
+      path: [group, key],
+      label: humanLabelForKey(key),
+      yamlKey: key,
+    }));
 }
 
 function perMode(group: string, mode: string, keys: string[]) {
   return keys.map(key => field(`${group}.${mode}.${key}`, "number", {
-    path: [group, mode, key], label: `${key} (${mode})`,
+    path: [group, mode, key],
+    label: `${humanLabelForKey(key)} [${mode}]`,
+    yamlKey: key,
   }));
 }
 
@@ -199,7 +274,16 @@ export function fieldsFor(
   const ports = (id: string) => options(node(id)?.ports ?? []).map(opt => ({
     ...opt, label: `${opt.label} [${portOccupancy(bundle, id, opt.value)}]`,
   }));
-  const ownership = [select("domain", options(m.domains)), select("owner", options(m.teams))];
+  const selectedDomain = values.domain
+    ? m.domains.find((d) => d.id === values.domain)
+    : undefined;
+  const ownerEmptyLabel = selectedDomain?.default_owner
+    ? `(inherit: ${selectedDomain.id} → ${selectedDomain.default_owner})`
+    : "(none)";
+  const ownership = [
+    select("domain", options(m.domains)),
+    select("owner", options(m.teams), false, undefined, ownerEmptyLabel),
+  ];
   let result: Field[];
   switch (kind) {
     case "Team":
@@ -274,16 +358,15 @@ export function fieldsFor(
       break;
     case "FunctionAllocation":
       result = [
-        select("function", functions, true, creating ? "LogicalFunction" : "function"),
-        select("node", nodes, true, creating ? "Target Node" : "node"),
-        select("partition", options(node(values.node)?.partitions ?? []), !!node(values.node)?.partitions.length,
-          creating ? "ComputePartition" : "partition"), ...ownership,
+        select("function", functions, true),
+        select("node", nodes, true),
+        select("partition", options(node(values.node)?.partitions ?? []), !!node(values.node)?.partitions.length),
+        ...ownership,
       ];
       break;
     case "InterfaceRoute":
       result = [select("interface", options(m.interfaces), true),
         field("path", "list", {
-          label: "path (ordered Networks / Links)",
           editor: "route_path",
           required: true,
         }),
@@ -314,27 +397,34 @@ export function parseList(raw: string): string[] {
   return raw.split(",").map(s => s.trim()).filter(Boolean);
 }
 
+function fieldErrorName(spec: Field): string {
+  return spec.yamlKey && spec.yamlKey !== spec.label.toLowerCase()
+    ? `'${spec.label}' (${spec.yamlKey})`
+    : `'${spec.label}'`;
+}
+
 export function parseField(field: Field, raw = "") {
   const text = raw.trim();
+  const display = fieldErrorName(field);
   if (!text) {
-    if (field.required) throw new Error(`'${field.label}' is required.`);
+    if (field.required) throw new Error(`${display} is required.`);
     return undefined;
   }
   if (field.type === "list") {
     const items = parseList(text);
-    if (!items.length && field.required) throw new Error(`'${field.label}' requires at least one item.`);
+    if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
     return items;
   }
   if (field.type === "select" && !field.options?.some(o => o.value === text)) {
-    throw new Error(`Choose a valid '${field.label}'.`);
+    throw new Error(`Choose a valid ${display}.`);
   }
   if (field.type !== "number" && field.type !== "integer") return text;
   const n = Number(text);
   if (!Number.isFinite(n) || (field.type === "integer" && !Number.isSafeInteger(n))) {
-    throw new Error(`'${field.label}' must be a valid ${field.type}.`);
+    throw new Error(`${display} must be a valid ${field.type}.`);
   }
-  if (field.positive ? n <= 0 : n < 0) throw new Error(`'${field.label}' must be ${field.positive ? ">" : ">="} 0.`);
-  if (field.max !== undefined && n > field.max) throw new Error(`'${field.label}' must be <= ${field.max}.`);
+  if (field.positive ? n <= 0 : n < 0) throw new Error(`${display} must be ${field.positive ? ">" : ">="} 0.`);
+  if (field.max !== undefined && n > field.max) throw new Error(`${display} must be <= ${field.max}.`);
   return n;
 }
 
@@ -416,8 +506,9 @@ export function buildEntityPayload(fields: Field[], values: Values): Record<stri
   return payload;
 }
 
-function CheckboxList({ label, options, value, busy, required, onChange }: {
+function CheckboxList({ label, yamlKey, options, value, busy, required, onChange }: {
   label: string;
+  yamlKey?: string;
   options: Option[];
   value: string;
   busy: boolean;
@@ -428,8 +519,13 @@ function CheckboxList({ label, options, value, busy, required, onChange }: {
   const selected = parseList(value);
   const matches = options.filter(o => o.label.toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <fieldset className="arction-subitems arction-authoring-field" disabled={busy}>
-      <legend className={required ? "arction-authoring-field__label--required" : ""}>{label}</legend>
+    <fieldset className="arction-subitems arction-authoring-field" disabled={busy} data-yaml-key={yamlKey}>
+      <legend
+        className={required ? "arction-authoring-field__label--required" : ""}
+        title={yamlKey ? `YAML field: ${yamlKey}` : undefined}
+      >
+        {label}
+      </legend>
       <input type="search" aria-label={`Search ${label}`} placeholder={`Search ${label} · ${selected.length} selected`}
         value={query} onChange={e => setQuery(e.currentTarget.value)} />
       <div className="arction-checkbox-list">
@@ -448,6 +544,51 @@ function CheckboxList({ label, options, value, busy, required, onChange }: {
   );
 }
 
+export function FieldHeader({
+  label,
+  yamlKey,
+  yamlPath,
+  required,
+  htmlFor,
+}: {
+  label: string;
+  yamlKey?: string;
+  yamlPath?: string;
+  required?: boolean;
+  htmlFor?: string;
+}) {
+  const showYamlKey =
+    Boolean(yamlKey) && yamlKey !== label.toLowerCase();
+  const title = yamlPath || yamlKey ? `YAML field: ${yamlPath ?? yamlKey}` : undefined;
+  const content = (
+    <>
+      <span
+        className={`arction-authoring-field__label${required ? " arction-authoring-field__label--required" : ""}`}
+      >
+        {label}
+      </span>
+      {showYamlKey && (
+        <>
+          {" "}
+          <code className="arction-authoring-field__yaml-key">{yamlKey}</code>
+        </>
+      )}
+    </>
+  );
+  if (htmlFor) {
+    return (
+      <label htmlFor={htmlFor} className="arction-authoring-field__head" title={title}>
+        {content}
+      </label>
+    );
+  }
+  return (
+    <span className="arction-authoring-field__head" title={title}>
+      {content}
+    </span>
+  );
+}
+
 export function Fields({ fields, values, busy, model, onChange }: {
   fields: Field[];
   values: Values;
@@ -455,8 +596,13 @@ export function Fields({ fields, values, busy, model, onChange }: {
   model?: PagesModelBundle;
   onChange: (key: string, value: string) => void;
 }) {
-  return fields.map(({ key, label, type, editor, options, required, hint }) => {
+  const idPrefix = useId();
+  return fields.map(({ key, path, label, yamlKey, type, editor, options, required, hint }) => {
     const value = values[key] ?? "";
+    const resolvedYamlKey = yamlKey ?? path[path.length - 1];
+    const yamlPath = path.join(".");
+    const controlId = `${idPrefix}-${key}`;
+    const hintId = hint ? `${controlId}-hint` : undefined;
     if (editor === "signal_mode") {
       return (
         <fieldset key={key} className="arction-subitems" disabled={busy}>
@@ -477,6 +623,7 @@ export function Fields({ fields, values, busy, model, onChange }: {
           key={key}
           model={model}
           label={label}
+          yamlKey={resolvedYamlKey}
           value={value}
           busy={busy}
           required={required}
@@ -486,24 +633,36 @@ export function Fields({ fields, values, busy, model, onChange }: {
     }
     const numeric = type === "number" || type === "integer";
     if (type === "list" && options) {
-      return <CheckboxList key={key} label={label} options={options} value={value}
+      return <CheckboxList key={key} label={label} yamlKey={resolvedYamlKey} options={options} value={value}
         busy={busy} required={required} onChange={next => onChange(key, next)} />;
     }
     return (
-      <label key={key} className={`arction-authoring-field${numeric ? " arction-authoring-field--number" : ""}`}>
-        <span className={`arction-authoring-field__label arction-mono${required ? " arction-authoring-field__label--required" : ""}`}>{label}</span>
+      <div
+        key={key}
+        className={`arction-authoring-field${numeric ? " arction-authoring-field--number" : ""}`}
+        data-yaml-key={resolvedYamlKey}
+      >
+        <FieldHeader
+          label={label}
+          yamlKey={resolvedYamlKey}
+          yamlPath={yamlPath}
+          required={required}
+          htmlFor={controlId}
+        />
         {options ? (
-          <select required={required} aria-label={label} disabled={busy}
+          <select id={controlId} required={required} disabled={busy}
+            aria-describedby={hintId}
             value={value} onChange={e => onChange(key, e.currentTarget.value)}>
             {options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
           </select>
         ) : (
-          <input aria-label={label} disabled={busy} type={numeric ? "number" : "text"}
+          <input id={controlId} disabled={busy} type={numeric ? "number" : "text"}
+            aria-describedby={hintId}
             step={type === "integer" ? "1" : "any"} value={value}
             onChange={e => onChange(key, e.currentTarget.value)} />
         )}
-        {hint && <small className="arction-muted">{hint}</small>}
-      </label>
+        {hint && <small id={hintId} className="arction-muted">{hint}</small>}
+      </div>
     );
   });
 }

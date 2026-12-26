@@ -206,19 +206,20 @@ fn build_minimal_layers(
     }
 }
 
-fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link> {
-    let from = nodes
+fn select_starter_node_pair(nodes: &[Node]) -> Option<(&Node, Option<&Node>)> {
+    let primary = nodes
         .iter()
         .find(|n| n.id == "node-ccu")
-        .or_else(|| nodes.first());
-    let Some(from_node) = from else {
-        return Vec::new();
-    };
-    let to = nodes
+        .or_else(|| nodes.first())?;
+    let secondary = nodes
         .iter()
-        .find(|n| n.id == "node-zone-front" && n.id != from_node.id)
-        .or_else(|| nodes.iter().find(|n| n.id != from_node.id));
-    let Some(to_node) = to else {
+        .find(|n| n.id == "node-zone-front" && n.id != primary.id)
+        .or_else(|| nodes.iter().find(|n| n.id != primary.id));
+    Some((primary, secondary))
+}
+
+fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link> {
+    let Some((from_node, Some(to_node))) = select_starter_node_pair(nodes) else {
         return Vec::new();
     };
 
@@ -334,41 +335,35 @@ fn min_effective_capacity(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     }
 }
 
-fn build_starter_logical_and_allocations(
-    nodes: &[Node],
-    ownership: &DefaultOwnership,
-) -> (Vec<LogicalFunction>, Vec<Interface>, Vec<FunctionAllocation>) {
-    let Some(target_node) = nodes
-        .iter()
-        .find(|n| n.id == "node-ccu")
-        .or_else(|| nodes.first())
-    else {
-        return (Vec::new(), Vec::new(), Vec::new());
-    };
-
-    let (partition_id, part_cap) = match target_node.partitions.first() {
+fn build_starter_compute_demand(
+    node: &Node,
+    default_cpu: f64,
+    default_ram_mb: f64,
+    default_flash_mb: f64,
+) -> (Option<String>, Option<ComputeResources>) {
+    let (partition_id, part_cap) = match node.partitions.first() {
         Some(part) => (Some(part.id.clone()), part.compute_capacity.as_ref()),
         None => (None, None),
     };
-    let node_cap = target_node.compute_capacity.as_ref();
+    let node_cap = node.compute_capacity.as_ref();
 
     let demand = ComputeResources {
         cpu_cores: clamp_starter_dimension(
-            1.0,
+            default_cpu,
             min_effective_capacity(
                 part_cap.and_then(|c| c.cpu_cores),
                 node_cap.and_then(|c| c.cpu_cores),
             ),
         ),
         ram_mb: clamp_starter_dimension(
-            512.0,
+            default_ram_mb,
             min_effective_capacity(
                 part_cap.and_then(|c| c.ram_mb),
                 node_cap.and_then(|c| c.ram_mb),
             ),
         ),
         flash_mb: clamp_starter_dimension(
-            1024.0,
+            default_flash_mb,
             min_effective_capacity(
                 part_cap.and_then(|c| c.flash_mb),
                 node_cap.and_then(|c| c.flash_mb),
@@ -385,39 +380,77 @@ fn build_starter_logical_and_allocations(
         None
     };
 
-    let functions = vec![LogicalFunction {
+    (partition_id, compute_demand)
+}
+
+fn build_starter_logical_and_allocations(
+    nodes: &[Node],
+    ownership: &DefaultOwnership,
+) -> (Vec<LogicalFunction>, Vec<Interface>, Vec<FunctionAllocation>) {
+    let Some((primary_node, secondary_node)) = select_starter_node_pair(nodes) else {
+        return (Vec::new(), Vec::new(), Vec::new());
+    };
+
+    let (primary_partition, primary_demand) =
+        build_starter_compute_demand(primary_node, 1.0, 512.0, 1024.0);
+
+    let mut functions = vec![LogicalFunction {
         id: "fn-vehicle-control".to_string(),
         name: "Vehicle Control".to_string(),
         domain: ownership.domain.clone(),
         owner: ownership.owner.clone(),
-        compute_demand,
+        compute_demand: primary_demand,
         description: Some("Starter core vehicle control LogicalFunction".to_string()),
     }];
+
+    let mut allocations = vec![FunctionAllocation {
+        id: "alloc-fn-vehicle-control".to_string(),
+        function: "fn-vehicle-control".to_string(),
+        node: primary_node.id.clone(),
+        partition: primary_partition,
+        domain: ownership.domain.clone(),
+        owner: ownership.owner.clone(),
+    }];
+
+    let consumer_id = if let Some(zonal_node) = secondary_node {
+        let (zonal_partition, zonal_demand) =
+            build_starter_compute_demand(zonal_node, 0.25, 64.0, 256.0);
+        functions.push(LogicalFunction {
+            id: "fn-front-zone-io".to_string(),
+            name: "Front Zone I/O".to_string(),
+            domain: ownership.domain.clone(),
+            owner: ownership.owner.clone(),
+            compute_demand: zonal_demand,
+            description: Some("Starter lightweight zonal I/O LogicalFunction".to_string()),
+        });
+        allocations.push(FunctionAllocation {
+            id: "alloc-fn-front-zone-io".to_string(),
+            function: "fn-front-zone-io".to_string(),
+            node: zonal_node.id.clone(),
+            partition: zonal_partition,
+            domain: ownership.domain.clone(),
+            owner: ownership.owner.clone(),
+        });
+        "fn-front-zone-io".to_string()
+    } else {
+        "fn-vehicle-control".to_string()
+    };
 
     let interfaces = vec![Interface {
         id: "if-vehicle-state".to_string(),
         name: "Vehicle State Signal".to_string(),
         kind: InterfaceKind::Signal,
         producer: Some("fn-vehicle-control".to_string()),
-        consumers: vec!["fn-vehicle-control".to_string()],
+        consumers: vec![consumer_id],
         domain: ownership.domain.clone(),
         owner: ownership.owner.clone(),
-        payload_bytes: Some(64),
-        rate_hz: Some(10.0),
+        payload_bytes: Some(1024),
+        rate_hz: Some(250.0),
         overhead_factor: None,
         bandwidth_mbps: None,
         avg_mbps: None,
         peak_mbps: None,
-        description: Some("Starter vehicle operating state Signal".to_string()),
-    }];
-
-    let allocations = vec![FunctionAllocation {
-        id: "alloc-fn-vehicle-control".to_string(),
-        function: "fn-vehicle-control".to_string(),
-        node: target_node.id.clone(),
-        partition: partition_id,
-        domain: ownership.domain.clone(),
-        owner: ownership.owner.clone(),
+        description: Some("Starter cross-node vehicle operating state Signal".to_string()),
     }];
 
     (functions, interfaces, allocations)

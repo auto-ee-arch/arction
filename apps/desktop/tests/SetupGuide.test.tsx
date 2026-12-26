@@ -242,10 +242,10 @@ describe("Live BundleModel-derived Setup Guide", () => {
       within(wizard).getByRole("button", { name: /create & open project/i }),
     );
 
-    // Setup Guide auto-opens with live progress (Governance + Zero errors = 2 / 7)
+    // Setup Guide auto-opens with live progress (Governance only = 1 / 7; Zero Errors requires non-empty model)
     const guide = await screen.findByTestId("setup-guide");
     expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
-      "2 / 7",
+      "1 / 7",
     );
 
     // Step 2 (Physical Nodes): click -> opens Create Node on Communication Topology
@@ -255,6 +255,9 @@ describe("Live BundleModel-derived Setup Guide", () => {
         .getByRole("tab", { name: "Communication Topology" })
         .getAttribute("aria-selected"),
     ).toBe("true");
+    // Toolbar button label is consistent with Setup Guide ("Bus Network")
+    expect(screen.getByRole("button", { name: "+ Add Bus Network" })).toBeTruthy();
+
     const nodeModal = screen.getByRole("dialog", { name: /create node/i });
     fireEvent.change(within(nodeModal).getByLabelText(/^id$/i), {
       target: { value: "node-ecu" },
@@ -264,14 +267,15 @@ describe("Live BundleModel-derived Setup Guide", () => {
     });
     fireEvent.click(within(nodeModal).getByRole("button", { name: /^create$/i }));
 
+    // With 1 Node and 0 errors, Governance + Nodes + Zero Errors = 3 / 7
     await waitFor(() => {
       expect(within(guide).getByTestId("setup-guide-progress").textContent).toContain(
         "3 / 7",
       );
     });
 
-    // Add a second Node so we can connect a point-to-point Link between two physical Nodes
-    fireEvent.click(within(guide).getByTestId("setup-step-nodes"));
+    // Step 3 (Communication) with only 1 Node and 0 Bus Networks guides creating a 2nd Node instead of dead-end Link
+    fireEvent.click(within(guide).getByTestId("setup-step-communication"));
     const nodeModal2 = screen.getByRole("dialog", { name: /create node/i });
     fireEvent.change(within(nodeModal2).getByLabelText(/^id$/i), {
       target: { value: "node-sensor" },
@@ -284,13 +288,13 @@ describe("Live BundleModel-derived Setup Guide", () => {
       expect(screen.queryByRole("dialog", { name: /create node/i })).toBeNull();
     });
 
-    // Step 3 (Communication): click -> opens Create Link and completes Communication milestone
+    // Step 3 (Communication) now has 2 Nodes -> opens Create Link and completes Communication milestone
     fireEvent.click(within(guide).getByTestId("setup-step-communication"));
     const linkModal = screen.getByRole("dialog", { name: /create link/i });
     fireEvent.change(within(linkModal).getByLabelText(/^id$/i), {
       target: { value: "link-ecu-sensor" },
     });
-    fireEvent.change(within(linkModal).getByLabelText(/^to_node$/i), {
+    fireEvent.change(within(linkModal).getByLabelText(/to_node/i), {
       target: { value: "node-sensor" },
     });
     fireEvent.click(within(linkModal).getByRole("button", { name: /^create$/i }));
@@ -337,7 +341,7 @@ describe("Live BundleModel-derived Setup Guide", () => {
       );
     });
 
-    // Step 5 (Logical): Function + Interface
+    // Step 5 (Logical): keeps + LogicalFunction as primary while fewer than 2 LogicalFunctions exist, retaining + Interface quick action
     fireEvent.click(within(guide).getByTestId("setup-step-logical"));
     expect(
       screen
@@ -356,6 +360,21 @@ describe("Live BundleModel-derived Setup Guide", () => {
       expect(screen.queryByRole("dialog", { name: /create logicalfunction/i })).toBeNull();
     });
 
+    // With only 1 LogicalFunction, clicking Milestone 5 still opens Create LogicalFunction
+    fireEvent.click(within(guide).getByTestId("setup-step-logical"));
+    const fnModal2 = screen.getByRole("dialog", { name: /create logicalfunction/i });
+    fireEvent.change(within(fnModal2).getByLabelText(/^id$/i), {
+      target: { value: "fn-actuate" },
+    });
+    fireEvent.change(within(fnModal2).getByLabelText(/^name$/i), {
+      target: { value: "Actuate" },
+    });
+    fireEvent.click(within(fnModal2).getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /create logicalfunction/i })).toBeNull();
+    });
+
+    // Now with 2 LogicalFunctions, clicking Milestone 5 opens Create Interface
     fireEvent.click(within(guide).getByTestId("setup-step-logical"));
     const ifModal = screen.getByRole("dialog", { name: /create interface/i });
     fireEvent.change(within(ifModal).getByLabelText(/^id$/i), {
@@ -367,7 +386,7 @@ describe("Live BundleModel-derived Setup Guide", () => {
     fireEvent.change(within(ifModal).getByLabelText(/^producer$/i), {
       target: { value: "fn-control" },
     });
-    fireEvent.change(within(ifModal).getByLabelText(/^avg_mbps$/i), {
+    fireEvent.change(within(ifModal).getByLabelText(/avg_mbps/i), {
       target: { value: "1" },
     });
     fireEvent.click(within(ifModal).getByRole("button", { name: /^create$/i }));
@@ -455,8 +474,48 @@ it("collapses Setup Guide to live progress and expands without dismissal", async
   fireEvent.click(await screen.findByRole("button", { name: "Setup Guide" }));
   fireEvent.click(screen.getByRole("button", { name: "Collapse Setup Guide" }));
   expect(screen.queryByTestId("setup-step-nodes")).toBeNull();
-  const bar = screen.getByRole("button", { name: /Setup Guide · 2\/7 complete · Next: Physical Nodes/ });
+  const bar = screen.getByRole("button", { name: /Setup Guide · 1\/7 complete · Next: Physical Nodes/ });
   expect(bar.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(bar);
   expect(screen.getByTestId("setup-step-nodes")).toBeTruthy();
+});
+
+it("keeps + Interface quick action on Logical step with 1 function and reveals Diagnostics in Budget dock when clicking Milestone 7", async () => {
+  const bundle = createFixtureBundle();
+  bundle.model.functions = [bundle.model.functions[0]];
+  const { backend } = createStatefulGuideBackend(bundle, "/tmp/diag-reveal");
+  backend.getInitialProjectPath = async () => "/tmp/diag-reveal";
+  render(<App backend={backend} />);
+
+  await screen.findByRole("heading", { name: bundle.project.name });
+  fireEvent.click(screen.getByRole("button", { name: "Setup Guide" }));
+  const guide = screen.getByTestId("setup-guide");
+
+  // With 1 LogicalFunction, + Interface quick action opens Create Interface directly
+  fireEvent.click(within(guide).getByRole("button", { name: "+ Interface" }));
+  expect(screen.getByRole("dialog", { name: /create interface/i })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+
+  // Select an entity (switches right dock to Inspector) and collapse the Details dock
+  const explorer = within(screen.getByTestId("search-results"));
+  fireEvent.click(explorer.getByText("node-ccu", { selector: ".arction-mono" }));
+  expect(screen.getByTestId("entity-inspector")).toBeTruthy();
+  const detailsToggle = screen.getByRole("button", { name: "Details" });
+  fireEvent.click(detailsToggle);
+  expect(detailsToggle.getAttribute("aria-expanded")).toBe("false");
+
+  // Spy on scrollIntoView on the diagnostics section
+  const diagnosticsEl = screen.getByTestId("diagnostics-section");
+  const scrollIntoView = vi.fn();
+  diagnosticsEl.scrollIntoView = scrollIntoView;
+
+  // Click Milestone 7 (Zero Errors): expands Details dock, switches to Budget, and scrolls to Diagnostics
+  fireEvent.click(within(guide).getByTestId("setup-step-validation"));
+  await waitFor(() => {
+    expect(detailsToggle.getAttribute("aria-expanded")).toBe("true");
+  });
+  expect(
+    screen.getByRole("button", { name: "Budget" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(scrollIntoView).toHaveBeenCalled();
 });

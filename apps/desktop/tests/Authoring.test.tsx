@@ -447,11 +447,14 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     const explorer = within(await screen.findByTestId("search-results"));
     fireEvent.click(explorer.getByRole("button", { name: /alloc-perception/ }));
     const form = () => within(screen.getByTestId("entity-authoring-form"));
-    const change = (label: string, value: string) =>
-      fireEvent.change(form().getByLabelText(label), { target: { value } });
+    const change = (label: string | RegExp, value: string) =>
+      fireEvent.change(
+        form().getByLabelText(typeof label === "string" ? new RegExp(`\\b${label}\\b`, "i") : label),
+        { target: { value } },
+      );
     const save = () => fireEvent.click(form().getByText("Save Changes"));
     change("node", "node-front-radar");
-    expect((form().getByLabelText("partition") as HTMLSelectElement).value).toBe("part-radar");
+    expect((form().getByLabelText(/\bpartition\b/i) as HTMLSelectElement).value).toBe("part-radar");
     expect(form().queryByText(/ADAS SoC/)).toBeNull();
     save();
     await screen.findByText("Saved minimal YAML diff.");
@@ -481,8 +484,13 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       fireEvent.click(explorer.getByText(id, { selector: ".arction-mono" }));
       return within(screen.getByTestId("entity-authoring-form"));
     };
-    const change = (label: string, value: string) =>
-      fireEvent.change(within(screen.getByTestId("entity-authoring-form")).getByLabelText(label), { target: { value } });
+    const change = (label: string | RegExp, value: string) =>
+      fireEvent.change(
+        within(screen.getByTestId("entity-authoring-form")).getByLabelText(
+          typeof label === "string" ? (label.includes("(") ? label : new RegExp(`\\b${label}\\b`, "i")) : label,
+        ),
+        { target: { value } },
+      );
     const save = () => fireEvent.click(screen.getByText("Save Changes"));
     open("node-ccu");
     expect(screen.getByRole("button", { name: /^delete$/i })).toBeTruthy();
@@ -700,7 +708,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
     fireEvent.click(within(powerDialog).getByRole("checkbox", { name: /node-ccu/ }));
     fireEvent.click(within(powerDialog).getByRole("checkbox", { name: /node-front-radar/ }));
-    fireEvent.change(within(powerDialog).getByLabelText(/^max_current_a$/i), {
+    fireEvent.change(within(powerDialog).getByLabelText(/Max Current \(A\)/i), {
       target: { value: "5" },
     });
     fireEvent.click(
@@ -1168,7 +1176,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     const chForm = within(screen.getByTestId("entity-authoring-form"));
     expect((chForm.getByRole("checkbox", { name: /node-deleted-target/ }) as HTMLInputElement).checked).toBe(true);
 
-    fireEvent.change(chForm.getByLabelText("share_ratio"), { target: { value: "0" } });
+    fireEvent.change(chForm.getByLabelText(/share_ratio/i), { target: { value: "0" } });
     fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
     await waitFor(() => {
       expect(patchEntityFields).toHaveBeenCalledWith("ch-ccu", [
@@ -1177,14 +1185,14 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     });
 
     // Negative share_ratio is still rejected
-    fireEvent.change(chForm.getByLabelText("share_ratio"), { target: { value: "-0.1" } });
+    fireEvent.change(chForm.getByLabelText(/share_ratio/i), { target: { value: "-0.1" } });
     fireEvent.click(chForm.getByRole("button", { name: /save changes/i }));
     expect(chForm.getByRole("alert").textContent).toMatch(/share_ratio/i);
 
     // 2) Interface with dangling producer preserves it in the dropdown and allows saving an unrelated name edit
     fireEvent.click(explorer.getByText("if-objects", { selector: ".arction-mono" }));
     const ifForm = within(screen.getByTestId("entity-authoring-form"));
-    const producerSelect = ifForm.getByLabelText("producer") as HTMLSelectElement;
+    const producerSelect = ifForm.getByLabelText(/^producer$/i) as HTMLSelectElement;
     expect(producerSelect.value).toBe("fn-deleted-producer");
     expect(Array.from(producerSelect.options).some((o) => o.value === "fn-deleted-producer")).toBe(true);
 
@@ -1282,13 +1290,13 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(nodeDialog).getByLabelText(/^kind$/i), {
       target: { value: "zone_controller" },
     });
-    fireEvent.change(within(nodeDialog).getByLabelText(/^voltage_v$/i), {
+    fireEvent.change(within(nodeDialog).getByLabelText(/voltage_v/i), {
       target: { value: "12" },
     });
     fireEvent.change(within(nodeDialog).getByLabelText(/^power_w \(normal\)$/i), {
       target: { value: "18.5" },
     });
-    fireEvent.change(within(nodeDialog).getByLabelText(/^cpu_cores$/i), {
+    fireEvent.change(within(nodeDialog).getByLabelText(/cpu_cores/i), {
       target: { value: "4" },
     });
     fireEvent.click(within(nodeDialog).getByRole("button", { name: /^create$/i }));
@@ -1307,8 +1315,8 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       );
     });
 
-    // 2) Communication view: create a Network
-    fireEvent.click(screen.getByRole("button", { name: /\+ add network/i }));
+    // 2) Communication view: create a Bus Network
+    fireEvent.click(screen.getByRole("button", { name: /\+ add bus network/i }));
     const netDialog = screen.getByRole("dialog", { name: /create network/i });
     fireEvent.change(within(netDialog).getByLabelText(/^id$/i), {
       target: { value: "net-canfd-rear" },
@@ -1338,7 +1346,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(techSelect, {
       target: { value: "can_fd" },
     });
-    fireEvent.change(within(netDialog).getByLabelText(/^max_bandwidth_mbps$/i), {
+    fireEvent.change(within(netDialog).getByLabelText(/max_bandwidth_mbps/i), {
       target: { value: "5" },
     });
     fireEvent.click(within(netDialog).getByRole("button", { name: /^create$/i }));
@@ -1365,10 +1373,10 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(railDialog).getByLabelText(/^name$/i), {
       target: { value: "48V Secondary Rail" },
     });
-    fireEvent.change(within(railDialog).getByLabelText(/^voltage_v$/i), {
+    fireEvent.change(within(railDialog).getByLabelText(/voltage_v/i), {
       target: { value: "48" },
     });
-    fireEvent.change(within(railDialog).getByLabelText(/^max_current_a$/i), {
+    fireEvent.change(within(railDialog).getByLabelText(/Max Current \(A\)/i), {
       target: { value: "60" },
     });
     fireEvent.change(within(railDialog).getByLabelText(/^max_current_a \(normal\)$/i), {
@@ -1399,7 +1407,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(fnDialog).getByLabelText(/^name$/i), {
       target: { value: "Exterior Lighting Control" },
     });
-    fireEvent.change(within(fnDialog).getByLabelText(/^cpu_cores$/i), {
+    fireEvent.change(within(fnDialog).getByLabelText(/cpu_cores/i), {
       target: { value: "1.5" },
     });
     fireEvent.click(within(fnDialog).getByRole("button", { name: /^create$/i }));
@@ -1425,7 +1433,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(teamDialog).getByLabelText(/^name$/i), {
       target: { value: "Body Electronics Team" },
     });
-    fireEvent.change(within(teamDialog).getByLabelText(/^github_team$/i), {
+    fireEvent.change(within(teamDialog).getByLabelText(/github_team/i), {
       target: { value: "@org/body-ee" },
     });
     fireEvent.click(within(teamDialog).getByRole("button", { name: /^create$/i }));
@@ -1451,7 +1459,7 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(within(domainDialog).getByLabelText(/^name$/i), {
       target: { value: "Body" },
     });
-    fireEvent.change(within(domainDialog).getByLabelText(/^default_owner$/i), {
+    fireEvent.change(within(domainDialog).getByLabelText(/default_owner/i), {
       target: { value: "team-adas" },
     });
     fireEvent.click(within(domainDialog).getByRole("button", { name: /^create$/i }));

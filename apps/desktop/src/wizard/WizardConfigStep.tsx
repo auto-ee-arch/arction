@@ -1,15 +1,16 @@
-import type { Dispatch, SetStateAction } from "react";
-import type {
-  BudgetDimension,
-  CompanionFilesDraft,
-  InitWizardState,
+import { useState, type Dispatch, type SetStateAction } from "react";
+import {
+  removePowerModeInState,
+  renamePowerModeInState,
+  type BudgetDimension,
+  type CompanionFilesDraft,
+  type InitWizardState,
 } from "../initWizardState";
-
-const BUDGET_ROWS: ReadonlyArray<{ key: BudgetDimension; label: string }> = [
-  { key: "network", label: "Network" },
-  { key: "power", label: "Power" },
-  { key: "compute", label: "Compute" },
-];
+import {
+  BUDGET_DIMENSIONS,
+  DEFAULT_BUDGET_THRESHOLDS,
+  validateConfigStep,
+} from "./wizardValidation";
 
 export interface WizardConfigStepProps {
   state: InitWizardState;
@@ -17,6 +18,11 @@ export interface WizardConfigStepProps {
 }
 
 export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
+  const [modeThresholdsOpen, setModeThresholdsOpen] = useState(
+    () => Object.keys(state.powerModeBudgets).length > 0,
+  );
+  const validation = validateConfigStep(state);
+
   const updateBudget = (
     dim: BudgetDimension,
     bound: "warn" | "err",
@@ -31,12 +37,37 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
     }));
   };
 
+  const updatePowerModeBudget = (
+    mode: string,
+    bound: "warn" | "err",
+    value: string,
+  ) => {
+    setState((prev) => {
+      const current = prev.powerModeBudgets[mode] ?? { warn: "", err: "" };
+      const nextDraft = { ...current, [bound]: value };
+      const nextModes = { ...prev.powerModeBudgets };
+      if (!nextDraft.warn.trim() && !nextDraft.err.trim()) {
+        delete nextModes[mode];
+      } else {
+        nextModes[mode] = nextDraft;
+      }
+      return {
+        ...prev,
+        powerModeBudgets: nextModes,
+      };
+    });
+  };
+
   const toggleCompanion = (key: keyof CompanionFilesDraft, checked: boolean) => {
     setState((prev) => ({
       ...prev,
       companionFiles: { ...prev.companionFiles, [key]: checked },
     }));
   };
+
+  const declaredModes = state.powerModes
+    .map((m) => m.trim())
+    .filter((m, i, arr) => m.length > 0 && arr.indexOf(m) === i);
 
   return (
     <div className="arction-wizard-section">
@@ -60,14 +91,15 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
           <div key={idx} className="arction-wizard-mode-chip">
             <input
               aria-label={`PowerMode ${idx + 1}`}
+              aria-invalid={validation.invalidPowerModes.has(idx) || undefined}
+              className={
+                validation.invalidPowerModes.has(idx)
+                  ? "arction-wizard-input--invalid"
+                  : undefined
+              }
               value={mode}
               onChange={(e) =>
-                setState((prev) => ({
-                  ...prev,
-                  powerModes: prev.powerModes.map((m, i) =>
-                    i === idx ? e.target.value : m,
-                  ),
-                }))
+                setState((prev) => renamePowerModeInState(prev, idx, e.target.value))
               }
             />
             <button
@@ -75,12 +107,7 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
               className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
               aria-label={`Remove PowerMode ${mode || idx + 1}`}
               disabled={state.powerModes.length <= 1}
-              onClick={() =>
-                setState((prev) => ({
-                  ...prev,
-                  powerModes: prev.powerModes.filter((_, i) => i !== idx),
-                }))
-              }
+              onClick={() => setState((prev) => removePowerModeInState(prev, idx))}
             >
               ×
             </button>
@@ -90,31 +117,115 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
 
       <h4>Budget Thresholds (%)</h4>
       <div className="arction-wizard-grid-2">
-        {BUDGET_ROWS.flatMap(({ key, label }) => [
-          <label key={`${key}-warn`} className="arction-authoring-field">
-            <span className="arction-authoring-field__label">
-              {label} Warning (%)
-            </span>
-            <input
-              type="number"
-              aria-label={`${label} Warning (%)`}
-              value={state.budgets[key].warn}
-              onChange={(e) => updateBudget(key, "warn", e.target.value)}
-            />
-          </label>,
-          <label key={`${key}-err`} className="arction-authoring-field">
-            <span className="arction-authoring-field__label">
-              {label} Error (%)
-            </span>
-            <input
-              type="number"
-              aria-label={`${label} Error (%)`}
-              value={state.budgets[key].err}
-              onChange={(e) => updateBudget(key, "err", e.target.value)}
-            />
-          </label>,
-        ])}
+        {BUDGET_DIMENSIONS.flatMap(({ key, label }) => {
+          const invalid = validation.invalidBudgets.has(key);
+          return [
+            <label key={`${key}-warn`} className="arction-authoring-field">
+              <span className="arction-authoring-field__label">
+                {label} Warning (%)
+              </span>
+              <input
+                type="number"
+                aria-label={`${label} Warning (%)`}
+                aria-invalid={invalid || undefined}
+                className={invalid ? "arction-wizard-input--invalid" : undefined}
+                value={state.budgets[key].warn}
+                onChange={(e) => updateBudget(key, "warn", e.target.value)}
+              />
+            </label>,
+            <label key={`${key}-err`} className="arction-authoring-field">
+              <span className="arction-authoring-field__label">
+                {label} Error (%)
+              </span>
+              <input
+                type="number"
+                aria-label={`${label} Error (%)`}
+                aria-invalid={invalid || undefined}
+                className={invalid ? "arction-wizard-input--invalid" : undefined}
+                value={state.budgets[key].err}
+                onChange={(e) => updateBudget(key, "err", e.target.value)}
+              />
+            </label>,
+          ];
+        })}
       </div>
+
+      <div className="arction-wizard-collapsible">
+        <button
+          type="button"
+          className="arction-wizard-collapsible__toggle"
+          aria-expanded={modeThresholdsOpen}
+          onClick={() => setModeThresholdsOpen((prev) => !prev)}
+        >
+          <span>{modeThresholdsOpen ? "▾" : "▸"} Per-PowerMode Thresholds (Optional)</span>
+          <span className="arction-muted">
+            <code>budgets.power.modes</code>
+          </span>
+        </button>
+        {modeThresholdsOpen && (
+          <div className="arction-wizard-collapsible__body">
+            <p className="arction-muted">
+              Override Power Warning/Error thresholds for specific PowerModes
+              (e.g., tighter <code>sleep</code> dark-current limits). Leave blank
+              to inherit global Power thresholds.
+            </p>
+            <div className="arction-wizard-mode-thresholds">
+              <div className="arction-wizard-mode-threshold-row arction-wizard-col-headers">
+                <span>PowerMode</span>
+                <span>Warning (%)</span>
+                <span>Error (%)</span>
+              </div>
+              {declaredModes.map((mode) => {
+                const draft = state.powerModeBudgets[mode] ?? { warn: "", err: "" };
+                const invalid = validation.invalidPowerModeBudgets.has(mode);
+                return (
+                  <div key={mode} className="arction-wizard-mode-threshold-row">
+                    <span className="arction-mono">{mode}</span>
+                    <input
+                      type="number"
+                      aria-label={`${mode} Warning (%)`}
+                      aria-invalid={invalid || undefined}
+                      className={invalid ? "arction-wizard-input--invalid" : undefined}
+                      placeholder={
+                        state.budgets.power.warn ||
+                        String(DEFAULT_BUDGET_THRESHOLDS.power[0])
+                      }
+                      value={draft.warn}
+                      onChange={(e) =>
+                        updatePowerModeBudget(mode, "warn", e.target.value)
+                      }
+                    />
+                    <input
+                      type="number"
+                      aria-label={`${mode} Error (%)`}
+                      aria-invalid={invalid || undefined}
+                      className={invalid ? "arction-wizard-input--invalid" : undefined}
+                      placeholder={
+                        state.budgets.power.err ||
+                        String(DEFAULT_BUDGET_THRESHOLDS.power[1])
+                      }
+                      value={draft.err}
+                      onChange={(e) =>
+                        updatePowerModeBudget(mode, "err", e.target.value)
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {validation.errors.length > 0 && (
+        <div className="arction-authoring-error" role="alert">
+          <ul className="arction-wizard-list">
+            {validation.errors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <h4>Companion Files</h4>
       <div className="arction-wizard-checkbox-list">

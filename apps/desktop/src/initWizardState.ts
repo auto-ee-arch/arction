@@ -8,6 +8,19 @@ import type {
   InitTeamInput,
   InitTemplate,
 } from "./ipc";
+import { DEFAULT_BUDGET_THRESHOLDS } from "./wizard/wizardValidation";
+
+export {
+  BUDGET_DIMENSIONS,
+  DEFAULT_BUDGET_THRESHOLDS,
+  isPlaceholderOrgHandle,
+  isValidGithubHandle,
+  isValidSlugId,
+  validateConfigStep,
+  validateGovernanceStep,
+  type ConfigValidation,
+  type GovernanceValidation,
+} from "./wizard/wizardValidation";
 
 export const WIZARD_STEPS = [
   { id: 1, title: "Basics & Location" },
@@ -88,11 +101,65 @@ export interface InitWizardState {
   domainsCustomized: boolean;
   powerModes: string[];
   budgets: Record<BudgetDimension, BudgetThresholdDraft>;
+  powerModeBudgets: Record<string, BudgetThresholdDraft>;
   companionFiles: CompanionFilesDraft;
   nodes: WizardNodeDraft[];
   networks: WizardNetworkDraft[];
   powerRails: WizardPowerRailDraft[];
   backboneCustomized: boolean;
+}
+
+export const NON_COMPUTE_NODE_KINDS: ReadonlySet<NodeKind> = new Set<NodeKind>([
+  "switch",
+  "pdu",
+  "sensor",
+  "actuator",
+]);
+
+export function isNonComputeNodeKind(kind: NodeKind): boolean {
+  return NON_COMPUTE_NODE_KINDS.has(kind);
+}
+
+export function renamePowerModeInState(
+  prev: InitWizardState,
+  idx: number,
+  nextName: string,
+): InitWizardState {
+  const oldName = prev.powerModes[idx]?.trim();
+  const powerModes = prev.powerModes.map((m, i) => (i === idx ? nextName : m));
+  const nextTrimmed = nextName.trim();
+  if (!oldName || oldName === nextTrimmed || !(oldName in prev.powerModeBudgets)) {
+    return { ...prev, powerModes };
+  }
+  const oldStillPresent = powerModes.some((m) => m.trim() === oldName);
+  if (oldStillPresent) {
+    return { ...prev, powerModes };
+  }
+  const nextModeBudgets = { ...prev.powerModeBudgets };
+  const existing = nextModeBudgets[oldName];
+  delete nextModeBudgets[oldName];
+  if (nextTrimmed && !(nextTrimmed in nextModeBudgets)) {
+    nextModeBudgets[nextTrimmed] = existing;
+  }
+  return { ...prev, powerModes, powerModeBudgets: nextModeBudgets };
+}
+
+export function removePowerModeInState(
+  prev: InitWizardState,
+  idx: number,
+): InitWizardState {
+  const removed = prev.powerModes[idx]?.trim();
+  const powerModes = prev.powerModes.filter((_, i) => i !== idx);
+  if (
+    !removed ||
+    !(removed in prev.powerModeBudgets) ||
+    powerModes.some((m) => m.trim() === removed)
+  ) {
+    return { ...prev, powerModes };
+  }
+  const nextModeBudgets = { ...prev.powerModeBudgets };
+  delete nextModeBudgets[removed];
+  return { ...prev, powerModes, powerModeBudgets: nextModeBudgets };
 }
 
 export const VEHICLE_DOMAIN_PRESETS: ReadonlyArray<{
@@ -271,6 +338,78 @@ export function defaultMinimalPowerRails(defaultDomain: string): WizardPowerRail
   ];
 }
 
+export function shouldConfirmBlankTemplateSwitch(
+  state: InitWizardState,
+  nextTemplate: InitTemplate,
+): boolean {
+  const hasBackboneEntities =
+    state.nodes.length > 0 ||
+    state.networks.length > 0 ||
+    state.powerRails.length > 0;
+  return (
+    state.template === "minimal" &&
+    nextTemplate === "blank" &&
+    state.backboneCustomized &&
+    hasBackboneEntities
+  );
+}
+
+export function applyTemplateSelection(
+  prev: InitWizardState,
+  template: InitTemplate,
+  blankMode?: "clear" | "keep",
+): InitWizardState {
+  if (template === "blank" && blankMode === "clear") {
+    return {
+      ...prev,
+      template: "blank",
+      nodes: [],
+      networks: [],
+      powerRails: [],
+      backboneCustomized: false,
+    };
+  }
+  if (template === "blank" && blankMode === "keep") {
+    return { ...prev, template: "blank" };
+  }
+  if (prev.template === template) return prev;
+  const defaultDomain = prev.domains[0]?.id ?? "domain-platform";
+  if (prev.backboneCustomized) {
+    return { ...prev, template };
+  }
+  return {
+    ...prev,
+    template,
+    nodes: template === "minimal" ? defaultMinimalNodes(defaultDomain) : [],
+    networks: template === "minimal" ? defaultMinimalNetworks(defaultDomain) : [],
+    powerRails: template === "minimal" ? defaultMinimalPowerRails(defaultDomain) : [],
+  };
+}
+
+export function isWizardStateDirty(
+  current: InitWizardState,
+  initial: InitWizardState,
+): boolean {
+  const semanticSnapshot = (s: InitWizardState) => ({
+    targetDir: s.targetDir,
+    subfolder: s.subfolder,
+    projectName: s.projectName,
+    projectId: s.projectId,
+    description: s.description,
+    template: s.template,
+    teams: s.teams,
+    domains: s.domains,
+    powerModes: s.powerModes,
+    budgets: s.budgets,
+    powerModeBudgets: s.powerModeBudgets,
+    companionFiles: s.companionFiles,
+    nodes: s.nodes,
+    networks: s.networks,
+    powerRails: s.powerRails,
+  });
+  return JSON.stringify(semanticSnapshot(current)) !== JSON.stringify(semanticSnapshot(initial));
+}
+
 export function createInitialWizardState(): InitWizardState {
   const defaultDomain = "domain-platform";
   return {
@@ -299,10 +438,20 @@ export function createInitialWizardState(): InitWizardState {
     domainsCustomized: false,
     powerModes: ["sleep", "standby", "normal", "peak"],
     budgets: {
-      network: { warn: "70", err: "85" },
-      power: { warn: "80", err: "95" },
-      compute: { warn: "80", err: "95" },
+      network: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.network[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.network[1]),
+      },
+      power: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.power[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.power[1]),
+      },
+      compute: {
+        warn: String(DEFAULT_BUDGET_THRESHOLDS.compute[0]),
+        err: String(DEFAULT_BUDGET_THRESHOLDS.compute[1]),
+      },
     },
+    powerModeBudgets: {},
     companionFiles: {
       schemas: true,
       codeowners: true,
@@ -443,11 +592,9 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
     : undefined;
 
   const validDomainIds = new Set(state.domains.map((d) => d.id.trim()).filter(Boolean));
-  const fallbackDomain = state.domains[0]?.id.trim() || null;
   const resolveEntityDomain = (raw: string): string | null => {
     const trimmed = raw.trim();
-    if (trimmed && validDomainIds.has(trimmed)) return trimmed;
-    return fallbackDomain;
+    return trimmed && validDomainIds.has(trimmed) ? trimmed : null;
   };
 
   let nodes: InitNodeInput[] | undefined;
@@ -496,6 +643,20 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
     }));
   }
 
+  const powerModeThresholds: Record<
+    string,
+    { warning_pct: number | null; error_pct: number | null }
+  > = {};
+  for (const mode of powerModes) {
+    const draft = state.powerModeBudgets[mode];
+    if (!draft) continue;
+    const warning_pct = parseOptionalNumber(draft.warn);
+    const error_pct = parseOptionalNumber(draft.err);
+    if (warning_pct !== null || error_pct !== null) {
+      powerModeThresholds[mode] = { warning_pct, error_pct };
+    }
+  }
+
   return {
     target_dir: targetDir,
     template: state.template,
@@ -513,6 +674,9 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
       power: {
         warning_pct: parseOptionalNumber(state.budgets.power.warn),
         error_pct: parseOptionalNumber(state.budgets.power.err),
+        ...(Object.keys(powerModeThresholds).length > 0
+          ? { modes: powerModeThresholds }
+          : {}),
       },
       compute: {
         warning_pct: parseOptionalNumber(state.budgets.compute.warn),

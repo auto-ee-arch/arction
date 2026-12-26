@@ -9,11 +9,13 @@ import {
   portPhyOptions,
   portTechnologyOptions,
 } from "./communicationCatalog";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import {
   duplicatePort,
   generateBatchPorts,
   nextPortNumber,
   parsePorts,
+  portsEqual,
   updatePortField,
 } from "./portHelpers";
 
@@ -72,6 +74,15 @@ export function ManagePortsModal({
   const [submitting, setSubmitting] = useState(false);
 
   const isBusy = busy || submitting;
+  const isDirty = useMemo(
+    () => !portsEqual(draftPorts, initialDraftPorts),
+    [draftPorts, initialDraftPorts],
+  );
+  const closeGuard = useModalCloseGuard({
+    isDirty,
+    busy: isBusy,
+    onClose,
+  });
   const batchPhyOptions = phyStandardsForTechnology(batchForm.technology);
 
   const savedPortById = useMemo(() => {
@@ -207,11 +218,18 @@ export function ManagePortsModal({
             className="arction-inspector__close"
             aria-label="Close port manager"
             disabled={isBusy}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             ×
           </button>
         </div>
+
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={isBusy}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
 
         <section className="arction-ports-batch" aria-label="Batch Add Ports">
           <div className="arction-ports-batch__title">Batch Add Ports</div>
@@ -342,12 +360,12 @@ export function ManagePortsModal({
           ) : (
             <>
               <div className="arction-ports-table-row arction-table-modal__headers">
-                <span>ID</span>
-                <span>Name</span>
-                <span>Technology</span>
-                <span>PHY</span>
-                <span>Max BW (Mbps)</span>
-                <span>Description</span>
+                <span title="YAML field: id" data-yaml-key="id">ID</span>
+                <span title="YAML field: name" data-yaml-key="name">Name</span>
+                <span title="YAML field: technology" data-yaml-key="technology">Technology</span>
+                <span title="YAML field: phy" data-yaml-key="phy">PHY</span>
+                <span title="YAML field: max_bandwidth_mbps" data-yaml-key="max_bandwidth_mbps">Max BW (Mbps)</span>
+                <span title="YAML field: description" data-yaml-key="description">Description</span>
                 <span aria-hidden="true" />
               </div>
               {draftPorts.map((port, idx) => {

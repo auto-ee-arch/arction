@@ -70,6 +70,7 @@ export interface ArctionShellProps {
   bottomPane?: ReactNode;
   selectedEntityId?: string | null;
   onSelectedEntityChange?: (entityId: string | null) => void;
+  revealDiagnosticsRequest?: number;
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   onSaveNodeLayouts?: (
@@ -97,6 +98,7 @@ export function ArctionShell({
   bottomPane,
   selectedEntityId: controlledSelectedEntityId,
   onSelectedEntityChange,
+  revealDiagnosticsRequest = 0,
   renderViewToolbarActions,
   renderInspectorAuthoring,
   onSaveNodeLayouts,
@@ -172,6 +174,13 @@ export function ArctionShell({
       setShowBudget(false);
     }
   }, [effectiveSelectedEntityId]);
+
+  useEffect(() => {
+    if (revealDiagnosticsRequest > 0) {
+      setDockOpen(true);
+      setShowBudget(true);
+    }
+  }, [revealDiagnosticsRequest]);
 
   const effectiveSelectedDomain = useMemo(() => {
     if (!selectedDomain || !model) {
@@ -427,6 +436,8 @@ export function ArctionShell({
               model={model}
               powerMode={activePowerMode}
               onPowerModeChange={handlePowerModeChange}
+              diagnosticsScrollRequest={revealDiagnosticsRequest}
+              visible={dockOpen && (!effectiveSelectedEntityId || showBudget)}
             />
           </div>
         </div>

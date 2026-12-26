@@ -565,9 +565,9 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       const modal = await dialog.boundingBox();
       expect(modal!.y).toBeGreaterThanOrEqual(0);
       expect(modal!.y + modal!.height).toBeLessThanOrEqual(900);
-      await dialog.getByLabel("id", { exact: true }).fill("if-trajectory");
-      await dialog.getByLabel("name", { exact: true }).fill("Planned Trajectory");
-      expect(await dialog.getByLabel("producer", { exact: true }).inputValue()).toBe("fn-planning");
+      await dialog.getByLabel("ID", { exact: true }).fill("if-trajectory");
+      await dialog.getByLabel("Name", { exact: true }).fill("Planned Trajectory");
+      expect(await dialog.getByLabel("Producer", { exact: true }).inputValue()).toBe("fn-planning");
       expect(await dialog.getByRole("checkbox", { name: /fn-perception/ }).isChecked()).toBe(true);
       await dialog.getByLabel("kind").selectOption("signal");
       await dialog.getByLabel("overhead_factor").fill("0.5");
@@ -671,7 +671,8 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
       const node = (id: string) => page.getByTestId(`rf-node-${id}`);
       const modalFor = (name: string) => page.getByRole("dialog", { name: `Create ${name}` });
-      const field = (name: string) => page.getByRole("dialog").getByLabel(name, { exact: true });
+      const field = (name: string) =>
+        page.getByRole("dialog").getByLabel(new RegExp(`\\b${name}\\b`, "i"));
       const submit = async (id: string, name?: string) => {
         await field("id").fill(id);
         if (name) await field("name").fill(name);
@@ -912,10 +913,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(powerDiff.match(/^@@ /gm)?.length).toBe(1);
 
       // 5) Unsaved form draft survives PowerMode switch & external reload with explicit disk-changed banner
-      await form.getByLabel("name", { exact: true }).fill("CCU Unsaved Draft");
+      await form.getByLabel("Name", { exact: true }).fill("CCU Unsaved Draft");
       await page.getByRole("tab", { name: "Power Topology" }).click();
       await page.locator(".arction-subbar select").selectOption("sleep");
-      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
+      expect(await form.getByLabel("Name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
       fs.writeFileSync(
         nodesPath,
         afterPowerSwitch.replace("Central Compute Unit", "CCU External Edit"),
@@ -923,9 +924,9 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByLabel("Project actions").selectOption("reload");
       const diskNotice = form.getByTestId("authoring-disk-changed-notice");
       await diskNotice.waitFor();
-      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
+      expect(await form.getByLabel("Name", { exact: true }).inputValue()).toBe("CCU Unsaved Draft");
       await diskNotice.getByRole("button", { name: "Reload from Disk" }).click();
-      expect(await form.getByLabel("name", { exact: true }).inputValue()).toBe("CCU External Edit");
+      expect(await form.getByLabel("Name", { exact: true }).inputValue()).toBe("CCU External Edit");
 
       // 6) Cold-standby share_ratio: 0 saves cleanly on PowerChannel
       await page
@@ -942,8 +943,8 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         .getByTestId("search-results")
         .getByRole("button", { name: /Object List/i })
         .click();
-      expect(await form.getByLabel("producer", { exact: true }).inputValue()).toBe("fn-missing-producer");
-      await form.getByLabel("name", { exact: true }).fill("Object List Renamed");
+      expect(await form.getByLabel("Producer", { exact: true }).inputValue()).toBe("fn-missing-producer");
+      await form.getByLabel("Name", { exact: true }).fill("Object List Renamed");
       await form.getByRole("button", { name: "Save Changes" }).click();
       await form.getByText("Saved minimal YAML diff.").waitFor();
       const updatedAdas = fs.readFileSync(adasPath, "utf-8");
@@ -1100,7 +1101,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByRole("tab", { name: "Allocation & Load" }).click();
       await page.getByRole("button", { name: "+ Add InterfaceRoute" }).click();
       const routeDialog = page.getByRole("dialog", { name: "Create InterfaceRoute" });
-      await routeDialog.getByLabel("id", { exact: true }).fill("route-obj-primary");
+      await routeDialog.getByLabel("ID", { exact: true }).fill("route-obj-primary");
       await routeDialog.getByLabel("Add path hop").selectOption("link-path-a");
       await routeDialog.getByRole("button", { name: "+ Add Hop" }).click();
       await routeDialog.getByRole("button", { name: "Create", exact: true }).click();

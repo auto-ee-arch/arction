@@ -127,12 +127,11 @@ describe("Manage ComputePartitions Modal", () => {
       name: /manage compute partitions/i,
     });
 
-    // Accidental backdrop click / Escape do not discard edits
+    // Accidental backdrop click does not discard edits
     const backdrop = container.querySelector(
       ".arction-modal-backdrop",
     ) as HTMLElement;
     fireEvent.click(backdrop);
-    fireEvent.keyDown(window, { key: "Escape" });
     expect(
       screen.getByRole("dialog", { name: /manage compute partitions/i }),
     ).toBeTruthy();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatBandwidthLimit, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
 import {
   getDiagnosticStatus,
@@ -16,6 +16,8 @@ export interface BudgetDashboardProps {
   model: PagesModelBundle;
   powerMode?: string;
   onPowerModeChange?: (mode: string) => void;
+  diagnosticsScrollRequest?: number;
+  visible?: boolean;
 }
 
 function BandwidthBudgetRow({
@@ -65,12 +67,34 @@ export function BudgetDashboard({
   model,
   powerMode,
   onPowerModeChange,
+  diagnosticsScrollRequest = 0,
+  visible = true,
 }: BudgetDashboardProps) {
+  const diagnosticsRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledSeqRef = useRef(0);
   const powerModes = resolvePowerModes(model);
   const defaultMode = powerModes.includes("normal")
     ? "normal"
     : (powerModes[0] ?? "normal");
   const [internalPowerMode, setInternalPowerMode] = useState<string>(defaultMode);
+
+  useEffect(() => {
+    if (diagnosticsScrollRequest === 0) {
+      lastScrolledSeqRef.current = 0;
+      return;
+    }
+    if (
+      visible &&
+      diagnosticsScrollRequest > 0 &&
+      diagnosticsScrollRequest !== lastScrolledSeqRef.current
+    ) {
+      lastScrolledSeqRef.current = diagnosticsScrollRequest;
+      diagnosticsRef.current?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [visible, diagnosticsScrollRequest]);
   const candidateMode = powerMode ?? internalPowerMode;
   const activeMode = powerModes.includes(candidateMode)
     ? candidateMode
@@ -283,7 +307,11 @@ export function BudgetDashboard({
         </ul>
       </div>
 
-      <div className="arction-budget-section" data-testid="diagnostics-section">
+      <div
+        ref={diagnosticsRef}
+        className="arction-budget-section"
+        data-testid="diagnostics-section"
+      >
         <h3>Diagnostics ({model.diagnostics.length})</h3>
         {model.diagnostics.length === 0 ? (
           <p className="arction-muted">No validation errors or warnings.</p>

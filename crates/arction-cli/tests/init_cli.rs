@@ -115,9 +115,16 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     assert_eq!(report["summary"]["entities"]["links"], 1);
     assert_eq!(report["summary"]["entities"]["power_rails"], 1);
     assert_eq!(report["summary"]["entities"]["power_channels"], 1);
-    assert_eq!(report["summary"]["entities"]["functions"], 1);
+    assert_eq!(report["summary"]["entities"]["functions"], 2);
     assert_eq!(report["summary"]["entities"]["interfaces"], 1);
-    assert_eq!(report["summary"]["entities"]["function_allocations"], 1);
+    assert_eq!(report["summary"]["entities"]["function_allocations"], 2);
+    let link_peak = report["budgets"]["network"]["links"]["link-ccu-zone-front"]["peak_mbps"]
+        .as_f64()
+        .expect("starter link peak_mbps");
+    assert!(
+        link_peak > 0.0,
+        "expected non-zero cross-node link bandwidth on link-ccu-zone-front, got {link_peak}"
+    );
 }
 
 #[test]

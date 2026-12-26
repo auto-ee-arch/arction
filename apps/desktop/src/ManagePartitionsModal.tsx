@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import {
   collectOtherEntityIds,
   nextPartitionDraft,
   parsePartitionDrafts,
+  partitionsEqual,
   type PartitionDraft,
 } from "./partitionHelpers";
 
@@ -33,6 +35,15 @@ export function ManagePartitionsModal({
   const [submitting, setSubmitting] = useState(false);
 
   const isBusy = busy || submitting;
+  const isDirty = useMemo(
+    () => !partitionsEqual(drafts, initialDrafts),
+    [drafts, initialDrafts],
+  );
+  const closeGuard = useModalCloseGuard({
+    isDirty,
+    busy: isBusy,
+    onClose,
+  });
 
   const otherEntityIds = useMemo(
     () => collectOtherEntityIds(model, nodeId),
@@ -123,11 +134,18 @@ export function ManagePartitionsModal({
             className="arction-inspector__close"
             aria-label="Close partition manager"
             disabled={isBusy}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             ×
           </button>
         </div>
+
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={isBusy}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
 
         <div className="arction-table-modal__wrap">
           {drafts.length === 0 ? (
@@ -139,13 +157,13 @@ export function ManagePartitionsModal({
           ) : (
             <>
               <div className="arction-partitions-table-row arction-table-modal__headers">
-                <span>ID *</span>
-                <span>Name *</span>
-                <span>CPU (cores)</span>
-                <span>RAM (MB)</span>
-                <span>Flash (MB)</span>
-                <span>NPU (TOPS)</span>
-                <span>Description</span>
+                <span title="YAML field: id" data-yaml-key="id">ID *</span>
+                <span title="YAML field: name" data-yaml-key="name">Name *</span>
+                <span title="YAML field: compute_capacity.cpu_cores" data-yaml-key="cpu_cores">CPU (cores)</span>
+                <span title="YAML field: compute_capacity.ram_mb" data-yaml-key="ram_mb">RAM (MB)</span>
+                <span title="YAML field: compute_capacity.flash_mb" data-yaml-key="flash_mb">Flash (MB)</span>
+                <span title="YAML field: compute_capacity.npu_tops" data-yaml-key="npu_tops">NPU (TOPS)</span>
+                <span title="YAML field: description" data-yaml-key="description">Description</span>
                 <span aria-hidden="true" />
               </div>
               {drafts.map((part, idx) => (
@@ -273,7 +291,7 @@ export function ManagePartitionsModal({
               type="button"
               className="arction-desktop-btn arction-desktop-btn--secondary"
               disabled={isBusy}
-              onClick={onClose}
+              onClick={closeGuard.requestClose}
             >
               Cancel
             </button>

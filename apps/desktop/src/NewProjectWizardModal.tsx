@@ -3,10 +3,8 @@ import {
   WIZARD_STEPS,
   buildInitProjectRequest,
   createInitialWizardState,
-  defaultMinimalNetworks,
-  defaultMinimalNodes,
-  defaultMinimalPowerRails,
   deriveProjectId,
+  isWizardStateDirty,
   resolveTargetDir,
   type InitWizardState,
   type WizardStepId,
@@ -16,8 +14,8 @@ import {
   type DesktopBackend,
   type InitProjectPreview,
   type InitProjectRequest,
-  type InitTemplate,
 } from "./ipc";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import { WizardBackboneStep } from "./wizard/WizardBackboneStep";
 import { WizardBasicsStep } from "./wizard/WizardBasicsStep";
 import { WizardConfigStep } from "./wizard/WizardConfigStep";
@@ -41,14 +39,31 @@ export function NewProjectWizardModal({
   onCreateProject,
   onClose,
 }: NewProjectWizardModalProps) {
+  const initialStateRef = useRef<InitWizardState | null>(null);
+  if (initialStateRef.current === null) {
+    initialStateRef.current = createInitialWizardState();
+  }
   const [step, setStep] = useState<WizardStepId>(1);
-  const [state, setState] = useState<InitWizardState>(createInitialWizardState);
+  const [state, setState] = useState<InitWizardState>(
+    () => initialStateRef.current!,
+  );
   const [preview, setPreview] = useState<InitProjectPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [browseError, setBrowseError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const previewSeqRef = useRef(0);
+
+  const isDirty = useMemo(
+    () => isWizardStateDirty(state, initialStateRef.current!),
+    [state],
+  );
+  const closeGuard = useModalCloseGuard({
+    isDirty,
+    busy: creating,
+    onClose,
+  });
 
   const resolvedTargetDir = useMemo(
     () => resolveTargetDir(state.targetDir, state.subfolder),
@@ -89,6 +104,7 @@ export function NewProjectWizardModal({
   }, [step, requestPayload, runPreview]);
 
   const handleBrowse = async () => {
+    setBrowseError(null);
     try {
       const picked = await backend.pickProjectDirectory();
       if (picked) {
@@ -98,25 +114,8 @@ export function NewProjectWizardModal({
         });
       }
     } catch (err: unknown) {
-      setCreateError(formatDesktopError(err).message);
+      setBrowseError(formatDesktopError(err).message);
     }
-  };
-
-  const handleTemplateChange = (template: InitTemplate) => {
-    setState((prev) => {
-      if (prev.template === template) return prev;
-      const defaultDomain = prev.domains[0]?.id ?? "domain-platform";
-      if (prev.backboneCustomized) {
-        return { ...prev, template };
-      }
-      return {
-        ...prev,
-        template,
-        nodes: template === "minimal" ? defaultMinimalNodes(defaultDomain) : [],
-        networks: template === "minimal" ? defaultMinimalNetworks(defaultDomain) : [],
-        powerRails: template === "minimal" ? defaultMinimalPowerRails(defaultDomain) : [],
-      };
-    });
   };
 
   const handleCreateConfirm = async () => {
@@ -156,11 +155,18 @@ export function NewProjectWizardModal({
             className="arction-inspector__close"
             aria-label="Close wizard"
             disabled={creating}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             ×
           </button>
         </div>
+
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={creating}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
 
         <ol className="arction-wizard-stepper" aria-label="Wizard steps">
           {WIZARD_STEPS.map((s) => {
@@ -193,9 +199,10 @@ export function NewProjectWizardModal({
             <WizardBasicsStep
               state={state}
               resolvedTargetDir={resolvedTargetDir}
+              browseError={browseError}
               setState={setState}
               onBrowse={() => void handleBrowse()}
-              onTemplateChange={handleTemplateChange}
+              onClearBrowseError={() => setBrowseError(null)}
             />
           )}
           {step === 2 && <WizardGovernanceStep state={state} setState={setState} />}

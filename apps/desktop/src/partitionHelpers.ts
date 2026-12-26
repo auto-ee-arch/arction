@@ -4,7 +4,7 @@ import type {
   ComputeResources,
   PagesModelBundle,
 } from "@arction/ui";
-import { allEntityLists } from "./entitySources";
+import { collectEntityIds } from "./entitySources";
 
 export function defaultPartitionId(node: NodeEntity | undefined): string {
   return node?.partitions[0]?.id ?? "";
@@ -54,19 +54,7 @@ export function collectOtherEntityIds(
   bundle: PagesModelBundle,
   excludeNodeId: string,
 ): Set<string> {
-  const ids = new Set<string>();
-  for (const { items } of allEntityLists(bundle)) {
-    for (const item of items) {
-      ids.add(item.id);
-    }
-  }
-  for (const node of bundle.model.nodes) {
-    if (node.id === excludeNodeId) continue;
-    for (const part of node.partitions) {
-      ids.add(part.id);
-    }
-  }
-  return ids;
+  return collectEntityIds(bundle, excludeNodeId);
 }
 
 export function nextPartitionDraft(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   resolveActivePowerMode,
   type EntityKind,
@@ -14,7 +14,9 @@ import {
   trackableFieldsFor,
   type Values,
 } from "./authoringFields";
+import { collectEntityIds } from "./entitySources";
 import { withLinkBandwidth } from "./linkPorts";
+import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import { defaultPartitionId } from "./partitionHelpers";
 import { PowerModeTable } from "./PowerModeTable";
 
@@ -56,13 +58,48 @@ export interface EntityComposerModalProps {
   onClose: () => void;
 }
 
+export function nextUniqueEntityId(
+  prefix: string,
+  suffix: string | null,
+  existingIds: ReadonlySet<string>,
+): string {
+  const cleanSuffix = suffix?.trim() ?? "";
+  if (cleanSuffix) {
+    const base = `${prefix}-${cleanSuffix}`;
+    if (!existingIds.has(base)) return base;
+    let n = 2;
+    while (existingIds.has(`${base}-${n}`)) {
+      n += 1;
+    }
+    return `${base}-${n}`;
+  }
+  let n = 1;
+  while (existingIds.has(`${prefix}-${n}`)) {
+    n += 1;
+  }
+  return `${prefix}-${n}`;
+}
+
 function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values {
   const m = bundle.model;
+  const existingIds = collectEntityIds(bundle);
   const { kind, sourceId, targetId } = seed;
-  const suffix = [sourceId, targetId].filter(Boolean).map(id =>
-    id!.toLowerCase().replace(/^(fn-|node-|net-|rail-|ch-|part-)/, "")
-      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")).join("-");
-  const id = `${creatableEntities[kind].prefix}-${suffix || "new"}`;
+  const suffix = [sourceId, targetId]
+    .filter(Boolean)
+    .map((id) =>
+      id!
+        .toLowerCase()
+        .replace(/^(fn-|node-|net-|rail-|ch-|part-)/, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, ""),
+    )
+    .filter(Boolean)
+    .join("-");
+  const id = nextUniqueEntityId(
+    creatableEntities[kind].prefix,
+    suffix || null,
+    existingIds,
+  );
   const domain = m.domains[0]?.id ?? "";
   const team = m.teams[0]?.id ?? "";
   const selectedFunction = m.functions.find(item => item.id === sourceId);
@@ -121,9 +158,9 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
             .replace(/^if-/, "")
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-+|-+$/g, "")
-        : "new";
+        : null;
       return {
-        id: `route-${ifaceSuffix || "new"}`,
+        id: nextUniqueEntityId("route", ifaceSuffix, existingIds),
         interface: iface?.id ?? "",
         path: "",
         domain: iface?.domain ?? domain,
@@ -140,7 +177,13 @@ export function EntityComposerModal({
   onCreate,
   onClose,
 }: EntityComposerModalProps) {
-  const [values, setValues] = useState(() => initialValues(model, seed));
+  const initialSnapshotRef = useRef<Values | null>(null);
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = initialValues(model, seed);
+  }
+  const [values, setValues] = useState<Values>(() => ({
+    ...initialSnapshotRef.current!,
+  }));
   const [nameManuallyEdited, setNameManuallyEdited] = useState(
     () => seed.kind !== "link",
   );
@@ -160,20 +203,28 @@ export function EntityComposerModal({
   );
   const title = `Create ${entityMeta.label}`;
 
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (!busy && event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [busy, onClose]);
+  const isDirty = useMemo(() => {
+    const baseline = initialSnapshotRef.current!;
+    if ((baseline.id ?? "") !== (values.id ?? "")) {
+      return true;
+    }
+    for (const spec of allFields) {
+      if (spec.editor === "signal_mode") continue;
+      if ((baseline[spec.key] ?? "") !== (values[spec.key] ?? "")) {
+        return true;
+      }
+    }
+    return false;
+  }, [allFields, values]);
+
+  const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     try {
       const id = values.id.trim();
-      if (!id) throw new Error("'id' is required.");
+      if (!id) throw new Error("'ID' is required.");
       await onCreate(seed.kind, { id, ...buildEntityPayload(allFields, values) });
       onClose();
     } catch (err) {
@@ -182,16 +233,26 @@ export function EntityComposerModal({
   }
 
   return (
-    <div className="arction-modal-backdrop" role="presentation"
-      onClick={e => { if (!busy && e.target === e.currentTarget) onClose(); }}>
-      <div className="arction-modal" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="arction-modal-backdrop" role="presentation">
+      <div
+        className="arction-modal arction-composer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <div className="arction-modal__header">
           <h3>{title}</h3>
           <button type="button" className="arction-inspector__close" aria-label="Close modal"
-            disabled={busy} onClick={onClose}>×</button>
+            disabled={busy} onClick={closeGuard.requestClose}>×</button>
         </div>
+        <ModalDiscardConfirm
+          open={closeGuard.confirmDiscardOpen}
+          busy={busy}
+          onDiscard={closeGuard.confirmDiscard}
+          onKeepEditing={closeGuard.cancelDiscard}
+        />
         <form className="arction-authoring-form" onSubmit={submit} noValidate>
-          <Fields fields={[{ key: "id", label: "id", path: ["id"], type: "text", required: true }, ...fields]}
+          <Fields fields={[{ key: "id", label: "ID", yamlKey: "id", path: ["id"], type: "text", required: true }, ...fields]}
             busy={busy} model={model} values={values} onChange={(key, value) => {
               let next = changeValue(values, key, value, model);
               if (seed.kind === "link") {
@@ -221,7 +282,7 @@ export function EntityComposerModal({
           <div className="arction-authoring-form__actions">
             <button type="submit" className="arction-desktop-btn" disabled={busy}>Create</button>
             <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary"
-              disabled={busy} onClick={onClose}>Cancel</button>
+              disabled={busy} onClick={closeGuard.requestClose}>Cancel</button>
           </div>
         </form>
       </div>

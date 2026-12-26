@@ -30,7 +30,7 @@ export const createActionsByView: Record<
   ],
   communication: [
     { label: "+ Add Node", kind: "node" },
-    { label: "+ Add Network", kind: "network" },
+    { label: "+ Add Bus Network", kind: "network" },
     { label: "+ Add Link", kind: "link" },
   ],
   power: [

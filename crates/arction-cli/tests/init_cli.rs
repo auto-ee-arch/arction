@@ -8,7 +8,7 @@ fn arction_cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_arction-cli"))
 }
 
-fn assert_project_checks_clean(target: &Path) -> Value {
+fn assert_project_checks(target: &Path) -> Value {
     let check = arction_cli()
         .args(["check", target.to_str().unwrap(), "--format", "json"])
         .output()
@@ -19,9 +19,8 @@ fn assert_project_checks_clean(target: &Path) -> Value {
         String::from_utf8_lossy(&check.stderr)
     );
     let report: Value = serde_json::from_slice(&check.stdout).expect("parse check json");
-    assert_eq!(report["status"], "ok");
+
     assert_eq!(report["summary"]["errors"], 0);
-    assert_eq!(report["summary"]["warnings"], 0);
 
     let schema_check = arction_cli()
         .args([
@@ -67,7 +66,8 @@ fn cli_init_blank_passes_check_schema_check_and_codeowners_check() {
     );
     assert!(!target.join(".git").exists(), "init must not run git init");
 
-    let report = assert_project_checks_clean(&target);
+    let report = assert_project_checks(&target);
+    assert_eq!(report["status"], "ok");
     assert_eq!(report["summary"]["entities"]["nodes"], 0);
 }
 
@@ -109,7 +109,11 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     assert!(target.join(".vscode/settings.json").is_file());
     assert!(target.join(".github/CODEOWNERS").is_file());
 
-    let report = assert_project_checks_clean(&target);
+    let report = assert_project_checks(&target);
+    assert_eq!(report["status"], "warning");
+    assert_eq!(report["summary"]["warnings"], 1);
+    assert_eq!(report["diagnostics"][0]["code"], "unattached_network");
+    assert_eq!(report["diagnostics"][0]["entity_id"], "net-canfd-front");
     assert_eq!(report["summary"]["entities"]["nodes"], 2);
     assert_eq!(report["summary"]["entities"]["networks"], 1);
     assert_eq!(report["summary"]["entities"]["links"], 1);

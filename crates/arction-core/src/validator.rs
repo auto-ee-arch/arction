@@ -14,6 +14,7 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
     "unallocated_function",
     "interface_missing_producer",
     "interface_no_consumers",
+    "unattached_network",
     "network_budget_warning",
     "network_budget_exceeded",
     "link_budget_warning",
@@ -38,8 +39,9 @@ pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     validate_manifest(project, &mut diagnostics);
     validate_ids(project, &mut diagnostics);
     validate_names_and_handles(project, &mut diagnostics);
-    validate_numeric_fields(project, &mut diagnostics);
-    validate_references(project, &mut diagnostics);
+    let networks = project.port_networks();
+    validate_numeric_fields(project, &networks, &mut diagnostics);
+    validate_references(project, &networks, &mut diagnostics);
     let resolved_owners = resolve_and_validate_owners(project, &mut diagnostics);
     validate_warnings(project, &mut diagnostics);
 
@@ -109,9 +111,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 diagnostics.push(Diagnostic {
                     code: "invalid_power_modes".to_string(),
                     severity: Severity::Error,
-                    message: format!(
-                        "duplicate PowerMode '{mode}' in {MANIFEST_FILENAME}"
-                    ),
+                    message: format!("duplicate PowerMode '{mode}' in {MANIFEST_FILENAME}"),
                     file: Some(MANIFEST_FILENAME.to_string()),
                     line: None,
                     entity_id: Some(mode.clone()),
@@ -394,7 +394,8 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
         let node_site = DiagSite::from_sourced(s);
         check_non_empty_name(diagnostics, "Node", node_site, &s.item.id, &s.item.name);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
-            let part_site = DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
+            let part_site =
+                DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             check_non_empty_name(
                 diagnostics,
                 "ComputePartition",
@@ -445,7 +446,151 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
     );
 }
 
-fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn protocol_error(site: DiagSite<'_>, id: &str, message: &str) -> Diagnostic {
+    Diagnostic {
+        code: "invalid_protocol".into(),
+        severity: Severity::Error,
+        message: format!("{id}: {message}"),
+        file: Some(site.file.into()),
+        line: site.line,
+        entity_id: Some(id.into()),
+    }
+}
+
+fn check_protocol(
+    diagnostics: &mut Vec<Diagnostic>,
+    site: DiagSite<'_>,
+    id: &str,
+    technology: Option<&str>,
+    fd: Option<&crate::model::CanFd>,
+    has_ethernet: bool,
+) {
+    let mut fail = |message| diagnostics.push(protocol_error(site, id, message));
+    if let Some(fd) = fd {
+        if !technology.is_some_and(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "can_fd" | "can-fd" | "canfd"
+            )
+        }) {
+            fail("can_fd requires CAN-FD technology");
+        }
+        if !fd.arbitration_bitrate_kbps.is_finite()
+            || !fd.data_bitrate_kbps.is_finite()
+            || fd.arbitration_bitrate_kbps <= 0.0
+            || fd.data_bitrate_kbps < fd.arbitration_bitrate_kbps
+        {
+            fail("can_fd requires data_bitrate_kbps >= arbitration_bitrate_kbps > 0");
+        }
+    }
+    if has_ethernet && !technology.is_some_and(crate::model::is_ethernet) {
+        fail("ethernet requires Ethernet technology");
+    }
+}
+
+fn validate_queues(
+    queues: &[crate::model::EthernetQueue],
+    catalog: &BTreeSet<u16>,
+) -> Result<(), String> {
+    let mut ids = BTreeSet::new();
+    for q in queues {
+        if q.id > 7 || !ids.insert(q.id) || q.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            return Err(
+                "Queue requires a unique id in 0..7 and a non-empty name if provided".into(),
+            );
+        }
+        if let Some(vid) = q.vlan_id {
+            if !catalog.contains(&vid) {
+                return Err(format!(
+                    "Queue {} references undeclared Network VLAN {vid}",
+                    q.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_membership(
+    catalogs: &BTreeMap<&str, BTreeSet<u16>>,
+    network: Option<&str>,
+    members: impl Iterator<Item = u16>,
+    queues: &[crate::model::EthernetQueue],
+) -> Result<(), String> {
+    let empty = BTreeSet::new();
+    let catalog = match network {
+        Some(id) => catalogs
+            .get(id)
+            .ok_or_else(|| format!("'{id}' is not an Ethernet Network"))?,
+        None => &empty,
+    };
+    let mut seen = BTreeSet::new();
+    for vid in members {
+        if !seen.insert(vid) {
+            return Err(format!("VLAN {vid} occurs twice in the same membership list or as both tagged and untagged"));
+        }
+        if !catalog.contains(&vid) {
+            return Err(format!(
+                "VLAN {vid} is missing from Ethernet Network '{}'",
+                network.unwrap_or("unassigned")
+            ));
+        }
+    }
+    validate_queues(queues, catalog)
+}
+
+fn validate_numeric_fields(
+    project: &LoadedProject,
+    networks: &crate::model::PortNetworks,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut catalogs = BTreeMap::new();
+    for net in &project.networks {
+        let n = &net.item;
+        if !n.is_ethernet() {
+            continue;
+        }
+        let mut vlans = BTreeSet::new();
+        if let Some(eth) = &n.ethernet {
+            let site = DiagSite::from_sourced(net);
+            for v in &eth.vlans {
+                let message = if !(1..=4094).contains(&v.id) {
+                    format!("VLAN ID {} must be in 1..4094", v.id)
+                } else if !vlans.insert(v.id) {
+                    format!("VLAN {} is already defined on this Network", v.id)
+                } else if v.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                    format!("VLAN {} name cannot be blank", v.id)
+                } else {
+                    continue;
+                };
+                diagnostics.push(protocol_error(site, &n.id, &message));
+            }
+            if let Err(message) = validate_queues(&eth.queues, &vlans) {
+                diagnostics.push(protocol_error(site, &n.id, &message));
+            }
+        }
+        catalogs.insert(n.id.as_str(), vlans);
+    }
+    let mut bindings = BTreeMap::new();
+    for link in &project.links {
+        let l = &link.item;
+        if let Err(message) = networks.inherited(l) {
+            diagnostics.push(protocol_error(
+                DiagSite::from_sourced(link),
+                &l.id,
+                &message,
+            ));
+            continue;
+        }
+        if let Some(net) = networks.effective(l) {
+            if let Some(port) = &l.from_port {
+                bindings.insert((&l.from_node, port), net);
+            }
+            if let Some(pair) = l.to_node.as_ref().zip(l.to_port.as_ref()) {
+                bindings.insert(pair, net);
+            }
+        }
+    }
     for s in &project.functions {
         if let Some(res) = &s.item.compute_demand {
             check_compute_resources(
@@ -459,6 +604,23 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
     }
     for s in &project.interfaces {
         let site = DiagSite::from_sourced(s);
+        check_positive(
+            diagnostics,
+            site,
+            &s.item.id,
+            "max_latency_ms",
+            s.item.max_latency_ms,
+        );
+        if s.item.vlan_id.is_some_and(|v| !(1..=4094).contains(&v)) {
+            diagnostics.push(protocol_error(
+                site,
+                &s.item.id,
+                "vlan_id must be in 1..4094",
+            ));
+        }
+        if s.item.priority.is_some_and(|p| p > 7) {
+            diagnostics.push(protocol_error(site, &s.item.id, "priority must be in 0..7"));
+        }
         check_non_negative(diagnostics, site, &s.item.id, "rate_hz", s.item.rate_hz);
         check_non_negative(
             diagnostics,
@@ -486,15 +648,15 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
 
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = DiagSite::from_sourced(s);
-        check_positive(diagnostics, node_site, &s.item.id, "voltage_v", s.item.voltage_v);
+        check_positive(
+            diagnostics,
+            node_site,
+            &s.item.id,
+            "voltage_v",
+            s.item.voltage_v,
+        );
         if let Some(res) = &s.item.compute_capacity {
-            check_compute_resources(
-                diagnostics,
-                node_site,
-                &s.item.id,
-                "compute_capacity",
-                res,
-            );
+            check_compute_resources(diagnostics, node_site, &s.item.id, "compute_capacity", res);
         }
         for (mode, draw) in &s.item.power_draw {
             if !declared_modes.contains(mode.as_str()) {
@@ -554,16 +716,39 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
             if let Some(res) = &part.compute_capacity {
                 let part_site =
                     DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
-                check_compute_resources(
-                    diagnostics,
-                    part_site,
-                    &part.id,
-                    "compute_capacity",
-                    res,
-                );
+                check_compute_resources(diagnostics, part_site, &part.id, "compute_capacity", res);
             }
         }
         for port in &s.item.ports {
+            check_protocol(
+                diagnostics,
+                node_site,
+                &s.item.id,
+                port.technology.as_deref(),
+                port.can_fd.as_ref(),
+                port.ethernet.is_some(),
+            );
+            if let Some(eth) = &port.ethernet {
+                let bound = bindings.get(&(&s.item.id, &port.id)).copied();
+                let explicit = eth.vlan_network.as_deref();
+                let result = if bound.is_some() && explicit.is_some() && bound != explicit {
+                    Err("vlan_network conflicts with the attached Link Network".to_string())
+                } else {
+                    validate_membership(
+                        &catalogs,
+                        bound.or(explicit),
+                        eth.pvid.into_iter().chain(eth.tagged_vlans.iter().copied()),
+                        &eth.queues,
+                    )
+                };
+                if let Err(message) = result {
+                    diagnostics.push(protocol_error(
+                        node_site,
+                        &s.item.id,
+                        &format!("Port '{}': {message}", port.id),
+                    ));
+                }
+            }
             check_non_negative(
                 diagnostics,
                 node_site,
@@ -574,6 +759,14 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         }
     }
     for s in &project.networks {
+        check_protocol(
+            diagnostics,
+            DiagSite::from_sourced(s),
+            &s.item.id,
+            s.item.technology.as_deref(),
+            s.item.can_fd.as_ref(),
+            s.item.ethernet.is_some(),
+        );
         check_non_negative(
             diagnostics,
             DiagSite::from_sourced(s),
@@ -583,6 +776,51 @@ fn validate_numeric_fields(project: &LoadedProject, diagnostics: &mut Vec<Diagno
         );
     }
     for s in &project.links {
+        if let Some(eth) = &s.item.ethernet {
+            let network = networks.effective(&s.item);
+            let technology = network
+                .and_then(|id| project.networks.iter().find(|n| n.item.id == id))
+                .and_then(|n| n.item.technology.as_deref())
+                .unwrap_or("ethernet");
+            check_protocol(
+                diagnostics,
+                DiagSite::from_sourced(s),
+                &s.item.id,
+                Some(technology),
+                None,
+                true,
+            );
+            if let Err(message) = validate_membership(
+                &catalogs,
+                network,
+                eth.allowed_vlans.iter().flatten().copied(),
+                &eth.queues,
+            ) {
+                diagnostics.push(protocol_error(
+                    DiagSite::from_sourced(s),
+                    &s.item.id,
+                    &message,
+                ));
+            }
+            for (node, port) in [
+                (Some(&s.item.from_node), s.item.from_port.as_ref()),
+                (s.item.to_node.as_ref(), s.item.to_port.as_ref()),
+            ] {
+                let tech = project
+                    .nodes
+                    .iter()
+                    .find(|n| Some(&n.item.id) == node)
+                    .and_then(|n| n.item.ports.iter().find(|p| Some(&p.id) == port))
+                    .and_then(|p| p.technology.as_deref());
+                if tech.is_some_and(|t| !crate::model::is_ethernet(t)) {
+                    diagnostics.push(protocol_error(
+                        DiagSite::from_sourced(s),
+                        &s.item.id,
+                        "ethernet conflicts with endpoint port technology",
+                    ));
+                }
+            }
+        }
         check_non_negative(
             diagnostics,
             DiagSite::from_sourced(s),
@@ -773,7 +1011,8 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
         let node_site = DiagSite::from_sourced(s);
         register_id(&mut seen, diagnostics, "Node", &s.item.id, node_site);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
-            let part_site = DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
+            let part_site =
+                DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             register_id(
                 &mut seen,
                 diagnostics,
@@ -891,7 +1130,11 @@ fn check_owner_and_domain_refs(
     }
 }
 
-fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_references(
+    project: &LoadedProject,
+    networks: &crate::model::PortNetworks,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let team_ids: BTreeSet<&str> = project.teams.iter().map(|s| s.item.id.as_str()).collect();
     let domain_ids: BTreeSet<&str> = project.domains.iter().map(|s| s.item.id.as_str()).collect();
     let function_ids: BTreeSet<&str> = project
@@ -1022,7 +1265,10 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
                 diagnostics.push(Diagnostic {
                     code: "invalid_parent_node".to_string(),
                     severity: Severity::Error,
-                    message: format!("Node '{}' cannot reference itself as 'parent_node'", s.item.id),
+                    message: format!(
+                        "Node '{}' cannot reference itself as 'parent_node'",
+                        s.item.id
+                    ),
                     file: Some(site.file.to_string()),
                     line: site.line,
                     entity_id: Some(s.item.id.clone()),
@@ -1057,7 +1303,25 @@ fn validate_references(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic
         }
     }
 
+    let attached: BTreeSet<_> = project
+        .links
+        .iter()
+        .filter_map(|s| networks.effective(&s.item))
+        .collect();
     for s in &project.networks {
+        if !attached.contains(s.item.id.as_str()) {
+            if let Some(severity) = rule_severity(project, "unattached_network", Severity::Warning)
+            {
+                diagnostics.push(Diagnostic {
+                    code: "unattached_network".into(),
+                    severity,
+                    message: format!("Network '{}' has no attached Links", s.item.id),
+                    file: Some(s.file.clone()),
+                    line: DiagSite::from_sourced(s).line,
+                    entity_id: Some(s.item.id.clone()),
+                });
+            }
+        }
         check_owner_and_domain_refs(
             diagnostics,
             &team_ids,

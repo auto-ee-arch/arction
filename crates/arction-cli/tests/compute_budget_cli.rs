@@ -99,7 +99,7 @@ nodes:
       npu_tops: 80.0
   - id: node-unbounded
     name: Unbounded Gateway
-    kind: gateway
+    kind: ecu
     domain: domain-adas
 "#,
     );
@@ -273,7 +273,7 @@ functions:
 nodes:
   - id: node-ccu
     name: Central Compute Unit
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     partitions:
       - id: part-safety-mcu
@@ -295,7 +295,7 @@ nodes:
           npu_tops: 100.0
   - id: node-shared-mem
     name: Shared Memory Envelope SoC
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     compute_capacity:
       ram_mb: 10000.0
@@ -460,7 +460,7 @@ functions:
 nodes:
   - id: node-partitioned
     name: Partitioned CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     partitions:
       - id: part-mcu
@@ -632,7 +632,7 @@ nodes:
       flash_mb: 1000.0
   - id: node-ccu
     name: Partitioned CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-adas
     compute_capacity:
       ram_mb: 10000.0

@@ -62,7 +62,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-power
     voltage_v: 12.0
     power_draw:
@@ -376,7 +376,7 @@ nodes:
         power_w: 12.0
   - id: node-zone
     name: Front Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-power
     voltage_v: 12.0
     power_draw:
@@ -537,7 +537,7 @@ domains:
 nodes:
   - id: node-ccu
     name: Safety CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-power
     voltage_v: 12.0
     power_draw:
@@ -776,7 +776,7 @@ nodes:
         power_w: 10.0
   - id: node-b
     name: Cycle Node B
-    kind: zone_controller
+    kind: ecu
     domain: domain-power
     voltage_v: 12.0
     power_draw:
@@ -784,7 +784,7 @@ nodes:
         power_w: 15.0
   - id: node-c
     name: Cycle Node C
-    kind: zone_controller
+    kind: ecu
     domain: domain-power
     voltage_v: 12.0
     power_draw:

@@ -93,7 +93,7 @@ interfaces:
 nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
 "#,

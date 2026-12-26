@@ -36,6 +36,11 @@ const VERSION_RESOLVE_TARGETS: readonly WorkflowStepTarget[] = [
 
 interface ReusableWorkflowDoc extends WorkflowDoc {
   on?: {
+    push?: {
+      branches?: string[];
+      tags?: string[];
+    };
+    workflow_dispatch?: unknown;
     workflow_call?: {
       inputs?: Record<string, { default?: unknown; description?: string }>;
     };
@@ -119,6 +124,76 @@ describe("release.yml least-privilege permissions and injection-safe shell steps
     const tauriBuildIdx = runScript.indexOf("tauri build");
     expect(licenseCheckIdx, "build-desktop must validate license bundle before tauri build").toBeGreaterThanOrEqual(0);
     expect(licenseCheckIdx).toBeLessThan(tauriBuildIdx);
+  });
+
+  it("triggers artifact builds on main branch pushes without publishing a GitHub Release and resolves versions identically across build jobs", () => {
+    const workflow = loadWorkflow(".github/workflows/release.yml");
+
+    expect(workflow.on?.push?.branches).toContain("main");
+    expect(workflow.on?.push?.tags).toContain("v*");
+
+    const publishStep = workflow.jobs?.["publish-release"]?.steps?.find(
+      (s) => s.name === "Publish GitHub Release",
+    );
+    expect(publishStep?.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
+
+    const scenarios: Array<{
+      label: string;
+      env: Record<string, string>;
+      expectedVersion: string;
+    }> = [
+      {
+        label: "main branch push",
+        env: {
+          INPUT_VERSION: "",
+          RELEASE_REF_NAME: "main",
+          RELEASE_REF_TYPE: "branch",
+          RELEASE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+        },
+        expectedVersion: "main-abcdef1",
+      },
+      {
+        label: "release tag push",
+        env: {
+          INPUT_VERSION: "",
+          RELEASE_REF_NAME: "v1.2.3",
+          RELEASE_REF_TYPE: "tag",
+          RELEASE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+        },
+        expectedVersion: "v1.2.3",
+      },
+      {
+        label: "manual workflow_dispatch on main",
+        env: {
+          INPUT_VERSION: "1.4.0",
+          RELEASE_REF_NAME: "main",
+          RELEASE_REF_TYPE: "branch",
+          RELEASE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+        },
+        expectedVersion: "v1.4.0",
+      },
+    ];
+
+    for (const jobId of ["build-cli", "build-pages-ui", "build-desktop"]) {
+      const step = workflow.jobs?.[jobId]?.steps?.find((s) => s.id === "version");
+      expect(step?.run, `missing 'version' step in ${jobId}`).toBeDefined();
+
+      for (const scenario of scenarios) {
+        const res = runBashStep(step!.run!, scenario.env);
+        expect(res.status, `${jobId} failed for ${scenario.label}: ${res.stderr}`).toBe(0);
+        expect(res.outputs.version, `${jobId} mismatch for ${scenario.label}`).toBe(
+          scenario.expectedVersion,
+        );
+      }
+
+      const badSha = runBashStep(step!.run!, {
+        INPUT_VERSION: "",
+        RELEASE_REF_NAME: "main",
+        RELEASE_REF_TYPE: "branch",
+        RELEASE_SHA: "",
+      });
+      expect(badSha.status, `${jobId} should reject branch push with empty SHA`).not.toBe(0);
+    }
   });
 });
 
@@ -450,6 +525,7 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
   it("aligns default and documented pinned release versions across reusable workflows and README", () => {
     const prReview = loadWorkflow(".github/workflows/pr-review.yml");
     const canonicalVersion = getCanonicalReleaseVersion();
+    expect(canonicalVersion).toBe("v1.0.0");
     expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
 

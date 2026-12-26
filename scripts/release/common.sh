@@ -24,6 +24,34 @@ normalize_release_version() {
   printf '%s' "$version"
 }
 
+# Resolve the package version label for release.yml triggers:
+# - workflow_dispatch: explicit input version takes precedence
+# - branch push (e.g. main): <branch>-<7-char-sha> (e.g. main-a1b2c3d)
+# - tag push (e.g. v1.0.0): the normalized tag
+resolve_workflow_version() {
+  local input_version="${1:-}"
+  local ref_name="${2:-}"
+  local ref_type="${3:-}"
+  local commit_sha="${4:-}"
+
+  if [[ -n "$input_version" ]]; then
+    normalize_release_version "$input_version"
+    return
+  fi
+
+  if [[ "$ref_type" == "branch" ]]; then
+    local short_sha="${commit_sha:0:7}"
+    if ! ( export LC_ALL=C; [[ "$short_sha" =~ ^[0-9a-fA-F]{7}$ ]] ); then
+      echo "ERROR: branch build requires a valid commit SHA (at least 7 hex chars), got '${commit_sha}'" >&2
+      return 1
+    fi
+    normalize_release_version "${ref_name}-${short_sha}"
+    return
+  fi
+
+  normalize_release_version "$ref_name"
+}
+
 require_license_files() {
   local repo_root="$1"
   local doc

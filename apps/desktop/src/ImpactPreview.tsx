@@ -1,3 +1,4 @@
+import { bandwidthUnit } from "@arction/ui";
 import { useEffect, useRef, useState } from "react";
 import { formatDesktopError, type BudgetMetric, type DesktopBackend, type DiffReport, type Measurements } from "./ipc";
 
@@ -52,12 +53,16 @@ function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
             const after = values[`after_${field}`];
             if (before == null && after == null) return null;
             const delta = values[`delta_${field}`];
+            const unit = field.endsWith("_mbps")
+              ? bandwidthUnit(values.after_max_bandwidth_mbps ?? values.before_max_bandwidth_mbps)
+              : null;
+            const display = (v: number) => unit ? unit.number(v) : formatMetricNumber(field, v);
             return (
               <span key={field}>
-                {metricLabels[field]}{" "}
-                {before == null ? "—" : formatMetricNumber(field, before)} →{" "}
-                {after == null ? "—" : formatMetricNumber(field, after)}
-                {typeof delta === "number" && formatMetricDelta(field, delta)}
+                {metricLabels[field].replace("Mbps", unit?.label ?? "Mbps")}{" "}
+                {before == null ? "—" : display(before)} →{" "}
+                {after == null ? "—" : display(after)}
+                {typeof delta === "number" && (unit ? ` (${delta > 0 ? "+" : ""}${display(delta)})` : formatMetricDelta(field, delta))}
               </span>
             );
           })}

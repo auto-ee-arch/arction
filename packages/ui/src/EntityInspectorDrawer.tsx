@@ -1,4 +1,5 @@
-import { formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import { boundNetwork, vlanLabel } from "./vlan";
 import { resolveEntityOwner } from "./search";
 import {
   getDiagnosticStatus,
@@ -143,7 +144,7 @@ function resolveInspectedEntity(
       details.push({ label: "Routing Mode", value: route.kind.replace(/_/g, " ") });
       details.push({
         label: "Traffic Profile",
-        value: `avg ${route.avg_mbps.toFixed(2)} Mbps · peak ${route.peak_mbps.toFixed(2)} Mbps`,
+        value: `avg ${route.avg_mbps} Mbps · peak ${route.peak_mbps} Mbps`,
       });
       if (route.traversed_networks.length > 0) {
         details.push({ label: "Traversed Networks", value: route.traversed_networks.join(", ") });
@@ -204,7 +205,7 @@ function resolveInspectedEntity(
                   p.phy
                     ? ` (${p.phy})`
                     : p.max_bandwidth_mbps != null
-                      ? ` (${p.max_bandwidth_mbps} Mbps)`
+                      ? ` (${formatBandwidthLimit(p.max_bandwidth_mbps)})`
                       : ""
                 }`,
             )
@@ -296,9 +297,9 @@ function resolveInspectedEntity(
       details: [
         { label: "Technology", value: (net.technology ?? "network").replace(/_/g, " ") },
         {
-          label: "Peak Bandwidth",
+          label: "Bandwidth Budget",
           value: util
-            ? `${util.peak_mbps.toFixed(2)} / ${formatBandwidthLimit(util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(net.max_bandwidth_mbps),
         },
         {
@@ -332,9 +333,9 @@ function resolveInspectedEntity(
           }`,
         },
         {
-          label: "Peak Bandwidth",
+          label: "Bandwidth Budget",
           value: util
-            ? `${util.peak_mbps.toFixed(2)} / ${formatBandwidthLimit(util.max_bandwidth_mbps)} (${formatPct(util.peak_utilization_pct)})`
+            ? `${bandwidthRow(util.peak_mbps, util.max_bandwidth_mbps, true)} (${formatPct(util.peak_utilization_pct)})`
             : formatBandwidthLimit(link.max_bandwidth_mbps),
         },
       ],
@@ -493,6 +494,7 @@ export function EntityInspectorDrawer({
 
       <div className="arction-inspector__body">
         {authoringContent}
+        <ProtocolDetails model={model} entityId={entityId} onSelectEntity={onSelectEntity} />
         {info.description && <p className="arction-inspector__desc">{info.description}</p>}
 
         <dl className="arction-inspector__meta">
@@ -644,4 +646,78 @@ export function EntityInspectorDrawer({
       </div>
     </aside>
   );
+}
+
+function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspectorDrawerProps,
+  "model" | "entityId" | "onSelectEntity">) {
+  const m = model.model;
+  const iface = m.interfaces.find(i => i.id === entityId);
+  const net = m.networks.find(n => n.id === entityId);
+  const link = m.links.find(l => l.id === entityId);
+  const ports = m.nodes.find(n => n.id === entityId)?.ports?.filter(p => p.ethernet || p.can_fd) ?? [];
+  if (!iface && !net && !link && !ports.length) return null;
+  const protocols = net ? [net] : link ? [link] : ports;
+  const members = new Map<number, {node: string; port: string; mode: string}[]>();
+  if (net?.ethernet) {
+    for (const node of m.nodes) {
+      for (const port of node.ports ?? []) {
+        const eth = port.ethernet;
+        if (!eth || (boundNetwork(m.links, node.id, port.id) ?? eth.vlan_network) !== net.id) continue;
+        const add = (vid: number, mode: string) => {
+          const list = members.get(vid) ?? [];
+          list.push({node:node.id, port:port.id, mode});
+          members.set(vid, list);
+        };
+        if (eth.pvid != null) add(eth.pvid, "Untagged");
+        eth.tagged_vlans?.forEach(vid => add(vid, "Tagged"));
+      }
+    }
+  }
+  const budget = model.budgets.network;
+  const vid = (i: typeof m.interfaces[number]) => i.vlan_id ?? budget.routes[i.id]?.vlan_id;
+  const tags = (i: typeof m.interfaces[number]) => [
+    vid(i) != null && `${i.vlan_id == null ? "Inferred " : ""}VLAN ${vid(i)}`,
+    i.priority != null && `PCP ${i.priority}`,
+    i.max_latency_ms != null && `Max latency ${i.max_latency_ms} ms`,
+  ].filter(Boolean).join(" · ");
+  return <section aria-label="Protocol & Timing Constraints" className="arction-inspector__section">
+    <h4>Protocol &amp; Timing Constraints</h4>
+    <small>Declarative only · no timing simulation</small>
+    {iface && <p>{tags(iface) || "No declared constraints"}</p>}
+    {protocols.map(p => {
+      const fd = "can_fd" in p ? p.can_fd : undefined;
+      const membership = ports.find(port => port.id === p.id)?.ethernet;
+      const networkId = link?.network ?? boundNetwork(m.links, entityId, p.id) ?? membership?.vlan_network;
+      const catalog = net ?? m.networks.find(n => n.id === networkId);
+      const label = (vid: number) => vlanLabel(catalog, vid);
+      const allowed = link?.ethernet?.allowed_vlans;
+      const ids = net || link ? (budget.networks[p.id] ?? budget.links[p.id])?.interfaces :
+        m.links.filter(l => (l.from_node === entityId && l.from_port === p.id) ||
+          (l.to_node === entityId && l.to_port === p.id)).flatMap(l => budget.links[l.id]?.interfaces ?? []);
+      return <div key={p.id}>
+        <strong>{p.id} · {"technology" in p ? p.technology : p.ethernet ? "Ethernet" : "Link"}</strong>
+        {fd && <p>CAN-FD arbitration {fd.arbitration_bitrate_kbps} kbps · data {fd.data_bitrate_kbps} kbps</p>}
+        {net?.ethernet?.vlans.map(v =>
+          <div key={v.id} role="group" aria-label={"VLAN " + label(v.id)}>
+            <p>VLAN {label(v.id)}</p>
+            {members.get(v.id)?.map(member =>
+              <button type="button" className="arction-view-tab-btn" key={member.node + "." + member.port}
+                onClick={() => onSelectEntity(member.node)}>
+                {member.node}.{member.port} · {member.mode}
+              </button>)}
+          </div>)}
+        {membership && catalog && <button type="button" className="arction-view-tab-btn"
+          onClick={() => onSelectEntity(catalog.id)}>{catalog.name}</button>}
+        {membership?.pvid != null && <p>Untagged (PVID) · {label(membership.pvid)}</p>}
+        {!!membership?.tagged_vlans?.length && <p>Tagged · {membership.tagged_vlans.map(label).join(", ")}</p>}
+        {allowed && <p>Allowed VLANs · {allowed.map(label).join(", ") || "None"}</p>}
+        {p.ethernet?.queues?.map(q => <p key={q.id}>Queue {q.id}{q.name && ` · ${q.name}`}{q.vlan_id != null && ` · VLAN ${q.vlan_id}`}</p>)}
+        {m.interfaces.filter(i => ids?.includes(i.id)).sort((a,b) =>
+          (vid(a) ?? 0) - (vid(b) ?? 0) || (a.priority ?? 0) - (b.priority ?? 0)).map(i =>
+          <button type="button" className="arction-view-tab-btn" key={i.id} onClick={() => onSelectEntity(i.id)}>
+            {i.id} {tags(i)}
+          </button>)}
+      </div>;
+    })}
+  </section>;
 }

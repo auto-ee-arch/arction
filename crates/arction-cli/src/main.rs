@@ -333,7 +333,10 @@ fn run_export_schema(out_dir: &Path, check: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("failed to export JSON Schemas to {}: {err}", out_dir.display());
+            eprintln!(
+                "failed to export JSON Schemas to {}: {err}",
+                out_dir.display()
+            );
             ExitCode::from(1)
         }
     }
@@ -550,28 +553,21 @@ fn print_power_mode_line(mode: &str, util: &PowerModeUtilization) {
 
 fn print_bandwidth_line(kind: &str, util: &BandwidthUtilization) {
     let status = status_str(util.status);
-    match (
-        util.max_bandwidth_mbps,
-        util.avg_utilization_pct,
-        util.peak_utilization_pct,
-    ) {
-        (Some(cap), Some(avg_pct), Some(peak_pct)) => {
-            println!(
-                "  {kind} {}: avg {:.2} Mbps ({avg_pct:.1}%), peak {:.2} Mbps ({peak_pct:.1}%) / {cap:.2} Mbps [{status}]",
-                util.id, util.avg_mbps, util.peak_mbps
-            );
-        }
-        (Some(cap), _, _) => {
-            println!(
-                "  {kind} {}: avg {:.2} Mbps, peak {:.2} Mbps / {cap:.2} Mbps [{status}]",
-                util.id, util.avg_mbps, util.peak_mbps
-            );
-        }
-        (None, _, _) => {
-            println!(
-                "  {kind} {}: avg {:.2} Mbps, peak {:.2} Mbps (unbounded) [{status}]",
-                util.id, util.avg_mbps, util.peak_mbps
-            );
-        }
-    }
+    let unit = arction_core::bandwidth::BandwidthUnit::for_capacity(util.max_bandwidth_mbps);
+    let pct = |p: Option<f64>| p.map(|v| format!(" ({v:.1}%)")).unwrap_or_default();
+    let peak = match util.max_bandwidth_mbps {
+        Some(cap) => format!(
+            "{} / {}",
+            unit.number(util.peak_mbps),
+            unit.measurement(cap)
+        ),
+        None => format!("{} (unbounded)", unit.measurement(util.peak_mbps)),
+    };
+    println!(
+        "  {kind} {}: avg {}{}, peak {peak}{} [{status}]",
+        util.id,
+        unit.measurement(util.avg_mbps),
+        pct(util.avg_utilization_pct),
+        pct(util.peak_utilization_pct)
+    );
 }

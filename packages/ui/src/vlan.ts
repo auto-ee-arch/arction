@@ -1,0 +1,104 @@
+import { isEthernetNetwork } from "./types";
+import type { LinkEntity, NetworkEntity, PagesModelBundle, PortEthernet } from "./types";
+
+export function boundNetwork(links: LinkEntity[], node: string, port: string) {
+  return links.find(l => l.network && (
+    (l.from_node === node && l.from_port === port) ||
+    (l.to_node === node && l.to_port === port)
+  ))?.network;
+}
+
+export function vlanLabel(network: NetworkEntity | undefined, vid: number) {
+  const name = network?.ethernet?.vlans.find(v => v.id === vid)?.name;
+  return name ? `${vid} · ${name}` : String(vid);
+}
+
+export interface EthernetHighlight {
+  nodes: Set<string>;
+  links: Set<string>;
+  ports: Map<string, Set<string>>;
+}
+
+function membership(port: PortEthernet | undefined, vid: number) {
+  if (port?.pvid === vid) return "untagged";
+  if (port?.tagged_vlans?.includes(vid)) return "tagged";
+  if (port?.pvid != null || port?.tagged_vlans?.length) return "excluded";
+  return undefined;
+}
+
+function compatible(from: ReturnType<typeof membership>, to: ReturnType<typeof membership>) {
+  return from !== "excluded" && to !== "excluded" && (!from || !to || from === to);
+}
+
+// Each set describes a whole graph for one VID. Combining graphs would allow
+// a path to change VID mid-route. An undefined VID covers unrestricted Links.
+export function vlanLinkSets(model: PagesModelBundle["model"], declared?: number) {
+  const catalogs = new Map(model.networks.filter(isEthernetNetwork).map(n =>
+    [n.id, new Set(n.ethernet?.vlans.map(v => v.id))]));
+  const ports = new Map(model.nodes.map(n => [n.id, new Map(n.ports?.map(p => [p.id, p.ethernet]))]));
+  const candidates = new Set<number | undefined>([declared]);
+  const wires = model.links.map(link => {
+    const catalog = catalogs.get(link.network ?? "");
+    const allowed = link.ethernet?.allowed_vlans;
+    const from = ports.get(link.from_node)?.get(link.from_port ?? "");
+    const to = ports.get(link.to_node ?? "")?.get(link.to_port ?? "");
+    const members = [from, to].flatMap(p => [...(p?.tagged_vlans ?? []), ...(p?.pvid ? [p.pvid] : [])]);
+    if (declared == null) {
+      for (const id of allowed ?? (catalog?.size ? catalog : members)) candidates.add(id);
+    }
+    return {id: link.id, catalog, allowed, from, to, unrestricted: !catalog?.size && !allowed && !members.length};
+  });
+  const distinct = new Map<string, Set<string>>();
+  for (const vid of candidates) {
+    const ids = wires.filter(w => vid == null ? w.unrestricted :
+      w.catalog?.has(vid) !== false && w.allowed?.includes(vid) !== false &&
+      compatible(membership(w.from, vid), membership(w.to, vid))).map(w => w.id);
+    distinct.set(JSON.stringify(ids), new Set(ids));
+  }
+  return [...distinct.values()];
+}
+
+export function ethernetHighlight(
+  model: PagesModelBundle["model"], network: NetworkEntity, vid?: number,
+): EthernetHighlight {
+  const links = new Set<string>();
+  const nodes = new Set<string>();
+  const ports = new Map<string, Set<string>>();
+  const configs = new Map(model.nodes.map(node => [
+    node.id, new Map(node.ports?.map(p => [p.id, p.ethernet])),
+  ]));
+  function markPort(node: string, port: string) {
+    nodes.add(node);
+    const members = ports.get(node) ?? new Set<string>();
+    members.add(port);
+    ports.set(node, members);
+  }
+
+  for (const link of model.links) {
+    if (link.network !== network.id) continue;
+    if (vid !== undefined) {
+      // Keep explicitly configured members visible even if the wire blocks this VID.
+      const endpoint = (node?: string | null, port?: string | null) => {
+        if (!node || !port) return undefined;
+        const mode = membership(configs.get(node)?.get(port), vid);
+        if (mode && mode !== "excluded") markPort(node, port);
+        return mode;
+      };
+      const from = endpoint(link.from_node, link.from_port);
+      const to = endpoint(link.to_node, link.to_port);
+      if (link.ethernet?.allowed_vlans?.includes(vid) === false ||
+          !compatible(from, to)) continue;
+    }
+    links.add(link.id);
+    nodes.add(link.from_node);
+    if (link.to_node) nodes.add(link.to_node);
+  }
+  for (const node of model.nodes) {
+    for (const port of node.ports ?? []) {
+      if (port.ethernet?.vlan_network !== network.id) continue;
+      const mode = vid === undefined ? undefined : membership(port.ethernet, vid);
+      if (vid === undefined || mode === "tagged" || mode === "untagged") markPort(node.id, port.id);
+    }
+  }
+  return {nodes, links, ports};
+}

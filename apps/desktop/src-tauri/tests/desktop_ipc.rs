@@ -675,7 +675,7 @@ fn create_delete_relations_and_update_partition_recalculate_budgets_with_minimal
             "data": {
                 "id": "node-zone-front",
                 "name": "Front Zone Controller",
-                "kind": "zone_controller",
+                "kind": "ecu",
                 "domain": "domain-platform",
                 "voltage_v": 12.0,
                 "power_draw": {
@@ -1129,7 +1129,7 @@ fn adding_a_port_matches_the_existing_yaml_field_order() {
     let source = "nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     ports:
       - id: eth0 # keep this comment
         name: Primary
@@ -1180,7 +1180,7 @@ fn patching_ports_preserves_sibling_comments_and_nested_partition_locations() {
     let source = "nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     partitions: [{id: part-soc, name: SoC},
                  {id: part-mcu, name: MCU}]
     ports:
@@ -1217,7 +1217,7 @@ fn patching_ports_preserves_sibling_comments_and_nested_partition_locations() {
 fn single_line_nodes_share_their_line_with_inline_partitions() {
     let tmp = create_temp_project(true);
     let path = tmp.path().join("physical/nodes/compute.yaml");
-    fs::write(path, "nodes: [{id: node-ccu, name: CCU, kind: central_compute, partitions: [{id: part-soc, name: SoC}]}]\n").unwrap();
+    fs::write(path, "nodes: [{id: node-ccu, name: CCU, kind: ecu, partitions: [{id: part-soc, name: SoC}]}]\n").unwrap();
     let (_app, webview) = build_test_app(None);
     let snapshot = invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
     assert_eq!(
@@ -1546,7 +1546,7 @@ fn preview_and_init_project_ipc_scaffolds_opens_watches_and_never_runs_git_init(
     let preview_raw = invoke_ipc(&webview, "preview_init_project", json!({ "request": request }))
         .expect("preview_init_project should succeed");
     assert_eq!(preview_raw["can_create"], json!(true));
-    assert_eq!(preview_raw["status"], json!("ok"));
+    assert_eq!(preview_raw["status"], json!("warning"));
     assert_eq!(preview_raw["conflicts"], json!([]));
     let planned = preview_raw["planned_files"]
         .as_array()
@@ -1560,7 +1560,7 @@ fn preview_and_init_project_ipc_scaffolds_opens_watches_and_never_runs_git_init(
     // 2) init_project creates files, opens project, activates live watcher, and runs zero git init
     let init_raw = invoke_ipc(&webview, "init_project", json!({ "request": request }))
         .expect("init_project should succeed");
-    assert_eq!(init_raw["outcome"]["status"], json!("ok"));
+    assert_eq!(init_raw["outcome"]["status"], json!("warning"));
     assert!(target.join("arction.yaml").exists());
     assert!(
         !target.join(".git").exists(),
@@ -1571,7 +1571,8 @@ fn preview_and_init_project_ipc_scaffolds_opens_watches_and_never_runs_git_init(
         serde_json::from_value(init_raw["snapshot"].clone()).expect("valid snapshot");
     assert_eq!(snapshot.bundle.project.id, "demo-ev-2027");
     assert_eq!(snapshot.bundle.project.name, "Demo EV 2027");
-    assert_eq!(snapshot.bundle.status, CheckStatus::Ok);
+    assert_eq!(snapshot.bundle.status, CheckStatus::Warning);
+    assert_eq!(snapshot.bundle.diagnostics[0].code, "unattached_network");
     assert!(!snapshot.git_status.is_git_repo);
 
     // 3) Live watcher is active on the newly initialized project
@@ -1666,7 +1667,7 @@ fn init_blank_project_and_author_all_four_layers_via_create_entity_ipc() {
         ("node", json!({
             "id": "node-hpc",
             "name": "Central HPC",
-            "kind": "central_compute",
+            "kind": "ecu",
             "domain": "domain-adas",
             "voltage_v": 12.0,
             "power_draw": { "normal": { "power_w": 30.0 } },
@@ -1781,7 +1782,7 @@ fn set_node_compute_partitions_ipc_adds_edits_removes_with_comment_preservation_
         "nodes:",
         "  - id: node-ccu",
         "    name: Central Compute Unit",
-        "    kind: central_compute",
+        "    kind: ecu",
         "    domain: domain-platform",
         "    voltage_v: 12.0",
         "    power_draw:",
@@ -1796,7 +1797,7 @@ fn set_node_compute_partitions_ipc_adds_edits_removes_with_comment_preservation_
         "          cpu_cores: 8",
         "  - id: node-ecu-blank",
         "    name: Zone ECU",
-        "    kind: zone_controller",
+        "    kind: ecu",
         "    domain: domain-platform",
         "",
     ]
@@ -2142,7 +2143,7 @@ fn patch_entity_fields_updates_multiple_power_modes_in_one_save_with_comment_pre
         "nodes:",
         "  - id: node-ccu",
         "    name: Central Compute Unit",
-        "    kind: central_compute",
+        "    kind: ecu",
         "    domain: domain-platform",
         "    voltage_v: 12.0",
         "    # Electrical profile comment",

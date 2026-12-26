@@ -471,3 +471,14 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
   });
 });
+
+it("folds a rail while retaining loads supplied by another feed", async () => {
+  render(<ArctionShell model={createCascadingPowerFixture()} mode="readonly" initialView="power" />);
+  const rail = await screen.findByTestId("rf-node-rail-48v");
+  fireEvent.click(within(rail).getByRole("button",{name:/Collapse/}));
+  await waitFor(() => expect(screen.queryByTestId("rf-node-ch-48v-pdu")).toBeNull());
+  expect(screen.queryByTestId("rf-node-node-pdu-primary")).toBeNull();
+  expect(screen.getByTestId("rf-node-node-ccu")).toBeTruthy();
+  fireEvent.click(within(screen.getByTestId("rf-node-rail-48v")).getByRole("button",{name:/Expand/}));
+  await screen.findByTestId("rf-node-ch-48v-pdu");
+});

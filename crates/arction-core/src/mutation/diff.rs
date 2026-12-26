@@ -58,6 +58,8 @@ pub(super) fn order_port_fields(
             "technology",
             "phy",
             "max_bandwidth_mbps",
+            "can_fd",
+            "ethernet",
             "description",
         ];
         if let Some(template) = template {

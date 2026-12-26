@@ -41,7 +41,7 @@ function createAllocationFixture() {
   model.model.nodes.push({
     id: "node-zcu-front",
     name: "Front Zone Controller",
-    kind: "zone_controller",
+    kind: "ecu",
     domain: "domain-platform",
     resolved_owner: "team-platform",
     voltage_v: 48,

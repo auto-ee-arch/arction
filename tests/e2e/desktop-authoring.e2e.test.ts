@@ -15,6 +15,7 @@ import {
 import {
   buildCli,
   fixtureRoot,
+  requireExample2Dir,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
@@ -112,7 +113,58 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
-  it("fits laptop toolbars and repairs saved Owner drift offline with CLI parity", async () => {
+  it("saves a shared VLAN membership on a spare switch port in the example project", async ctx => {
+    const source = requireExample2Dir(ctx);
+    if (!source) return;
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vlan-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+    try {
+      fs.cpSync(source, repo, {recursive:true, filter: file => path.basename(file) !== ".git"});
+      commitBaseline(repo);
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const {page, context} = session;
+      page.setDefaultTimeout(6000);
+      await page.getByLabel("Architecture Project Path").fill(repo);
+      await page.getByText("Open Path").click();
+      const explorer = page.getByTestId("search-results");
+      const inheritedLink = explorer.getByText("link-zcu-front-backbone", { exact: true });
+      await inheritedLink.click();
+      const network = page.getByTestId("entity-authoring-form").getByLabel("Network", { exact: true });
+      expect(await network.locator("option:checked").textContent()).toBe("(inherit: net-eth-backbone)");
+      expect(await page.getByLabel("Allow 10 · ADAS").isChecked()).toBe(true);
+      await explorer.getByText("node-eth-switch",{exact:true}).click();
+      const manage = page.getByRole("button",{name:/Manage Ports/});
+      await manage.click();
+      expect(await page.getByLabel("p1 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      expect(await page.getByLabel("p2 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      expect(await page.getByLabel("p0 Tagged 20 · Cockpit").isChecked()).toBe(true);
+      await page.getByLabel("p5 VLAN Network").selectOption("net-eth-backbone");
+      await page.getByLabel("p5 Untagged VLAN (PVID)").selectOption("10");
+      await page.getByRole("button",{name:"Save Ports"}).click();
+      await page.getByRole("dialog",{name:/Manage Communication Ports/}).waitFor({state:"detached"});
+      expect(runGit(repo,["diff","--name-only"]).trim()).toBe("physical/nodes/central-compute.yaml");
+      expect(runGit(repo,["diff"])).toContain("vlan_network: net-eth-backbone");
+      execFileSync(cliBin, ["check",repo]);
+      await manage.click();
+      expect(await page.getByLabel("p5 Untagged VLAN (PVID)").inputValue()).toBe("10");
+      await page.getByRole("button", { name: "Close port manager" }).click();
+      await inheritedLink.click();
+      expect(await network.locator("option:checked").textContent()).toBe("(inherit: net-eth-backbone)");
+      await page.locator('[data-network-filter-id="net-eth-backbone"]').click();
+      await page.getByTestId("network-filter-bar").getByLabel("VLAN").selectOption("10");
+      await page.locator('.react-flow__edge.arction-rf-edge--highlighted[data-id="link-zcu-front-backbone"]').waitFor();
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      await server?.close();
+      fs.rmSync(repo,{recursive:true,force:true});
+    }
+  }, 60_000);
+
+  it("fits laptop toolbars and inspector labels and repairs saved Owner drift offline with CLI parity", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-owners-"));
     const bridge = startIpcBridge();
     let server: StaticServer | null = null;
@@ -142,6 +194,23 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         }
       }
       await page.getByText("Reset Filters").click();
+      const link = page.getByTestId("search-results").getByText("link-ccu-eth", { exact: true });
+      await link.click();
+      const bandwidth = page.getByTestId("entity-authoring-form").locator('[data-yaml-key="max_bandwidth_mbps"]');
+      const layout = await bandwidth.evaluate(field => {
+        const lines = (selector: string) => {
+          const range = document.createRange();
+          range.selectNodeContents(field.querySelector(selector)!);
+          return range.getClientRects().length;
+        };
+        return {
+          labelLines: lines("label span"),
+          keyLines: lines("label code"),
+          fits: field.scrollWidth <= field.clientWidth,
+        };
+      });
+      expect(layout).toEqual({ labelLines: 1, keyLines: 1, fits: true });
+      await link.click();
       await sync.click();
       await page.getByText("CODEOWNERS current").waitFor();
       await page.getByTestId("search-results").getByRole("button", { name: /^ADAS Team team-adas/ }).click();
@@ -682,19 +751,25 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       };
       await page.getByRole("tab", { name: "Communication Topology" }).click();
       const spare = node("node-spare").locator('[data-handleid="port-port-a"]');
-      await connect(page, node("net-eth-backbone").locator(".source").first(), spare);
+      expect(await node("net-eth-backbone").count()).toBe(0);
+      const ccuSpare = node("node-ccu").locator('[data-handleid="port-eth1"]');
+      await connect(page, spare, ccuSpare);
       await modalFor("Link").waitFor();
-      expect(await field("network").inputValue()).toBe("net-eth-backbone");
+      expect(await field("to_node").inputValue()).toBe("node-ccu");
       expect(await field("from_node").inputValue()).toBe("node-spare");
       expect(await field("from_port").inputValue()).toBe("port-a");
       await page.keyboard.press("Escape");
       await modalFor("Link").waitFor({ state: "detached" });
-      await connect(page, node("node-ccu").locator('[data-handleid="port-eth1"]'), spare);
+      await connect(page, ccuSpare, spare);
+      await field("network").selectOption("net-eth-backbone");
       expect(await field("from_port").inputValue()).toBe("eth1");
       expect(await field("to_port").inputValue()).toBe("port-a");
       expect(await field("max_bandwidth_mbps").inputValue()).toBe("100");
       await submit("link-spare", "Spare Link");
       expect(await form.getByLabel("to_port").textContent()).toContain("used by link-spare");
+      await page.locator('[data-network-filter-id="net-eth-backbone"]').click();
+      await page.locator('.react-flow__edge.arction-rf-edge--highlighted[data-id="link-spare"]').waitFor();
+      expect(await node("node-spare").locator('[data-port-id="port-a"]').getAttribute("data-highlighted")).toBe("true");
 
       await page.getByRole("tab", { name: "Power Topology" }).click();
       await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());
@@ -751,7 +826,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         "nodes:",
         "  - id: node-ccu",
         "    name: Central Compute Unit",
-        "    kind: central_compute",
+        "    kind: ecu",
         "    domain: domain-platform",
         "    voltage_v: 12.0",
         "    # Power budget draw",
@@ -889,6 +964,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
       // 3) BudgetDashboard merges non-threshold diagnostics (voltage_domain_mismatch -> error)
       const dashboard = page.getByTestId("budget-dashboard");
+      await dashboard.getByTestId("budget-power-section").locator("summary").click();
       const mismatchRow = dashboard.locator('[data-entity-id="ch-ccu-mismatch"]');
       await mismatchRow.waitFor();
       expect(await mismatchRow.getAttribute("data-status")).toBe("error");
@@ -994,7 +1070,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
           "nodes:",
           "  - id: node-ccu",
           "    name: Central Compute Unit",
-          "    kind: central_compute",
+          "    kind: ecu",
           "    domain: domain-platform",
           "    voltage_v: 12.0",
           "    # CCU power draw comment",
@@ -1102,8 +1178,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByRole("button", { name: "+ Add InterfaceRoute" }).click();
       const routeDialog = page.getByRole("dialog", { name: "Create InterfaceRoute" });
       await routeDialog.getByLabel("ID", { exact: true }).fill("route-obj-primary");
-      await routeDialog.getByLabel("Add path hop").selectOption("link-path-a");
-      await routeDialog.getByRole("button", { name: "+ Add Hop" }).click();
+      const alternatives = routeDialog.getByLabel("Equal shortest paths");
+      expect(await alternatives.locator("option:enabled").count()).toBe(2);
+      await alternatives.selectOption({ label: "link-path-a" });
+      expect(await routeDialog.getByRole("list").textContent()).toContain("link-path-a");
       await routeDialog.getByRole("button", { name: "Create", exact: true }).click();
       await routeDialog.waitFor({ state: "detached" });
 

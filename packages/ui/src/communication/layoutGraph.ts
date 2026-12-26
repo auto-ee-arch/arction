@@ -93,6 +93,7 @@ function classifyTopLevelTopology(
     if (busIdSet.has(n.id)) continue;
     const inP2P =
       (p2pAdj.get(n.id)?.size ?? 0) > 0 ||
+      (topConnectedToBus.get(n.id)?.size ?? 0) > 1 ||
       n.type === "integratedHostContainer" ||
       n.type === "switchedNetworkContainer" ||
       n.type === "switchNode";
@@ -530,7 +531,7 @@ function layoutBusRailSection(
     return { railRight: finalBusX + plan.busNode.width, leafRight: lx, leafY };
   };
 
-  if (!sharedBridgeExists && busPlans.length > 0) {
+  if (!sharedBridgeExists && busPlans.length > 0 && busPlans.length <= 3) {
     const busY = upperTierMaxY + (hasP2PNodes ? BUS_TOP_GAP : 20);
     let minNextX = 60;
 
@@ -565,22 +566,15 @@ function layoutBusRailSection(
       );
     }
   } else {
+    const columns = Math.max(1, Math.ceil(Math.sqrt(busPlans.length)));
     let bandY = upperTierMaxY + (hasP2PNodes ? BUS_TOP_GAP : 20);
-    for (const plan of busPlans) {
-      const bridgeXs = plan.bridgeIds.map((id) => {
-        const bn = nodeById.get(id)!;
-        return bn.position.x + (bn.width ?? bn.data.estimatedWidth) / 2;
-      });
-      const leafStartX = 60 + BUS_PILL_WIDTH + 28;
-      const leavesRight = leafStartX + plan.leafRowWidth;
-      const maxBridgeX = bridgeXs.length > 0 ? Math.max(...bridgeXs) : leavesRight;
-      const busX = 60;
-      const finalRailW = Math.round(
-        Math.max(leavesRight + 28, maxBridgeX + 48, busX + BUS_PILL_WIDTH + 180) - busX,
-      );
-
-      const placed = positionBusAndLeaves(plan, busX, bandY, finalRailW, leafStartX);
-      bandY = placed.leafY + plan.leafMaxHeight + BUS_BAND_GAP_Y;
+    const cellWidth = Math.max(...busPlans.map(plan =>
+      BUS_PILL_WIDTH + Math.max(180, plan.leafRowWidth + 56, plan.bridgeIds.length * 26 + 56)));
+    for (let i = 0; i < busPlans.length; i++) {
+      const plan = busPlans[i];
+      if (i && i % columns === 0) bandY = busSectionBottomY + BUS_BAND_GAP_Y;
+      const busX = 60 + (i % columns) * (cellWidth + BUS_SIDE_GAP_X);
+      const placed = positionBusAndLeaves(plan, busX, bandY, cellWidth, busX + BUS_PILL_WIDTH + 28);
       busSectionBottomY = Math.max(busSectionBottomY, placed.leafY + plan.leafMaxHeight);
     }
   }
@@ -630,7 +624,7 @@ function computeBusTapAnchors(
         attachedNode.data.estimatedHeight,
       ).y;
       const side: "top" | "bottom" = attachedTopY < busRect.y ? "top" : "bottom";
-      let offsetX = Math.round(anchor.point.x - busRect.x);
+      let offsetX = Math.min(Math.round(anchor.point.x - busRect.x), busRect.width - 28);
       if (offsetX < minTapX) {
         offsetX = minTapX;
       }

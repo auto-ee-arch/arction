@@ -30,6 +30,7 @@ export interface LayeredElkEdgeData extends Record<string, unknown> {
 
 export interface LayeredElkLayoutOptions {
   rootId: string;
+  groupBy?: (id: string) => string | undefined;
   direction: "RIGHT" | "DOWN";
   spacingNodeNode: number;
   spacingBetweenLayers: number;
@@ -103,9 +104,35 @@ export async function layoutLayeredElkGraph<
     })),
   };
 
-  const laidOut = await elk.layout(elkGraph);
+  const groups = new Map<string, typeof elkGraph.children>();
+  if (options.groupBy) {
+    for (const child of elkGraph.children) {
+      const group = options.groupBy(child.id);
+      if (!group) continue;
+      const members = groups.get(group) ?? [];
+      members.push(child);
+      groups.set(group, members);
+    }
+  }
+  const laidOut = await elk.layout(groups.size ? {
+    ...elkGraph,
+    layoutOptions: {...elkGraph.layoutOptions, "elk.hierarchyHandling":"INCLUDE_CHILDREN"},
+    children: [
+      ...elkGraph.children.filter(child => !options.groupBy?.(child.id)),
+      ...Array.from(groups, ([id, children]) => ({
+        id: "group:" + id, children,
+        layoutOptions: {"elk.padding":"[top=56,left=32,bottom=32,right=32]", "elk.spacing.nodeNode":"68"}
+      }))
+    ]
+  } : elkGraph);
   const autoCoords = new Map<string, { x: number; y: number }>();
   for (const child of laidOut.children ?? []) {
+    for (const member of child.children ?? []) {
+      autoCoords.set(member.id, {
+        x: Math.round((member.x ?? 0) + (child.x ?? 0)),
+        y: Math.round((member.y ?? 0) + (child.y ?? 0)),
+      });
+    }
     autoCoords.set(child.id, {
       x: Math.round(child.x ?? 0),
       y: Math.round(child.y ?? 0),
@@ -163,7 +190,7 @@ export async function layoutLayeredElkGraph<
     );
 
     let routePoints =
-      !srcOverridden && !tgtOverridden ? elkRoutes.get(edge.id) : undefined;
+      !groups.size && !srcOverridden && !tgtOverridden ? elkRoutes.get(edge.id) : undefined;
 
     if (!routePoints || polylineIntersectsObstacles(routePoints, obstacles, 3)) {
       const startPt = defaultAnchorPoint(srcBox, options.defaultSourceSide);

@@ -109,7 +109,7 @@ export function createFixtureBundle(): PagesModelBundle {
         {
           id: "node-ccu",
           name: "Central Compute Unit",
-          kind: "central_compute",
+          kind: "ecu",
           domain: "domain-platform",
           resolved_owner: "team-platform",
           voltage_v: 12,

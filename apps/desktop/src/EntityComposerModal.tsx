@@ -1,3 +1,4 @@
+import { defaultInterface, planRoute, prefillRoute } from "./routePlanner";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   resolveActivePowerMode,
@@ -141,17 +142,7 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         node: node?.id ?? "", partition: host ? targetId! : defaultPartitionId(node) };
     }
     case "interface_route": {
-      const ambiguousIds = new Set(
-        bundle.diagnostics
-          .filter((d) => d.code === "ambiguous_network_path" && d.entity_id)
-          .map((d) => d.entity_id!),
-      );
-      const routedIds = new Set(m.interface_routes.map((r) => r.interface));
-      const iface =
-        m.interfaces.find((i) => i.id === sourceId) ??
-        m.interfaces.find((i) => ambiguousIds.has(i.id)) ??
-        m.interfaces.find((i) => !routedIds.has(i.id)) ??
-        m.interfaces[0];
+      const iface = m.interfaces.find(i => i.id === sourceId) ?? defaultInterface(bundle);
       const ifaceSuffix = iface
         ? iface.id
             .toLowerCase()
@@ -162,7 +153,7 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
       return {
         id: nextUniqueEntityId("route", ifaceSuffix, existingIds),
         interface: iface?.id ?? "",
-        path: "",
+        ...prefillRoute(m, iface?.id ?? ""),
         domain: iface?.domain ?? domain,
       };
     }
@@ -219,9 +210,11 @@ export function EntityComposerModal({
 
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
+  const invalidDraft = fields.some(f => f.error) ||
+    (seed.kind === "interface_route" && !planRoute(model.model, values).valid);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || invalidDraft) return;
     try {
       const id = values.id.trim();
       if (!id) throw new Error("'ID' is required.");
@@ -255,6 +248,7 @@ export function EntityComposerModal({
           <Fields fields={[{ key: "id", label: "ID", yamlKey: "id", path: ["id"], type: "text", required: true }, ...fields]}
             busy={busy} model={model} values={values} onChange={(key, value) => {
               let next = changeValue(values, key, value, model);
+              if (key === "technology") next.topology = "";
               if (seed.kind === "link") {
                 if (key === "id" && !nameManuallyEdited) {
                   next = { ...next, name: value };
@@ -280,7 +274,7 @@ export function EntityComposerModal({
           )}
           {error && <div className="arction-authoring-error" role="alert">{error}</div>}
           <div className="arction-authoring-form__actions">
-            <button type="submit" className="arction-desktop-btn" disabled={busy}>Create</button>
+            <button type="submit" className="arction-desktop-btn" disabled={busy || invalidDraft}>Create</button>
             <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary"
               disabled={busy} onClick={closeGuard.requestClose}>Cancel</button>
           </div>

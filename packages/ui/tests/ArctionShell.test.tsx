@@ -67,7 +67,7 @@ describe("ArctionShell", () => {
     expect(within(netSection).getByText("net-canfd-front")).toBeTruthy();
     expect(within(netSection).getByText(/76\.4%/)).toBeTruthy();
     expect(within(netSection).getByText("link-unbounded-tap")).toBeTruthy();
-    expect(within(netSection).getByText(/1\.50 \/ unbounded/)).toBeTruthy();
+    expect(within(netSection).getByText(/1\.5 Mbps \/ unbounded/)).toBeTruthy();
 
     const computeSection = within(dashboard).getByTestId("budget-compute-section");
     expect(within(computeSection).getByText("part-adas-soc")).toBeTruthy();
@@ -277,4 +277,69 @@ describe("ArctionShell", () => {
     expect(rowStatus("node-ccu")).toBe("error");
     expect(rowStatus("part-adas-soc")).toBe("warning");
   });
+});
+
+it("shows LIN and light Gigabit traffic in capacity units without losing small loads", async () => {
+  const bundle = createFixtureBundle();
+  Object.assign(bundle.budgets.network.networks["net-canfd-front"],
+    { peak_mbps: 0.00192, max_bandwidth_mbps: 0.0192, peak_utilization_pct: 10 });
+  Object.assign(bundle.budgets.network.networks["net-eth-backbone"],
+    { peak_mbps: 0.00192, max_bandwidth_mbps: 1000 });
+  render(<ArctionShell mode="readonly" model={bundle} />);
+  const budget = screen.getByTestId("budget-network-section");
+  expect(budget.textContent).toContain("1.92 / 19.2 kbps (10.0%)");
+  expect(budget.textContent).toContain("0.00000192 / 1 Gbps");
+  expect((await screen.findByTestId("rf-node-net-canfd-front")).textContent).toContain("1.92 / 19.2 kbps");
+});
+
+it("prioritizes the active view, preserves manual folds and locates budget rows and diagnostics", async () => {
+  render(<ArctionShell model={createFixtureBundle()} mode="readonly" />);
+  const dashboard = screen.getByTestId("budget-dashboard");
+  const section = (name:string) => within(dashboard).getByTestId("budget-"+name+"-section") as HTMLDetailsElement;
+  const first = () => dashboard.querySelector("details");
+  expect(first()).toBe(section("network"));
+  expect(section("network").open).toBe(true);
+  expect(section("power").open).toBe(false);
+  const links = within(dashboard).getByText(/Bus Access Links/).closest("details")!;
+  expect(links.open).toBe(false);
+  fireEvent.click(links.querySelector("summary")!);
+  expect(links.querySelector("li")?.dataset.entityId).toBe("link-radar-canfd");
+  fireEvent.change(within(dashboard).getByLabelText("Sort budgets"), {target:{value:"id"}});
+  expect(links.open).toBe(true);
+  expect(links.querySelector("li")?.dataset.entityId).toBe("link-ccu-eth");
+  fireEvent.click(screen.getByRole("tab",{name:"Power Topology"}));
+  expect(first()).toBe(section("power"));
+  expect(section("power").open).toBe(true);
+  fireEvent.click(within(dashboard).getByText("ch-ccu"));
+  expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("ch-ccu");
+  fireEvent.click(screen.getByRole("button",{name:"Budget"}));
+  fireEvent.click(within(screen.getByTestId("diagnostics-section")).getByText("link_budget_exceeded"));
+  expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("link-radar-canfd");
+  expect(screen.getByRole("tab",{name:"Communication Topology"}).getAttribute("aria-selected")).toBe("true");
+  await screen.findByTestId("rf-node-net-canfd-front");
+});
+
+it("clears filters on a guide jump and does not focus later selections", async () => {
+  const model = createFixtureBundle();
+  const props = {mode:"desktop" as const, model};
+  const {rerender} = render(<ArctionShell {...props} />);
+  const domain = screen.getByLabelText("Domain Filter") as HTMLSelectElement;
+  fireEvent.change(domain,{target:{value:"domain-adas"}});
+  const locateRequest = {id:"net-eth-backbone"};
+  rerender(<ArctionShell {...props} selectedEntityId={locateRequest.id} locateRequest={locateRequest} />);
+  expect(domain.value).toBe("");
+  expect(screen.getByRole("button",{name:"Focus"}).getAttribute("aria-pressed")).toBe("true");
+  rerender(<ArctionShell {...props} selectedEntityId="fn-perception" locateRequest={locateRequest} />);
+  fireEvent.click(screen.getByRole("tab",{name:"Logical Interfaces"}));
+  expect(screen.getByRole("button",{name:"Focus"}).getAttribute("aria-pressed")).toBe("false");
+});
+
+it("focuses an allocation diagnostic on its function while inspecting the allocation", async () => {
+  const model = createFixtureBundle();
+  model.diagnostics.push({...model.diagnostics[0],code:"invalid_allocation",entity_id:"alloc-perception"});
+  render(<ArctionShell model={model} mode="readonly" />);
+  fireEvent.click(within(screen.getByTestId("diagnostics-section")).getByText("invalid_allocation"));
+  expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("alloc-perception");
+  const fn = await screen.findByTestId("rf-node-fn-perception");
+  expect(fn.getAttribute("data-trace-role")).toBe("selected");
 });

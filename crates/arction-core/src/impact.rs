@@ -1,8 +1,8 @@
 use crate::diagnostics::CheckReport;
 use crate::diff::{
     opt_f64_changed, BudgetDeltas, ChangeKind, CheckedProject, ComputeBudgetDelta,
-    ComputeResourceKind, EntityDiff, EntityKind, EntityLayer, NetworkBudgetDelta,
-    PowerBudgetDelta, PowerResourceKind, DELTA_EPSILON,
+    ComputeResourceKind, EntityDiff, EntityKind, EntityLayer, NetworkBudgetDelta, PowerBudgetDelta,
+    PowerResourceKind, DELTA_EPSILON,
 };
 use crate::model::{Interface, LoadedProject};
 use serde::{Deserialize, Serialize};
@@ -436,11 +436,8 @@ fn node_change_affects_links(entity: &EntityDiff) -> bool {
     })
 }
 
-fn propagate_network_deltas<F>(
-    ctx: &ImpactContext,
-    deltas: &[NetworkBudgetDelta],
-    record: &mut F,
-) where
+fn propagate_network_deltas<F>(ctx: &ImpactContext, deltas: &[NetworkBudgetDelta], record: &mut F)
+where
     F: FnMut(Option<&str>, ImpactReason),
 {
     for delta in deltas {
@@ -458,7 +455,9 @@ fn propagate_network_deltas<F>(
         );
 
         let ifaces = match delta.kind {
-            crate::diff::NetworkResourceKind::Network => ctx.network_interfaces.get(delta.id.as_str()),
+            crate::diff::NetworkResourceKind::Network => {
+                ctx.network_interfaces.get(delta.id.as_str())
+            }
             crate::diff::NetworkResourceKind::Link => ctx.link_interfaces.get(delta.id.as_str()),
         };
         if let Some(ifaces) = ifaces {
@@ -548,11 +547,8 @@ where
     }
 }
 
-fn propagate_compute_deltas<F>(
-    ctx: &ImpactContext,
-    deltas: &[ComputeBudgetDelta],
-    record: &mut F,
-) where
+fn propagate_compute_deltas<F>(ctx: &ImpactContext, deltas: &[ComputeBudgetDelta], record: &mut F)
+where
     F: FnMut(Option<&str>, ImpactReason),
 {
     let mut compute_by_target: BTreeMap<
@@ -664,7 +660,9 @@ fn notify_interface_participants<F>(
                     category,
                     affected_entity_id: fn_id.clone(),
                     via_entity_id: via_id.to_string(),
-                    reason: format!("LogicalFunction '{fn_id}' produces {verb} Interface '{iface_id}'"),
+                    reason: format!(
+                        "LogicalFunction '{fn_id}' produces {verb} Interface '{iface_id}'"
+                    ),
                 },
             );
         }
@@ -677,7 +675,9 @@ fn notify_interface_participants<F>(
                     category,
                     affected_entity_id: fn_id.clone(),
                     via_entity_id: via_id.to_string(),
-                    reason: format!("LogicalFunction '{fn_id}' consumes {verb} Interface '{iface_id}'"),
+                    reason: format!(
+                        "LogicalFunction '{fn_id}' consumes {verb} Interface '{iface_id}'"
+                    ),
                 },
             );
         }
@@ -820,33 +820,35 @@ fn format_opt_limit(v: Option<f64>, decimals: usize, unit: &str) -> String {
 
 fn format_network_delta_summary(d: &NetworkBudgetDelta) -> String {
     let mut parts = Vec::new();
-
+    let unit = crate::bandwidth::BandwidthUnit::for_capacity(
+        d.after_max_bandwidth_mbps.or(d.before_max_bandwidth_mbps),
+    );
+    let peak = || {
+        format!(
+            "peak {}",
+            unit.delta(d.before_peak_mbps, d.after_peak_mbps, d.delta_peak_mbps)
+        )
+    };
     if d.delta_peak_mbps.abs() > DELTA_EPSILON
         || d.before_peak_mbps.is_none()
         || d.after_peak_mbps.is_none()
     {
-        let before = d.before_peak_mbps.unwrap_or(0.0);
-        let after = d.after_peak_mbps.unwrap_or(0.0);
+        parts.push(peak());
+    } else if d.delta_avg_mbps.abs() > DELTA_EPSILON {
         parts.push(format!(
-            "peak {before:.2} -> {after:.2} Mbps ({:+.2} Mbps)",
-            d.delta_peak_mbps
+            "avg {}",
+            unit.delta(d.before_avg_mbps, d.after_avg_mbps, d.delta_avg_mbps)
         ));
     }
-
-    if d.delta_avg_mbps.abs() > DELTA_EPSILON && parts.is_empty() {
-        let before = d.before_avg_mbps.unwrap_or(0.0);
-        let after = d.after_avg_mbps.unwrap_or(0.0);
-        parts.push(format!(
-            "avg {before:.2} -> {after:.2} Mbps ({:+.2} Mbps)",
-            d.delta_avg_mbps
-        ));
-    }
-
     if opt_f64_changed(d.before_max_bandwidth_mbps, d.after_max_bandwidth_mbps) {
+        let limit = |v: Option<f64>| {
+            v.map(|x| unit.measurement(x))
+                .unwrap_or_else(|| "unbounded".into())
+        };
         parts.push(format!(
             "max bandwidth {} -> {}",
-            format_opt_limit(d.before_max_bandwidth_mbps, 2, " Mbps"),
-            format_opt_limit(d.after_max_bandwidth_mbps, 2, " Mbps"),
+            limit(d.before_max_bandwidth_mbps),
+            limit(d.after_max_bandwidth_mbps)
         ));
     }
 
@@ -862,9 +864,7 @@ fn format_network_delta_summary(d: &NetworkBudgetDelta) -> String {
     }
 
     if parts.is_empty() {
-        let before = d.before_peak_mbps.unwrap_or(0.0);
-        let after = d.after_peak_mbps.unwrap_or(0.0);
-        parts.push(format!("peak {before:.2} -> {after:.2} Mbps"));
+        parts.push(peak());
     }
 
     parts.join(", ")

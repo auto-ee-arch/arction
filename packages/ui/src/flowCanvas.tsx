@@ -1,5 +1,5 @@
 import {
-  Background,
+  Background, MiniMap, Panel, useReactFlow,
   Controls,
   ReactFlow,
   type Connection,
@@ -119,6 +119,13 @@ export function useAsyncFlowLayout<TNode extends Node, TEdge extends Edge>({
 
 export interface FlowCanvasProps<TNode extends Node, TEdge extends Edge> {
   testId: string;
+  selectedEntityId?: string | null;
+  initialFocus?: string | null;
+  edgesOnSelect?: boolean;
+  focusTargets?: { nodes: ReadonlySet<string>; links: ReadonlySet<string> };
+  onFocusEntity?: (id: string) => void;
+  onOverview?: () => void;
+  overlay?: ReactNode;
   withSubbar?: boolean;
   hostDataAttributes?: Record<`data-${string}`, string>;
   subbar?: ReactNode;
@@ -139,7 +146,7 @@ export interface FlowCanvasProps<TNode extends Node, TEdge extends Edge> {
 }
 
 export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
-  testId,
+  testId, selectedEntityId, initialFocus, edgesOnSelect, focusTargets, onFocusEntity, onOverview, overlay,
   withSubbar = false,
   hostDataAttributes,
   subbar,
@@ -158,6 +165,36 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
   onPaneClick,
   buildEdgeTooltip,
 }: FlowCanvasProps<TNode, TEdge>) {
+  const [focused, setFocused] = useState(Boolean(initialFocus));
+  const [overview, setOverview] = useState(0);
+  // Guide and Budget jumps request focus before the asynchronous layout arrives.
+  const canFocus = !!selectedEntityId && (!focusTargets || (layoutState.ready
+    ? nodes.some(n => focusTargets.nodes.has(n.id))
+    : focusTargets.nodes.size > 0));
+  const focusId = focused && canFocus ? selectedEntityId : null;
+  const adjacent = new Set(focusId ? focusTargets?.nodes : undefined);
+  if (focusId && !focusTargets) {
+    adjacent.add(focusId);
+    for (const e of edges) {
+      if ([e.source, e.target, e.id, e.data?.entityId, e.data?.networkId, e.data?.linkId].includes(focusId) ||
+          ["upstream","downstream","both","selected"].includes(String(e.data?.traceRole))) {
+        adjacent.add(e.source);
+        adjacent.add(e.target);
+      }
+    }
+  }
+  if (focusId) {
+    for (const node of nodes) {
+      if (node.parentId && adjacent.has(node.id)) adjacent.add(node.parentId);
+    }
+  }
+  const inFocus = nodes.filter(n => adjacent.has(n.id));
+  const isolate = inFocus.length > 0;
+  const visibleEdges = isolate
+    ? edges.filter(e => focusTargets?.links.has(e.id) ?? (adjacent.has(e.source) && adjacent.has(e.target)))
+    : edgesOnSelect
+      ? edges.filter(e => e.source === selectedEntityId || e.target === selectedEntityId || e.data?.entityId === selectedEntityId)
+      : edges;
   const hostRef = useRef<HTMLDivElement>(null);
   const [edgeTooltip, setEdgeTooltip] = useState<EdgeTooltipState | null>(null);
 
@@ -176,12 +213,12 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
   const flowContent = (
     <>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={isolate ? nodes.map(n => adjacent.has(n.id) ? n : {...n, style:{...n.style, opacity:0.16}}) : nodes}
+        edges={visibleEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         fitView
-        minZoom={0.15}
+        minZoom={0.03}
         nodesDraggable={!readonly}
         connectionMode={connectionMode}
         nodesConnectable={!readonly}
@@ -197,8 +234,24 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
         onEdgeMouseLeave={() => setEdgeTooltip(null)}
         onPaneClick={onPaneClick}
       >
+        {overlay}
         <Background color="#334155" gap={20} />
         <Controls showInteractive={!readonly} />
+        <MiniMap pannable zoomable style={{width:124,height:82}} />
+        <Panel position="top-right" className="arction-focus-controls">
+          <button type="button" className="arction-view-tab-btn" disabled={!canFocus}
+            aria-pressed={!!focusId} onClick={() => {
+              if (!focused && selectedEntityId) onFocusEntity?.(selectedEntityId);
+              setFocused(!focused);
+            }}>Focus</button>
+          <button type="button" className="arction-view-tab-btn" onClick={() => {
+            setFocused(false);
+            setOverview(v => v + 1);
+            onOverview?.();
+            onPaneClick?.();
+          }}>Back to Overview</button>
+        </Panel>
+        <FitDiagram ids={inFocus.map(n => n.id).join(",")} revision={layoutState.revision} overview={overview} />
         <NodeInternalsSync
           nodes={layoutState.nodes}
           revision={layoutState.revision}
@@ -233,4 +286,16 @@ export function FlowCanvas<TNode extends Node, TEdge extends Edge>({
       )}
     </div>
   );
+}
+
+function FitDiagram({ids, revision, overview}: {ids:string; revision:number; overview:number}) {
+  const {fitView} = useReactFlow();
+  useEffect(() => {
+    if (!revision) return;
+    const frame = requestAnimationFrame(() => {
+      void fitView({nodes:ids ? ids.split(",").map(id => ({id})) : undefined, padding:0.18, maxZoom:1.2});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitView, ids, revision, overview]);
+  return null;
 }

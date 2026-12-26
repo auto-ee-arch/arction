@@ -114,11 +114,11 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-adas
   - id: node-fz
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-adas
 "#,
     );
@@ -368,15 +368,15 @@ interfaces:
 nodes:
   - id: node-ccu
     name: Central Compute
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-front-zone
     name: Front Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-rear-zone
     name: Rear Zone Controller
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-radar
     name: Front Radar
@@ -587,19 +587,19 @@ interfaces:
 nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-fz
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-sz
     name: Side Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-rz
     name: Rear Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-island
     name: Disconnected ECU
@@ -732,19 +732,19 @@ interfaces:
 nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-fz
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-sz
     name: Side Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-rz
     name: Rear Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-actuator
     name: Rear Actuator
@@ -937,15 +937,15 @@ interfaces:
 nodes:
   - id: node-a
     name: Node A
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-b
     name: Node B
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-c
     name: Node C
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
 "#,
     );
@@ -1099,11 +1099,11 @@ interfaces:
 nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-fz
     name: Front Zone
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-act
     name: Actuator
@@ -1284,11 +1284,11 @@ interfaces:
 nodes:
   - id: node-a
     name: Node A
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-b
     name: Node B
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
 "#,
         );
@@ -1525,23 +1525,23 @@ interfaces:
 nodes:
   - id: node-a
     name: Node A
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-g
     name: Gateway G
-    kind: gateway
+    kind: ecu
     domain: domain-arch
   - id: node-b
     name: Node B
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-c
     name: Node C
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-d
     name: Node D
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
 "#,
     );
@@ -1728,15 +1728,15 @@ interfaces:
 nodes:
   - id: node-ccu
     name: CCU
-    kind: central_compute
+    kind: ecu
     domain: domain-arch
   - id: node-fz
     name: FZ
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
   - id: node-rz
     name: RZ
-    kind: zone_controller
+    kind: ecu
     domain: domain-arch
 "#,
     );
@@ -2051,6 +2051,47 @@ interfaces:
         assert!(
             !diags.iter().any(|d| d["entity_id"] == valid_id),
             "did not expect error on valid interface '{valid_id}', got: {diags:#?}"
+        );
+    }
+}
+
+#[test]
+fn human_check_scales_load_and_capacity_together_for_lin_and_gigabit() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 1\nrules: {unowned_element: off}",
+    );
+    write_file(
+        root,
+        "physical/nodes/a.yaml",
+        "nodes: [{id: a, kind: ecu, name: A}, {id: b, kind: ecu, name: B}]",
+    );
+    write_file(
+        root,
+        "logical/a.yaml",
+        r#"
+functions: [{id: f, name: F}, {id: g, name: G}]
+interfaces: [{id: sig, name: Sig, kind: signal, producer: f, consumers: [g], bandwidth_mbps: 0.00192}]
+"#,
+    );
+    write_file(
+        root,
+        "allocations/a.yaml",
+        "function_allocations: [{id: x, function: f, node: a}, {id: y, function: g, node: b}]",
+    );
+    for (cap, expected) in [
+        (0.0192, "1.92 / 19.2 kbps (10.0%)"),
+        (1000.0, "0.00000192 / 1"),
+    ] {
+        write_file(root, "physical/networks/a.yaml", &format!("links: [{{id: cable, name: Cable, from_node: a, to_node: b, max_bandwidth_mbps: {cap}}}]"));
+        let out = run_arction_cli(&["check", root.to_str().unwrap()]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains(expected) && (cap < 1.0 || text.contains("Gbps")),
+            "{text}"
         );
     }
 }

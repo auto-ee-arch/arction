@@ -302,7 +302,7 @@ function buildAllocationEdgeTooltip(
   if (data?.routeKind === "intra_node") {
     details.push({ label: "Routing", value: "Intra-Node (0 external load)" });
   } else if (data?.peakMbps !== undefined && data.peakMbps > 0) {
-    details.push({ label: "Peak Bandwidth", value: `${data.peakMbps.toFixed(2)} Mbps` });
+    details.push({ label: "Peak Bandwidth", value: `${data.peakMbps} Mbps` });
   }
 
   return {
@@ -326,7 +326,7 @@ export interface AllocationLoadViewProps extends FlowActions {
 export function AllocationLoadView({
   model,
   filter,
-  selectedEntityId = null,
+  selectedEntityId = null, initialFocus,
   traceChain = null,
   readonly,
   onSelectEntity,
@@ -398,6 +398,7 @@ export function AllocationLoadView({
 
   return (
     <FlowCanvas
+      selectedEntityId={selectedEntityId} initialFocus={initialFocus}
       testId="allocation-load-view"
       withSubbar
       subbar={

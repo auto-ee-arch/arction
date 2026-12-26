@@ -118,7 +118,7 @@ fn build_minimal_layers(
             Node {
                 id: "node-ccu".to_string(),
                 name: "Central Compute Unit".to_string(),
-                kind: NodeKind::CentralCompute,
+                kind: NodeKind::Ecu,
                 parent_node: None,
                 domain: ownership.domain.clone(),
                 owner: ownership.owner.clone(),
@@ -137,7 +137,7 @@ fn build_minimal_layers(
             Node {
                 id: "node-zone-front".to_string(),
                 name: "Front Zone Controller".to_string(),
-                kind: NodeKind::ZoneController,
+                kind: NodeKind::Ecu,
                 parent_node: None,
                 domain: ownership.domain.clone(),
                 owner: ownership.owner.clone(),
@@ -158,6 +158,8 @@ fn build_minimal_layers(
 
     let networks = request.networks.clone().unwrap_or_else(|| {
         vec![Network {
+            can_fd: None,
+            ethernet: None,
             id: "net-canfd-front".to_string(),
             name: "Front CAN-FD Bus".to_string(),
             technology: Some("can_fd".to_string()),
@@ -224,6 +226,7 @@ fn build_starter_links(nodes: &[Node], ownership: &DefaultOwnership) -> Vec<Link
     };
 
     vec![Link {
+        ethernet: None,
         id: "link-ccu-zone-front".to_string(),
         name: format!("{} to {} Link", from_node.name, to_node.name),
         from_node: from_node.id.clone(),
@@ -437,6 +440,9 @@ fn build_starter_logical_and_allocations(
     };
 
     let interfaces = vec![Interface {
+        max_latency_ms: None,
+        priority: None,
+        vlan_id: None,
         id: "if-vehicle-state".to_string(),
         name: "Vehicle State Signal".to_string(),
         kind: InterfaceKind::Signal,

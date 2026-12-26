@@ -198,7 +198,7 @@ describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", (
     // Communication Topology nodes reflect upstream traceability roles synchronously (no extra ELKjs run)
     expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("upstream");
     expect(screen.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("upstream");
-    expect(screen.getByTestId("rf-node-net-eth-backbone").getAttribute("data-trace-role")).toBe("dimmed");
+    expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
 
     // Clicking an upstream chip navigates the inspector to that entity (and shows its diagnostics)
@@ -213,4 +213,57 @@ describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", (
     expect(screen.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("none");
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
   });
+});
+
+it("traces routed VLAN and queue assignments separately from the bandwidth budget", async () => {
+  const bundle = createFixtureBundle();
+  bundle.model.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"}], queues:[{id:6,name:"Control",vlan_id:10}]};
+  bundle.budgets.network.networks["net-eth-backbone"].interfaces = ["if-objects"];
+  Object.assign(bundle.model.interfaces[0], {vlan_id:10, priority:6, max_latency_ms:20});
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("net-eth-backbone"));
+  const inspector = within(screen.getByTestId("entity-inspector"));
+  expect(inspector.getByText("Bandwidth Budget")).toBeTruthy();
+  const protocol = within(inspector.getByRole("region", {name:"Protocol & Timing Constraints"}));
+  expect(protocol.getByText(/Queue 6.*Control/)).toBeTruthy();
+  fireEvent.click(protocol.getByRole("button", {name:/if-objects.*VLAN 10.*PCP 6/}));
+  expect(inspector.getByText(/20 ms/)).toBeTruthy();
+});
+
+it("shows which switch ports share each Network VLAN and resolves membership names", async () => {
+  const bundle = createFixtureBundle();
+  const m = bundle.model;
+  m.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"},{id:20,name:"Video"}],queues:[]};
+  m.nodes[1].kind = "switch";
+  m.nodes[1].ports = [
+    {id:"p1",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20]}},
+    {id:"p2",technology:"ethernet",ethernet:{vlan_network:m.networks[0].id,pvid:10}},
+  ];
+  m.links[0].to_node = m.nodes[1].id;
+  m.links[0].to_port = "p1";
+  m.links[0].ethernet = {allowed_vlans:[10,20]};
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  const select = (id:string) => fireEvent.click(within(screen.getByTestId("search-results")).getByText(id));
+  select("net-eth-backbone");
+  const membership = within(screen.getByRole("group",{name:"VLAN 10 · ADAS"}));
+  expect(membership.getByText(/node-front-radar.p2.*Untagged/)).toBeTruthy();
+  fireEvent.click(membership.getByText(/node-front-radar.p1.*Untagged/));
+  expect(screen.getAllByText("Untagged (PVID) · 10 · ADAS")).toHaveLength(2);
+  expect(screen.getByText("Tagged · 20 · Video")).toBeTruthy();
+  select("link-ccu-eth");
+  expect(screen.getByText("Allowed VLANs · 10 · ADAS, 20 · Video")).toBeTruthy();
+});
+
+it("labels an inferred VLAN without requiring a declared Interface VID", async () => {
+  const bundle = createFixtureBundle();
+  bundle.budgets.network.routes["if-objects"] = {
+    interface_id: "if-objects", kind: "inferred", vlan_id: 20,
+    avg_mbps: 0, peak_mbps: 0, traversed_links: [], traversed_networks: ["net-eth-backbone"],
+  };
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("if-objects"));
+  expect(within(screen.getByTestId("entity-inspector")).getByText("Inferred VLAN 20")).toBeTruthy();
 });

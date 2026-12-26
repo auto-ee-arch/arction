@@ -5,7 +5,7 @@ import {
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { EdgeTooltipContent } from "./EdgeTooltip";
 import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
 import type { FlowActions } from "./flowInteraction";
@@ -76,7 +76,18 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
       {data.role !== "power_channel" && !data.handles?.some((h) => h.type === "source") && (
         <Handle type="source" position={Position.Bottom} />
       )}
+      {data.role === "power_channel" ? <>
+        <strong className="arction-ellipsis" title={data.name}>{data.name}</strong>
+        <span className="arction-ellipsis" title={data.metricText}>{data.metricText}</span>
+        <small>{data.redundancyLabel} {data.efficiencyPct != null && `η ${data.efficiencyPct}%`}</small>
+      </> : <>
       <div className="arction-rf-node__header">
+        {data.branch && <button type="button" className="nodrag arction-branch-toggle"
+          aria-label={(data.branch.collapsed ? "Expand " : "Collapse ") + data.name}
+          aria-expanded={!data.branch.collapsed}
+          onClick={e => {e.stopPropagation(); data.branch?.toggle();}}>
+          {data.branch.collapsed ? "▸" : "▾"}
+        </button>}
         <span className="arction-rf-node__kind">
           {data.subtitle}
           {data.voltageLabel ? ` · ${data.voltageLabel}` : ""}
@@ -109,6 +120,7 @@ function PowerCardFrame({ data, roleClass, children }: PowerCardFrameProps) {
         </div>
       )}
       {children}
+      </>}
     </div>
   );
 }
@@ -184,7 +196,7 @@ export function PowerTopologyView({
   filter,
   activePowerMode,
   onPowerModeChange,
-  selectedEntityId = null,
+  selectedEntityId = null, initialFocus,
   traceChain = null,
   readonly,
   onSelectEntity,
@@ -200,10 +212,30 @@ export function PowerTopologyView({
 
   // Build structural power graph only when model or Domain/Team scope changes;
   // PowerMode updates are applied synchronously without re-running ELKjs.
-  const graphInput = useMemo(
-    () => buildPowerGraph(model, scope, powerModes[0] ?? "normal", !readonly),
-    [model, scope, powerModes, readonly],
-  );
+  const [collapsed,setCollapsed] = useState<string[]>([]);
+  const graphInput = useMemo(() => {
+    const graph = buildPowerGraph(model, scope, powerModes[0] ?? "normal", !readonly);
+    const children = new Map<string,string[]>();
+    const supplied = new Set<string>();
+    for (const edge of graph.edges) {
+      children.set(edge.source, [...children.get(edge.source) ?? [], edge.target]);
+      supplied.add(edge.target);
+    }
+    for (const n of graph.nodes) {
+      if (n.data.role === "power_channel" || !children.has(n.id)) continue;
+      const folded = collapsed.includes(n.id);
+      n.data.branch = {collapsed:folded, toggle:() =>
+        setCollapsed(folded ? collapsed.filter(id => id !== n.id) : [...collapsed,n.id])};
+    }
+    if (!collapsed.length) return graph;
+    // Keep a dual-fed load if any path from a supply remains visible.
+    const visible = new Set(graph.nodes.filter(n => !supplied.has(n.id)).map(n => n.id));
+    for (const id of visible) {
+      if (!collapsed.includes(id)) for (const child of children.get(id) ?? []) visible.add(child);
+    }
+    return {nodes:graph.nodes.filter(n => visible.has(n.id)),
+      edges:graph.edges.filter(e => !collapsed.includes(e.source) && visible.has(e.source) && visible.has(e.target))};
+  }, [model, scope, powerModes, readonly, collapsed]);
 
   const layoutOverride = model.layouts.power ?? null;
   const runLayout = useCallback(
@@ -261,6 +293,8 @@ export function PowerTopologyView({
 
   return (
     <FlowCanvas
+      selectedEntityId={selectedEntityId} initialFocus={initialFocus}
+      onOverview={() => setCollapsed([])}
       testId="power-topology-view"
       withSubbar
       hostDataAttributes={{ "data-power-mode": activePowerMode }}

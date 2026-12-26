@@ -93,6 +93,9 @@ export interface LogicalFunction extends OwnedBundleFields {
 }
 
 export interface InterfaceEntity extends OwnedBundleFields {
+  max_latency_ms?: number;
+  vlan_id?: number;
+  priority?: number;
   id: string;
   name: string;
   kind: "signal" | "service";
@@ -115,16 +118,30 @@ export interface ComputePartition {
 }
 
 export type NodeKind =
-  | "central_compute"
-  | "zone_controller"
   | "ecu"
-  | "gateway"
   | "switch"
   | "sensor"
   | "actuator"
   | "pdu";
 
+export interface CanFd {
+  arbitration_bitrate_kbps: number;
+  data_bitrate_kbps: number;
+}
+export interface Ethernet {
+  vlans: { id: number; name?: string }[];
+  queues: { id: number; name?: string; vlan_id?: number | null }[];
+}
+export interface PortEthernet {
+  vlan_network?: string;
+  pvid?: number;
+  tagged_vlans?: number[];
+  queues?: Ethernet["queues"];
+}
+
 export interface CommunicationPort {
+  can_fd?: CanFd;
+  ethernet?: PortEthernet;
   id: string;
   name?: string | null;
   technology?: string | null;
@@ -149,12 +166,18 @@ export interface NodeEntity extends OwnedBundleFields {
 export type NetworkTopology = "bus" | "switched" | "point_to_point";
 
 export interface NetworkEntity extends OwnedBundleFields {
+  can_fd?: CanFd;
+  ethernet?: Ethernet;
   id: string;
   name: string;
   technology?: string | null;
   topology?: NetworkTopology | null;
   max_bandwidth_mbps?: number | null;
   description?: string | null;
+}
+
+export function isEthernetNetwork(network: NetworkEntity): boolean {
+  return !!network.ethernet || /ethernet|^eth$/i.test(network.technology?.trim() ?? "");
 }
 
 export function resolveNetworkTopology(
@@ -180,7 +203,13 @@ export function resolveNetworkTopology(
   return "bus";
 }
 
+export interface LinkEthernet {
+  allowed_vlans?: number[];
+  queues?: Ethernet["queues"];
+}
+
 export interface LinkEntity extends OwnedBundleFields {
+  ethernet?: LinkEthernet;
   id: string;
   name: string;
   from_node: string;
@@ -244,6 +273,7 @@ export interface BundleModel {
 }
 
 export interface ResolvedInterfaceRoute {
+  vlan_id?: number;
   interface_id: string;
   avg_mbps: number;
   peak_mbps: number;
@@ -389,6 +419,7 @@ export interface ViewLayout {
 }
 
 export interface PagesModelBundle {
+  inherited_link_ids?: string[];
   partition_spans?: Record<string, SourceSpan>;
   bundle_version: number;
   schema_version: number;

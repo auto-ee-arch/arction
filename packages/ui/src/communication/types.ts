@@ -1,5 +1,5 @@
 import type { Edge, Node } from "@xyflow/react";
-import { formatPct } from "../format";
+import { bandwidthRow, formatBandwidthLimit, formatPct } from "../format";
 import type { RoutePoint } from "../orthogonalRouting";
 import type { TraceRole } from "../traceability";
 import type {
@@ -41,6 +41,7 @@ export interface DisplayPort {
   handleId: string;
   offsetPx: number;
   connectedLinkIds: string[];
+  highlighted?: boolean;
   isSpare: boolean;
   isInternalHost?: boolean;
 }
@@ -73,6 +74,7 @@ export interface CommunicationNodeData extends Record<string, unknown> {
   ports?: DisplayPort[];
   busTapAnchors?: BusTapAnchor[];
   busRailPillWidth?: number;
+  branch?: {count: number; collapsed: boolean; toggle: () => void};
   subtitle: string;
   technology?: string;
   domain?: string;
@@ -174,14 +176,7 @@ export function formatSpeedTag(mbps: number | null | undefined): string | null {
   if (mbps == null || !Number.isFinite(mbps) || mbps <= 0) {
     return null;
   }
-  if (mbps >= 1000) {
-    const gbps = mbps / 1000;
-    return Number.isInteger(gbps) ? `${gbps}G` : `${gbps.toFixed(1)}G`;
-  }
-  if (mbps < 1) {
-    return `${Math.round(mbps * 1000)}k`;
-  }
-  return Number.isInteger(mbps) ? `${mbps}M` : `${mbps.toFixed(1)}M`;
+  return formatBandwidthLimit(mbps);
 }
 
 export function formatCompactLinkLabel(
@@ -199,7 +194,7 @@ export function formatCompactLinkLabel(
     return formattedPct;
   }
   if (peakMbps !== undefined && peakMbps > 0) {
-    return `${peakMbps.toFixed(2)} Mbps`;
+    return bandwidthRow(peakMbps, maxBandwidthMbps);
   }
   if (speedTag) {
     return speedTag;

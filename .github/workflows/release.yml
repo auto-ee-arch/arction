@@ -2,12 +2,14 @@ name: Release Arction
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v0.4.0) for dry-run packaging"
+        description: "Release version tag (e.g. v1.0.0) for dry-run packaging"
         required: true
         type: string
 
@@ -55,11 +57,13 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_TYPE: ${{ github.ref_type }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           source scripts/release/common.sh
-          version="$(normalize_release_version "${INPUT_VERSION:-$GITHUB_REF_NAME}")"
+          version="$(resolve_workflow_version "$INPUT_VERSION" "$RELEASE_REF_NAME" "$RELEASE_REF_TYPE" "$RELEASE_SHA")"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install musl tools (Linux)
@@ -123,11 +127,13 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_TYPE: ${{ github.ref_type }}
+          RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           source scripts/release/common.sh
-          version="$(normalize_release_version "${INPUT_VERSION:-$GITHUB_REF_NAME}")"
+          version="$(resolve_workflow_version "$INPUT_VERSION" "$RELEASE_REF_NAME" "$RELEASE_REF_TYPE" "$RELEASE_SHA")"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
@@ -179,6 +185,21 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+          RELEASE_REF_TYPE: ${{ github.ref_type }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source scripts/release/common.sh
+          version="$(resolve_workflow_version "$INPUT_VERSION" "$RELEASE_REF_NAME" "$RELEASE_REF_TYPE" "$RELEASE_SHA")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
       - uses: dtolnay/rust-toolchain@stable
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -200,7 +221,7 @@ jobs:
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-          RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
           TARGET_OS: ${{ matrix.os }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |

@@ -123,6 +123,86 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await browser?.close();
   });
 
+  it("navigates a 35-node vehicle with 10 bridged buses, logical chains and power branches", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vehicle-"));
+    const write = (file: string, value: unknown) => {
+      const dest = path.join(dir, file);
+      fs.mkdirSync(path.dirname(dest), {recursive:true});
+      fs.writeFileSync(dest, JSON.stringify(value));
+    };
+    try {
+      for (const file of ["arction.yaml", "teams.yaml"]) {
+        fs.copyFileSync(path.join(fixtureRoot,file), path.join(dir,file));
+      }
+      const nodes = Array.from({length:35}, (_,i) => ({
+        id:"hw-"+i, name:"Device "+i, kind:"ecu", domain:"domain-platform",
+      }));
+      const networks = Array.from({length:10}, (_,i) => ({
+        id:"bus-"+i, name:"Chassis "+i, technology:"can_fd", domain:"domain-platform",
+      }));
+      const tap = (id: string, node: string, network: string) => ({
+        id, name:id, from_node:node, network, domain:"domain-platform",
+      });
+      write("physical/nodes/devices.yaml", {nodes});
+      write("physical/networks/buses.yaml", {networks, links:[
+        ...networks.map((net,i) => tap("bridge-"+i,"hw-0",net.id)),
+        ...nodes.slice(1).map((n,i) => tap("tap-"+i,n.id,networks[i%10].id)),
+      ]});
+      write("physical/power/rails.yaml", {
+        power_rails:[{id:"rail",name:"Main supply",voltage_v:12,domain:"domain-platform"}],
+        power_channels:networks.map((_,i) => ({
+          id:"ch-"+i, name:"Channel "+i, source:"rail", domain:"domain-platform",
+          targets:nodes.filter((_,j) => j%10 === i).map(n => n.id),
+        })),
+      });
+      const functions = nodes.map((_,i) => ({
+        id:"fn-"+i, name:"Function "+i, domain:i%2 ? "domain-platform" : "domain-adas",
+      }));
+      write("logical/functions.yaml", {functions, interfaces:[0,1].map(i => ({
+        id:"if-"+i, name:"Stream "+i, producer:functions[i].id, consumers:[functions[i+1].id],
+        kind:"service", domain:"domain-adas", avg_mbps:0.01, peak_mbps:0.02,
+      }))});
+      write("allocations/map.yaml", {function_allocations:functions.map((fn,i) => ({
+        id:"alloc-"+i, function:fn.id, node:nodes[i].id, domain:fn.domain,
+      }))});
+      await withServedPagesSite({
+        browser, cliBin, tmpPrefix:"arction-scale-", sourceProjectDir:dir,
+        layoutYaml:"view: communication\nnodes: {}\n",
+      }, async ({page,compiled,pageErrors}) => {
+        page.setDefaultTimeout(5000);
+        expect(compiled.summary.errors).toBe(0);
+        const button = (name:string) => page.getByRole("button",{name,exact:true});
+        const card = (id:string) => page.getByTestId("rf-node-"+id);
+        const focus = async (id:string) => {
+          await page.locator(".react-flow__minimap").waitFor();
+          await card(id).click();
+          await button("Focus").click();
+          expect(await button("Focus").getAttribute("aria-pressed")).toBe("true");
+        };
+        expect(await card("hw-1").count()).toBe(0);
+        await focus("bus-0");
+        await card("hw-1").waitFor();
+        await button("Back to Overview").click();
+        await card("hw-1").waitFor({state:"detached"});
+        await page.getByRole("tab",{name:"Logical Interfaces"}).click();
+        expect(await page.getByRole("combobox",{name:"Interface Edges"}).inputValue()).toBe("selected");
+        await focus("fn-0");
+        await page.locator(".react-flow__edge").nth(1).waitFor({state:"attached",timeout:4000});
+        await button("Back to Overview").click();
+        await page.getByRole("tab",{name:"Power Topology"}).click();
+        await focus("rail");
+        await button("Back to Overview").click();
+        await button("Collapse Main supply").click();
+        await card("hw-1").waitFor({state:"detached"});
+        await button("Expand Main supply").click();
+        await card("hw-1").waitFor();
+        expect(pageErrors).toEqual([]);
+      });
+    } finally {
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
+  }, 60_000);
+
   it(
     "renders minimal-project compiled bundle offline with layout overrides and zero outbound requests",
     async () => {
@@ -278,8 +358,32 @@ nodes:
           });
           expect(commCrossings).toEqual([]);
 
-          // Multi-select Network filter in Communication Topology retains attached direct P2P links
           const netFilterBar = page.getByTestId("network-filter-bar");
+          expect(await page.getByTestId("rf-node-net-eth-backbone").count()).toBe(0);
+          await netFilterBar.locator('[data-network-filter-id="net-eth-backbone"]').click();
+          const highlightedLinks = page.locator(".react-flow__edge.arction-rf-edge--highlighted");
+          const switchPorts = () => ethSwitch.locator('.arction-port-chip[data-highlighted="true"]')
+            .evaluateAll(ports => ports.map(port => port.getAttribute("data-port-id")).sort());
+          expect(await highlightedLinks.count()).toBe(4);
+          const vlan = netFilterBar.getByLabel("VLAN", { exact: true });
+          await vlan.selectOption("20");
+          expect(await switchPorts()).toEqual(["p0", "p3"]);
+          expect(await ccuNode.locator('[data-port-id="eth0"]').getAttribute("data-highlighted")).toBe("true");
+          expect(await highlightedLinks.evaluateAll(edges => edges.map(e => e.getAttribute("data-id")).sort()))
+            .toEqual(["link-ccu-backbone", "link-ivi-display-backbone"]);
+          expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
+          await vlan.selectOption("10");
+          expect(await switchPorts()).toEqual(["p0", "p1", "p2"]);
+          await vlan.selectOption("30");
+          await page.getByRole("button", { name: "Focus", exact: true }).click();
+          expect(await page.locator(".react-flow__edge").count()).toBe(1);
+          expect(await highlightedLinks.getAttribute("data-id")).toBe("link-ccu-backbone");
+          expect(await switchPorts()).toEqual(["p0", "p4"]);
+          await page.getByRole("button", { name: "Back to Overview" }).click();
+          expect(await highlightedLinks.count()).toBe(0);
+          expect(await page.locator(".react-flow__edge").count()).toBe(compiled.model.links.length);
+
+          // Multi-select Network filter in Communication Topology retains attached direct P2P links
           await netFilterBar.locator('[data-network-filter-id="net-canfd-front"]').click();
           await page.waitForFunction(
             () => !document.querySelector('[data-testid="rf-node-node-eth-switch"]'),
@@ -341,6 +445,7 @@ nodes:
 
           // PowerMode switching to sleep displays quiescent current AND keeps all PowerChannels visible
           const powerSection = dashboard.getByTestId("budget-power-section");
+          await powerSection.locator("summary").click();
           await powerSection.getByLabel("Power Mode").selectOption("sleep");
           expect(await powerSection.textContent()).toContain("rail-12v-aux");
           expect(await powerSection.textContent()).toContain("22.5%");
@@ -720,6 +825,9 @@ nodes:
             .locator('.arction-tree__node-branch:has([data-entity-id="node-ccu"]) [data-entity-id="node-eth-switch"]')
             .count();
           expect(nestedSwitchInCcu).toBe(1);
+
+          await explorer.locator('[data-entity-id="if-display-video"] button').click();
+          expect(await inspector.textContent()).toContain("Inferred VLAN 20");
 
           // Select part-adas-soc from Explorer -> inspector shows compute_partition_budget_warning & highlights node-ccu upstream / fn-perception downstream
           await page.locator('[data-testid="search-results"] [data-entity-id="part-adas-soc"] button').click();

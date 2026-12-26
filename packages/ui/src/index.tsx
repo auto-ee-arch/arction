@@ -15,6 +15,7 @@ import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
+export * from "./vlan";
 export * from "./format";
 export * from "./search";
 export * from "./traceability";
@@ -71,6 +72,7 @@ export interface ArctionShellProps {
   selectedEntityId?: string | null;
   onSelectedEntityChange?: (entityId: string | null) => void;
   revealDiagnosticsRequest?: number;
+  locateRequest?: {id: string};
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   onSaveNodeLayouts?: (
@@ -98,7 +100,7 @@ export function ArctionShell({
   bottomPane,
   selectedEntityId: controlledSelectedEntityId,
   onSelectedEntityChange,
-  revealDiagnosticsRequest = 0,
+  revealDiagnosticsRequest = 0, locateRequest,
   renderViewToolbarActions,
   renderInspectorAuthoring,
   onSaveNodeLayouts,
@@ -115,6 +117,7 @@ export function ArctionShell({
     onActiveViewChange?.(nextView);
   };
   const [explorerOpen, setExplorerOpen] = useState(true);
+  const [jump, setJump] = useState({id:"", seq:0});
   const [dockOpen, setDockOpen] = useState(true);
   const [showBudget, setShowBudget] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -123,6 +126,19 @@ export function ArctionShell({
   const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
     useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+
+  function locateOnCanvas(id: string) {
+    setSelectedDomain("");
+    setSelectedTeam("");
+    setSearchQuery("");
+    setDockOpen(true);
+    setShowBudget(false);
+    setJump(prev => ({id, seq:prev.seq + 1}));
+  }
+
+  useEffect(() => {
+    if (locateRequest) locateOnCanvas(locateRequest.id);
+  }, [locateRequest]);
 
   const isSelectionControlled = controlledSelectedEntityId !== undefined;
   const selectedEntityId = isSelectionControlled
@@ -214,9 +230,17 @@ export function ArctionShell({
     [entityIndex, filterCriteria],
   );
 
-  const traceChain = useMemo(
-    () => (model ? computeTraceabilityChain(model, effectiveSelectedEntityId) : null),
+  // Allocations and routes have no graph element of their own.
+  const inspectorChain = useMemo(
+    () => model ? computeTraceabilityChain(model, effectiveSelectedEntityId) : null,
     [model, effectiveSelectedEntityId],
+  );
+  const canvasEntityId = model?.model.function_allocations.find(a => a.id === effectiveSelectedEntityId)?.function
+    ?? model?.model.interface_routes.find(r => r.id === effectiveSelectedEntityId)?.interface
+    ?? effectiveSelectedEntityId;
+  const traceChain = useMemo(
+    () => model && canvasEntityId !== effectiveSelectedEntityId ? computeTraceabilityChain(model, canvasEntityId) : inspectorChain,
+    [model, canvasEntityId, effectiveSelectedEntityId, inspectorChain],
   );
 
   const isPowerModeControlled = controlledActivePowerMode !== undefined;
@@ -277,9 +301,10 @@ export function ArctionShell({
 
   const editable = mode === "desktop";
   const flowProps = {
+    initialFocus: jump.id === effectiveSelectedEntityId ? canvasEntityId : null,
     model,
     filter: filterCriteria,
-    selectedEntityId: effectiveSelectedEntityId,
+    selectedEntityId: canvasEntityId,
     traceChain,
     readonly: !editable,
     onSelectEntity: setSelectedEntityId,
@@ -367,7 +392,7 @@ export function ArctionShell({
               className={`arction-view-tab-btn${
                 activeView === tab.id ? " arction-view-tab-btn--active" : ""
               }`}
-              onClick={() => setActiveView(tab.id)}
+              onClick={() => { setJump(prev => ({...prev, id:""})); setActiveView(tab.id); }}
             >
               {tab.label}
             </button>
@@ -390,7 +415,7 @@ export function ArctionShell({
           />
         )}
 
-        <section className="arction-canvas-area" aria-label="Architecture Diagram">
+        <section key={jump.seq} className="arction-canvas-area" aria-label="Architecture Diagram">
           {activeView === "communication" && <CommunicationTopologyView {...flowProps} />}
           {activeView === "logical" && <LogicalInterfacesView {...flowProps} />}
           {activeView === "power" && (
@@ -416,7 +441,7 @@ export function ArctionShell({
                 model={model}
                 entityId={effectiveSelectedEntityId}
                 activePowerMode={activePowerMode}
-                traceChain={traceChain}
+                traceChain={inspectorChain}
                 onSelectEntity={setSelectedEntityId}
                 onClose={() => setSelectedEntityId(null)}
                 authoringContent={
@@ -433,6 +458,15 @@ export function ArctionShell({
           )}
           <div className="arction-dock-content" hidden={!!effectiveSelectedEntityId && !showBudget}>
             <BudgetDashboard
+              view={activeView}
+              onLocate={(id, target) => {
+                const kind = entityIndex.find(e => e.id === id)?.kind;
+                setActiveView(target ?? (kind === "PowerChannel" || kind === "PowerRail" ? "power" :
+                  kind === "ComputePartition" || kind === "FunctionAllocation" || kind === "InterfaceRoute" ? "allocation" :
+                  kind === "LogicalFunction" || kind === "Interface" || kind === "Domain" ? "logical" : "communication"));
+                locateOnCanvas(id);
+                setSelectedEntityId(id);
+              }}
               model={model}
               powerMode={activePowerMode}
               onPowerModeChange={handlePowerModeChange}

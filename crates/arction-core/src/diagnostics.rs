@@ -59,6 +59,8 @@ pub enum RouteKind {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ResolvedInterfaceRoute {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<u16>,
     pub interface_id: String,
     pub avg_mbps: f64,
     pub peak_mbps: f64,

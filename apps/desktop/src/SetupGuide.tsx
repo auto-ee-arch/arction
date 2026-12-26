@@ -70,6 +70,11 @@ export interface SetupMilestone {
   quickActions?: ReadonlyArray<{ label: string; kind: EntityDraftKind }>;
 }
 
+function unattachedNetworks({ model }: PagesModelBundle) {
+  const attached = new Set(model.links.map(link => link.network));
+  return model.networks.filter(net => !attached.has(net.id));
+}
+
 export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
   const m = bundle.model;
   const hasModelEntities =
@@ -116,19 +121,19 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       summary: needsNodeOrNetworkForLink
         ? m.nodes.length === 0
           ? `${m.links.length} Links · Add Nodes first`
-          : `${m.links.length} Links · Add 2nd Node or Bus Network`
-        : `${m.links.length} Links · ${m.networks.length} Bus Networks`,
-      done: m.links.length > 0,
+          : `${m.links.length} Links · Add 2nd Node or Network`
+        : `${m.links.length} Links · ${m.networks.length} Networks`,
+      done: m.links.length > 0 && !unattachedNetworks(bundle).length,
       targetView: "communication",
       primaryKind: needsNodeOrNetworkForLink ? "node" : "link",
       quickActions: needsNodeOrNetworkForLink
         ? [
             { label: "+ Node", kind: "node" },
-            { label: "+ Bus Network", kind: "network" },
+            { label: "+ Network", kind: "network" },
           ]
         : [
             { label: "+ Link", kind: "link" },
-            { label: "+ Bus Network", kind: "network" },
+            { label: "+ Network", kind: "network" },
           ],
     },
     {
@@ -169,14 +174,8 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
     {
       id: "validation",
       stepNumber: 7,
-      title: "Zero Errors",
-      summary: !hasModelEntities
-        ? "Add model entities to validate"
-        : zeroErrors
-          ? bundle.summary.warnings > 0
-            ? `0 errors · ${bundle.summary.warnings} warnings`
-            : "0 errors · Clean"
-          : `${bundle.summary.errors} error(s)`,
+      title: "Model Validation",
+      summary: `${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
       done: zeroErrors,
     },
   ];
@@ -193,6 +192,7 @@ export interface SetupGuideProps {
     view: ArctionViewId | undefined,
     kind: EntityDraftKind | undefined,
   ) => void;
+  onLocate: (id: string) => void;
   onDismiss: () => void;
 }
 
@@ -200,12 +200,18 @@ export function SetupGuide({
   model,
   busy = false,
   onTriggerStep,
+  onLocate,
   onDismiss,
 }: SetupGuideProps) {
   const [collapsed, setCollapsed] = useState(false);
   const milestones = computeSetupMilestones(model);
   const next = milestones.find(m => !m.done);
   const completedCount = milestones.filter((m) => m.done).length;
+  const counts = <>
+    <span className={model.summary.errors ? "arction-badge--error" : ""}>{model.summary.errors} Errors</span>
+    {" · "}
+    <span className={model.summary.warnings ? "arction-badge--warning" : ""}>{model.summary.warnings} Warnings</span>
+  </>;
 
   return (
     <section
@@ -217,6 +223,7 @@ export function SetupGuide({
         <button type="button" className="arction-setup-guide__compact" aria-expanded={false}
           onClick={() => setCollapsed(false)}>
           Setup Guide · {completedCount}/{milestones.length} complete{next && ` · Next: ${next.title}`}
+          <span>Model Validation · {counts}</span>
           <progress value={completedCount} max={milestones.length} aria-hidden="true" />
           <span aria-hidden="true">▾</span>
         </button>
@@ -232,7 +239,7 @@ export function SetupGuide({
                 {completedCount} / {milestones.length} complete
               </span>
               <span className="arction-muted">
-                Computed live from your model · Click any milestone to author that layer
+                Modeling Completeness
               </span>
             </div>
             <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
@@ -268,9 +275,15 @@ export function SetupGuide({
                   </span>
                   <span className="arction-setup-guide__copy">
                     <span className="arction-setup-guide__name">{step.title}</span>
-                    <span className="arction-setup-guide__summary">{step.summary}</span>
+                    <span className="arction-setup-guide__summary">{step.id === "validation" ? counts : step.summary}</span>
                   </span>
                 </button>
+                {step.id === "communication" && unattachedNetworks(model).map(net => (
+                  <button type="button" className="arction-setup-guide__quick-btn" key={net.id}
+                    disabled={busy} onClick={() => onLocate(net.id)}>
+                    Unattached · {net.name} ↗
+                  </button>
+                ))}
                 {step.quickActions && (
                   <div className="arction-setup-guide__quick">
                     {step.quickActions.map((qa) => (

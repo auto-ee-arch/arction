@@ -121,7 +121,7 @@ function initFixtureGitRepo(bin: string): { repoDir: string; baseSha: string; cl
     `nodes:
   - id: node-ccu
     name: Central Compute Unit
-    kind: central_compute
+    kind: ecu
     domain: domain-platform
     voltage_v: 12.0
     partitions:

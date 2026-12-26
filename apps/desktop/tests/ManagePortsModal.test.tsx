@@ -277,3 +277,105 @@ it("summarizes occupied and free ports and edits descriptions in Manage Ports", 
     { path: ["ports"], op: "set", value: [expect.objectContaining({ description: "Uplink" }), { id: "p1" }] },
   ]));
 });
+
+it("shares network VLANs across bound and spare switch ports without copying definitions", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  const m = bundle.model;
+  m.nodes[1].kind = "switch";
+  m.nodes[1].ports = ["p1","p2"].map(id => ({ id, technology: "ethernet" }));
+  m.networks[0].ethernet = {vlans: [{id:10,name:"ADAS"}, {id:20,name:"Video"}], queues: []};
+  m.links = [{...m.links[0], to_node:m.nodes[1].id, to_port:"p1"}];
+  render(<App backend={backend} />);
+  const explorer = within(await screen.findByTestId("search-results"));
+  fireEvent.click(explorer.getByText(m.nodes[1].id, { selector: ".arction-mono" }));
+  const manage = () => fireEvent.click(screen.getByText("Manage Ports…"));
+  manage();
+  const select = (label:string, value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}});
+  expect(screen.queryByText("+ VLAN")).toBeNull();
+  select("p1 Untagged VLAN (PVID)", "10");
+  expect((screen.getByLabelText("p1 Tagged 10 · ADAS") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("p1 Tagged 20 · Video"));
+  select("p2 VLAN Network", "net-eth-backbone");
+  select("p2 Untagged VLAN (PVID)", "10");
+  fireEvent.click(screen.getAllByText("+ Queue")[1]);
+  select("Queue 1 PCP", "6");
+  select("Queue 1 VLAN", "20");
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith(m.nodes[1].id, [
+    {path:["ports"], op:"set", value:[
+      {id:"p1",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20]}},
+      {id:"p2",technology:"ethernet",ethernet:{vlan_network:"net-eth-backbone",pvid:10,queues:[{id:6,vlan_id:20}]}},
+    ]},
+  ]));
+  await waitFor(() => expect(screen.queryByText("Save Ports")).toBeNull());
+  manage();
+  expect((screen.getByLabelText("p2 Untagged VLAN (PVID)") as HTMLSelectElement).value).toBe("10");
+  expect((screen.getByLabelText("p1 Tagged 20 · Video") as HTMLInputElement).checked).toBe(true);
+});
+
+it("can repair a spare port after wiring it to a different VLAN catalog", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  const m = bundle.model;
+  m.nodes[0].ports = [{id:"p1",technology:"ethernet",ethernet:{
+    vlan_network:"old-network",pvid:30,tagged_vlans:[40],queues:[{id:6,vlan_id:30}],
+  }}];
+  m.links[0].from_port = "p1";
+  m.networks[0].ethernet = {vlans:[{id:10,name:"ADAS"}],queues:[]};
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  fireEvent.click(screen.getByText("Manage Ports…"));
+  fireEvent.click(screen.getByRole("button",{name:"Use linked Network net-eth-backbone"}));
+  fireEvent.change(screen.getByLabelText("p1 Untagged VLAN (PVID)"), {target:{value:"10"}});
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    {path:["ports"], op:"set", value:[
+      {id:"p1",technology:"ethernet",ethernet:{pvid:10,queues:[{id:6}]}},
+    ]},
+  ]));
+});
+
+it("keeps deleted VLAN references visible and removable after catalog changes", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  const m = bundle.model;
+  m.nodes[0].ports = [{id:"p1",technology:"ethernet",ethernet:{pvid:10,tagged_vlans:[20,30]}}];
+  m.links[0].from_port = "p1";
+  m.networks[0].ethernet = {vlans:[{id:20,name:"Video"}],queues:[]};
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  fireEvent.click(screen.getByText("Manage Ports…"));
+  expect(screen.getByText("Missing VLANs · 10, 30")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Remove missing VLAN references"}));
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    {path:["ports"], op:"set", value:[{id:"p1",technology:"ethernet",ethernet:{tagged_vlans:[20]}}]},
+  ]));
+});
+
+it("keeps the catalog editable on an inherited Link and rejects a conflicting port change", async () => {
+  const { backend, patchEntityFields } = createPortTestBackend();
+  const { bundle } = await backend.openProject("/workspace/ports-test");
+  const m = bundle.model;
+  m.networks[0].ethernet = { vlans: [{ id: 10 }], queues: [] };
+  m.networks.push({ ...m.networks[0], id: "aux", name: "Auxiliary" });
+  m.nodes[0].ports = [{ id: "p1", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" } }];
+  m.nodes[1].ports = [{ id: "rx", technology: "ethernet", ethernet: { vlan_network: "net-eth-backbone" } }];
+  Object.assign(m.links[0], { from_port: "p1", to_node: m.nodes[1].id, to_port: "rx" });
+  bundle.inherited_link_ids = [m.links[0].id];
+  render(<App backend={backend} />);
+  fireEvent.click(within(await screen.findByTestId("search-results")).getByText("node-ccu"));
+  fireEvent.click(screen.getByText("Manage Ports…"));
+  const catalog = screen.getByLabelText("p1 VLAN Network");
+  fireEvent.change(catalog, { target: { value: "aux" } });
+  fireEvent.click(screen.getByText("Save Ports"));
+  expect(screen.getByRole("alert").textContent).toMatch(/link-ccu-eth.*node-ccu.p1.*aux.*node-front-radar.rx.*net-eth-backbone/);
+  expect(patchEntityFields).not.toHaveBeenCalled();
+  fireEvent.change(catalog, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("p1 Untagged VLAN (PVID)"), { target: { value: "10" } });
+  fireEvent.click(screen.getByText("Save Ports"));
+  await waitFor(() => expect(patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+    { path: ["ports"], op: "set", value: [{ id: "p1", technology: "ethernet", ethernet: { pvid: 10 } }] },
+  ]));
+});

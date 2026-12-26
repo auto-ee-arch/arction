@@ -164,8 +164,9 @@ export function resolveNodePorts(
         undefined,
         inc.linkKind,
       );
+      // Only an explicit binding can consume a port provisioned for a VLAN catalog.
       const freePort = ordered.find(
-        (dp) => dp.isSpare && dp.protocolKind === wantKind,
+        (dp, i) => dp.isSpare && dp.protocolKind === wantKind && !declared[i]?.ethernet?.vlan_network,
       );
       if (freePort) {
         freePort.connectedLinkIds.push(inc.link.id);

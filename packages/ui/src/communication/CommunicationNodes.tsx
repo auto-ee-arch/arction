@@ -1,3 +1,4 @@
+import { bandwidthRow } from "../format";
 import {
   Handle,
   Position,
@@ -44,6 +45,7 @@ function PortChip({
         .filter(Boolean)
         .join(" ")}
       data-port-id={port.id}
+      data-highlighted={port.highlighted}
       data-port-phy={port.phy ?? ""}
       data-port-spare={port.isSpare ? "true" : "false"}
       title={`${port.label}${port.phy ? ` (${port.phy})` : ""}${port.isSpare ? " · unused" : ""}`}
@@ -235,12 +237,7 @@ function formatBandwidthSummary(data: CommunicationNodeData): {
     data.peakUtilizationPct,
     data.maxBandwidthMbps,
   );
-  const bwText =
-    data.peakMbps !== undefined
-      ? data.maxBandwidthMbps !== null && data.maxBandwidthMbps !== undefined
-        ? `${data.peakMbps.toFixed(2)} / ${data.maxBandwidthMbps.toFixed(1)} Mbps`
-        : `${data.peakMbps.toFixed(2)} Mbps`
-      : "0.00 Mbps";
+  const bwText = bandwidthRow(data.peakMbps ?? 0, data.maxBandwidthMbps);
   return { bwText, utilText };
 }
 
@@ -511,7 +508,12 @@ function BusNetworkRail({ data }: NodeProps<CommunicationFlowNode>) {
         <div className="arction-rf-node__header">
           <span className="arction-rf-node__kind arction-rf-node__kind--with-icon">
             <BusGlyph />
-            <span>{data.subtitle}</span>
+            {data.branch ? <button type="button" className="nodrag arction-branch-toggle"
+              aria-expanded={!data.branch.collapsed}
+              aria-label={`${data.branch.collapsed ? "Expand" : "Collapse"} ${data.name}`}
+              onClick={e => { e.stopPropagation(); data.branch?.toggle(); }}>
+              {data.branch.collapsed ? "▸" : "▾"} {data.branch.count} nodes · {data.technology}
+            </button> : <span>{data.subtitle}</span>}
           </span>
           <span className={statusBadgeClass(data.status)}>{data.status}</span>
         </div>

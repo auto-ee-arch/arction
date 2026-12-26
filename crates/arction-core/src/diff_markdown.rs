@@ -139,26 +139,22 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             writeln!(out).unwrap();
             writeln!(
                 out,
-                "| Kind | Resource | Avg (Mbps) | Peak (Mbps) | Peak Util | Status |"
+                "| Kind | Resource | Avg | Peak | Capacity | Peak Util | Status |"
             )
             .unwrap();
-            writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
+            writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
             for d in &report.budgets.network {
-                let avg = format_metric_delta(
-                    d.before_avg_mbps,
-                    d.after_avg_mbps,
-                    Some(d.delta_avg_mbps),
-                    2,
-                    "",
-                    "",
+                let unit = crate::bandwidth::BandwidthUnit::for_capacity(
+                    d.after_max_bandwidth_mbps.or(d.before_max_bandwidth_mbps),
                 );
-                let peak = format_metric_delta(
-                    d.before_peak_mbps,
-                    d.after_peak_mbps,
-                    Some(d.delta_peak_mbps),
-                    2,
-                    "",
-                    "",
+                let avg = unit.delta(d.before_avg_mbps, d.after_avg_mbps, d.delta_avg_mbps);
+                let peak = unit.delta(d.before_peak_mbps, d.after_peak_mbps, d.delta_peak_mbps);
+                let limit =
+                    |v: Option<f64>| v.map(|c| unit.measurement(c)).unwrap_or_else(|| "—".into());
+                let capacity = format!(
+                    "{} → {}",
+                    limit(d.before_max_bandwidth_mbps),
+                    limit(d.after_max_bandwidth_mbps)
                 );
                 let util = format_metric_delta(
                     d.before_peak_utilization_pct,
@@ -171,7 +167,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                 let status = format_state_change(d.before_status, d.after_status, d.state_change);
                 writeln!(
                     out,
-                    "| {} | `{}` | {avg} | {peak} | {util} | {status} |",
+                    "| {} | `{}` | {avg} | {peak} | {capacity} | {util} | {status} |",
                     d.kind.display_name(),
                     escape_table_cell(&d.id)
                 )

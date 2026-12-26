@@ -1,5 +1,5 @@
 import type { CommunicationPort } from "@arction/ui";
-import { parseValues, type Field, type Values } from "./authoringFields";
+import { parseValues, protocolFields, type Field, type Values } from "./authoringFields";
 import {
   defaultBandwidthForPhy,
   defaultPortPrefixForTechnology,
@@ -106,7 +106,7 @@ export function duplicatePort(existingPorts: Values[], source: Values): Values {
 export function portFieldsFor(port: Values): Field[] {
   const techOptions = portTechnologyOptions(port.technology);
   const phyOptions = portPhyOptions(port.technology, port.phy);
-  return PORT_KEYS.map((key) => ({
+  return PORT_KEYS.map<Field>((key) => ({
     key,
     label: `port.${key}`,
     path: [key],
@@ -123,7 +123,7 @@ export function portFieldsFor(port: Values): Field[] {
         : key === "phy"
           ? phyOptions
           : undefined,
-  }));
+  })).concat(protocolFields(port.technology, "port"));
 }
 
 export function updatePortField(
@@ -162,7 +162,7 @@ export function updatePortField(
 
 export function normalizePortValues(port: Values): Values {
   const normalized: Values = {};
-  for (const key of PORT_KEYS) {
+  for (const key of [...PORT_KEYS, "can_fd", "ethernet"]) {
     const val = (port[key] ?? "").trim();
     if (val !== "") {
       normalized[key] = val;
@@ -176,7 +176,7 @@ export function portsEqual(a: Values[], b: Values[]): boolean {
   for (let i = 0; i < a.length; i += 1) {
     const na = normalizePortValues(a[i]);
     const nb = normalizePortValues(b[i]);
-    for (const key of PORT_KEYS) {
+    for (const key of [...PORT_KEYS, "can_fd", "ethernet"]) {
       if ((na[key] ?? "") !== (nb[key] ?? "")) return false;
     }
   }

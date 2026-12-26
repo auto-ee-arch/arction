@@ -100,7 +100,7 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
 }
 
 #[test]
-fn minimal_template_initializes_connected_four_layer_baseline_with_zero_warnings() {
+fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached_bus() {
     let parent = TempDir::new().expect("create parent tempdir");
     let target = parent.path().join("zonal-starter");
 
@@ -114,24 +114,24 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_zero_warnings
     assert!(preview.can_create);
     assert!(preview.conflicts.is_empty());
     assert!(
-        preview.diagnostics.is_empty(),
-        "expected zero diagnostics in minimal preview, got: {:?}",
+        preview.diagnostics.len() == 1 && preview.diagnostics[0].code == "unattached_network",
+        "expected an unattached Network in minimal preview, got: {:?}",
         preview.diagnostics
     );
 
     let outcome = init_project(&req).expect("init minimal project");
-    assert_eq!(outcome.status, CheckStatus::Ok);
-    assert!(outcome.diagnostics.is_empty());
+    assert_eq!(outcome.status, CheckStatus::Warning);
+    assert_eq!(outcome.diagnostics, preview.diagnostics);
 
     let report = check_project(&target);
     assert_eq!(
         report.status,
-        CheckStatus::Ok,
+        CheckStatus::Warning,
         "minimal project diagnostics: {:?}",
         report.diagnostics
     );
     assert_eq!(report.summary.errors, 0);
-    assert_eq!(report.summary.warnings, 0);
+    assert_eq!(report.summary.warnings, 1);
     assert_eq!(report.summary.entities.nodes, 2);
     assert_eq!(report.summary.entities.networks, 1);
     assert_eq!(report.summary.entities.links, 1);
@@ -154,7 +154,9 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_zero_warnings
         "expected non-zero cross-node bandwidth on link-ccu-zone-front, got: {link_budget:?}"
     );
     assert!(
-        link_budget.peak_utilization_pct.is_some_and(|pct| pct > 0.0),
+        link_budget
+            .peak_utilization_pct
+            .is_some_and(|pct| pct > 0.0),
         "expected non-zero link utilization percentage, got: {link_budget:?}"
     );
     assert_eq!(link_budget.interfaces, vec!["if-vehicle-state".to_string()]);
@@ -307,6 +309,8 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
             description: None,
         }]),
         networks: Some(vec![Network {
+            can_fd: None,
+            ethernet: None,
             id: "net-adas-eth".to_string(),
             name: "ADAS Ethernet".to_string(),
             technology: Some("ethernet".to_string()),
@@ -337,7 +341,10 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
     let meta = project.manifest.project.expect("project metadata");
     assert_eq!(meta.id, "ev-platform-2027");
     assert_eq!(meta.name, "EV Platform 2027");
-    assert_eq!(meta.description.as_deref(), Some("Next-gen EV zonal baseline"));
+    assert_eq!(
+        meta.description.as_deref(),
+        Some("Next-gen EV zonal baseline")
+    );
     assert_eq!(project.manifest.power_modes, vec!["parked", "drive"]);
     assert_eq!(project.manifest.budgets.network_thresholds(), (65.0, 85.0));
     assert_eq!(project.manifest.budgets.power_thresholds(), (75.0, 90.0));
@@ -350,7 +357,7 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
     let report = check_project(&target);
     assert_eq!(
         report.status,
-        CheckStatus::Ok,
+        CheckStatus::Warning,
         "customized project diagnostics: {:?}",
         report.diagnostics
     );
@@ -386,7 +393,7 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
         nodes: Some(vec![Node {
             id: "node-hpc".to_string(),
             name: "High Performance Computer".to_string(),
-            kind: NodeKind::CentralCompute,
+            kind: NodeKind::Ecu,
             parent_node: None,
             domain: Some("domain-platform".to_string()),
             owner: None,
@@ -438,7 +445,7 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
     assert_eq!(report_single.summary.entities.function_allocations, 1);
 
     // Case 2: Delete all Nodes and PowerRails from minimal -> starter Link, PowerChannel,
-    // FunctionAllocation, LogicalFunction, and Interface are cleanly pruned so 0 errors/0 warnings remain.
+    // FunctionAllocation, LogicalFunction, and Interface are cleanly pruned so only the unattached bus warning remain.
     let target_no_nodes = parent.path().join("minimal-no-nodes");
     let req_no_nodes = InitProjectRequest {
         target_dir: target_no_nodes.clone(),
@@ -452,7 +459,7 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
     let report_no_nodes = check_project(&target_no_nodes);
     assert_eq!(
         report_no_nodes.status,
-        CheckStatus::Ok,
+        CheckStatus::Warning,
         "no-nodes minimal diagnostics: {:?}",
         report_no_nodes.diagnostics
     );
@@ -622,7 +629,10 @@ fn allows_empty_dir_and_precloned_git_repo_without_modifying_git_or_existing_fil
         ..InitProjectRequest::default()
     };
     init_project(&empty_req).expect("init in empty existing directory");
-    assert!(!empty_dir.join(".git").exists(), "must never invoke git init");
+    assert!(
+        !empty_dir.join(".git").exists(),
+        "must never invoke git init"
+    );
 
     // Pre-cloned Git repository with README.md and LICENSE succeeds without modifying them or .git/
     let repo_dir = parent.path().join("precloned-repo");
@@ -676,8 +686,11 @@ fn refuses_existing_arction_yaml_or_any_scheduled_file_without_partial_writes() 
     let existing_manifest_dir = parent.path().join("existing-manifest");
     fs::create_dir(&existing_manifest_dir).expect("create dir");
     let original_manifest = "schema_version: 1\n# custom existing manifest\n";
-    fs::write(existing_manifest_dir.join("arction.yaml"), original_manifest)
-        .expect("write existing arction.yaml");
+    fs::write(
+        existing_manifest_dir.join("arction.yaml"),
+        original_manifest,
+    )
+    .expect("write existing arction.yaml");
 
     let req1 = InitProjectRequest {
         target_dir: existing_manifest_dir.clone(),
@@ -687,10 +700,7 @@ fn refuses_existing_arction_yaml_or_any_scheduled_file_without_partial_writes() 
     let preview1 = preview_init_project(&req1).expect("preview with existing arction.yaml");
     assert!(!preview1.can_create);
     assert!(
-        preview1
-            .conflicts
-            .iter()
-            .any(|c| c.path == "arction.yaml"),
+        preview1.conflicts.iter().any(|c| c.path == "arction.yaml"),
         "expected arction.yaml conflict, got: {:?}",
         preview1.conflicts
     );
@@ -837,8 +847,8 @@ fn allows_symlinked_target_directory_and_symlinked_ancestor_while_rejecting_brok
 }
 
 #[test]
-fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_picks_compatible_rail()
-{
+fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_picks_compatible_rail(
+) {
     let parent = TempDir::new().expect("create parent tempdir");
     let target = parent.path().join("partitioned-and-multi-rail");
 
@@ -858,7 +868,7 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
         nodes: Some(vec![Node {
             id: "node-hpc".to_string(),
             name: "HPC 48V".to_string(),
-            kind: NodeKind::CentralCompute,
+            kind: NodeKind::Ecu,
             parent_node: None,
             domain: Some("domain-platform".to_string()),
             owner: None,
@@ -915,8 +925,10 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
 
     let preview = preview_init_project(&req).expect("preview partitioned multi-rail minimal");
     assert!(
-        preview.can_create && preview.diagnostics.is_empty(),
-        "expected clean preview, got diagnostics: {:?}",
+        preview.can_create
+            && preview.diagnostics.len() == 1
+            && preview.diagnostics[0].code == "unattached_network",
+        "expected unattached bus, got diagnostics: {:?}",
         preview.diagnostics
     );
 
@@ -924,8 +936,8 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
     let report = check_project(&target);
     assert_eq!(
         report.status,
-        CheckStatus::Ok,
-        "expected zero errors/warnings, got: {:?}",
+        CheckStatus::Warning,
+        "expected unattached bus warning, got: {:?}",
         report.diagnostics
     );
     assert_eq!(report.summary.entities.power_channels, 1);
@@ -1041,10 +1053,3 @@ fn rendered_entity_yaml_omits_nested_structs_whose_fields_are_all_none() {
         "all-None nested compute_capacity should be omitted from YAML, got:\n{nodes_yaml}"
     );
 }
-
-
-
-
-
-
-

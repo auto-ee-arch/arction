@@ -79,6 +79,10 @@ export function BudgetDashboard({
   const [internalPowerMode, setInternalPowerMode] = useState<string>(defaultMode);
 
   useEffect(() => {
+    if (diagnosticsScrollRequest === 0) {
+      lastScrolledSeqRef.current = 0;
+      return;
+    }
     if (
       visible &&
       diagnosticsScrollRequest > 0 &&

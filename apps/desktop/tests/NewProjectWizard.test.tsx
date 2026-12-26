@@ -698,4 +698,57 @@ describe("New Project 5-Step Initialization Wizard", () => {
     // Compute kinds retain their compute_capacity
     expect(req.nodes?.[0].compute_capacity).not.toBeNull();
   });
+
+  it("preserves explicit (none) Domain on Step 4 and preserves PowerMode thresholds when removing a duplicate PowerMode", async () => {
+    const { backend, previewInitProject } = createWizardTestBackend();
+    render(<App backend={backend} />);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /new project/i })[0]);
+    const dialog = screen.getByRole("dialog", { name: /new architecture project/i });
+    fireEvent.change(within(dialog).getByLabelText("Target Directory"), {
+      target: { value: "/tmp/edge-cases" },
+    });
+
+    // Step 3: configure sleep threshold, add a duplicate "sleep" mode, then remove the duplicate -> sleep threshold remains intact
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /3\s*powermodes/i }),
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /per-powermode thresholds/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("sleep Warning (%)"), {
+      target: { value: "40" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /\+ add powermode/i }));
+    fireEvent.change(within(dialog).getByLabelText("PowerMode 5"), {
+      target: { value: "sleep" },
+    });
+    const removeSleepBtns = within(dialog).getAllByRole("button", {
+      name: "Remove PowerMode sleep",
+    });
+    fireEvent.click(removeSleepBtns[1]);
+    expect(
+      (within(dialog).getByLabelText("sleep Warning (%)") as HTMLInputElement).value,
+    ).toBe("40");
+
+    // Step 4: explicitly choose (none) for Node 1 Domain -> serialized as null, not silently overwritten with domain-platform
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /4\s*initial physical backbone/i }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("Node 1 Domain"), {
+      target: { value: "" },
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /5\s*review & create/i }),
+    );
+    await waitFor(() => {
+      expect(previewInitProject).toHaveBeenCalled();
+    });
+    const req = previewInitProject.mock.calls.at(-1)![0];
+    expect(req.budgets?.power?.modes).toEqual({
+      sleep: { warning_pct: 40, error_pct: null },
+    });
+    expect(req.nodes?.[0].domain).toBeNull();
+  });
 });

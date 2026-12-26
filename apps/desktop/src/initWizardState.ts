@@ -295,9 +295,7 @@ export function validateConfigStep(state: InitWizardState): ConfigValidation {
     }
   }
 
-  for (const rawMode of state.powerModes) {
-    const mode = rawMode.trim();
-    if (!mode) continue;
+  for (const mode of seenModes) {
     const draft = state.powerModeBudgets[mode];
     if (!draft || (!draft.warn.trim() && !draft.err.trim())) continue;
     const w = parseThresholdInput(draft.warn);
@@ -331,11 +329,17 @@ export function renamePowerModeInState(
   if (!oldName || oldName === nextTrimmed || !(oldName in prev.powerModeBudgets)) {
     return { ...prev, powerModes };
   }
+  const oldStillPresent = powerModes.some((m) => m.trim() === oldName);
+  if (oldStillPresent) {
+    return { ...prev, powerModes };
+  }
   const nextModeBudgets = { ...prev.powerModeBudgets };
-  const existing = nextModeBudgets[oldName];
-  delete nextModeBudgets[oldName];
-  if (nextTrimmed && !(nextTrimmed in nextModeBudgets)) {
-    nextModeBudgets[nextTrimmed] = existing;
+  if (nextTrimmed) {
+    const existing = nextModeBudgets[oldName];
+    delete nextModeBudgets[oldName];
+    if (!(nextTrimmed in nextModeBudgets)) {
+      nextModeBudgets[nextTrimmed] = existing;
+    }
   }
   return { ...prev, powerModes, powerModeBudgets: nextModeBudgets };
 }
@@ -346,7 +350,11 @@ export function removePowerModeInState(
 ): InitWizardState {
   const removed = prev.powerModes[idx]?.trim();
   const powerModes = prev.powerModes.filter((_, i) => i !== idx);
-  if (!removed || !(removed in prev.powerModeBudgets)) {
+  if (
+    !removed ||
+    !(removed in prev.powerModeBudgets) ||
+    powerModes.some((m) => m.trim() === removed)
+  ) {
     return { ...prev, powerModes };
   }
   const nextModeBudgets = { ...prev.powerModeBudgets };
@@ -703,11 +711,9 @@ export function buildInitProjectRequest(state: InitWizardState): InitProjectRequ
     : undefined;
 
   const validDomainIds = new Set(state.domains.map((d) => d.id.trim()).filter(Boolean));
-  const fallbackDomain = state.domains[0]?.id.trim() || null;
   const resolveEntityDomain = (raw: string): string | null => {
     const trimmed = raw.trim();
-    if (trimmed && validDomainIds.has(trimmed)) return trimmed;
-    return fallbackDomain;
+    return trimmed && validDomainIds.has(trimmed) ? trimmed : null;
   };
 
   let nodes: InitNodeInput[] | undefined;

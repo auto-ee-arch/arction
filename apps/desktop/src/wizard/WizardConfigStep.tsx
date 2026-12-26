@@ -167,7 +167,7 @@ export function WizardConfigStep({ state, setState }: WizardConfigStepProps) {
         {modeThresholdsOpen && (
           <div className="arction-wizard-collapsible__body">
             <p className="arction-muted">
-              Override Power Warning/Error thresholds for specific operating modes
+              Override Power Warning/Error thresholds for specific PowerModes
               (e.g., tighter <code>sleep</code> dark-current limits). Leave blank
               to inherit global Power thresholds.
             </p>

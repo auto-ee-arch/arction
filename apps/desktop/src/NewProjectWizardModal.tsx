@@ -100,6 +100,12 @@ export function NewProjectWizardModal({
   );
 
   useEffect(() => {
+    if (step !== 1 && pendingBlankSwitch) {
+      setPendingBlankSwitch(false);
+    }
+  }, [step, pendingBlankSwitch]);
+
+  useEffect(() => {
     if (step === 5) {
       setCreateError(null);
       void runPreview(requestPayload);
@@ -126,7 +132,16 @@ export function NewProjectWizardModal({
       setPendingBlankSwitch(false);
       return;
     }
-    if (state.template === "minimal" && template === "blank" && state.backboneCustomized) {
+    const hasBackboneEntities =
+      state.nodes.length > 0 ||
+      state.networks.length > 0 ||
+      state.powerRails.length > 0;
+    if (
+      state.template === "minimal" &&
+      template === "blank" &&
+      state.backboneCustomized &&
+      hasBackboneEntities
+    ) {
       setPendingBlankSwitch(true);
       return;
     }

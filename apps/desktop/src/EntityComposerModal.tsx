@@ -11,9 +11,11 @@ import {
   Fields,
   fieldsFor,
   modeGroupForKind,
+  signalMode,
   trackableFieldsFor,
   type Values,
 } from "./authoringFields";
+import { allEntityLists } from "./entitySources";
 import { withLinkBandwidth } from "./linkPorts";
 import { ModalDiscardConfirm, useModalCloseGuard } from "./modalGuard";
 import { defaultPartitionId } from "./partitionHelpers";
@@ -58,26 +60,13 @@ export interface EntityComposerModalProps {
 }
 
 function collectAllEntityIds(bundle: PagesModelBundle): Set<string> {
-  const m = bundle.model;
   const ids = new Set<string>();
-  for (const list of [
-    m.teams,
-    m.domains,
-    m.functions,
-    m.interfaces,
-    m.nodes,
-    m.networks,
-    m.links,
-    m.power_rails,
-    m.power_channels,
-    m.function_allocations,
-    m.interface_routes,
-  ]) {
-    for (const item of list) {
+  for (const { items } of allEntityLists(bundle)) {
+    for (const item of items) {
       ids.add(item.id);
     }
   }
-  for (const node of m.nodes) {
+  for (const node of bundle.model.nodes) {
     for (const part of node.partitions) {
       ids.add(part.id);
     }
@@ -232,14 +221,23 @@ export function EntityComposerModal({
 
   const isDirty = useMemo(() => {
     const baseline = initialSnapshotRef.current!;
+    if (
+      seed.kind === "interface" &&
+      values.kind === "signal" &&
+      baseline.kind === "signal" &&
+      signalMode(values) !== signalMode(baseline)
+    ) {
+      return true;
+    }
     const keys = new Set([...Object.keys(baseline), ...Object.keys(values)]);
     for (const key of keys) {
+      if (key === "bandwidthMode" || key === "signalMode") continue;
       if ((baseline[key] ?? "") !== (values[key] ?? "")) {
         return true;
       }
     }
     return false;
-  }, [values]);
+  }, [seed.kind, values]);
 
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 

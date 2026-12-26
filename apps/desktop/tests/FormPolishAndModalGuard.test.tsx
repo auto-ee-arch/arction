@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { EntityAuthoringForm } from "../src/EntityAuthoringForm";
 import { EntityComposerModal } from "../src/EntityComposerModal";
+import { ManagePartitionsModal } from "../src/ManagePartitionsModal";
 import { ManagePortsModal } from "../src/ManagePortsModal";
 import { NewProjectWizardModal } from "../src/NewProjectWizardModal";
 import { createMockDesktopBackend } from "./mockBackend";
@@ -286,5 +287,60 @@ describe("Form consistency: human-readable unit labels, Owner inheritance, auto-
       }),
     );
     expect(onClosePortsDirty).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // 4) ManagePartitionsModal: clean closes immediately on Escape; dirty prompts on Escape / ×
+    const onClosePartsClean = vi.fn();
+    render(
+      <ManagePartitionsModal
+        model={model}
+        nodeId="node-front-radar"
+        draftPartitions={[]}
+        saveDirectly={true}
+        onCommit={vi.fn()}
+        onClose={onClosePartsClean}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClosePartsClean).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const onClosePartsDirty = vi.fn();
+    render(
+      <ManagePartitionsModal
+        model={model}
+        nodeId="node-front-radar"
+        draftPartitions={[]}
+        saveDirectly={true}
+        onCommit={vi.fn()}
+        onClose={onClosePartsDirty}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /\+ add partition/i }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClosePartsDirty).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(screen.getByTestId("modal-discard-confirm")).getByRole("button", {
+        name: /discard changes/i,
+      }),
+    );
+    expect(onClosePartsDirty).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // 5) Reverting Link max_bandwidth_mbps back to empty returns EntityComposerModal to clean
+    const onCloseLinkReverted = vi.fn();
+    render(
+      <EntityComposerModal
+        model={model}
+        seed={{ kind: "link" }}
+        onCreate={vi.fn()}
+        onClose={onCloseLinkReverted}
+      />,
+    );
+    const bwInput = screen.getByLabelText(/max_bandwidth_mbps/i);
+    fireEvent.change(bwInput, { target: { value: "500" } });
+    fireEvent.change(bwInput, { target: { value: "" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseLinkReverted).toHaveBeenCalledTimes(1);
   });
 });

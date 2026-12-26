@@ -9,6 +9,7 @@ import type {
   DesktopReloadEvent,
   GitStatus,
 } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
 
 function createDesktopFixtureBundle(
   overrides: Partial<PagesModelBundle> = {},
@@ -59,17 +60,13 @@ function createFakeBackend(options: {
 
   const reloadProjectMock = vi.fn(async () => currentSnapshot);
 
-  const backend: DesktopBackend = {
+  const backend = createMockDesktopBackend({
     getInitialProjectPath: vi.fn(async () => options.initialPath ?? null),
     pickProjectDirectory: vi.fn(async () => options.pickedPath ?? null),
     openProject: openProjectMock,
-    previewInitProject: vi.fn(),
-    initProject: vi.fn(),
     reloadProject: reloadProjectMock,
     listGitRefs: vi.fn(async () => ["HEAD", "main"]),
-    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => currentSnapshot.git_status),
-    closeProject: vi.fn(async () => {}),
     onProjectReloaded: vi.fn(async (handler) => {
       listener = handler;
       return () => {
@@ -86,6 +83,15 @@ function createFakeBackend(options: {
       snapshot: currentSnapshot,
     })),
     updateComputePartition: vi.fn(async (nodeId) => ({
+      outcome: {
+        entity_id: nodeId,
+        kind: "node" as const,
+        file: "physical/nodes/compute.yaml",
+        span: { start_line: 1, end_line: 10 },
+      },
+      snapshot: currentSnapshot,
+    })),
+    setNodeComputePartitions: vi.fn(async (nodeId) => ({
       outcome: {
         entity_id: nodeId,
         kind: "node" as const,
@@ -128,7 +134,7 @@ function createFakeBackend(options: {
       content,
       snapshot: currentSnapshot,
     })),
-  };
+  });
 
   return {
     backend,

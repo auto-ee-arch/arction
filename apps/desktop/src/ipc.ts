@@ -361,6 +361,10 @@ export interface DesktopBackend {
     nodeId: string,
     partition: ComputePartition,
   ): Promise<EntityMutationResponse>;
+  setNodeComputePartitions(
+    nodeId: string,
+    partitions: ComputePartition[],
+  ): Promise<EntityMutationResponse>;
   createEntity(
     kind: EntityKind,
     data: Record<string, unknown>,
@@ -519,6 +523,14 @@ export function createTauriBackend(): DesktopBackend {
       return invoke<EntityMutationResponse>("update_compute_partition", {
         nodeId,
         partition,
+      });
+    },
+
+    async setNodeComputePartitions(nodeId, partitions) {
+      assertTauriRuntime();
+      return invoke<EntityMutationResponse>("set_node_compute_partitions", {
+        nodeId,
+        partitions,
       });
     },
 

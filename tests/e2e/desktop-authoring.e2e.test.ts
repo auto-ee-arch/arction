@@ -821,13 +821,13 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await mismatchRow.waitFor();
       expect(await mismatchRow.getAttribute("data-status")).toBe("error");
 
-      // 4) Switching power_w -> current_a on single-mode Node preserves comments, parent keys, and key order
+      // 4) Switching power_w -> current_a via W/A toggle on single-mode Node preserves comments, parent keys, and key order
       await page
         .getByTestId("search-results")
         .getByRole("button", { name: /Central Compute Unit/i })
         .click();
       const form = page.getByTestId("entity-authoring-form");
-      await form.getByLabel("power_w (normal)").fill("");
+      await form.getByRole("button", { name: "A unit (normal)" }).click();
       await form.getByLabel("current_a (normal)").fill("5");
       await form.getByRole("button", { name: "Save Changes" }).click();
       await form.getByText("Saved minimal YAML diff.").waitFor();
@@ -903,6 +903,251 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         await server.close();
       }
       fs.rmSync(parentRepo, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies Manage Partitions modal, InterfaceRoute ordered path builder, top-level entity deletion with impact warning, and inline multi-PowerMode authoring offline", async () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-crud-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, tmpRepo);
+
+      const nodesPath = path.join(tmpRepo, "physical/nodes/compute.yaml");
+      fs.writeFileSync(
+        nodesPath,
+        [
+          "# Compute hardware inventory comment",
+          "nodes:",
+          "  - id: node-ccu",
+          "    name: Central Compute Unit",
+          "    kind: central_compute",
+          "    domain: domain-platform",
+          "    voltage_v: 12.0",
+          "    # CCU power draw comment",
+          "    power_draw:",
+          "      normal:",
+          "        power_w: 60.0",
+          "    partitions:",
+          "      # Primary Linux SoC comment",
+          "      - id: part-soc",
+          "        name: Application SoC",
+          "        compute_capacity:",
+          "          cpu_cores: 8",
+          "  - id: node-ecu-b",
+          "    name: Secondary ECU",
+          "    kind: ecu",
+          "    domain: domain-platform",
+          "    voltage_v: 12.0",
+          "    power_draw:",
+          "      normal:",
+          "        power_w: 12.0",
+          "",
+        ].join("\n"),
+      );
+
+      // Two parallel links between node-ccu and node-ecu-b -> ambiguous_network_path
+      const netPath = path.join(tmpRepo, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        netPath,
+        [
+          "# Redundant network comment",
+          "networks:",
+          "  - id: net-eth-backbone",
+          "    name: Ethernet Backbone",
+          "    technology: ethernet",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "links:",
+          "  - id: link-path-a",
+          "    name: Primary Link A",
+          "    from_node: node-ccu",
+          "    to_node: node-ecu-b",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "  - id: link-path-b",
+          "    name: Redundant Link B",
+          "    from_node: node-ccu",
+          "    to_node: node-ecu-b",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "",
+        ].join("\n"),
+      );
+
+      const powerPath = path.join(tmpRepo, "physical/power/rails.yaml");
+      fs.writeFileSync(
+        powerPath,
+        [
+          "# Power rail comment",
+          "power_rails:",
+          "  - id: rail-12v-main",
+          "    name: 12V Main Rail",
+          "    voltage_v: 12.0",
+          "    max_current_a: 100.0",
+          "    domain: domain-platform",
+          "power_channels:",
+          "  - id: ch-ccu-main",
+          "    name: CCU Main Feed",
+          "    source: rail-12v-main",
+          "    targets:",
+          "      - node-ccu",
+          "      - node-ecu-b",
+          "    max_current_a: 25.0",
+          "    domain: domain-platform",
+          "",
+        ].join("\n"),
+      );
+
+      const allocPath = path.join(tmpRepo, "allocations/compute.yaml");
+      const allocOrig = fs
+        .readFileSync(allocPath, "utf-8")
+        .replace(/\r\n/g, "\n");
+      const allocUpdated = `# Allocations comment\n${allocOrig.replace(
+        "id: alloc-planning\n    function: fn-planning\n    node: node-ccu\n    partition: part-soc",
+        "id: alloc-planning\n    function: fn-planning\n    node: node-ecu-b",
+      )}`;
+      expect(allocUpdated).toContain("node: node-ecu-b");
+      fs.writeFileSync(allocPath, allocUpdated);
+
+      commitBaseline(tmpRepo);
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
+
+      // Confirm ambiguous_network_path diagnostic is present initially
+      const diagnostics = page.getByTestId("diagnostics-section");
+      await diagnostics.getByText("ambiguous_network_path").waitFor();
+
+      // 1) Resolve ambiguous_network_path via Allocation & Load -> + Add InterfaceRoute ordered path selector
+      await page.getByRole("tab", { name: "Allocation & Load" }).click();
+      await page.getByRole("button", { name: "+ Add InterfaceRoute" }).click();
+      const routeDialog = page.getByRole("dialog", { name: "Create InterfaceRoute" });
+      await routeDialog.getByLabel("id", { exact: true }).fill("route-obj-primary");
+      await routeDialog.getByLabel("Add path hop").selectOption("link-path-a");
+      await routeDialog.getByRole("button", { name: "+ Add Hop" }).click();
+      await routeDialog.getByRole("button", { name: "Create", exact: true }).click();
+      await routeDialog.waitFor({ state: "detached" });
+
+      // Validate repository with arction-cli check -> 0 errors (ambiguous_network_path resolved!)
+      const checkAfterRoute = JSON.parse(
+        execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
+      );
+      expect(checkAfterRoute.summary.errors).toBe(0);
+      expect(fs.readFileSync(allocPath, "utf-8")).toContain("# Allocations comment");
+
+      // Delete the InterfaceRoute via Inspector Delete -> Confirm Delete
+      const inspector = page.getByTestId("entity-inspector");
+      await inspector.getByRole("button", { name: "Delete", exact: true }).click();
+      await inspector.getByTestId("delete-confirmation").waitFor();
+      await inspector.getByRole("button", { name: "Confirm Delete" }).click();
+      await inspector.waitFor({ state: "detached" });
+      expect(fs.readFileSync(allocPath, "utf-8")).not.toContain("route-obj-primary");
+
+      // 2) Manage ComputePartitions modal on node-ccu: add and remove a partition preserving comments
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Central Compute Unit/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByRole("button", { name: "Manage Partitions…" }).click();
+      const partDialog = page.getByRole("dialog", { name: "Manage Compute Partitions" });
+      await partDialog.getByRole("button", { name: "+ Add Partition" }).click();
+      await partDialog.getByLabel("Partition 2 ID").fill("part-safety-mcu");
+      await partDialog.getByLabel("Partition 2 Name").fill("Safety MCU");
+      await partDialog.getByLabel("Partition 2 CPU (cores)").fill("4");
+      await partDialog.getByLabel("Partition 2 RAM (MB)").fill("64");
+      await partDialog.getByLabel("Partition 2 Flash (MB)").fill("32");
+      await partDialog.getByLabel("Partition 2 Description").fill("ASIL-D island");
+      await partDialog.getByRole("button", { name: "Save Partitions" }).click();
+      await partDialog.waitFor({ state: "detached" });
+
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Safety MCU/i })
+        .waitFor();
+      const yamlAfterAddPart = fs.readFileSync(nodesPath, "utf-8");
+      expect(yamlAfterAddPart).toContain("# Compute hardware inventory comment");
+      expect(yamlAfterAddPart).toContain("# Primary Linux SoC comment");
+      expect(yamlAfterAddPart).toContain("id: part-safety-mcu");
+
+      // Remove part-safety-mcu via Manage Partitions…
+      await form.getByRole("button", { name: "Manage Partitions…" }).click();
+      const partDialog2 = page.getByRole("dialog", { name: "Manage Compute Partitions" });
+      await partDialog2.getByRole("button", { name: "Remove" }).last().click();
+      await partDialog2.getByRole("button", { name: "Save Partitions" }).click();
+      await partDialog2.waitFor({ state: "detached" });
+      expect(fs.readFileSync(nodesPath, "utf-8")).not.toContain("part-safety-mcu");
+      expect(fs.readFileSync(nodesPath, "utf-8")).toContain("# Primary Linux SoC comment");
+
+      // 3) Inline per-PowerMode table on Node: edit sleep, standby, normal (W->A), peak in ONE save
+      const powerTable = form.getByTestId("power-mode-table");
+      await powerTable.getByRole("button", { name: "A unit (sleep)" }).click();
+      await powerTable.getByLabel("current_a (sleep)").fill("0.02");
+      await powerTable.getByLabel("power_w (standby)").fill("8.5");
+      await powerTable.getByRole("button", { name: "A unit (normal)" }).click();
+      await powerTable.getByLabel("current_a (normal)").fill("5");
+      await powerTable.getByLabel("power_w (peak)").fill("95");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+
+      const yamlAfterPower = fs.readFileSync(nodesPath, "utf-8");
+      expect(yamlAfterPower).toContain("# CCU power draw comment");
+      expect(yamlAfterPower).toContain("current_a: 0.02");
+      expect(yamlAfterPower).toContain("power_w: 8.5");
+      expect(yamlAfterPower).toContain("current_a: 5");
+      expect(yamlAfterPower).not.toContain("power_w: 60.0");
+      expect(yamlAfterPower).toContain("power_w: 95");
+
+      // Inline per-PowerMode table on PowerRail: edit sleep & peak in ONE save
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /12V Main Rail/i })
+        .click();
+      const railTable = form.getByTestId("power-mode-table");
+      await railTable.getByLabel("max_current_a (sleep)").fill("0.5");
+      await railTable.getByLabel("max_power_w (peak)").fill("1500");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      const yamlAfterRail = fs.readFileSync(powerPath, "utf-8");
+      expect(yamlAfterRail).toContain("# Power rail comment");
+      expect(yamlAfterRail).toContain("max_current_a: 0.5");
+      expect(yamlAfterRail).toContain("max_power_w: 1500");
+
+      // 4) Delete top-level entity (node-ecu-b) with downstream reference impact warning
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Secondary ECU/i })
+        .click();
+      await inspector.getByRole("button", { name: "Delete", exact: true }).click();
+      const confirmBox = inspector.getByTestId("delete-confirmation");
+      await confirmBox.waitFor();
+      const confirmText = await confirmBox.textContent();
+      expect(confirmText).toMatch(/2 Links/i);
+      expect(confirmText).toMatch(/1 PowerChannel/i);
+      expect(confirmText).toMatch(/1 Allocation/i);
+      await confirmBox.getByRole("button", { name: "Confirm Delete" }).click();
+      await inspector.waitFor({ state: "detached" });
+
+      const finalNodesYaml = fs.readFileSync(nodesPath, "utf-8");
+      expect(finalNodesYaml).not.toContain("node-ecu-b");
+      expect(finalNodesYaml).toContain("# Compute hardware inventory comment");
+      expect(finalNodesYaml).not.toMatch(/^\s*(x|y|width|height):/m);
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
 });

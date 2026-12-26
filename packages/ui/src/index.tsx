@@ -7,7 +7,7 @@ import { ElementExplorer } from "./ElementExplorer";
 import { EntityInspectorDrawer } from "./EntityInspectorDrawer";
 import { LogicalInterfacesView } from "./LogicalInterfacesView";
 import { PowerTopologyView } from "./PowerTopologyView";
-import { resolvePowerModes } from "./format";
+import { resolveActivePowerMode } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
 import type { NodeLayout, PagesModelBundle } from "./types";
@@ -61,6 +61,8 @@ export interface ArctionShellProps {
   initialView?: ArctionViewId;
   activeView?: ArctionViewId;
   onActiveViewChange?: (view: ArctionViewId) => void;
+  activePowerMode?: string;
+  onActivePowerModeChange?: (mode: string) => void;
   headerActions?: ReactNode;
   noticeBanner?: ReactNode;
   emptyState?: ReactNode;
@@ -86,6 +88,8 @@ export function ArctionShell({
   initialView = "communication",
   activeView: controlledActiveView,
   onActiveViewChange,
+  activePowerMode: controlledActivePowerMode,
+  onActivePowerModeChange,
   headerActions,
   noticeBanner,
   emptyState,
@@ -206,17 +210,21 @@ export function ArctionShell({
     [model, effectiveSelectedEntityId],
   );
 
-  const powerModes = useMemo(
-    () => (model ? resolvePowerModes(model) : []),
-    [model],
+  const isPowerModeControlled = controlledActivePowerMode !== undefined;
+  const rawPowerMode = isPowerModeControlled
+    ? controlledActivePowerMode
+    : selectedPowerMode;
+  const activePowerMode = useMemo(
+    () => (model ? resolveActivePowerMode(model, rawPowerMode) : "normal"),
+    [model, rawPowerMode],
   );
 
-  const activePowerMode = useMemo(() => {
-    if (selectedPowerMode && powerModes.includes(selectedPowerMode)) {
-      return selectedPowerMode;
+  const handlePowerModeChange = (nextMode: string) => {
+    if (!isPowerModeControlled) {
+      setSelectedPowerMode(nextMode);
     }
-    return powerModes.includes("normal") ? "normal" : (powerModes[0] ?? "normal");
-  }, [selectedPowerMode, powerModes]);
+    onActivePowerModeChange?.(nextMode);
+  };
 
   const displayName = model?.project.name ?? projectName;
   const modeLabel = mode === "readonly" ? "Read-Only Viewer" : "Desktop IDE";
@@ -380,7 +388,7 @@ export function ArctionShell({
             <PowerTopologyView
               {...flowProps}
               activePowerMode={activePowerMode}
-              onPowerModeChange={setSelectedPowerMode}
+              onPowerModeChange={handlePowerModeChange}
             />
           )}
           {activeView === "allocation" && <AllocationLoadView {...flowProps} />}
@@ -418,7 +426,7 @@ export function ArctionShell({
             <BudgetDashboard
               model={model}
               powerMode={activePowerMode}
-              onPowerModeChange={setSelectedPowerMode}
+              onPowerModeChange={handlePowerModeChange}
             />
           </div>
         </div>

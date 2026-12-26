@@ -17,9 +17,18 @@ import {
   type Field,
   type Values,
 } from "./authoringFields";
+import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
+import { collectDeleteImpact } from "./deleteImpact";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
+import { ManagePartitionsModal } from "./ManagePartitionsModal";
 import { ManagePortsModal } from "./ManagePortsModal";
+import {
+  collectOtherEntityIds,
+  parsePartitionDrafts,
+  partitionsEqual,
+  partitionToDraft,
+} from "./partitionHelpers";
 import {
   normalizePortValues,
   parsePorts,
@@ -27,6 +36,7 @@ import {
   portsEqual,
   updatePortField,
 } from "./portHelpers";
+import { PowerModeTable } from "./PowerModeTable";
 
 export interface EntityAuthoringFormProps {
   model: PagesModelBundle;
@@ -38,11 +48,27 @@ export interface EntityAuthoringFormProps {
     nodeId: string,
     partition: ComputePartition,
   ) => Promise<void>;
+  onSetPartitions: (
+    nodeId: string,
+    partitions: ComputePartition[],
+  ) => Promise<void>;
   onDeleteEntity: (entityId: string) => Promise<void>;
   onJumpToYaml?: () => void;
 }
 
-const deletable = new Set<SearchableEntityKind>(["Interface", "PowerChannel", "Link", "FunctionAllocation"]);
+const deletable = new Set<SearchableEntityKind>([
+  "Team",
+  "Domain",
+  "LogicalFunction",
+  "Interface",
+  "Node",
+  "Network",
+  "Link",
+  "PowerRail",
+  "PowerChannel",
+  "FunctionAllocation",
+  "InterfaceRoute",
+]);
 
 function asValues(item: object): Values {
   const values: Values = {};
@@ -114,7 +140,7 @@ function buildPatches(
 
 export function EntityAuthoringForm({
   model, entityId, activePowerMode, busy = false, onPatchFields,
-  onUpdatePartition, onDeleteEntity, onJumpToYaml,
+  onUpdatePartition, onSetPartitions, onDeleteEntity, onJumpToYaml,
 }: EntityAuthoringFormProps) {
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
   const initial = useMemo(() => ({
@@ -122,19 +148,24 @@ export function EntityAuthoringForm({
     ports: entity?.kind === "Node" && "ports" in entity.item
       ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
       : [],
+    partitions: entity?.kind === "Node" && "partitions" in entity.item
+      ? (entity.item.partitions ?? []).map(partitionToDraft)
+      : [],
   }), [entity]);
   const initialSignature = useMemo(() => JSON.stringify(initial), [initial]);
 
   const [values, setValues] = useState(initial.values);
   const [ports, setPorts] = useState(initial.ports);
+  const [partitions, setPartitions] = useState(initial.partitions);
   const [diskChangedNotice, setDiskChangedNotice] = useState(false);
   const [saveSyncSeq, setSaveSyncSeq] = useState(0);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [portsModalOpen, setPortsModalOpen] = useState(false);
+  const [partitionsModalOpen, setPartitionsModalOpen] = useState(false);
 
-  const pendingOwnSaveRef = useRef(false);
+  const pendingOwnSaveRef = useRef<"none" | "fields_only" | "all">("none");
   const lastInitialSigRef = useRef(initialSignature);
   const isDirtyRef = useRef(false);
 
@@ -145,17 +176,18 @@ export function EntityAuthoringForm({
   }
 
   function resetFromDisk() {
-    pendingOwnSaveRef.current = false;
+    pendingOwnSaveRef.current = "none";
     setValues(initial.values);
     setPorts(initial.ports);
+    setPartitions(initial.partitions);
     setDiskChangedNotice(false);
     clearMessages();
   }
 
   const kind = entity?.kind;
   const fields = useMemo(
-    () => (kind ? fieldsFor(kind, model, values, activePowerMode, false, initial.values) : []),
-    [kind, model, values, activePowerMode, initial.values],
+    () => (kind ? fieldsFor(kind, model, values, false, initial.values) : []),
+    [kind, model, values, initial.values],
   );
   const group = kind ? modeGroupForKind(kind) : null;
   const relevantModes = useMemo(
@@ -163,14 +195,15 @@ export function EntityAuthoringForm({
     [group, model, activePowerMode, initial.values, values],
   );
   const allTrackableFields = useMemo(
-    () => trackableFieldsFor(fields, group, relevantModes, activePowerMode),
-    [fields, group, relevantModes, activePowerMode],
+    () => trackableFieldsFor(fields, group, relevantModes),
+    [fields, group, relevantModes],
   );
 
   const fieldsDirty = allTrackableFields.some(({ key }) =>
     (values[key] ?? "") !== (initial.values[key] ?? ""));
   const portsChanged = !portsEqual(ports, initial.ports);
-  const isDirty = portsChanged || fieldsDirty;
+  const partitionsChanged = !partitionsEqual(partitions, initial.partitions);
+  const isDirty = portsChanged || partitionsChanged || fieldsDirty;
   isDirtyRef.current = isDirty;
 
   useEffect(() => {
@@ -180,12 +213,25 @@ export function EntityAuthoringForm({
   }, [isDirty, diskChangedNotice]);
 
   useEffect(() => {
-    if (lastInitialSigRef.current === initialSignature && !pendingOwnSaveRef.current) return;
+    if (
+      lastInitialSigRef.current === initialSignature &&
+      pendingOwnSaveRef.current === "none"
+    ) {
+      return;
+    }
     lastInitialSigRef.current = initialSignature;
-    if (pendingOwnSaveRef.current || !isDirtyRef.current) {
-      pendingOwnSaveRef.current = false;
+    if (pendingOwnSaveRef.current === "fields_only") {
+      pendingOwnSaveRef.current = "none";
       setValues(initial.values);
       setPorts(initial.ports);
+      setDiskChangedNotice(false);
+      return;
+    }
+    if (pendingOwnSaveRef.current === "all" || !isDirtyRef.current) {
+      pendingOwnSaveRef.current = "none";
+      setValues(initial.values);
+      setPorts(initial.ports);
+      setPartitions(initial.partitions);
       setDiskChangedNotice(false);
       setValidationError(null);
       setConfirming(false);
@@ -195,15 +241,21 @@ export function EntityAuthoringForm({
     setDiskChangedNotice(true);
   }, [initial, initialSignature, saveSyncSeq]);
 
+  const deleteImpact = useMemo(
+    () => (confirming && kind ? collectDeleteImpact(model, entityId, kind) : null),
+    [confirming, kind, model, entityId],
+  );
+
   if (!entity || !kind) return null;
 
   const submitDraft = async () => {
     if (busy) return;
     clearMessages();
+    let fieldsSaved = false;
     try {
       const parsed = parseValues(allTrackableFields, values);
-      pendingOwnSaveRef.current = true;
       if (entity.kind === "ComputePartition") {
+        pendingOwnSaveRef.current = "all";
         const capacity = Object.fromEntries(fields.filter(f =>
           f.path[0] === "compute_capacity" && parsed[f.key] !== undefined)
           .map(f => [f.path[1], parsed[f.key]]));
@@ -224,18 +276,43 @@ export function EntityAuthoringForm({
         if (portsChanged) {
           patches.push({ path: ["ports"], op: "set", value: parsePorts(ports) });
         }
-        if (!patches.length) {
-          pendingOwnSaveRef.current = false;
+        const parsedPartitions =
+          kind === "Node" && partitionsChanged
+            ? parsePartitionDrafts(
+                partitions,
+                collectOtherEntityIds(model, entityId),
+              )
+            : null;
+        if (!patches.length && !parsedPartitions) {
+          pendingOwnSaveRef.current = "none";
           setDiskChangedNotice(false);
           return;
         }
-        await onPatchFields(entityId, patches);
+        if (patches.length && parsedPartitions) {
+          pendingOwnSaveRef.current = "fields_only";
+          await onPatchFields(entityId, patches);
+          fieldsSaved = true;
+          await onSetPartitions(entityId, parsedPartitions);
+          pendingOwnSaveRef.current = "all";
+        } else if (patches.length) {
+          pendingOwnSaveRef.current = "all";
+          await onPatchFields(entityId, patches);
+        } else if (parsedPartitions) {
+          pendingOwnSaveRef.current = "all";
+          await onSetPartitions(entityId, parsedPartitions);
+        }
       }
       setDiskChangedNotice(false);
       setSaveSyncSeq((seq) => seq + 1);
       setSaveSuccess("Saved minimal YAML diff.");
     } catch (err) {
-      pendingOwnSaveRef.current = false;
+      if (fieldsSaved) {
+        if (pendingOwnSaveRef.current === "fields_only") {
+          setSaveSyncSeq((seq) => seq + 1);
+        }
+      } else {
+        pendingOwnSaveRef.current = "none";
+      }
       setValidationError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -243,6 +320,31 @@ export function EntityAuthoringForm({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     await submitDraft();
+  };
+
+  const commitModalChange = async (options: {
+    saveDirectly: boolean;
+    unchanged: boolean;
+    persist: () => Promise<void>;
+    stage: () => void;
+  }) => {
+    if (options.saveDirectly) {
+      if (options.unchanged) return;
+      pendingOwnSaveRef.current = "all";
+      try {
+        await options.persist();
+        setDiskChangedNotice(false);
+        setSaveSyncSeq((seq) => seq + 1);
+        setSaveSuccess("Saved minimal YAML diff.");
+      } catch (err) {
+        pendingOwnSaveRef.current = "none";
+        throw err;
+      }
+    } else {
+      pendingOwnSaveRef.current = "none";
+      options.stage();
+      clearMessages();
+    }
   };
 
   return (
@@ -275,13 +377,14 @@ export function EntityAuthoringForm({
         </div>
       </div>
 
-      {confirming && (
-        <div className="arction-authoring-section__quick-actions">
-          <button type="button" className="arction-desktop-btn arction-desktop-btn--danger"
-            disabled={busy} onClick={() => void onDeleteEntity(entityId)}>Confirm Delete</button>
-          <button type="button" className="arction-desktop-btn" disabled={busy}
-            onClick={() => setConfirming(false)}>Cancel</button>
-        </div>
+      {confirming && deleteImpact && (
+        <DeleteConfirmationDialog
+          entityId={entityId}
+          impact={deleteImpact}
+          busy={busy}
+          onConfirm={() => void onDeleteEntity(entityId)}
+          onCancel={() => setConfirming(false)}
+        />
       )}
 
       <form
@@ -319,18 +422,84 @@ export function EntityAuthoringForm({
             </div>
           </div>
         )}
-        <Fields fields={fields} values={values} busy={busy} onChange={(key, value) => {
-          pendingOwnSaveRef.current = false;
+        <Fields fields={fields} values={values} busy={busy} model={model} onChange={(key, value) => {
+          pendingOwnSaveRef.current = "none";
           setValues(changeValue(values, key, value, model));
           clearMessages();
         }} />
+        {group && (
+          <PowerModeTable
+            group={group}
+            modes={relevantModes}
+            activePowerMode={activePowerMode}
+            values={values}
+            busy={busy}
+            onChangeValues={(updates) => {
+              pendingOwnSaveRef.current = "none";
+              setValues((prev) => ({ ...prev, ...updates }));
+              clearMessages();
+            }}
+          />
+        )}
         {kind === "Node" && (
-          <fieldset className="arction-ports">
+          <fieldset className="arction-subitems">
+            <legend>ComputePartitions</legend>
+            {partitions.length === 0 ? (
+              <div className="arction-muted arction-partitions-summary">
+                No partitions (single compute pool)
+              </div>
+            ) : (
+              <ul className="arction-partitions-summary-list">
+                {partitions.map((part, idx) => (
+                  <li key={part.id || idx} className="arction-mono">
+                    {part.name || part.id} ({part.id})
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="arction-authoring-section__quick-actions">
+              <button
+                type="button"
+                className="arction-desktop-btn arction-desktop-btn--sm"
+                disabled={busy}
+                onClick={() => setPartitionsModalOpen(true)}
+              >
+                Manage Partitions…
+              </button>
+            </div>
+          </fieldset>
+        )}
+        {kind === "Node" && partitionsModalOpen && (
+          <ManagePartitionsModal
+            model={model}
+            nodeId={entityId}
+            draftPartitions={partitions}
+            saveDirectly={!fieldsDirty && !portsChanged}
+            busy={busy}
+            onCommit={(nextPartitions) =>
+              commitModalChange({
+                saveDirectly: !fieldsDirty && !portsChanged,
+                unchanged: partitionsEqual(nextPartitions, initial.partitions),
+                persist: async () => {
+                  const parsed = parsePartitionDrafts(
+                    nextPartitions,
+                    collectOtherEntityIds(model, entityId),
+                  );
+                  await onSetPartitions(entityId, parsed);
+                },
+                stage: () => setPartitions(nextPartitions),
+              })
+            }
+            onClose={() => setPartitionsModalOpen(false)}
+          />
+        )}
+        {kind === "Node" && (
+          <fieldset className="arction-subitems">
             <legend>Communication ports</legend>
             {ports.map((port, index) => (
               <div key={index} className="arction-port-fields">
                 <Fields fields={portFieldsFor(port)} busy={busy} values={port} onChange={(key, value) => {
-                  pendingOwnSaveRef.current = false;
+                  pendingOwnSaveRef.current = "none";
                   const savedById = initial.ports.find(
                     (saved) => (saved.id ?? "").trim() !== "" && (saved.id ?? "").trim() === (port.id ?? "").trim(),
                   );
@@ -339,7 +508,7 @@ export function EntityAuthoringForm({
                 }} />
                 <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
                   disabled={busy} onClick={() => {
-                    pendingOwnSaveRef.current = false;
+                    pendingOwnSaveRef.current = "none";
                     setPorts(ports.filter((_, i) => i !== index));
                     clearMessages();
                   }}>Remove port</button>
@@ -356,7 +525,7 @@ export function EntityAuthoringForm({
               </button>
               <button type="button" className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
                 disabled={busy} onClick={() => {
-                  pendingOwnSaveRef.current = false;
+                  pendingOwnSaveRef.current = "none";
                   setPorts([...ports, {}]);
                   clearMessages();
                 }}>Add port</button>
@@ -368,29 +537,19 @@ export function EntityAuthoringForm({
             nodeId={entityId}
             draftPorts={ports}
             savedPorts={initial.ports}
-            saveDirectly={!fieldsDirty}
+            saveDirectly={!fieldsDirty && !partitionsChanged}
             busy={busy}
-            onCommit={async (nextPorts) => {
-              if (!fieldsDirty) {
-                if (portsEqual(nextPorts, initial.ports)) return;
-                pendingOwnSaveRef.current = true;
-                try {
-                  await onPatchFields(entityId, [
+            onCommit={(nextPorts) =>
+              commitModalChange({
+                saveDirectly: !fieldsDirty && !partitionsChanged,
+                unchanged: portsEqual(nextPorts, initial.ports),
+                persist: () =>
+                  onPatchFields(entityId, [
                     { path: ["ports"], op: "set", value: parsePorts(nextPorts) },
-                  ]);
-                  setDiskChangedNotice(false);
-                  setSaveSyncSeq((seq) => seq + 1);
-                  setSaveSuccess("Saved minimal YAML diff.");
-                } catch (err) {
-                  pendingOwnSaveRef.current = false;
-                  throw err;
-                }
-              } else {
-                pendingOwnSaveRef.current = false;
-                setPorts(nextPorts);
-                clearMessages();
-              }
-            }}
+                  ]),
+                stage: () => setPorts(nextPorts),
+              })
+            }
             onClose={() => setPortsModalOpen(false)}
           />
         )}

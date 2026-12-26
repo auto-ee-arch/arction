@@ -10,10 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
 import type {
-  DesktopBackend,
   DesktopProjectSnapshot,
   IpcFieldPatch,
 } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
 
 function createPortTestBackend() {
   const bundle = createFixtureBundle();
@@ -55,27 +55,13 @@ function createPortTestBackend() {
     },
   );
 
-  const backend: DesktopBackend = {
+  const backend = createMockDesktopBackend({
     getInitialProjectPath: vi.fn(async () => "/workspace/ports-test"),
-    pickProjectDirectory: vi.fn(async () => null),
     openProject: vi.fn(async () => snapshot),
-    previewInitProject: vi.fn(),
-    initProject: vi.fn(),
     reloadProject: vi.fn(async () => snapshot),
-    listGitRefs: vi.fn(async () => ["HEAD"]),
-    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => snapshot.git_status),
-    closeProject: vi.fn(async () => {}),
-    onProjectReloaded: vi.fn(async () => () => {}),
     patchEntityFields,
-    updateComputePartition: vi.fn(),
-    createEntity: vi.fn(),
-    deleteEntity: vi.fn(),
-    upsertViewLayout: vi.fn(),
-    resetViewLayout: vi.fn(),
-    readProjectFile: vi.fn(),
-    writeProjectFile: vi.fn(),
-  };
+  });
 
   return { backend, patchEntityFields };
 }

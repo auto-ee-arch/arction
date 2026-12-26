@@ -552,6 +552,23 @@ mod commands {
     }
 
     #[tauri::command]
+    pub async fn set_node_compute_partitions(
+        node_id: String,
+        partitions: Vec<arction_core::model::ComputePartition>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<EntityMutationResponse, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::set_node_compute_partitions(
+                project_path,
+                &node_id,
+                partitions,
+                Some(tracker),
+            )
+        })
+        .await
+    }
+
+    #[tauri::command]
     pub async fn create_entity(
         kind: arction_core::EntityKind,
         target_file: Option<String>,
@@ -646,6 +663,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::close_project,
         commands::patch_entity_fields,
         commands::update_compute_partition,
+        commands::set_node_compute_partitions,
         commands::create_entity,
         commands::delete_entity,
         commands::upsert_view_layout,

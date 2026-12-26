@@ -39,6 +39,7 @@ export const createActionsByView: Record<
   ],
   allocation: [
     { label: "+ Add Allocation", kind: "function_allocation" },
+    { label: "+ Add InterfaceRoute", kind: "interface_route" },
   ],
 };
 

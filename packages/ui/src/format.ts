@@ -56,3 +56,14 @@ export function resolvePowerModes(bundle: PagesModelBundle): string[] {
     ? bundle.budgets.power.power_modes
     : bundle.power_modes;
 }
+
+export function resolveActivePowerMode(
+  bundle: PagesModelBundle,
+  selected?: string | null,
+): string {
+  const modes = resolvePowerModes(bundle);
+  if (selected && modes.includes(selected)) {
+    return selected;
+  }
+  return modes.includes("normal") ? "normal" : (modes[0] ?? "normal");
+}

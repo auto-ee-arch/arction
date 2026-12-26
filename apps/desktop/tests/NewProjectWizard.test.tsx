@@ -10,11 +10,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
 import type {
-  DesktopBackend,
   DesktopProjectSnapshot,
   InitProjectPreview,
   InitProjectRequest,
 } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
 
 function createWizardTestBackend(options?: {
   previewResult?: InitProjectPreview;
@@ -84,27 +84,15 @@ function createWizardTestBackend(options?: {
     },
   }));
 
-  const backend: DesktopBackend = {
-    getInitialProjectPath: vi.fn(async () => null),
+  const backend = createMockDesktopBackend({
     pickProjectDirectory: vi.fn(async () => options?.pickedPath ?? null),
     openProject: vi.fn(async () => openedSnapshot),
     previewInitProject,
     initProject,
     reloadProject: vi.fn(async () => openedSnapshot),
     listGitRefs: vi.fn(async () => []),
-    previewImpact: vi.fn(),
     getGitStatus: vi.fn(async () => openedSnapshot.git_status),
-    closeProject: vi.fn(async () => {}),
-    onProjectReloaded: vi.fn(async () => () => {}),
-    patchEntityFields: vi.fn(),
-    updateComputePartition: vi.fn(),
-    createEntity: vi.fn(),
-    deleteEntity: vi.fn(),
-    upsertViewLayout: vi.fn(),
-    resetViewLayout: vi.fn(),
-    readProjectFile: vi.fn(),
-    writeProjectFile: vi.fn(),
-  };
+  });
 
   return { backend, previewInitProject, initProject };
 }

@@ -20,7 +20,7 @@ describe("arction-cli check E2E", () => {
       status: string;
       summary: { errors: number; warnings: number };
       resolved_owners: Record<string, string>;
-      diagnostics: unknown[];
+      problems: unknown[];
     };
 
     expect(report.schema_version).toBe(1);
@@ -29,6 +29,6 @@ describe("arction-cli check E2E", () => {
     expect(report.summary.warnings).toBe(0);
     expect(report.resolved_owners["fn-perception"]).toBe("team-adas");
     expect(report.resolved_owners["node-ccu"]).toBe("team-platform");
-    expect(report.diagnostics).toEqual([]);
+    expect(report.problems).toEqual([]);
   });
 });

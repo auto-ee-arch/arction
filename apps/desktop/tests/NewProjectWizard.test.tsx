@@ -57,7 +57,7 @@ function createWizardTestBackend(options?: {
           ".github/CODEOWNERS",
         ],
         status: "ok",
-        diagnostics: [],
+        problems: [],
         conflicts: [],
         can_create: true,
       },
@@ -68,7 +68,7 @@ function createWizardTestBackend(options?: {
       target_dir: request.target_dir,
       created_files: ["arction.yaml", "teams.yaml"],
       status: "ok" as const,
-      diagnostics: [],
+      problems: [],
     },
     snapshot: {
       ...openedSnapshot,
@@ -262,7 +262,7 @@ describe("New Project 5-Step Initialization Wizard", () => {
         target_dir: "/tmp/existing-repo",
         planned_files: ["arction.yaml", "teams.yaml"],
         status: "ok",
-        diagnostics: [],
+        problems: [],
         conflicts: [
           { path: "arction.yaml", reason: "path already exists" },
         ],

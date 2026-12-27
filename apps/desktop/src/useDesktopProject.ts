@@ -196,7 +196,7 @@ export function useDesktopProject({
       const formatted = formatDesktopError(err);
       setReloadError({
         message: formatted.message,
-        diagnostics: formatted.diagnostics,
+        problems: formatted.problems,
         changedPaths: [],
       });
       setPreviewRevision((r) => r + 1);
@@ -323,7 +323,7 @@ export function useDesktopProject({
         setGitStatus(event.git_status);
         setReloadError({
           message: event.message,
-          diagnostics: event.diagnostics,
+          problems: event.problems,
           changedPaths: event.changed_paths,
         });
         setPreviewRevision((r) => r + 1);

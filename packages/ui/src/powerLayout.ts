@@ -9,10 +9,10 @@ import {
   type ScopeCriteria,
 } from "./search";
 import {
-  getDiagnosticStatus,
+  getProblemStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
-  getNonModePowerDiagnosticStatus,
+  getNonModePowerProblemStatus,
   isActiveTraceRole,
   traceStrokeColor,
   worstStatus,
@@ -182,31 +182,31 @@ function computePowerMetricsForMode(
   activePowerMode: string,
 ): { metricText: string; utilizationPct: number | null; status: CheckStatus } {
   if (role === "power_rail") {
-    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, entityId);
+    const nonModeProblemStatus = getNonModePowerProblemStatus(bundle, entityId);
     const railUtil = bundle.budgets.power.rails[entityId];
     const modeUtil = railUtil?.modes[activePowerMode];
     return {
       metricText: formatModeUtilization(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
-      status: worstStatus(modeUtil?.status, nonModeDiagStatus),
+      status: worstStatus(modeUtil?.status, nonModeProblemStatus),
     };
   }
 
   if (role === "power_channel") {
-    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, entityId);
+    const nonModeProblemStatus = getNonModePowerProblemStatus(bundle, entityId);
     const chUtil = bundle.budgets.power.channels[entityId];
     const modeUtil = chUtil?.modes[activePowerMode];
     return {
       metricText: formatModeUtilization(modeUtil),
       utilizationPct: modeUtil?.utilization_pct ?? null,
-      status: worstStatus(modeUtil?.status, nonModeDiagStatus),
+      status: worstStatus(modeUtil?.status, nonModeProblemStatus),
     };
   }
 
   return {
     metricText: formatNodeDraw(bundle, entityId, activePowerMode),
     utilizationPct: null,
-    status: getDiagnosticStatus(bundle, entityId),
+    status: getProblemStatus(bundle, entityId),
   };
 }
 

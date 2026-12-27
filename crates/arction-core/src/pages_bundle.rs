@@ -1,4 +1,4 @@
-use crate::diagnostics::{BudgetReport, CheckStatus, CheckSummary, Diagnostic};
+use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
 use crate::loader::{check_loaded_project, load_project_with_layout_error};
@@ -21,7 +21,7 @@ pub const PAGES_BUNDLE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildPagesError {
-    LoadFailed(Vec<Diagnostic>),
+    LoadFailed(Vec<Problem>),
     LayoutError { file: String, message: String },
     UiBundleError(String),
     IoError(String),
@@ -31,11 +31,11 @@ pub enum BuildPagesError {
 impl fmt::Display for BuildPagesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LoadFailed(diags) => {
-                if diags.is_empty() {
+            Self::LoadFailed(problems) => {
+                if problems.is_empty() {
                     write!(f, "failed to load Architecture Project")
                 } else {
-                    let messages: Vec<String> = diags
+                    let messages: Vec<String> = problems
                         .iter()
                         .map(|d| match (&d.file, d.line) {
                             (Some(file), Some(line)) => format!("{file}:{line}: {}", d.message),
@@ -118,7 +118,7 @@ pub struct PagesModelBundle {
     pub resolved_owners: BTreeMap<String, String>,
     pub model: BundleModel,
     pub budgets: BudgetReport,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
     pub traceability: BTreeMap<String, TraceabilityEntry>,
     pub layouts: BTreeMap<String, ViewLayout>,
     /// Links whose effective Network comes from a port, not a YAML field.
@@ -131,7 +131,7 @@ pub struct PagesModelBundle {
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
     let (loaded, layout_error) = load_project_with_layout_error(project_root);
     let Some(project) = loaded.project else {
-        return Err(BuildPagesError::LoadFailed(loaded.diagnostics));
+        return Err(BuildPagesError::LoadFailed(loaded.problems));
     };
     if let Some(err) = layout_error {
         return Err(map_layout_error(err));
@@ -142,7 +142,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         &project,
         loaded.schema_version,
         String::new(),
-        loaded.diagnostics,
+        loaded.problems,
     );
 
     let project_meta = project
@@ -178,7 +178,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         resolved_owners: report.resolved_owners,
         model,
         budgets: report.budgets,
-        diagnostics: report.diagnostics,
+        problems: report.problems,
         traceability,
         inherited_link_ids,
         partition_spans: project.partition_spans,

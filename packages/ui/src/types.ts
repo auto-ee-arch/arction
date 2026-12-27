@@ -27,7 +27,7 @@ export interface CheckSummary {
   entities: EntityCounts;
 }
 
-export interface Diagnostic {
+export interface Problem {
   code: string;
   severity: Severity;
   message: string;
@@ -430,7 +430,7 @@ export interface PagesModelBundle {
   resolved_owners: Record<string, string>;
   model: BundleModel;
   budgets: BudgetReport;
-  diagnostics: Diagnostic[];
+  problems: Problem[];
   traceability: Record<string, TraceabilityEntry>;
   layouts: Record<string, ViewLayout>;
 }

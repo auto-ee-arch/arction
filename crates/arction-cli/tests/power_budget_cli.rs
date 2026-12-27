@@ -322,21 +322,21 @@ nodes:
     let bad_out = run_arction_cli(&["check", croot.to_str().unwrap(), "--format", "json"]);
     assert!(!bad_out.status.success(), "expected non-zero exit");
     let bad_report: Value = serde_json::from_slice(&bad_out.stdout).expect("valid JSON");
-    let diags = bad_report["diagnostics"].as_array().unwrap();
+    let problems = bad_report["problems"].as_array().unwrap();
     assert!(
-        diags
+        problems
             .iter()
             .any(|d| d["code"] == "unknown_power_mode" && d["entity_id"] == "node-cam"),
-        "expected unknown_power_mode error, got: {diags:?}"
+        "expected unknown_power_mode error, got: {problems:?}"
     );
-    let invalid_draws: Vec<&Value> = diags
+    let invalid_draws: Vec<&Value> = problems
         .iter()
         .filter(|d| d["code"] == "invalid_power_draw" && d["entity_id"] == "node-cam")
         .collect();
     assert_eq!(
         invalid_draws.len(),
         2,
-        "expected invalid_power_draw errors for both empty entry and dual-unit entry, got: {diags:?}"
+        "expected invalid_power_draw errors for both empty entry and dual-unit entry, got: {problems:?}"
     );
 }
 
@@ -856,28 +856,28 @@ power_channels:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
-    let cycle_diags: Vec<&Value> = diags
+    let cycle_problems: Vec<&Value> = problems
         .iter()
         .filter(|d| d["code"] == "power_topology_cycle" && d["severity"] == "error")
         .collect();
     assert!(
-        cycle_diags.len() >= 2,
-        "expected cycle diagnostics for both self-loop and 3-node cycle, got: {cycle_diags:?}"
+        cycle_problems.len() >= 2,
+        "expected cycle problems for both self-loop and 3-node cycle, got: {cycle_problems:?}"
     );
     assert!(
-        cycle_diags.iter().any(|d| {
+        cycle_problems.iter().any(|d| {
             d["message"].as_str().unwrap_or("").contains("node-self")
         }),
-        "expected self-loop diagnostic, got: {cycle_diags:?}"
+        "expected self-loop problem, got: {cycle_problems:?}"
     );
     assert!(
-        cycle_diags.iter().any(|d| {
+        cycle_problems.iter().any(|d| {
             let msg = d["message"].as_str().unwrap_or("");
             msg.contains("node-a") && msg.contains("node-b") && msg.contains("node-c")
         }),
-        "expected 3-node cycle diagnostic, got: {cycle_diags:?}"
+        "expected 3-node cycle problem, got: {cycle_problems:?}"
     );
 
     // Acyclic sibling branch still calculates cleanly
@@ -1008,10 +1008,10 @@ power_channels:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
     let has_mismatch = |entity: &str| {
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "voltage_domain_mismatch"
                 && d["severity"] == "error"
                 && d["entity_id"] == entity
@@ -1020,27 +1020,27 @@ power_channels:
 
     assert!(
         has_mismatch("ch-48v-direct"),
-        "expected mismatch for ch-48v-direct (48V -> 12V node), got: {diags:?}"
+        "expected mismatch for ch-48v-direct (48V -> 12V node), got: {problems:?}"
     );
     assert!(
         has_mismatch("ch-no-eff-stepdown"),
-        "expected mismatch for ch-no-eff-stepdown (48V rail -> 12V channel without efficiency), got: {diags:?}"
+        "expected mismatch for ch-no-eff-stepdown (48V rail -> 12V channel without efficiency), got: {problems:?}"
     );
     assert!(
         has_mismatch("ch-dcdc-12v-to-5v"),
-        "expected mismatch for ch-dcdc-12v-to-5v (12V DC-DC -> 5V node), got: {diags:?}"
+        "expected mismatch for ch-dcdc-12v-to-5v (12V DC-DC -> 5V node), got: {problems:?}"
     );
     assert!(
         has_mismatch("node-conflicting-feeds"),
-        "expected mismatch for node-conflicting-feeds (12V vs 48V feeds), got: {diags:?}"
+        "expected mismatch for node-conflicting-feeds (12V vs 48V feeds), got: {problems:?}"
     );
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "missing_power_voltage"
                 && d["severity"] == "error"
                 && d["entity_id"] == "node-orphan-current"
         }),
-        "expected missing_power_voltage for node-orphan-current, got: {diags:?}"
+        "expected missing_power_voltage for node-orphan-current, got: {problems:?}"
     );
 }
 
@@ -1151,14 +1151,14 @@ power_channels:
         warn_report["budgets"]["power"]["channels"]["ch-bcm"]["modes"]["sleep"]["status"],
         "warning"
     );
-    let warn_diags = warn_report["diagnostics"].as_array().unwrap();
-    assert!(warn_diags.iter().any(|d| {
+    let warn_problems = warn_report["problems"].as_array().unwrap();
+    assert!(warn_problems.iter().any(|d| {
         d["code"] == "power_rail_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "rail-12v"
             && d["message"].as_str().unwrap_or("").contains("sleep")
     }));
-    assert!(warn_diags.iter().any(|d| {
+    assert!(warn_problems.iter().any(|d| {
         d["code"] == "power_channel_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "ch-bcm"
@@ -1221,18 +1221,18 @@ nodes:
         err_report["budgets"]["power"]["channels"]["ch-bcm"]["modes"]["peak"]["status"],
         "warning"
     );
-    let err_diags = err_report["diagnostics"].as_array().unwrap();
-    assert!(err_diags.iter().any(|d| {
+    let err_problems = err_report["problems"].as_array().unwrap();
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "power_rail_budget_exceeded"
             && d["severity"] == "error"
             && d["entity_id"] == "rail-12v"
     }));
-    assert!(err_diags.iter().any(|d| {
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "power_channel_budget_exceeded"
             && d["severity"] == "error"
             && d["entity_id"] == "ch-bcm"
     }));
-    assert!(err_diags.iter().any(|d| {
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "power_channel_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "ch-bcm"
@@ -1328,24 +1328,24 @@ power_rails:
     let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "invalid_power_modes" && d["file"] == "arction.yaml"));
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "invalid_slug_id" && d["entity_id"] == "Bad Mode"));
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "invalid_budget_threshold" && d["entity_id"] == "sleep"));
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "unknown_power_mode" && d["entity_id"] == "ghost_mode"));
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "unknown_power_mode" && d["entity_id"] == "rail-12v"));
-    assert!(diags
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "invalid_numeric_value" && d["entity_id"] == "rail-12v"));
 
@@ -1419,23 +1419,23 @@ power_channels:
     let out2 = run_arction_cli(&["check", root2.to_str().unwrap(), "--format", "json"]);
     assert!(!out2.status.success());
     let report2: Value = serde_json::from_slice(&out2.stdout).expect("valid JSON");
-    let diags2 = report2["diagnostics"].as_array().unwrap();
+    let problems2 = report2["problems"].as_array().unwrap();
 
     // Cascading inherited 48V from rail-48v -> node-pdu -> ch-pdu-ecu mismatches 12V node-ecu-12v
     assert!(
-        diags2.iter().any(|d| {
+        problems2.iter().any(|d| {
             d["code"] == "voltage_domain_mismatch" && d["entity_id"] == "ch-pdu-ecu"
         }),
-        "expected cascading voltage_domain_mismatch on ch-pdu-ecu, got: {diags2:?}"
+        "expected cascading voltage_domain_mismatch on ch-pdu-ecu, got: {problems2:?}"
     );
     // Zero-capacity dark-current limit in sleep mode breaches when draw > 0
     assert!(
-        diags2.iter().any(|d| {
+        problems2.iter().any(|d| {
             d["code"] == "power_rail_budget_exceeded"
                 && d["entity_id"] == "rail-48v"
                 && d["message"].as_str().unwrap_or("").contains("sleep")
         }),
-        "expected zero-capacity power_rail_budget_exceeded in sleep mode, got: {diags2:?}"
+        "expected zero-capacity power_rail_budget_exceeded in sleep mode, got: {problems2:?}"
     );
 
     // Human output must NOT label a 0.0 A capped rail breach as (unbounded)
@@ -1526,15 +1526,15 @@ power_channels:
     );
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "power_share_ratio_under_allocated"
                 && d["severity"] == "error"
                 && d["entity_id"] == "node-under"
                 && d["file"] == "physical/nodes/under.yaml"
         }),
-        "expected power_share_ratio_under_allocated error on node-under, got: {diags:?}"
+        "expected power_share_ratio_under_allocated error on node-under, got: {problems:?}"
     );
 }
 

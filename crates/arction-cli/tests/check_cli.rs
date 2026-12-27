@@ -228,12 +228,12 @@ fn check_valid_multifile_project_succeeds_and_resolves_owners() {
     // Explicit owner override -> team-platform
     assert_eq!(report["resolved_owners"]["fn-planning"], "team-platform");
     assert_eq!(report["resolved_owners"]["node-ccu"], "team-platform");
-    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 0);
+    assert_eq!(report["problems"], serde_json::json!([]));
 
     let human_output = run_arction_cli(&["check", project_path]);
     assert!(human_output.status.success());
     let human_stdout = String::from_utf8_lossy(&human_output.stdout);
-    assert!(human_stdout.contains("OK") || human_stdout.contains("0 errors"));
+    assert!(human_stdout.starts_with("OK: Problems (0 errors, 0 warnings)"));
 }
 
 #[test]
@@ -277,8 +277,8 @@ functions:
     assert_eq!(report["status"], "error");
     assert_eq!(report["summary"]["errors"], 2);
 
-    let diags = report["diagnostics"].as_array().unwrap();
-    let unowned: Vec<&Value> = diags
+    let problems = report["problems"].as_array().unwrap();
+    let unowned: Vec<&Value> = problems
         .iter()
         .filter(|d| d["code"] == "unowned_element")
         .collect();
@@ -342,12 +342,12 @@ nodes:
 
     let report: Value = serde_json::from_slice(&output.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
-    let dup = diags
+    let dup = problems
         .iter()
         .find(|d| d["code"] == "duplicate_id")
-        .expect("duplicate_id diagnostic");
+        .expect("duplicate_id problem");
     assert_eq!(dup["severity"], "error");
     assert_eq!(dup["entity_id"], "shared-slug");
     assert_eq!(dup["file"], "physical/nodes/b.yaml");
@@ -357,10 +357,10 @@ nodes:
         dup["message"]
     );
 
-    let bad_slug = diags
+    let bad_slug = problems
         .iter()
         .find(|d| d["code"] == "invalid_slug_id")
-        .expect("invalid_slug_id diagnostic");
+        .expect("invalid_slug_id problem");
     assert_eq!(bad_slug["severity"], "error");
     assert_eq!(bad_slug["entity_id"], "Invalid Slug!");
     assert_eq!(bad_slug["file"], "logical/a.yaml");
@@ -381,13 +381,13 @@ fn check_invalid_schema_version_and_malformed_yaml_emit_actionable_errors() {
     assert!(!out_ver.status.success());
     let report_ver: Value = serde_json::from_slice(&out_ver.stdout).expect("valid JSON");
     assert_eq!(report_ver["status"], "error");
-    let diags_ver = report_ver["diagnostics"].as_array().unwrap();
-    let ver_diag = diags_ver
+    let problems_ver = report_ver["problems"].as_array().unwrap();
+    let ver_problem = problems_ver
         .iter()
         .find(|d| d["code"] == "invalid_schema_version")
-        .expect("invalid_schema_version diagnostic");
-    assert_eq!(ver_diag["severity"], "error");
-    assert_eq!(ver_diag["file"], "arction.yaml");
+        .expect("invalid_schema_version problem");
+    assert_eq!(ver_problem["severity"], "error");
+    assert_eq!(ver_problem["file"], "arction.yaml");
 
     // 2. Malformed YAML syntax + wrong schema type in layer files
     let bad_yaml_dir = TempDir::new().expect("create tempdir");
@@ -413,11 +413,11 @@ nodes:
     assert!(!out_yaml.status.success());
     let report_yaml: Value = serde_json::from_slice(&out_yaml.stdout).expect("valid JSON");
     assert_eq!(report_yaml["status"], "error");
-    let diags_yaml = report_yaml["diagnostics"].as_array().unwrap();
-    assert!(diags_yaml
+    let problems_yaml = report_yaml["problems"].as_array().unwrap();
+    assert!(problems_yaml
         .iter()
         .any(|d| d["code"] == "yaml_parse_error" && d["file"] == "logical/syntax.yaml"));
-    assert!(diags_yaml
+    assert!(problems_yaml
         .iter()
         .any(|d| d["code"] == "yaml_parse_error" && d["file"] == "physical/nodes/wrong_type.yaml"));
 }
@@ -527,8 +527,8 @@ interface_routes:
 
     let report: Value = serde_json::from_slice(&output.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
-    let dangling: Vec<&Value> = diags
+    let problems = report["problems"].as_array().unwrap();
+    let dangling: Vec<&Value> = problems
         .iter()
         .filter(|d| d["code"] == "dangling_reference")
         .collect();
@@ -668,20 +668,20 @@ interfaces:
     assert_eq!(report["summary"]["errors"], 0);
     assert_eq!(report["summary"]["warnings"], 3);
 
-    let diags = report["diagnostics"].as_array().unwrap();
-    assert!(diags.iter().any(|d| {
+    let problems = report["problems"].as_array().unwrap();
+    assert!(problems.iter().any(|d| {
         d["code"] == "domain_missing_default_owner"
             && d["severity"] == "warning"
             && d["file"] == "org/teams.yaml"
             && d["entity_id"] == "domain-misc"
     }));
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "interface_no_consumers"
             && d["severity"] == "warning"
             && d["file"] == "model/logical/part1.yaml"
             && d["entity_id"] == "if-unused"
     }));
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "unallocated_function"
             && d["severity"] == "warning"
             && d["file"] == "model/logical/part1.yaml"

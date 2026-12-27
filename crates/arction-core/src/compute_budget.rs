@@ -2,9 +2,9 @@ use crate::budget_common::{
     compute_pct, resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status,
     worst_status, BudgetThresholds,
 };
-use crate::diagnostics::{
+use crate::problems::{
     CheckStatus, ComputeBudgetReport, ComputeDimensionUtilization, ComputeNodeUtilization,
-    ComputePartitionUtilization, Diagnostic,
+    ComputePartitionUtilization, Problem,
 };
 use crate::model::{
     ComputePartition, ComputeResources, LoadedProject, LogicalFunction, Node, Sourced,
@@ -51,7 +51,7 @@ impl<'a> ComputeTarget<'a> {
 
 pub struct ComputeBudgetOutput {
     pub report: ComputeBudgetReport,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -78,7 +78,7 @@ impl DemandAccumulator {
 }
 
 pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
-    let mut diagnostics = Vec::new();
+    let mut problems = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.compute_thresholds();
     let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 
@@ -194,7 +194,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                         thresholds,
                     };
                     let dim_util =
-                        evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
+                        evaluate_dimension(project, &ctx, demand, capacity, &mut problems);
                     if let Some(pct) = dim_util.utilization_pct {
                         part_max_util = Some(part_max_util.map_or(pct, |cur| cur.max(pct)));
                     }
@@ -253,7 +253,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
                 thresholds,
             };
             let dim_util =
-                evaluate_dimension(project, &ctx, demand, capacity, &mut diagnostics);
+                evaluate_dimension(project, &ctx, demand, capacity, &mut problems);
             if let Some(pct) = dim_util.utilization_pct {
                 node_max_util = Some(node_max_util.map_or(pct, |cur| cur.max(pct)));
             }
@@ -280,7 +280,7 @@ pub fn evaluate_compute_budget(project: &LoadedProject) -> ComputeBudgetOutput {
             error_pct,
             nodes: node_reports,
         },
-        diagnostics,
+        problems,
     }
 }
 
@@ -298,7 +298,7 @@ fn evaluate_dimension(
     ctx: &DimensionEvalContext<'_>,
     demand: f64,
     capacity: Option<f64>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> ComputeDimensionUtilization {
     let utilization_pct = compute_pct(demand, capacity);
     let mut status = CheckStatus::Ok;
@@ -312,7 +312,7 @@ fn evaluate_dimension(
                 if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code)
                 {
                     status = severity_to_status(sev);
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: code.to_string(),
                         severity: sev,
                         message: format!(
@@ -330,7 +330,7 @@ fn evaluate_dimension(
                     resolve_utilization_breach(project, util_pct, thresholds, warn_code, err_code)
                 {
                     status = severity_to_status(breach.severity);
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: breach.code.to_string(),
                         severity: breach.severity,
                         message: format!(

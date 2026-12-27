@@ -357,9 +357,9 @@ fn build_pages_emits_deterministic_model_json_with_layers_owners_budgets_traceab
         80.0
     );
 
-    // Diagnostics included
-    let diags = doc["diagnostics"].as_array().unwrap();
-    assert!(diags
+    // Problems included
+    let problems = doc["problems"].as_array().unwrap();
+    assert!(problems
         .iter()
         .any(|d| d["code"] == "network_budget_warning" && d["entity_id"] == "net-eth-backbone"));
 

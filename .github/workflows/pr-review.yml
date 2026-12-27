@@ -448,16 +448,16 @@ jobs:
                 `- **CODEOWNERS Check (\`arction-cli sync-codeowners --check\`):** ${codeownersLabel}`,
               ];
 
-              const diagnostics = Array.isArray(checkReport?.diagnostics) ? checkReport.diagnostics : [];
+              const problems = Array.isArray(checkReport?.problems) ? checkReport.problems : [];
               const codeownersFailed = codeownersStatus === "out_of_date" || codeownersStatus === "error";
-              if (diagnostics.length > 0 || checkStderr || codeownersFailed) {
-                sections.push("", "### Validation Diagnostics", "");
-                if (diagnostics.length > 0) {
+              if (problems.length > 0 || checkStderr || codeownersFailed) {
+                sections.push("", "### Validation Problems", "");
+                if (problems.length > 0) {
                   sections.push(
                     "| Severity | Code | Location | Entity | Message |",
                     "| :--- | :--- | :--- | :--- | :--- |",
                   );
-                  for (const d of diagnostics) {
+                  for (const d of problems) {
                     const sev = d.severity === "error" ? "❌ `error`" : "⚠️ `warning`";
                     const loc = d.file
                       ? d.line != null
@@ -633,7 +633,7 @@ jobs:
 
           failed=0
           if [[ "${ARCTION_CHECK_EXIT_CODE:-1}" != "0" ]]; then
-            echo "::error::arction-cli check reported blocking Error diagnostics (exit code ${ARCTION_CHECK_EXIT_CODE:-1})."
+            echo "::error::Validation Problems: arction-cli check reported blocking errors (exit code ${ARCTION_CHECK_EXIT_CODE:-1})."
             failed=1
           fi
           case "${ARCTION_CODEOWNERS_STATUS:-error}" in

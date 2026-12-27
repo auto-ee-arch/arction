@@ -1,4 +1,4 @@
-use crate::diagnostics::CheckStatus;
+use crate::problems::CheckStatus;
 use crate::diff::{
     normalize_zero, BudgetStateChange, ComputeResourceKind, DiffReport, FieldChange,
 };

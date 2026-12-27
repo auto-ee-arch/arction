@@ -24,7 +24,7 @@ export function DesktopEmptyState({
     <div className="arction-desktop-empty">
       <h2>Open an Architecture Project</h2>
       <p>
-        Browse all four interactive views, quantitative Budgets, diagnostics,
+        Browse all four interactive views, quantitative Budgets, Problems,
         and live YAML updates 100% offline with zero telemetry.
       </p>
       <div className="arction-desktop-empty__actions">
@@ -64,14 +64,17 @@ export function DesktopEmptyState({
       {openError && (
         <div className="arction-desktop-error-box" role="alert">
           <div>{openError.message}</div>
-          {openError.diagnostics.length > 0 && (
-            <ul>
-              {openError.diagnostics.map((diag, idx) => (
-                <li key={`${diag.code}-${idx}`}>
-                  <code>{diag.code}</code>: {diag.message}
-                </li>
-              ))}
-            </ul>
+          {openError.problems.length > 0 && (
+            <>
+              <strong>Problems ({openError.problems.length})</strong>
+              <ul>
+                {openError.problems.map((problem, idx) => (
+                  <li key={`${problem.code}-${idx}`}>
+                    <code>{problem.code}</code>: {problem.message}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </div>
       )}

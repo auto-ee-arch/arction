@@ -201,7 +201,7 @@ describe("Traceability Engine, View Switcher, and Read-Only Entity Inspector", (
     expect(screen.queryByTestId("rf-node-net-eth-backbone")).toBeNull();
     expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsBefore);
 
-    // Clicking an upstream chip navigates the inspector to that entity (and shows its diagnostics)
+    // Clicking an upstream chip navigates the inspector to that entity (and shows its problems)
     fireEvent.click(within(upstreamSection).getByRole("button", { name: /net-canfd-front/i }));
     expect(within(inspector).getByText("Front Zone CAN-FD Bus")).toBeTruthy();
     expect(within(inspector).getByText(/exceeds warning threshold/i)).toBeTruthy();

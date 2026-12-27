@@ -1,4 +1,4 @@
-use crate::diagnostics::CheckReport;
+use crate::problems::CheckReport;
 use crate::diff::{
     opt_f64_changed, BudgetDeltas, ChangeKind, CheckedProject, ComputeBudgetDelta,
     ComputeResourceKind, EntityDiff, EntityKind, EntityLayer, NetworkBudgetDelta, PowerBudgetDelta,

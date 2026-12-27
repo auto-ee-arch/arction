@@ -187,17 +187,17 @@ fn manifest_schema() -> Value {
     let threshold_config = json!({
         "type": "object",
         "additionalProperties": false,
-        "description": "Utilization percentage thresholds triggering Warning and Error diagnostics.",
+        "description": "Utilization percentage thresholds triggering Warning and Error problems.",
         "properties": {
             "warning_pct": {
                 "type": "number",
                 "minimum": 0.0,
-                "description": "Utilization percentage above which a Warning diagnostic is emitted."
+                "description": "Utilization percentage above which a Warning problem is emitted."
             },
             "error_pct": {
                 "type": "number",
                 "minimum": 0.0,
-                "description": "Utilization percentage above which an Error diagnostic is emitted."
+                "description": "Utilization percentage above which an Error problem is emitted."
             }
         }
     });

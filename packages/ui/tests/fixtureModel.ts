@@ -414,7 +414,7 @@ export function createFixtureBundle(): PagesModelBundle {
         },
       },
     },
-    diagnostics: [
+    problems: [
       {
         code: "link_budget_exceeded",
         severity: "error",

@@ -1,7 +1,7 @@
 use super::fs_stage::StageBuilder;
 use super::{CompanionFilesConfig, InitProjectError, DEFAULT_WORKFLOW_RELEASE_TAG};
 use crate::codeowners::{sync_codeowners, CodeownersError, DEFAULT_CODEOWNERS_REL_PATH};
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::problems::{Problem, Severity};
 use crate::loader::normalize_rel_path;
 use crate::model::Team;
 use crate::schema::export_schemas_to_dir;
@@ -35,16 +35,16 @@ pub(super) fn stage_companion_files(
     config: &CompanionFilesConfig,
     teams: &[Team],
     stage: &mut StageBuilder,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Result<(), InitProjectError> {
     if config.schemas {
         stage_schemas_and_vscode(stage)?;
     }
     if config.codeowners {
-        stage_codeowners(teams, stage, diagnostics)?;
+        stage_codeowners(teams, stage, problems)?;
     }
     if config.workflows {
-        stage_workflows(config, stage, diagnostics)?;
+        stage_workflows(config, stage, problems)?;
     }
     if config.gitignore {
         stage.write_file(".gitignore", GITIGNORE_CONTENT.as_bytes().to_vec())?;
@@ -76,7 +76,7 @@ fn stage_schemas_and_vscode(stage: &mut StageBuilder) -> Result<(), InitProjectE
 fn stage_codeowners(
     teams: &[Team],
     stage: &mut StageBuilder,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Result<(), InitProjectError> {
     stage.reserve_path(DEFAULT_CODEOWNERS_REL_PATH);
     match sync_codeowners(stage.root(), None, false) {
@@ -87,10 +87,10 @@ fn stage_codeowners(
                 message: format!("failed to read staged CODEOWNERS: {err}"),
             })?;
             stage.record_existing_file(DEFAULT_CODEOWNERS_REL_PATH.to_string(), bytes);
-            append_codeowners_handle_warnings(teams, diagnostics);
+            append_codeowners_handle_warnings(teams, problems);
         }
         Err(err) => {
-            diagnostics.push(codeowners_error_to_diagnostic(&err));
+            problems.push(codeowners_error_to_problem(&err));
         }
     }
     Ok(())
@@ -99,7 +99,7 @@ fn stage_codeowners(
 fn stage_workflows(
     config: &CompanionFilesConfig,
     stage: &mut StageBuilder,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Result<(), InitProjectError> {
     stage.reserve_path(".github/workflows/pr-review.yml");
     stage.reserve_path(".github/workflows/deploy-pages.yml");
@@ -109,7 +109,7 @@ fn stage_workflows(
         .unwrap_or(DEFAULT_WORKFLOW_RELEASE_TAG)
         .trim();
     if !is_valid_release_tag(tag) {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "invalid_workflow_release_tag".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -131,9 +131,9 @@ fn stage_workflows(
     Ok(())
 }
 
-fn append_codeowners_handle_warnings(teams: &[Team], diagnostics: &mut Vec<Diagnostic>) {
+fn append_codeowners_handle_warnings(teams: &[Team], problems: &mut Vec<Problem>) {
     if teams.is_empty() {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "codeowners_missing_github_team".to_string(),
             severity: Severity::Warning,
             message: "CODEOWNERS is enabled, but no Teams with 'github_team' handles are configured yet; add a Team with a valid 'github_team' handle before adding owned entities or disable CODEOWNERS generation".to_string(),
@@ -150,7 +150,7 @@ fn append_codeowners_handle_warnings(teams: &[Team], diagnostics: &mut Vec<Diagn
             .map(str::trim)
             .is_none_or(str::is_empty);
         if missing {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "codeowners_missing_github_team".to_string(),
                 severity: Severity::Warning,
                 message: format!(
@@ -231,9 +231,9 @@ jobs:
     )
 }
 
-fn codeowners_error_to_diagnostic(err: &CodeownersError) -> Diagnostic {
+fn codeowners_error_to_problem(err: &CodeownersError) -> Problem {
     match err {
-        CodeownersError::MissingGithubHandle { team_id } => Diagnostic {
+        CodeownersError::MissingGithubHandle { team_id } => Problem {
             code: "codeowners_missing_github_team".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -243,7 +243,7 @@ fn codeowners_error_to_diagnostic(err: &CodeownersError) -> Diagnostic {
             line: None,
             entity_id: Some(team_id.clone()),
         },
-        CodeownersError::InvalidGithubHandle { team_id, handle } => Diagnostic {
+        CodeownersError::InvalidGithubHandle { team_id, handle } => Problem {
             code: "codeowners_invalid_github_team".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -253,7 +253,7 @@ fn codeowners_error_to_diagnostic(err: &CodeownersError) -> Diagnostic {
             line: None,
             entity_id: Some(team_id.clone()),
         },
-        other => Diagnostic {
+        other => Problem {
             code: "codeowners_generation_failed".to_string(),
             severity: Severity::Error,
             message: other.to_string().trim().to_string(),

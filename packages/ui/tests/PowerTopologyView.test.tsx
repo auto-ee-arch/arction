@@ -89,9 +89,9 @@ function createCascadingPowerFixture() {
   );
 
   // Give rail-48v sleep warning and peak ok so mode switching visibly updates heatmap status
-  // Include real power_rail_budget_warning diagnostic matching arction-cli build-pages output
+  // Include real power_rail_budget_warning problem matching arction-cli build-pages output
   // to ensure sleep-only warnings do not pollute normal/peak status badges.
-  model.diagnostics.push({
+  model.problems.push({
     code: "power_rail_budget_warning",
     severity: "warning",
     message: "PowerRail 'rail-48v' sleep current utilization 85.0% exceeds warning threshold",
@@ -426,7 +426,7 @@ describe("Power Topology View (Cascading Hierarchy, PowerMode Switcher, N-1 Redu
     expect(ccuCard.getAttribute("data-redundant")).toBe("true");
     expect(ccuCard.textContent).toContain("N-1");
 
-    // Initially normal mode: rail-48v is ok and shows 78.00 W (sleep-only diagnostic must not pollute normal)
+    // Initially normal mode: rail-48v is ok and shows 78.00 W (sleep-only problem must not pollute normal)
     const rail48Card = screen.getByTestId("rf-node-rail-48v");
     expect(rail48Card.getAttribute("data-status")).toBe("ok");
     expect(rail48Card.textContent).toContain("78.00 W");

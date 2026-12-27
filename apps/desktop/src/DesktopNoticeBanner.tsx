@@ -74,10 +74,10 @@ export function DesktopNoticeBanner({
         {reloadError.changedPaths.length > 0 && (
           <span> [{reloadError.changedPaths.join(", ")}]</span>
         )}
-        {reloadError.diagnostics.length > 0 && (
+        {reloadError.problems.length > 0 && (
           <span>
             {" "}
-            ({reloadError.diagnostics.map((d) => d.message).join("; ")})
+            Problems ({reloadError.problems.length}): {reloadError.problems.map((d) => d.message).join("; ")}
           </span>
         )}
       </NoticeBanner>
@@ -105,10 +105,10 @@ export function DesktopNoticeBanner({
         actionLabel="Dismiss"
         onAction={onDismissOpenError}
       >
-        {openError.diagnostics.length > 0 && (
+        {openError.problems.length > 0 && (
           <span>
             {" "}
-            ({openError.diagnostics.map((d) => d.message).join("; ")})
+            Problems ({openError.problems.length}): {openError.problems.map((d) => d.message).join("; ")}
           </span>
         )}
       </NoticeBanner>

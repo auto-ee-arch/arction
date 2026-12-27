@@ -813,6 +813,7 @@ describe("reusable pr-review.yml workflow contract", () => {
 
         const errGate = runBashStep(gateStep.run!, gateEnvFromOutputs(errAnalysis.outputs));
         expect(errGate.status).not.toBe(0);
+        expect(errGate.stdout).toContain("Validation Problems");
       } finally {
         fs.rmSync(errOutDir, { recursive: true, force: true });
       }
@@ -968,7 +969,7 @@ exec "${bin}" "$@"
     const commentStep = getReviewStep(workflow, "publish-comment");
     const gateStep = getReviewStep(workflow, "gate-status");
 
-    // publish-comment must run BEFORE gate-status so error diagnostics are still commented on the PR
+    // publish-comment must run BEFORE gate-status so error problems are still commented on the PR
     expect(steps.indexOf(commentStep)).toBeLessThan(steps.indexOf(gateStep));
     expect(commentStep.uses).toMatch(/^actions\/github-script@/);
     const script = String(commentStep.with?.script ?? "");
@@ -1029,6 +1030,7 @@ exec "${bin}" "$@"
         const body = fakeApi.comments[0].body;
         expect(body).toContain("<!-- arction-pr-review:. -->");
         expect(body).toContain("Passed with Warnings");
+        expect(body).toContain("### Validation Problems");
         expect(body).toContain("compute_partition_budget_warning");
         expect(body).toContain("### Direct Changes");
         expect(body).toContain("@auto-ee-arch/adas");
@@ -1125,7 +1127,7 @@ exec "${bin}" "$@"
           project_root: ".",
           status: "ok",
           summary: { errors: 0, warnings: 0 },
-          diagnostics: [],
+          problems: [],
         }),
       );
       fs.writeFileSync(

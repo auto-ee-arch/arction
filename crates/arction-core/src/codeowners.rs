@@ -1,4 +1,4 @@
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::problems::{Problem, Severity};
 use crate::loader::{load_semantic_project, normalize_rel_path};
 use crate::model::LoadedProject;
 use crate::ownership::{OwnerResolver, UnresolvedOwner};
@@ -33,7 +33,7 @@ pub enum SyncCodeownersOutcome {
 
 #[derive(Debug)]
 pub enum CodeownersError {
-    LoadFailed(Vec<Diagnostic>),
+    LoadFailed(Vec<Problem>),
     DuplicateIdentity(Vec<String>),
     UnresolvedOwners(Vec<UnresolvedOwner>),
     MissingGithubHandle { team_id: String },
@@ -44,9 +44,9 @@ pub enum CodeownersError {
 impl fmt::Display for CodeownersError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LoadFailed(diags) => {
+            Self::LoadFailed(problems) => {
                 writeln!(f, "failed to load Architecture Project:")?;
-                for d in diags {
+                for d in problems {
                     let loc = d.file.as_deref().unwrap_or("<project>");
                     writeln!(f, "  [{}] {loc}: {}", d.code, d.message)?;
                 }
@@ -91,8 +91,8 @@ impl std::error::Error for CodeownersError {}
 
 pub fn generate_codeowners(project_root: &Path) -> Result<CodeownersOutput, CodeownersError> {
     let loaded = load_semantic_project(project_root);
-    let load_errors: Vec<Diagnostic> = loaded
-        .diagnostics
+    let load_errors: Vec<Problem> = loaded
+        .problems
         .into_iter()
         .filter(|d| d.severity == Severity::Error)
         .collect();

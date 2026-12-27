@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { bandwidthRow, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
 import {
-  getDiagnosticStatus,
-  getNonModePowerDiagnosticStatus,
+  getProblemStatus,
+  getNonModePowerProblemStatus,
   worstStatus,
 } from "./traceability";
 import type {
@@ -18,7 +18,7 @@ export interface BudgetDashboardProps {
   onLocate?: (id: string, view?: import("./index").ArctionViewId) => void;
   powerMode?: string;
   onPowerModeChange?: (mode: string) => void;
-  diagnosticsScrollRequest?: number;
+  problemsScrollRequest?: number;
   visible?: boolean;
 }
 
@@ -52,10 +52,10 @@ export function BudgetDashboard({
   model, view = "communication", onLocate,
   powerMode,
   onPowerModeChange,
-  diagnosticsScrollRequest = 0,
+  problemsScrollRequest = 0,
   visible = true,
 }: BudgetDashboardProps) {
-  const diagnosticsRef = useRef<HTMLDivElement | null>(null);
+  const problemsRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledSeqRef = useRef(0);
   const powerModes = resolvePowerModes(model);
   const defaultMode = powerModes.includes("normal")
@@ -64,22 +64,22 @@ export function BudgetDashboard({
   const [internalPowerMode, setInternalPowerMode] = useState<string>(defaultMode);
 
   useEffect(() => {
-    if (diagnosticsScrollRequest === 0) {
+    if (problemsScrollRequest === 0) {
       lastScrolledSeqRef.current = 0;
       return;
     }
     if (
       visible &&
-      diagnosticsScrollRequest > 0 &&
-      diagnosticsScrollRequest !== lastScrolledSeqRef.current
+      problemsScrollRequest > 0 &&
+      problemsScrollRequest !== lastScrolledSeqRef.current
     ) {
-      lastScrolledSeqRef.current = diagnosticsScrollRequest;
-      diagnosticsRef.current?.scrollIntoView?.({
+      lastScrolledSeqRef.current = problemsScrollRequest;
+      problemsRef.current?.scrollIntoView?.({
         behavior: "smooth",
         block: "start",
       });
     }
-  }, [visible, diagnosticsScrollRequest]);
+  }, [visible, problemsScrollRequest]);
   const candidateMode = powerMode ?? internalPowerMode;
   const activeMode = powerModes.includes(candidateMode)
     ? candidateMode
@@ -98,7 +98,7 @@ export function BudgetDashboard({
   const compare = (a: Row, b: Row) => (sort === "id" ? 0 :
     rank[a.status] - rank[b.status] || (b.usage ?? -1) - (a.usage ?? -1)) || a.id.localeCompare(b.id);
   const status = (item: {id:string; status:CheckStatus}) =>
-    worstStatus(item.status, getDiagnosticStatus(model, item.id));
+    worstStatus(item.status, getProblemStatus(model, item.id));
   const bandwidth = (item: BandwidthUtilization): Row => ({
     id: item.id, status: status(item), usage: item.peak_utilization_pct,
     metric: `${bandwidthRow(item.peak_mbps, item.max_bandwidth_mbps)} (${formatPct(item.peak_utilization_pct)})`,
@@ -114,7 +114,7 @@ export function BudgetDashboard({
     const mode = item.modes[activeMode];
     return {id:item.id, usage: mode?.utilization_pct, sub: !(item.id in power.rails),
       title: item.id in power.rails ? `${item.id} (${power.rails[item.id].voltage_v.toFixed(0)}V)` : item.id,
-      status: worstStatus(getNonModePowerDiagnosticStatus(model,item.id), mode?.status ?? item.status),
+      status: worstStatus(getNonModePowerProblemStatus(model,item.id), mode?.status ?? item.status),
       metric: mode ? formatPowerMetric(mode) : "n/a"};
   });
   const processors: Row[] = Object.values(compute.nodes).map(node => ({
@@ -195,38 +195,38 @@ export function BudgetDashboard({
       </div>
 
       <div
-        ref={diagnosticsRef}
+        ref={problemsRef}
         className="arction-budget-section"
-        data-testid="diagnostics-section"
+        data-testid="problems-section"
       >
-        <h3>Diagnostics ({model.diagnostics.length})</h3>
-        {model.diagnostics.length === 0 ? (
+        <h3>Problems ({model.problems.length})</h3>
+        {model.problems.length === 0 ? (
           <p className="arction-muted">No validation errors or warnings.</p>
         ) : (
-          <ul className="arction-diagnostics-list">
-            {model.diagnostics.map((diag, idx) => (
+          <ul className="arction-problems-list">
+            {model.problems.map((problem, idx) => (
               <li
-                key={`${diag.code}-${diag.entity_id ?? ""}-${idx}`}
-                className={`arction-diag arction-diag--${diag.severity}`}
+                key={`${problem.code}-${problem.entity_id ?? ""}-${idx}`}
+                className={`arction-problem arction-problem--${problem.severity}`}
               >
-                <button type="button" className="arction-locate" disabled={!diag.entity_id}
-                  onClick={() => diag.entity_id && onLocate?.(diag.entity_id)}>
-                <span className="arction-diag__head">
+                <button type="button" className="arction-locate" disabled={!problem.entity_id}
+                  onClick={() => problem.entity_id && onLocate?.(problem.entity_id)}>
+                <span className="arction-problem__head">
                   <span
                     className={statusBadgeClass(
-                      diag.severity === "error" ? "error" : "warning",
+                      problem.severity === "error" ? "error" : "warning",
                     )}
                   >
-                    {diag.severity}
+                    {problem.severity}
                   </span>
-                  <span className="arction-mono">{diag.code}</span>
-                  {diag.entity_id && (
+                  <span className="arction-mono">{problem.code}</span>
+                  {problem.entity_id && (
                     <span className="arction-mono arction-muted">
-                      [{diag.entity_id}]
+                      [{problem.entity_id}]
                     </span>
                   )}
                 </span>
-                <span className="arction-diag__msg">{diag.message}</span>
+                <span className="arction-problem__msg">{problem.message}</span>
                 </button>
               </li>
             ))}

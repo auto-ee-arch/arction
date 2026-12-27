@@ -14,7 +14,7 @@ import {
   type ScopeCriteria,
 } from "./search";
 import {
-  getDiagnosticStatus,
+  getProblemStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
   isActiveTraceRole,
@@ -310,7 +310,7 @@ export function buildAllocationGraph(
     const nodeDims = formatDimensions(computeUtil?.dimensions);
     const nodeStatus = worstStatus(
       computeUtil?.status,
-      getDiagnosticStatus(bundle, hwNode.id),
+      getProblemStatus(bundle, hwNode.id),
     );
     const nodeHeaderBlockHeight =
       CONTAINER_HEADER_HEIGHT +
@@ -334,7 +334,7 @@ export function buildAllocationGraph(
         const partDims = formatDimensions(partUtil?.dimensions);
         const partStatus = worstStatus(
           partUtil?.status,
-          getDiagnosticStatus(bundle, part.id),
+          getProblemStatus(bundle, part.id),
         );
         const hostedFns = visiblePartMap.get(part.id) ?? [];
         const partHeaderBlockHeight =
@@ -380,7 +380,7 @@ export function buildAllocationGraph(
           includedFnIds.add(fn.id);
           const fnOwner = resolveEntityOwner(fn, bundle);
           const fnStatus = worstStatus(
-            getDiagnosticStatus(bundle, fn.id),
+            getProblemStatus(bundle, fn.id),
             partStatus,
           );
           childNodes.push({
@@ -430,7 +430,7 @@ export function buildAllocationGraph(
         includedFnIds.add(fn.id);
         const fnOwner = resolveEntityOwner(fn, bundle);
         const fnStatus = worstStatus(
-          getDiagnosticStatus(bundle, fn.id),
+          getProblemStatus(bundle, fn.id),
           nodeStatus,
         );
         childNodes.push({
@@ -474,7 +474,7 @@ export function buildAllocationGraph(
       const switchWidth = nodeWidth - PAD * 2;
       for (const swNode of visibleHostedSwitches) {
         const swOwner = resolveEntityOwner(swNode, bundle);
-        const swStatus = getDiagnosticStatus(bundle, swNode.id);
+        const swStatus = getProblemStatus(bundle, swNode.id);
         const switchPorts: AllocationSwitchPortSummary[] = (swNode.ports ?? []).map((p) => ({
           id: p.id,
           label: (p.name && p.name.trim()) || p.id.toUpperCase(),
@@ -600,7 +600,7 @@ export function buildAllocationGraph(
           parentEntityId: groupId,
           domain: fn.domain ?? undefined,
           owner: resolveEntityOwner(fn, bundle),
-          status: worstStatus("warning", getDiagnosticStatus(bundle, fn.id)),
+          status: worstStatus("warning", getProblemStatus(bundle, fn.id)),
           maxUtilizationPct: null,
           dimensions: [],
           demandSummary: formatComputeDemand(fn.compute_demand),
@@ -626,7 +626,7 @@ export function buildAllocationGraph(
       continue;
     }
     const route = bundle.budgets.network.routes[iface.id];
-    let status: CheckStatus = getDiagnosticStatus(bundle, iface.id);
+    let status: CheckStatus = getProblemStatus(bundle, iface.id);
     if (route) {
       for (const netId of route.traversed_networks) {
         status = worstStatus(status, bundle.budgets.network.networks[netId]?.status);

@@ -170,9 +170,9 @@ fn load_project_and_build_pages_expose_exact_source_file_and_line_spans_for_ever
 
     let loaded = load_project(root);
     assert!(
-        loaded.diagnostics.is_empty(),
-        "unexpected load diagnostics: {:?}",
-        loaded.diagnostics
+        loaded.problems.is_empty(),
+        "unexpected load problems: {:?}",
+        loaded.problems
     );
     let project = loaded.project.expect("loaded project");
 
@@ -468,7 +468,7 @@ fn decoupled_layout_persistence_writes_deterministic_yaml_and_merges_in_load_and
 
     // 4. Both load_project and build_pages_bundle merge the layout overrides cleanly
     let loaded = load_project(root);
-    assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
     let project = loaded.project.expect("loaded project");
     assert_eq!(
         project.entity_layout("communication", "node-ccu"),
@@ -757,7 +757,7 @@ fn single_field_patch_preserves_comments_key_order_produces_single_hunk_diff_and
 
     // Baseline check passes cleanly
     let before = check_project(root);
-    assert_eq!(before.status, CheckStatus::Ok, "{:?}", before.diagnostics);
+    assert_eq!(before.status, CheckStatus::Ok, "{:?}", before.problems);
     let before_bw = before.budgets.network.networks["net-canfd"].avg_mbps;
 
     // 1. Patch a single field (`rate_hz`) with an inline comment on `if-radar-tracks`
@@ -866,7 +866,7 @@ fn typed_update_entity_performs_minimal_nested_diff_across_logical_physical_and_
     // Re-validation immediately flags the >80% compute warning on part-adas (85/100 = 85%)
     let check_after_fn = check_project(root);
     assert_eq!(check_after_fn.status, CheckStatus::Warning);
-    assert!(check_after_fn.diagnostics.iter().any(|d| {
+    assert!(check_after_fn.problems.iter().any(|d| {
         d.code == "compute_partition_budget_warning" && d.entity_id.as_deref() == Some("part-adas")
     }));
 
@@ -921,7 +921,7 @@ fn typed_update_entity_performs_minimal_nested_diff_across_logical_physical_and_
         check_after_cap.status,
         CheckStatus::Ok,
         "{:?}",
-        check_after_cap.diagnostics
+        check_after_cap.problems
     );
 
     // 3. Update an Allocation field (`alloc-perception.partition`) and remove an optional field (`description`)
@@ -942,7 +942,7 @@ fn typed_update_entity_performs_minimal_nested_diff_across_logical_physical_and_
     // Re-validation immediately catches RAM overflow on part-safety (4096 / 512 = 800%)
     let check_after_alloc = check_project(root);
     assert_eq!(check_after_alloc.status, CheckStatus::Error);
-    assert!(check_after_alloc.diagnostics.iter().any(|d| {
+    assert!(check_after_alloc.problems.iter().any(|d| {
         d.code == "compute_partition_budget_exceeded"
             && d.entity_id.as_deref() == Some("part-safety")
     }));
@@ -1113,7 +1113,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         check_after_creates.status,
         CheckStatus::Ok,
         "expected valid project after creates: {:?}",
-        check_after_creates.diagnostics
+        check_after_creates.problems
     );
     assert_eq!(check_after_creates.summary.entities.functions, 3);
     assert_eq!(check_after_creates.summary.entities.nodes, 3);
@@ -1262,8 +1262,8 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
     assert_eq!(
         final_check.status,
         CheckStatus::Ok,
-        "unexpected final diagnostics: {:?}",
-        final_check.diagnostics
+        "unexpected final problems: {:?}",
+        final_check.problems
     );
     let final_bundle = build_pages_bundle(root).expect("final build_pages");
     assert_eq!(final_bundle.status, final_check.status);

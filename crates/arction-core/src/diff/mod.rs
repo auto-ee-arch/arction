@@ -1,7 +1,7 @@
 mod budgets;
 mod entities;
 
-use crate::diagnostics::{CheckReport, CheckStatus, Diagnostic, Severity};
+use crate::problems::{CheckReport, CheckStatus, Problem, Severity};
 use crate::git_snapshot::resolve_target_dir;
 use crate::impact::{analyze_impact, DirectOwnerChange, ImpactedTeam};
 use crate::loader::{check_loaded_project, load_semantic_project};
@@ -265,7 +265,7 @@ pub enum DiffError {
     LoadFailed {
         side: DiffSide,
         target: String,
-        diagnostics: Vec<Diagnostic>,
+        problems: Vec<Problem>,
     },
     InvalidTarget {
         side: DiffSide,
@@ -280,10 +280,10 @@ impl fmt::Display for DiffError {
             Self::LoadFailed {
                 side,
                 target,
-                diagnostics,
+                problems,
             } => {
                 writeln!(f, "failed to load {side} Architecture Project '{target}':")?;
-                for d in diagnostics {
+                for d in problems {
                     let loc = d.file.as_deref().unwrap_or("<project>");
                     writeln!(f, "  [{}] {loc}: {}", d.code, d.message)?;
                 }
@@ -362,8 +362,8 @@ fn load_and_check_dir(
     }
 
     let loaded = load_semantic_project(dir);
-    let load_errors: Vec<Diagnostic> = loaded
-        .diagnostics
+    let load_errors: Vec<Problem> = loaded
+        .problems
         .iter()
         .filter(|d| d.severity == Severity::Error)
         .cloned()
@@ -372,7 +372,7 @@ fn load_and_check_dir(
         return Err(DiffError::LoadFailed {
             side,
             target: label.to_string(),
-            diagnostics: load_errors,
+            problems: load_errors,
         });
     }
 
@@ -380,7 +380,7 @@ fn load_and_check_dir(
         return Err(DiffError::LoadFailed {
             side,
             target: label.to_string(),
-            diagnostics: loaded.diagnostics,
+            problems: loaded.problems,
         });
     };
 
@@ -388,7 +388,7 @@ fn load_and_check_dir(
         &project,
         loaded.schema_version,
         label.to_string(),
-        loaded.diagnostics,
+        loaded.problems,
     );
     Ok((project, check))
 }

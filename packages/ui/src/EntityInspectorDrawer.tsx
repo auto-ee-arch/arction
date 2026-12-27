@@ -2,8 +2,8 @@ import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from 
 import { boundNetwork, vlanLabel } from "./vlan";
 import { resolveEntityOwner } from "./search";
 import {
-  getDiagnosticStatus,
-  getNonModePowerDiagnosticStatus,
+  getProblemStatus,
+  getNonModePowerProblemStatus,
   worstStatus,
   type TraceabilityChain,
 } from "./traceability";
@@ -74,14 +74,14 @@ function resolveInspectedEntity(
   entityId: string,
   activePowerMode: string,
 ): InspectedEntityInfo | null {
-  const diagStatus = getDiagnosticStatus(bundle, entityId);
+  const problemStatus = getProblemStatus(bundle, entityId);
   const team = bundle.model.teams.find(t => t.id === entityId);
   const domain = bundle.model.domains.find(d => d.id === entityId);
   const governance = team ?? domain;
   if (governance) {
     return {
       id: entityId, name: governance.name, kindLabel: team ? "Team" : "Domain",
-      layer: "governance", status: diagStatus, sourceFile: governance.source_file,
+      layer: "governance", status: problemStatus, sourceFile: governance.source_file,
       description: governance.description ?? undefined,
       details: team ? [
         { label: "GitHub Team", value: team.github_team ?? "—" },
@@ -126,7 +126,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(fn, bundle),
       sourceFile: fn.source_file,
       description: fn.description ?? undefined,
-      status: worstStatus(diagStatus, hostStatus),
+      status: worstStatus(problemStatus, hostStatus),
       details,
     };
   }
@@ -168,7 +168,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(iface, bundle),
       sourceFile: iface.source_file,
       description: iface.description ?? undefined,
-      status: worstStatus(diagStatus, routeStatus),
+      status: worstStatus(problemStatus, routeStatus),
       details,
     };
   }
@@ -250,7 +250,7 @@ function resolveInspectedEntity(
         owner: resolveEntityOwner(node, bundle),
         sourceFile: node.source_file,
         description: node.description ?? undefined,
-        status: worstStatus(diagStatus, computeUtil?.status),
+        status: worstStatus(problemStatus, computeUtil?.status),
         details,
         computeDimensions: computeUtil?.dimensions,
       };
@@ -268,7 +268,7 @@ function resolveInspectedEntity(
         owner: resolveEntityOwner(node, bundle),
         sourceFile: node.source_file,
         description: part.description ?? undefined,
-        status: worstStatus(diagStatus, partUtil?.status),
+        status: worstStatus(problemStatus, partUtil?.status),
         details: [
           { label: "Parent Node", value: `${node.name} (${node.id})` },
           {
@@ -293,7 +293,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(net, bundle),
       sourceFile: net.source_file,
       description: net.description ?? undefined,
-      status: worstStatus(diagStatus, util?.status),
+      status: worstStatus(problemStatus, util?.status),
       details: [
         { label: "Technology", value: (net.technology ?? "network").replace(/_/g, " ") },
         {
@@ -322,7 +322,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(link, bundle),
       sourceFile: link.source_file,
       description: link.description ?? undefined,
-      status: worstStatus(diagStatus, util?.status),
+      status: worstStatus(problemStatus, util?.status),
       details: [
         {
           label: "Endpoints",
@@ -346,7 +346,7 @@ function resolveInspectedEntity(
   if (rail) {
     const util = bundle.budgets.power.rails[rail.id];
     const modeUtil = util?.modes[activePowerMode];
-    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, rail.id);
+    const nonModeProblemStatus = getNonModePowerProblemStatus(bundle, rail.id);
     return {
       id: rail.id,
       name: rail.name,
@@ -356,7 +356,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(rail, bundle),
       sourceFile: rail.source_file,
       description: rail.description ?? undefined,
-      status: worstStatus(nonModeDiagStatus, modeUtil?.status ?? util?.status),
+      status: worstStatus(nonModeProblemStatus, modeUtil?.status ?? util?.status),
       details: [
         { label: "Voltage", value: `${rail.voltage_v.toFixed(0)} V` },
         {
@@ -389,7 +389,7 @@ function resolveInspectedEntity(
     if (ch.share_ratio != null) {
       details.push({ label: "Share Ratio", value: `${(ch.share_ratio * 100).toFixed(0)}%` });
     }
-    const nonModeDiagStatus = getNonModePowerDiagnosticStatus(bundle, ch.id);
+    const nonModeProblemStatus = getNonModePowerProblemStatus(bundle, ch.id);
     return {
       id: ch.id,
       name: ch.name,
@@ -399,7 +399,7 @@ function resolveInspectedEntity(
       owner: resolveEntityOwner(ch, bundle),
       sourceFile: ch.source_file,
       description: ch.description ?? undefined,
-      status: worstStatus(nonModeDiagStatus, modeUtil?.status ?? util?.status),
+      status: worstStatus(nonModeProblemStatus, modeUtil?.status ?? util?.status),
       details,
     };
   }
@@ -414,7 +414,7 @@ function resolveInspectedEntity(
       domain: alloc.domain ?? undefined,
       owner: resolveEntityOwner(alloc, bundle),
       sourceFile: alloc.source_file,
-      status: diagStatus,
+      status: problemStatus,
       details: [
         { label: "LogicalFunction", value: alloc.function },
         { label: "Target Node", value: alloc.node },
@@ -433,7 +433,7 @@ function resolveInspectedEntity(
       domain: route.domain ?? undefined,
       owner: resolveEntityOwner(route, bundle),
       sourceFile: route.source_file,
-      status: diagStatus,
+      status: problemStatus,
       details: [
         { label: "Interface", value: route.interface },
         { label: "Explicit Path", value: route.path.join(" -> ") },
@@ -458,7 +458,7 @@ export function EntityInspectorDrawer({
     return null;
   }
 
-  const diagnostics = model.diagnostics.filter((d) => d.entity_id === entityId);
+  const problems = model.problems.filter((d) => d.entity_id === entityId);
   const upstreamIds = traceChain ? Array.from(traceChain.upstream).sort() : [];
   const downstreamIds = traceChain ? Array.from(traceChain.downstream).sort() : [];
   const relatedIds = traceChain ? traceChain.directRelated : [];
@@ -557,26 +557,26 @@ export function EntityInspectorDrawer({
           </div>
         )}
 
-        {diagnostics.length > 0 && (
-          <div className="arction-inspector__section" data-testid="inspector-diagnostics">
-            <h4>Diagnostics ({diagnostics.length})</h4>
-            <ul className="arction-diagnostics-list">
-              {diagnostics.map((diag, idx) => (
+        {problems.length > 0 && (
+          <div className="arction-inspector__section" data-testid="inspector-problems">
+            <h4>Problems ({problems.length})</h4>
+            <ul className="arction-problems-list">
+              {problems.map((problem, idx) => (
                 <li
-                  key={`${diag.code}-${idx}`}
-                  className={`arction-diag arction-diag--${diag.severity}`}
+                  key={`${problem.code}-${idx}`}
+                  className={`arction-problem arction-problem--${problem.severity}`}
                 >
-                  <div className="arction-diag__head">
+                  <div className="arction-problem__head">
                     <span
                       className={statusBadgeClass(
-                        diag.severity === "error" ? "error" : "warning",
+                        problem.severity === "error" ? "error" : "warning",
                       )}
                     >
-                      {diag.severity}
+                      {problem.severity}
                     </span>
-                    <span className="arction-mono">{diag.code}</span>
+                    <span className="arction-mono">{problem.code}</span>
                   </div>
-                  <p className="arction-diag__msg">{diag.message}</p>
+                  <p className="arction-problem__msg">{problem.message}</p>
                 </li>
               ))}
             </ul>

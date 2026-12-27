@@ -283,19 +283,19 @@ interfaces:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "invalid_interface_bandwidth"
             && d["entity_id"] == "if-sig-incomplete"
             && d["severity"] == "error"
     }));
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "invalid_interface_bandwidth"
             && d["entity_id"] == "if-sig-bad-overhead"
             && d["severity"] == "error"
     }));
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "invalid_interface_bandwidth"
             && d["entity_id"] == "if-svc-inverted"
             && d["severity"] == "error"
@@ -663,12 +663,12 @@ function_allocations:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
-    let amb = diags
+    let amb = problems
         .iter()
         .find(|d| d["code"] == "ambiguous_network_path" && d["entity_id"] == "if-ring")
-        .expect("expected ambiguous_network_path diagnostic for if-ring");
+        .expect("expected ambiguous_network_path problem for if-ring");
     assert_eq!(amb["severity"], "error");
     assert!(
         amb["message"].as_str().unwrap().contains("explicit"),
@@ -676,10 +676,10 @@ function_allocations:
         amb["message"]
     );
 
-    let unreach = diags
+    let unreach = problems
         .iter()
         .find(|d| d["code"] == "unreachable_network_path" && d["entity_id"] == "if-isolated")
-        .expect("expected unreachable_network_path diagnostic for if-isolated");
+        .expect("expected unreachable_network_path problem for if-isolated");
     assert_eq!(unreach["severity"], "error");
 }
 
@@ -1199,7 +1199,7 @@ interface_routes:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
     for route_id in [
         "route-empty",
@@ -1208,19 +1208,19 @@ interface_routes:
         "route-wrong-start",
     ] {
         assert!(
-            diags.iter().any(|d| {
+            problems.iter().any(|d| {
                 d["code"] == "invalid_interface_route"
                     && d["entity_id"] == route_id
                     && d["severity"] == "error"
                     && d["file"] == "allocations/bad_routes.yaml"
             }),
-            "expected invalid_interface_route for {route_id}, got: {diags:#?}"
+            "expected invalid_interface_route for {route_id}, got: {problems:#?}"
         );
     }
 }
 
 #[test]
-fn threshold_boundaries_emit_warning_and_error_diagnostics_and_human_output() {
+fn threshold_boundaries_emit_warning_and_error_problems_and_human_output() {
     let dir = TempDir::new().expect("create tempdir");
     let root = dir.path();
 
@@ -1372,13 +1372,13 @@ function_allocations:
         rep_warn["budgets"]["network"]["links"]["link-b"]["status"],
         "ok"
     );
-    let warn_diags = rep_warn["diagnostics"].as_array().unwrap();
-    assert!(warn_diags.iter().any(|d| {
+    let warn_problems = rep_warn["problems"].as_array().unwrap();
+    assert!(warn_problems.iter().any(|d| {
         d["code"] == "network_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "net-backbone"
     }));
-    assert!(warn_diags.iter().any(|d| {
+    assert!(warn_problems.iter().any(|d| {
         d["code"] == "link_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "link-a"
@@ -1417,13 +1417,13 @@ function_allocations:
         rep_err["budgets"]["network"]["links"]["link-b"]["status"],
         "ok"
     );
-    let err_diags = rep_err["diagnostics"].as_array().unwrap();
-    assert!(err_diags.iter().any(|d| {
+    let err_problems = rep_err["problems"].as_array().unwrap();
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "network_budget_exceeded"
             && d["severity"] == "error"
             && d["entity_id"] == "net-backbone"
     }));
-    assert!(err_diags.iter().any(|d| {
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "link_budget_exceeded"
             && d["severity"] == "error"
             && d["entity_id"] == "link-a"
@@ -1651,8 +1651,8 @@ function_allocations:
     );
 
     // Parallel 1-hop shared bus vs 1-hop direct p2p link is ambiguous
-    let diags = report["diagnostics"].as_array().unwrap();
-    assert!(diags.iter().any(|d| {
+    let problems = report["problems"].as_array().unwrap();
+    assert!(problems.iter().any(|d| {
         d["code"] == "ambiguous_network_path" && d["entity_id"] == "if-bus-vs-direct-p2p"
     }));
 }
@@ -1857,7 +1857,7 @@ interface_routes:
     let out = run_arction_cli(&["check", root.to_str().unwrap(), "--format", "json"]);
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
     // Valid routes succeeded and charged properly
     assert_eq!(
@@ -1893,22 +1893,22 @@ interface_routes:
     );
 
     // Self-loop and unallocated-producer route emitted errors; fn-unalloc also emits unallocated_function warning
-    let error_diags: Vec<&Value> = diags
+    let error_problems: Vec<&Value> = problems
         .iter()
         .filter(|d| d["severity"] == "error")
         .collect();
-    assert!(error_diags
+    assert!(error_problems
         .iter()
         .any(|d| d["code"] == "invalid_link_endpoints" && d["entity_id"] == "link-self"));
-    assert!(error_diags
+    assert!(error_problems
         .iter()
         .any(|d| d["code"] == "invalid_interface_route" && d["entity_id"] == "route-unalloc"));
     assert_eq!(
-        error_diags.len(),
+        error_problems.len(),
         2,
-        "expected only the 2 intentional errors: {diags:#?}"
+        "expected only the 2 intentional errors: {problems:#?}"
     );
-    assert!(diags.iter().any(|d| {
+    assert!(problems.iter().any(|d| {
         d["code"] == "unallocated_function"
             && d["severity"] == "warning"
             && d["entity_id"] == "fn-unalloc"
@@ -2026,7 +2026,7 @@ interfaces:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
     for invalid_id in [
         "if-sig-bw-and-payload",
@@ -2038,19 +2038,19 @@ interfaces:
         "if-svc-overhead",
     ] {
         assert!(
-            diags.iter().any(|d| {
+            problems.iter().any(|d| {
                 d["code"] == "invalid_interface_bandwidth"
                     && d["entity_id"] == invalid_id
                     && d["severity"] == "error"
             }),
-            "expected invalid_interface_bandwidth error on '{invalid_id}', got: {diags:#?}"
+            "expected invalid_interface_bandwidth error on '{invalid_id}', got: {problems:#?}"
         );
     }
 
     for valid_id in ["if-sig-valid-explicit", "if-svc-valid-explicit"] {
         assert!(
-            !diags.iter().any(|d| d["entity_id"] == valid_id),
-            "did not expect error on valid interface '{valid_id}', got: {diags:#?}"
+            !problems.iter().any(|d| d["entity_id"] == valid_id),
+            "did not expect error on valid interface '{valid_id}', got: {problems:#?}"
         );
     }
 }

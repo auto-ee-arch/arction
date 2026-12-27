@@ -164,16 +164,17 @@ fn open_project_ipc_rejects_missing_directory_and_missing_manifest() {
         json!({ "path": empty_dir.path().to_string_lossy() }),
     )
     .expect_err("directory without arction.yaml must fail");
+    assert_eq!(manifest_err_raw["problems"][0]["code"], "manifest_not_found");
     let manifest_err: DesktopCommandError =
         serde_json::from_value(manifest_err_raw).expect("structured DesktopCommandError");
     assert_eq!(manifest_err.code, DesktopErrorCode::ProjectLoadFailed);
     assert!(
         manifest_err
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == "manifest_not_found"),
-        "expected manifest_not_found diagnostic, got {:?}",
-        manifest_err.diagnostics
+        "expected manifest_not_found problem, got {:?}",
+        manifest_err.problems
     );
 }
 
@@ -230,7 +231,7 @@ where
 }
 
 #[test]
-fn live_reload_emits_updated_model_layout_and_diagnostics_on_external_writes() {
+fn live_reload_emits_updated_model_layout_and_problems_on_external_writes() {
     let tmp = create_temp_project(true);
     let (app, webview) = build_test_app(None);
 
@@ -291,19 +292,19 @@ fn live_reload_emits_updated_model_layout_and_diagnostics_on_external_writes() {
         unreachable!();
     }
 
-    // External edit #2: introduce a broken reference diagnostic in logical/adas.yaml
+    // External edit #2: introduce a broken reference problem in logical/adas.yaml
     let broken_adas = updated_adas.replace("producer: fn-perception", "producer: fn-does-not-exist");
     fs::write(&adas_path, &broken_adas).unwrap();
 
-    let diag_event = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
+    let problem_event = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
         matches!(
             ev,
             DesktopReloadEvent::Reloaded { snapshot, .. }
                 if snapshot.bundle.status == CheckStatus::Error
-                    && snapshot.bundle.diagnostics.iter().any(|d| d.message.contains("fn-does-not-exist"))
+                    && snapshot.bundle.problems.iter().any(|d| d.message.contains("fn-does-not-exist"))
         )
     });
-    assert!(matches!(diag_event, DesktopReloadEvent::Reloaded { .. }));
+    assert!(matches!(problem_event, DesktopReloadEvent::Reloaded { .. }));
 
     // External edit #3: temporarily break arction.yaml -> ReloadError, then restore -> Reloaded
     let manifest_path = tmp.path().join("arction.yaml");
@@ -311,7 +312,7 @@ fn live_reload_emits_updated_model_layout_and_diagnostics_on_external_writes() {
     fs::write(&manifest_path, "schema_version: [broken\n").unwrap();
 
     let err_event = recv_matching_event(&rx, Duration::from_secs(4), |ev| {
-        matches!(ev, DesktopReloadEvent::ReloadError { diagnostics, .. } if !diagnostics.is_empty())
+        matches!(ev, DesktopReloadEvent::ReloadError { problems, .. } if !problems.is_empty())
     });
     assert!(matches!(err_event, DesktopReloadEvent::ReloadError { .. }));
 
@@ -1572,7 +1573,7 @@ fn preview_and_init_project_ipc_scaffolds_opens_watches_and_never_runs_git_init(
     assert_eq!(snapshot.bundle.project.id, "demo-ev-2027");
     assert_eq!(snapshot.bundle.project.name, "Demo EV 2027");
     assert_eq!(snapshot.bundle.status, CheckStatus::Warning);
-    assert_eq!(snapshot.bundle.diagnostics[0].code, "unattached_network");
+    assert_eq!(snapshot.bundle.problems[0].code, "unattached_network");
     assert!(!snapshot.git_status.is_git_repo);
 
     // 3) Live watcher is active on the newly initialized project
@@ -2060,11 +2061,11 @@ fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_d
     assert!(
         initial_snap
             .bundle
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == "ambiguous_network_path"),
         "expected ambiguous_network_path before adding InterfaceRoute, got {:?}",
-        initial_snap.bundle.diagnostics
+        initial_snap.bundle.problems
     );
 
     // 1) Create an explicit InterfaceRoute via IPC to resolve ambiguous_network_path
@@ -2087,7 +2088,7 @@ fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_d
     assert!(
         !snap_routed
             .bundle
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == "ambiguous_network_path"),
         "explicit InterfaceRoute must resolve ambiguous_network_path"
@@ -2107,7 +2108,7 @@ fn interface_route_create_delete_resolves_ambiguous_network_path_and_top_level_d
         serde_json::from_value(del_route_res["snapshot"].clone()).unwrap();
     assert!(snap_unrouted
         .bundle
-        .diagnostics
+        .problems
         .iter()
         .any(|d| d.code == "ambiguous_network_path"));
     assert!(fs::read_to_string(&alloc_path)

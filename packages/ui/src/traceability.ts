@@ -37,39 +37,39 @@ export function worstStatus(
   return result;
 }
 
-const POWER_MODE_BUDGET_DIAG_CODES = new Set([
+const POWER_MODE_BUDGET_PROBLEM_CODES = new Set([
   "power_rail_budget_warning",
   "power_rail_budget_exceeded",
   "power_channel_budget_warning",
   "power_channel_budget_exceeded",
 ]);
 
-export function getDiagnosticStatus(
+export function getProblemStatus(
   bundle: PagesModelBundle,
   entityId: string,
 ): CheckStatus {
   let status: CheckStatus = "ok";
-  for (const diag of bundle.diagnostics) {
-    if (diag.entity_id === entityId) {
-      status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
+  for (const problem of bundle.problems) {
+    if (problem.entity_id === entityId) {
+      status = worstStatus(status, problem.severity === "error" ? "error" : "warning");
     }
   }
   return status;
 }
 
 /**
- * Returns diagnostic severity for a PowerRail/PowerChannel excluding per-PowerMode
- * budget threshold diagnostics (which are evaluated per active PowerMode from
+ * Returns problem severity for a PowerRail/PowerChannel excluding per-PowerMode
+ * budget threshold problems (which are evaluated per active PowerMode from
  * `budgets.power.*.modes[activePowerMode].status`).
  */
-export function getNonModePowerDiagnosticStatus(
+export function getNonModePowerProblemStatus(
   bundle: PagesModelBundle,
   entityId: string,
 ): CheckStatus {
   let status: CheckStatus = "ok";
-  for (const diag of bundle.diagnostics) {
-    if (diag.entity_id === entityId && !POWER_MODE_BUDGET_DIAG_CODES.has(diag.code)) {
-      status = worstStatus(status, diag.severity === "error" ? "error" : "warning");
+  for (const problem of bundle.problems) {
+    if (problem.entity_id === entityId && !POWER_MODE_BUDGET_PROBLEM_CODES.has(problem.code)) {
+      status = worstStatus(status, problem.severity === "error" ? "error" : "warning");
     }
   }
   return status;

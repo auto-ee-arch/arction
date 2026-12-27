@@ -518,33 +518,33 @@ function_allocations:
 
     let report: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
     assert_eq!(report["status"], "error");
-    let diags = report["diagnostics"].as_array().unwrap();
+    let problems = report["problems"].as_array().unwrap();
 
     // 1. Missing partition on partitioned Node
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "missing_compute_partition"
                 && d["severity"] == "error"
                 && d["file"] == "allocations/alloc.yaml"
                 && d["entity_id"] == "alloc-missing-part"
         }),
-        "expected missing_compute_partition error, got: {diags:?}"
+        "expected missing_compute_partition error, got: {problems:?}"
     );
 
     // 2. Invalid partition on partitioned Node
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "dangling_reference"
                 && d["severity"] == "error"
                 && d["entity_id"] == "alloc-bad-part"
                 && d["message"].as_str().unwrap_or("").contains("part-nonexistent")
         }),
-        "expected dangling_reference for unknown partition on partitioned node, got: {diags:?}"
+        "expected dangling_reference for unknown partition on partitioned node, got: {problems:?}"
     );
 
     // 3. Partition specified on single-pool Node (which defines no partitions)
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "dangling_reference"
                 && d["severity"] == "error"
                 && d["entity_id"] == "alloc-unexpected-part"
@@ -553,19 +553,19 @@ function_allocations:
                     .unwrap_or("")
                     .contains("part-does-not-exist")
         }),
-        "expected dangling_reference for partition on single-pool node, got: {diags:?}"
+        "expected dangling_reference for partition on single-pool node, got: {problems:?}"
     );
 
     // 4. Duplicate FunctionAllocation for the same LogicalFunction
     assert!(
-        diags.iter().any(|d| {
+        problems.iter().any(|d| {
             d["code"] == "duplicate_function_allocation"
                 && d["severity"] == "error"
                 && d["file"] == "allocations/alloc.yaml"
                 && d["entity_id"] == "alloc-dup-2"
                 && d["message"].as_str().unwrap_or("").contains("fn-dup")
         }),
-        "expected duplicate_function_allocation error, got: {diags:?}"
+        "expected duplicate_function_allocation error, got: {problems:?}"
     );
 
     // First allocation wins; fn-dup is not double-counted on node-partitioned
@@ -715,15 +715,15 @@ function_allocations:
     // (node-ecu cpu_cores = 70.0% OK, flash_mb = 70.0% OK, part-mcu cpu_cores = 70.0% OK, npu_tops = 0/0 OK, node-ccu ram_mb = 60% OK)
     assert_eq!(warn_rep["summary"]["warnings"], 3);
 
-    let warn_diags = warn_rep["diagnostics"].as_array().unwrap();
-    assert!(warn_diags.iter().any(|d| {
+    let warn_problems = warn_rep["problems"].as_array().unwrap();
+    assert!(warn_problems.iter().any(|d| {
         d["code"] == "compute_node_budget_warning"
             && d["severity"] == "warning"
             && d["entity_id"] == "node-ecu"
             && d["message"].as_str().unwrap_or("").contains("ram_mb")
     }));
     assert_eq!(
-        warn_diags
+        warn_problems
             .iter()
             .filter(|d| d["code"] == "compute_partition_budget_warning"
                 && d["entity_id"] == "part-npu")
@@ -823,46 +823,46 @@ functions:
     );
     let err_rep: Value = serde_json::from_slice(&err_out.stdout).expect("valid JSON");
     assert_eq!(err_rep["status"], "error");
-    let err_diags = err_rep["diagnostics"].as_array().unwrap();
+    let err_problems = err_rep["problems"].as_array().unwrap();
 
     // node-ecu: cpu_cores 95% > 90% (error), ram_mb 110% > 90% (error)
     assert_eq!(
-        err_diags
+        err_problems
             .iter()
             .filter(|d| d["code"] == "compute_node_budget_exceeded"
                 && d["entity_id"] == "node-ecu")
             .count(),
         2,
-        "expected 2 exceeded errors on node-ecu, got: {err_diags:?}"
+        "expected 2 exceeded errors on node-ecu, got: {err_problems:?}"
     );
     // part-mcu: npu_tops 5.0 against 0.0 capacity -> compute_partition_budget_exceeded
     assert!(
-        err_diags.iter().any(|d| {
+        err_problems.iter().any(|d| {
             d["code"] == "compute_partition_budget_exceeded"
                 && d["entity_id"] == "part-mcu"
                 && d["message"].as_str().unwrap_or("").contains("npu_tops")
         }),
-        "expected zero-capacity breach on part-mcu npu_tops, got: {err_diags:?}"
+        "expected zero-capacity breach on part-mcu npu_tops, got: {err_problems:?}"
     );
     // part-npu: npu_tops 95% > 90% -> compute_partition_budget_exceeded; ram_mb 75% -> warning
-    assert!(err_diags.iter().any(|d| {
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "compute_partition_budget_exceeded"
             && d["entity_id"] == "part-npu"
             && d["message"].as_str().unwrap_or("").contains("npu_tops")
     }));
-    assert!(err_diags.iter().any(|d| {
+    assert!(err_problems.iter().any(|d| {
         d["code"] == "compute_partition_budget_warning"
             && d["entity_id"] == "part-npu"
             && d["message"].as_str().unwrap_or("").contains("ram_mb")
     }));
     // node-ccu explicit ram_mb envelope: 3500 + 6000 = 9500 / 10000 = 95% > 90% -> compute_node_budget_exceeded
     assert!(
-        err_diags.iter().any(|d| {
+        err_problems.iter().any(|d| {
             d["code"] == "compute_node_budget_exceeded"
                 && d["entity_id"] == "node-ccu"
                 && d["message"].as_str().unwrap_or("").contains("ram_mb")
         }),
-        "expected explicit node-level envelope breach on node-ccu ram_mb, got: {err_diags:?}"
+        "expected explicit node-level envelope breach on node-ccu ram_mb, got: {err_problems:?}"
     );
     // Partition breaches roll up to node-ccu's overall status without overwriting healthy node dimensions
     assert_eq!(
@@ -1019,34 +1019,34 @@ function_allocations:
     // - interface_no_consumers: if-no-consumers, if-fully-orphaned (2)
     assert_eq!(rep["summary"]["warnings"], 6);
 
-    let diags = rep["diagnostics"].as_array().unwrap();
-    assert!(diags.iter().any(|d| {
+    let problems = rep["problems"].as_array().unwrap();
+    assert!(problems.iter().any(|d| {
         d["code"] == "unallocated_function"
             && d["severity"] == "warning"
             && d["file"] == "logical/orphans.yaml"
             && d["entity_id"] == "fn-orphan"
     }));
-    assert!(!diags
+    assert!(!problems
         .iter()
         .any(|d| d["code"] == "unallocated_function" && d["entity_id"] == "fn-allocated"));
     for iface_id in ["if-no-producer", "if-empty-producer", "if-fully-orphaned"] {
         assert!(
-            diags.iter().any(|d| {
+            problems.iter().any(|d| {
                 d["code"] == "interface_missing_producer"
                     && d["severity"] == "warning"
                     && d["entity_id"] == iface_id
             }),
-            "expected interface_missing_producer for {iface_id}, got: {diags:?}"
+            "expected interface_missing_producer for {iface_id}, got: {problems:?}"
         );
     }
     for iface_id in ["if-no-consumers", "if-fully-orphaned"] {
         assert!(
-            diags.iter().any(|d| {
+            problems.iter().any(|d| {
                 d["code"] == "interface_no_consumers"
                     && d["severity"] == "warning"
                     && d["entity_id"] == iface_id
             }),
-            "expected interface_no_consumers for {iface_id}, got: {diags:?}"
+            "expected interface_no_consumers for {iface_id}, got: {problems:?}"
         );
     }
 

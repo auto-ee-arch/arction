@@ -26,7 +26,7 @@ function createDesktopFixtureBundle(
       errors: 0,
       warnings: 1,
     },
-    diagnostics: [
+    problems: [
       {
         code: "network_budget_warning",
         severity: "warning",
@@ -155,7 +155,7 @@ afterEach(() => {
 });
 
 describe("Arction Desktop App", () => {
-  it("opens a project via native folder picker, renders all four views, Budget dashboard, diagnostics, and Git status with zero outbound network calls", async () => {
+  it("opens a project via native folder picker, renders all four views, Budget dashboard, problems, and Git status with zero outbound network calls", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const snapshot: DesktopProjectSnapshot = {
       project_path: "/workspace/ee-arch-example2",
@@ -200,10 +200,10 @@ describe("Arction Desktop App", () => {
       expect(tab.getAttribute("aria-selected")).toBe("true");
     }
 
-    // Budget dashboard and diagnostics panel render
+    // Budget dashboard and problems panel render
     const dashboard = screen.getByTestId("budget-dashboard");
     expect(within(dashboard).getByTestId("summary-warning-count").textContent).toBe("1");
-    expect(within(dashboard).getByTestId("diagnostics-section")).toBeTruthy();
+    expect(within(dashboard).getByTestId("problems-section")).toBeTruthy();
     expect(within(dashboard).getByText("network_budget_warning")).toBeTruthy();
 
     // Status bar displays Git branch, modified file count, project path, and offline indicator
@@ -256,7 +256,7 @@ describe("Arction Desktop App", () => {
     );
   });
 
-  it("live-reloads model, diagnostics, and Git status while preserving active view and selected entity context", async () => {
+  it("live-reloads model, problems, and Git status while preserving active view and selected entity context", async () => {
     const initialBundle = createDesktopFixtureBundle();
     const snapshot: DesktopProjectSnapshot = {
       project_path: "/workspace/demo-arch",
@@ -296,7 +296,7 @@ describe("Arction Desktop App", () => {
     expect(perceptionBtn.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("entity-inspector")).toBeTruthy();
 
-    // Simulate external editor saving logical/adas.yaml with a new error diagnostic & renamed function
+    // Simulate external editor saving logical/adas.yaml with a new error problem & renamed function
     const reloadedBundle = createDesktopFixtureBundle({
       status: "error",
       summary: {
@@ -304,8 +304,8 @@ describe("Arction Desktop App", () => {
         errors: 1,
         warnings: 1,
       },
-      diagnostics: [
-        ...initialBundle.diagnostics,
+      problems: [
+        ...initialBundle.problems,
         {
           code: "broken_reference",
           severity: "error",
@@ -348,7 +348,7 @@ describe("Arction Desktop App", () => {
     const inspector = screen.getByTestId("entity-inspector");
     expect(within(inspector).getByText("Front Perception v2")).toBeTruthy();
 
-    // Diagnostics and Git status updated automatically
+    // Problems and Git status updated automatically
     const dashboard = screen.getByTestId("budget-dashboard");
     expect(within(dashboard).getByTestId("summary-error-count").textContent).toBe("1");
     expect(within(dashboard).getByText("broken_reference")).toBeTruthy();
@@ -363,7 +363,7 @@ describe("Arction Desktop App", () => {
         kind: "reload_error",
         project_path: "/workspace/demo-arch",
         message: "Failed to parse arction.yaml",
-        diagnostics: [
+        problems: [
           {
             code: "yaml_parse_error",
             severity: "error",
@@ -385,7 +385,7 @@ describe("Arction Desktop App", () => {
 
     const reloadBanner = screen.getByTestId("desktop-reload-error-banner");
     expect(reloadBanner.textContent).toContain("Failed to parse arction.yaml");
-    expect(reloadBanner.textContent).toContain("arction.yaml");
+    expect(reloadBanner.textContent).toContain("Problems (1): expected mapping in arction.yaml");
     expect(screen.getByTestId("entity-inspector")).toBeTruthy();
 
     // Simulate external editor deleting the selected entity: selection clears cleanly without crashing
@@ -445,7 +445,7 @@ describe("Arction Desktop App", () => {
     openProjectMock.mockRejectedValueOnce({
       code: "project_load_failed",
       message: "Missing arction.yaml manifest",
-      diagnostics: [
+      problems: [
         {
           code: "manifest_not_found",
           severity: "error",
@@ -461,7 +461,7 @@ describe("Arction Desktop App", () => {
 
     const openBanner = await screen.findByTestId("desktop-open-error-banner");
     expect(openBanner.textContent).toContain("Missing arction.yaml manifest");
-    expect(openBanner.textContent).toContain("arction.yaml not found");
+    expect(openBanner.textContent).toContain("Problems (1): arction.yaml not found");
     // Previously loaded Architecture Project stays visible
     expect(
       screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
@@ -545,7 +545,7 @@ describe("Arction Desktop App", () => {
         kind: "reload_error",
         project_path: "/workspace/project-a",
         message: "Stale parse error from project A",
-        diagnostics: [],
+        problems: [],
         git_status: snapshot.git_status,
         changed_paths: ["arction.yaml"],
       });
@@ -611,13 +611,14 @@ it("repairs CODEOWNERS drift offline even outside Git and reports unavailable ow
     project_path: snapshot.project_path,
     git_status: snapshot.git_status,
     message: "Invalid layout override",
-    diagnostics: [],
+    problems: [],
     changed_paths: [".arction/views/logical.layout.yaml"],
   }));
   fireEvent.click(await bar.findByRole("button", { name: "Sync CODEOWNERS" }));
   expect(await bar.findByText("CODEOWNERS current")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" })).toBeTruthy();
   expect(screen.getByTestId("desktop-reload-error-banner").textContent).toContain("Invalid layout override");
+  expect(screen.getByTestId("desktop-reload-error-banner").textContent).not.toContain("Problems");
   act(() => emitReload({
     kind: "reloaded", changed_paths: ["teams.yaml"],
     snapshot: { ...snapshot, codeowners: { status: "unavailable", message: "Missing github_team" } },

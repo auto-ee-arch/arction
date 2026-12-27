@@ -2,8 +2,8 @@ mod companions;
 mod fs_stage;
 mod templates;
 
-use crate::diagnostics::{
-    sort_diagnostics, status_from_diagnostics, CheckStatus, Diagnostic, Severity,
+use crate::problems::{
+    sort_problems, status_from_problems, CheckStatus, Problem, Severity,
 };
 use crate::loader::check_project;
 use crate::model::{
@@ -100,7 +100,7 @@ pub struct InitProjectPreview {
     pub target_dir: PathBuf,
     pub planned_files: Vec<String>,
     pub status: CheckStatus,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
     pub conflicts: Vec<PathConflict>,
     pub can_create: bool,
 }
@@ -110,14 +110,14 @@ pub struct InitProjectOutcome {
     pub target_dir: PathBuf,
     pub created_files: Vec<String>,
     pub status: CheckStatus,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InitProjectError {
     InvalidTargetDir { path: PathBuf, message: String },
     PathConflicts(Vec<PathConflict>),
-    ValidationFailed(Vec<Diagnostic>),
+    ValidationFailed(Vec<Problem>),
     Io { path: PathBuf, message: String },
 }
 
@@ -138,13 +138,13 @@ impl fmt::Display for InitProjectError {
                 }
                 Ok(())
             }
-            Self::ValidationFailed(diags) => {
+            Self::ValidationFailed(problems) => {
                 writeln!(
                     f,
-                    "planned Architecture Project failed validation ({} diagnostic(s)):",
-                    diags.len()
+                    "planned Architecture Project failed validation ({} problem(s)):",
+                    problems.len()
                 )?;
-                for d in diags {
+                for d in problems {
                     let sev = match d.severity {
                         Severity::Error => "error",
                         Severity::Warning => "warning",
@@ -167,7 +167,7 @@ struct StagedPlan {
     planned_paths: BTreeSet<String>,
     files: BTreeMap<String, Vec<u8>>,
     status: CheckStatus,
-    diagnostics: Vec<Diagnostic>,
+    problems: Vec<Problem>,
     conflicts: Vec<PathConflict>,
 }
 
@@ -186,7 +186,7 @@ pub fn preview_init_project(
         target_dir: request.target_dir.clone(),
         planned_files: plan.planned_paths.into_iter().collect(),
         status: plan.status,
-        diagnostics: plan.diagnostics,
+        problems: plan.problems,
         conflicts: plan.conflicts,
         can_create,
     })
@@ -199,7 +199,7 @@ pub fn init_project(request: &InitProjectRequest) -> Result<InitProjectOutcome, 
         return Err(InitProjectError::PathConflicts(plan.conflicts));
     }
     if plan.status == CheckStatus::Error {
-        return Err(InitProjectError::ValidationFailed(plan.diagnostics));
+        return Err(InitProjectError::ValidationFailed(plan.problems));
     }
 
     write_planned_files(&request.target_dir, &plan.files)?;
@@ -208,7 +208,7 @@ pub fn init_project(request: &InitProjectRequest) -> Result<InitProjectOutcome, 
         target_dir: request.target_dir.clone(),
         created_files: plan.files.keys().cloned().collect(),
         status: plan.status,
-        diagnostics: plan.diagnostics,
+        problems: plan.problems,
     })
 }
 
@@ -269,11 +269,11 @@ fn build_staged_plan(request: &InitProjectRequest) -> Result<StagedPlan, InitPro
         stage.write_file(rel, content.into_bytes())?;
     }
 
-    let mut diagnostics = check_project(stage.root()).diagnostics;
-    stage_companion_files(&request.companion_files, &teams, &mut stage, &mut diagnostics)?;
+    let mut problems = check_project(stage.root()).problems;
+    stage_companion_files(&request.companion_files, &teams, &mut stage, &mut problems)?;
 
-    sort_diagnostics(&mut diagnostics);
-    let status = status_from_diagnostics(&diagnostics);
+    sort_problems(&mut problems);
+    let status = status_from_problems(&problems);
 
     let (planned_paths, files) = stage.into_parts();
     let conflicts = detect_path_conflicts(&request.target_dir, planned_paths.iter());
@@ -282,7 +282,7 @@ fn build_staged_plan(request: &InitProjectRequest) -> Result<StagedPlan, InitPro
         planned_paths,
         files,
         status,
-        diagnostics,
+        problems,
         conflicts,
     })
 }

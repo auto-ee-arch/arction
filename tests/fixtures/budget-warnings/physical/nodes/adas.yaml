@@ -1,0 +1,13 @@
+nodes:
+  - id: node-radar
+    name: Front Radar
+    kind: sensor
+    domain: domain-adas
+  - id: node-ccu
+    name: Central Compute Unit
+    kind: ecu
+    domain: domain-adas
+    partitions:
+      - id: part-adas-soc
+        name: ADAS SoC
+        compute_capacity: {npu_tops: 100}

@@ -15,6 +15,15 @@ export interface DesktopNoticeBannerProps {
   onDismissOpenError: () => void;
 }
 
+function ProblemSummary({ problems }: Pick<DesktopErrorDisplay, "problems">) {
+  if (problems.length === 0) return null;
+  return (
+    <span>
+      {" "}Problems ({problems.length}): {problems.map(problem => problem.message).join("; ")}
+    </span>
+  );
+}
+
 function NoticeBanner({
   testId,
   label,
@@ -74,12 +83,7 @@ export function DesktopNoticeBanner({
         {reloadError.changedPaths.length > 0 && (
           <span> [{reloadError.changedPaths.join(", ")}]</span>
         )}
-        {reloadError.diagnostics.length > 0 && (
-          <span>
-            {" "}
-            ({reloadError.diagnostics.map((d) => d.message).join("; ")})
-          </span>
-        )}
+        <ProblemSummary problems={reloadError.problems} />
       </NoticeBanner>
     );
   }
@@ -105,12 +109,7 @@ export function DesktopNoticeBanner({
         actionLabel="Dismiss"
         onAction={onDismissOpenError}
       >
-        {openError.diagnostics.length > 0 && (
-          <span>
-            {" "}
-            ({openError.diagnostics.map((d) => d.message).join("; ")})
-          </span>
-        )}
+        <ProblemSummary problems={openError.problems} />
       </NoticeBanner>
     );
   }

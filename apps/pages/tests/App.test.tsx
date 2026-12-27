@@ -125,7 +125,7 @@ const sampleBundle: PagesModelBundle = {
       nodes: {},
     },
   },
-  diagnostics: [],
+  problems: [],
   traceability: {},
   layouts: {},
 };
@@ -148,6 +148,7 @@ describe("Pages App", () => {
     expect(fetchSpy).toHaveBeenCalledWith("./model.json", expect.any(Object));
     expect(screen.getByText("Mode: Read-Only Viewer")).toBeTruthy();
     expect(screen.getByTestId("budget-dashboard")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Problems (0)" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /save|edit|delete|create/i })).toBeNull();
   });
 

@@ -127,7 +127,7 @@ export function WizardReviewStep({
             </div>
           )}
 
-          {preview.diagnostics.length > 0 && (
+          {preview.problems.length > 0 && (
             <div
               className={
                 preview.status === "error"
@@ -136,9 +136,9 @@ export function WizardReviewStep({
               }
               role={preview.status === "error" ? "alert" : "status"}
             >
-              <strong>Diagnostics ({preview.diagnostics.length}):</strong>
+              <strong>Problems ({preview.problems.length}):</strong>
               <ul className="arction-wizard-list">
-                {preview.diagnostics.map((d, idx) => (
+                {preview.problems.map((d, idx) => (
                   <li key={`${d.code}-${idx}`}>
                     <code>{d.code}</code> ({d.severity}): {d.message}
                   </li>

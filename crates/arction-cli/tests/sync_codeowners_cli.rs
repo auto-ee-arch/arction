@@ -531,7 +531,7 @@ fn sync_codeowners_succeeds_even_when_visual_layout_file_is_malformed() {
     let check_json: serde_json::Value =
         serde_json::from_slice(&check_cmd.stdout).expect("valid JSON check report");
     assert!(
-        check_json["diagnostics"]
+        check_json["problems"]
             .as_array()
             .unwrap()
             .iter()

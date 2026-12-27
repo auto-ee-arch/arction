@@ -17,9 +17,9 @@ fn missing_manifest_returns_actionable_error() {
     let report = check_project(dir.path());
     assert_eq!(report.status, CheckStatus::Error);
     assert_eq!(report.summary.errors, 1);
-    assert_eq!(report.diagnostics[0].code, "manifest_not_found");
-    assert_eq!(report.diagnostics[0].severity, Severity::Error);
-    assert_eq!(report.diagnostics[0].file.as_deref(), Some("arction.yaml"));
+    assert_eq!(report.problems[0].code, "manifest_not_found");
+    assert_eq!(report.problems[0].severity, Severity::Error);
+    assert_eq!(report.problems[0].file.as_deref(), Some("arction.yaml"));
 }
 
 #[test]
@@ -60,7 +60,7 @@ nodes:
 
     let report = check_project(root);
     assert_eq!(report.status, CheckStatus::Error);
-    assert!(report.diagnostics.iter().any(|d| {
+    assert!(report.problems.iter().any(|d| {
         d.code == "duplicate_id"
             && d.severity == Severity::Error
             && d.file.as_deref() == Some("physical/nodes/ccu.yaml")
@@ -154,7 +154,7 @@ paths:
     let bad_report = check_project(&root);
     assert_eq!(bad_report.status, CheckStatus::Error);
     assert!(bad_report
-        .diagnostics
+        .problems
         .iter()
         .any(|d| d.code == "invalid_glob_pattern" && d.file.as_deref() == Some("arction.yaml")));
 }
@@ -225,7 +225,7 @@ links:
 
     let has = |code: &str, file: &str| {
         report
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == code && d.file.as_deref() == Some(file))
     };
@@ -234,7 +234,7 @@ links:
     // network warning_pct=90 > default error_pct=85, and power warning_pct=95 > error_pct=80
     assert_eq!(
         report
-            .diagnostics
+            .problems
             .iter()
             .filter(|d| d.code == "invalid_budget_threshold")
             .count(),
@@ -353,8 +353,8 @@ links:
     assert_eq!(
         ok_report.status,
         CheckStatus::Ok,
-        "unexpected diagnostics: {:?}",
-        ok_report.diagnostics
+        "unexpected problems: {:?}",
+        ok_report.problems
     );
 
     // Verify traceability connects host node and integrated switch
@@ -443,7 +443,7 @@ links:
 
     let bad_report = check_project(root);
     assert_eq!(bad_report.status, CheckStatus::Error);
-    let codes: Vec<&str> = bad_report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    let codes: Vec<&str> = bad_report.problems.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"duplicate_id"), "codes: {codes:?}");
     assert!(codes.contains(&"invalid_parent_node"), "codes: {codes:?}");
     assert!(
@@ -529,11 +529,11 @@ links:
     assert_eq!(mixed_report.status, CheckStatus::Error);
     assert!(
         mixed_report
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == "port_conflict" && d.entity_id.as_deref() == Some("link-p2p-clash")),
         "expected port_conflict on P2P link clashing with bus port, got: {:?}",
-        mixed_report.diagnostics
+        mixed_report.problems
     );
 }
 
@@ -595,18 +595,18 @@ domains:
     let report = check_project(root);
     assert_eq!(report.status, CheckStatus::Error);
     assert!(
-        report.diagnostics.iter().any(|d| {
+        report.problems.iter().any(|d| {
             d.code == "duplicate_id" && d.entity_id.as_deref() == Some("part-shared")
         }),
         "expected duplicate_id for cross-node ComputePartition 'part-shared', got: {:?}",
-        report.diagnostics
+        report.problems
     );
     assert!(
-        report.diagnostics.iter().any(|d| {
+        report.problems.iter().any(|d| {
             d.code == "duplicate_id" && d.entity_id.as_deref() == Some("node-a")
         }),
         "expected duplicate_id for ComputePartition colliding with Node 'node-a', got: {:?}",
-        report.diagnostics
+        report.problems
     );
 }
 
@@ -703,14 +703,14 @@ links:
     assert_eq!(report.status, CheckStatus::Error);
     assert!(
         report
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.code == "port_conflict" && d.entity_id.as_deref() == Some("link-a-can2")),
         "expected port_conflict when binding node-a.can0 to two different Networks, got: {:?}",
-        report.diagnostics
+        report.problems
     );
     assert!(
-        !report.diagnostics.iter().any(|d| {
+        !report.problems.iter().any(|d| {
             d.code == "port_conflict"
                 && matches!(
                     d.entity_id.as_deref(),
@@ -718,7 +718,7 @@ links:
                 )
         }),
         "binding the same port to the same shared-bus Network should not emit port_conflict, got: {:?}",
-        report.diagnostics
+        report.problems
     );
 }
 
@@ -866,21 +866,21 @@ function_allocations:
         "ch-empty",
     ] {
         assert!(
-            report.diagnostics.iter().any(|d| {
+            report.problems.iter().any(|d| {
                 d.code == "invalid_name" && d.entity_id.as_deref() == Some(expected_empty)
             }),
             "expected invalid_name error on '{expected_empty}', got: {:?}",
-            report.diagnostics
+            report.problems
         );
     }
     assert!(
-        report.diagnostics.iter().any(|d| {
+        report.problems.iter().any(|d| {
             d.code == "invalid_name"
                 && d.entity_id.as_deref() == Some("node-empty")
                 && d.message.contains("p0")
         }),
         "expected invalid_name error for empty CommunicationPort name 'p0', got: {:?}",
-        report.diagnostics
+        report.problems
     );
 
     for bad_team in [
@@ -890,20 +890,20 @@ function_allocations:
         "team-bad-gh-email",
     ] {
         assert!(
-            report.diagnostics.iter().any(|d| {
+            report.problems.iter().any(|d| {
                 d.code == "invalid_github_team" && d.entity_id.as_deref() == Some(bad_team)
             }),
             "expected invalid_github_team error on '{bad_team}', got: {:?}",
-            report.diagnostics
+            report.problems
         );
     }
     for good_team in ["team-empty-name", "team-good-email", "team-good-bare"] {
         assert!(
-            !report.diagnostics.iter().any(|d| {
+            !report.problems.iter().any(|d| {
                 d.code == "invalid_github_team" && d.entity_id.as_deref() == Some(good_team)
             }),
             "did not expect invalid_github_team on '{good_team}', got: {:?}",
-            report.diagnostics
+            report.problems
         );
     }
 
@@ -933,7 +933,7 @@ function_allocations:
 }
 
 #[test]
-fn semantic_and_budget_diagnostics_populate_line_numbers_from_source_spans() {
+fn semantic_and_budget_problems_populate_line_numbers_from_source_spans() {
     let dir = TempDir::new().expect("create tempdir");
     let root = dir.path();
 
@@ -1104,13 +1104,13 @@ budgets:
     let report = check_project(root);
     let find_line = |code: &str, entity_id: &str| -> Option<usize> {
         report
-            .diagnostics
+            .problems
             .iter()
             .find(|d| d.code == code && d.entity_id.as_deref() == Some(entity_id))
             .unwrap_or_else(|| {
                 panic!(
-                    "expected diagnostic code={code} entity_id={entity_id}, got: {:?}",
-                    report.diagnostics
+                    "expected problem code={code} entity_id={entity_id}, got: {:?}",
+                    report.problems
                 )
             })
             .line
@@ -1161,13 +1161,13 @@ links:
         let report = check_project(root);
         assert_eq!(
             report
-                .diagnostics
+                .problems
                 .iter()
                 .map(|d| (d.entity_id.as_deref().unwrap_or(""), d.severity))
                 .collect::<Vec<_>>(),
             expected,
             "{:?}",
-            report.diagnostics
+            report.problems
         );
     }
 }
@@ -1183,7 +1183,7 @@ fn legacy_node_roles_are_rejected_as_hardware_kinds() {
             &format!("nodes: [{{id: hw, name: HW, kind: {kind}}}]"),
         );
         assert!(check_project(dir.path())
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.message.contains(kind) && d.message.contains("ecu")));
     }
@@ -1214,7 +1214,7 @@ networks:
 "#,
     );
     let r = check_project(dir.path());
-    assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+    assert_eq!(r.summary.errors, 0, "{:?}", r.problems);
     assert_eq!(
         r.budgets.network.networks["front"].max_bandwidth_mbps,
         Some(2.0)
@@ -1298,11 +1298,11 @@ interfaces:
             r.summary.errors == 0,
             (vlan, priority) == (10, 6),
             "{:?}",
-            r.diagnostics
+            r.problems
         );
         if vlan == 11 {
             assert!(r
-                .diagnostics
+                .problems
                 .iter()
                 .any(|d| d.entity_id.as_deref() == Some("video")
                     && d.message.contains("11")
@@ -1347,17 +1347,17 @@ networks:
         "bad-ref",
     ] {
         assert!(
-            r.diagnostics
+            r.problems
                 .iter()
                 .any(|d| d.entity_id.as_deref() == Some(id) && d.severity == Severity::Error),
             "{id}"
         );
     }
-    assert!(r.diagnostics.iter().any(|d| d.entity_id.as_deref() == Some("repeated")
+    assert!(r.problems.iter().any(|d| d.entity_id.as_deref() == Some("repeated")
         && d.message.contains("VLAN 10 is already defined on this Network")));
     for field in ["max_latency_ms", "priority", "vlan_id"] {
         assert!(r
-            .diagnostics
+            .problems
             .iter()
             .any(|d| d.message.contains(field) && d.entity_id.as_deref() == Some("signal")));
     }
@@ -1406,14 +1406,14 @@ nodes:
     for id in ["cable", "repeat", "p1", "p2", "p3", "p4", "p5", "p6"] {
         assert!(
             result
-                .diagnostics
+                .problems
                 .iter()
                 .any(|d| d.code == "invalid_protocol" && d.message.contains(id)),
             "{id}: {:?}",
-            result.diagnostics
+            result.problems
         );
     }
-    assert_eq!(result.summary.errors, 8, "{:?}", result.diagnostics);
+    assert_eq!(result.summary.errors, 8, "{:?}", result.problems);
 }
 
 #[test]
@@ -1475,11 +1475,11 @@ links:
             result.summary.errors,
             usize::from(problem.is_some()),
             "{receiver}: {:?}",
-            result.diagnostics
+            result.problems
         );
         if let Some(reason) = problem {
             assert!(result
-                .diagnostics
+                .problems
                 .iter()
                 .any(|d| d.entity_id.as_deref() == Some("video") && d.message.contains(reason)));
         }
@@ -1535,7 +1535,7 @@ nodes:
             ),
         );
         let report = check_project(root);
-        assert_eq!(report.status, CheckStatus::Ok, "{:?}", report.diagnostics);
+        assert_eq!(report.status, CheckStatus::Ok, "{:?}", report.problems);
         assert_eq!(
             report.budgets.network.routes["video"].traversed_networks,
             ["main"]
@@ -1575,17 +1575,17 @@ nodes:
     );
     let r = check_project(root);
     let errors: Vec<_> = r
-        .diagnostics
+        .problems
         .iter()
         .filter(|d| d.severity == Severity::Error)
         .collect();
-    assert_eq!(errors.len(), 1, "{:?}", r.diagnostics);
+    assert_eq!(errors.len(), 1, "{:?}", r.problems);
     assert_eq!(errors[0].entity_id.as_deref(), Some("cable"));
     for token in ["a.tx", "main", "b.rx", "aux"] {
         assert!(errors[0].message.contains(token), "{errors:?}");
     }
     assert_eq!(
-        r.diagnostics
+        r.problems
             .iter()
             .filter(|d| d.code == "unattached_network")
             .count(),
@@ -1707,13 +1707,13 @@ fn vlan_route_rejects_disjoint_links_even_for_zero_demand_without_a_vid() {
     assert!(r.budgets.network.routes["video"].traversed_links.is_empty());
     assert!(r.budgets.network.links["left"].interfaces.is_empty());
     assert!(
-        r.diagnostics.iter().any(|d| d.code == "vlan_unreachable"
+        r.problems.iter().any(|d| d.code == "vlan_unreachable"
             && d.entity_id.as_deref() == Some("video")
             && d.severity == Severity::Error
             && d.message.contains("left")
             && d.message.contains("right")),
         "{:?}",
-        r.diagnostics
+        r.problems
     );
 }
 
@@ -1726,13 +1726,13 @@ fn vlan_route_tag_mismatch_is_visible_even_without_a_declared_vid() {
         "  - {id: cable, name: Cable, from_node: a, from_port: tx, to_node: b, to_port: rx, network: net}", "");
     let r = check_project(dir.path());
     assert!(
-        r.diagnostics.iter().any(|d| d.code == "vlan_tag_mismatch"
+        r.problems.iter().any(|d| d.code == "vlan_tag_mismatch"
             && d.message.contains("cable")
             && d.message.contains("a.tx untagged")
             && d.message.contains("b.rx tagged")
             && d.message.contains("10")),
         "{:?}",
-        r.diagnostics
+        r.problems
     );
 }
 
@@ -1755,9 +1755,9 @@ fn vlan_route_infers_a_single_vid_across_access_and_trunk() {
     );
     let r = check_project(dir.path());
     assert!(
-        !r.diagnostics.iter().any(|d| d.severity == Severity::Error),
+        !r.problems.iter().any(|d| d.severity == Severity::Error),
         "{:?}",
-        r.diagnostics
+        r.problems
     );
     assert_eq!(
         serde_json::to_value(&r.budgets.network.routes["video"]).unwrap()["vlan_id"],
@@ -1774,14 +1774,14 @@ fn vlan_route_warns_on_multiple_common_vids_without_guessing() {
     );
     let r = check_project(dir.path());
     assert!(
-        r.diagnostics.iter().any(|d| d.code == "ambiguous_vlan"
+        r.problems.iter().any(|d| d.code == "ambiguous_vlan"
             && d.severity == Severity::Warning
             && d.message.contains("10")
             && d.message.contains("20")),
         "{:?}",
-        r.diagnostics
+        r.problems
     );
-    assert!(!r.diagnostics.iter().any(|d| d.severity == Severity::Error));
+    assert!(!r.problems.iter().any(|d| d.severity == Severity::Error));
     assert_eq!(r.budgets.network.routes["video"].vlan_id, None);
 }
 
@@ -1801,7 +1801,7 @@ fn vlan_route_auto_skips_shorter_tag_conflicts_and_honours_explicit_vid() {
             fields,
         );
         let r = check_project(dir.path());
-        assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+        assert_eq!(r.summary.errors, 0, "{:?}", r.problems);
         let route = &r.budgets.network.routes["video"];
         assert_eq!(route.traversed_links, ["left", "right"]);
         assert_eq!(route.vlan_id, Some(20));
@@ -1818,7 +1818,7 @@ fn vlan_route_keeps_user_path_even_when_a_compatible_alternative_exists() {
         ", vlan_id: 20, peak_mbps: 8",
     );
     let auto = check_project(dir.path());
-    assert_eq!(auto.summary.errors, 0, "{:?}", auto.diagnostics);
+    assert_eq!(auto.summary.errors, 0, "{:?}", auto.problems);
     assert_eq!(
         auto.budgets.network.routes["video"].traversed_links,
         ["new"]
@@ -1830,7 +1830,7 @@ fn vlan_route_keeps_user_path_even_when_a_compatible_alternative_exists() {
     );
     let r = check_project(dir.path());
     assert!(r
-        .diagnostics
+        .problems
         .iter()
         .any(|d| d.code == "undeclared_vlan" && d.message.contains("old")));
     assert_eq!(r.budgets.network.routes["video"].traversed_links, ["old"]);
@@ -1868,7 +1868,7 @@ interface_routes: [{id: saved, interface: video, path: [ab]}]
 "#,
     );
     let r = check_project(dir.path());
-    assert_eq!(r.summary.errors, 0, "{:?}", r.diagnostics);
+    assert_eq!(r.summary.errors, 0, "{:?}", r.problems);
     assert_eq!(
         r.budgets.network.routes["video"].traversed_links,
         ["ab", "bc"]

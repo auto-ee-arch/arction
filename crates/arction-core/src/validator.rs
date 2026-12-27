@@ -1,5 +1,5 @@
 use crate::codeowners::is_valid_github_team;
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::problems::{Problem, Severity};
 use crate::model::{
     CommunicationPort, ComputeResources, Link, LoadedProject, NodeKind, PowerLimit, RuleSeverity,
     Sourced,
@@ -31,30 +31,30 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
 
 pub struct ValidationOutput {
     pub resolved_owners: BTreeMap<String, String>,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
-    let mut diagnostics = Vec::new();
-    validate_manifest(project, &mut diagnostics);
-    validate_ids(project, &mut diagnostics);
-    validate_names_and_handles(project, &mut diagnostics);
+    let mut problems = Vec::new();
+    validate_manifest(project, &mut problems);
+    validate_ids(project, &mut problems);
+    validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
-    validate_numeric_fields(project, &networks, &mut diagnostics);
-    validate_references(project, &networks, &mut diagnostics);
-    let resolved_owners = resolve_and_validate_owners(project, &mut diagnostics);
-    validate_warnings(project, &mut diagnostics);
+    validate_numeric_fields(project, &networks, &mut problems);
+    validate_references(project, &networks, &mut problems);
+    let resolved_owners = resolve_and_validate_owners(project, &mut problems);
+    validate_warnings(project, &mut problems);
 
     ValidationOutput {
         resolved_owners,
-        diagnostics,
+        problems,
     }
 }
 
-fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
     if let Some(meta) = &project.manifest.project {
         if !is_valid_slug(&meta.id) {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_slug_id".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -67,7 +67,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
             });
         }
         if meta.name.trim().is_empty() {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_name".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -82,7 +82,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
     }
 
     if project.manifest.power_modes.is_empty() {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "invalid_power_modes".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -96,7 +96,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
         let mut seen_modes: BTreeSet<&str> = BTreeSet::new();
         for mode in &project.manifest.power_modes {
             if !is_valid_slug(mode) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_slug_id".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -108,7 +108,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 });
             }
             if !seen_modes.insert(mode.as_str()) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_power_modes".to_string(),
                     severity: Severity::Error,
                     message: format!("duplicate PowerMode '{mode}' in {MANIFEST_FILENAME}"),
@@ -133,7 +133,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
         ("compute", project.manifest.budgets.compute_thresholds()),
     ] {
         if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_budget_threshold".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -148,7 +148,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
 
     for mode in project.manifest.budgets.power.modes.keys() {
         if !declared_modes.contains(mode.as_str()) {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "unknown_power_mode".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -161,7 +161,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
         }
         let (warn, err) = project.manifest.budgets.power.mode_thresholds(mode);
         if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_budget_threshold".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -176,7 +176,7 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
 
     for rule_name in project.manifest.rules.keys() {
         if !CONFIGURABLE_RULES.contains(&rule_name.as_str()) {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "unknown_rule_code".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -192,12 +192,12 @@ fn validate_manifest(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
 }
 
 #[derive(Clone, Copy)]
-struct DiagSite<'a> {
+struct ProblemSite<'a> {
     file: &'a str,
     line: Option<usize>,
 }
 
-impl<'a> DiagSite<'a> {
+impl<'a> ProblemSite<'a> {
     fn new(file: &'a str, line: Option<usize>) -> Self {
         Self { file, line }
     }
@@ -211,15 +211,15 @@ impl<'a> DiagSite<'a> {
 }
 
 fn check_positive(
-    diagnostics: &mut Vec<Diagnostic>,
-    site: DiagSite<'_>,
+    problems: &mut Vec<Problem>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     field: &str,
     value: Option<f64>,
 ) {
     if let Some(v) = value {
         if !v.is_finite() || v <= 0.0 {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_numeric_value".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -234,15 +234,15 @@ fn check_positive(
 }
 
 fn check_non_negative(
-    diagnostics: &mut Vec<Diagnostic>,
-    site: DiagSite<'_>,
+    problems: &mut Vec<Problem>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     field: &str,
     value: Option<f64>,
 ) {
     if let Some(v) = value {
         if !v.is_finite() || v < 0.0 {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_numeric_value".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -257,16 +257,16 @@ fn check_non_negative(
 }
 
 fn check_mode_limits(
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
     declared_modes: &BTreeSet<&str>,
     kind: &str,
-    site: DiagSite<'_>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     mode_limits: &BTreeMap<String, PowerLimit>,
 ) {
     for (mode, limit) in mode_limits {
         if !declared_modes.contains(mode.as_str()) {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "unknown_power_mode".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -278,14 +278,14 @@ fn check_mode_limits(
             });
         }
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             entity_id,
             &format!("mode_limits.{mode}.max_current_a"),
             limit.max_current_a,
         );
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             entity_id,
             &format!("mode_limits.{mode}.max_power_w"),
@@ -295,15 +295,15 @@ fn check_mode_limits(
 }
 
 fn check_compute_resources(
-    diagnostics: &mut Vec<Diagnostic>,
-    site: DiagSite<'_>,
+    problems: &mut Vec<Problem>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     prefix: &str,
     res: &ComputeResources,
 ) {
     for (dim_name, value) in res.dimensions() {
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             entity_id,
             &format!("{prefix}.{dim_name}"),
@@ -313,14 +313,14 @@ fn check_compute_resources(
 }
 
 fn check_non_empty_name(
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
     kind: &str,
-    site: DiagSite<'_>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     name: &str,
 ) {
     if name.trim().is_empty() {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "invalid_name".to_string(),
             severity: Severity::Error,
             message: format!("{kind} '{entity_id}' must have a non-empty 'name'"),
@@ -336,26 +336,26 @@ fn check_slice_names<T>(
     kind: &str,
     id_of: impl Fn(&T) -> &str,
     name_of: impl Fn(&T) -> &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     for s in items {
         check_non_empty_name(
-            diagnostics,
+            problems,
             kind,
-            DiagSite::from_sourced(s),
+            ProblemSite::from_sourced(s),
             id_of(&s.item),
             name_of(&s.item),
         );
     }
 }
 
-fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Problem>) {
     for s in &project.teams {
-        let site = DiagSite::from_sourced(s);
-        check_non_empty_name(diagnostics, "Team", site, &s.item.id, &s.item.name);
+        let site = ProblemSite::from_sourced(s);
+        check_non_empty_name(problems, "Team", site, &s.item.id, &s.item.name);
         if let Some(handle) = s.item.github_team.as_deref() {
             if !is_valid_github_team(handle) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_github_team".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -374,30 +374,30 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
         "Domain",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
     check_slice_names(
         &project.functions,
         "LogicalFunction",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
     check_slice_names(
         &project.interfaces,
         "Interface",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_site = DiagSite::from_sourced(s);
-        check_non_empty_name(diagnostics, "Node", node_site, &s.item.id, &s.item.name);
+        let node_site = ProblemSite::from_sourced(s);
+        check_non_empty_name(problems, "Node", node_site, &s.item.id, &s.item.name);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
             let part_site =
-                DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
+                ProblemSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             check_non_empty_name(
-                diagnostics,
+                problems,
                 "ComputePartition",
                 part_site,
                 &part.id,
@@ -407,7 +407,7 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
         for port in &s.item.ports {
             if let Some(port_name) = port.name.as_deref() {
                 if port_name.trim().is_empty() {
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: "invalid_name".to_string(),
                         severity: Severity::Error,
                         message: format!(
@@ -427,27 +427,27 @@ fn validate_names_and_handles(project: &LoadedProject, diagnostics: &mut Vec<Dia
         "Network",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
-    check_slice_names(&project.links, "Link", |v| &v.id, |v| &v.name, diagnostics);
+    check_slice_names(&project.links, "Link", |v| &v.id, |v| &v.name, problems);
     check_slice_names(
         &project.power_rails,
         "PowerRail",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
     check_slice_names(
         &project.power_channels,
         "PowerChannel",
         |v| &v.id,
         |v| &v.name,
-        diagnostics,
+        problems,
     );
 }
 
-fn protocol_error(site: DiagSite<'_>, id: &str, message: &str) -> Diagnostic {
-    Diagnostic {
+fn protocol_error(site: ProblemSite<'_>, id: &str, message: &str) -> Problem {
+    Problem {
         code: "invalid_protocol".into(),
         severity: Severity::Error,
         message: format!("{id}: {message}"),
@@ -458,14 +458,14 @@ fn protocol_error(site: DiagSite<'_>, id: &str, message: &str) -> Diagnostic {
 }
 
 fn check_protocol(
-    diagnostics: &mut Vec<Diagnostic>,
-    site: DiagSite<'_>,
+    problems: &mut Vec<Problem>,
+    site: ProblemSite<'_>,
     id: &str,
     technology: Option<&str>,
     fd: Option<&crate::model::CanFd>,
     has_ethernet: bool,
 ) {
-    let mut fail = |message| diagnostics.push(protocol_error(site, id, message));
+    let mut fail = |message| problems.push(protocol_error(site, id, message));
     if let Some(fd) = fd {
         if !technology.is_some_and(|t| {
             matches!(
@@ -542,7 +542,7 @@ fn validate_membership(
 fn validate_numeric_fields(
     project: &LoadedProject,
     networks: &crate::model::PortNetworks,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     let mut catalogs = BTreeMap::new();
     for net in &project.networks {
@@ -552,7 +552,7 @@ fn validate_numeric_fields(
         }
         let mut vlans = BTreeSet::new();
         if let Some(eth) = &n.ethernet {
-            let site = DiagSite::from_sourced(net);
+            let site = ProblemSite::from_sourced(net);
             for v in &eth.vlans {
                 let message = if !(1..=4094).contains(&v.id) {
                     format!("VLAN ID {} must be in 1..4094", v.id)
@@ -563,10 +563,10 @@ fn validate_numeric_fields(
                 } else {
                     continue;
                 };
-                diagnostics.push(protocol_error(site, &n.id, &message));
+                problems.push(protocol_error(site, &n.id, &message));
             }
             if let Err(message) = validate_queues(&eth.queues, &vlans) {
-                diagnostics.push(protocol_error(site, &n.id, &message));
+                problems.push(protocol_error(site, &n.id, &message));
             }
         }
         catalogs.insert(n.id.as_str(), vlans);
@@ -575,8 +575,8 @@ fn validate_numeric_fields(
     for link in &project.links {
         let l = &link.item;
         if let Err(message) = networks.inherited(l) {
-            diagnostics.push(protocol_error(
-                DiagSite::from_sourced(link),
+            problems.push(protocol_error(
+                ProblemSite::from_sourced(link),
                 &l.id,
                 &message,
             ));
@@ -594,8 +594,8 @@ fn validate_numeric_fields(
     for s in &project.functions {
         if let Some(res) = &s.item.compute_demand {
             check_compute_resources(
-                diagnostics,
-                DiagSite::from_sourced(s),
+                problems,
+                ProblemSite::from_sourced(s),
                 &s.item.id,
                 "compute_demand",
                 res,
@@ -603,41 +603,41 @@ fn validate_numeric_fields(
         }
     }
     for s in &project.interfaces {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_positive(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "max_latency_ms",
             s.item.max_latency_ms,
         );
         if s.item.vlan_id.is_some_and(|v| !(1..=4094).contains(&v)) {
-            diagnostics.push(protocol_error(
+            problems.push(protocol_error(
                 site,
                 &s.item.id,
                 "vlan_id must be in 1..4094",
             ));
         }
         if s.item.priority.is_some_and(|p| p > 7) {
-            diagnostics.push(protocol_error(site, &s.item.id, "priority must be in 0..7"));
+            problems.push(protocol_error(site, &s.item.id, "priority must be in 0..7"));
         }
-        check_non_negative(diagnostics, site, &s.item.id, "rate_hz", s.item.rate_hz);
+        check_non_negative(problems, site, &s.item.id, "rate_hz", s.item.rate_hz);
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "overhead_factor",
             s.item.overhead_factor,
         );
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "bandwidth_mbps",
             s.item.bandwidth_mbps,
         );
-        check_non_negative(diagnostics, site, &s.item.id, "avg_mbps", s.item.avg_mbps);
-        check_non_negative(diagnostics, site, &s.item.id, "peak_mbps", s.item.peak_mbps);
+        check_non_negative(problems, site, &s.item.id, "avg_mbps", s.item.avg_mbps);
+        check_non_negative(problems, site, &s.item.id, "peak_mbps", s.item.peak_mbps);
     }
     let declared_modes: BTreeSet<&str> = project
         .manifest
@@ -647,20 +647,20 @@ fn validate_numeric_fields(
         .collect();
 
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_site = DiagSite::from_sourced(s);
+        let node_site = ProblemSite::from_sourced(s);
         check_positive(
-            diagnostics,
+            problems,
             node_site,
             &s.item.id,
             "voltage_v",
             s.item.voltage_v,
         );
         if let Some(res) = &s.item.compute_capacity {
-            check_compute_resources(diagnostics, node_site, &s.item.id, "compute_capacity", res);
+            check_compute_resources(problems, node_site, &s.item.id, "compute_capacity", res);
         }
         for (mode, draw) in &s.item.power_draw {
             if !declared_modes.contains(mode.as_str()) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "unknown_power_mode".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -673,7 +673,7 @@ fn validate_numeric_fields(
                 });
             }
             if draw.power_w.is_some() && draw.current_a.is_some() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_power_draw".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -685,7 +685,7 @@ fn validate_numeric_fields(
                     entity_id: Some(s.item.id.clone()),
                 });
             } else if draw.power_w.is_none() && draw.current_a.is_none() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_power_draw".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -698,14 +698,14 @@ fn validate_numeric_fields(
                 });
             }
             check_non_negative(
-                diagnostics,
+                problems,
                 node_site,
                 &s.item.id,
                 &format!("power_draw.{mode}.power_w"),
                 draw.power_w,
             );
             check_non_negative(
-                diagnostics,
+                problems,
                 node_site,
                 &s.item.id,
                 &format!("power_draw.{mode}.current_a"),
@@ -715,13 +715,13 @@ fn validate_numeric_fields(
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
             if let Some(res) = &part.compute_capacity {
                 let part_site =
-                    DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
-                check_compute_resources(diagnostics, part_site, &part.id, "compute_capacity", res);
+                    ProblemSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
+                check_compute_resources(problems, part_site, &part.id, "compute_capacity", res);
             }
         }
         for port in &s.item.ports {
             check_protocol(
-                diagnostics,
+                problems,
                 node_site,
                 &s.item.id,
                 port.technology.as_deref(),
@@ -742,7 +742,7 @@ fn validate_numeric_fields(
                     )
                 };
                 if let Err(message) = result {
-                    diagnostics.push(protocol_error(
+                    problems.push(protocol_error(
                         node_site,
                         &s.item.id,
                         &format!("Port '{}': {message}", port.id),
@@ -750,7 +750,7 @@ fn validate_numeric_fields(
                 }
             }
             check_non_negative(
-                diagnostics,
+                problems,
                 node_site,
                 &s.item.id,
                 &format!("ports.{}.max_bandwidth_mbps", port.id),
@@ -760,16 +760,16 @@ fn validate_numeric_fields(
     }
     for s in &project.networks {
         check_protocol(
-            diagnostics,
-            DiagSite::from_sourced(s),
+            problems,
+            ProblemSite::from_sourced(s),
             &s.item.id,
             s.item.technology.as_deref(),
             s.item.can_fd.as_ref(),
             s.item.ethernet.is_some(),
         );
         check_non_negative(
-            diagnostics,
-            DiagSite::from_sourced(s),
+            problems,
+            ProblemSite::from_sourced(s),
             &s.item.id,
             "max_bandwidth_mbps",
             s.item.max_bandwidth_mbps,
@@ -783,8 +783,8 @@ fn validate_numeric_fields(
                 .and_then(|n| n.item.technology.as_deref())
                 .unwrap_or("ethernet");
             check_protocol(
-                diagnostics,
-                DiagSite::from_sourced(s),
+                problems,
+                ProblemSite::from_sourced(s),
                 &s.item.id,
                 Some(technology),
                 None,
@@ -796,8 +796,8 @@ fn validate_numeric_fields(
                 eth.allowed_vlans.iter().flatten().copied(),
                 &eth.queues,
             ) {
-                diagnostics.push(protocol_error(
-                    DiagSite::from_sourced(s),
+                problems.push(protocol_error(
+                    ProblemSite::from_sourced(s),
                     &s.item.id,
                     &message,
                 ));
@@ -813,8 +813,8 @@ fn validate_numeric_fields(
                     .and_then(|n| n.item.ports.iter().find(|p| Some(&p.id) == port))
                     .and_then(|p| p.technology.as_deref());
                 if tech.is_some_and(|t| !crate::model::is_ethernet(t)) {
-                    diagnostics.push(protocol_error(
-                        DiagSite::from_sourced(s),
+                    problems.push(protocol_error(
+                        ProblemSite::from_sourced(s),
                         &s.item.id,
                         "ethernet conflicts with endpoint port technology",
                     ));
@@ -822,38 +822,38 @@ fn validate_numeric_fields(
             }
         }
         check_non_negative(
-            diagnostics,
-            DiagSite::from_sourced(s),
+            problems,
+            ProblemSite::from_sourced(s),
             &s.item.id,
             "max_bandwidth_mbps",
             s.item.max_bandwidth_mbps,
         );
     }
     for s in &project.power_rails {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_positive(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "voltage_v",
             Some(s.item.voltage_v),
         );
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "max_current_a",
             s.item.max_current_a,
         );
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "max_power_w",
             s.item.max_power_w,
         );
         check_mode_limits(
-            diagnostics,
+            problems,
             &declared_modes,
             "PowerRail",
             site,
@@ -862,24 +862,24 @@ fn validate_numeric_fields(
         );
     }
     for s in &project.power_channels {
-        let site = DiagSite::from_sourced(s);
-        check_positive(diagnostics, site, &s.item.id, "voltage_v", s.item.voltage_v);
+        let site = ProblemSite::from_sourced(s);
+        check_positive(problems, site, &s.item.id, "voltage_v", s.item.voltage_v);
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "max_current_a",
             s.item.max_current_a,
         );
         check_non_negative(
-            diagnostics,
+            problems,
             site,
             &s.item.id,
             "max_power_w",
             s.item.max_power_w,
         );
         check_mode_limits(
-            diagnostics,
+            problems,
             &declared_modes,
             "PowerChannel",
             site,
@@ -888,7 +888,7 @@ fn validate_numeric_fields(
         );
         if let Some(eff) = s.item.efficiency {
             if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_numeric_value".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -903,7 +903,7 @@ fn validate_numeric_fields(
         }
         if let Some(ratio) = s.item.share_ratio {
             if !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_numeric_value".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -930,13 +930,13 @@ fn is_valid_slug(id: &str) -> bool {
 
 fn register_id<'a>(
     seen: &mut BTreeMap<&'a str, (&'static str, &'a str)>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
     kind: &'static str,
     id: &'a str,
-    site: DiagSite<'a>,
+    site: ProblemSite<'a>,
 ) {
     if !is_valid_slug(id) {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "invalid_slug_id".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -949,7 +949,7 @@ fn register_id<'a>(
     }
 
     if let Some((first_kind, first_file)) = seen.get(id) {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: "duplicate_id".to_string(),
             severity: Severity::Error,
             message: format!(
@@ -969,53 +969,53 @@ fn register_slice_ids<'a, T>(
     kind: &'static str,
     id_of: impl Fn(&'a T) -> &'a str,
     seen: &mut BTreeMap<&'a str, (&'static str, &'a str)>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     for s in items {
         register_id(
             seen,
-            diagnostics,
+            problems,
             kind,
             id_of(&s.item),
-            DiagSite::from_sourced(s),
+            ProblemSite::from_sourced(s),
         );
     }
 }
 
-fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
     let mut seen: BTreeMap<&str, (&'static str, &str)> = BTreeMap::new();
 
-    register_slice_ids(&project.teams, "Team", |v| &v.id, &mut seen, diagnostics);
+    register_slice_ids(&project.teams, "Team", |v| &v.id, &mut seen, problems);
     register_slice_ids(
         &project.domains,
         "Domain",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     register_slice_ids(
         &project.functions,
         "LogicalFunction",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     register_slice_ids(
         &project.interfaces,
         "Interface",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     for (node_idx, s) in project.nodes.iter().enumerate() {
-        let node_site = DiagSite::from_sourced(s);
-        register_id(&mut seen, diagnostics, "Node", &s.item.id, node_site);
+        let node_site = ProblemSite::from_sourced(s);
+        register_id(&mut seen, problems, "Node", &s.item.id, node_site);
         for (part_idx, part) in s.item.partitions.iter().enumerate() {
             let part_site =
-                DiagSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
+                ProblemSite::new(&s.file, project.partition_start_line(node_idx, part_idx));
             register_id(
                 &mut seen,
-                diagnostics,
+                problems,
                 "ComputePartition",
                 &part.id,
                 part_site,
@@ -1024,7 +1024,7 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
         let mut seen_ports: BTreeSet<&str> = BTreeSet::new();
         for port in &s.item.ports {
             if !is_valid_slug(&port.id) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_slug_id".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1037,7 +1037,7 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
                 });
             }
             if !seen_ports.insert(port.id.as_str()) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "duplicate_id".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1056,48 +1056,48 @@ fn validate_ids(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
         "Network",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
-    register_slice_ids(&project.links, "Link", |v| &v.id, &mut seen, diagnostics);
+    register_slice_ids(&project.links, "Link", |v| &v.id, &mut seen, problems);
     register_slice_ids(
         &project.power_rails,
         "PowerRail",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     register_slice_ids(
         &project.power_channels,
         "PowerChannel",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     register_slice_ids(
         &project.function_allocations,
         "FunctionAllocation",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
     register_slice_ids(
         &project.interface_routes,
         "InterfaceRoute",
         |v| &v.id,
         &mut seen,
-        diagnostics,
+        problems,
     );
 }
 
 fn push_dangling(
-    diagnostics: &mut Vec<Diagnostic>,
-    site: DiagSite<'_>,
+    problems: &mut Vec<Problem>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     field: &str,
     target_kind: &str,
     target_id: &str,
 ) {
-    diagnostics.push(Diagnostic {
+    problems.push(Problem {
         code: "dangling_reference".to_string(),
         severity: Severity::Error,
         message: format!(
@@ -1110,22 +1110,22 @@ fn push_dangling(
 }
 
 fn check_owner_and_domain_refs(
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
     team_ids: &BTreeSet<&str>,
     domain_ids: &BTreeSet<&str>,
-    site: DiagSite<'_>,
+    site: ProblemSite<'_>,
     entity_id: &str,
     owner: Option<&str>,
     domain: Option<&str>,
 ) {
     if let Some(team_id) = owner {
         if !team_ids.contains(team_id) {
-            push_dangling(diagnostics, site, entity_id, "owner", "Team", team_id);
+            push_dangling(problems, site, entity_id, "owner", "Team", team_id);
         }
     }
     if let Some(domain_id) = domain {
         if !domain_ids.contains(domain_id) {
-            push_dangling(diagnostics, site, entity_id, "domain", "Domain", domain_id);
+            push_dangling(problems, site, entity_id, "domain", "Domain", domain_id);
         }
     }
 }
@@ -1133,7 +1133,7 @@ fn check_owner_and_domain_refs(
 fn validate_references(
     project: &LoadedProject,
     networks: &crate::model::PortNetworks,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     let team_ids: BTreeSet<&str> = project.teams.iter().map(|s| s.item.id.as_str()).collect();
     let domain_ids: BTreeSet<&str> = project.domains.iter().map(|s| s.item.id.as_str()).collect();
@@ -1180,8 +1180,8 @@ fn validate_references(
         if let Some(owner) = s.item.default_owner.as_deref() {
             if !team_ids.contains(owner) {
                 push_dangling(
-                    diagnostics,
-                    DiagSite::from_sourced(s),
+                    problems,
+                    ProblemSite::from_sourced(s),
                     &s.item.id,
                     "default_owner",
                     "Team",
@@ -1193,10 +1193,10 @@ fn validate_references(
 
     for s in &project.functions {
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
-            DiagSite::from_sourced(s),
+            ProblemSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1204,9 +1204,9 @@ fn validate_references(
     }
 
     for s in &project.interfaces {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1217,7 +1217,7 @@ fn validate_references(
         if let Some(producer) = s.item.producer_id() {
             if !function_ids.contains(producer) {
                 push_dangling(
-                    diagnostics,
+                    problems,
                     site,
                     &s.item.id,
                     "producer",
@@ -1229,7 +1229,7 @@ fn validate_references(
         for consumer in &s.item.consumers {
             if !function_ids.contains(consumer.as_str()) {
                 push_dangling(
-                    diagnostics,
+                    problems,
                     site,
                     &s.item.id,
                     "consumers",
@@ -1241,9 +1241,9 @@ fn validate_references(
     }
 
     for s in &project.nodes {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1254,7 +1254,7 @@ fn validate_references(
         if let Some(parent_id) = s.item.parent_node.as_deref() {
             if !node_ids.contains(parent_id) {
                 push_dangling(
-                    diagnostics,
+                    problems,
                     site,
                     &s.item.id,
                     "parent_node",
@@ -1262,7 +1262,7 @@ fn validate_references(
                     parent_id,
                 );
             } else if parent_id == s.item.id.as_str() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_parent_node".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1274,7 +1274,7 @@ fn validate_references(
                     entity_id: Some(s.item.id.clone()),
                 });
             } else if s.item.kind != NodeKind::Switch {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_parent_node".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1288,7 +1288,7 @@ fn validate_references(
             } else if node_kinds.get(parent_id) == Some(&NodeKind::Switch)
                 || node_parents.get(parent_id).copied().flatten().is_some()
             {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_parent_node".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1312,21 +1312,21 @@ fn validate_references(
         if !attached.contains(s.item.id.as_str()) {
             if let Some(severity) = rule_severity(project, "unattached_network", Severity::Warning)
             {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "unattached_network".into(),
                     severity,
                     message: format!("Network '{}' has no attached Links", s.item.id),
                     file: Some(s.file.clone()),
-                    line: DiagSite::from_sourced(s).line,
+                    line: ProblemSite::from_sourced(s).line,
                     entity_id: Some(s.item.id.clone()),
                 });
             }
         }
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
-            DiagSite::from_sourced(s),
+            ProblemSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1335,9 +1335,9 @@ fn validate_references(
 
     let mut port_bindings: BTreeMap<(&str, &str), PortBinding<'_>> = BTreeMap::new();
     for s in &project.links {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1348,7 +1348,7 @@ fn validate_references(
         let from_exists = node_ids.contains(s.item.from_node.as_str());
         if !from_exists {
             push_dangling(
-                diagnostics,
+                problems,
                 site,
                 &s.item.id,
                 "from_node",
@@ -1357,7 +1357,7 @@ fn validate_references(
             );
         }
         if s.item.to_node.is_none() && s.item.network.is_none() {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_link_endpoints".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -1370,7 +1370,7 @@ fn validate_references(
             });
         }
         if s.item.to_node.is_none() && s.item.to_port.is_some() {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_link_endpoints".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -1385,9 +1385,9 @@ fn validate_references(
         let mut to_exists = false;
         if let Some(to_node) = s.item.to_node.as_deref() {
             if !node_ids.contains(to_node) {
-                push_dangling(diagnostics, site, &s.item.id, "to_node", "Node", to_node);
+                push_dangling(problems, site, &s.item.id, "to_node", "Node", to_node);
             } else if to_node == s.item.from_node.as_str() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_link_endpoints".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -1404,13 +1404,13 @@ fn validate_references(
         }
         if let Some(network) = s.item.network.as_deref() {
             if !network_ids.contains(network) {
-                push_dangling(diagnostics, site, &s.item.id, "network", "Network", network);
+                push_dangling(problems, site, &s.item.id, "network", "Network", network);
             }
         }
         if let Some(from_port_id) = s.item.from_port.as_deref() {
             if from_exists {
                 validate_link_port(
-                    diagnostics,
+                    problems,
                     &node_ports,
                     &mut port_bindings,
                     site,
@@ -1428,7 +1428,7 @@ fn validate_references(
         {
             if to_exists {
                 validate_link_port(
-                    diagnostics,
+                    problems,
                     &node_ports,
                     &mut port_bindings,
                     site,
@@ -1445,10 +1445,10 @@ fn validate_references(
 
     for s in &project.power_rails {
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
-            DiagSite::from_sourced(s),
+            ProblemSite::from_sourced(s),
             &s.item.id,
             s.item.owner.as_deref(),
             s.item.domain.as_deref(),
@@ -1456,9 +1456,9 @@ fn validate_references(
     }
 
     for s in &project.power_channels {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1470,7 +1470,7 @@ fn validate_references(
             && !node_ids.contains(s.item.source.as_str())
         {
             push_dangling(
-                diagnostics,
+                problems,
                 site,
                 &s.item.id,
                 "source",
@@ -1480,16 +1480,16 @@ fn validate_references(
         }
         for target in &s.item.targets {
             if !node_ids.contains(target.as_str()) {
-                push_dangling(diagnostics, site, &s.item.id, "targets", "Node", target);
+                push_dangling(problems, site, &s.item.id, "targets", "Node", target);
             }
         }
     }
 
     let mut allocated_functions: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for s in &project.function_allocations {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1499,7 +1499,7 @@ fn validate_references(
         );
         if !function_ids.contains(s.item.function.as_str()) {
             push_dangling(
-                diagnostics,
+                problems,
                 site,
                 &s.item.id,
                 "function",
@@ -1509,7 +1509,7 @@ fn validate_references(
         } else if let Some((first_alloc_id, first_file)) =
             allocated_functions.get(s.item.function.as_str())
         {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "duplicate_function_allocation".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -1527,7 +1527,7 @@ fn validate_references(
             );
         }
         if !node_ids.contains(s.item.node.as_str()) {
-            push_dangling(diagnostics, site, &s.item.id, "node", "Node", &s.item.node);
+            push_dangling(problems, site, &s.item.id, "node", "Node", &s.item.node);
         } else {
             let parts = node_partitions.get(s.item.node.as_str());
             match s.item.partition.as_deref() {
@@ -1535,7 +1535,7 @@ fn validate_references(
                     let valid = parts.is_some_and(|ps| ps.contains(partition));
                     if !valid {
                         push_dangling(
-                            diagnostics,
+                            problems,
                             site,
                             &s.item.id,
                             "partition",
@@ -1548,7 +1548,7 @@ fn validate_references(
                     if let Some(ps) = parts {
                         if !ps.is_empty() {
                             let available: Vec<&str> = ps.iter().copied().collect();
-                            diagnostics.push(Diagnostic {
+                            problems.push(Problem {
                                 code: "missing_compute_partition".to_string(),
                                 severity: Severity::Error,
                                 message: format!(
@@ -1569,9 +1569,9 @@ fn validate_references(
     }
 
     for s in &project.interface_routes {
-        let site = DiagSite::from_sourced(s);
+        let site = ProblemSite::from_sourced(s);
         check_owner_and_domain_refs(
-            diagnostics,
+            problems,
             &team_ids,
             &domain_ids,
             site,
@@ -1581,7 +1581,7 @@ fn validate_references(
         );
         if !interface_ids.contains(s.item.interface.as_str()) {
             push_dangling(
-                diagnostics,
+                problems,
                 site,
                 &s.item.id,
                 "interface",
@@ -1592,7 +1592,7 @@ fn validate_references(
         for hop in &s.item.path {
             if !network_ids.contains(hop.as_str()) && !link_ids.contains(hop.as_str()) {
                 push_dangling(
-                    diagnostics,
+                    problems,
                     site,
                     &s.item.id,
                     "path",
@@ -1619,7 +1619,7 @@ pub(crate) fn rule_severity(
 
 fn resolve_and_validate_owners(
     project: &LoadedProject,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> BTreeMap<String, String> {
     let resolver = OwnerResolver::from_project(project);
     let mut resolved = BTreeMap::new();
@@ -1631,11 +1631,11 @@ fn resolve_and_validate_owners(
                 .or_insert_with(|| team_id.to_string());
         }
         Err(OwnerResolutionIssue::UnknownExplicitOwner { .. }) => {
-            // Already reported as a blocking `dangling_reference` diagnostic in validate_references.
+            // Already reported as a blocking `dangling_reference` problem in validate_references.
         }
         Err(issue) => {
             if let Some(severity) = rule_severity(project, "unowned_element", Severity::Error) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "unowned_element".to_string(),
                     severity,
                     message: issue.describe(entity.id),
@@ -1650,13 +1650,13 @@ fn resolve_and_validate_owners(
     resolved
 }
 
-fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>) {
+fn validate_warnings(project: &LoadedProject, problems: &mut Vec<Problem>) {
     if let Some(severity) =
         rule_severity(project, "domain_missing_default_owner", Severity::Warning)
     {
         for s in &project.domains {
             if s.item.default_owner.is_none() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "domain_missing_default_owner".to_string(),
                     severity,
                     message: format!(
@@ -1683,7 +1683,7 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 continue;
             }
             if !allocated_fns.contains(s.item.id.as_str()) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "unallocated_function".to_string(),
                     severity,
                     message: format!(
@@ -1706,7 +1706,7 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 continue;
             }
             if s.item.producer_id().is_none() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "interface_missing_producer".to_string(),
                     severity,
                     message: format!(
@@ -1728,7 +1728,7 @@ fn validate_warnings(project: &LoadedProject, diagnostics: &mut Vec<Diagnostic>)
                 continue;
             }
             if s.item.consumers.is_empty() {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "interface_no_consumers".to_string(),
                     severity,
                     message: format!(
@@ -1764,10 +1764,10 @@ struct PortBinding<'a> {
 }
 
 fn validate_link_port<'a>(
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
     node_ports: &BTreeMap<&'a str, BTreeMap<&'a str, &'a CommunicationPort>>,
     port_bindings: &mut BTreeMap<(&'a str, &'a str), PortBinding<'a>>,
-    site: DiagSite<'a>,
+    site: ProblemSite<'a>,
     link: &'a Link,
     endpoint: LinkPortEndpoint<'a>,
 ) {
@@ -1777,7 +1777,7 @@ fn validate_link_port<'a>(
         .copied();
     match port_opt {
         None => push_dangling(
-            diagnostics,
+            problems,
             site,
             &link.id,
             endpoint.field,
@@ -1789,7 +1789,7 @@ fn validate_link_port<'a>(
                 (link.max_bandwidth_mbps, port.max_bandwidth_mbps)
             {
                 if link_bw.is_finite() && port_bw.is_finite() && link_bw > port_bw {
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: "port_bandwidth_mismatch".to_string(),
                         severity: Severity::Error,
                         message: format!(
@@ -1828,7 +1828,7 @@ fn validate_link_port<'a>(
                             link.id, endpoint.node_id, endpoint.port_id, other.link_id, other.file
                         ),
                     };
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: "port_conflict".to_string(),
                         severity: Severity::Error,
                         message: detail,

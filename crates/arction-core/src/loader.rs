@@ -1,5 +1,5 @@
 use crate::compute_budget::evaluate_compute_budget;
-use crate::diagnostics::{BudgetReport, CheckReport, Diagnostic, EntityCounts, Severity};
+use crate::problems::{BudgetReport, CheckReport, Problem, EntityCounts, Severity};
 use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
     AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
@@ -19,7 +19,7 @@ const MANIFEST_FILENAME: &str = "arction.yaml";
 pub struct LoadResult {
     pub project: Option<LoadedProject>,
     pub schema_version: u32,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 pub fn load_project(project_root: &Path) -> LoadResult {
@@ -36,17 +36,17 @@ pub(crate) fn load_project_with_layout_error(
     load_project_inner(project_root, true)
 }
 
-fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Diagnostic>)> {
+fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Problem>)> {
     let manifest: Manifest = serde_yaml_ng::from_str(content).map_err(|err| {
         (
             SUPPORTED_SCHEMA_VERSION,
-            Box::new(yaml_error_diagnostic(MANIFEST_FILENAME, &err)),
+            Box::new(yaml_error_problem(MANIFEST_FILENAME, &err)),
         )
     })?;
     if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
         return Err((
             manifest.schema_version,
-            Box::new(Diagnostic {
+            Box::new(Problem {
                 code: "invalid_schema_version".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -62,8 +62,8 @@ fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Diag
     Ok(manifest)
 }
 
-pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Diagnostic> {
-    parse_and_validate_manifest(content).map_err(|(_version, diag)| *diag)
+pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Problem> {
+    parse_and_validate_manifest(content).map_err(|(_version, problem)| *problem)
 }
 
 fn load_project_inner(
@@ -71,12 +71,12 @@ fn load_project_inner(
     include_layouts: bool,
 ) -> (LoadResult, Option<LayoutError>) {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
-    let mut diagnostics = Vec::new();
+    let mut problems = Vec::new();
 
     let manifest_content = match fs::read_to_string(&manifest_path) {
         Ok(content) => content,
         Err(err) => {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "manifest_not_found".to_string(),
                 severity: Severity::Error,
                 message: format!("failed to read {MANIFEST_FILENAME}: {err}"),
@@ -88,7 +88,7 @@ fn load_project_inner(
                 LoadResult {
                     project: None,
                     schema_version: SUPPORTED_SCHEMA_VERSION,
-                    diagnostics,
+                    problems,
                 },
                 None,
             );
@@ -97,13 +97,13 @@ fn load_project_inner(
 
     let manifest = match parse_and_validate_manifest(&manifest_content) {
         Ok(m) => m,
-        Err((schema_version, diag)) => {
-            diagnostics.push(*diag);
+        Err((schema_version, problem)) => {
+            problems.push(*problem);
             return (
                 LoadResult {
                     project: None,
                     schema_version,
-                    diagnostics,
+                    problems,
                 },
                 None,
             );
@@ -147,7 +147,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<TeamsFile>(project_root, &manifest.paths.teams, &mut diagnostics)
+        load_layer_files::<TeamsFile>(project_root, &manifest.paths.teams, &mut problems)
     {
         project
             .teams
@@ -158,7 +158,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<LogicalFile>(project_root, &manifest.paths.logical, &mut diagnostics)
+        load_layer_files::<LogicalFile>(project_root, &manifest.paths.logical, &mut problems)
     {
         project
             .functions
@@ -169,7 +169,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut diagnostics)
+        load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut problems)
     {
         let nodes = wrap_sourced(file.nodes, &rel, &spans.sections, "nodes");
         for (node_idx, node) in nodes.iter().enumerate() {
@@ -193,7 +193,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<NetworksFile>(project_root, &manifest.paths.networks, &mut diagnostics)
+        load_layer_files::<NetworksFile>(project_root, &manifest.paths.networks, &mut problems)
     {
         project
             .networks
@@ -204,7 +204,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<PowerFile>(project_root, &manifest.paths.power, &mut diagnostics)
+        load_layer_files::<PowerFile>(project_root, &manifest.paths.power, &mut problems)
     {
         project.power_rails.extend(wrap_sourced(
             file.power_rails,
@@ -223,7 +223,7 @@ fn load_project_inner(
     for (rel, file, spans) in load_layer_files::<AllocationsFile>(
         project_root,
         &manifest.paths.allocations,
-        &mut diagnostics,
+        &mut problems,
     ) {
         project.function_allocations.extend(wrap_sourced(
             file.function_allocations,
@@ -244,7 +244,7 @@ fn load_project_inner(
         match load_view_layouts(project_root) {
             Ok(layouts) => project.layouts = layouts,
             Err(err) => {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_layout_file".to_string(),
                     severity: Severity::Error,
                     message: err.to_string(),
@@ -261,7 +261,7 @@ fn load_project_inner(
         LoadResult {
             schema_version: manifest.schema_version,
             project: Some(project),
-            diagnostics,
+            problems,
         },
         layout_error,
     )
@@ -278,30 +278,30 @@ pub fn check_project(project_root: &Path) -> CheckReport {
             EntityCounts::default(),
             BTreeMap::new(),
             BudgetReport::default(),
-            loaded.diagnostics,
+            loaded.problems,
         );
     };
 
-    check_loaded_project(&project, loaded.schema_version, root_display, loaded.diagnostics)
+    check_loaded_project(&project, loaded.schema_version, root_display, loaded.problems)
 }
 
 pub fn check_loaded_project(
     project: &LoadedProject,
     schema_version: u32,
     root_display: String,
-    mut diagnostics: Vec<Diagnostic>,
+    mut problems: Vec<Problem>,
 ) -> CheckReport {
     let validation = validate_project(project);
-    diagnostics.extend(validation.diagnostics);
+    problems.extend(validation.problems);
 
     let network_budget = evaluate_network_budget(project);
-    diagnostics.extend(network_budget.diagnostics);
+    problems.extend(network_budget.problems);
 
     let power_budget = evaluate_power_budget(project);
-    diagnostics.extend(power_budget.diagnostics);
+    problems.extend(power_budget.problems);
 
     let compute_budget = evaluate_compute_budget(project);
-    diagnostics.extend(compute_budget.diagnostics);
+    problems.extend(compute_budget.problems);
 
     let counts = EntityCounts {
         teams: project.teams.len(),
@@ -327,7 +327,7 @@ pub fn check_loaded_project(
             power: power_budget.report,
             compute: compute_budget.report,
         },
-        diagnostics,
+        problems,
     )
 }
 
@@ -364,7 +364,7 @@ struct FileSpans {
 fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
     patterns: &StringOrVec,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Vec<(String, T, FileSpans)> {
     let mut matched_paths: BTreeSet<PathBuf> = BTreeSet::new();
     let normalized_root = strip_windows_verbatim_prefix(project_root);
@@ -372,7 +372,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
 
     for pattern in patterns.as_slice_vec() {
         if is_unsafe_relative_glob(pattern) {
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "invalid_glob_pattern".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -399,7 +399,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                         }
                         Ok(_) => {}
                         Err(err) => {
-                            diagnostics.push(Diagnostic {
+                            problems.push(Problem {
                                 code: "io_error".to_string(),
                                 severity: Severity::Error,
                                 message: format!(
@@ -414,7 +414,7 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                 }
             }
             Err(err) => {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "invalid_glob_pattern".to_string(),
                     severity: Severity::Error,
                     message: format!("invalid glob pattern '{pattern}': {err}"),
@@ -447,11 +447,11 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                         let spans = FileSpans { sections, partitions };
                         parsed_files.push((rel, parsed.unwrap_or_default(), spans));
                     }
-                    Err(err) => diagnostics.push(yaml_error_diagnostic(&rel, &err)),
+                    Err(err) => problems.push(yaml_error_problem(&rel, &err)),
                 }
             }
             Err(err) => {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "io_error".to_string(),
                     severity: Severity::Error,
                     message: format!("failed to read file '{rel}': {err}"),
@@ -476,9 +476,9 @@ pub(crate) fn normalize_rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn yaml_error_diagnostic(file: &str, err: &serde_yaml_ng::Error) -> Diagnostic {
+fn yaml_error_problem(file: &str, err: &serde_yaml_ng::Error) -> Problem {
     let line = err.location().map(|loc| loc.line());
-    Diagnostic {
+    Problem {
         code: "yaml_parse_error".to_string(),
         severity: Severity::Error,
         message: err.to_string(),

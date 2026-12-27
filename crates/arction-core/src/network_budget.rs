@@ -1,8 +1,8 @@
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
-use crate::diagnostics::{
-    BandwidthUtilization, CheckStatus, Diagnostic, NetworkBudgetReport, ResolvedInterfaceRoute,
+use crate::problems::{
+    BandwidthUtilization, CheckStatus, Problem, NetworkBudgetReport, ResolvedInterfaceRoute,
     RouteKind, Severity,
 };
 use crate::model::{
@@ -390,7 +390,7 @@ impl<'a> TopologyGraph<'a> {
                 }
             }
         }
-        // Keep physical evidence for diagnostics only. Never charge a rejected auto route.
+        // Keep physical evidence for problems only. Never charge a rejected auto route.
         if best.is_empty() {
             (physical, true)
         } else {
@@ -557,7 +557,7 @@ enum ExplicitRouteOutcome<'a> {
 
 pub struct NetworkBudgetOutput {
     pub report: NetworkBudgetReport,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 fn check_ethernet(
@@ -567,10 +567,10 @@ fn check_ethernet(
     queues: &[EthernetQueue],
     kind: &str,
     id: &str,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     let mut fail = |code: &str, problem: String| {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: code.into(),
             severity: Severity::Error,
             message: format!(
@@ -640,11 +640,11 @@ fn resolve_vlan(
     iface: &Sourced<Interface>,
     wires: &BTreeMap<&str, WireVlans>,
     links: &BTreeSet<&str>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Option<u16> {
     let declared = iface.item.vlan_id;
     let mut report = |code: &str, severity, problem: String| {
-        diagnostics.push(Diagnostic {
+        problems.push(Problem {
             code: code.into(),
             severity,
             message: format!("Interface '{}' {problem}", iface.item.id),
@@ -687,7 +687,7 @@ fn resolve_vlan(
             }
         }
     }
-    // Declared VIDs receive per-resource diagnostics from check_ethernet.
+    // Declared VIDs receive per-resource problems from check_ethernet.
     if declared.is_some() {
         return declared;
     }
@@ -721,7 +721,7 @@ fn resolve_vlan(
 }
 
 pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
-    let mut diagnostics = Vec::new();
+    let mut problems = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
     let graph = TopologyGraph::build(project);
@@ -831,7 +831,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if !seen_interfaces.insert(iface.item.id.as_str()) {
             continue;
         }
-        let Some(demand) = compute_interface_demand(iface, &mut diagnostics) else {
+        let Some(demand) = compute_interface_demand(iface, &mut problems) else {
             continue;
         };
 
@@ -859,7 +859,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                             route.item.id, iface.item.id
                         ),
                     };
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: "invalid_interface_route".to_string(),
                         severity: Severity::Error,
                         message,
@@ -886,7 +886,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
                 if remote_consumer_nodes.is_empty() {
                     for route in explicit_routes {
-                        diagnostics.push(Diagnostic {
+                        problems.push(Problem {
                             code: "invalid_interface_route".to_string(),
                             severity: Severity::Error,
                             message: if saw_intra {
@@ -928,7 +928,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                             }
                             ExplicitRouteOutcome::Invalid(message) => {
                                 explicit_failed = true;
-                                diagnostics.push(Diagnostic {
+                                problems.push(Problem {
                                     code: "invalid_interface_route".to_string(),
                                     severity: Severity::Error,
                                     message,
@@ -947,7 +947,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                     if !explicit_covered.insert(*dest_node) {
                                         dup = true;
                                         explicit_failed = true;
-                                        diagnostics.push(Diagnostic {
+                                        problems.push(Problem {
                                             code: "invalid_interface_route".to_string(),
                                             severity: Severity::Error,
                                             message: format!(
@@ -992,7 +992,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                     saw_inferred = !blocked;
                                 }
                                 PathResult::Ambiguous if blocked => {
-                                    diagnostics.push(Diagnostic {
+                                    problems.push(Problem {
                                         code: "vlan_unreachable".into(),
                                         severity: Severity::Error,
                                         message: format!("Interface '{}' has no VLAN-compatible path from '{p_node}' to '{c_node}'", iface.item.id),
@@ -1002,7 +1002,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                     });
                                 }
                                 PathResult::Ambiguous => {
-                                    diagnostics.push(Diagnostic {
+                                    problems.push(Problem {
                                         code: "ambiguous_network_path".to_string(),
                                         severity: Severity::Error,
                                         message: format!(
@@ -1015,7 +1015,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                     });
                                 }
                                 PathResult::Unreachable => {
-                                    diagnostics.push(Diagnostic {
+                                    problems.push(Problem {
                                         code: "unreachable_network_path".to_string(),
                                         severity: Severity::Error,
                                         message: format!(
@@ -1042,7 +1042,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             }
         };
 
-        let vlan_id = resolve_vlan(iface, &wires, &traversed_links, &mut diagnostics);
+        let vlan_id = resolve_vlan(iface, &wires, &traversed_links, &mut problems);
         for net_id in &traversed_networks {
             if let Some(eth) = networks.get(net_id) {
                 check_ethernet(
@@ -1052,7 +1052,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     eth.map_or(&[][..], |e| &e.queues),
                     "Network",
                     net_id,
-                    &mut diagnostics,
+                    &mut problems,
                 );
             }
         }
@@ -1070,7 +1070,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                         &eth.queues,
                         "Link",
                         link_id,
-                        &mut diagnostics,
+                        &mut problems,
                     );
                 }
                 for (node, port) in [
@@ -1090,7 +1090,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                 &eth.queues,
                                 "Port",
                                 &format!("{node}.{port}"),
-                                &mut diagnostics,
+                                &mut problems,
                             );
                         }
                     }
@@ -1142,7 +1142,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             line: s.span.map(|sp| sp.start_line),
             max_bandwidth_mbps: s.item.capacity_mbps(),
         };
-        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
+        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut problems);
         networks.insert(id.clone(), util);
     }
 
@@ -1160,7 +1160,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             line: s.span.map(|sp| sp.start_line),
             max_bandwidth_mbps: s.item.max_bandwidth_mbps,
         };
-        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut diagnostics);
+        let util = build_and_check_utilization(project, &spec, load, thresholds, &mut problems);
         links.insert(id.clone(), util);
     }
 
@@ -1172,7 +1172,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             links,
             routes,
         },
-        diagnostics,
+        problems,
     }
 }
 
@@ -1181,7 +1181,7 @@ fn build_and_check_utilization(
     spec: &ResourceSpec<'_>,
     load: BandwidthLoad,
     thresholds: Option<BudgetThresholds>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> BandwidthUtilization {
     let avg_mbps = load.avg_mbps;
     let peak_mbps = load.peak_mbps;
@@ -1211,7 +1211,7 @@ fn build_and_check_utilization(
                     resolve_zero_capacity_breach(project, warn_code, err_code)
                 {
                     status = severity_to_status(sev);
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: code.to_string(),
                         severity: sev,
                         message: format!(
@@ -1230,7 +1230,7 @@ fn build_and_check_utilization(
                     resolve_utilization_breach(project, max_pct, thresholds, warn_code, err_code)
                 {
                     status = severity_to_status(breach.severity);
-                    diagnostics.push(Diagnostic {
+                    problems.push(Problem {
                         code: breach.code.to_string(),
                         severity: breach.severity,
                         message: format!(
@@ -1260,12 +1260,12 @@ fn build_and_check_utilization(
 
 fn compute_interface_demand(
     sourced: &Sourced<Interface>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> Option<BandwidthDemand> {
     let iface = &sourced.item;
     let mut has_error = false;
-    let push_invalid_bw = |diagnostics: &mut Vec<Diagnostic>, message: String| {
-        diagnostics.push(Diagnostic {
+    let push_invalid_bw = |problems: &mut Vec<Problem>, message: String| {
+        problems.push(Problem {
             code: "invalid_interface_bandwidth".to_string(),
             severity: Severity::Error,
             message,
@@ -1284,7 +1284,7 @@ fn compute_interface_demand(
     if let Some(overhead) = iface.overhead_factor {
         if overhead.is_finite() && (0.0..1.0).contains(&overhead) {
             push_invalid_bw(
-                diagnostics,
+                problems,
                 format!(
                     "field 'overhead_factor' on Interface '{}' must be >= 1.0 (got {overhead})",
                     iface.id
@@ -1299,7 +1299,7 @@ fn compute_interface_demand(
     if let (Some(avg), Some(peak)) = (iface.avg_mbps, iface.peak_mbps) {
         if avg.is_finite() && avg >= 0.0 && peak.is_finite() && peak >= 0.0 && peak < avg {
             push_invalid_bw(
-                diagnostics,
+                problems,
                 format!(
                     "Interface '{}' has peak_mbps ({peak}) less than avg_mbps ({avg})",
                     iface.id
@@ -1317,7 +1317,7 @@ fn compute_interface_demand(
         InterfaceKind::Signal => {
             if has_avg_peak {
                 push_invalid_bw(
-                    diagnostics,
+                    problems,
                     format!(
                         "Signal Interface '{}' cannot declare Service fields 'avg_mbps'/'peak_mbps'; use 'payload_bytes'+'rate_hz' or 'bandwidth_mbps'",
                         iface.id
@@ -1327,7 +1327,7 @@ fn compute_interface_demand(
             }
             if iface.bandwidth_mbps.is_some() && has_payload_fields {
                 push_invalid_bw(
-                    diagnostics,
+                    problems,
                     format!(
                         "Signal Interface '{}' cannot combine 'bandwidth_mbps' with 'payload_bytes'/'rate_hz'/'overhead_factor'",
                         iface.id
@@ -1352,7 +1352,7 @@ fn compute_interface_demand(
                 }
                 (Some(_), None) | (None, Some(_)) => {
                     push_invalid_bw(
-                        diagnostics,
+                        problems,
                         format!(
                             "Signal Interface '{}' must specify both 'payload_bytes' and 'rate_hz' or an explicit 'bandwidth_mbps' field",
                             iface.id
@@ -1363,7 +1363,7 @@ fn compute_interface_demand(
                 (None, None) => {
                     if iface.overhead_factor.is_some() {
                         push_invalid_bw(
-                            diagnostics,
+                            problems,
                             format!(
                                 "Signal Interface '{}' cannot specify 'overhead_factor' without both 'payload_bytes' and 'rate_hz'",
                                 iface.id
@@ -1381,7 +1381,7 @@ fn compute_interface_demand(
         InterfaceKind::Service => {
             if has_payload_fields {
                 push_invalid_bw(
-                    diagnostics,
+                    problems,
                     format!(
                         "Service Interface '{}' cannot declare Signal fields 'payload_bytes'/'rate_hz'/'overhead_factor'; use 'avg_mbps'/'peak_mbps' or 'bandwidth_mbps'",
                         iface.id
@@ -1391,7 +1391,7 @@ fn compute_interface_demand(
             }
             if iface.bandwidth_mbps.is_some() && has_avg_peak {
                 push_invalid_bw(
-                    diagnostics,
+                    problems,
                     format!(
                         "Service Interface '{}' cannot combine 'bandwidth_mbps' with 'avg_mbps'/'peak_mbps'",
                         iface.id

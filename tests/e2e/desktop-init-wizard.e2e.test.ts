@@ -495,12 +495,12 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           ?.textContent?.includes("7 / 7"),
       );
 
-      // Step 7 (Zero Errors): collapse Details dock, click Milestone 7 -> reopens Details dock & reveals Diagnostics in Budget
+      // Step 7 (Zero Errors): collapse Details dock, click Milestone 7 -> reopens Details dock & reveals Problems in Budget
       const detailsBtn = page.getByRole("button", { name: "Details", exact: true });
       await detailsBtn.click();
       expect(await detailsBtn.getAttribute("aria-expanded")).toBe("false");
       await guide.getByTestId("setup-step-validation").click();
-      await page.getByTestId("diagnostics-section").waitFor({ state: "visible" });
+      await page.getByTestId("problems-section").waitFor({ state: "visible" });
       expect(await detailsBtn.getAttribute("aria-expanded")).toBe("true");
 
       // Verify arction-cli check passes with zero errors & zero warnings

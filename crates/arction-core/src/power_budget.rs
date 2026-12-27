@@ -2,8 +2,8 @@ use crate::budget_common::{
     compute_pct, resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status,
     worst_status, BudgetThresholds, THRESHOLD_EPSILON,
 };
-use crate::diagnostics::{
-    CheckStatus, Diagnostic, PowerBudgetReport, PowerChannelUtilization, PowerModeThresholds,
+use crate::problems::{
+    CheckStatus, Problem, PowerBudgetReport, PowerChannelUtilization, PowerModeThresholds,
     PowerModeUtilization, PowerRailUtilization, Severity,
 };
 use crate::model::{LoadedProject, Node, PowerChannel, PowerLimit, PowerRail, Sourced};
@@ -64,11 +64,11 @@ struct PowerModeEvalContext<'a> {
 
 pub struct PowerBudgetOutput {
     pub report: PowerBudgetReport,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
-    let mut diagnostics = Vec::new();
+    let mut problems = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.power_thresholds();
 
     let mut power_modes: Vec<String> = Vec::new();
@@ -144,7 +144,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
         }
     }
 
-    validate_share_ratio_totals(&nodes_by_id, &channels_by_id, &node_in_channels, &mut diagnostics);
+    validate_share_ratio_totals(&nodes_by_id, &channels_by_id, &node_in_channels, &mut problems);
 
     // Build node-to-node directed adjacency for cycle detection and topological sort
     let mut indegree: BTreeMap<&str, usize> =
@@ -164,7 +164,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
     }
 
     // Detect power distribution cycles deterministically via Tarjan's SCC
-    detect_power_cycles(&nodes_by_id, &channels_by_id, &node_adj, &mut diagnostics);
+    detect_power_cycles(&nodes_by_id, &channels_by_id, &node_adj, &mut problems);
 
     // Topological sort of acyclic nodes (Kahn's algorithm)
     let mut queue: VecDeque<&str> = indegree
@@ -187,7 +187,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
     }
 
     // Top-down voltage propagation & voltage-domain mismatch validation
-    let mut voltage = VoltageResolver::new(&nodes_by_id, &mut diagnostics);
+    let mut voltage = VoltageResolver::new(&nodes_by_id, &mut problems);
     let mut checked_channels: BTreeSet<&str> = BTreeSet::new();
 
     for (&rail_id, ch_ids) in &rail_channels {
@@ -305,7 +305,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
             let util =
-                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut diagnostics);
+                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut problems);
             overall_status = worst_status(overall_status, util.status);
             modes_map.insert(mode.clone(), util);
         }
@@ -361,7 +361,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
                 thresholds: valid_thresholds(mode_thresholds.get(mode)),
             };
             let util =
-                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut diagnostics);
+                evaluate_mode_utilization(project, &ctx, measurement, &limit, &mut problems);
             overall_status = worst_status(overall_status, util.status);
             modes_map.insert(mode.clone(), util);
         }
@@ -387,7 +387,7 @@ pub fn evaluate_power_budget(project: &LoadedProject) -> PowerBudgetOutput {
             rails: rail_reports,
             channels: channel_reports,
         },
-        diagnostics,
+        problems,
     }
 }
 
@@ -395,7 +395,7 @@ fn validate_share_ratio_totals<'a>(
     nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
     channels_by_id: &BTreeMap<&'a str, &'a Sourced<PowerChannel>>,
     node_in_channels: &BTreeMap<&'a str, Vec<&'a str>>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     for (&node_id, feeds) in node_in_channels {
         if feeds.len() <= 1 {
@@ -422,7 +422,7 @@ fn validate_share_ratio_totals<'a>(
         }
         if !has_invalid_ratio && total_share < 1.0 - THRESHOLD_EPSILON {
             if let Some(node) = nodes_by_id.get(node_id) {
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: "power_share_ratio_under_allocated".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -464,13 +464,13 @@ struct VoltageResolver<'a, 'd> {
     resolved_node_voltage: BTreeMap<&'a str, f64>,
     resolved_channel_voltage: BTreeMap<&'a str, f64>,
     inferred_node_voltages: BTreeMap<&'a str, Vec<(&'a str, f64)>>,
-    diagnostics: &'d mut Vec<Diagnostic>,
+    problems: &'d mut Vec<Problem>,
 }
 
 impl<'a, 'd> VoltageResolver<'a, 'd> {
     fn new(
         nodes_by_id: &'a BTreeMap<&'a str, &'a Sourced<Node>>,
-        diagnostics: &'d mut Vec<Diagnostic>,
+        problems: &'d mut Vec<Problem>,
     ) -> Self {
         let mut resolved_node_voltage = BTreeMap::new();
         for (&node_id, s) in nodes_by_id {
@@ -483,7 +483,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
             resolved_node_voltage,
             resolved_channel_voltage: BTreeMap::new(),
             inferred_node_voltages: BTreeMap::new(),
-            diagnostics,
+            problems,
         }
     }
 
@@ -502,7 +502,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
 
         if let (Some(v_src), Some(v_ch)) = (source_voltage, explicit_ch_v) {
             if (v_src - v_ch).abs() > VOLTAGE_EPSILON && ch.item.efficiency.is_none() {
-                self.diagnostics.push(Diagnostic {
+                self.problems.push(Problem {
                     code: "voltage_domain_mismatch".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -525,7 +525,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                 };
                 if let Some(v_tgt) = node.item.voltage_v.filter(|v| v.is_finite() && *v > 0.0) {
                     if (v_out - v_tgt).abs() > VOLTAGE_EPSILON {
-                        self.diagnostics.push(Diagnostic {
+                        self.problems.push(Problem {
                             code: "voltage_domain_mismatch".to_string(),
                             severity: Severity::Error,
                             message: format!(
@@ -563,7 +563,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                         .iter()
                         .map(|(ch_id, v)| format!("{ch_id} ({v}V)"))
                         .collect();
-                    self.diagnostics.push(Diagnostic {
+                    self.problems.push(Problem {
                         code: "voltage_domain_mismatch".to_string(),
                         severity: Severity::Error,
                         message: format!(
@@ -589,7 +589,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                         .is_some_and(|i| i.is_finite() && i >= 0.0)
             });
             if has_current_draw {
-                self.diagnostics.push(Diagnostic {
+                self.problems.push(Problem {
                     code: "missing_power_voltage".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -613,7 +613,7 @@ impl<'a, 'd> VoltageResolver<'a, 'd> {
                     .values()
                     .any(|l| l.max_current_a.is_some());
             if has_current_limit {
-                self.diagnostics.push(Diagnostic {
+                self.problems.push(Problem {
                     code: "missing_power_voltage".to_string(),
                     severity: Severity::Error,
                     message: format!(
@@ -693,7 +693,7 @@ fn detect_power_cycles<'a>(
     nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
     channels_by_id: &BTreeMap<&'a str, &'a Sourced<PowerChannel>>,
     node_adj: &BTreeMap<&'a str, Vec<(&'a str, &'a str)>>,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) {
     let mut state = TarjanState::new();
     for &node_id in nodes_by_id.keys() {
@@ -722,7 +722,7 @@ fn detect_power_cycles<'a>(
             let line = first_ch_sourced.and_then(|s| s.span.map(|sp| sp.start_line));
             let entity_id = first_ch.map(str::to_string);
             let ch_list: Vec<&str> = cycle_channels.into_iter().collect();
-            diagnostics.push(Diagnostic {
+            problems.push(Problem {
                 code: "power_topology_cycle".to_string(),
                 severity: Severity::Error,
                 message: format!(
@@ -802,7 +802,7 @@ fn evaluate_mode_utilization(
     ctx: &PowerModeEvalContext<'_>,
     measurement: PowerMeasurement,
     limit: &PowerLimit,
-    diagnostics: &mut Vec<Diagnostic>,
+    problems: &mut Vec<Problem>,
 ) -> PowerModeUtilization {
     let power_utilization_pct = compute_pct(measurement.power_w, limit.max_power_w);
     let current_utilization_pct = measurement
@@ -829,7 +829,7 @@ fn evaluate_mode_utilization(
         if zero_power_breach || zero_current_breach {
             if let Some((code, sev)) = resolve_zero_capacity_breach(project, warn_code, err_code) {
                 status = severity_to_status(sev);
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: code.to_string(),
                     severity: sev,
                     message: format!(
@@ -853,7 +853,7 @@ fn evaluate_mode_utilization(
             {
                 status = severity_to_status(breach.severity);
                 let limit_summary = format_limit_summary(measurement, limit);
-                diagnostics.push(Diagnostic {
+                problems.push(Problem {
                     code: breach.code.to_string(),
                     severity: breach.severity,
                     message: format!(

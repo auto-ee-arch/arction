@@ -206,6 +206,16 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     expect(vitestConfig).toContain("tests/e2e/**/*.e2e.test.ts");
   });
 
+  it("runs E2E with only the Arction checkout and no external example paths", () => {
+    const job = getJob(loadCiWorkflow(), "e2e");
+    const checkouts = job.steps?.filter(step => step.uses?.startsWith("actions/checkout@"));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts?.[0].with?.repository).toBeUndefined();
+    const run = job.steps?.find(step => step.run?.includes("pnpm test:e2e"));
+    expect(run?.env?.ARCTION_EXAMPLE2_DIR).toBeUndefined();
+    expect(run?.env?.ARCTION_EXAMPLE3_DIR).toBeUndefined();
+  });
+
   it("defines an independent Desktop CI job verifying Tauri v2 compilation, Clippy, and IPC tests on Linux and Windows", () => {
     const workflow = loadCiWorkflow();
     const desktopJob = getJob(workflow, "desktop");

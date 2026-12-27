@@ -3,7 +3,7 @@ import type {
   CheckStatus,
   ComputePartition,
   ComputeResources,
-  Diagnostic,
+  Problem,
   EntityKind,
   EntityLayer,
   NetworkTopology,
@@ -50,7 +50,7 @@ export type DesktopReloadEvent =
       kind: "reload_error";
       project_path: string;
       message: string;
-      diagnostics: Diagnostic[];
+      problems: Problem[];
       git_status: GitStatus;
       changed_paths: string[];
     };
@@ -173,7 +173,7 @@ export interface InitProjectPreview {
   target_dir: string;
   planned_files: string[];
   status: CheckStatus;
-  diagnostics: Diagnostic[];
+  problems: Problem[];
   conflicts: PathConflict[];
   can_create: boolean;
 }
@@ -182,7 +182,7 @@ export interface InitProjectOutcome {
   target_dir: string;
   created_files: string[];
   status: CheckStatus;
-  diagnostics: Diagnostic[];
+  problems: Problem[];
 }
 
 export interface InitProjectResponse {
@@ -245,12 +245,12 @@ export interface ProjectFileWriteResponse {
 export interface DesktopCommandError {
   code: DesktopErrorCode;
   message: string;
-  diagnostics?: Diagnostic[];
+  problems?: Problem[];
 }
 
 export interface DesktopErrorDisplay {
   message: string;
-  diagnostics: Diagnostic[];
+  problems: Problem[];
 }
 
 interface Team {
@@ -412,17 +412,17 @@ export function formatDesktopError(err: unknown): DesktopErrorDisplay {
     if (typeof obj.message === "string" && obj.message.trim().length > 0) {
       return {
         message: obj.message,
-        diagnostics: Array.isArray(obj.diagnostics) ? obj.diagnostics : [],
+        problems: Array.isArray(obj.problems) ? obj.problems : [],
       };
     }
   }
   if (err instanceof Error) {
-    return { message: err.message, diagnostics: [] };
+    return { message: err.message, problems: [] };
   }
   if (typeof err === "string" && err.trim().length > 0) {
-    return { message: err, diagnostics: [] };
+    return { message: err, problems: [] };
   }
-  return { message: "Unexpected desktop IPC error", diagnostics: [] };
+  return { message: "Unexpected desktop IPC error", problems: [] };
 }
 
 export function createTauriBackend(): DesktopBackend {

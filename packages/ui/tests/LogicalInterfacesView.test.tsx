@@ -71,8 +71,8 @@ function createLogicalFixture() {
     },
   };
 
-  // Mark fn-hmi unallocated diagnostic
-  model.diagnostics.push({
+  // Mark fn-hmi unallocated problem
+  model.problems.push({
     code: "unallocated_function",
     severity: "warning",
     message: "LogicalFunction 'fn-hmi' is not allocated to any Node",
@@ -156,7 +156,7 @@ describe("Logical Interfaces View (React Flow + ELKjs)", () => {
     expect(perception?.data.status).toBe("warning");
     expect(perception?.data.hostLabel).toContain("part-adas-soc");
 
-    // Unallocated function reflects its diagnostic warning, Unallocated host label, and full compute demand including flash_mb
+    // Unallocated function reflects its problem warning, Unallocated host label, and full compute demand including flash_mb
     const hmi = run1.nodes.find((n) => n.id === "fn-hmi");
     expect(hmi?.data.status).toBe("warning");
     expect(hmi?.data.hostLabel).toBe("Unallocated");

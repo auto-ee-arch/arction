@@ -48,7 +48,7 @@ export function App({ backend }: AppProps) {
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
-  const [diagnosticsRevealRequest, setDiagnosticsRevealRequest] = useState(0);
+  const [problemsRevealRequest, setProblemsRevealRequest] = useState(0);
 
   const project = useDesktopProject({
     backend: resolvedBackend,
@@ -57,7 +57,7 @@ export function App({ backend }: AppProps) {
       setSelectedPowerMode(null);
       setEntityDraft(null);
       setYamlJumpRequest(0);
-      setDiagnosticsRevealRequest(0);
+      setProblemsRevealRequest(0);
       setSetupGuideOpen(
         shouldAutoOpenSetupGuide(
           openedSnapshot.project_path,
@@ -127,8 +127,8 @@ export function App({ backend }: AppProps) {
       if (kind) {
         setEntityDraft({ kind });
       } else {
-        // Step 7 (Model Validation): reveal the right Details dock, switch to Budget, and scroll to Diagnostics
-        setDiagnosticsRevealRequest((seq) => seq + 1);
+        // Step 7 (Model Validation): reveal the right Details dock, switch to Budget, and scroll to Problems
+        setProblemsRevealRequest((seq) => seq + 1);
       }
     },
     [],
@@ -345,7 +345,7 @@ export function App({ backend }: AppProps) {
         }
         selectedEntityId={selectedEntityId}
         onSelectedEntityChange={setSelectedEntityId}
-        revealDiagnosticsRequest={diagnosticsRevealRequest}
+        revealProblemsRequest={problemsRevealRequest}
         renderViewToolbarActions={renderViewToolbarActions}
         renderInspectorAuthoring={renderInspectorAuthoring}
         onSaveNodeLayouts={(view, updates) =>

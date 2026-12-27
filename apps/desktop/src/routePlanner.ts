@@ -28,7 +28,7 @@ export function endpoints(model: Model, id: string) {
 export function defaultInterface(bundle: PagesModelBundle) {
   const m = bundle.model;
   const cross = m.interfaces.filter(i => endpoints(m, i.id).group === "cross");
-  return cross.find(i => bundle.diagnostics.some(d => d.entity_id === i.id && d.code === "ambiguous_network_path"))
+  return cross.find(i => bundle.problems.some(d => d.entity_id === i.id && d.code === "ambiguous_network_path"))
     ?? cross.find(i => {
       const plan = planRoute(m, {interface: i.id});
       return plan.targets.some(t => !plan.covered.has(t));

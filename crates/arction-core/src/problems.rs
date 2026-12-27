@@ -9,7 +9,7 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Diagnostic {
+pub struct Problem {
     pub code: String,
     pub severity: Severity,
     pub message: String,
@@ -190,11 +190,11 @@ pub struct CheckReport {
     pub summary: CheckSummary,
     pub resolved_owners: BTreeMap<String, String>,
     pub budgets: BudgetReport,
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
-pub(crate) fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
-    diagnostics.sort_by(|a, b| {
+pub(crate) fn sort_problems(problems: &mut [Problem]) {
+    problems.sort_by(|a, b| {
         (
             a.severity,
             a.file.as_deref().unwrap_or(""),
@@ -214,10 +214,10 @@ pub(crate) fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
     });
 }
 
-pub(crate) fn status_from_diagnostics(diagnostics: &[Diagnostic]) -> CheckStatus {
-    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+pub(crate) fn status_from_problems(problems: &[Problem]) -> CheckStatus {
+    if problems.iter().any(|d| d.severity == Severity::Error) {
         CheckStatus::Error
-    } else if diagnostics.iter().any(|d| d.severity == Severity::Warning) {
+    } else if problems.iter().any(|d| d.severity == Severity::Warning) {
         CheckStatus::Warning
     } else {
         CheckStatus::Ok
@@ -231,20 +231,20 @@ impl CheckReport {
         entities: EntityCounts,
         resolved_owners: BTreeMap<String, String>,
         budgets: BudgetReport,
-        mut diagnostics: Vec<Diagnostic>,
+        mut problems: Vec<Problem>,
     ) -> Self {
-        sort_diagnostics(&mut diagnostics);
+        sort_problems(&mut problems);
 
-        let errors = diagnostics
+        let errors = problems
             .iter()
             .filter(|d| d.severity == Severity::Error)
             .count();
-        let warnings = diagnostics
+        let warnings = problems
             .iter()
             .filter(|d| d.severity == Severity::Warning)
             .count();
 
-        let status = status_from_diagnostics(&diagnostics);
+        let status = status_from_problems(&problems);
 
         Self {
             schema_version,
@@ -257,7 +257,7 @@ impl CheckReport {
             },
             resolved_owners,
             budgets,
-            diagnostics,
+            problems,
         }
     }
 }

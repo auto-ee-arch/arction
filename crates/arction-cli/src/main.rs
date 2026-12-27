@@ -370,21 +370,21 @@ fn print_human_report(report: &CheckReport) {
     };
 
     println!(
-        "{status_label}: {} errors, {} warnings ({})",
+        "{status_label}: Problems ({} errors, {} warnings) — {}",
         report.summary.errors, report.summary.warnings, report.project_root
     );
 
-    for diag in &report.diagnostics {
-        let sev = match diag.severity {
+    for problem in &report.problems {
+        let sev = match problem.severity {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        let location = match (&diag.file, diag.line) {
+        let location = match (&problem.file, problem.line) {
             (Some(file), Some(line)) => format!("{file}:{line}"),
             (Some(file), None) => file.clone(),
             (None, _) => "<project>".to_string(),
         };
-        let entity_suffix = diag
+        let entity_suffix = problem
             .entity_id
             .as_deref()
             .map(|id| format!(" [{id}]"))
@@ -392,7 +392,7 @@ fn print_human_report(report: &CheckReport) {
 
         println!(
             "  {sev}[{}]: {location}{entity_suffix}: {}",
-            diag.code, diag.message
+            problem.code, problem.message
         );
     }
 

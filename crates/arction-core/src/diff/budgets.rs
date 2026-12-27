@@ -3,7 +3,7 @@ use super::{
     ComputeBudgetDelta, ComputeResourceKind, NetworkBudgetDelta, NetworkResourceKind,
     PowerBudgetDelta, PowerResourceKind,
 };
-use crate::diagnostics::{
+use crate::problems::{
     BandwidthUtilization, BudgetReport, ComputeBudgetReport, ComputeDimensionUtilization,
     NetworkBudgetReport, PowerBudgetReport, PowerModeUtilization,
 };

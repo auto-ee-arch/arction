@@ -13,6 +13,7 @@ import {
   startIpcBridge as startSharedIpcBridge,
 } from "./desktopHelpers";
 import {
+  budgetWarningProjects,
   buildCli,
   fixtureRoot,
   requireExample2Dir,
@@ -110,6 +111,28 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   afterAll(async () => {
     if (browser) {
       await browser.close();
+    }
+  });
+
+  it.each(budgetWarningProjects())("shows both budget warnings as Problems in $name offline", async ({ project }) => {
+    const bridge = startIpcBridge();
+    const session = await openOfflineDesktopSession(browser, bridge);
+    try {
+      const { page } = session;
+      await page.getByLabel("Architecture Project Path").fill(project);
+      await page.getByText("Open Path").click();
+      const problems = page.getByTestId("problems-section");
+      await problems.getByRole("heading", { name: "Problems (2)" }).waitFor();
+      await problems.getByText("compute_partition_budget_warning").waitFor();
+      await problems.getByText("network_budget_warning").click();
+      const inspector = page.getByTestId("entity-inspector");
+      await inspector.getByRole("heading", { name: "Problems (1)" }).waitFor();
+      expect(await inspector.textContent()).toContain("net-canfd-front");
+      session.assertCleanOffline();
+    } finally {
+      await session.context.close();
+      await session.server.close();
+      await bridge.closeAndCheckOffline();
     }
   });
 
@@ -394,11 +417,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
       // Rules-only edit transitions validation status without touching entities or budgets.
       const reload = () => page.getByLabel("Project actions").selectOption("reload");
-      const diagnostics = page.getByTestId("diagnostics-section");
-      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      const problems = page.getByTestId("problems-section");
+      await problems.getByText("No validation errors or warnings.").waitFor();
       fs.writeFileSync(manifestPath, manifest.replace("function: off", "function: error"));
       await reload();
-      await diagnostics.getByText("unallocated_function").waitFor();
+      await problems.getByText("unallocated_function").waitFor();
       expect(await page.getByTestId("summary-error-count").textContent()).toBe("1");
       await page.getByRole("button", { name: "Local Impact Preview" }).click();
       const rulesPreview = page.getByRole("dialog", { name: "Local Impact Preview" });
@@ -407,7 +430,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await rulesPreview.getByRole("button", { name: "Close" }).click();
       fs.writeFileSync(manifestPath, manifest);
       await reload();
-      await diagnostics.getByText("No validation errors or warnings.").waitFor();
+      await problems.getByText("No validation errors or warnings.").waitFor();
       expect(await page.getByTestId("summary-error-count").textContent()).toBe("0");
 
       // Modify an interface via the form and inspect Local Impact Preview across branches
@@ -962,7 +985,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(await diagChip.textContent()).toContain("DIAG0");
       expect(await diagChip.textContent()).toContain("100BASE-TX");
 
-      // 3) BudgetDashboard merges non-threshold diagnostics (voltage_domain_mismatch -> error)
+      // 3) BudgetDashboard merges non-threshold problems (voltage_domain_mismatch -> error)
       const dashboard = page.getByTestId("budget-dashboard");
       await dashboard.getByTestId("budget-power-section").locator("summary").click();
       const mismatchRow = dashboard.locator('[data-entity-id="ch-ccu-mismatch"]');
@@ -1169,9 +1192,9 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByText("Open Path").click();
       await page.getByRole("heading", { name: "Minimal Zonal E/E Fixture" }).waitFor();
 
-      // Confirm ambiguous_network_path diagnostic is present initially
-      const diagnostics = page.getByTestId("diagnostics-section");
-      await diagnostics.getByText("ambiguous_network_path").waitFor();
+      // Confirm ambiguous_network_path problem is present initially
+      const problems = page.getByTestId("problems-section");
+      await problems.getByText("ambiguous_network_path").waitFor();
 
       // 1) Resolve ambiguous_network_path via Allocation & Load -> + Add InterfaceRoute ordered path selector
       await page.getByRole("tab", { name: "Allocation & Load" }).click();

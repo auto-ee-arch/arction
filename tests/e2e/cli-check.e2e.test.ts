@@ -1,12 +1,33 @@
 import { execFileSync } from "node:child_process";
 import { beforeAll, describe, expect, it } from "vitest";
-import { buildCli, fixtureRoot, workspaceRoot } from "./helpers";
+import { budgetWarningProjects, buildCli, fixtureRoot, workspaceRoot } from "./helpers";
 
 describe("arction-cli check E2E", () => {
   let bin: string;
 
   beforeAll(() => {
     bin = buildCli();
+  });
+
+  it.each(budgetWarningProjects())("reports both budget warnings as non-blocking Problems in $name", ({ project }) => {
+    const report = JSON.parse(execFileSync(bin, ["check", project, "--format", "json"], {
+      encoding: "utf-8",
+    }));
+    expect(report).toMatchObject({
+      status: "warning",
+      summary: { errors: 0, warnings: 2 },
+      problems: expect.arrayContaining([
+        expect.objectContaining({
+          code: "network_budget_warning", entity_id: "net-canfd-front", severity: "warning",
+        }),
+        expect.objectContaining({
+          code: "compute_partition_budget_warning", entity_id: "part-adas-soc", severity: "warning",
+        }),
+      ]),
+    });
+    expect(report.problems).toHaveLength(2);
+    expect(execFileSync(bin, ["check", project], { encoding: "utf-8" }))
+      .toContain("Problems (0 errors, 2 warnings)");
   });
 
   it("validates the shared minimal Architecture Project fixture in JSON mode", () => {
@@ -20,7 +41,7 @@ describe("arction-cli check E2E", () => {
       status: string;
       summary: { errors: number; warnings: number };
       resolved_owners: Record<string, string>;
-      diagnostics: unknown[];
+      problems: unknown[];
     };
 
     expect(report.schema_version).toBe(1);
@@ -29,6 +50,6 @@ describe("arction-cli check E2E", () => {
     expect(report.summary.warnings).toBe(0);
     expect(report.resolved_owners["fn-perception"]).toBe("team-adas");
     expect(report.resolved_owners["node-ccu"]).toBe("team-platform");
-    expect(report.diagnostics).toEqual([]);
+    expect(report.problems).toEqual([]);
   });
 });

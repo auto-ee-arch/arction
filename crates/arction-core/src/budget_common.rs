@@ -1,4 +1,4 @@
-use crate::diagnostics::{CheckStatus, Severity};
+use crate::problems::{CheckStatus, Severity};
 use crate::model::LoadedProject;
 use crate::validator::rule_severity;
 

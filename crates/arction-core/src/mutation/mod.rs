@@ -6,7 +6,7 @@ pub use paths::{default_target_file, validate_project_yaml_content, validate_pro
 pub(crate) use diff::prune_empty_defaults;
 pub(crate) use verify::check_no_forbidden_visual_keys_in_value;
 
-use crate::diagnostics::Diagnostic;
+use crate::problems::Problem;
 use crate::loader::load_project;
 use crate::model::{
     Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link, LogicalFunction,
@@ -165,7 +165,7 @@ pub struct DeleteOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationError {
-    ProjectLoadFailed(Vec<Diagnostic>),
+    ProjectLoadFailed(Vec<Problem>),
     EntityNotFound {
         entity_id: String,
     },
@@ -197,11 +197,11 @@ pub enum MutationError {
 impl fmt::Display for MutationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ProjectLoadFailed(diags) => {
+            Self::ProjectLoadFailed(problems) => {
                 write!(
                     f,
-                    "failed to load Architecture Project ({} diagnostics)",
-                    diags.len()
+                    "failed to load Architecture Project ({} problems)",
+                    problems.len()
                 )
             }
             Self::EntityNotFound { entity_id } => {
@@ -299,7 +299,7 @@ pub fn create_entity_observed(
     let normalized_rel = validate_target_file_path(target_file)?;
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
-        return Err(MutationError::ProjectLoadFailed(loaded.diagnostics));
+        return Err(MutationError::ProjectLoadFailed(loaded.problems));
     };
 
     if entity.id().trim().is_empty() {
@@ -373,7 +373,7 @@ pub fn delete_entity_observed(
 ) -> Result<DeleteOutcome, MutationError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
-        return Err(MutationError::ProjectLoadFailed(loaded.diagnostics));
+        return Err(MutationError::ProjectLoadFailed(loaded.problems));
     };
 
     let located = find_entity_by_id(&project, entity_id)?;
@@ -438,7 +438,7 @@ pub fn patch_entity_observed(
 
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
-        return Err(MutationError::ProjectLoadFailed(loaded.diagnostics));
+        return Err(MutationError::ProjectLoadFailed(loaded.problems));
     };
 
     let located = find_entity_by_id(&project, entity_id)?;
@@ -561,7 +561,7 @@ pub fn update_entity_observed(
 ) -> Result<MutationOutcome, MutationError> {
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
-        return Err(MutationError::ProjectLoadFailed(loaded.diagnostics));
+        return Err(MutationError::ProjectLoadFailed(loaded.problems));
     };
 
     let located = find_entity_by_kind_and_id(&project, entity.kind(), entity.id())?;

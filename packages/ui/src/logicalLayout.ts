@@ -9,7 +9,7 @@ import {
   type ScopeCriteria,
 } from "./search";
 import {
-  getDiagnosticStatus,
+  getProblemStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
   isActiveTraceRole,
@@ -146,7 +146,7 @@ export function buildLogicalGraph(
 
     const owner = resolveEntityOwner(iface, bundle);
     const route = bundle.budgets.network.routes[iface.id];
-    let status: CheckStatus = getDiagnosticStatus(bundle, iface.id);
+    let status: CheckStatus = getProblemStatus(bundle, iface.id);
     if (route) {
       for (const netId of route.traversed_networks) {
         status = worstStatus(status, bundle.budgets.network.networks[netId]?.status);
@@ -260,7 +260,7 @@ function buildLogicalNodes(
     const hostStatus = alloc?.partition
       ? hostBudget?.partitions[alloc.partition]?.status
       : hostBudget?.status;
-    const status = worstStatus(getDiagnosticStatus(bundle, fn.id), hostStatus);
+    const status = worstStatus(getProblemStatus(bundle, fn.id), hostStatus);
     const demandSummary = formatComputeDemand(fn.compute_demand);
     const estimatedHeight =
       DEFAULT_FUNCTION_HEIGHT +

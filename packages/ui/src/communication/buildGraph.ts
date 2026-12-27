@@ -6,7 +6,7 @@ import {
   type ScopeCriteria,
 } from "../search";
 import {
-  getDiagnosticStatus,
+  getProblemStatus,
   getEdgeTraceRole,
   getEntityTraceRole,
   isActiveTraceRole,
@@ -260,7 +260,7 @@ function collectFilteredEdgesAndVertices(
     const util = bundle.budgets.network.links[link.id];
     const status: CheckStatus = worstStatus(
       util?.status,
-      getDiagnosticStatus(bundle, link.id),
+      getProblemStatus(bundle, link.id),
     );
     const stroke = baseEdgeStrokeColor(status, linkKind);
     const strokeWidth = baseEdgeStrokeWidth(status, linkKind);
@@ -508,7 +508,7 @@ function buildNetworkFlowNodes(
     const netUtil = bundle.budgets.network.networks[net.id];
     const status: CheckStatus = worstStatus(
       netUtil?.status,
-      getDiagnosticStatus(bundle, net.id),
+      getProblemStatus(bundle, net.id),
     );
     const isContainer = topology === "switched" && childSwitchIds.length > 0;
 
@@ -570,7 +570,7 @@ function buildNetworkFlowNodes(
         const computeUtil = bundle.budgets.compute.nodes[swId];
         const swStatus: CheckStatus = worstStatus(
           computeUtil?.status,
-          getDiagnosticStatus(bundle, swId),
+          getProblemStatus(bundle, swId),
         );
         const swPorts = portsByNode.get(swId) ?? [];
         const swHeight = childHeights[i];
@@ -723,7 +723,7 @@ function buildIntegratedHostNodes(
         ? worstStatus(
             ...swNets.flatMap((netId) => [
               bundle.budgets.network.networks[netId]?.status,
-              getDiagnosticStatus(bundle, netId),
+              getProblemStatus(bundle, netId),
             ]),
           )
         : undefined;
@@ -805,7 +805,7 @@ function buildIntegratedHostNodes(
     const swCompute = bundle.budgets.compute.nodes[spec.swNode.id];
     const swStatus: CheckStatus = worstStatus(
       swCompute?.status,
-      getDiagnosticStatus(bundle, spec.swNode.id),
+      getProblemStatus(bundle, spec.swNode.id),
       spec.hostedNetworkStatus,
     );
 
@@ -874,7 +874,7 @@ function buildHardwareFlowNodes(
     const computeUtil = bundle.budgets.compute.nodes[node.id];
     const status: CheckStatus = worstStatus(
       computeUtil?.status,
-      getDiagnosticStatus(bundle, node.id),
+      getProblemStatus(bundle, node.id),
     );
     const hostedSwitchIds = integratedSwitchesByHost.get(node.id) ?? [];
     const nodePorts = portsByNode.get(node.id) ?? [];

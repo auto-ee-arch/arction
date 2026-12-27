@@ -10,7 +10,7 @@ pub use authoring::{
 
 use arction_core::{
     build_pages_bundle, init_project as core_init_project, load_view_layout_files,
-    preview_init_project as core_preview_init_project, BuildPagesError, Diagnostic,
+    preview_init_project as core_preview_init_project, BuildPagesError, Problem,
     InitProjectError, InitProjectOutcome, InitProjectPreview, InitProjectRequest, PagesModelBundle,
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub enum DesktopReloadEvent {
     ReloadError {
         project_path: String,
         message: String,
-        diagnostics: Vec<Diagnostic>,
+        problems: Vec<Problem>,
         git_status: GitStatus,
         changed_paths: Vec<String>,
     },
@@ -87,7 +87,7 @@ pub struct DesktopCommandError {
     pub code: DesktopErrorCode,
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub diagnostics: Vec<Diagnostic>,
+    pub problems: Vec<Problem>,
 }
 
 impl DesktopCommandError {
@@ -95,19 +95,19 @@ impl DesktopCommandError {
         Self {
             code,
             message: message.into(),
-            diagnostics: Vec::new(),
+            problems: Vec::new(),
         }
     }
 
-    pub fn with_diagnostics(
+    pub fn with_problems(
         code: DesktopErrorCode,
         message: impl Into<String>,
-        diagnostics: Vec<Diagnostic>,
+        problems: Vec<Problem>,
     ) -> Self {
         Self {
             code,
             message: message.into(),
-            diagnostics,
+            problems,
         }
     }
 }
@@ -301,12 +301,12 @@ fn canonicalize_project_dir(raw_path: &str) -> Result<PathBuf, DesktopCommandErr
 
 fn map_bundle_error(err: BuildPagesError) -> DesktopCommandError {
     match err {
-        BuildPagesError::LoadFailed(diagnostics) => {
-            let message = BuildPagesError::LoadFailed(diagnostics.clone()).to_string();
-            DesktopCommandError::with_diagnostics(
+        BuildPagesError::LoadFailed(problems) => {
+            let message = BuildPagesError::LoadFailed(problems.clone()).to_string();
+            DesktopCommandError::with_problems(
                 DesktopErrorCode::ProjectLoadFailed,
                 message,
-                diagnostics,
+                problems,
             )
         }
         BuildPagesError::LayoutError { file, message } => DesktopCommandError::new(
@@ -323,10 +323,10 @@ fn map_init_project_error(err: InitProjectError) -> DesktopCommandError {
         InitProjectError::InvalidTargetDir { .. } => {
             DesktopCommandError::new(DesktopErrorCode::InvalidProjectPath, message)
         }
-        InitProjectError::ValidationFailed(diagnostics) => DesktopCommandError::with_diagnostics(
+        InitProjectError::ValidationFailed(problems) => DesktopCommandError::with_problems(
             DesktopErrorCode::InitProjectFailed,
             message,
-            diagnostics,
+            problems,
         ),
         InitProjectError::PathConflicts(_) | InitProjectError::Io { .. } => {
             DesktopCommandError::new(DesktopErrorCode::InitProjectFailed, message)

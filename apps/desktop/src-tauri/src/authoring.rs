@@ -123,12 +123,12 @@ fn map_layout_error(err: LayoutError) -> DesktopCommandError {
 
 pub fn map_mutation_error(err: MutationError) -> DesktopCommandError {
     match err {
-        MutationError::ProjectLoadFailed(diagnostics) => {
-            let message = MutationError::ProjectLoadFailed(diagnostics.clone()).to_string();
-            DesktopCommandError::with_diagnostics(
+        MutationError::ProjectLoadFailed(problems) => {
+            let message = MutationError::ProjectLoadFailed(problems.clone()).to_string();
+            DesktopCommandError::with_problems(
                 DesktopErrorCode::MutationError,
                 message,
-                diagnostics,
+                problems,
             )
         }
         other => DesktopCommandError::new(DesktopErrorCode::MutationError, other.to_string()),
@@ -174,7 +174,7 @@ fn load_node_for_update(
     let loaded = load_project(project_root);
     let Some(project) = loaded.project else {
         return Err(map_mutation_error(MutationError::ProjectLoadFailed(
-            loaded.diagnostics,
+            loaded.problems,
         )));
     };
     let Some(sourced_node) = project.nodes.iter().find(|n| n.item.id == node_id) else {
@@ -346,7 +346,7 @@ pub fn create_project_entity(
             let loaded = load_project(project_root);
             let Some(project) = loaded.project else {
                 return Err(map_mutation_error(MutationError::ProjectLoadFailed(
-                    loaded.diagnostics,
+                    loaded.problems,
                 )));
             };
             default_target_file(&project, kind).map_err(map_mutation_error)?
@@ -411,11 +411,11 @@ pub fn read_project_yaml_file(
 }
 
 fn validate_manifest_content(content: &str) -> Result<(), DesktopCommandError> {
-    validate_manifest_yaml(content).map(|_| ()).map_err(|diag| {
-        DesktopCommandError::with_diagnostics(
+    validate_manifest_yaml(content).map(|_| ()).map_err(|problem| {
+        DesktopCommandError::with_problems(
             DesktopErrorCode::ProjectLoadFailed,
-            format!("failed to load Architecture Project: arction.yaml: {}", diag.message),
-            vec![diag],
+            format!("failed to load Architecture Project: arction.yaml: {}", problem.message),
+            vec![problem],
         )
     })
 }

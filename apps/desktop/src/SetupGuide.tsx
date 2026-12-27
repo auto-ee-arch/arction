@@ -175,7 +175,7 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       id: "validation",
       stepNumber: 7,
       title: "Model Validation",
-      summary: `${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
+      summary: `Problems (${bundle.problems.length}) · ${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
       done: zeroErrors,
     },
   ];
@@ -208,6 +208,7 @@ export function SetupGuide({
   const next = milestones.find(m => !m.done);
   const completedCount = milestones.filter((m) => m.done).length;
   const counts = <>
+    Problems ({model.problems.length}) ·{" "}
     <span className={model.summary.errors ? "arction-badge--error" : ""}>{model.summary.errors} Errors</span>
     {" · "}
     <span className={model.summary.warnings ? "arction-badge--warning" : ""}>{model.summary.warnings} Warnings</span>

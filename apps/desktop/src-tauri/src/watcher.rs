@@ -306,7 +306,7 @@ fn emit_reload<R: Runtime>(
         Err(err) => DesktopReloadEvent::ReloadError {
             project_path: project_root.to_string_lossy().into_owned(),
             message: err.message,
-            diagnostics: err.diagnostics,
+            problems: err.problems,
             git_status: read_git_status(project_root),
             changed_paths,
         },

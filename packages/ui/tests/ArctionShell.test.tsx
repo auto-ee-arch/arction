@@ -24,7 +24,7 @@ describe("ArctionShell", () => {
 
   it("renders loaded model in strict readonly mode with Budget dashboard matching model.json", () => {
     const model = createFixtureBundle();
-    // Add an unbounded healthy link, a watt-limited power mode, and two diagnostics sharing code+entity_id
+    // Add an unbounded healthy link, a watt-limited power mode, and two problems sharing code+entity_id
     model.budgets.network.links["link-unbounded-tap"] = {
       id: "link-unbounded-tap",
       avg_mbps: 1.2,
@@ -37,7 +37,7 @@ describe("ArctionShell", () => {
     };
     model.budgets.power.rails["rail-12v"].modes.normal.max_power_w = 120;
     model.budgets.power.channels["ch-ccu"].modes.normal.max_power_w = 100;
-    model.diagnostics.push({
+    model.problems.push({
       code: "compute_partition_budget_warning",
       severity: "warning",
       message: "ComputePartition 'part-adas-soc' cpu_cores exceeds warning threshold",
@@ -49,7 +49,7 @@ describe("ArctionShell", () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     render(<ArctionShell mode="readonly" model={model} />);
 
-    // No duplicate React key warnings for same-entity, same-code diagnostics
+    // No duplicate React key warnings for same-entity, same-code problems
     expect(consoleErrorSpy).not.toHaveBeenCalled();
 
     // Project header and strict read-only enforcement (zero edit/save controls)
@@ -172,9 +172,9 @@ describe("ArctionShell", () => {
     expect(results.querySelector('[data-explorer-layer="allocation"]')).toBeNull();
   });
 
-  it("merges non-threshold diagnostics into BudgetDashboard badges for PowerRail, PowerChannel, Network, Link, Node, and ComputePartition", () => {
+  it("merges non-threshold problems into BudgetDashboard badges for PowerRail, PowerChannel, Network, Link, Node, and ComputePartition", () => {
     const model = createFixtureBundle();
-    // Set base threshold statuses to "ok" so only diagnostics drive status changes
+    // Set base threshold statuses to "ok" so only problems drive status changes
     model.budgets.network.networks["net-eth-backbone"].status = "ok";
     model.budgets.network.links["link-ccu-eth"].status = "ok";
     model.budgets.power.rails["rail-12v"].status = "ok";
@@ -186,8 +186,8 @@ describe("ArctionShell", () => {
     model.budgets.compute.nodes["node-ccu"].status = "ok";
     model.budgets.compute.nodes["node-ccu"].partitions["part-adas-soc"].status = "ok";
 
-    model.diagnostics = [
-      // Non-mode power diagnostics -> must show error in BudgetDashboard across all PowerModes
+    model.problems = [
+      // Non-mode power problems -> must show error in BudgetDashboard across all PowerModes
       {
         code: "power_topology_cycle",
         severity: "error",
@@ -200,14 +200,14 @@ describe("ArctionShell", () => {
         message: "Voltage domain mismatch on ch-ccu",
         entity_id: "ch-ccu",
       },
-      // Mode-specific power threshold diagnostic in another mode -> must NOT override healthy normal mode
+      // Mode-specific power threshold problem in another mode -> must NOT override healthy normal mode
       {
         code: "power_rail_budget_exceeded",
         severity: "error",
         message: "Peak mode exceeded on rail-48v",
         entity_id: "rail-48v",
       },
-      // Non-threshold diagnostics on Network, Link, Node, ComputePartition
+      // Non-threshold problems on Network, Link, Node, ComputePartition
       {
         code: "missing_owner",
         severity: "error",
@@ -292,7 +292,7 @@ it("shows LIN and light Gigabit traffic in capacity units without losing small l
   expect((await screen.findByTestId("rf-node-net-canfd-front")).textContent).toContain("1.92 / 19.2 kbps");
 });
 
-it("prioritizes the active view, preserves manual folds and locates budget rows and diagnostics", async () => {
+it("prioritizes the active view, preserves manual folds and locates budget rows and problems", async () => {
   render(<ArctionShell model={createFixtureBundle()} mode="readonly" />);
   const dashboard = screen.getByTestId("budget-dashboard");
   const section = (name:string) => within(dashboard).getByTestId("budget-"+name+"-section") as HTMLDetailsElement;
@@ -313,7 +313,7 @@ it("prioritizes the active view, preserves manual folds and locates budget rows 
   fireEvent.click(within(dashboard).getByText("ch-ccu"));
   expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("ch-ccu");
   fireEvent.click(screen.getByRole("button",{name:"Budget"}));
-  fireEvent.click(within(screen.getByTestId("diagnostics-section")).getByText("link_budget_exceeded"));
+  fireEvent.click(within(screen.getByTestId("problems-section")).getByText("link_budget_exceeded"));
   expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("link-radar-canfd");
   expect(screen.getByRole("tab",{name:"Communication Topology"}).getAttribute("aria-selected")).toBe("true");
   await screen.findByTestId("rf-node-net-canfd-front");
@@ -334,11 +334,11 @@ it("clears filters on a guide jump and does not focus later selections", async (
   expect(screen.getByRole("button",{name:"Focus"}).getAttribute("aria-pressed")).toBe("false");
 });
 
-it("focuses an allocation diagnostic on its function while inspecting the allocation", async () => {
+it("focuses an allocation problem on its function while inspecting the allocation", async () => {
   const model = createFixtureBundle();
-  model.diagnostics.push({...model.diagnostics[0],code:"invalid_allocation",entity_id:"alloc-perception"});
+  model.problems.push({...model.problems[0],code:"invalid_allocation",entity_id:"alloc-perception"});
   render(<ArctionShell model={model} mode="readonly" />);
-  fireEvent.click(within(screen.getByTestId("diagnostics-section")).getByText("invalid_allocation"));
+  fireEvent.click(within(screen.getByTestId("problems-section")).getByText("invalid_allocation"));
   expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("alloc-perception");
   const fn = await screen.findByTestId("rf-node-fn-perception");
   expect(fn.getAttribute("data-trace-role")).toBe("selected");

@@ -112,8 +112,8 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     let report = assert_project_checks(&target);
     assert_eq!(report["status"], "warning");
     assert_eq!(report["summary"]["warnings"], 1);
-    assert_eq!(report["diagnostics"][0]["code"], "unattached_network");
-    assert_eq!(report["diagnostics"][0]["entity_id"], "net-canfd-front");
+    assert_eq!(report["problems"][0]["code"], "unattached_network");
+    assert_eq!(report["problems"][0]["entity_id"], "net-canfd-front");
     assert_eq!(report["summary"]["entities"]["nodes"], 2);
     assert_eq!(report["summary"]["entities"]["networks"], 1);
     assert_eq!(report["summary"]["entities"]["links"], 1);
@@ -217,7 +217,7 @@ fn cli_init_succeeds_in_cloned_git_repo_and_rejects_conflicts_and_invalid_id() {
     let bad_stderr = String::from_utf8_lossy(&bad_init.stderr);
     assert!(
         bad_stderr.contains("invalid_slug_id"),
-        "expected invalid_slug_id diagnostic, got:\n{bad_stderr}"
+        "expected invalid_slug_id problem, got:\n{bad_stderr}"
     );
     assert!(!bad_dir.exists(), "invalid init must not create target dir");
 }

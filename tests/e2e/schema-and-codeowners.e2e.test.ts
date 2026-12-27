@@ -608,12 +608,12 @@ interface_routes:
     const report = JSON.parse(checkOut) as {
       status: string;
       summary: { errors: number; warnings: number };
-      diagnostics: Array<{ code: string; severity: string; entity_id?: string }>;
+      problems: Array<{ code: string; severity: string; entity_id?: string }>;
     };
     expect(report.status).toBe("warning");
     expect(report.summary.errors).toBe(0);
     expect(report.summary.warnings).toBe(2);
-    expect(report.diagnostics.map((d) => `${d.code}:${d.entity_id ?? ""}`).sort()).toEqual([
+    expect(report.problems.map((d) => `${d.code}:${d.entity_id ?? ""}`).sort()).toEqual([
       "compute_partition_budget_warning:part-adas-soc",
       "network_budget_warning:net-canfd-front",
     ]);

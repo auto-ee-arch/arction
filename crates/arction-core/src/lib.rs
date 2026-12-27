@@ -2,7 +2,7 @@ pub mod bandwidth;
 mod budget_common;
 pub mod codeowners;
 pub mod compute_budget;
-pub mod diagnostics;
+pub mod problems;
 pub mod diff;
 pub mod diff_markdown;
 mod git_snapshot;
@@ -25,10 +25,10 @@ pub use codeowners::{
     generate_codeowners, generate_codeowners_for_project, sync_codeowners, CodeownersError,
     CodeownersOutput, CodeownersRule, SyncCodeownersOutcome, DEFAULT_CODEOWNERS_REL_PATH,
 };
-pub use diagnostics::{
+pub use problems::{
     BandwidthUtilization, BudgetReport, CheckReport, CheckStatus, CheckSummary,
     ComputeBudgetReport, ComputeDimensionUtilization, ComputeNodeUtilization,
-    ComputePartitionUtilization, Diagnostic, EntityCounts, NetworkBudgetReport, PowerBudgetReport,
+    ComputePartitionUtilization, Problem, EntityCounts, NetworkBudgetReport, PowerBudgetReport,
     PowerChannelUtilization, PowerModeThresholds, PowerModeUtilization, PowerRailUtilization,
     ResolvedInterfaceRoute, RouteKind, Severity,
 };

@@ -33,9 +33,9 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
     assert!(preview.can_create, "blank preview should be creatable");
     assert!(preview.conflicts.is_empty(), "expected no path conflicts");
     assert!(
-        preview.diagnostics.is_empty(),
-        "expected zero diagnostics, got: {:?}",
-        preview.diagnostics
+        preview.problems.is_empty(),
+        "expected zero problems, got: {:?}",
+        preview.problems
     );
 
     let expected_files = vec![
@@ -72,8 +72,8 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
     assert_eq!(
         report.status,
         CheckStatus::Ok,
-        "blank project diagnostics: {:?}",
-        report.diagnostics
+        "blank project problems: {:?}",
+        report.problems
     );
     assert_eq!(report.summary.errors, 0);
     assert_eq!(report.summary.warnings, 0);
@@ -114,21 +114,21 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached
     assert!(preview.can_create);
     assert!(preview.conflicts.is_empty());
     assert!(
-        preview.diagnostics.len() == 1 && preview.diagnostics[0].code == "unattached_network",
+        preview.problems.len() == 1 && preview.problems[0].code == "unattached_network",
         "expected an unattached Network in minimal preview, got: {:?}",
-        preview.diagnostics
+        preview.problems
     );
 
     let outcome = init_project(&req).expect("init minimal project");
     assert_eq!(outcome.status, CheckStatus::Warning);
-    assert_eq!(outcome.diagnostics, preview.diagnostics);
+    assert_eq!(outcome.problems, preview.problems);
 
     let report = check_project(&target);
     assert_eq!(
         report.status,
         CheckStatus::Warning,
-        "minimal project diagnostics: {:?}",
-        report.diagnostics
+        "minimal project problems: {:?}",
+        report.problems
     );
     assert_eq!(report.summary.errors, 0);
     assert_eq!(report.summary.warnings, 1);
@@ -358,8 +358,8 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
     assert_eq!(
         report.status,
         CheckStatus::Warning,
-        "customized project diagnostics: {:?}",
-        report.diagnostics
+        "customized project problems: {:?}",
+        report.problems
     );
     assert_eq!(report.summary.entities.teams, 1);
     assert_eq!(report.summary.entities.domains, 1);
@@ -434,8 +434,8 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
     assert_eq!(
         report_single.status,
         CheckStatus::Ok,
-        "single-node customized minimal diagnostics: {:?}",
-        report_single.diagnostics
+        "single-node customized minimal problems: {:?}",
+        report_single.problems
     );
     assert_eq!(report_single.summary.entities.nodes, 1);
     assert_eq!(report_single.summary.entities.networks, 0);
@@ -460,8 +460,8 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
     assert_eq!(
         report_no_nodes.status,
         CheckStatus::Warning,
-        "no-nodes minimal diagnostics: {:?}",
-        report_no_nodes.diagnostics
+        "no-nodes minimal problems: {:?}",
+        report_no_nodes.problems
     );
     assert_eq!(report_no_nodes.summary.entities.nodes, 0);
     assert_eq!(report_no_nodes.summary.entities.links, 0);
@@ -537,7 +537,7 @@ fn companion_files_can_toggle_schemas_codeowners_workflows_and_gitignore() {
 }
 
 #[test]
-fn codeowners_without_github_handles_reports_actionable_diagnostics() {
+fn codeowners_without_github_handles_reports_actionable_problems() {
     let parent = TempDir::new().expect("create parent tempdir");
 
     // Minimal project (has owned entities) with team missing github_team + codeowners enabled -> Error
@@ -563,13 +563,13 @@ fn codeowners_without_github_handles_reports_actionable_diagnostics() {
     assert!(!preview.can_create);
     assert_eq!(preview.status, CheckStatus::Error);
     assert!(
-        preview.diagnostics.iter().any(|d| {
+        preview.problems.iter().any(|d| {
             d.severity == Severity::Error
                 && d.code == "codeowners_missing_github_team"
                 && d.entity_id.as_deref() == Some("team-core")
         }),
         "expected codeowners_missing_github_team error, got: {:?}",
-        preview.diagnostics
+        preview.problems
     );
 
     let err = init_project(&minimal_req).expect_err("init should fail validation");
@@ -606,13 +606,13 @@ fn codeowners_without_github_handles_reports_actionable_diagnostics() {
     assert!(blank_preview.can_create);
     assert_eq!(blank_preview.status, CheckStatus::Warning);
     assert!(
-        blank_preview.diagnostics.iter().any(|d| {
+        blank_preview.problems.iter().any(|d| {
             d.severity == Severity::Warning
                 && d.code == "codeowners_missing_github_team"
                 && d.entity_id.as_deref() == Some("team-core")
         }),
         "expected codeowners_missing_github_team warning on blank template, got: {:?}",
-        blank_preview.diagnostics
+        blank_preview.problems
     );
 }
 
@@ -926,10 +926,10 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
     let preview = preview_init_project(&req).expect("preview partitioned multi-rail minimal");
     assert!(
         preview.can_create
-            && preview.diagnostics.len() == 1
-            && preview.diagnostics[0].code == "unattached_network",
-        "expected unattached bus, got diagnostics: {:?}",
-        preview.diagnostics
+            && preview.problems.len() == 1
+            && preview.problems[0].code == "unattached_network",
+        "expected unattached bus, got problems: {:?}",
+        preview.problems
     );
 
     init_project(&req).expect("init partitioned multi-rail minimal");
@@ -938,7 +938,7 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
         report.status,
         CheckStatus::Warning,
         "expected unattached bus warning, got: {:?}",
-        report.diagnostics
+        report.problems
     );
     assert_eq!(report.summary.entities.power_channels, 1);
 
@@ -973,13 +973,13 @@ fn preview_rejects_malformed_github_handle_and_invalid_workflow_release_tags() {
     assert!(!handle_preview.can_create);
     assert_eq!(handle_preview.status, CheckStatus::Error);
     assert!(
-        handle_preview.diagnostics.iter().any(|d| {
+        handle_preview.problems.iter().any(|d| {
             d.severity == Severity::Error
                 && d.code == "codeowners_invalid_github_team"
                 && d.entity_id.as_deref() == Some("team-core")
         }),
         "expected codeowners_invalid_github_team error, got: {:?}",
-        handle_preview.diagnostics
+        handle_preview.problems
     );
     assert!(matches!(
         init_project(&bad_handle_req),
@@ -1006,11 +1006,11 @@ fn preview_rejects_malformed_github_handle_and_invalid_workflow_release_tags() {
         assert!(!tag_preview.can_create);
         assert_eq!(tag_preview.status, CheckStatus::Error);
         assert!(
-            tag_preview.diagnostics.iter().any(|d| {
+            tag_preview.problems.iter().any(|d| {
                 d.severity == Severity::Error && d.code == "invalid_workflow_release_tag"
             }),
             "expected invalid_workflow_release_tag error for '{bad_tag}', got: {:?}",
-            tag_preview.diagnostics
+            tag_preview.problems
         );
         assert!(matches!(
             init_project(&bad_tag_req),

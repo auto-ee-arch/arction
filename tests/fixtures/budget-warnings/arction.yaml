@@ -1,0 +1,7 @@
+schema_version: 1
+project:
+  id: budget-warnings
+  name: Budget Warning Fixture
+budgets:
+  network: {warning_pct: 70, error_pct: 85}
+  compute: {warning_pct: 70, error_pct: 90}

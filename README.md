@@ -360,9 +360,18 @@ docker compose build dev
 docker compose run --rm dev bash -lc "cargo check --workspace --all-targets && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:e2e && cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml"
 ```
 
-CI checks out a fixed revision of `ee-arch-example3` for the CLI and Desktop warning tests. Local runs look for `../ee-arch-example3` and skip these tests if the example is absent. Set `ARCTION_EXAMPLE3_DIR` to require a specific checkout. A missing manifest at that path fails the tests.
+### Optional example integration tests
 
-To run the same checks in Docker with a sibling checkout, build the frontend first and mount the example read-only.
+CI and local `pnpm test:e2e` runs use the projects in [tests/fixtures](tests/fixtures). The [budget-warnings fixture](tests/fixtures/budget-warnings) produces one CAN-FD bandwidth warning and one compute partition warning. The CLI and offline Desktop tests always check both.
+
+To run the same checks against a local `ee-arch-example3` checkout as well, set `ARCTION_EXAMPLE3_DIR`. Paths are relative to the Arction repository root or absolute. The older `ee-arch-example2` integration tests are also opt-in through `ARCTION_EXAMPLE2_DIR`. An explicitly configured directory must contain `arction.yaml`.
+
+```bash
+pnpm build
+ARCTION_EXAMPLE3_DIR=../ee-arch-example3 pnpm test:e2e
+```
+
+To run only the example3 checks in Docker, mount the checkout read-only.
 
 ```bash
 docker compose run --rm -v "$PWD/../ee-arch-example3:/ee-arch-example3:ro" \

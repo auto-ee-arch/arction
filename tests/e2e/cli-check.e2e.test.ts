@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { beforeAll, describe, expect, it } from "vitest";
-import { buildCli, fixtureRoot, requireExample3Dir, workspaceRoot } from "./helpers";
+import { budgetWarningProjects, buildCli, fixtureRoot, workspaceRoot } from "./helpers";
 
 describe("arction-cli check E2E", () => {
   let bin: string;
@@ -9,8 +9,7 @@ describe("arction-cli check E2E", () => {
     bin = buildCli();
   });
 
-  it("reports both ee-arch-example3 budget warnings as non-blocking Problems", (ctx) => {
-    const project = requireExample3Dir(ctx);
+  it.each(budgetWarningProjects())("reports both budget warnings as non-blocking Problems in $name", ({ project }) => {
     const report = JSON.parse(execFileSync(bin, ["check", project, "--format", "json"], {
       encoding: "utf-8",
     }));

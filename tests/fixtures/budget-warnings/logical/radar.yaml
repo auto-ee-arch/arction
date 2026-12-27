@@ -1,0 +1,19 @@
+functions:
+  - id: fn-radar
+    name: Radar Acquisition
+    domain: domain-adas
+  - id: fn-fusion
+    name: Sensor Fusion
+    domain: domain-adas
+    compute_demand: {npu_tops: 75}
+interfaces:
+  - id: if-tracks
+    name: Radar Tracks
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-fusion]
+    # 3.84 Mbps on a 5 Mbps bus (76.8%).
+    payload_bytes: 64
+    rate_hz: 6000
+    overhead_factor: 1.25

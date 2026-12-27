@@ -1,0 +1,10 @@
+function_allocations:
+  - id: alloc-radar
+    domain: domain-adas
+    function: fn-radar
+    node: node-radar
+  - id: alloc-fusion
+    domain: domain-adas
+    function: fn-fusion
+    node: node-ccu
+    partition: part-adas-soc

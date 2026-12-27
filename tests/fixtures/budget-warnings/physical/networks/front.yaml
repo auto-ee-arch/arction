@@ -1,0 +1,18 @@
+networks:
+  - id: net-canfd-front
+    name: Front CAN-FD Bus
+    domain: domain-adas
+    technology: can_fd
+    topology: bus
+    max_bandwidth_mbps: 5
+links:
+  - id: link-radar
+    name: Radar Tap
+    domain: domain-adas
+    from_node: node-radar
+    network: net-canfd-front
+  - id: link-ccu
+    name: CCU Tap
+    domain: domain-adas
+    from_node: node-ccu
+    network: net-canfd-front

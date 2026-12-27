@@ -1,0 +1,8 @@
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@auto-ee-arch/adas"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas

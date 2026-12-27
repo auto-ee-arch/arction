@@ -104,31 +104,30 @@ export const AMBIENT_GITHUB_ENV_VARS = [
   "GITHUB_PATH",
 ] as const;
 
-/**
- * Resolves the sibling `ee-arch-example2` reference Architecture Project directory.
- * When absent (e.g. standalone `arction` CI runs), explicitly skips the test via `ctx.skip()`.
- */
-export function requireExample2Dir(ctx: { skip: () => void }): string | null {
-  const candidate =
-    process.env.ARCTION_EXAMPLE2_DIR ??
-    path.resolve(workspaceRoot, "../ee-arch-example2");
-  if (!fs.existsSync(path.join(candidate, "arction.yaml"))) {
-    ctx.skip();
-    return null;
-  }
-  return candidate;
-}
+function optionalExampleDir(variable: "ARCTION_EXAMPLE2_DIR" | "ARCTION_EXAMPLE3_DIR") {
+  const configured = process.env[variable];
+  if (configured === undefined) return null;
 
-export function requireExample3Dir(ctx: { skip: () => void }): string {
-  const configured = process.env.ARCTION_EXAMPLE3_DIR;
-  const project = path.resolve(workspaceRoot, configured ?? "../ee-arch-example3");
+  const project = path.resolve(workspaceRoot, configured);
   if (!fs.existsSync(path.join(project, "arction.yaml"))) {
-    if (configured !== undefined) {
-      throw new Error(`ARCTION_EXAMPLE3_DIR has no arction.yaml: ${project}`);
-    }
-    ctx.skip();
+    throw new Error(`${variable} has no arction.yaml: ${project}`);
   }
   return project;
+}
+
+export function requireExample2Dir(ctx: { skip: () => void }): string | null {
+  const project = optionalExampleDir("ARCTION_EXAMPLE2_DIR");
+  if (!project) ctx.skip();
+  return project;
+}
+
+export function budgetWarningProjects() {
+  const projects = [
+    { name: "budget-warnings", project: path.join(workspaceRoot, "tests/fixtures/budget-warnings") },
+  ];
+  const example = optionalExampleDir("ARCTION_EXAMPLE3_DIR");
+  if (example) projects.push({ name: "ee-arch-example3", project: example });
+  return projects;
 }
 
 export function parseGithubOutputs(outputFile: string): Record<string, string> {

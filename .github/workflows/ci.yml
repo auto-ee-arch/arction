@@ -129,17 +129,7 @@ jobs:
             strace \
             patchelf
 
-      - name: Check out the reference Architecture Project
-        uses: actions/checkout@v5
-        with:
-          repository: auto-ee-arch/ee-arch-example3
-          ref: f168e89542ce531728326da99159663bd18a1097
-          path: target/ee-arch-example3
-          persist-credentials: false
-
       - name: Run cross-component E2E test suites
-        env:
-          ARCTION_EXAMPLE3_DIR: target/ee-arch-example3
         run: pnpm test:e2e
 
   desktop:

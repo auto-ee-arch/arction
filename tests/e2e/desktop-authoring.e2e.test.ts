@@ -16,6 +16,7 @@ import {
   buildCli,
   fixtureRoot,
   requireExample2Dir,
+  requireExample3Dir,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
@@ -114,8 +115,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   });
 
   it("shows both budget warnings as Problems when opening ee-arch-example3 offline", async ctx => {
-    const project = process.env.ARCTION_EXAMPLE3_DIR ?? path.resolve(workspaceRoot, "../ee-arch-example3");
-    if (!fs.existsSync(path.join(project, "arction.yaml"))) return ctx.skip();
+    const project = requireExample3Dir(ctx);
 
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);

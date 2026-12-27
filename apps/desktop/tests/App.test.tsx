@@ -461,7 +461,7 @@ describe("Arction Desktop App", () => {
 
     const openBanner = await screen.findByTestId("desktop-open-error-banner");
     expect(openBanner.textContent).toContain("Missing arction.yaml manifest");
-    expect(openBanner.textContent).toContain("arction.yaml not found");
+    expect(openBanner.textContent).toContain("Problems (1): arction.yaml not found");
     // Previously loaded Architecture Project stays visible
     expect(
       screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" }),
@@ -618,6 +618,7 @@ it("repairs CODEOWNERS drift offline even outside Git and reports unavailable ow
   expect(await bar.findByText("CODEOWNERS current")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Demo Zonal Vehicle E/E" })).toBeTruthy();
   expect(screen.getByTestId("desktop-reload-error-banner").textContent).toContain("Invalid layout override");
+  expect(screen.getByTestId("desktop-reload-error-banner").textContent).not.toContain("Problems");
   act(() => emitReload({
     kind: "reloaded", changed_paths: ["teams.yaml"],
     snapshot: { ...snapshot, codeowners: { status: "unavailable", message: "Missing github_team" } },

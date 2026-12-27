@@ -119,6 +119,18 @@ export function requireExample2Dir(ctx: { skip: () => void }): string | null {
   return candidate;
 }
 
+export function requireExample3Dir(ctx: { skip: () => void }): string {
+  const configured = process.env.ARCTION_EXAMPLE3_DIR;
+  const project = path.resolve(workspaceRoot, configured ?? "../ee-arch-example3");
+  if (!fs.existsSync(path.join(project, "arction.yaml"))) {
+    if (configured !== undefined) {
+      throw new Error(`ARCTION_EXAMPLE3_DIR has no arction.yaml: ${project}`);
+    }
+    ctx.skip();
+  }
+  return project;
+}
+
 export function parseGithubOutputs(outputFile: string): Record<string, string> {
   if (!fs.existsSync(outputFile)) {
     return {};

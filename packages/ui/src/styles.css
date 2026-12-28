@@ -1816,3 +1816,17 @@ select option {
   box-shadow: inset 0 0 0 1px var(--arction-accent);
 }
 .arction-port-chip[data-highlighted="false"] { opacity: 0.42; }
+
+.arction-matrix { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.arction-matrix-scroll { overflow: auto; min-height: 0; }
+.arction-matrix table { width: 100%; border-spacing: 0; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
+.arction-matrix :is(td, th) { padding: 10px 12px; border-bottom: 1px solid var(--arction-border); white-space: nowrap; }
+.arction-matrix th { position: sticky; top: 0; z-index: 1; color: var(--arction-muted); background: var(--arction-surface); }
+.arction-matrix tbody tr { cursor: pointer; background: var(--arction-bg); }
+.arction-matrix tbody tr:hover { background: var(--arction-surface); }
+.arction-matrix tbody tr[aria-selected="true"] { background: #123247; }
+.arction-matrix td:first-child { position: sticky; left: 0; background: inherit; border-right: 1px solid var(--arction-border); }
+.arction-matrix th:first-child { left: 0; z-index: 2; }
+.arction-matrix td button { font: 600 13px var(--arction-font-mono); color: var(--arction-accent); padding: 0; border: 0; background: none; cursor: pointer; }
+.arction-matrix small { display: block; color: var(--arction-muted); font-size: 11px; margin-top: 3px; }
+.arction-matrix p { padding: 10px 12px; color: var(--arction-muted); }

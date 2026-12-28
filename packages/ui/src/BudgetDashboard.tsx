@@ -139,7 +139,7 @@ export function BudgetDashboard({
     </ul>;
   }
   const sections = {
-    network: <details key="network" open={view === "communication" || view === "logical"}
+    network: <details key="network" open={view === "communication" || view === "logical" || view === "matrix"}
       className="arction-budget-section" data-testid="budget-network-section">
       <summary>Network Budget</summary>
       <small>Warn &gt; {network.warning_pct}% · Error &gt; {network.error_pct}%</small>

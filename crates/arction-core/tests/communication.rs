@@ -401,3 +401,321 @@ fn moving_an_inline_sequence_item_keeps_sibling_comments_and_flow_syntax() {
     );
     save_mappings_and_check_text(&source, &source.replace("bit: 16", "bit: 24"));
 }
+
+const BUS: &str = "frames:
+  - id: motion-can
+    name: Motion CAN
+    network: front
+    pdu: motion-data
+    can_id: 0x101
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 4
+    send_type: cyclic
+    cycle_ms: 10
+    transmitter: ecu
+  - id: motion-lin
+    name: Motion LIN
+    network: doors
+    pdu: motion-data
+    frame_id: 12
+    length_bytes: 4
+    publisher: gateway
+schedule_tables:
+  - id: poll
+    name: Door cycle
+    network: doors
+    slots:
+      - frame: motion-lin
+        delay_ms: 10
+";
+
+fn bus_project(bus: &str) -> tempfile::TempDir {
+    let dir = project(2, SPEED, &format!("{PDU}{bus}"));
+    let root = dir.path();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::write(
+        root.join("physical/nodes/controller.yaml"),
+        "nodes:
+  - {id: ecu, name: ECU, domain: motion, kind: ecu}
+  - {id: gateway, name: Gateway, domain: motion, kind: ecu}
+  - {id: door, name: Door, domain: motion, kind: ecu}
+",
+    )
+    .unwrap();
+    fs::write(root.join("physical/networks/buses.yaml"), "networks:
+  - {id: front, name: Front, technology: can_fd, domain: motion, can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 2000}}
+  - {id: doors, name: Doors, technology: lin, domain: motion, max_bandwidth_mbps: 0.02}
+links:
+  - {id: tap-a, name: A, domain: motion, from_node: ecu, network: front}
+  - {id: tap-b, name: B, domain: motion, from_node: gateway, network: front}
+  - {id: tap-c, name: C, domain: motion, from_node: gateway, network: doors}
+  - {id: tap-d, name: D, domain: motion, from_node: door, network: doors}
+").unwrap();
+    dir
+}
+
+#[test]
+fn bus_entities_in_pages_inherit_network_domain_and_have_yaml_locations() {
+    let dir = bus_project(BUS);
+    let doc = serde_json::to_value(arction_core::build_pages_bundle(dir.path()).unwrap()).unwrap();
+    let model = &doc["model"];
+    assert_eq!(model["frames"][0]["can_id"], 257, "{}", doc["problems"]);
+    assert_eq!(model["frames"][1]["frame_id"], 12);
+    assert_eq!(
+        model["schedule_tables"][0]["slots"][0]["frame"],
+        "motion-lin"
+    );
+    for key in ["frames", "schedule_tables"] {
+        assert_eq!(model[key][0]["resolved_owner"], "controls");
+        assert_eq!(model[key][0]["source_file"], "pack/pdus.yml");
+        assert!(model[key][0]["source_span"]["start_line"].is_number());
+    }
+}
+
+#[test]
+fn frame_contracts_reject_invalid_bus_ids_payloads_and_references() {
+    let source = format!("{PDU}{BUS}");
+    let duplicate = BUS
+        .split("  - id: motion-lin")
+        .next()
+        .unwrap()
+        .trim_start_matches("frames:\n")
+        .replace("motion-can", "copy");
+    for (from, to, code) in [
+        ("frame_id: 12", "frame_id: 64", "invalid_lin_id"),
+        ("can_id: 0x101", "can_id: 2048", "invalid_can_id"),
+        (
+            "length_bytes: 4\n    publisher",
+            "length_bytes: 9\n    publisher",
+            "invalid_lin_length",
+        ),
+        (
+            "length_bytes: 4\n    send",
+            "length_bytes: 9\n    send",
+            "invalid_can_dlc",
+        ),
+        (
+            "length_bytes: 4\n    send",
+            "length_bytes: 8\n    send",
+            "frame_length_mismatch",
+        ),
+        (
+            "length_kind: fixed\n    length_bytes",
+            "length_kind: variable\n    max_length_bytes",
+            "non_fixed_frame_pdu",
+        ),
+        (
+            "  - id: motion-lin",
+            &format!("{duplicate}  - id: motion-lin"),
+            "duplicate_frame_id",
+        ),
+        ("network: front", "network: doors", "invalid_frame_network"),
+        (
+            "transmitter: ecu",
+            "transmitter: missing",
+            "dangling_reference",
+        ),
+        ("cycle_ms: 10", "cycle_ms: 0", "invalid_frame_timing"),
+    ] {
+        let dir = bus_project(BUS);
+        fs::write(dir.path().join("pack/pdus.yml"), source.replace(from, to)).unwrap();
+        let problems = check_project(dir.path()).problems;
+        assert!(
+            problems.iter().any(|p| p.code == code && p.line.is_some()),
+            "expected {code}, got {problems:?}"
+        );
+    }
+    assert_eq!(
+        codes(1, "", BUS)
+            .iter()
+            .filter(|c| *c == "requires_schema_v2")
+            .count(),
+        3
+    );
+    let valid = check_project(bus_project(BUS).path());
+    assert_eq!(valid.summary.errors, 0, "{:?}", valid.problems);
+}
+
+#[test]
+fn lin_slots_cover_nominal_time_with_margin_and_respect_signal_period() {
+    // At 20 kbit/s a four-byte LIN frame takes (34 + 50) / 20 = 4.2 ms.
+    for (delay, code) in [
+        ("5.879", "lin_slot_too_short"),
+        ("100.01", "lin_rate_violation"),
+        ("5.88", ""),
+        ("100", ""),
+    ] {
+        let dir = bus_project(&BUS.replace("delay_ms: 10", &format!("delay_ms: {delay}")));
+        let report = check_project(dir.path());
+        if code.is_empty() {
+            assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+        } else {
+            assert!(
+                report
+                    .problems
+                    .iter()
+                    .any(|p| p.code == code && p.entity_id.as_deref() == Some("poll")),
+                "{:?}",
+                report.problems
+            );
+        }
+    }
+    let dir = bus_project(&BUS.replace("frame: motion-lin", "frame: motion-can"));
+    let problems = check_project(dir.path()).problems;
+    for code in ["invalid_schedule_frame", "unscheduled_lin_frame"] {
+        assert!(problems.iter().any(|p| p.code == code), "{problems:?}");
+    }
+}
+
+fn routed(bus: &str) -> tempfile::TempDir {
+    let dir = bus_project(bus);
+    let root = dir.path();
+    fs::create_dir(root.join("allocations")).unwrap();
+    fs::write(
+        root.join("allocations/route.yaml"),
+        "function_allocations:
+  - {id: src, function: drive, node: ecu, domain: motion}
+  - {id: dst, function: latch, node: door, domain: motion}
+",
+    )
+    .unwrap();
+    fs::write(
+        root.join("logical/signals.yaml"),
+        format!(
+            "functions:
+  - {{id: drive, name: Drive, domain: motion}}
+  - {{id: latch, name: Latch, domain: motion}}
+interfaces:
+{SPEED}    consumers: [latch]
+"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn gateway_budgets_charge_one_transmission_per_bus_instead_of_each_signal() {
+    let dir = routed(BUS);
+    // Two Signals share the same 4-byte protected PDU.
+    let path = dir.path().join("logical/signals.yaml");
+    fs::write(&path,fs::read_to_string(&path).unwrap().replace("length_bits: 16","length_bits: 8")+
+        "  - {id: flag, name: Flag, kind: signal, domain: motion, producer: drive, consumers: [latch], payload_bytes: 1, rate_hz: 20}\n").unwrap();
+    let pack = dir.path().join("pack/pdus.yml");
+    fs::write(
+        &pack,
+        fs::read_to_string(&pack).unwrap().replace(
+            "frames:",
+            "      - {interface: flag, start_bit: 8, byte_order: little_endian}\nframes:",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    let nets = &report.budgets.network.networks;
+    // 34 nominal bits at 500 kbit/s + 73 fast bits at 2 Mbit/s per 10 ms.
+    assert!((nets["front"].avg_mbps - 0.0209).abs() < 1e-10, "{nets:?}");
+    assert_eq!(nets["front"].interfaces, ["flag", "speed"]);
+    // 84 wire bits per slot, not the 140% reserved time.
+    assert!((nets["doors"].peak_mbps - 0.0084).abs() < 1e-10);
+    assert!(!report.problems.iter().any(|p| p.code == "partially_packed"));
+}
+
+#[test]
+fn mixed_network_keeps_estimates_and_reports_configurable_warning() {
+    let dir = routed(BUS);
+    let path = dir.path().join("logical/signals.yaml");
+    fs::write(&path,fs::read_to_string(&path).unwrap()+
+        "  - {id: raw, name: Raw, kind: signal, domain: motion, producer: drive, consumers: [latch], bandwidth_mbps: 0.001}\n").unwrap();
+    let report = check_project(dir.path());
+    assert!((report.budgets.network.networks["front"].avg_mbps - 0.0219).abs() < 1e-10);
+    assert_eq!(
+        report
+            .problems
+            .iter()
+            .filter(
+                |p| p.code == "partially_packed" && p.severity == arction_core::Severity::Warning
+            )
+            .count(),
+        2
+    );
+    let path = dir.path().join("arction.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap() + "rules: {partially_packed: off}\n",
+    )
+    .unwrap();
+    assert!(check_project(dir.path()).problems.is_empty());
+}
+
+#[test]
+fn inspector_can_trace_a_gateway_pdu_to_both_segments_and_its_schedule() {
+    let dir = routed(BUS);
+    let bundle = arction_core::build_pages_bundle(dir.path()).unwrap();
+    assert_eq!(
+        bundle.traceability["motion-data"].downstream,
+        ["motion-can", "motion-lin"]
+    );
+    assert_eq!(
+        bundle.traceability["motion-lin"].downstream,
+        ["doors", "poll"]
+    );
+}
+
+#[test]
+fn gateway_reports_missing_frame_on_second_bus_and_keeps_that_segments_estimate() {
+    let dir = routed(BUS.split("  - id: motion-lin").next().unwrap());
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "missing_frame_segment"
+            && p.entity_id.as_deref() == Some("motion-data")
+            && p.message.contains("doors")));
+    assert_eq!(report.budgets.network.networks["doors"].avg_mbps, 0.00016);
+    assert!((report.budgets.network.networks["front"].avg_mbps - 0.0209).abs() < 1e-10);
+}
+
+#[test]
+fn classic_event_frame_accounts_for_explicit_average_and_peak_rates() {
+    let dir = routed(
+        &BUS.replace("fd: true", "fd: false")
+            .replace("brs: true", "brs: false")
+            .replace("send_type: cyclic\n    cycle_ms: 10", "send_type: event"),
+    );
+    let file = dir.path().join("logical/signals.yaml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file).unwrap().replace(
+            "payload_bytes: 2\n    rate_hz: 10",
+            "avg_mbps: 0.00032\n    peak_mbps: 0.00064",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    // Four bytes of payload at 10 and 20 Hz. 79 wire bits + 16 stuff
+    // bits, all at the 500 kbit/s arbitration rate on this 2 Mbit/s bus.
+    let load = &report.budgets.network.networks["front"];
+    assert!((load.avg_mbps - 0.0038).abs() < 1e-10, "{load:?}");
+    assert!((load.peak_mbps - 0.0076).abs() < 1e-10);
+}
+
+#[test]
+fn incomplete_signal_mapping_keeps_the_payload_estimate() {
+    let dir = routed(BUS);
+    let path = dir.path().join("logical/signals.yaml");
+    fs::write(&path, fs::read_to_string(&path).unwrap().replace("length_bits: 16",
+        "length_bits: 8\n      - id: quality\n        name: Quality\n        type: uint\n        length_bits: 8")).unwrap();
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "missing_element_mapping"));
+    for id in ["front", "doors"] {
+        assert_eq!(report.budgets.network.networks[id].avg_mbps, 0.00016);
+    }
+}

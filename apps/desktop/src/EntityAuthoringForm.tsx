@@ -67,6 +67,8 @@ const deletable = new Set<SearchableEntityKind>([
   "LogicalFunction",
   "Interface",
   "PDU",
+  "Frame",
+  "ScheduleTable",
   "Node",
   "Network",
   "Link",
@@ -82,7 +84,7 @@ function asValues(item: object, version?: number): Values {
     for (const [key, value] of Object.entries(obj)) {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
       if (key === "mappings" || key === "data_elements") values[key] = packingDraft(value);
-      else if (key === "ethernet" || key === "can_fd") values[key] = JSON.stringify(value);
+      else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
       else values[prefix + key] = String(value);
@@ -117,6 +119,11 @@ function buildPatches(
   }
   if (kind === "Interface" && values.kind === "service" && initial.data_elements) {
     patches.push({path: ["data_elements"], op: "remove"});
+  }
+  if (kind === "Frame" && values.network !== initial.network) {
+    for (const key of ["publisher","frame_id","can_id","id_format","fd","brs","cycle_ms","send_type","transmitter"]) {
+      if (initial[key] != null && !fields.some(f => f.key === key)) patches.push({path:[key],op:"remove"});
+    }
   }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {
     const previous = initial.length_kind === "fixed" ? "length_bytes" : "max_length_bytes";

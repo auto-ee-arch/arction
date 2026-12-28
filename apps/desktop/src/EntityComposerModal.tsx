@@ -29,6 +29,8 @@ const creatableEntities = {
   power_rail: { prefix: "rail", kind: "PowerRail", label: "PowerRail" },
   logical_function: { prefix: "fn", kind: "LogicalFunction", label: "LogicalFunction" },
   pdu: { prefix: "pdu", kind: "PDU", label: "PDU" },
+  frame: { prefix: "frame", kind: "Frame", label: "Frame" },
+  schedule_table: { prefix: "schedule", kind: "ScheduleTable", label: "ScheduleTable" },
   interface: { prefix: "if", kind: "Interface", label: "Interface" },
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
@@ -126,6 +128,16 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         from_port: seed.sourcePort ?? "", to_node: target?.id ?? "", to_port: seed.targetPort ?? "",
         network: m.networks.find(n => n.id === targetId)?.id ?? "",
       });
+    case "schedule_table":
+      return {id,name:"",network:m.networks.find(n => n.technology?.toLowerCase() === "lin")?.id ?? "",slots:"[]"};
+    case "frame": {
+      const pdu = m.pdus?.find(p => p.length_kind === "fixed");
+      const bus = m.networks.find(n => /^(can([-_]?fd)?|lin)$/i.test(n.technology ?? ""));
+      const fd = String(/^can[-_]?fd$/i.test(bus?.technology ?? ""));
+      return {id, name: "", network: bus?.id ?? "", pdu: pdu?.id ?? "", length_bytes: String(pdu?.length_bytes ?? 8),
+        can_id:"", id_format:"standard", fd, brs:fd, send_type:"cyclic", cycle_ms:"10",
+        publisher:m.nodes[0]?.id ?? "", transmitter:m.nodes[0]?.id ?? ""};
+    }
     case "pdu":
       return {id, name: "", length_kind: "fixed", length_bytes: "8"};
     case "interface":

@@ -391,11 +391,83 @@ pub struct Pdu {
     pub mappings: Vec<SignalMapping>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdFormat {
+    Standard,
+    Extended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendType {
+    Cyclic,
+    Event,
+    Mixed,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum FrameFields {
+    Can {
+        can_id: i64,
+        id_format: IdFormat,
+        fd: bool,
+        brs: bool,
+        send_type: SendType,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cycle_ms: Option<f64>,
+        transmitter: String,
+    },
+    Lin {
+        frame_id: i64,
+        publisher: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Frame {
+    pub id: String,
+    pub name: String,
+    pub network: String,
+    pub pdu: String,
+    pub length_bytes: u64,
+    #[serde(flatten)]
+    pub fields: FrameFields,
+}
+
+impl Frame {
+    pub(crate) fn lin_bits(&self) -> f64 {
+        // Break, delimiter, sync and protected ID, then data and checksum.
+        34.0 + 10.0 * (self.length_bytes as f64 + 1.0)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleSlot {
+    pub frame: String,
+    pub delay_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleTable {
+    pub id: String,
+    pub name: String,
+    pub network: String,
+    pub slots: Vec<ScheduleSlot>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommunicationFile {
     #[serde(default)]
     pub pdus: Vec<Pdu>,
+    #[serde(default)]
+    pub frames: Vec<Frame>,
+    #[serde(default)]
+    pub schedule_tables: Vec<ScheduleTable>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -837,6 +909,8 @@ pub enum EntityKind {
     LogicalFunction,
     Interface,
     Pdu,
+    Frame,
+    ScheduleTable,
     Node,
     Network,
     Link,
@@ -847,12 +921,14 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
         Self::Interface,
         Self::Pdu,
+        Self::Frame,
+        Self::ScheduleTable,
         Self::Node,
         Self::Network,
         Self::Link,
@@ -866,7 +942,7 @@ impl EntityKind {
         match self {
             Self::Team | Self::Domain => EntityLayer::Governance,
             Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Pdu => EntityLayer::Communication,
+            Self::Pdu | Self::Frame | Self::ScheduleTable => EntityLayer::Communication,
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
@@ -881,6 +957,8 @@ impl EntityKind {
             Self::LogicalFunction => "LogicalFunction",
             Self::Interface => "Interface",
             Self::Pdu => "PDU",
+            Self::Frame => "Frame",
+            Self::ScheduleTable => "ScheduleTable",
             Self::Node => "Node",
             Self::Network => "Network",
             Self::Link => "Link",
@@ -898,6 +976,8 @@ impl EntityKind {
             Self::LogicalFunction => "functions",
             Self::Interface => "interfaces",
             Self::Pdu => "pdus",
+            Self::Frame => "frames",
+            Self::ScheduleTable => "schedule_tables",
             Self::Node => "nodes",
             Self::Network => "networks",
             Self::Link => "links",
@@ -939,6 +1019,8 @@ pub struct LoadedProject {
     pub functions: Vec<Sourced<LogicalFunction>>,
     pub interfaces: Vec<Sourced<Interface>>,
     pub pdus: Vec<Sourced<Pdu>>,
+    pub frames: Vec<Sourced<Frame>>,
+    pub schedule_tables: Vec<Sourced<ScheduleTable>>,
     pub nodes: Vec<Sourced<Node>>,
     pub networks: Vec<Sourced<Network>>,
     pub links: Vec<Sourced<Link>>,
@@ -1131,6 +1213,8 @@ impl LoadedProject {
         extend_ids(&self.functions, |v| &v.id, &mut ids);
         extend_ids(&self.interfaces, |v| &v.id, &mut ids);
         extend_ids(&self.pdus, |p| &p.id, &mut ids);
+        extend_ids(&self.frames, |p| &p.id, &mut ids);
+        extend_ids(&self.schedule_tables, |p| &p.id, &mut ids);
         for s in &self.interfaces {
             ids.extend(s.item.data_elements.iter().map(|e| e.id.clone()));
         }
@@ -1182,6 +1266,13 @@ impl LoadedProject {
         );
         collect(&self.interfaces, EntityKind::Interface, |i| &i.id, &mut map);
         collect(&self.pdus, EntityKind::Pdu, |p| &p.id, &mut map);
+        collect(&self.frames, EntityKind::Frame, |p| &p.id, &mut map);
+        collect(
+            &self.schedule_tables,
+            EntityKind::ScheduleTable,
+            |p| &p.id,
+            &mut map,
+        );
         collect(&self.nodes, EntityKind::Node, |n| &n.id, &mut map);
         collect(&self.networks, EntityKind::Network, |n| &n.id, &mut map);
         collect(&self.links, EntityKind::Link, |l| &l.id, &mut map);

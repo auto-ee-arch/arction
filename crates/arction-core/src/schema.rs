@@ -777,11 +777,58 @@ fn communication_schema() -> Value {
         "$schema": JSON_SCHEMA_DRAFT_07,
         "$id": "https://arction.dev/schemas/v2/communication.schema.json",
         "title":"Arction Communication (communication/*.yaml)",
-        "description":"Schema v2 PDUs with SignalMappings and optional protection reservations.",
+        "description":"Schema v2 PDUs, CAN/CAN-FD and LIN Frames, and LIN ScheduleTables.",
         "type":"object", "additionalProperties":false,
-        "properties":{"pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}}},
+        "properties":{
+            "pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}},
+            "frames":{"type":"array","items":{"$ref":"#/definitions/Frame"}},
+            "schedule_tables":{"type":"array","items":{"$ref":"#/definitions/ScheduleTable"}}
+        },
         "definitions":{
             "SlugId":slug_id_def(),
+            "Frame":{"oneOf":[{"$ref":"#/definitions/CanFrame"},{"$ref":"#/definitions/LinFrame"}]},
+            "CanFrame":{
+                "type":"object","additionalProperties":false,
+                "required":["id","name","network","pdu","length_bytes","can_id","id_format","fd","brs","send_type","transmitter"],
+                "properties":{
+                    "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "network":{"$ref":"#/definitions/SlugId"},"pdu":{"$ref":"#/definitions/SlugId"},
+                    "transmitter":{"$ref":"#/definitions/SlugId"},
+                    "can_id":{"type":"integer","minimum":0,"maximum":536870911},
+                    "id_format":{"enum":["standard","extended"]},
+                    "fd":{"type":"boolean"},"brs":{"type":"boolean"},
+                    "length_bytes":{"type":"integer","enum":[0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64]},
+                    "send_type":{"enum":["cyclic","event","mixed"]},
+                    "cycle_ms":{"type":"number","exclusiveMinimum":0}
+                },
+                "allOf":[
+                    {"if":{"properties":{"id_format":{"const":"standard"}}},"then":{"properties":{"can_id":{"type":"integer","maximum":2047}}}},
+                    {"if":{"properties":{"fd":{"const":false}}},"then":{"properties":{"brs":{"const":false},"length_bytes":{"type":"integer","maximum":8}}}},
+                    {"if":{"properties":{"send_type":{"enum":["cyclic","mixed"]}}},"then":{"properties":{"cycle_ms":true},"required":["cycle_ms"]}}
+                ]
+            },
+            "LinFrame":{
+                "type":"object","additionalProperties":false,
+                "required":["id","name","network","pdu","length_bytes","frame_id","publisher"],
+                "properties":{
+                    "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "network":{"$ref":"#/definitions/SlugId"},"pdu":{"$ref":"#/definitions/SlugId"},
+                    "publisher":{"$ref":"#/definitions/SlugId"},
+                    "frame_id":{"type":"integer","minimum":0,"maximum":63},
+                    "length_bytes":{"type":"integer","minimum":1,"maximum":8}
+                }
+            },
+            "ScheduleTable":{
+                "type":"object","additionalProperties":false,"required":["id","name","network","slots"],
+                "properties":{
+                    "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "network":{"$ref":"#/definitions/SlugId"},
+                    "slots":{"type":"array","minItems":1,"items":{
+                        "type":"object","additionalProperties":false,"required":["frame","delay_ms"],
+                        "properties":{"frame":{"$ref":"#/definitions/SlugId"},"delay_ms":{"type":"number","exclusiveMinimum":0}}
+                    }}
+                }
+            },
             "PDU":{
                 "type":"object","additionalProperties":false,
                 "required":["id","name","length_kind"],

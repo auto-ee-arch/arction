@@ -16,6 +16,7 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
     "interface_missing_producer",
     "interface_no_consumers",
     "unattached_network",
+    "partially_packed",
     "network_budget_warning",
     "network_budget_exceeded",
     "link_budget_warning",
@@ -394,6 +395,14 @@ fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Proble
     );
     if project.manifest.supports_v2_packing() {
         check_slice_names(&project.pdus, "PDU", |p| &p.id, |p| &p.name, problems);
+        check_slice_names(&project.frames, "Frame", |p| &p.id, |p| &p.name, problems);
+        check_slice_names(
+            &project.schedule_tables,
+            "ScheduleTable",
+            |p| &p.id,
+            |p| &p.name,
+            problems,
+        );
     }
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = ProblemSite::from_sourced(s);
@@ -1014,6 +1023,14 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
     );
     if project.manifest.supports_v2_packing() {
         register_slice_ids(&project.pdus, "PDU", |p| &p.id, &mut seen, problems);
+        register_slice_ids(&project.frames, "Frame", |p| &p.id, &mut seen, problems);
+        register_slice_ids(
+            &project.schedule_tables,
+            "ScheduleTable",
+            |p| &p.id,
+            &mut seen,
+            problems,
+        );
         for s in &project.interfaces {
             for e in &s.item.data_elements {
                 let site = ProblemSite::new(&s.file, e.source_span.map(|sp| sp.start_line));

@@ -13,7 +13,7 @@ Arction models cross-team E/E architecture contracts in modular, diff-friendly Y
 
 ## Signal packing in schema v2
 
-The CLI, Desktop and Pages support projects with `schema_version: 1` or `2`. New projects from `init` and the Desktop wizard still start at v1. Set `schema_version: 2` in `arction.yaml` before adding DataElements or PDUs. Run `arction-cli export-schema` from the project root and associate `.arction/schemas/communication.schema.json` with `communication/**/*.y*ml` in your editor. Use `paths.communication` to override the default YAML globs.
+The CLI, Desktop and Pages support projects with `schema_version: 1` or `2`. New projects from `init` and the Desktop wizard still start at v1. Set `schema_version: 2` in `arction.yaml` before adding DataElements, PDUs, Frames or ScheduleTables. Run `arction-cli export-schema` from the project root and associate `.arction/schemas/communication.schema.json` with `communication/**/*.y*ml` in your editor. Use `paths.communication` to override the default YAML globs.
 
 For example, given a producer `fn-drive` and a consumer `fn-display` in your project, add this Signal to a file under `logical/`.
 
@@ -67,6 +67,49 @@ Rows and columns start at zero. Each row represents one byte, with bit 0 on the 
 The grid shows E2E followed by SecOC at the end of the PDU. Red cells mark conflicts. The preview checks the draft against the other PDUs in the project. **Save Layout** writes only the mappings and refreshes Problems and the linked YAML view. As in the property editor, you can save an incomplete layout and resolve remaining Problems later.
 
 If a mapping starts beyond the last byte, select its highlighted entry and click a valid starting cell to move it back. The editor checks the PDU again on disk before writing. If another editor changes, renames or removes it, your draft stays open and the save is blocked. Review the draft before discarding it and reopening the current PDU.
+
+### Bus Frames and the Communication Matrix
+
+For a route from `node-drive` through `node-gateway` to a LIN display, add the following to `communication/motion.yaml`. Declare the CAN-FD and LIN Networks and their Links under `physical/`. The two Frames share the fixed PDU above. Each Frame and ScheduleTable inherits the default Owner of its Network’s Domain.
+
+```yaml
+frames:
+  - id: frame-speed-can
+    name: Speed on CAN-FD
+    network: net-motion
+    pdu: pdu-speed
+    can_id: 0x101
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 3
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-drive
+  - id: frame-speed-lin
+    name: Speed on LIN
+    network: net-display
+    pdu: pdu-speed
+    frame_id: 16
+    length_bytes: 3
+    publisher: node-gateway
+
+schedule_tables:
+  - id: schedule-display
+    name: Display refresh
+    network: net-display
+    slots:
+      - frame: frame-speed-lin
+        delay_ms: 20
+```
+
+Open **Communication Matrix** in Desktop or Pages. Select **CAN/CAN-FD** or **LIN**, then filter by Network, Domain or Team. Bus receivers come from routed Links on that segment. Consumers show the end-to-end logical functions and their hosts. Scroll horizontally for signal layout, scaling and range. Click a Frame or ScheduleTable row to inspect the entity and its source location. Desktop also opens the YAML editor.
+
+In Desktop use **+ Add Frame**, choose a Network and a fixed PDU, then enter the bus ID and sender. The form flags ID collisions on that Network. For classic CAN, disable both FD and BRS. Standard and extended IDs use 11 and 29 bits respectively. CAN-FD payloads above 8 bytes must be 12, 16, 20, 24, 32, 48 or 64 bytes. LIN IDs run from 0 to 63 and payloads from 1 to 8 bytes. Use **+ Add ScheduleTable** to enter LIN slots in transmission order. Repeated Frames are allowed.
+
+For LIN, set the Network’s `max_bandwidth_mbps` to its wire rate, e.g. `0.0192` for 19.2 kbit/s. A nominal transmission takes `34 + 10 × (length_bytes + 1)` bit times. Each slot needs at least 1.4 times that duration. The largest gap between starts of the same Frame, including wraparound, must meet every mapped Interface’s period. These are deterministic checks without worst-case response-time analysis.
+
+**Budget accounting** charges each shared Frame once per traversed bus or Link. CAN includes framing, CRC, conservative bit stuffing and intermission. Set `can_fd.arbitration_bitrate_kbps` and `can_fd.data_bitrate_kbps` for separate nominal and BRS rates. Without those fields, the budget assumes one rate. Cyclic traffic uses `cycle_ms`. Event and mixed traffic use the higher of the cycle frequency, if supplied, and the fastest mapped Signal rate. Explicit average and peak bandwidth convert to rates using the PDU size. LIN uses nominal wire time and slot frequency, taking each Frame’s highest frequency across tables. Unpacked traffic retains the Interface estimate. Networks mixing both methods report `partially_packed` as a Warning by default. Change its severity in `arction.yaml` with `rules: {partially_packed: error}` or disable it with `off`.
 
 ## Upgrading to 1.0.0
 
@@ -234,8 +277,9 @@ Desktop and Pages list validation errors and warnings under **Problems**. Both `
 
 `apps/pages` bundles `@arction/ui` into an offline-safe, zero-CDN static web application (`base: "./"`) that loads `./model.json` and renders in strict read-only mode (no editing, drag-mutating, or save controls):
 
-- **Four Interactive Views (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, shared buses and `Links` with Ethernet Network and VLAN highlighting, live bandwidth utilization, integrated switches, `CommunicationPort` PHY/speed badges, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four views overlay optional `.arction/views/<view>.layout.yaml` coordinates.
-- **Budget Utilization Heatmaps & Traceability Highlighting**: All four views reflect `ok`/`warning`/`error` status colors and badges consistent with `model.json` **Problems**. Clicking any element on the canvas or in the Explorer switches the right panel from **Budget** to the read-only **Inspector** (metadata, budgets, **Problems**, and clickable dependency chips) and highlights its transitive upstream dependency and downstream impact chain across all four views.
+- **Communication Matrix** displays CAN, CAN-FD and LIN Frames, their mapped Signals and LIN schedules.
+- **Four interactive diagrams (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, shared buses and `Links` with Ethernet Network and VLAN highlighting, live bandwidth utilization, integrated switches, `CommunicationPort` PHY/speed badges, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four diagrams overlay optional `.arction/views/<view>.layout.yaml` coordinates.
+- **Budget Utilization Heatmaps & Traceability Highlighting**: All four diagrams reflect `ok`/`warning`/`error` status colors and badges consistent with `model.json` **Problems**. Clicking any element on the canvas or in the Explorer switches the right panel from **Budget** to the read-only **Inspector** (metadata, budgets, **Problems**, and clickable dependency chips) and highlights its transitive upstream dependency and downstream impact chain across all four diagrams.
 - **Global Search & Domain/Team Filtering**: Instant search across all Logical, Physical, and Allocation entities alongside **Domain** and **Team** filters that narrow both the element explorer and active diagram view.
 - **Budget Summary Dashboard**: Live Network, multi-mode Power (synchronized with the Power Topology **PowerMode** selector), and Compute (including nested **ComputePartitions**) utilization figures, **Problems**, and `Warning`/`Error` counts matching `model.json`.
 
@@ -247,7 +291,7 @@ Desktop and Pages list validation errors and warnings under **Problems**. Both `
 - **Live In-App Setup Guide**: A collapsible **Setup Guide** checklist computes completion 100% live from `BundleModel` across 7 milestones (Governance `Teams`/`Domains` → Physical `Nodes` → Communication `Links` & optional shared-bus `Networks` → Power `PowerRails` & `PowerChannels` → Logical `LogicalFunctions` & `Interfaces` → `FunctionAllocations` → Model Validation with the total number of **Problems** and separate error and warning counts). Milestone ③ guides adding a second `Node` or Bus `Network` before `Create Link` when prerequisites are missing, Milestone ⑤ keeps `+ LogicalFunction` primary while fewer than 2 `LogicalFunctions` exist (retaining the `+ Interface` quick action), and clicking Milestone ⑦ opens the right **Details** dock (if collapsed), switches to **Budget**, and scrolls to **Problems**. Choose **Collapse** to keep a single line of live progress and the next incomplete step above the canvas. Click that line to expand the checklist. The guide auto-opens for newly initialized projects, switches to the target view and opens the corresponding entity creation modal on click, stores dismissal solely in local WebView `localStorage` keyed by `project_path` (never writing guide files into the Git repository), and can be reopened anytime from the header **Setup Guide** button.
 - **Workspace controls** — Use **Project** to create, open, or reload a project. The **+ Create** menu includes **Team** and **Domain** in its **Governance** group, along with all architecture entities and relations (including **Network**, matching the Setup Guide and toolbar labels). Toggle **Explorer** and **Details** to enlarge the canvas. Selecting an entity opens the **Inspector** in **Details**. Switch to **Budget** to check utilization without losing the selection. Drag the divider above **YAML Source** to resize the editor.
 - **Bidirectional Inspector Forms & Full Entity/Relation Authoring**: Selecting any entity opens an editable structured inspector form using human-readable unit-suffixed labels alongside accessible YAML field keys (`cpu_cores`, `ram_mb`, `flash_mb`, `npu_tops`, `payload_bytes`, `rate_hz`, `avg_mbps`, `peak_mbps`, `max_bandwidth_mbps`, `voltage_v`, `power_w`, `current_a`, `max_current_a`, `max_power_w`, `efficiency`, `share_ratio`), dynamically displaying the resolved `Owner` inheritance target (e.g., `(inherit: domain-adas → team-adas)`) whenever the selected `Domain` declares a `default_owner`. Forms validate inputs client-side and persist comment-preserving minimal-diff YAML atomically via `arction-core` IPC (`patch_entity_fields`, `update_compute_partition`, `set_node_compute_partitions`, `create_entity`, `delete_entity`). `Node` (`power_draw`) and `PowerRail`/`PowerChannel` (`mode_limits`) creation modals and Inspector forms render an inline compact per-`PowerMode` table covering every mode declared in `arction.yaml` (with a per-row `W`/`A` toggle on `Node` to prevent `power_w` vs `current_a` conflicts by construction and highlighting the currently viewed canvas `PowerMode` without hiding remaining modes). Unsaved form drafts are preserved across `PowerMode` switches and external live reloads (with explicit **Reload from Disk** / **Overwrite Disk** choices), entity creation / **New Project** / **Manage Ports…** / **Manage Partitions…** modals share unified dirty-draft close protection (`Escape` / `×` closes immediately when clean and prompts before discarding unsaved edits), and entity creation modals generate collision-free auto-incremented default IDs (`node-1`, `node-2`, …). Cold-standby `share_ratio: 0` is supported, and existing dangling references stay selectable so unrelated edits can still be saved. Use **+ Create**, view toolbars, the Setup Guide, or drag between connection handles to create both top-level entities (`Node`, `Network` for CAN-FD/CAN/LIN/FlexRay or Ethernet, `PowerRail`, `LogicalFunction`, `Team`, `Domain`) and relations (`Interface`, `Link`, `PowerChannel`, `FunctionAllocation`, `InterfaceRoute` with an ordered path builder over existing `Links` and `Networks`)—allowing a complete 4-layer architecture build-out from a `blank` project without hand-editing YAML. On `Node` Inspector, open **Manage Partitions…** for a wide table modal to add, edit, or remove `ComputePartitions` with live Compute **Budget** recalculation, and **Manage Ports…** for a wide table modal with editable descriptions, batch port generation, standard PHY presets with automatic bandwidth fill, and single-click row duplication. Every top-level entity and relation supports safe removal via **Delete** → **Confirm Delete** with a downstream-reference impact summary before confirmation. Changes trigger re-validation and live **Budget** heatmap recalculation.
-- **Decoupled Drag-Layout Persistence**: Dragging nodes on any of the four views saves updated coordinates atomically into `.arction/views/<view>.layout.yaml` (or an existing custom-stemmed/``.layout.yml`` file declaring that view) via `upsert_view_layout` and offers a per-view **Reset Auto-Layout** action (`reset_view_layout`), keeping semantic YAML files completely free of visual coordinates (`x`, `y`, `width`, `height`).
+- **Decoupled Drag-Layout Persistence**: Dragging nodes on any of the four diagrams saves updated coordinates atomically into `.arction/views/<view>.layout.yaml` (or an existing custom-stemmed/``.layout.yml`` file declaring that view) via `upsert_view_layout` and offers a per-view **Reset Auto-Layout** action (`reset_view_layout`), keeping semantic YAML files completely free of visual coordinates (`x`, `y`, `width`, `height`).
 - **Collapsible Linked CodeMirror 6 YAML Source Pane**: A collapsible CodeMirror 6 YAML editor pane highlights and jumps to the exact source file and line span (`start_line..=end_line`) of the selected diagram entity, resolves actual discovered `.arction/views/*.layout.{yaml,yml}` paths from the loaded project snapshot, validates manifest and layout YAML before committing atomic saves (`read_project_file`, `write_project_file`, `Ctrl/Cmd+S`), and stays synchronized with both visual edits and external editors without reload loops (via byte-for-byte self-write suppression in the filesystem watcher).
 - **Debounced Live File Reload**: A recursive filesystem watcher monitors `.github/CODEOWNERS`, YAML files (`*.yaml`/`*.yml`), `.arction/views/*.layout.yaml` overrides, and Git metadata (`.git/HEAD`, `.git/index`, `.git/packed-refs`, `.git/refs/**`, including parent repositories and Git worktrees) so edits saved from external editors (such as VS Code) automatically reload the model, **Problems**, and active diagram while preserving the active view and selected entity context whenever the entity still exists.
 - **Read-Only Git Status Bar**: Displays the current Git branch (including detached `HEAD`) and project-scoped modified file count (for the opened **Architecture Project** directory, even when nested inside a larger Git repository) using read-only `git --no-optional-locks` queries, and degrades gracefully (`Not a Git repository`) when opening a non-Git folder.
@@ -423,7 +467,7 @@ docker compose run --rm dev bash -lc "cargo check --workspace --all-targets && c
 
 Run `pnpm build && pnpm test:e2e` with just this checkout. CI and local runs use the same [fixtures](tests/fixtures). The [budget-warnings](tests/fixtures/budget-warnings) and [zonal-vehicle](tests/fixtures/zonal-vehicle) projects each produce one CAN-FD bandwidth warning and one compute partition warning.
 
-The zonal vehicle covers PDU editing, all four views, VLANs, schema exports, CODEOWNERS and reusable workflow callers. Tests build the schema v1 variant in a temporary directory using [v1 overrides](tests/fixtures/zonal-v1-overrides). Tests that edit YAML or require Git history work in disposable copies.
+The zonal vehicle covers PDU editing, all four diagrams, VLANs, schema exports, CODEOWNERS and reusable workflow callers. Tests build the schema v1 variant in a temporary directory using [v1 overrides](tests/fixtures/zonal-v1-overrides). Tests that edit YAML or require Git history work in disposable copies.
 
 To run just the PDU editor flows in Docker, use
 

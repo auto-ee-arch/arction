@@ -31,7 +31,7 @@ import { useDesktopProject } from "./useDesktopProject";
 import { YamlSourcePane } from "./YamlSourcePane";
 
 function isCreateActionAvailable(action: { kind: EntityDraftKind }, schemaVersion?: number): boolean {
-  return action.kind !== "pdu" || supportsV2Packing(schemaVersion);
+  return !["pdu", "frame", "schedule_table"].includes(action.kind) || supportsV2Packing(schemaVersion);
 }
 
 export interface AppProps {
@@ -183,7 +183,7 @@ export function App({ backend }: AppProps) {
           {hasCustomLayout && (
             <span className="arction-muted">Custom layout · saved</span>
           )}
-          <button
+          {view !== "matrix" && (<button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
             disabled={authoringBusy || !hasCustomLayout}
@@ -191,7 +191,7 @@ export function App({ backend }: AppProps) {
             onClick={() => void handleResetViewLayout(view)}
           >
             Reset Auto-Layout
-          </button>
+          </button>)}
         </div>
       );
     },
@@ -357,7 +357,10 @@ export function App({ backend }: AppProps) {
           ) : null
         }
         selectedEntityId={selectedEntityId}
-        onSelectedEntityChange={setSelectedEntityId}
+        onSelectedEntityChange={id => {
+          setSelectedEntityId(id);
+          if (id && activeView === "matrix") handleJumpToYaml();
+        }}
         revealProblemsRequest={problemsRevealRequest}
         renderViewToolbarActions={renderViewToolbarActions}
         renderInspectorAuthoring={renderInspectorAuthoring}

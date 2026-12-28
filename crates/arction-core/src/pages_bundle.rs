@@ -90,6 +90,10 @@ pub struct BundleModel {
     pub interfaces: Vec<BundleOwnedEntity<Interface>>,
     #[serde(default)]
     pub pdus: Vec<BundleOwnedEntity<crate::model::Pdu>>,
+    #[serde(default)]
+    pub frames: Vec<BundleOwnedEntity<crate::model::Frame>>,
+    #[serde(default)]
+    pub schedule_tables: Vec<BundleOwnedEntity<crate::model::ScheduleTable>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -745,6 +749,8 @@ fn build_bundle_model(
         functions: build_owned_list(&project.functions, resolved_owners),
         interfaces: build_owned_list(&project.interfaces, resolved_owners),
         pdus,
+        frames: build_owned_list(&project.frames, resolved_owners),
+        schedule_tables: build_owned_list(&project.schedule_tables, resolved_owners),
         nodes: build_owned_list(&project.nodes, resolved_owners),
         networks,
         links: build_owned_list(&project.links, resolved_owners),
@@ -887,6 +893,17 @@ fn build_traceability_index(
             if let Some(target) = signals.resolve(mapping) {
                 tb.add_directed(&target.signal.id, &pdu.item.id);
             }
+        }
+    }
+    for f in &project.frames {
+        tb.register(&f.item.id, EntityKind::Frame);
+        tb.add_directed(&f.item.pdu, &f.item.id);
+        tb.add_directed(&f.item.id, &f.item.network);
+    }
+    for t in &project.schedule_tables {
+        tb.register(&t.item.id, EntityKind::ScheduleTable);
+        for slot in &t.item.slots {
+            tb.add_directed(&slot.frame, &t.item.id);
         }
     }
 

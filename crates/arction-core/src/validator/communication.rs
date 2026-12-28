@@ -1,5 +1,6 @@
 use super::{LoadedProject, Problem, ProblemSite, Severity};
-use crate::model::{InterfaceKind, LengthKind};
+use crate::model::{FrameFields, IdFormat, InterfaceKind, LengthKind, NetworkTopology, SendType};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) -> Problem {
     Problem {
@@ -26,6 +27,8 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
         }
         return;
     }
+    validate_frames(project, problems);
+    validate_schedules(project, problems);
     let signals = project.signal_index();
     let mut mapped = std::collections::BTreeSet::new();
     for p in &project.pdus {
@@ -192,6 +195,248 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
                     ),
                 ));
             }
+        }
+    }
+}
+
+fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
+    let networks: BTreeMap<_, _> = project
+        .networks
+        .iter()
+        .map(|n| (&n.item.id, &n.item))
+        .collect();
+    let pdus: BTreeMap<_, _> = project.pdus.iter().map(|p| (&p.item.id, &p.item)).collect();
+    let nodes: BTreeSet<_> = project.nodes.iter().map(|n| &n.item.id).collect();
+    let mut ids = BTreeMap::new();
+    let mut segments = BTreeSet::new();
+    for source in &project.frames {
+        let f = &source.item;
+        let mut fail = |code: &str, message: String| {
+            problems.push(error(
+                ProblemSite::from_sourced(source),
+                &f.id,
+                code,
+                format!("Frame '{}': {message}", f.id),
+            ))
+        };
+        match pdus.get(&f.pdu) {
+            None => fail("dangling_reference", format!("unknown PDU '{}'", f.pdu)),
+            Some(p) if p.length_kind != LengthKind::Fixed => fail(
+                "non_fixed_frame_pdu",
+                format!("PDU '{}' must be fixed", p.id),
+            ),
+            Some(p) if p.length_bytes != Some(f.length_bytes) => fail(
+                "frame_length_mismatch",
+                format!("length must match PDU '{}'", p.id),
+            ),
+            _ => {}
+        }
+        let net = networks.get(&f.network);
+        let tech = net
+            .and_then(|n| n.technology.as_deref())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let (id, sender, compatible) = match &f.fields {
+            FrameFields::Can {
+                can_id,
+                id_format,
+                fd,
+                brs,
+                send_type,
+                cycle_ms,
+                transmitter,
+            } => {
+                let max = if *id_format == IdFormat::Standard {
+                    0x7ff
+                } else {
+                    0x1fff_ffff
+                };
+                if !(0..=max).contains(can_id) {
+                    fail("invalid_can_id", format!("CAN ID must be in 0..={max}"));
+                }
+                if f.length_bytes > 8
+                    && !(*fd && matches!(f.length_bytes, 12 | 16 | 20 | 24 | 32 | 48 | 64))
+                {
+                    fail(
+                        "invalid_can_dlc",
+                        format!("{} bytes is not a valid DLC length", f.length_bytes),
+                    );
+                }
+                if *brs && !fd {
+                    fail("invalid_can_brs", "BRS requires FD".into());
+                }
+                if cycle_ms.map_or(*send_type != SendType::Event, |ms| {
+                    !ms.is_finite() || ms <= 0.
+                }) {
+                    fail(
+                        "invalid_frame_timing",
+                        "cycle_ms must be positive and may only be omitted for event frames".into(),
+                    );
+                }
+                (
+                    *can_id,
+                    transmitter,
+                    matches!(tech.as_str(), "can_fd" | "canfd" | "can-fd")
+                        || (!fd && tech == "can"),
+                )
+            }
+            FrameFields::Lin {
+                frame_id,
+                publisher,
+            } => {
+                if !(0..=63).contains(frame_id) {
+                    fail("invalid_lin_id", "LIN frame_id must be in 0..=63".into());
+                }
+                if !(1..=8).contains(&f.length_bytes) {
+                    fail(
+                        "invalid_lin_length",
+                        "LIN length_bytes must be in 1..=8".into(),
+                    );
+                }
+                (*frame_id, publisher, tech == "lin")
+            }
+        };
+        if !nodes.contains(sender) {
+            fail(
+                "dangling_reference",
+                format!("unknown sending Node '{sender}'"),
+            );
+        }
+        if net.is_none() {
+            fail(
+                "dangling_reference",
+                format!("unknown Network '{}'", f.network),
+            );
+        } else if !compatible || net.is_some_and(|n| n.resolved_topology() != NetworkTopology::Bus)
+        {
+            fail(
+                "invalid_frame_network",
+                format!("incompatible bus '{}'", f.network),
+            );
+        }
+        if let Some(first) = ids.insert((&f.network, id), &f.id) {
+            fail(
+                "duplicate_frame_id",
+                format!("ID {id} already used by '{first}' on '{}'", f.network),
+            );
+        }
+        if !segments.insert((&f.network, &f.pdu)) {
+            fail(
+                "duplicate_frame_segment",
+                format!("PDU '{}' already has a Frame on '{}'", f.pdu, f.network),
+            );
+        }
+    }
+}
+
+fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
+    let frames: BTreeMap<_, _> = project
+        .frames
+        .iter()
+        .map(|s| (&s.item.id, &s.item))
+        .collect();
+    let pdus: BTreeMap<_, _> = project.pdus.iter().map(|s| (&s.item.id, &s.item)).collect();
+    let signals = project.signal_index();
+    let mut scheduled = BTreeSet::new();
+    for source in &project.schedule_tables {
+        let t = &source.item;
+        let mut fail = |code: &str, message: String| {
+            problems.push(error(
+                ProblemSite::from_sourced(source),
+                &t.id,
+                code,
+                format!("ScheduleTable '{}': {message}", t.id),
+            ))
+        };
+        let speed = project
+            .networks
+            .iter()
+            .map(|n| &n.item)
+            .find(|n| {
+                n.id == t.network
+                    && n.technology
+                        .as_deref()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("lin"))
+            })
+            .and_then(|n| n.capacity_mbps())
+            .filter(|v| v.is_finite() && *v > 0.);
+        if speed.is_none() {
+            fail(
+                "invalid_schedule_network",
+                format!(
+                    "'{}' must be a LIN Network with positive max_bandwidth_mbps",
+                    t.network
+                ),
+            );
+        }
+        if t.slots.is_empty() {
+            fail("empty_schedule", "at least one slot is required".into());
+        }
+        let mut starts: BTreeMap<_, Vec<f64>> = BTreeMap::new();
+        let mut time = 0.;
+        for (i, slot) in t.slots.iter().enumerate() {
+            let start = time;
+            time += slot.delay_ms;
+            let Some(frame) = frames
+                .get(&slot.frame)
+                .filter(|f| f.network == t.network && matches!(f.fields, FrameFields::Lin { .. }))
+            else {
+                fail(
+                    "invalid_schedule_frame",
+                    format!(
+                        "slot {} must reference a LIN Frame on '{}'",
+                        i + 1,
+                        t.network
+                    ),
+                );
+                continue;
+            };
+            scheduled.insert(&frame.id);
+            starts.entry(&frame.id).or_default().push(start);
+            if let Some(speed) = speed {
+                let min = frame.lin_bits() * 1.4 / (speed * 1000.);
+                if !slot.delay_ms.is_finite() || slot.delay_ms + 1e-10 < min {
+                    fail(
+                        "lin_slot_too_short",
+                        format!(
+                            "slot {} for '{}' needs at least {min:.4} ms",
+                            i + 1,
+                            frame.id
+                        ),
+                    );
+                }
+            }
+        }
+        for (id, mut times) in starts {
+            times.push(time + times[0]);
+            let gap = times.windows(2).map(|w| w[1] - w[0]).fold(0., f64::max);
+            if let Some(pdu) = pdus.get(&frames[id].pdu) {
+                let mut checked = BTreeSet::new();
+                for target in pdu.mappings.iter().filter_map(|m| signals.resolve(m)) {
+                    let signal = target.signal;
+                    if checked.insert(&signal.id)
+                        && signal.rate_hz.is_some_and(|hz| gap * hz > 1000. + 1e-8)
+                    {
+                        fail(
+                            "lin_rate_violation",
+                            format!(
+                                "Frame '{id}' gap {gap:.4} ms exceeds Interface '{}' period",
+                                signal.id
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for f in &project.frames {
+        if matches!(f.item.fields, FrameFields::Lin { .. }) && !scheduled.contains(&f.item.id) {
+            problems.push(error(
+                ProblemSite::from_sourced(f),
+                &f.item.id,
+                "unscheduled_lin_frame",
+                format!("LIN Frame '{}' has no slot", f.item.id),
+            ));
         }
     }
 }

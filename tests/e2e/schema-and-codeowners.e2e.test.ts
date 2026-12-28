@@ -97,6 +97,16 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       });
 
       const validators = loadValidators(schemasDir);
+      const communication = validators["communication.schema.json"];
+      const lin = { id: "reading", name: "Reading", network: "doors", pdu: "data", frame_id: 0, publisher: "ecu", length_bytes: 2 };
+      const can = { id: "status", name: "Status", network: "front", pdu: "data", can_id: 256, id_format: "standard",
+        transmitter: "ecu", length_bytes: 12, fd: true, brs: true, send_type: "cyclic", cycle_ms: 20 };
+      const table = { id: "poll", name: "Cycle", network: "doors", slots: [{frame: "reading", delay_ms: 20}] };
+      expect(communication({frames: [lin, can], schedule_tables: [table]})).toBe(true);
+      for (const invalid of [{...lin, frame_id: 64}, {...lin, can_id: 5}, {...can, length_bytes: 9}, {...can, fd: false}]) {
+        expect(communication({frames: [invalid]})).toBe(false);
+      }
+      expect(communication({schedule_tables: [{...table, slots: []}]})).toBe(false);
 
       // Every YAML file in minimal-project passes strict Draft-07 validation
       const validated = validateProjectWithSchemas(fixtureRoot, validators);

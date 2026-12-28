@@ -3,6 +3,200 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "CanFrame": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "id_format": {
+                "const": "standard"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "can_id": {
+                "maximum": 2047,
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "fd": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "brs": {
+                "const": false
+              },
+              "length_bytes": {
+                "maximum": 8,
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "send_type": {
+                "enum": [
+                  "cyclic",
+                  "mixed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cycle_ms": true
+            },
+            "required": [
+              "cycle_ms"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "brs": {
+          "type": "boolean"
+        },
+        "can_id": {
+          "maximum": 536870911,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cycle_ms": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "fd": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "id_format": {
+          "enum": [
+            "standard",
+            "extended"
+          ]
+        },
+        "length_bytes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            12,
+            16,
+            20,
+            24,
+            32,
+            48,
+            64
+          ],
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "pdu": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "send_type": {
+          "enum": [
+            "cyclic",
+            "event",
+            "mixed"
+          ]
+        },
+        "transmitter": {
+          "$ref": "#/definitions/SlugId"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "network",
+        "pdu",
+        "length_bytes",
+        "can_id",
+        "id_format",
+        "fd",
+        "brs",
+        "send_type",
+        "transmitter"
+      ],
+      "type": "object"
+    },
+    "Frame": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/CanFrame"
+        },
+        {
+          "$ref": "#/definitions/LinFrame"
+        }
+      ]
+    },
+    "LinFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_id": {
+          "maximum": 63,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "length_bytes": {
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "pdu": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "publisher": {
+          "$ref": "#/definitions/SlugId"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "network",
+        "pdu",
+        "length_bytes",
+        "frame_id",
+        "publisher"
+      ],
+      "type": "object"
+    },
     "PDU": {
       "additionalProperties": false,
       "oneOf": [
@@ -92,6 +286,49 @@
       ],
       "type": "object"
     },
+    "ScheduleTable": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "slots": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "delay_ms": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              "frame": {
+                "$ref": "#/definitions/SlugId"
+              }
+            },
+            "required": [
+              "frame",
+              "delay_ms"
+            ],
+            "type": "object"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "network",
+        "slots"
+      ],
+      "type": "object"
+    },
     "SignalMapping": {
       "additionalProperties": false,
       "oneOf": [
@@ -142,11 +379,23 @@
       "type": "string"
     }
   },
-  "description": "Schema v2 PDUs with SignalMappings and optional protection reservations.",
+  "description": "Schema v2 PDUs, CAN/CAN-FD and LIN Frames, and LIN ScheduleTables.",
   "properties": {
+    "frames": {
+      "items": {
+        "$ref": "#/definitions/Frame"
+      },
+      "type": "array"
+    },
     "pdus": {
       "items": {
         "$ref": "#/definitions/PDU"
+      },
+      "type": "array"
+    },
+    "schedule_tables": {
+      "items": {
+        "$ref": "#/definitions/ScheduleTable"
       },
       "type": "array"
     }

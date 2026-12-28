@@ -2606,3 +2606,50 @@ fn layout_preview_reports_duplicate_elements_from_either_participating_pdu() {
         assert_eq!(problems[0]["entity_id"], id);
     }
 }
+
+#[test]
+fn bus_crud_preserves_slot_comments_and_refreshes_the_bundle() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path":tmp.path()})).unwrap();
+    let mut path = tmp.path().to_owned();
+    for (kind, data) in [
+        (
+            "frame",
+            json!({"id":"poll-frame","name":"Reading","network":"lin","publisher":"ecu","pdu":"temperature","length_bytes":2,"frame_id":10}),
+        ),
+        (
+            "schedule_table",
+            json!({"id":"poll","name":"Cycle","network":"lin","slots":[{"frame":"poll-frame","delay_ms":12}]}),
+        ),
+    ] {
+        let created =
+            invoke_ipc(&webview, "create_entity", json!({"kind":kind,"data":data})).unwrap();
+        path = tmp
+            .path()
+            .join(created["outcome"]["file"].as_str().unwrap());
+        assert_eq!(
+            created["snapshot"]["bundle"]["model"][format!("{kind}s")][0]["id"],
+            data["id"]
+        );
+    }
+    let original = fs::read_to_string(&path)
+        .unwrap()
+        .replace("delay_ms: 12.0", "delay_ms: 12.0 # poll interval");
+    assert!(original.contains("# poll interval"), "{original}");
+    fs::write(&path, &original).unwrap();
+    let edited=invoke_ipc(&webview,"patch_entity_fields",json!({"entityId":"poll","patches":[{"path":["slots"],"op":"set","value":[{"frame":"poll-frame","delay_ms":20}]}]})).unwrap();
+    assert_eq!(
+        edited["snapshot"]["bundle"]["model"]["schedule_tables"][0]["slots"][0]["delay_ms"],
+        20.0
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        original.replace("12.0", "20")
+    );
+    for (id, key) in [("poll", "schedule_tables"), ("poll-frame", "frames")] {
+        let deleted = invoke_ipc(&webview, "delete_entity", json!({"entityId":id})).unwrap();
+        assert_eq!(deleted["snapshot"]["bundle"]["model"][key], json!([]));
+    }
+}

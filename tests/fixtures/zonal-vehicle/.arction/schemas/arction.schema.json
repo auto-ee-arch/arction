@@ -251,6 +251,15 @@
           ],
           "type": "string"
         },
+        "partially_packed": {
+          "description": "Severity override for validation rule 'partially_packed'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
         "power_channel_budget_exceeded": {
           "description": "Severity override for validation rule 'power_channel_budget_exceeded'.",
           "enum": [

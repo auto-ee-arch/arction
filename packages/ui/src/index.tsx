@@ -1,3 +1,4 @@
+import { CommunicationMatrix } from "./CommunicationMatrix";
 import type { CanvasConnection } from "./flowInteraction";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
@@ -33,7 +34,7 @@ export { LogicalInterfacesView } from "./LogicalInterfacesView";
 export { PowerTopologyView } from "./PowerTopologyView";
 
 export type ArctionShellMode = "readonly" | "desktop";
-export type ArctionViewId = "logical" | "communication" | "power" | "allocation";
+export type ArctionViewId = "logical" | "communication" | "power" | "allocation" | "matrix";
 
 export type { CanvasConnection };
 export interface CanvasConnectRequest extends CanvasConnection {
@@ -51,6 +52,7 @@ const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
   { id: "communication", label: "Communication Topology" },
   { id: "power", label: "Power Topology" },
   { id: "allocation", label: "Allocation & Load" },
+  { id: "matrix", label: "Communication Matrix" },
 ];
 
 export interface ArctionShellProps {
@@ -426,6 +428,7 @@ export function ArctionShell({
             />
           )}
           {activeView === "allocation" && <AllocationLoadView {...flowProps} />}
+          {activeView === "matrix" && <CommunicationMatrix bundle={model} visible={filteredEntities} selected={effectiveSelectedEntityId} onSelect={setSelectedEntityId} />}
         </section>
 
         <div className="arction-dock" hidden={!dockOpen}>

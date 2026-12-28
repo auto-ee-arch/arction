@@ -2,6 +2,7 @@ import type { BundleModel, PagesModelBundle, SearchableEntityKind } from "@arcti
 
 const kinds = {
   teams: "Team", domains: "Domain", functions: "LogicalFunction", interfaces: "Interface", pdus: "PDU",
+  frames: "Frame", schedule_tables: "ScheduleTable",
   nodes: "Node", networks: "Network", links: "Link", power_rails: "PowerRail",
   power_channels: "PowerChannel", function_allocations: "FunctionAllocation", interface_routes: "InterfaceRoute",
 } as const satisfies Record<keyof BundleModel, SearchableEntityKind>;

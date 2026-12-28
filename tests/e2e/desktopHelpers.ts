@@ -13,6 +13,26 @@ export const desktopDistDir = path.join(workspaceRoot, "apps/desktop/dist");
 export const desktopTauriDir = path.join(workspaceRoot, "apps/desktop/src-tauri");
 export const tauriConfPath = path.join(desktopTauriDir, "tauri.conf.json");
 
+let ipcBridgeBuilt = false;
+
+export async function ensureIpcBridgeBuilt(): Promise<void> {
+  const executable = process.platform === "win32" ? "ipc_bridge.exe" : "ipc_bridge";
+  const binary = path.join(desktopTauriDir, "target/debug/examples", executable);
+  if (process.env.ARCTION_E2E_IPC_BRIDGE_PREBUILT === "1" && fs.existsSync(binary)) {
+    ipcBridgeBuilt = true;
+  }
+  if (ipcBridgeBuilt) return;
+  const build = spawn("cargo", ["build", "--example", "ipc_bridge"], {
+    cwd: desktopTauriDir,
+    stdio: "inherit",
+  });
+  const [code, signal] = await once(build, "close");
+  if (code !== 0) {
+    throw new Error(`Failed to build ipc_bridge (${signal ?? `exit code ${code}`})`);
+  }
+  ipcBridgeBuilt = true;
+}
+
 export interface IpcBridgeOptions {
   tracePrefix?: string;
   expectGitExec?: boolean;

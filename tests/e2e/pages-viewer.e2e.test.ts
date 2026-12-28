@@ -88,15 +88,25 @@ async function withServedPagesSite(
     server = await startStaticServer(siteDir);
 
     page = await options.browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const { requestedUrls, outboundRequests, pageErrors } = attachPageRequestMonitor(
-      page,
-      server.baseUrl,
-    );
+    const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
+      attachPageRequestMonitor(page, server.baseUrl);
 
     await page.goto(`${server.baseUrl}/`, { waitUntil: "networkidle" });
-    await page.waitForSelector(
-      '[data-testid="communication-topology-view"][data-layout-ready="true"]',
-    );
+    try {
+      await page.waitForSelector(
+        '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+      );
+    } catch (err) {
+      const detail = [
+        failedResponses.length ? `failedResponses=${JSON.stringify(failedResponses)}` : null,
+        pageErrors.length ? `pageErrors=${JSON.stringify(pageErrors)}` : null,
+      ]
+        .filter(Boolean)
+        .join("; ");
+      throw detail
+        ? new Error(`${err instanceof Error ? err.message : String(err)} (${detail})`)
+        : err;
+    }
 
     await run({ page, compiled, requestedUrls, outboundRequests, pageErrors });
   } finally {

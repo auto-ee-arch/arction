@@ -1,5 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   desktopDistDir,
-  desktopTauriDir as desktop,
+  ensureIpcBridgeBuilt,
   openOfflineDesktopSession as openOfflineSession,
   startIpcBridge as startSharedIpcBridge,
 } from "./desktopHelpers";
@@ -93,15 +92,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
   beforeAll(async () => {
     cliBin = buildCli();
-    // Cold Tauri builds can exceed Vitest's worker RPC timeout. Keep the event loop responsive.
-    const build = spawn("cargo", ["build", "--example", "ipc_bridge"], {
-      cwd: desktop,
-      stdio: "inherit",
-    });
-    const [code, signal] = await once(build, "close");
-    if (code !== 0) {
-      throw new Error(`Failed to build ipc_bridge (${signal ?? `exit code ${code}`})`);
-    }
+    await ensureIpcBridgeBuilt();
     expect(
       fs.existsSync(path.join(desktopDistDir, "index.html")),
       "apps/desktop/dist must be built before running desktop authoring E2E tests",

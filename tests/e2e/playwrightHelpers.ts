@@ -1,12 +1,18 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import type { Page } from "playwright";
 import { serveStaticFile, workspaceRoot } from "./helpers";
 
 let pagesBuilt = false;
 
 export function ensurePagesBuilt(): void {
+  const pagesIndex = path.join(workspaceRoot, "apps/pages/dist/index.html");
+  if (process.env.ARCTION_E2E_PAGES_PREBUILT === "1" && fs.existsSync(pagesIndex)) {
+    pagesBuilt = true;
+  }
   if (!pagesBuilt) {
     execFileSync("pnpm", ["--filter", "@arction/pages", "build"], {
       cwd: workspaceRoot,

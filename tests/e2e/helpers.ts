@@ -92,6 +92,9 @@ export async function startStaticServer(
 let built = false;
 
 export function buildCli(): string {
+  if (process.env.ARCTION_E2E_CLI_PREBUILT === "1" && fs.existsSync(cliBinary)) {
+    built = true;
+  }
   if (!built) {
     execFileSync("cargo", ["build", "--bin", "arction-cli"], {
       cwd: workspaceRoot,

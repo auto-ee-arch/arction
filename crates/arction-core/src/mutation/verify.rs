@@ -109,6 +109,12 @@ fn extract_layer_file_section_ids(
                 parsed.interfaces.into_iter().map(|v| v.id).collect(),
             );
         }
+        EntityKind::Pdu => {
+            let parsed = serde_yaml_ng::from_str::<Option<crate::model::CommunicationFile>>(yaml)
+                .map_err(err_map)?
+                .unwrap_or_default();
+            sections.insert("pdus", parsed.pdus.into_iter().map(|p| p.id).collect());
+        }
         EntityKind::Node => {
             let parsed = serde_yaml_ng::from_str::<Option<NodesFile>>(yaml)
                 .map_err(err_map)?
@@ -260,6 +266,9 @@ pub(super) fn find_entity_by_kind_and_id(
             |v| &v.id,
             EntityRecord::LogicalFunction,
         ),
+        EntityKind::Pdu => {
+            find_in_slice(&project.pdus, kind, entity_id, |p| &p.id, EntityRecord::Pdu)
+        }
         EntityKind::Interface => find_in_slice(
             &project.interfaces,
             kind,

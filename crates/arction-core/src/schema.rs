@@ -1,6 +1,4 @@
-use crate::model::{
-    InterfaceKind, NetworkTopology, NodeKind, RuleSeverity, SUPPORTED_SCHEMA_VERSION,
-};
+use crate::model::{InterfaceKind, NetworkTopology, NodeKind, RuleSeverity};
 use crate::validator::CONFIGURABLE_RULES;
 use serde_json::{json, Value};
 use std::fs;
@@ -32,6 +30,10 @@ pub fn generate_schemas() -> Vec<ExportedSchema> {
         ExportedSchema {
             filename: "logical.schema.json",
             schema: logical_schema(),
+        },
+        ExportedSchema {
+            filename: "communication.schema.json",
+            schema: communication_schema(),
         },
         ExportedSchema {
             filename: "nodes.schema.json",
@@ -240,7 +242,7 @@ fn manifest_schema() -> Value {
 
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
-        "$id": "https://arction.dev/schemas/v1/arction.schema.json",
+        "$id": "https://arction.dev/schemas/v2/arction.schema.json",
         "title": "Arction Project Manifest (arction.yaml)",
         "description": "Root manifest configuring an Arction Architecture Project, layer globs, PowerModes, Budget thresholds, and rule severities.",
         "type": "object",
@@ -249,8 +251,8 @@ fn manifest_schema() -> Value {
         "properties": {
             "schema_version": {
                 "type": "integer",
-                "const": SUPPORTED_SCHEMA_VERSION,
-                "description": "Arction Architecture Project schema version (must be 1)."
+                "enum": [1,2],
+                "description": "Arction Architecture Project schema version (1 or 2)."
             },
             "project": {
                 "type": "object",
@@ -279,6 +281,7 @@ fn manifest_schema() -> Value {
                     "teams": { "$ref": "#/definitions/StringOrVec" },
                     "logical": { "$ref": "#/definitions/StringOrVec" },
                     "nodes": { "$ref": "#/definitions/StringOrVec" },
+                    "communication": { "$ref": "#/definitions/StringOrVec" },
                     "networks": { "$ref": "#/definitions/StringOrVec" },
                     "power": { "$ref": "#/definitions/StringOrVec" },
                     "allocations": { "$ref": "#/definitions/StringOrVec" }
@@ -397,7 +400,7 @@ fn teams_schema() -> Value {
 fn logical_schema() -> Value {
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
-        "$id": "https://arction.dev/schemas/v1/logical.schema.json",
+        "$id": "https://arction.dev/schemas/v2/logical.schema.json",
         "title": "Arction Logical Layer (logical/*.yaml)",
         "description": "Hardware-independent LogicalFunctions and cross-team Interfaces (Signals and Services).",
         "type": "object",
@@ -447,6 +450,18 @@ fn logical_schema() -> Value {
                     }
                 }
             },
+            "DataElement": {
+                "type":"object", "additionalProperties":false,
+                "required":["id","name","type","length_bits"],
+                "properties":{
+                    "id":slug_id_def(), "name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "type":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "length_bits":{"type":"integer","minimum":1},
+                    "unit":{"type":"string"}, "factor":{"type":"number"}, "offset":{"type":"number"},
+                    "min":{"type":"number"}, "max":{"type":"number"},
+                    "enum":{"type":"object","additionalProperties":{"type":"string"}}
+                }
+            },
             "Interface": {
                 "type": "object",
                 "additionalProperties": false,
@@ -460,11 +475,12 @@ fn logical_schema() -> Value {
                             "required": ["kind"]
                         },
                         "then": {
-                            "properties": {
-                                "avg_mbps": false,
-                                "peak_mbps": false
-                            },
                             "dependencies": {
+                                "avg_mbps": ["peak_mbps"],
+                                "peak_mbps": {
+                                    "properties":{"avg_mbps":true,"payload_bytes":false,"rate_hz":false,"overhead_factor":false,"bandwidth_mbps":false},
+                                    "required":["avg_mbps"]
+                                },
                                 "payload_bytes": ["rate_hz"],
                                 "rate_hz": ["payload_bytes"],
                                 "overhead_factor": ["payload_bytes", "rate_hz"],
@@ -487,6 +503,7 @@ fn logical_schema() -> Value {
                         },
                         "then": {
                             "properties": {
+                                "data_elements": false,
                                 "payload_bytes": false,
                                 "rate_hz": false,
                                 "overhead_factor": false
@@ -503,6 +520,7 @@ fn logical_schema() -> Value {
                     }
                 ],
                 "properties": {
+                    "data_elements":{"type":"array","items":{"$ref":"#/definitions/DataElement"}},
                     "max_latency_ms": {"type":"number","exclusiveMinimum":0},
                     "priority": pcp_def(),
                     "vlan_id": vlan_id_def(),
@@ -558,12 +576,12 @@ fn logical_schema() -> Value {
                     "avg_mbps": {
                         "type": "number",
                         "minimum": 0.0,
-                        "description": "Average bandwidth profile in megabits per second (Mbps) for Service Interfaces."
+                        "description": "Average bandwidth profile in megabits per second (Mbps) for Services or v2 media Signals."
                     },
                     "peak_mbps": {
                         "type": "number",
                         "minimum": 0.0,
-                        "description": "Peak bandwidth profile in megabits per second (Mbps) for Service Interfaces."
+                        "description": "Peak bandwidth profile in megabits per second (Mbps) for Services or v2 media Signals."
                     },
                     "description": {
                         "type": "string",
@@ -754,12 +772,57 @@ fn nodes_schema() -> Value {
     })
 }
 
+fn communication_schema() -> Value {
+    json!({
+        "$schema": JSON_SCHEMA_DRAFT_07,
+        "$id": "https://arction.dev/schemas/v2/communication.schema.json",
+        "title":"Arction Communication (communication/*.yaml)",
+        "description":"Schema v2 PDUs with SignalMappings and optional protection reservations.",
+        "type":"object", "additionalProperties":false,
+        "properties":{"pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}}},
+        "definitions":{
+            "PDU":{
+                "type":"object","additionalProperties":false,
+                "required":["id","name","length_kind"],
+                "properties":{
+                    "id":slug_id_def(),"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "owner":slug_id_def(),"domain":slug_id_def(),
+                    "length_kind":{"enum":["fixed","variable"]},
+                    "length_bytes":{"type":"integer","minimum":1},
+                    "max_length_bytes":{"type":"integer","minimum":1},
+                    "mappings":{"type":"array","items":{"$ref":"#/definitions/SignalMapping"}},
+                    "e2e":{"$ref":"#/definitions/Protection"},
+                    "secoc":{"$ref":"#/definitions/Protection"}
+                },
+                "oneOf":[
+                    {"properties":{"length_kind":{"const":"fixed"},"length_bytes":true,"max_length_bytes":false},"required":["length_bytes"]},
+                    {"properties":{"length_kind":{"const":"variable"},"max_length_bytes":true,"length_bytes":false},"required":["max_length_bytes"]}
+                ]
+            },
+            "SignalMapping":{
+                "type":"object","additionalProperties":false,
+                "required":["start_bit","byte_order"],
+                "properties":{
+                    "element":slug_id_def(),"interface":slug_id_def(),
+                    "start_bit":{"type":"integer","minimum":0},
+                    "byte_order":{"enum":["little_endian","big_endian"]}
+                },
+                "oneOf":[{"properties":{"element":true},"required":["element"]},{"properties":{"interface":true},"required":["interface"]}]
+            },
+            "Protection":{
+                "type":"object","additionalProperties":false,"required":["reserved_bits"],
+                "properties":{"reserved_bits":{"type":"integer","minimum":0}}
+            }
+        }
+    })
+}
+
 fn networks_schema() -> Value {
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
-        "$id": "https://arction.dev/schemas/v1/networks.schema.json",
+        "$id": "https://arction.dev/schemas/v2/networks.schema.json",
         "title": "Arction Communication Topology (physical/networks/*.yaml)",
-        "description": "Communication Networks (Ethernet, CAN-FD, CAN, LIN) and physical/logical Links connecting Nodes.",
+        "description": "Communication Networks (Ethernet, CAN-FD, CAN, LIN) and physical/logical Links connecting Nodes. Define schema v2 PDUs separately in communication/.",
         "type": "object",
         "additionalProperties": false,
         "properties": {

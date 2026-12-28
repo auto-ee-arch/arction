@@ -1,10 +1,12 @@
-import type { CheckStatus, OwnedBundleFields, PagesModelBundle } from "./types";
+import type { CheckStatus, EntityLayer, OwnedBundleFields, PagesModelBundle } from "./types";
 
 export type SearchableEntityKind =
   | "Team"
   | "Domain"
   | "LogicalFunction"
   | "Interface"
+  | "DataElement"
+  | "PDU"
   | "Node"
   | "ComputePartition"
   | "Network"
@@ -18,7 +20,7 @@ export interface IndexedEntity {
   id: string;
   name: string;
   kind: SearchableEntityKind;
-  layer: "governance" | "logical" | "physical" | "allocation";
+  layer: EntityLayer;
   domain?: string;
   owner?: string;
   description?: string;
@@ -114,6 +116,19 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       owner: resolveEntityOwner(iface, bundle),
       description: iface.description ?? undefined,
     });
+    for (const element of iface.data_elements ?? []) {
+      push({
+        id: element.id, name: element.name, kind: "DataElement", layer: "logical",
+        parentId: iface.id, owner: resolveEntityOwner(iface, bundle), domain: iface.domain ?? undefined,
+      }, [iface.id, element.type, element.unit]);
+    }
+  }
+
+  for (const pdu of bundle.model.pdus ?? []) {
+    push({
+      id: pdu.id, name: pdu.name, kind: "PDU", layer: "communication",
+      domain: pdu.domain ?? undefined, owner: resolveEntityOwner(pdu, bundle),
+    }, [pdu.length_kind, ...pdu.mappings.map(m => m.element ?? m.interface)]);
   }
 
   for (const node of bundle.model.nodes) {

@@ -123,6 +123,30 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await browser?.close();
   });
 
+  it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async ctx => {
+    const sourceProjectDir = process.env.ARCTION_EXAMPLE3_DIR;
+    if (!sourceProjectDir) return ctx.skip();
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir, tmpPrefix: "arction-pdu-",
+      layoutYaml: "view: communication\nnodes: {}\n",
+    }, async ({page, outboundRequests, pageErrors}) => {
+      const row = page.locator('.arction-result-item--nested[data-entity-id="de-motor-torque"]');
+      expect(await row.count()).toBe(1);
+      await row.click();
+      const inspector = page.getByTestId("entity-inspector");
+      expect(await inspector.textContent()).toContain("N·m");
+      expect(await inspector.textContent()).toContain("logical/powertrain.yaml");
+      await page.locator('[data-entity-kind="PDU"][data-entity-id="pdu-camera-video"]').click();
+      const video = await inspector.textContent();
+      for (const part of ["team-adas", "domain-adas", "variable", "2097152", "if-front-camera-stream", "big_endian"]) {
+        expect(video).toContain(part);
+      }
+      expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
+      expect(outboundRequests).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
+
   it("navigates a 35-node vehicle with 10 bridged buses, logical chains and power branches", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vehicle-"));
     const write = (file: string, value: unknown) => {

@@ -305,6 +305,9 @@ fn deserialize_entity_record(
         EntityKind::LogicalFunction => Ok(EntityRecord::LogicalFunction(
             serde_json::from_value::<LogicalFunction>(data).map_err(map_err)?,
         )),
+        EntityKind::Pdu => Ok(EntityRecord::Pdu(
+            serde_json::from_value(data).map_err(map_err)?,
+        )),
         EntityKind::Interface => Ok(EntityRecord::Interface(
             serde_json::from_value::<Interface>(data).map_err(map_err)?,
         )),

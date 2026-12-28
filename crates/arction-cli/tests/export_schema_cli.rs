@@ -31,6 +31,7 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
         "arction.schema.json",
         "teams.schema.json",
         "logical.schema.json",
+        "communication.schema.json",
         "nodes.schema.json",
         "networks.schema.json",
         "power.schema.json",
@@ -60,7 +61,10 @@ fn export_schema_writes_deterministic_draft07_schemas_for_all_layers() {
     let manifest: Value =
         serde_json::from_str(&fs::read_to_string(out1.join("arction.schema.json")).unwrap())
             .unwrap();
-    assert_eq!(manifest["properties"]["schema_version"]["const"], 1);
+    assert_eq!(
+        manifest["properties"]["schema_version"]["enum"],
+        serde_json::json!([1, 2])
+    );
     assert_eq!(manifest["required"], serde_json::json!(["schema_version"]));
     let threshold_props = &manifest["definitions"]["ThresholdConfig"]["properties"];
     assert_eq!(threshold_props["warning_pct"]["type"], "number");
@@ -287,6 +291,7 @@ fn exported_schemas_enforce_link_dependencies_github_team_interface_constraints_
         "arction.schema.json",
         "teams.schema.json",
         "logical.schema.json",
+        "communication.schema.json",
         "nodes.schema.json",
         "networks.schema.json",
         "power.schema.json",

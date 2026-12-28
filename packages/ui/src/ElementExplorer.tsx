@@ -20,6 +20,11 @@ const LAYER_SPECS: LayerSpec[] = [
     ],
   },
   {
+    id: "communication",
+    label: "Communication",
+    kinds: [{ kind: "PDU", label: "PDUs" }],
+  },
+  {
     id: "physical",
     label: "Physical",
     kinds: [
@@ -62,7 +67,7 @@ interface TreeKindGroup {
   label: string;
   items: IndexedEntity[];
   nestedByParent: Map<string, IndexedEntity[]>;
-  orphanPartitions: IndexedEntity[];
+  orphans: IndexedEntity[];
   count: number;
 }
 
@@ -86,7 +91,7 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
   const visibleNodeIds = new Set(allNodes.map((n) => n.id));
   const nestedByNode = new Map<string, IndexedEntity[]>();
   const topLevelNodes: IndexedEntity[] = [];
-  const orphanPartitions: IndexedEntity[] = [];
+  const orphans: IndexedEntity[] = [];
 
   for (const nodeItem of allNodes) {
     if (nodeItem.parentId && visibleNodeIds.has(nodeItem.parentId)) {
@@ -104,7 +109,7 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
       list.push(part);
       nestedByNode.set(part.parentId, list);
     } else {
-      orphanPartitions.push(part);
+      orphans.push(part);
     }
   }
 
@@ -121,7 +126,7 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
         for (const nodeItem of topLevelNodes) {
           nestedCount += (nestedByNode.get(nodeItem.id) ?? []).length;
         }
-        const total = topLevelNodes.length + nestedCount + orphanPartitions.length;
+        const total = topLevelNodes.length + nestedCount + orphans.length;
         if (total === 0) {
           continue;
         }
@@ -131,24 +136,36 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
           label: kindSpec.label,
           items: topLevelNodes,
           nestedByParent: nestedByNode,
-          orphanPartitions,
+          orphans,
           count: total,
         });
         layerCount += total;
       } else {
-        if (items.length === 0) {
-          continue;
+        const children = kindSpec.kind === "Interface" ? byKind.get("DataElement") ?? [] : [];
+        const count = items.length + children.length;
+        if (!count) continue;
+        const parentIds = new Set(items.map(item => item.id));
+        const nestedByParent = new Map<string, IndexedEntity[]>();
+        const orphans: IndexedEntity[] = [];
+        for (const child of children) {
+          if (child.parentId && parentIds.has(child.parentId)) {
+            const list = nestedByParent.get(child.parentId) ?? [];
+            list.push(child);
+            nestedByParent.set(child.parentId, list);
+          } else {
+            orphans.push(child);
+          }
         }
         groups.push({
           key: `${layerSpec.id}:${kindSpec.kind}`,
           kind: kindSpec.kind,
           label: kindSpec.label,
           items,
-          nestedByParent: new Map(),
-          orphanPartitions: [],
-          count: items.length,
+          nestedByParent,
+          orphans,
+          count,
         });
-        layerCount += items.length;
+        layerCount += count;
       }
     }
 
@@ -383,7 +400,7 @@ export function ElementExplorer({
                                   </li>
                                 );
                               })}
-                              {group.orphanPartitions.map((part) =>
+                              {group.orphans.map((part) =>
                                 renderEntityRow(part, true),
                               )}
                             </ul>

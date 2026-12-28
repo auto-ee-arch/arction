@@ -831,7 +831,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if !seen_interfaces.insert(iface.item.id.as_str()) {
             continue;
         }
-        let Some(demand) = compute_interface_demand(iface, &mut problems) else {
+        let Some(demand) =
+            compute_interface_demand(iface, project.manifest.schema_version, &mut problems)
+        else {
             continue;
         };
 
@@ -1260,6 +1262,7 @@ fn build_and_check_utilization(
 
 fn compute_interface_demand(
     sourced: &Sourced<Interface>,
+    schema_version: u32,
     problems: &mut Vec<Problem>,
 ) -> Option<BandwidthDemand> {
     let iface = &sourced.item;
@@ -1315,6 +1318,15 @@ fn compute_interface_demand(
 
     match iface.kind {
         InterfaceKind::Signal => {
+            if schema_version == 2
+                && iface.avg_mbps.is_some()
+                && iface.peak_mbps.is_some()
+                && iface.bandwidth_mbps.is_none()
+                && !has_payload_fields
+                && !has_error
+            {
+                return compute_avg_peak(iface);
+            }
             if has_avg_peak {
                 push_invalid_bw(
                     problems,

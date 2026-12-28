@@ -329,3 +329,52 @@ it("prefills only VLAN-compatible routes and blocks disjoint hops", () => {
   expect(field("Add path hop").disabled).toBe(true);
   expect((screen.getByRole("button", {name: "Create"}) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("keeps the v1 payload mode selected when converting a Service with rates", () => {
+  const model = createFixtureBundle();
+  const iface = model.model.interfaces[0];
+  Object.assign(iface, {kind:"service", avg_mbps:2, peak_mbps:3});
+  form(model, iface.id);
+  change("kind","signal");
+  expect((screen.getByLabelText("Payload × Rate") as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByLabelText("Average & Peak")).toBeNull();
+});
+
+function speedFixture() {
+  const model = createFixtureBundle();
+  model.schema_version = 2;
+  const signal = model.model.interfaces[0];
+  Object.assign(signal, {kind:"signal", data_elements:[
+    {id:"speed", name:"Speed", type:"uint", length_bits:16},
+  ]});
+  return {model, signal};
+}
+
+it("protects duplicate DataElements from ambiguous edits and deletions", async () => {
+  const {model,signal} = speedFixture();
+  signal.data_elements!.push({id:"speed", name:"Second", type:"uint", length_bits:8});
+  const save = form(model,"speed");
+  for (const edit of [() => change("DataElement name","First"), () => fireEvent.click(screen.getByText("Remove DataElement"))]) {
+    edit();
+    fireEvent.click(screen.getByText("Save Changes"));
+    expect(save).not.toHaveBeenCalled();
+    expect((await screen.findByRole("alert")).textContent).toContain(signal.id);
+  }
+});
+
+it("requires explicit removal of DataElements before switching a Signal to Service", async () => {
+  const {model,signal} = speedFixture();
+  const save = form(model,signal.id);
+  change("kind","service");
+  fireEvent.click(screen.getByText("Save Changes"));
+  expect(save).not.toHaveBeenCalled();
+  expect((await screen.findByRole("alert")).textContent).toContain("DataElements");
+  change("kind","signal");
+  fireEvent.click(screen.getByText("Remove DataElement"));
+  change("kind","service");
+  await saveChanges();
+  expect(save).toHaveBeenCalledWith(signal.id, expect.arrayContaining([
+    {path:["data_elements"], op:"remove"},
+    {path:["kind"], op:"set", value:"service"},
+  ]));
+});

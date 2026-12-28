@@ -153,7 +153,8 @@ export function App({ backend }: AppProps) {
 
   const renderViewToolbarActions = useCallback(
     (view: ArctionViewId) => {
-      const actions = createActionsByView[view];
+      const actions = createActionsByView[view].filter(action =>
+        action.kind !== "pdu" || snapshot?.bundle.schema_version === 2);
       const hasCustomLayout = Boolean(
         snapshot?.bundle.layouts[view] &&
           Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,
@@ -242,7 +243,8 @@ export function App({ backend }: AppProps) {
               <option value="domain">Domain</option>
             </optgroup>
             <optgroup label="Architecture">
-              {Object.values(createActionsByView).flat().map(({ kind, label }) => (
+              {Object.values(createActionsByView).flat().filter(action =>
+                action.kind !== "pdu" || snapshot.bundle.schema_version === 2).map(({ kind, label }) => (
                 <option key={kind} value={kind}>{label.replace("+ Add ", "")}</option>
               ))}
             </optgroup>

@@ -110,6 +110,20 @@ function buildAdjacencyMaps(bundle: PagesModelBundle): AdjacencyMaps {
     }
   }
 
+  for (const signal of bundle.model.interfaces) {
+    for (const element of signal.data_elements ?? []) {
+      addSetEdge(upstream, element.id, signal.id);
+      addSetEdge(downstream, signal.id, element.id);
+    }
+  }
+  for (const pdu of bundle.model.pdus ?? []) {
+    for (const { element } of pdu.mappings) {
+      if (!element) continue;
+      addSetEdge(upstream, pdu.id, element);
+      addSetEdge(downstream, element, pdu.id);
+    }
+  }
+
   // Augment with ComputePartition hierarchy: Node -> ComputePartition -> LogicalFunction
   for (const node of bundle.model.nodes) {
     for (const part of node.partitions) {

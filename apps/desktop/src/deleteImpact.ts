@@ -48,6 +48,7 @@ function addScopedFieldMatches(
     ["PowerRails", "PowerRail", m.power_rails],
     ["PowerChannels", "PowerChannel", m.power_channels],
     ["Allocations", "Allocation", m.function_allocations],
+    ["PDUs", "PDU", m.pdus ?? []],
     ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
   ];
   for (const [label, singular, list] of lists) {
@@ -178,6 +179,9 @@ export function collectDeleteImpact(
     }
 
     case "Interface": {
+      const elements = m.interfaces.find(i => i.id === entityId)?.data_elements ?? [];
+      addGroup(groups, "PDUs", "PDU", (m.pdus ?? []).filter(p => p.mappings.some(mapping =>
+        mapping.interface === entityId || elements.some(e => e.id === mapping.element))).map(p => p.id));
       addGroup(
         groups,
         "InterfaceRoutes",

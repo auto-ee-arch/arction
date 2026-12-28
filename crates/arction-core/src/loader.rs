@@ -43,14 +43,14 @@ fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Prob
             Box::new(yaml_error_problem(MANIFEST_FILENAME, &err)),
         )
     })?;
-    if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
+    if !matches!(manifest.schema_version, 1 | 2) {
         return Err((
             manifest.schema_version,
             Box::new(Problem {
                 code: "invalid_schema_version".to_string(),
                 severity: Severity::Error,
                 message: format!(
-                    "unsupported schema_version {} (expected {})",
+                    "unsupported schema_version {} (expected {} or 2)",
                     manifest.schema_version, SUPPORTED_SCHEMA_VERSION
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
@@ -116,6 +116,7 @@ fn load_project_inner(
         domains: Vec::new(),
         functions: Vec::new(),
         interfaces: Vec::new(),
+        pdus: Vec::new(),
         nodes: Vec::new(),
         networks: Vec::new(),
         links: Vec::new(),
@@ -163,9 +164,55 @@ fn load_project_inner(
         project
             .functions
             .extend(wrap_sourced(file.functions, &rel, &spans.sections, "functions"));
-        project
-            .interfaces
-            .extend(wrap_sourced(file.interfaces, &rel, &spans.sections, "interfaces"));
+        let mut interfaces = wrap_sourced(file.interfaces, &rel, &spans.sections, "interfaces");
+        for (i, signal) in interfaces.iter_mut().enumerate() {
+            for (j, element) in signal.item.data_elements.iter_mut().enumerate() {
+                element.source_span = spans
+                    .elements
+                    .get(i)
+                    .and_then(|row| row.get(j))
+                    .copied()
+                    .or(signal.span);
+            }
+        }
+        project.interfaces.extend(interfaces);
+    }
+
+    if manifest.schema_version == 2 {
+        for (rel, file, spans) in load_layer_files::<crate::model::CommunicationFile>(
+            project_root,
+            &manifest.paths.communication,
+            &mut problems,
+        ) {
+            project
+                .pdus
+                .extend(wrap_sourced(file.pdus, &rel, &spans.sections, "pdus"));
+        }
+    } else {
+        // v1 may use communication/ for an unrelated layer. Only actual PDU
+        // declarations opt into the version error, never a v2 parse failure.
+        for (rel, file, spans) in load_layer_files::<serde_yaml_ng::Value>(
+            project_root,
+            &manifest.paths.communication,
+            &mut Vec::new(),
+        ) {
+            if let Some(pdus) = file.get("pdus").and_then(|v| v.as_sequence()) {
+                for (i, pdu) in pdus.iter().enumerate() {
+                    problems.push(Problem {
+                        code: "requires_schema_v2".into(),
+                        message: "PDUs require schema_version: 2".into(),
+                        severity: Severity::Error,
+                        entity_id: pdu.get("id").and_then(|id| id.as_str()).map(String::from),
+                        file: Some(rel.clone()),
+                        line: spans
+                            .sections
+                            .get("pdus")
+                            .and_then(|v| v.get(i))
+                            .map(|sp| sp.start_line),
+                    });
+                }
+            }
+        }
     }
 
     for (rel, file, spans) in
@@ -359,6 +406,7 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 struct FileSpans {
     sections: BTreeMap<String, Vec<SourceSpan>>,
     partitions: Vec<Vec<SourceSpan>>,
+    elements: Vec<Vec<SourceSpan>>,
 }
 
 fn load_layer_files<T: DeserializeOwned + Default>(
@@ -444,7 +492,15 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                                 nested_sequence_spans(&content, nodes, "partitions")
                             })
                             .unwrap_or_default();
-                        let spans = FileSpans { sections, partitions };
+                        let elements = sections
+                            .get("interfaces")
+                            .map(|items| nested_sequence_spans(&content, items, "data_elements"))
+                            .unwrap_or_default();
+                        let spans = FileSpans {
+                            sections,
+                            partitions,
+                            elements,
+                        };
                         parsed_files.push((rel, parsed.unwrap_or_default(), spans));
                     }
                     Err(err) => problems.push(yaml_error_problem(&rel, &err)),

@@ -440,6 +440,7 @@ fn build_starter_logical_and_allocations(
     };
 
     let interfaces = vec![Interface {
+        data_elements: Vec::new(),
         max_latency_ms: None,
         priority: None,
         vlan_id: None,

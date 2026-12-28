@@ -29,6 +29,7 @@ function loadValidators(schemasDir: string): Record<string, ReturnType<Ajv["comp
     "arction.schema.json",
     "teams.schema.json",
     "logical.schema.json",
+    "communication.schema.json",
     "nodes.schema.json",
     "networks.schema.json",
     "power.schema.json",
@@ -50,6 +51,7 @@ function validateProjectWithSchemas(
     ["arction.schema.json", [path.join(projectRoot, "arction.yaml")]],
     ["teams.schema.json", [path.join(projectRoot, "teams.yaml")]],
     ["logical.schema.json", collectYamlFiles(path.join(projectRoot, "logical"))],
+    ["communication.schema.json", collectYamlFiles(path.join(projectRoot, "communication"))],
     ["nodes.schema.json", collectYamlFiles(path.join(projectRoot, "physical/nodes"))],
     ["networks.schema.json", collectYamlFiles(path.join(projectRoot, "physical/networks"))],
     ["power.schema.json", collectYamlFiles(path.join(projectRoot, "physical/power"))],
@@ -135,7 +137,8 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       ).toBe(false);
 
       // Reject unknown fields and unsupported schema_version
-      expect(validators["arction.schema.json"]({ schema_version: 2 })).toBe(false);
+      expect(validators["arction.schema.json"]({ schema_version: 2 })).toBe(true);
+      expect(validators["arction.schema.json"]({ schema_version: 3 })).toBe(false);
       expect(validators["arction.schema.json"]({ schema_version: 1, unexpected: true })).toBe(
         false,
       );
@@ -582,6 +585,17 @@ interface_routes:
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("validates v2 reference packing and exported schemas", ctx => {
+    const project = process.env.ARCTION_EXAMPLE3_DIR;
+    if (!project) return ctx.skip();
+    const dir = path.join(project, ".arction/schemas");
+    execFileSync(bin, ["export-schema", "--out-dir", dir, "--check"]);
+    validateProjectWithSchemas(project, loadValidators(dir));
+    execFileSync(bin, ["sync-codeowners", project, "--check"]);
+    const manifest = parseYaml(fs.readFileSync(path.join(project, "arction.yaml"), "utf8"));
+    expect(manifest).toMatchObject({ schema_version: 2, project: { id: "ee-arch-example3" } });
   });
 
   it("validates ee-arch-example2 (when available) against check, export-schema --check, JSON Schema, and sync-codeowners --check", (ctx) => {

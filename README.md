@@ -11,6 +11,53 @@ Arction models cross-team E/E architecture contracts in modular, diff-friendly Y
 - **Shared Interactive Visualization**: One TypeScript/React frontend rendered both as a read-only GitHub Pages static site and inside a local Tauri desktop IDE (Windows and Linux first; macOS planned).
 - **Offline-First & Zero Telemetry**: Designed for air-gapped enterprise networks and GitHub Enterprise Server (GHES) with no mandatory cloud dependencies.
 
+## Signal packing in schema v2
+
+The CLI, Desktop and Pages support projects with `schema_version: 1` or `2`. New projects from `init` and the Desktop wizard still start at v1. Set `schema_version: 2` in `arction.yaml` before adding DataElements or PDUs. Run `arction-cli export-schema` from the project root and associate `.arction/schemas/communication.schema.json` with `communication/**/*.y*ml` in your editor. Use `paths.communication` to override the default YAML globs.
+
+For example, given a producer `fn-drive` and a consumer `fn-display` in your project, add this Signal to a file under `logical/`.
+
+```yaml
+interfaces:
+  - id: if-speed
+    name: Vehicle speed
+    kind: signal
+    domain: domain-motion
+    producer: fn-drive
+    consumers: [fn-display]
+    payload_bytes: 2
+    rate_hz: 50
+    data_elements:
+      - id: de-speed
+        name: Speed
+        type: uint
+        length_bits: 16
+        factor: 0.01
+        unit: km/h
+```
+
+In `communication/motion.yaml`, map those 16 bits into a three-byte PDU. The final eight bits are reserved for protection.
+
+```yaml
+pdus:
+  - id: pdu-speed
+    name: Protected speed
+    length_kind: fixed
+    length_bytes: 3
+    e2e:
+      reserved_bits: 8
+    mappings:
+      - element: de-speed
+        start_bit: 0
+        byte_order: little_endian
+```
+
+Each DataElement needs a globally unique ID and exactly one mapping. Use zero-based, contiguous bit ranges with `little_endian` or `big_endian` byte order. The sum of `e2e.reserved_bits` and `secoc.reserved_bits` reduces the available space at the end of the PDU. The PDU inherits the default Owner of the producer function’s Domain. Set `owner` explicitly when no single producer Domain applies.
+
+For a camera stream, declare a Signal with `avg_mbps` and `peak_mbps`, omit `data_elements`, and map the whole Signal using `interface` at bit 0. Choose `length_kind: variable` with `max_length_bytes` for a bounded message.
+
+In Desktop, select a Signal in the Explorer and use **Add DataElement**, then **Save Changes**. Use **Create → PDU** and **Add SignalMapping** to choose a target and start bit. Each save refreshes **Problems**. Select a nested DataElement or PDU and choose **View in YAML** to jump to the declaration. Pages shows the same fields and source line range in read-only mode.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.
@@ -167,10 +214,10 @@ Desktop and Pages list validation errors and warnings under **Problems**. Both `
 - **Multi-Mode Power Budget**: Default (`sleep`, `standby`, `normal`, `peak`) or project-customized `power_modes`, per-mode `power_w` / `current_a` draw, arbitrarily nested cascading `PowerChannel` → `PowerRail` rollup with optional DC-DC `efficiency`, N-1 worst-case 100% sizing by default on multi-fed redundant `Nodes` (or explicit `share_ratio`), per-mode capacity limits (`mode_limits`, e.g., `sleep` dark-current budgets), and **Problems** with `Error` severity for power topology cycles and voltage-domain mismatches.
 - **Compute Partition Budget & Orphan Checks**: Single-pool or multi-`ComputePartition` `Nodes` across typed unit-suffixed dimensions (`cpu_cores`, `ram_mb`, `flash_mb`, `npu_tops`), per-`Node` and per-`ComputePartition` utilization reporting against configurable `Warning` / `Error` thresholds, **Problems** with `Error` severity for missing/invalid partition references and duplicate function allocations, and configurable warnings for unallocated `LogicalFunctions` (`unallocated_function`) and orphaned `Interfaces` (`interface_missing_producer`, `interface_no_consumers`).
 - **Offline Project Scaffolding (`init <dir>`)**: Non-interactive scaffolder powered by `arction-core` (`InitProjectRequest`, `preview_init_project`, `init_project`) supporting two built-in templates (`--template blank|minimal`, where `minimal` ships a connected 4-layer baseline with a zonal I/O `LogicalFunction` on `node-zone-front` communicating with `node-ccu` over `link-ccu-zone-front` for live cross-node routing and non-zero link utilization out of the box), metadata flags (`--id`, `--name`, `--description`), default-on `.arction/schemas/*.schema.json` + `.vscode/settings.json` (`--no-schemas` to disable) and `.github/CODEOWNERS` (`--no-codeowners` to disable), and optional `.github/workflows/{pr-review,deploy-pages}.yml` (`--with-workflows`) and `.gitignore` (`--with-gitignore`). Pre-validates in a staging directory before writing, allows empty directories or pre-cloned repositories with non-conflicting files (such as `.git/`, `README.md`, `LICENSE`), refuses to overwrite existing `arction.yaml` or any scheduled file, and never invokes `git init` or modifies `.git/`.
-- **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
+- **JSON Schema Export (`export-schema`)**: Emits deterministic Draft-07 JSON Schema documents (`arction.schema.json`, `teams.schema.json`, `logical.schema.json`, `communication.schema.json`, `nodes.schema.json`, `networks.schema.json`, `power.schema.json`, `allocations.schema.json`) enforcing strictly typed unit-suffixed numeric fields so VS Code YAML language servers provide autocomplete and inline validation.
 - **`CODEOWNERS` Sync (`sync-codeowners [--check]`)**: Derives deterministic `.github/CODEOWNERS` rules from resolved file-level entity **Owners** using each **Team**'s `github_team` handle, and in `--check` mode exits with code `3` and a line diff whenever `.github/CODEOWNERS` drifts out of date (distinct from exit code `1` on load or ownership errors and exit code `2` on CLI argument errors). Uses semantic-only loading (`load_semantic_project`) so malformed visual `.arction/views/*.layout.yaml` files do not block `CODEOWNERS` verification.
 - **Semantic Diff & Impacted Teams (`diff --base <ref|dir> --head <ref|dir>`)**: Compares two **Architecture Project** revisions (local directories, Git refs, or mixed ref-vs-working-tree via `--repo`) using semantic-only loading (`load_semantic_project`, isolated from visual `.arction/views/*.layout.yaml` errors) to emit deterministic JSON or PR-ready Markdown reports covering entity additions/modifications/deletions across all four layers, before→after Network/Link, per-**PowerMode** PowerRail/PowerChannel, and Node/ComputePartition **Budget** deltas (highlighting newly introduced or resolved `Warning`/`Error` states), and separated Direct Changes (**Owners**) vs. indirectly Impacted **Teams** (including integrated `switch` ↔ host `Node` relationships) with causal explanations.
-- **Static Pages Bundle Compiler (`build-pages [path] [--ui-bundle <dir|tar.gz>] --out <file|dir>`)**: Compiles an **Architecture Project** plus any decoupled `.arction/views/*.layout.yaml` coordinate overrides into a deterministic, host-path-free `model.json` bundle containing all four layers, resolved **Owners**, pre-computed Network/Power/Compute **Budgets** across all **PowerModes**, **Problems**, and upstream/downstream traceability indexes. When `--ui-bundle <path>` is provided (either an unpacked `apps/pages/dist` directory or a release `arction-pages-ui-<tag>.tar.gz` archive), `build-pages` safely unpacks the UI assets into `--out <dir>`, writes the compiled `model.json` and `.nojekyll`, and produces a ready-to-deploy static site that works cleanly under any repository sub-path (e.g., `/<repo-name>/`).
+- **Static Pages Bundle Compiler (`build-pages [path] [--ui-bundle <dir|tar.gz>] --out <file|dir>`)**: Compiles an **Architecture Project** plus any decoupled `.arction/views/*.layout.yaml` coordinate overrides into a deterministic, host-path-free `model.json` bundle containing the project layers, resolved **Owners**, pre-computed Network/Power/Compute **Budgets** across all **PowerModes**, **Problems**, and upstream/downstream traceability indexes. When `--ui-bundle <path>` is provided (either an unpacked `apps/pages/dist` directory or a release `arction-pages-ui-<tag>.tar.gz` archive), `build-pages` safely unpacks the UI assets into `--out <dir>`, writes the compiled `model.json` and `.nojekyll`, and produces a ready-to-deploy static site that works cleanly under any repository sub-path (e.g., `/<repo-name>/`).
 - **Comment-Preserving YAML Edit Engine, Decoupled Layouts & Source Spans (`arction-core`)**: Provides public Rust APIs (`create_entity`, `update_entity`, `patch_entity`, `delete_entity`) that apply format- and comment-preserving partial YAML edits across Governance, Logical, Physical, and **Allocation** files—retaining human comments (inline and block), blank lines, key ordering, and line endings for minimal single-hunk `git diff` while strictly forbidding visual coordinate fields (`x`, `y`, `width`, `height`) in semantic YAML. Decoupled visual layout APIs (`load_view_layouts`, `load_view_layout`, `write_view_layout`, `upsert_view_node_layouts`, `remove_view_node_layouts`, `reset_view_layout`) persist deterministically sorted overrides under `.arction/views/<view>.layout.yaml` and merge them cleanly during both `load_project` and `build-pages`. Every parsed entity also carries exact 1-indexed `SourceSpan` (`start_line..=end_line`) and `EntityLocation` metadata for IDE jump-to-source navigation.
 
 ### Static Read-Only Pages Viewer (`packages/ui` & `apps/pages`)

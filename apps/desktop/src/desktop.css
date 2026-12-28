@@ -1610,3 +1610,19 @@
 .arction-vlan-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
 .arction-vlan-list label { display: flex; align-items: center; margin: 0; cursor: pointer; }
 .arction-vlan-list input[type="checkbox"] { width: auto; }
+
+.arction-packing, .arction-packing-row {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.arction-packing-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--arction-border);
+}
+.arction-packing-row > :first-child, .arction-packing-row > :last-child {
+  grid-column: 1 / -1;
+}
+.arction-packing-row label { display: grid; gap: 3px; min-width: 0; }

@@ -28,6 +28,7 @@ const creatableEntities = {
   network: { prefix: "net", kind: "Network", label: "Network" },
   power_rail: { prefix: "rail", kind: "PowerRail", label: "PowerRail" },
   logical_function: { prefix: "fn", kind: "LogicalFunction", label: "LogicalFunction" },
+  pdu: { prefix: "pdu", kind: "PDU", label: "PDU" },
   interface: { prefix: "if", kind: "Interface", label: "Interface" },
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
@@ -125,6 +126,8 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         from_port: seed.sourcePort ?? "", to_node: target?.id ?? "", to_port: seed.targetPort ?? "",
         network: m.networks.find(n => n.id === targetId)?.id ?? "",
       });
+    case "pdu":
+      return {id, name: "", length_kind: "fixed", length_bytes: "8"};
     case "interface":
       return { id, domain: fn?.domain ?? domain, kind: "service", producer: fn?.id ?? "",
         consumers: targetId ?? m.functions[1]?.id ?? "" };

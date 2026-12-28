@@ -112,6 +112,7 @@ fn layer_patterns_for_kind(project: &LoadedProject, kind: EntityKind) -> &String
     match kind {
         EntityKind::Team | EntityKind::Domain => &paths.teams,
         EntityKind::LogicalFunction | EntityKind::Interface => &paths.logical,
+        EntityKind::Pdu => &paths.communication,
         EntityKind::Node => &paths.nodes,
         EntityKind::Network | EntityKind::Link => &paths.networks,
         EntityKind::PowerRail | EntityKind::PowerChannel => &paths.power,

@@ -1,3 +1,4 @@
+import { PackingFields, parsePacking } from "./PackingFields";
 import { ProtocolFields, parseProtocol } from "./ProtocolFields";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
@@ -22,7 +23,7 @@ export interface Field {
   scope?: "network" | "port" | "link";
   networkId?: string;
   error?: string;
-  editor?: "protocol" | "route_path" | "signal_mode";
+  editor?: "data_elements" | "mappings" | "protocol" | "route_path" | "signal_mode";
   hint?: string;
   required?: boolean;
   positive?: boolean;
@@ -33,6 +34,9 @@ export interface Field {
 const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
   id: "ID",
   name: "Name",
+  length_kind: "Length kind",
+  length_bytes: "Length (bytes)",
+  max_length_bytes: "Maximum length (bytes)",
   description: "Description",
   github_team: "GitHub Team",
   email: "Email",
@@ -135,12 +139,13 @@ export function signalMode(values: Values) {
   return values.signalMode ?? (values.bandwidth_mbps ? "explicit" : "payload");
 }
 
-function interfaceRates(values: Values): Field[] {
+function interfaceRates(values: Values, v2: boolean): Field[] {
   if (values.kind !== "signal") return [
     ...serviceRates,
     { ...bandwidth, hint: "Use instead of average and peak rates." },
   ];
-  const rates = signalMode(values) === "explicit" ? [bandwidth] : payloadRates;
+  const rates = signalMode(values) === "explicit" ? [bandwidth] :
+    v2 && signalMode(values) === "media" ? serviceRates.map(f => ({...f, required:true})) : payloadRates;
   return [field("signalMode", "text", { editor: "signal_mode" }), ...rates];
 }
 
@@ -365,12 +370,27 @@ export function fieldsFor(
       ];
       break;
     }
+    case "DataElement":
+      result = [field("data_elements", "text", {editor: "data_elements"})];
+      break;
+    case "PDU":
+      result = [
+        name, select("length_kind", choices("fixed", "variable"), true),
+        field(values.length_kind === "variable" ? "max_length_bytes" : "length_bytes", "integer", {positive:true, required:true}),
+        field("e2e.reserved_bits", "integer", {label:"E2E reserved bits", path:["e2e","reserved_bits"]}),
+        field("secoc.reserved_bits", "integer", {label:"SecOC reserved bits", path:["secoc","reserved_bits"]}),
+        field("mappings", "text", {editor:"mappings"}),
+        select("owner", options(m.teams), false, "Owner", "(inherit producer domain)"),
+      ];
+      break;
     case "Interface":
       result = [
         name, select("kind", choices("service", "signal"), true),
         select("producer", functions),
         field("consumers", "list", { options: functions }),
-        ...interfaceRates(values),
+        ...interfaceRates(values, bundle.schema_version === 2),
+        ...(values.kind === "signal" && bundle.schema_version === 2 ?
+          [field("data_elements", "text", {editor:"data_elements"})] : []),
         field("max_latency_ms", "number", { positive:true, label:"Maximum latency (ms)", hint:"Declarative constraint only · no timing simulation" }),
         field("vlan_id","integer",{ positive:true, max:4094, label:"VLAN ID" }),
         field("priority","integer",{ max:7, label:"Priority (PCP)" }),
@@ -434,6 +454,7 @@ export function parseField(field: Field, raw = "") {
     if (field.required) throw new Error(`${display} is required.`);
     return undefined;
   }
+  if (field.editor === "data_elements" || field.editor === "mappings") return parsePacking(field.editor, text);
   if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
   if (field.type === "list") {
     const items = parseList(text);
@@ -461,6 +482,9 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
     if (value !== undefined) parsed[spec.key] = value;
   }
   if (parsed.kind === "service") {
+    if (values.data_elements && values.data_elements !== "[]") {
+      throw new Error("Switch back to Signal and remove its DataElements before saving as a Service.");
+    }
     if (parsed.bandwidth_mbps !== undefined && (parsed.avg_mbps !== undefined || parsed.peak_mbps !== undefined)) {
       throw new Error("Clear 'bandwidth_mbps' before using 'avg_mbps' or 'peak_mbps'.");
     }
@@ -629,15 +653,19 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
     const yamlPath = path.join(".");
     const controlId = `${idPrefix}-${key}`;
     const hintId = hint ? `${controlId}-hint` : undefined;
+    if ((editor === "data_elements" || editor === "mappings") && model) {
+      return <PackingFields key={key} list={editor} model={model} busy={busy} value={value}
+        single={values.singleElement === "true"} onChange={next => onChange(key, next)} />;
+    }
     if (editor === "signal_mode") {
       return (
         <fieldset key={key} className="arction-subitems" disabled={busy}>
           <legend>Signal bandwidth</legend>
-          {["payload", "explicit"].map(mode => (
+          {(model?.schema_version === 2 ? ["payload", "explicit", "media"] : ["payload", "explicit"]).map(mode => (
             <label key={mode}>
               <input type="radio" name="signalMode" checked={signalMode(values) === mode}
                 onChange={() => onChange(key, mode)} />
-              {mode === "payload" ? "Payload × Rate" : "Explicit Bandwidth"}
+              {mode === "payload" ? "Payload × Rate" : mode === "media" ? "Average & Peak" : "Explicit Bandwidth"}
             </label>
           ))}
         </fieldset>

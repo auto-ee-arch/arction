@@ -88,15 +88,25 @@ async function withServedPagesSite(
     server = await startStaticServer(siteDir);
 
     page = await options.browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const { requestedUrls, outboundRequests, pageErrors } = attachPageRequestMonitor(
-      page,
-      server.baseUrl,
-    );
+    const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
+      attachPageRequestMonitor(page, server.baseUrl);
 
     await page.goto(`${server.baseUrl}/`, { waitUntil: "networkidle" });
-    await page.waitForSelector(
-      '[data-testid="communication-topology-view"][data-layout-ready="true"]',
-    );
+    try {
+      await page.waitForSelector(
+        '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+      );
+    } catch (err) {
+      const detail = [
+        failedResponses.length ? `failedResponses=${JSON.stringify(failedResponses)}` : null,
+        pageErrors.length ? `pageErrors=${JSON.stringify(pageErrors)}` : null,
+      ]
+        .filter(Boolean)
+        .join("; ");
+      throw detail
+        ? new Error(`${err instanceof Error ? err.message : String(err)} (${detail})`)
+        : err;
+    }
 
     await run({ page, compiled, requestedUrls, outboundRequests, pageErrors });
   } finally {
@@ -322,6 +332,10 @@ nodes:
           expect(await canfdFront.getAttribute("data-status")).toBe("warning");
           expect(await canfdFront.getAttribute("data-network-topology")).toBe("bus");
           expect(await canfdFront.textContent()).toContain("76.3%");
+
+          expect(await page.getByRole("checkbox", { name: "Show unconnected nodes (2)" }).isChecked()).toBe(false);
+          expect(await page.getByTestId("rf-node-node-pdu-primary").count()).toBe(0);
+          expect(await page.getByTestId("rf-node-node-pdu-secondary").count()).toBe(0);
 
           // Integrated switch is nested inside node-ccu with multi-rate ports (including spare ports)
           expect(await ccuNode.getAttribute("data-integrated-host")).toBe("true");
@@ -614,6 +628,9 @@ nodes:
             '[data-testid="power-topology-view"][data-layout-ready="true"]',
           );
           const powerView = page.getByTestId("power-topology-view");
+
+          expect(await powerView.getByRole("checkbox", { name: "Show unconnected nodes (1)" }).isChecked()).toBe(false);
+          expect(await powerView.getByTestId("rf-node-node-eth-switch").count()).toBe(0);
 
           // Cascading PowerRail -> PowerChannel -> Node hierarchy & N-1 redundancy indicators
           expect(await page.getByTestId("rf-node-rail-48v-primary").isVisible()).toBe(true);

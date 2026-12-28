@@ -416,7 +416,11 @@ where
                     }
                 }
             }
-            EntityKind::Team | EntityKind::Domain | EntityKind::Pdu => {}
+            EntityKind::Team
+            | EntityKind::Domain
+            | EntityKind::Pdu
+            | EntityKind::Frame
+            | EntityKind::ScheduleTable => {}
         }
     }
 }

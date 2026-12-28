@@ -1,5 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   desktopDistDir,
-  desktopTauriDir as desktop,
+  ensureIpcBridgeBuilt,
   openOfflineDesktopSession as openOfflineSession,
   startIpcBridge as startSharedIpcBridge,
 } from "./desktopHelpers";
@@ -93,15 +92,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
 
   beforeAll(async () => {
     cliBin = buildCli();
-    // Cold Tauri builds can exceed Vitest's worker RPC timeout. Keep the event loop responsive.
-    const build = spawn("cargo", ["build", "--example", "ipc_bridge"], {
-      cwd: desktop,
-      stdio: "inherit",
-    });
-    const [code, signal] = await once(build, "close");
-    if (code !== 0) {
-      throw new Error(`Failed to build ipc_bridge (${signal ?? `exit code ${code}`})`);
-    }
+    await ensureIpcBridgeBuilt();
     expect(
       fs.existsSync(path.join(desktopDistDir, "index.html")),
       "apps/desktop/dist must be built before running desktop authoring E2E tests",
@@ -144,6 +135,111 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     await page.getByRole("button", { name: "Bit Layout…" }).click();
     return page.getByRole("dialog", { name: "Bit Layout" });
   }
+
+  it("matrix authoring detects CAN conflicts, refreshes the budget and jumps to editable YAML", async () => {
+    await withLayoutProject(async page => {
+      await page.getByRole("tab",{name:"Communication Matrix"}).click();
+      await page.getByRole("button",{name:"+ Add Frame"}).click();
+      const dialog=page.getByRole("dialog",{name:"Create Frame"});
+      await dialog.getByLabel("Name",{exact:true}).fill("Telemetry");
+      await dialog.getByLabel("Network",{exact:true}).selectOption("net-canfd-front");
+      await dialog.locator('[data-yaml-key="pdu"] select').selectOption("pdu-inverter-status");
+      await dialog.getByLabel(/Transmitter/).selectOption("node-inverter-ecu");
+      await dialog.getByLabel(/CAN ID/).fill("8");
+      await dialog.getByRole("alert").filter({hasText:"frame-existing"}).waitFor();
+      await dialog.getByLabel(/CAN ID/).fill("257");
+      await dialog.getByLabel(/Cycle/).fill("1");
+      await dialog.getByRole("button",{name:"Create",exact:true}).click();
+      const row=page.getByRole("row",{name:/0x101.*Actual Motor Torque/});
+      await row.click();
+      await page.getByTestId("yaml-source-pane").getByText(/can_id: 257/).first().waitFor();
+      const form=page.getByTestId("entity-authoring-form");
+      await form.getByLabel(/CAN ID/).fill("258");
+      await form.getByText("Save Changes").click();
+      await page.getByRole("row",{name:/0x102.*Actual Motor Torque/}).waitFor();
+      await page.getByRole("button",{name:"Budget",exact:true}).click();
+      await page.getByTestId("budget-network-section").getByText(/85.7%/).first().waitFor();
+      await page.getByRole("row",{name:/0x102.*Actual Motor Torque/}).click();
+      await page.getByRole("button",{name:"Delete",exact:true}).click();
+      await page.getByText("Confirm Delete").click();
+      await page.getByRole("row",{name:/0x102/}).first().waitFor({state:"detached"});
+    }, repo => {
+      fs.writeFileSync(path.join(repo,"communication/frames.yaml"),`frames:
+  - id: frame-existing
+    name: Existing
+    network: net-canfd-front
+    pdu: pdu-rear-access
+    can_id: 8
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 32
+    send_type: cyclic
+    cycle_ms: 2
+    transmitter: node-zcu-front
+`);
+    });
+  });
+
+  it("matrix authoring checks LIN IDs and saves a repeating schedule offline", async () => {
+    await withLayoutProject(async page => {
+      await page.getByRole("tab",{name:"Communication Matrix"}).click();
+      await page.getByRole("tab",{name:"LIN",exact:true}).click();
+      await page.getByRole("button",{name:"+ Add Frame"}).click();
+      const dialog=page.getByRole("dialog",{name:"Create Frame"});
+      await dialog.getByLabel("Name",{exact:true}).fill("Latch");
+      await dialog.getByLabel("Network",{exact:true}).selectOption("lin");
+      await dialog.locator('[data-yaml-key="pdu"] select').selectOption("reading");
+      await dialog.getByLabel(/Publisher/).selectOption("node-rear-body-module");
+      await dialog.getByLabel(/LIN ID/).fill("0");
+      await dialog.getByRole("alert").filter({hasText:"heartbeat"}).waitFor();
+      await dialog.getByLabel(/LIN ID/).fill("16");
+      await dialog.getByRole("button",{name:"Create",exact:true}).click();
+      await page.getByRole("row",{name:/16.*Latch/}).waitFor();
+      await page.getByRole("button",{name:"+ Add ScheduleTable"}).click();
+      const schedule=page.getByRole("dialog",{name:"Create ScheduleTable"});
+      await schedule.getByLabel("Name",{exact:true}).fill("Polling");
+      for (const [index,id] of ["frame-1","heartbeat","frame-1"].entries()) {
+        await schedule.getByRole("button",{name:"Add slot"}).click();
+        await schedule.getByLabel("Slot frame").nth(index).selectOption(id);
+        await schedule.getByLabel("Delay (ms)").nth(index).fill("10");
+      }
+      await schedule.getByRole("button",{name:"Create",exact:true}).click();
+      const rows=page.getByRole("row",{name:/Polling.*30 ms/});
+      await rows.first().click();
+      expect(await rows.count()).toBe(3);
+      const form=page.getByTestId("entity-authoring-form");
+      await form.getByLabel("Delay (ms)").first().fill("11");
+      await form.getByText("Save Changes").click();
+      await page.getByRole("row",{name:/Polling.*31 ms.*11 ms/}).waitFor();
+      await page.getByRole("row",{name:/16.*Latch/}).click();
+      await page.getByRole("button",{name:"Delete",exact:true}).click();
+      expect(await page.getByRole("alertdialog").textContent()).toContain("1 ScheduleTable");
+      await page.getByRole("alertdialog").getByText("Cancel").click();
+      await page.getByRole("row",{name:/Polling.*31 ms.*11 ms/}).click();
+      await page.getByRole("button",{name:"Delete",exact:true}).click();
+      await page.getByText("Confirm Delete").click();
+      await page.getByRole("row",{name:/Polling/}).first().waitFor({state:"detached"});
+    }, repo => {
+      fs.writeFileSync(path.join(repo,"physical/networks/lin.yaml"),`networks:
+  - {id: lin, name: LIN, technology: lin, domain: domain-body, max_bandwidth_mbps: 0.02}
+links:
+  - {id: tap, name: Tap, from_node: node-rear-body-module, network: lin, domain: domain-body}
+`);
+      fs.writeFileSync(path.join(repo,"communication/lin.yaml"),`pdus:
+  - {id: reading, name: Reading, length_kind: fixed, length_bytes: 2, domain: domain-body}
+  - {id: pulse, name: Pulse, length_kind: fixed, length_bytes: 1, domain: domain-body}
+frames:
+  - id: heartbeat
+    name: Alive
+    network: lin
+    pdu: pulse
+    frame_id: 0
+    length_bytes: 1
+    publisher: node-rear-body-module
+`);
+    });
+  });
 
   describe("zonal-vehicle PDU layout", () => {
     it("shows payload and trailing protection bits on the byte grid", async () => {
@@ -984,6 +1080,15 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
         await page.getByTestId("entity-inspector").getByText(id, { exact: true }).first().waitFor();
       };
       await page.getByRole("tab", { name: "Communication Topology" }).click();
+      const revealSpare = async () => {
+        await node("node-ccu").waitFor();
+        expect(await node("node-spare").count()).toBe(0);
+        await page.getByRole("checkbox", { name: /Show unconnected nodes/ }).check();
+        const card = node("node-spare");
+        await card.waitFor();
+        expect(await card.evaluate(el => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+      };
+      await revealSpare();
       const spare = node("node-spare").locator('[data-handleid="port-port-a"]');
       expect(await node("net-eth-backbone").count()).toBe(0);
       const ccuSpare = node("node-ccu").locator('[data-handleid="port-eth1"]');
@@ -1006,6 +1111,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(await node("node-spare").locator('[data-port-id="port-a"]').getAttribute("data-highlighted")).toBe("true");
 
       await page.getByRole("tab", { name: "Power Topology" }).click();
+      await revealSpare();
       await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());
       expect(await field("source").inputValue()).toBe("node-ccu");
       expect(await modalFor("PowerChannel").getByRole("checkbox", { name: /node-spare/ }).isChecked()).toBe(true);

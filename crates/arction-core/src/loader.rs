@@ -23,6 +23,31 @@ pub struct LoadResult {
     pub problems: Vec<Problem>,
 }
 
+fn is_v2_communication_declaration(section: &str, entity: &serde_yaml_ng::Value) -> bool {
+    let Some(map) = entity.as_mapping() else {
+        return false;
+    };
+    if !map.get("id").is_some_and(serde_yaml_ng::Value::is_string) {
+        return false;
+    }
+    match section {
+        "pdus" => {
+            map.contains_key("length_kind")
+                || map.contains_key("length_bytes")
+                || map.contains_key("max_length_bytes")
+                || map.contains_key("mappings")
+        }
+        "frames" => {
+            map.contains_key("pdu")
+                || map.contains_key("can_id")
+                || map.contains_key("frame_id")
+                || map.contains_key("network")
+        }
+        "schedule_tables" => map.contains_key("slots") || map.contains_key("network"),
+        _ => false,
+    }
+}
+
 pub fn load_project(project_root: &Path) -> LoadResult {
     load_project_inner(project_root, true).0
 }
@@ -118,6 +143,8 @@ fn load_project_inner(
         functions: Vec::new(),
         interfaces: Vec::new(),
         pdus: Vec::new(),
+        frames: Vec::new(),
+        schedule_tables: Vec::new(),
         nodes: Vec::new(),
         networks: Vec::new(),
         links: Vec::new(),
@@ -188,26 +215,47 @@ fn load_project_inner(
             project
                 .pdus
                 .extend(wrap_sourced(file.pdus, &rel, &spans.sections, "pdus"));
+            project
+                .frames
+                .extend(wrap_sourced(file.frames, &rel, &spans.sections, "frames"));
+            project.schedule_tables.extend(wrap_sourced(
+                file.schedule_tables,
+                &rel,
+                &spans.sections,
+                "schedule_tables",
+            ));
         }
     } else {
-        // v1 may use communication/ for an unrelated layer. Only actual PDU
+        // v1 may use communication/ for an unrelated layer. Only actual v2
         // declarations opt into the version error, never a v2 parse failure.
         for (rel, file, spans) in load_layer_files::<serde_yaml_ng::Value>(
             project_root,
             &manifest.paths.communication,
             &mut Vec::new(),
         ) {
-            if let Some(pdus) = file.get("pdus").and_then(|v| v.as_sequence()) {
-                for (i, pdu) in pdus.iter().enumerate() {
+            for section in ["pdus", "frames", "schedule_tables"] {
+                for (i, entity) in file
+                    .get(section)
+                    .and_then(|v| v.as_sequence())
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    if !is_v2_communication_declaration(section, entity) {
+                        continue;
+                    }
                     problems.push(Problem {
                         code: "requires_schema_v2".into(),
-                        message: "PDUs require schema_version: 2".into(),
+                        message: format!("{section} require schema_version: 2"),
                         severity: Severity::Error,
-                        entity_id: pdu.get("id").and_then(|id| id.as_str()).map(String::from),
+                        entity_id: entity
+                            .get("id")
+                            .and_then(|id| id.as_str())
+                            .map(String::from),
                         file: Some(rel.clone()),
                         line: spans
                             .sections
-                            .get("pdus")
+                            .get(section)
                             .and_then(|v| v.get(i))
                             .map(|sp| sp.start_line),
                     });

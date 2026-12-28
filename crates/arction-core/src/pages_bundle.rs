@@ -7,7 +7,6 @@ use crate::model::{
     LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
     SourceSpan, Sourced, Team,
 };
-use crate::ownership::OwnedEntity;
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,6 +89,10 @@ pub struct BundleModel {
     pub interfaces: Vec<BundleOwnedEntity<Interface>>,
     #[serde(default)]
     pub pdus: Vec<BundleOwnedEntity<crate::model::Pdu>>,
+    #[serde(default)]
+    pub frames: Vec<BundleOwnedEntity<crate::model::Frame>>,
+    #[serde(default)]
+    pub schedule_tables: Vec<BundleOwnedEntity<crate::model::ScheduleTable>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -130,6 +133,8 @@ pub struct PagesModelBundle {
     pub data_element_spans: BTreeMap<String, SourceSpan>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub partition_spans: BTreeMap<String, SourceSpan>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_files: BTreeMap<String, String>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -183,6 +188,15 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         }
     }
 
+    let mut source_files = BTreeMap::new();
+    for loc in project.entity_locations().values() {
+        if !loc.file.is_empty() && !source_files.contains_key(&loc.file) {
+            if let Ok(content) = fs::read_to_string(project_root.join(&loc.file)) {
+                source_files.insert(loc.file.clone(), content);
+            }
+        }
+    }
+
     Ok(PagesModelBundle {
         bundle_version: PAGES_BUNDLE_VERSION,
         schema_version: report.schema_version,
@@ -198,6 +212,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         inherited_link_ids,
         partition_spans: project.partition_spans,
         data_element_spans,
+        source_files,
         layouts,
     })
 }
@@ -702,14 +717,15 @@ fn build_governance_list<T: Clone>(
     out
 }
 
-fn build_owned_list<T: OwnedEntity + Clone>(
+fn build_owned_list<T: Clone>(
     items: &[Sourced<T>],
     resolved_owners: &BTreeMap<String, String>,
+    id_of: impl Fn(&T) -> &str,
 ) -> Vec<BundleOwnedEntity<T>> {
     let mut out: Vec<BundleOwnedEntity<T>> = items
         .iter()
         .map(|s| {
-            let id = s.item.id();
+            let id = id_of(&s.item);
             BundleOwnedEntity {
                 item: s.item.clone(),
                 resolved_owner: resolved_owners.get(id).cloned(),
@@ -719,7 +735,7 @@ fn build_owned_list<T: OwnedEntity + Clone>(
         })
         .collect();
     out.sort_by(|a, b| {
-        (a.item.id(), a.source_file.as_str()).cmp(&(b.item.id(), b.source_file.as_str()))
+        (id_of(&a.item), a.source_file.as_str()).cmp(&(id_of(&b.item), b.source_file.as_str()))
     });
     out
 }
@@ -728,30 +744,36 @@ fn build_bundle_model(
     project: &LoadedProject,
     resolved_owners: &BTreeMap<String, String>,
 ) -> BundleModel {
-    let mut networks = build_owned_list(&project.networks, resolved_owners);
+    let mut networks = build_owned_list(&project.networks, resolved_owners, |n| &n.id);
     for net in &mut networks {
         if net.item.topology.is_none() {
             net.item.topology = Some(net.item.resolved_topology());
         }
     }
     let signals = project.signal_index();
-    let mut pdus = build_owned_list(&project.pdus, resolved_owners);
+    let mut pdus = build_owned_list(&project.pdus, resolved_owners, |p| &p.id);
     for pdu in &mut pdus {
         pdu.item.domain = signals.pdu_domain(&pdu.item).map(str::to_owned);
     }
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
-        functions: build_owned_list(&project.functions, resolved_owners),
-        interfaces: build_owned_list(&project.interfaces, resolved_owners),
+        functions: build_owned_list(&project.functions, resolved_owners, |f| &f.id),
+        interfaces: build_owned_list(&project.interfaces, resolved_owners, |i| &i.id),
         pdus,
-        nodes: build_owned_list(&project.nodes, resolved_owners),
+        frames: build_owned_list(&project.frames, resolved_owners, |f| &f.id),
+        schedule_tables: build_owned_list(&project.schedule_tables, resolved_owners, |t| &t.id),
+        nodes: build_owned_list(&project.nodes, resolved_owners, |n| &n.id),
         networks,
-        links: build_owned_list(&project.links, resolved_owners),
-        power_rails: build_owned_list(&project.power_rails, resolved_owners),
-        power_channels: build_owned_list(&project.power_channels, resolved_owners),
-        function_allocations: build_owned_list(&project.function_allocations, resolved_owners),
-        interface_routes: build_owned_list(&project.interface_routes, resolved_owners),
+        links: build_owned_list(&project.links, resolved_owners, |l| &l.id),
+        power_rails: build_owned_list(&project.power_rails, resolved_owners, |r| &r.id),
+        power_channels: build_owned_list(&project.power_channels, resolved_owners, |c| &c.id),
+        function_allocations: build_owned_list(
+            &project.function_allocations,
+            resolved_owners,
+            |a| &a.id,
+        ),
+        interface_routes: build_owned_list(&project.interface_routes, resolved_owners, |r| &r.id),
     }
 }
 
@@ -887,6 +909,17 @@ fn build_traceability_index(
             if let Some(target) = signals.resolve(mapping) {
                 tb.add_directed(&target.signal.id, &pdu.item.id);
             }
+        }
+    }
+    for f in &project.frames {
+        tb.register(&f.item.id, EntityKind::Frame);
+        tb.add_directed(&f.item.pdu, &f.item.id);
+        tb.add_directed(&f.item.id, &f.item.network);
+    }
+    for t in &project.schedule_tables {
+        tb.register(&t.item.id, EntityKind::ScheduleTable);
+        for slot in &t.item.slots {
+            tb.add_directed(&slot.frame, &t.item.id);
         }
     }
 

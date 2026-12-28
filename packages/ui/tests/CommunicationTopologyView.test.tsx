@@ -844,3 +844,50 @@ it("highlights both member ports but excludes a Link with mismatched VLAN taggin
   fireEvent.change(screen.getByLabelText("VLAN"), { target: { value: "20" } });
   expect(screen.getByText("2 devices · 3 ports · 0 Links")).toBeTruthy();
 });
+
+it("shows only linked PDUs by default and lets the viewer reveal the others", async () => {
+  const model = createFixtureBundle();
+  model.model.nodes.push(
+    ...["main", "backup"].map(id => ({
+      ...model.model.nodes[1], id, name: id + " PDU", kind: "pdu" as const,
+    })),
+  );
+  model.model.links.push({ ...model.model.links[1], id: "tap-main", from_node: "main" });
+  render(<ArctionShell mode="readonly" model={model} />);
+  await screen.findByTestId("rf-node-main");
+  expect(screen.queryByTestId("rf-node-backup")).toBeNull();
+  const toggle = screen.getByRole("checkbox", { name: "Show unconnected nodes (1)" });
+  fireEvent.click(toggle);
+  await screen.findByTestId("rf-node-backup");
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByTestId("rf-node-backup")).toBeNull());
+});
+
+it("can reveal a spare node while filtering to the bus it will join", async () => {
+  const bundle = switchedVehicle();
+  bundle.model.nodes.push({ ...bundle.model.nodes[1], id: "spare", name: "Spare ECU" });
+  render(<ArctionShell model={bundle} mode="desktop" />);
+  await screen.findByTestId("rf-node-sw");
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="net-canfd-front"]')!);
+  await waitFor(() => expect(screen.queryByTestId("rf-node-sw")).toBeNull());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show unconnected nodes (1)" }));
+  await screen.findByTestId("rf-node-spare");
+  expect(screen.getByTestId("rf-node-net-canfd-front")).toBeTruthy();
+  expect(screen.queryByTestId("rf-node-sw")).toBeNull();
+});
+
+it("temporarily reveals an unwired VLAN member when inspecting its Ethernet network", async () => {
+  const bundle = switchedVehicle();
+  bundle.model.nodes.push({
+    ...bundle.model.nodes[1], id: "standby", name: "Standby ECU",
+    ports: [{ id: "nic", technology: "ethernet", ethernet: { vlan_network: "other-eth", pvid: 10 } }],
+  });
+  render(<ArctionShell model={bundle} mode="readonly" />);
+  await screen.findByTestId("rf-node-sw");
+  expect(screen.queryByTestId("rf-node-standby")).toBeNull();
+  fireEvent.click(screen.getByTestId("network-filter-bar").querySelector('[data-network-filter-id="other-eth"]')!);
+  const standby = await screen.findByTestId("rf-node-standby");
+  expect(standby.dataset.highlighted).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: /^All \(/ }));
+  await waitFor(() => expect(screen.queryByTestId("rf-node-standby")).toBeNull());
+});

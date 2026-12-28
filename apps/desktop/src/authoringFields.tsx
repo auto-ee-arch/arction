@@ -1,3 +1,4 @@
+import { ScheduleSlots, parseSlots } from "./ScheduleSlots";
 import {
   DataElementFields,
   SignalMappingFields,
@@ -9,6 +10,8 @@ import { ProtocolFields, parseProtocol } from "./ProtocolFields";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
+  isFrameBusNetwork,
+  isLinBusNetwork,
   supportsV2Packing,
   type PagesModelBundle,
   type SearchableEntityKind,
@@ -34,7 +37,7 @@ export interface Field {
   scope?: "network" | "port" | "link";
   networkId?: string;
   error?: string;
-  editor?: "data_elements" | "mappings" | "protocol" | "route_path" | "signal_mode";
+  editor?: "slots" | "data_elements" | "mappings" | "protocol" | "route_path" | "signal_mode";
   single?: boolean;
   hint?: string;
   required?: boolean;
@@ -385,6 +388,35 @@ export function fieldsFor(
     case "DataElement":
       result = [field("data_elements", "text", { editor: "data_elements", single: true })];
       break;
+    case "ScheduleTable":
+      result = [name, select("network", options(m.networks.filter(isLinBusNetwork)), true),
+        field("slots","text",{editor:"slots",required:true})];
+      break;
+    case "Frame": {
+      const networks = m.networks.filter(isFrameBusNetwork);
+      const lin = isLinBusNetwork(networks.find(n => n.id === values.network));
+      const key = lin ? "frame_id" : "can_id";
+      const conflict = m.frames?.find(f => f.network === values.network && (creating || f.id !== values.id)
+        && values[key] && ("can_id" in f ? f.can_id : f.frame_id) === Number(values[key]));
+      result = [
+        name, select("network", options(networks), true),
+        select("pdu", options(m.pdus?.filter(p => p.length_kind === "fixed") ?? []), true, "PDU"),
+        field("length_bytes","integer",{required:true,positive:true,max:lin ? 8 : 64}),
+        field(key,"integer",{label:lin ? "LIN ID" : "CAN ID", required:true,
+          max:lin ? 63 : values.id_format === "extended" ? 0x1fffffff : 0x7ff,
+          error:conflict && `ID already used by ${conflict.id} on ${conflict.network}.`}),
+      ];
+      if (lin) result.push(select("publisher",nodes,true,"Publisher"));
+      else result.push(
+        select("id_format", choices("standard","extended"),true,"ID format"),
+        select("fd", choices("true","false"),true,"CAN FD"),
+        select("brs", choices("true","false"),true,"BRS"),
+        select("send_type", choices("cyclic","event","mixed"),true,"Send type"),
+        field("cycle_ms","number",{label:"Cycle (ms)",positive:true,required:values.send_type !== "event"}),
+        select("transmitter",nodes,true,"Transmitter"),
+      );
+      break;
+    }
     case "PDU":
       result = [
         name, select("length_kind", choices("fixed", "variable"), true),
@@ -433,6 +465,16 @@ export function fieldsFor(
 
 export function changeValue(values: Values, key: string, value: string, model: PagesModelBundle): Values {
   const next = { ...values, [key]: value };
+  if (key === "pdu") next.length_bytes = String(model.model.pdus?.find(p => p.id === value)?.length_bytes ?? "");
+  if (key === "fd" && value === "false") next.brs = "false";
+  if (key === "network" && "pdu" in values) {
+    const tech = model.model.networks.find(n => n.id === value)?.technology;
+    next.publisher ??= next.transmitter;
+    next.transmitter ??= next.publisher;
+    next.id_format ??= "standard";
+    next.send_type ??= "cyclic";
+    next.fd = next.brs = String(/^can[-_]?fd$/i.test(tech ?? ""));
+  }
   if (key === "bandwidth_mbps" && values.kind === "signal") next.signalMode = "explicit";
   if (key === "source") next.targets = parseList(values.targets ?? "").filter(id => id !== value).join(", ");
   if (key === "node") next.partition = defaultPartitionId(model.model.nodes.find(n => n.id === value));
@@ -469,6 +511,7 @@ export function parseField(field: Field, raw = "") {
     return undefined;
   }
   if (field.editor === "data_elements") return parseDataElements(text);
+  if (field.editor === "slots") return parseSlots(text);
   if (field.editor === "mappings") return parseSignalMappings(text);
   if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
   if (field.type === "list") {
@@ -479,6 +522,7 @@ export function parseField(field: Field, raw = "") {
   if (field.type === "select" && !field.options?.some(o => o.value === text)) {
     throw new Error(`Choose a valid ${display}.`);
   }
+  if (field.key === "fd" || field.key === "brs") return text === "true";
   if (field.type !== "number" && field.type !== "integer") return text;
   const n = Number(text);
   if (!Number.isFinite(n) || (field.type === "integer" && !Number.isSafeInteger(n))) {
@@ -674,6 +718,10 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
     if (editor === "data_elements") {
       return <DataElementFields key={key} busy={busy} value={value}
         single={single} onChange={next => onChange(key, next)} />;
+    }
+    if (editor === "slots" && model) {
+      const frames = model.model.frames?.filter(f => "frame_id" in f && f.network === values.network) ?? [];
+      return <ScheduleSlots key={key} value={value} busy={busy} frames={frames} onChange={raw => onChange(key, raw)} />;
     }
     if (editor === "mappings" && model) {
       return <SignalMappingFields key={key} model={model} busy={busy} value={value}

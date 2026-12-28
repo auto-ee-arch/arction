@@ -314,7 +314,7 @@ pub(super) fn plan_incremental_sequence_diff(
     // A rename or retarget edits a row in place. Insertions and deletions
     // instead follow the surviving IDs so sibling comments stay with them.
     let row_keys = |items: &[Value]| {
-        if matches!(seq_field, "data_elements" | "mappings")
+        if matches!(seq_field, "data_elements" | "mappings" | "slots")
             && old_seq.len() == new_seq.len()
             && items.iter().all(Value::is_mapping)
         {
@@ -323,7 +323,9 @@ pub(super) fn plan_incremental_sequence_diff(
             extract_unique_mapping_ids(items)
         }
     };
-    let keys = if seq_field == "mappings" && old_seq.len() != new_seq.len() {
+    let keys = if matches!(seq_field, "mappings" | "slots")
+        && (old_seq.len() != new_seq.len() || mapping_rows.is_some())
+    {
         Some(mapping_row_keys(old_seq, new_seq, mapping_rows))
     } else {
         row_keys(old_seq).zip(row_keys(new_seq))
@@ -483,6 +485,7 @@ fn match_mapping_rows(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
                     } else {
                         previous.get("interface") == row.get("interface")
                             && previous.get("element") == row.get("element")
+                            && previous.get("frame") == row.get("frame")
                     }
             }) {
                 used[index] = true;

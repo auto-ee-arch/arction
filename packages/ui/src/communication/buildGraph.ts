@@ -1,3 +1,4 @@
+import type { NodeVisibility } from "../unconnectedNodes";
 import { formatPct } from "../format";
 import {
   matchesScope,
@@ -112,6 +113,7 @@ function collectFilteredEdgesAndVertices(
   scope: ScopeCriteria,
   hasScopeFilter: boolean,
   selectedNetSet: Set<string>,
+  unconnected?: NodeVisibility,
 ): FilteredGraphEdges {
   const { nodeById, netById, netTopologyById, directVertexIds } = index;
   const hasNetworkFilter = selectedNetSet.size > 0;
@@ -341,6 +343,13 @@ function collectFilteredEdgesAndVertices(
       visibleVertexIds.add(id);
     }
   }
+
+  // An unwired node belongs to no bus yet. Keep it available for wiring
+  // even when the target bus is the only selected network.
+  unconnected?.ids.forEach(id => {
+    if (unconnected.hidden.has(id)) visibleVertexIds.delete(id);
+    else visibleVertexIds.add(id);
+  });
 
   // If an integrated switch is visible, ensure its host parent_node is also visible
   for (const node of bundle.model.nodes) {
@@ -970,6 +979,7 @@ export function buildCommunicationGraph(
   bundle: PagesModelBundle,
   scope: ScopeCriteria,
   selectedNetworkIds?: string[],
+  unconnected?: NodeVisibility,
 ): CommunicationGraphInput {
   const hasScopeFilter =
     scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
@@ -984,6 +994,7 @@ export function buildCommunicationGraph(
     scope,
     hasScopeFilter,
     selectedNetSet,
+    unconnected,
   );
   // Ethernet scopes Links and VLAN definitions. Only hardware can parent its switches.
   for (const net of bundle.model.networks) {

@@ -112,6 +112,22 @@ export interface SignalMapping {
   byte_order: "little_endian" | "big_endian";
 }
 
+interface BusEntity extends OwnedBundleFields {
+  id: string;
+  name: string;
+  network: string;
+}
+
+export type Frame = BusEntity & { pdu: string; length_bytes: number } & (
+  | { can_id: number; id_format: "standard" | "extended"; fd: boolean; brs: boolean;
+      send_type: "cyclic" | "event" | "mixed"; cycle_ms?: number; transmitter: string }
+  | { frame_id: number; publisher: string }
+);
+
+export interface ScheduleTable extends BusEntity {
+  slots: Array<{ frame: string; delay_ms: number }>;
+}
+
 export interface Pdu extends OwnedBundleFields {
   id: string;
   name: string;
@@ -296,6 +312,8 @@ export interface BundleModel {
   functions: LogicalFunction[];
   interfaces: InterfaceEntity[];
   pdus?: Pdu[];
+  frames?: Frame[];
+  schedule_tables?: ScheduleTable[];
   nodes: NodeEntity[];
   networks: NetworkEntity[];
   links: LinkEntity[];
@@ -423,6 +441,8 @@ export type EntityKind =
   | "logical_function"
   | "interface"
   | "pdu"
+  | "frame"
+  | "schedule_table"
   | "node"
   | "network"
   | "link"
@@ -456,6 +476,7 @@ export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
+  source_files?: Record<string, string>;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

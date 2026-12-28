@@ -25,7 +25,7 @@ export function NetworkFilterBar({
   onToggleNetwork,
 }: NetworkFilterBarProps) {
   if (networks.length === 0) {
-    return null;
+    return <div className="arction-subbar">{children}</div>;
   }
 
   return (

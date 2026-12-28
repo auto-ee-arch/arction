@@ -391,11 +391,109 @@ pub struct Pdu {
     pub mappings: Vec<SignalMapping>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdFormat {
+    Standard,
+    Extended,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendType {
+    Cyclic,
+    Event,
+    Mixed,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum FrameFields {
+    Can {
+        can_id: i64,
+        id_format: IdFormat,
+        fd: bool,
+        brs: bool,
+        send_type: SendType,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cycle_ms: Option<f64>,
+        transmitter: String,
+    },
+    Lin {
+        frame_id: i64,
+        publisher: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Frame {
+    pub id: String,
+    pub name: String,
+    pub network: String,
+    pub pdu: String,
+    pub length_bytes: u64,
+    #[serde(flatten)]
+    pub fields: FrameFields,
+}
+
+impl Frame {
+    pub(crate) fn lin_bits(&self) -> f64 {
+        // Break, delimiter, sync and protected ID, then data and checksum.
+        34.0 + 10.0 * (self.length_bytes as f64 + 1.0)
+    }
+}
+
+impl Interface {
+    /// Average and peak frame rate (Hz) implied by this Interface for a PDU of `pdu_length_bytes`.
+    pub(crate) fn pdu_rate_hz(&self, pdu_length_bytes: Option<u64>) -> (f64, f64) {
+        let payload_bits = pdu_length_bytes.unwrap_or_default().max(1) as f64 * 8.0;
+        let frequency = |mbps: Option<f64>| {
+            self.rate_hz.unwrap_or_else(|| {
+                mbps.or(self.bandwidth_mbps).unwrap_or_default() * 1_000_000.0 / payload_bits
+            })
+        };
+        let avg = frequency(self.avg_mbps);
+        let peak = frequency(self.peak_mbps.or(self.avg_mbps));
+        (
+            if avg.is_finite() && avg > 0.0 {
+                avg
+            } else {
+                0.0
+            },
+            if peak.is_finite() && peak > 0.0 {
+                peak
+            } else {
+                0.0
+            },
+        )
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleSlot {
+    pub frame: String,
+    pub delay_ms: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleTable {
+    pub id: String,
+    pub name: String,
+    pub network: String,
+    pub slots: Vec<ScheduleSlot>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommunicationFile {
     #[serde(default)]
     pub pdus: Vec<Pdu>,
+    #[serde(default)]
+    pub frames: Vec<Frame>,
+    #[serde(default)]
+    pub schedule_tables: Vec<ScheduleTable>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -654,9 +752,47 @@ pub fn is_ethernet(tech: &str) -> bool {
     tech.contains("ethernet") || tech == "eth"
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusProtocol {
+    Can,
+    CanFd,
+    Lin,
+}
+
 impl Network {
     pub fn is_ethernet(&self) -> bool {
         self.technology.as_deref().is_some_and(is_ethernet)
+    }
+
+    pub fn bus_protocol(&self) -> Option<BusProtocol> {
+        if self.resolved_topology() != NetworkTopology::Bus {
+            return None;
+        }
+        match self
+            .technology
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "can" => Some(BusProtocol::Can),
+            "can_fd" | "canfd" | "can-fd" => Some(BusProtocol::CanFd),
+            "lin" => Some(BusProtocol::Lin),
+            _ => None,
+        }
+    }
+
+    pub fn supports_can_frame(&self, fd: bool) -> bool {
+        match self.bus_protocol() {
+            Some(BusProtocol::CanFd) => true,
+            Some(BusProtocol::Can) => !fd,
+            _ => false,
+        }
+    }
+
+    pub fn is_lin_bus(&self) -> bool {
+        self.bus_protocol() == Some(BusProtocol::Lin)
     }
 
     pub fn capacity_mbps(&self) -> Option<f64> {
@@ -837,6 +973,8 @@ pub enum EntityKind {
     LogicalFunction,
     Interface,
     Pdu,
+    Frame,
+    ScheduleTable,
     Node,
     Network,
     Link,
@@ -847,12 +985,14 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
         Self::Interface,
         Self::Pdu,
+        Self::Frame,
+        Self::ScheduleTable,
         Self::Node,
         Self::Network,
         Self::Link,
@@ -866,7 +1006,7 @@ impl EntityKind {
         match self {
             Self::Team | Self::Domain => EntityLayer::Governance,
             Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Pdu => EntityLayer::Communication,
+            Self::Pdu | Self::Frame | Self::ScheduleTable => EntityLayer::Communication,
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
@@ -881,6 +1021,8 @@ impl EntityKind {
             Self::LogicalFunction => "LogicalFunction",
             Self::Interface => "Interface",
             Self::Pdu => "PDU",
+            Self::Frame => "Frame",
+            Self::ScheduleTable => "ScheduleTable",
             Self::Node => "Node",
             Self::Network => "Network",
             Self::Link => "Link",
@@ -898,6 +1040,8 @@ impl EntityKind {
             Self::LogicalFunction => "functions",
             Self::Interface => "interfaces",
             Self::Pdu => "pdus",
+            Self::Frame => "frames",
+            Self::ScheduleTable => "schedule_tables",
             Self::Node => "nodes",
             Self::Network => "networks",
             Self::Link => "links",
@@ -939,6 +1083,8 @@ pub struct LoadedProject {
     pub functions: Vec<Sourced<LogicalFunction>>,
     pub interfaces: Vec<Sourced<Interface>>,
     pub pdus: Vec<Sourced<Pdu>>,
+    pub frames: Vec<Sourced<Frame>>,
+    pub schedule_tables: Vec<Sourced<ScheduleTable>>,
     pub nodes: Vec<Sourced<Node>>,
     pub networks: Vec<Sourced<Network>>,
     pub links: Vec<Sourced<Link>>,
@@ -1131,6 +1277,8 @@ impl LoadedProject {
         extend_ids(&self.functions, |v| &v.id, &mut ids);
         extend_ids(&self.interfaces, |v| &v.id, &mut ids);
         extend_ids(&self.pdus, |p| &p.id, &mut ids);
+        extend_ids(&self.frames, |p| &p.id, &mut ids);
+        extend_ids(&self.schedule_tables, |p| &p.id, &mut ids);
         for s in &self.interfaces {
             ids.extend(s.item.data_elements.iter().map(|e| e.id.clone()));
         }
@@ -1182,6 +1330,13 @@ impl LoadedProject {
         );
         collect(&self.interfaces, EntityKind::Interface, |i| &i.id, &mut map);
         collect(&self.pdus, EntityKind::Pdu, |p| &p.id, &mut map);
+        collect(&self.frames, EntityKind::Frame, |p| &p.id, &mut map);
+        collect(
+            &self.schedule_tables,
+            EntityKind::ScheduleTable,
+            |p| &p.id,
+            &mut map,
+        );
         collect(&self.nodes, EntityKind::Node, |n| &n.id, &mut map);
         collect(&self.networks, EntityKind::Network, |n| &n.id, &mut map);
         collect(&self.links, EntityKind::Link, |l| &l.id, &mut map);

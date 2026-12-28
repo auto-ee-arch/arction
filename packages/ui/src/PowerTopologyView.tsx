@@ -1,3 +1,4 @@
+import { layoutTopology, useUnconnectedNodes } from "./unconnectedNodes";
 import {
   Handle,
   Position,
@@ -185,6 +186,8 @@ export interface PowerTopologyViewProps extends FlowActions {
   filter: FilterCriteria;
   activePowerMode: string;
   onPowerModeChange: (mode: string) => void;
+  revealNodeId?: string | null;
+  onDismissReveal?: () => void;
   selectedEntityId?: string | null;
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
@@ -196,7 +199,7 @@ export function PowerTopologyView({
   filter,
   activePowerMode,
   onPowerModeChange,
-  selectedEntityId = null, initialFocus,
+  selectedEntityId = null, initialFocus, revealNodeId, onDismissReveal,
   traceChain = null,
   readonly,
   onSelectEntity,
@@ -212,9 +215,12 @@ export function PowerTopologyView({
 
   // Build structural power graph only when model or Domain/Team scope changes;
   // PowerMode updates are applied synchronously without re-running ELKjs.
+  const { visibility, toggle } = useUnconnectedNodes(
+    model, scope, "power", revealNodeId ?? initialFocus ?? null, onDismissReveal,
+  );
   const [collapsed,setCollapsed] = useState<string[]>([]);
   const graphInput = useMemo(() => {
-    const graph = buildPowerGraph(model, scope, powerModes[0] ?? "normal", !readonly);
+    const graph = buildPowerGraph(model, scope, powerModes[0] ?? "normal", visibility);
     const children = new Map<string,string[]>();
     const supplied = new Set<string>();
     for (const edge of graph.edges) {
@@ -235,15 +241,15 @@ export function PowerTopologyView({
     }
     return {nodes:graph.nodes.filter(n => visible.has(n.id)),
       edges:graph.edges.filter(e => !collapsed.includes(e.source) && visible.has(e.source) && visible.has(e.target))};
-  }, [model, scope, powerModes, readonly, collapsed]);
+  }, [model, scope, powerModes, visibility, collapsed]);
 
   const layoutOverride = model.layouts.power ?? null;
   const runLayout = useCallback(
     (
       graph: { nodes: PowerFlowNode[]; edges: PowerFlowEdge[] },
       override?: ViewLayout | null,
-    ) => layoutPowerGraph(graph, override),
-    [],
+    ) => layoutTopology(graph, override, visibility.ids, layoutPowerGraph),
+    [visibility],
   );
 
   const {
@@ -299,7 +305,7 @@ export function PowerTopologyView({
       withSubbar
       hostDataAttributes={{ "data-power-mode": activePowerMode }}
       subbar={
-        <div className="arction-subbar" role="region" aria-label="Power Topology Controls">
+        <div className="arction-subbar arction-power-controls" role="region" aria-label="Power Topology Controls">
           <label className="arction-inline-label">
             <span>Power Mode</span>
             <select
@@ -314,6 +320,7 @@ export function PowerTopologyView({
               ))}
             </select>
           </label>
+          {toggle}
           {activePowerMode === "sleep" && (
             <span className="arction-mode-hint">Quiescent / Dark Current</span>
           )}

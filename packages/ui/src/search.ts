@@ -7,6 +7,8 @@ export type SearchableEntityKind =
   | "Interface"
   | "DataElement"
   | "PDU"
+  | "Frame"
+  | "ScheduleTable"
   | "Node"
   | "ComputePartition"
   | "Network"
@@ -131,6 +133,14 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
     }, [pdu.length_kind, ...pdu.mappings.map(m => m.element ?? m.interface)]);
   }
 
+  for (const item of [...bundle.model.frames ?? [], ...bundle.model.schedule_tables ?? []]) {
+    const network = bundle.model.networks.find(n => n.id === item.network);
+    push({
+      id: item.id, name: item.name, kind: "slots" in item ? "ScheduleTable" : "Frame",
+      layer: "communication", domain: network?.domain ?? undefined, owner: resolveEntityOwner(item, bundle),
+    }, [item.network, network?.name, ...("slots" in item ? item.slots.map(s => s.frame)
+      : [item.pdu, "can_id" in item ? item.transmitter : item.publisher])]);
+  }
   for (const node of bundle.model.nodes) {
     const owner = resolveEntityOwner(node, bundle);
     const computeNode = bundle.budgets.compute.nodes[node.id];

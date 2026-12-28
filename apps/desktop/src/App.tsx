@@ -31,7 +31,7 @@ import { useDesktopProject } from "./useDesktopProject";
 import { YamlSourcePane } from "./YamlSourcePane";
 
 function isCreateActionAvailable(action: { kind: EntityDraftKind }, schemaVersion?: number): boolean {
-  return action.kind !== "pdu" || supportsV2Packing(schemaVersion);
+  return !["pdu", "frame", "schedule_table"].includes(action.kind) || supportsV2Packing(schemaVersion);
 }
 
 export interface AppProps {
@@ -51,7 +51,7 @@ export function App({ backend }: AppProps) {
   const [layout, setLayout] = useState<LayoutSession | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [locateRequest, setLocateRequest] = useState<{id: string}>();
+  const [locateRequest, setLocateRequest] = useState<{id: string; createdNode?: boolean}>();
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -61,6 +61,7 @@ export function App({ backend }: AppProps) {
     backend: resolvedBackend,
     onProjectOpened: (openedSnapshot) => {
       setSelectedEntityId(null);
+      setLocateRequest(undefined);
       setSelectedPowerMode(null);
       setEntityDraft(null);
       setLayout(null);
@@ -77,7 +78,10 @@ export function App({ backend }: AppProps) {
       markProjectInitialized(initializedSnapshot.project_path);
       setSetupGuideOpen(true);
     },
-    onEntityCreated: (entityId) => setSelectedEntityId(entityId),
+    onEntityCreated: (id, kind) => {
+      setSelectedEntityId(id);
+      if (kind === "node") setLocateRequest({ id, createdNode: true });
+    },
     onEntityDeleted: (entityId) => {
       setSelectedEntityId((cur) => (cur === entityId ? null : cur));
     },
@@ -183,7 +187,7 @@ export function App({ backend }: AppProps) {
           {hasCustomLayout && (
             <span className="arction-muted">Custom layout · saved</span>
           )}
-          <button
+          {view !== "matrix" && (<button
             type="button"
             className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
             disabled={authoringBusy || !hasCustomLayout}
@@ -191,7 +195,7 @@ export function App({ backend }: AppProps) {
             onClick={() => void handleResetViewLayout(view)}
           >
             Reset Auto-Layout
-          </button>
+          </button>)}
         </div>
       );
     },
@@ -357,7 +361,10 @@ export function App({ backend }: AppProps) {
           ) : null
         }
         selectedEntityId={selectedEntityId}
-        onSelectedEntityChange={setSelectedEntityId}
+        onSelectedEntityChange={id => {
+          setSelectedEntityId(id);
+          if (id && activeView === "matrix") handleJumpToYaml();
+        }}
         revealProblemsRequest={problemsRevealRequest}
         renderViewToolbarActions={renderViewToolbarActions}
         renderInspectorAuthoring={renderInspectorAuthoring}

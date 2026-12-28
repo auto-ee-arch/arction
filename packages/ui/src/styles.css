@@ -547,6 +547,8 @@ body,
   font-size: 12px;
 }
 
+.arction-power-controls { flex-wrap: wrap; }
+
 .arction-subbar select {
   background: var(--arction-bg);
   color: var(--arction-text);
@@ -1816,3 +1818,83 @@ select option {
   box-shadow: inset 0 0 0 1px var(--arction-accent);
 }
 .arction-port-chip[data-highlighted="false"] { opacity: 0.42; }
+
+.arction-matrix { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.arction-matrix-scroll { overflow: auto; min-height: 0; }
+.arction-matrix table { width: 100%; border-spacing: 0; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
+.arction-matrix :is(td, th) { padding: 10px 12px; border-bottom: 1px solid var(--arction-border); white-space: nowrap; }
+.arction-matrix th { position: sticky; top: 0; z-index: 1; color: var(--arction-muted); background: var(--arction-surface); }
+.arction-matrix tbody tr { cursor: pointer; background: var(--arction-bg); }
+.arction-matrix tbody tr:hover { background: var(--arction-surface); }
+.arction-matrix tbody tr[aria-selected="true"] { background: #123247; }
+.arction-matrix td:first-child { position: sticky; left: 0; background: inherit; border-right: 1px solid var(--arction-border); }
+.arction-matrix th:first-child { left: 0; z-index: 2; }
+.arction-matrix td button { font: 600 13px var(--arction-font-mono); color: var(--arction-accent); padding: 0; border: 0; background: none; cursor: pointer; }
+.arction-matrix small { display: block; color: var(--arction-muted); font-size: 11px; margin-top: 3px; }
+.arction-matrix p { padding: 10px 12px; color: var(--arction-muted); }
+
+.arction-unconnected > :is(.arction-rf-node, .arction-integrated-host-container) {
+  border-style: dashed;
+}
+.arction-unconnected > :is(.arction-rf-node, .arction-integrated-host-container):not(.arction-rf-node--highlighted) {
+  background: var(--arction-surface-alt);
+  color: var(--arction-muted);
+  box-shadow: none;
+}
+
+.arction-inspector__yaml-btn {
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: var(--arction-font-sans);
+  color: var(--arction-accent);
+  background: transparent;
+  border: 1px solid var(--arction-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.arction-inspector__yaml-btn:hover { background: var(--arction-surface-alt); }
+
+.arction-readonly-yaml {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  border-top: 1px solid var(--arction-border);
+  background: #0b1220;
+  color: #f1f5f9;
+}
+.arction-readonly-yaml__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--arction-surface);
+  border-bottom: 1px solid var(--arction-border);
+  font-size: 12px;
+}
+.arction-readonly-yaml__header button { margin-left: auto; }
+.arction-readonly-yaml__body {
+  overflow: auto;
+  font-family: var(--arction-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 0;
+}
+.arction-readonly-yaml__line {
+  display: flex;
+  padding: 0 12px 0 0;
+  white-space: pre;
+}
+.arction-readonly-yaml__line--highlighted {
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+.arction-readonly-yaml__gutter {
+  width: 44px;
+  flex-shrink: 0;
+  padding-right: 10px;
+  text-align: right;
+  color: #64748b;
+  user-select: none;
+}
+.arction-readonly-yaml__code { font-family: inherit; }

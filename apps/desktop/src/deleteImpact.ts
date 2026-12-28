@@ -215,6 +215,20 @@ export function collectDeleteImpact(
       break;
   }
 
+  if (kind === "Network" || kind === "PDU" || kind === "Node") {
+    const frames = (m.frames ?? []).filter(f => {
+      if (kind === "Network") return f.network === entityId;
+      if (kind === "PDU") return f.pdu === entityId;
+      return ("publisher" in f ? f.publisher : f.transmitter) === entityId;
+    });
+    addGroup(groups, "Frames", "Frame", frames.map(f => f.id));
+  }
+  if (kind === "Network" || kind === "Frame") {
+    const tables = (m.schedule_tables ?? []).filter(t => kind === "Network"
+      ? t.network === entityId : t.slots.some(s => s.frame === entityId));
+    addGroup(groups, "ScheduleTables", "ScheduleTable", tables.map(t => t.id));
+  }
+
   const totalReferences = groups.reduce((acc, g) => acc + g.ids.length, 0);
   return { totalReferences, groups, nestedPartitions };
 }

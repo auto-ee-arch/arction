@@ -21,7 +21,7 @@ export interface UseDesktopProjectOptions {
   backend: DesktopBackend;
   onProjectOpened: (snapshot: DesktopProjectSnapshot) => void;
   onProjectInitialized?: (snapshot: DesktopProjectSnapshot) => void;
-  onEntityCreated: (entityId: string) => void;
+  onEntityCreated: (entityId: string, kind: EntityKind) => void;
   onEntityDeleted: (entityId: string) => void;
 }
 
@@ -235,7 +235,7 @@ export function useDesktopProject({
       runAuthoringAction(async () => {
         const res = await backend.createEntity(kind, data);
         applyUpdatedSnapshot(res.snapshot);
-        callbacksRef.current.onEntityCreated(res.outcome.entity_id);
+        callbacksRef.current.onEntityCreated(res.outcome.entity_id, kind);
       }, "throw"),
     [backend, applyUpdatedSnapshot, runAuthoringAction],
   );

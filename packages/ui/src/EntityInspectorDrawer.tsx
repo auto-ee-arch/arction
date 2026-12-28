@@ -21,6 +21,7 @@ export interface EntityInspectorDrawerProps {
   traceChain: TraceabilityChain | null;
   onSelectEntity: (entityId: string) => void;
   onClose: () => void;
+  onJumpToYaml?: () => void;
   authoringContent?: import("react").ReactNode;
 }
 
@@ -52,6 +53,8 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (iface) return iface.name;
   const pdu = bundle.model.pdus?.find(item => item.id === id);
   if (pdu) return pdu.name;
+  const bus = bundle.model.frames?.find(f => f.id === id) ?? bundle.model.schedule_tables?.find(t => t.id === id);
+  if (bus) return bus.name;
   for (const signal of bundle.model.interfaces) {
     const element = signal.data_elements?.find(e => e.id === id);
     if (element) return element.name;
@@ -156,6 +159,29 @@ function resolveInspectedEntity(
     };
   }
 
+  const bus = bundle.model.frames?.find(f => f.id === entityId)
+    ?? bundle.model.schedule_tables?.find(t => t.id === entityId);
+  if (bus) {
+    const details = [{ label: "Network", value: bus.network }];
+    if ("slots" in bus) {
+      bus.slots.forEach((s, i) => details.push({ label: `Slot ${i+1}`, value: `${s.frame} · ${s.delay_ms} ms` }));
+    } else {
+      details.push({label:"PDU", value: bus.pdu}, {label:"Length", value: `${bus.length_bytes} bytes`});
+      if ("can_id" in bus) {
+        details.push({label:"CAN ID", value: `0x${bus.can_id.toString(16).toUpperCase()} · ${bus.id_format}`},
+          {label:"Transmitter", value:bus.transmitter}, {label:"Send type", value:bus.send_type});
+        if (bus.cycle_ms != null) details.push({label:"Cycle", value:`${bus.cycle_ms} ms`});
+      } else {
+        details.push({label:"LIN ID",value:String(bus.frame_id)}, {label:"Publisher",value:bus.publisher});
+      }
+    }
+    return {
+      id: bus.id, name: bus.name, kindLabel: "slots" in bus ? "ScheduleTable" : "Frame", layer: "communication",
+      domain: bundle.model.networks.find(n => n.id === bus.network)?.domain ?? undefined,
+      owner: resolveEntityOwner(bus, bundle), sourceFile: sourceLocation(bus.source_file, bus.source_span),
+      status: problemStatus, details,
+    };
+  }
   const pdu = bundle.model.pdus?.find(p => p.id === entityId);
   if (pdu) {
     const details: InspectedEntityInfo["details"] = [{ label: "Length kind", value: pdu.length_kind }];
@@ -514,6 +540,7 @@ export function EntityInspectorDrawer({
   traceChain,
   onSelectEntity,
   onClose,
+  onJumpToYaml,
   authoringContent,
 }: EntityInspectorDrawerProps) {
   const info = resolveInspectedEntity(model, entityId, activePowerMode);
@@ -579,7 +606,18 @@ export function EntityInspectorDrawer({
           {info.sourceFile && (
             <div>
               <dt>Source File</dt>
-              <dd className="arction-mono">{info.sourceFile}</dd>
+              <dd className="arction-mono">
+                <span>{info.sourceFile}</span>
+                {onJumpToYaml && (
+                  <button
+                    type="button"
+                    className="arction-inspector__yaml-btn"
+                    onClick={onJumpToYaml}
+                  >
+                    View in YAML
+                  </button>
+                )}
+              </dd>
             </div>
           )}
           {info.details.map((row) => (

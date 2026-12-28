@@ -1962,4 +1962,106 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       { path: ["mode_limits", "peak", "max_power_w"], op: "set", value: 350 },
     ]);
   });
+
+  it("tracks surviving source row indices when removing the first of two duplicate LIN slots", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    bundle.model.networks.push({
+      id: "net-lin",
+      name: "Tailgate LIN",
+      technology: "lin",
+      topology: "bus",
+      domain: "domain-platform",
+      source_file: "physical/networks.yaml",
+    });
+    bundle.model.frames = [
+      {
+        id: "frame-lin-1",
+        name: "Latch Request",
+        network: "net-lin",
+        pdu: "pdu-1",
+        length_bytes: 2,
+        frame_id: 16,
+        publisher: "node-ccu",
+        source_file: "communication/lin.yaml",
+      },
+    ];
+    bundle.model.schedule_tables = [
+      {
+        id: "sched-lin",
+        name: "Latch Schedule",
+        network: "net-lin",
+        slots: [
+          { frame: "frame-lin-1", delay_ms: 10 },
+          { frame: "frame-lin-1", delay_ms: 10 },
+        ],
+        source_file: "communication/lin.yaml",
+      },
+    ];
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("tab", { name: "LIN" }));
+    fireEvent.click(screen.getAllByRole("row", { name: /Latch Schedule/ })[0]);
+
+    const form = within(await screen.findByTestId("entity-authoring-form"));
+    fireEvent.click(form.getByRole("button", { name: "Remove slot 1" }));
+    fireEvent.click(form.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("sched-lin", [
+        {
+          path: ["slots"],
+          op: "set",
+          value: [{ frame: "frame-lin-1", delay_ms: 10 }],
+          mapping_rows: [1],
+        },
+      ]);
+    });
+  });
+
+  it("excludes point-to-point CAN and LIN networks from Frame and ScheduleTable authoring forms", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    bundle.model.networks.push(
+      {
+        id: "net-lin-bus",
+        name: "Tailgate LIN Bus",
+        technology: "lin",
+        topology: "bus",
+        domain: "domain-platform",
+        source_file: "physical/networks.yaml",
+      },
+      {
+        id: "net-lin-p2p",
+        name: "Point-to-Point LIN",
+        technology: "lin",
+        topology: "point_to_point",
+        domain: "domain-platform",
+        source_file: "physical/networks.yaml",
+      },
+    );
+    const { backend } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // Open Create Frame modal
+    fireEvent.change(screen.getByLabelText("Create entity"), { target: { value: "frame" } });
+    const frameDialog = await screen.findByRole("dialog", { name: /create frame/i });
+    const frameNetSelect = within(frameDialog).getByLabelText(/^network/i);
+    expect(within(frameNetSelect).queryByRole("option", { name: /net-lin-bus/ })).toBeTruthy();
+    expect(within(frameNetSelect).queryByRole("option", { name: /net-lin-p2p/ })).toBeNull();
+    fireEvent.click(within(frameDialog).getByRole("button", { name: /cancel/i }));
+
+    // Open Create ScheduleTable modal
+    fireEvent.change(screen.getByLabelText("Create entity"), {
+      target: { value: "schedule_table" },
+    });
+    const schedDialog = await screen.findByRole("dialog", { name: /create scheduletable/i });
+    const schedNetSelect = within(schedDialog).getByLabelText(/^network/i);
+    expect(within(schedNetSelect).queryByRole("option", { name: /net-lin-bus/ })).toBeTruthy();
+    expect(within(schedNetSelect).queryByRole("option", { name: /net-lin-p2p/ })).toBeNull();
+  });
 });

@@ -37,6 +37,8 @@ pub enum EntityRecord {
     LogicalFunction(LogicalFunction),
     Interface(Interface),
     Pdu(crate::model::Pdu),
+    Frame(crate::model::Frame),
+    ScheduleTable(crate::model::ScheduleTable),
     Node(Node),
     Network(Network),
     Link(Link),
@@ -54,6 +56,8 @@ impl EntityRecord {
             Self::LogicalFunction(v) => &v.id,
             Self::Interface(v) => &v.id,
             Self::Pdu(v) => &v.id,
+            Self::Frame(v) => &v.id,
+            Self::ScheduleTable(v) => &v.id,
             Self::Node(v) => &v.id,
             Self::Network(v) => &v.id,
             Self::Link(v) => &v.id,
@@ -71,6 +75,8 @@ impl EntityRecord {
             Self::LogicalFunction(_) => EntityKind::LogicalFunction,
             Self::Interface(_) => EntityKind::Interface,
             Self::Pdu(_) => EntityKind::Pdu,
+            Self::Frame(_) => EntityKind::Frame,
+            Self::ScheduleTable(_) => EntityKind::ScheduleTable,
             Self::Node(_) => EntityKind::Node,
             Self::Network(_) => EntityKind::Network,
             Self::Link(_) => EntityKind::Link,
@@ -92,6 +98,8 @@ impl EntityRecord {
             Self::LogicalFunction(v) => serde_yaml_ng::to_value(v),
             Self::Interface(v) => serde_yaml_ng::to_value(v),
             Self::Pdu(v) => serde_yaml_ng::to_value(v),
+            Self::Frame(v) => serde_yaml_ng::to_value(v),
+            Self::ScheduleTable(v) => serde_yaml_ng::to_value(v),
             Self::Node(v) => serde_yaml_ng::to_value(v),
             Self::Network(v) => serde_yaml_ng::to_value(v),
             Self::Link(v) => serde_yaml_ng::to_value(v),
@@ -121,6 +129,7 @@ pub enum PatchOp {
 pub struct FieldPatch {
     pub path: Vec<String>,
     pub op: PatchOp,
+    pub source_rows: Option<Vec<Option<usize>>>,
 }
 
 impl FieldPatch {
@@ -137,6 +146,7 @@ impl FieldPatch {
         Ok(Self {
             path: path_vec,
             op: PatchOp::Set(yaml_val),
+            source_rows: None,
         })
     }
 
@@ -148,7 +158,13 @@ impl FieldPatch {
         Self {
             path: path.into_iter().map(Into::into).collect(),
             op: PatchOp::Remove,
+            source_rows: None,
         }
+    }
+
+    pub fn with_source_rows(mut self, rows: Vec<Option<usize>>) -> Self {
+        self.source_rows = Some(rows);
+        self
     }
 }
 
@@ -546,7 +562,10 @@ pub fn patch_entity_with_pdu_guard(
         // Repeated edits to the same field must instead apply to the intermediate document.
         if let ([key], Some(Value::Sequence(items))) = (patch.path.as_slice(), val_opt) {
             if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
-                let rows = guard.as_ref().and_then(|g| g.mapping_rows);
+                let rows = patch
+                    .source_rows
+                    .as_deref()
+                    .or_else(|| guard.as_ref().and_then(|g| g.mapping_rows));
                 let old = located.record.to_raw_yaml_value()?;
                 if let Some(op) = old
                     .get(key)

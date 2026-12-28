@@ -83,6 +83,31 @@ impl LoadedProject {
         visit_slice(&self.interfaces, &mut f);
         if self.manifest.supports_v2_packing() {
             let signals = self.signal_index();
+            let domains: BTreeMap<_, _> = self
+                .networks
+                .iter()
+                .map(|n| (&n.item.id, n.item.domain()))
+                .collect();
+            for (id, network, file, span) in self
+                .frames
+                .iter()
+                .map(|s| (&s.item.id, &s.item.network, &s.file, s.span))
+                .chain(
+                    self.schedule_tables
+                        .iter()
+                        .map(|s| (&s.item.id, &s.item.network, &s.file, s.span)),
+                )
+            {
+                f(
+                    OwnedEntityRef {
+                        id,
+                        file,
+                        owner: None,
+                        domain: domains.get(network).copied().flatten(),
+                    },
+                    span.map(|s| s.start_line),
+                );
+            }
             for s in &self.pdus {
                 f(
                     OwnedEntityRef {

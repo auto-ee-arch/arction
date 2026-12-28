@@ -1,3 +1,4 @@
+mod frames;
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
@@ -22,6 +23,8 @@ struct BandwidthLoad {
     avg_mbps: f64,
     peak_mbps: f64,
     interfaces: BTreeSet<String>,
+    frames: BTreeSet<String>,
+    estimated: bool,
 }
 
 impl BandwidthLoad {
@@ -29,6 +32,13 @@ impl BandwidthLoad {
         self.avg_mbps += demand.avg_mbps;
         self.peak_mbps += demand.peak_mbps;
         self.interfaces.insert(iface_id.to_string());
+    }
+
+    pub(super) fn add_frame(&mut self, frame_id: &str, demand: BandwidthDemand) {
+        if self.frames.insert(frame_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+        }
     }
 }
 
@@ -815,6 +825,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             .push(route);
     }
 
+    let packing = frames::Packing::new(project);
     let mut network_loads: BTreeMap<String, BandwidthLoad> = BTreeMap::new();
     for s in &project.networks {
         network_loads.entry(s.item.id.clone()).or_default();
@@ -1105,12 +1116,16 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         }
         for net_id in &traversed_networks {
             if let Some(load) = network_loads.get_mut(*net_id) {
-                load.add(&iface.item.id, demand);
+                packing.charge(load, net_id, &iface.item.id, demand);
             }
         }
         for link_id in &traversed_links {
             if let Some(load) = link_loads.get_mut(*link_id) {
-                load.add(&iface.item.id, demand);
+                if let Some(net) = bindings.effective(links[link_id]) {
+                    packing.charge(load, net, &iface.item.id, demand);
+                } else {
+                    load.add(&iface.item.id, demand);
+                }
             }
         }
 
@@ -1128,6 +1143,8 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         );
     }
 
+    packing.charge_network_frames(&mut network_loads);
+    frames::check_gateway_segments(project, &routes, &mut problems);
     let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 
     let mut networks = BTreeMap::new();
@@ -1137,6 +1154,22 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             continue;
         }
         let load = network_loads.get(id).cloned().unwrap_or_default();
+        if load.estimated && !load.frames.is_empty() {
+            if let Some(severity) =
+                crate::validator::rule_severity(project, "partially_packed", Severity::Warning)
+            {
+                problems.push(Problem {
+                    code: "partially_packed".into(),
+                    severity,
+                    entity_id: Some(id.clone()),
+                    file: Some(s.file.clone()),
+                    line: s.span.map(|sp| sp.start_line),
+                    message: format!(
+                        "Network {id} mixes frame-based load and estimated Interface bandwidth"
+                    ),
+                });
+            }
+        }
         let spec = ResourceSpec {
             kind: BandwidthResourceKind::Network,
             id,

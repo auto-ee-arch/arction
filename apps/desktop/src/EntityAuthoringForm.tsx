@@ -1,5 +1,5 @@
 import { packingDraft } from "./PackingFields";
-import { formatBandwidthLimit } from "@arction/ui";
+import { formatBandwidthLimit, supportsV2Packing } from "@arction/ui";
 import { planRoute } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
@@ -87,7 +87,7 @@ function asValues(item: object, version?: number): Values {
     }
   }
   visit(item, "");
-  if (version === 2 && values.kind === "signal" && values.avg_mbps && values.peak_mbps) {
+  if (supportsV2Packing(version) && values.kind === "signal" && values.avg_mbps && values.peak_mbps) {
     values.signalMode = "media";
   }
   return values;
@@ -145,13 +145,13 @@ function buildPatches(
   // `<mode>` entry under `power_draw`) preserves parent keys, order, and comments.
   const fieldSets: IpcFieldPatch[] = [];
   const fieldRemoves: IpcFieldPatch[] = [];
-  for (const { key, path, editor } of fields) {
+  for (const { key, path, removePath, editor } of fields) {
     if (editor === "signal_mode") continue;
     if (group && path[0] === group && clearedModes.has(path[1])) continue;
     if ((initial[key] ?? "") === (values[key] ?? "")) continue;
     const value = parsed[key];
     if (value === undefined) {
-      fieldRemoves.push({ path: kind === "PDU" ? [path[0]] : path, op: "remove" });
+      fieldRemoves.push({ path: removePath ?? path, op: "remove" });
     } else {
       fieldSets.push({ path, op: "set", value });
     }
@@ -168,7 +168,7 @@ export function EntityAuthoringForm({
   const inherited = entity?.kind === "Link" && model.inherited_link_ids?.includes(entityId);
   const initial = useMemo(() => ({
     values: entity?.kind === "DataElement"
-      ? {data_elements: packingDraft([entity.item]), singleElement: "true"}
+      ? { data_elements: packingDraft([entity.item]) }
       : asValues(inherited ? { ...entity.item, network: null } : entity?.item ?? {}, model.schema_version),
     ports: entity?.kind === "Node" && "ports" in entity.item
       ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
@@ -297,12 +297,16 @@ export function EntityAuthoringForm({
         if (siblings.filter(e => e.id === entityId).length !== 1) {
           throw new Error(`Duplicate DataElement ID. Edit the list on Signal '${signal.id}' to resolve it.`);
         }
-        const updated = parsed.data_elements as object[];
+        const updated = (parsed.data_elements as object[] | undefined) ?? [];
         const elements = siblings.flatMap(e => e.id === entityId ? updated : [
           Object.fromEntries(Object.entries(e).filter(([, value]) => value != null)),
         ]);
         pendingOwnSaveRef.current = "all";
-        await onPatchFields(signal.id, [{path: ["data_elements"], op: "set", value: elements}]);
+        await onPatchFields(signal.id, [
+          elements.length
+            ? { path: ["data_elements"], op: "set", value: elements }
+            : { path: ["data_elements"], op: "remove" },
+        ]);
       } else if (entity.kind === "ComputePartition") {
         pendingOwnSaveRef.current = "all";
         const capacity = Object.fromEntries(fields.filter(f =>

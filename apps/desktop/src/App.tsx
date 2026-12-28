@@ -1,6 +1,7 @@
 import {
   ArctionShell,
   resolveActivePowerMode,
+  supportsV2Packing,
   type ArctionViewId,
   type CanvasConnectRequest,
   type InspectorAuthoringContext,
@@ -27,6 +28,10 @@ import {
 } from "./SetupGuide";
 import { useDesktopProject } from "./useDesktopProject";
 import { YamlSourcePane } from "./YamlSourcePane";
+
+function isCreateActionAvailable(action: { kind: EntityDraftKind }, schemaVersion?: number): boolean {
+  return action.kind !== "pdu" || supportsV2Packing(schemaVersion);
+}
 
 export interface AppProps {
   backend?: DesktopBackend;
@@ -153,8 +158,8 @@ export function App({ backend }: AppProps) {
 
   const renderViewToolbarActions = useCallback(
     (view: ArctionViewId) => {
-      const actions = createActionsByView[view].filter(action =>
-        action.kind !== "pdu" || snapshot?.bundle.schema_version === 2);
+      const actions = createActionsByView[view].filter((action) =>
+        isCreateActionAvailable(action, snapshot?.bundle.schema_version));
       const hasCustomLayout = Boolean(
         snapshot?.bundle.layouts[view] &&
           Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,
@@ -243,8 +248,8 @@ export function App({ backend }: AppProps) {
               <option value="domain">Domain</option>
             </optgroup>
             <optgroup label="Architecture">
-              {Object.values(createActionsByView).flat().filter(action =>
-                action.kind !== "pdu" || snapshot.bundle.schema_version === 2).map(({ kind, label }) => (
+              {Object.values(createActionsByView).flat().filter((action) =>
+                isCreateActionAvailable(action, snapshot.bundle.schema_version)).map(({ kind, label }) => (
                 <option key={kind} value={kind}>{label.replace("+ Add ", "")}</option>
               ))}
             </optgroup>

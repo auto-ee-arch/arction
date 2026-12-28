@@ -378,3 +378,60 @@ it("requires explicit removal of DataElements before switching a Signal to Servi
     {path:["kind"], op:"set", value:"service"},
   ]));
 });
+
+it("removes the data_elements key when deleting the last DataElement from either form and avoids writing []", async () => {
+  // 1. Deleting the sole DataElement from the DataElement inspector form emits op: "remove"
+  const { model: singleModel, signal: singleSignal } = speedFixture();
+  const saveSingle = form(singleModel, "speed");
+  fireEvent.click(screen.getByText("Remove DataElement"));
+  await saveChanges();
+  expect(saveSingle).toHaveBeenCalledWith(singleSignal.id, [
+    { path: ["data_elements"], op: "remove" },
+  ]);
+  cleanup();
+
+  // 2. Deleting the sole DataElement from the Signal Interface form emits op: "remove"
+  const { model: ifaceModel, signal: ifaceSignal } = speedFixture();
+  const saveIface = form(ifaceModel, ifaceSignal.id);
+  fireEvent.click(screen.getByText("Remove DataElement"));
+  await saveChanges();
+  expect(saveIface).toHaveBeenCalledWith(ifaceSignal.id, [
+    { path: ["data_elements"], op: "remove" },
+  ]);
+  cleanup();
+
+  // 3. Adding then removing a DataElement on a Signal without data_elements leaves the form clean
+  const cleanModel = createFixtureBundle();
+  cleanModel.schema_version = 2;
+  const cleanSignal = cleanModel.model.interfaces[0];
+  cleanSignal.kind = "signal";
+  delete cleanSignal.data_elements;
+  form(cleanModel, cleanSignal.id);
+  fireEvent.click(screen.getByRole("button", { name: "Add DataElement" }));
+  expect((screen.getByText("Save Changes") as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(screen.getByText("Remove DataElement"));
+  expect((screen.getByText("Save Changes") as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("rejects inverted v2 Signal media bandwidth and inverted DataElement min/max ranges before saving", async () => {
+  // 1. v2 Signal Average & Peak rejects peak_mbps < avg_mbps
+  const mediaModel = createFixtureBundle();
+  mediaModel.schema_version = 2;
+  const mediaSignal = mediaModel.model.interfaces[0];
+  Object.assign(mediaSignal, { kind: "signal", avg_mbps: 320, peak_mbps: 450 });
+  const saveMedia = form(mediaModel, mediaSignal.id);
+  change("peak_mbps", "200");
+  fireEvent.click(screen.getByText("Save Changes"));
+  expect(saveMedia).not.toHaveBeenCalled();
+  expect((await screen.findByRole("alert")).textContent).toContain("peak_mbps");
+  cleanup();
+
+  // 2. DataElement rejects min > max
+  const { model, signal } = speedFixture();
+  const saveElement = form(model, signal.id);
+  change("Min", "100");
+  change("Max", "10");
+  fireEvent.click(screen.getByText("Save Changes"));
+  expect(saveElement).not.toHaveBeenCalled();
+  expect((await screen.findByRole("alert")).textContent).toContain("min");
+});

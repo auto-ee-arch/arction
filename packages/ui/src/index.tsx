@@ -463,7 +463,7 @@ export function ArctionShell({
                 const kind = entityIndex.find(e => e.id === id)?.kind;
                 setActiveView(target ?? (kind === "PowerChannel" || kind === "PowerRail" ? "power" :
                   kind === "ComputePartition" || kind === "FunctionAllocation" || kind === "InterfaceRoute" ? "allocation" :
-                  kind === "LogicalFunction" || kind === "Interface" || kind === "Domain" ? "logical" : "communication"));
+                  kind === "LogicalFunction" || kind === "Interface" || kind === "DataElement" || kind === "Domain" ? "logical" : "communication"));
                 locateOnCanvas(id);
                 setSelectedEntityId(id);
               }}

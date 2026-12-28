@@ -343,3 +343,23 @@ it("focuses an allocation problem on its function while inspecting the allocatio
   const fn = await screen.findByTestId("rf-node-fn-perception");
   expect(fn.getAttribute("data-trace-role")).toBe("selected");
 });
+
+it("switches to Logical Interfaces when locating a DataElement problem", () => {
+  const model = createFixtureBundle();
+  model.schema_version = 2;
+  const signal = model.model.interfaces[0];
+  signal.kind = "signal";
+  signal.data_elements = [{ id: "de-speed", name: "Vehicle Speed", type: "uint", length_bits: 16 }];
+  model.problems.push({
+    code: "missing_element_mapping",
+    severity: "error",
+    message: "DataElement 'de-speed' is not mapped to any PDU",
+    file: signal.source_file,
+    line: 10,
+    entity_id: "de-speed",
+  });
+  render(<ArctionShell model={model} mode="readonly" />);
+  fireEvent.click(within(screen.getByTestId("problems-section")).getByText("missing_element_mapping"));
+  expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("de-speed");
+  expect(screen.getByRole("tab", { name: "Logical Interfaces" }).getAttribute("aria-selected")).toBe("true");
+});

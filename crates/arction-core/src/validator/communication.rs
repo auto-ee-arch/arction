@@ -13,7 +13,7 @@ fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) ->
 }
 
 pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
-    if project.manifest.schema_version == 1 {
+    if !project.manifest.supports_v2_packing() {
         for s in &project.interfaces {
             if !s.item.data_elements.is_empty() {
                 problems.push(error(
@@ -40,14 +40,14 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
         };
         let capacity = match (pdu.length_kind, pdu.length_bytes, pdu.max_length_bytes) {
             (LengthKind::Fixed, Some(n), None) | (LengthKind::Variable, None, Some(n)) if n > 0 => {
-                u128::from(n) * 8
+                Some(u128::from(n) * 8)
             }
             _ => {
                 problems.push(problem(
                     "invalid_pdu_length",
                     "use only length_bytes for fixed or max_length_bytes for variable. Length must be positive.".into(),
                 ));
-                continue;
+                None
             }
         };
         let reserved: u128 = [&pdu.e2e, &pdu.secoc]
@@ -55,13 +55,15 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
             .flatten()
             .map(|r| u128::from(r.reserved_bits))
             .sum();
-        if reserved > capacity {
-            problems.push(problem(
-                "invalid_pdu_length",
-                format!("{reserved} reserved bits exceed {capacity} bits"),
-            ));
-        }
-        let usable = capacity.saturating_sub(reserved);
+        let usable = capacity.map(|cap| {
+            if reserved > cap {
+                problems.push(problem(
+                    "invalid_pdu_length",
+                    format!("{reserved} reserved bits exceed {cap} bits"),
+                ));
+            }
+            cap.saturating_sub(reserved)
+        });
         let mut ranges = Vec::new();
         for m in &pdu.mappings {
             let Some(target) = signals.resolve(m) else {
@@ -81,21 +83,26 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
                         format!("DataElement '{}' is mapped more than once", element.id),
                     ));
                 }
-                (&element.id, u128::from(element.length_bits))
+                (&element.id, Some(u128::from(element.length_bits)))
             } else {
                 let signal = target.signal;
                 (
                     &signal.id,
-                    signal.payload_bytes.map_or(usable, |n| u128::from(n) * 8),
+                    signal.payload_bytes.map(|n| u128::from(n) * 8).or(usable),
                 )
+            };
+            let Some(width) = width else {
+                continue;
             };
             let start = u128::from(m.start_bit);
             let end = start + width;
-            if end > usable || width == 0 {
-                problems.push(problem(
-                    "mapping_out_of_bounds",
-                    format!("'{id}' at bits [{start}, {end}) does not fit {usable} available bits ({reserved} reserved)"),
-                ));
+            if let Some(usable) = usable {
+                if end > usable || width == 0 {
+                    problems.push(problem(
+                        "mapping_out_of_bounds",
+                        format!("'{id}' at bits [{start}, {end}) does not fit {usable} available bits ({reserved} reserved)"),
+                    ));
+                }
             }
             ranges.push((start, end, id));
         }
@@ -138,6 +145,31 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
                     "invalid_data_elements",
                     "DataElement needs a name, type and positive length_bits",
                 ));
+            }
+            for (field, value) in [
+                ("factor", e.factor),
+                ("offset", e.offset),
+                ("min", e.min),
+                ("max", e.max),
+            ] {
+                if value.is_some_and(|v| !v.is_finite()) {
+                    problems.push(error(
+                        site,
+                        &e.id,
+                        "invalid_data_elements",
+                        format!("DataElement '{}' field '{field}' must be a finite number", e.id),
+                    ));
+                }
+            }
+            if let (Some(min), Some(max)) = (e.min, e.max) {
+                if min.is_finite() && max.is_finite() && min > max {
+                    problems.push(error(
+                        site,
+                        &e.id,
+                        "invalid_data_elements",
+                        format!("DataElement '{}' has min ({min}) greater than max ({max})", e.id),
+                    ));
+                }
             }
             if !mapped.contains(e.id.as_str()) {
                 problems.push(error(

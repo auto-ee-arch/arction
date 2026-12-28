@@ -469,3 +469,7 @@ export interface PagesModelBundle {
   traceability: Record<string, TraceabilityEntry>;
   layouts: Record<string, ViewLayout>;
 }
+
+export function supportsV2Packing(schemaVersion?: number): boolean {
+  return (schemaVersion ?? 1) >= 2;
+}

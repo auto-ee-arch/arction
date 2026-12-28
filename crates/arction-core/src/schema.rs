@@ -251,7 +251,7 @@ fn manifest_schema() -> Value {
         "properties": {
             "schema_version": {
                 "type": "integer",
-                "enum": [1,2],
+                "enum": crate::model::SUPPORTED_SCHEMA_VERSIONS,
                 "description": "Arction Architecture Project schema version (1 or 2)."
             },
             "project": {
@@ -454,7 +454,7 @@ fn logical_schema() -> Value {
                 "type":"object", "additionalProperties":false,
                 "required":["id","name","type","length_bits"],
                 "properties":{
-                    "id":slug_id_def(), "name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "id":{"$ref":"#/definitions/SlugId"}, "name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
                     "type":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
                     "length_bits":{"type":"integer","minimum":1},
                     "unit":{"type":"string"}, "factor":{"type":"number"}, "offset":{"type":"number"},
@@ -781,12 +781,13 @@ fn communication_schema() -> Value {
         "type":"object", "additionalProperties":false,
         "properties":{"pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}}},
         "definitions":{
+            "SlugId":slug_id_def(),
             "PDU":{
                 "type":"object","additionalProperties":false,
                 "required":["id","name","length_kind"],
                 "properties":{
-                    "id":slug_id_def(),"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
-                    "owner":slug_id_def(),"domain":slug_id_def(),
+                    "id":{"$ref":"#/definitions/SlugId"},"name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "owner":{"$ref":"#/definitions/SlugId"},"domain":{"$ref":"#/definitions/SlugId"},
                     "length_kind":{"enum":["fixed","variable"]},
                     "length_bytes":{"type":"integer","minimum":1},
                     "max_length_bytes":{"type":"integer","minimum":1},
@@ -803,7 +804,7 @@ fn communication_schema() -> Value {
                 "type":"object","additionalProperties":false,
                 "required":["start_bit","byte_order"],
                 "properties":{
-                    "element":slug_id_def(),"interface":slug_id_def(),
+                    "element":{"$ref":"#/definitions/SlugId"},"interface":{"$ref":"#/definitions/SlugId"},
                     "start_bit":{"type":"integer","minimum":0},
                     "byte_order":{"enum":["little_endian","big_endian"]}
                 },

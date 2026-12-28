@@ -11,6 +11,7 @@ import type {
   CheckStatus,
   ComputeDimensionUtilization,
   PagesModelBundle,
+  SourceSpan,
 } from "./types";
 
 export interface EntityInspectorDrawerProps {
@@ -75,7 +76,21 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   return id;
 }
 
-function sourceLocation(file: string, span?: import("./types").SourceSpan | null) {
+const DATA_ELEMENT_FIELD_LABELS: Array<{
+  key: "type" | "length_bits" | "unit" | "factor" | "offset" | "min" | "max" | "enum";
+  label: string;
+}> = [
+  { key: "type", label: "Type" },
+  { key: "length_bits", label: "Length (bits)" },
+  { key: "unit", label: "Unit" },
+  { key: "factor", label: "Factor" },
+  { key: "offset", label: "Offset" },
+  { key: "min", label: "Min" },
+  { key: "max", label: "Max" },
+  { key: "enum", label: "Enum" },
+];
+
+function sourceLocation(file: string, span?: SourceSpan | null) {
   return span ? `${file}:${span.start_line}–${span.end_line}` : file;
 }
 
@@ -163,9 +178,11 @@ function resolveInspectedEntity(
     const element = signal.data_elements?.find(e => e.id === entityId);
     if (!element) continue;
     const details = [{ label: "Signal", value: signal.id }];
-    for (const key of ["type", "length_bits", "unit", "factor", "offset", "min", "max", "enum"] as const) {
+    for (const { key, label } of DATA_ELEMENT_FIELD_LABELS) {
       const field = element[key];
-      if (field != null) details.push({ label: key, value: typeof field === "object" ? JSON.stringify(field) : String(field) });
+      if (field != null) {
+        details.push({ label, value: typeof field === "object" ? JSON.stringify(field) : String(field) });
+      }
     }
     return {
       id: element.id, name: element.name, kindLabel: "DataElement", layer: "logical",

@@ -2,8 +2,9 @@ use crate::compute_budget::evaluate_compute_budget;
 use crate::problems::{BudgetReport, CheckReport, Problem, EntityCounts, Severity};
 use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
-    AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
-    SourceSpan, Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
+    is_supported_schema_version, AllocationsFile, LoadedProject, LogicalFile, Manifest,
+    NetworksFile, NodesFile, PowerFile, SourceSpan, Sourced, StringOrVec, TeamsFile,
+    DEFAULT_SCHEMA_VERSION,
 };
 use crate::network_budget::evaluate_network_budget;
 use crate::power_budget::evaluate_power_budget;
@@ -39,19 +40,19 @@ pub(crate) fn load_project_with_layout_error(
 fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Problem>)> {
     let manifest: Manifest = serde_yaml_ng::from_str(content).map_err(|err| {
         (
-            SUPPORTED_SCHEMA_VERSION,
+            DEFAULT_SCHEMA_VERSION,
             Box::new(yaml_error_problem(MANIFEST_FILENAME, &err)),
         )
     })?;
-    if !matches!(manifest.schema_version, 1 | 2) {
+    if !is_supported_schema_version(manifest.schema_version) {
         return Err((
             manifest.schema_version,
             Box::new(Problem {
                 code: "invalid_schema_version".to_string(),
                 severity: Severity::Error,
                 message: format!(
-                    "unsupported schema_version {} (expected {} or 2)",
-                    manifest.schema_version, SUPPORTED_SCHEMA_VERSION
+                    "unsupported schema_version {} (expected 1 or 2)",
+                    manifest.schema_version
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,
@@ -87,7 +88,7 @@ fn load_project_inner(
             return (
                 LoadResult {
                     project: None,
-                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    schema_version: DEFAULT_SCHEMA_VERSION,
                     problems,
                 },
                 None,
@@ -178,7 +179,7 @@ fn load_project_inner(
         project.interfaces.extend(interfaces);
     }
 
-    if manifest.schema_version == 2 {
+    if manifest.supports_v2_packing() {
         for (rel, file, spans) in load_layer_files::<crate::model::CommunicationFile>(
             project_root,
             &manifest.paths.communication,

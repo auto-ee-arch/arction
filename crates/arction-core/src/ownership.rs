@@ -81,7 +81,7 @@ impl LoadedProject {
 
         visit_slice(&self.functions, &mut f);
         visit_slice(&self.interfaces, &mut f);
-        if self.manifest.schema_version == 2 {
+        if self.manifest.supports_v2_packing() {
             let signals = self.signal_index();
             for s in &self.pdus {
                 f(

@@ -1,10 +1,17 @@
 import type { PagesModelBundle } from "@arction/ui";
 
 type Row = Record<string, string>;
-type List = "data_elements" | "mappings";
+
+const DATA_ELEMENT_NUMERIC_FIELDS: Array<{ key: "factor" | "offset" | "min" | "max"; label: string }> = [
+  { key: "factor", label: "Factor" },
+  { key: "offset", label: "Offset" },
+  { key: "min", label: "Min" },
+  { key: "max", label: "Max" },
+];
 
 // Keep partially entered numbers as strings until the user submits the form.
 export function packingDraft(items: object[]) {
+  if (!items.length) return "";
   return JSON.stringify(items.map(item => Object.fromEntries(
     Object.entries(item).filter(([, value]) => value != null)
       .map(([key, value]) => [key, key === "enum" ? JSON.stringify(value) : String(value)]),
@@ -15,6 +22,14 @@ function rowsOf(value: string): Row[] {
   return JSON.parse(value || "[]");
 }
 
+export function hasPackingRows(value?: string): boolean {
+  return rowsOf(value ?? "").length > 0;
+}
+
+function serializeRows(rows: Row[]): string {
+  return rows.length ? JSON.stringify(rows) : "";
+}
+
 function integer(raw: string, label: string, minimum: number) {
   const number = Number(raw);
   if (!raw?.trim() || !Number.isSafeInteger(number) || number < minimum) {
@@ -23,17 +38,8 @@ function integer(raw: string, label: string, minimum: number) {
   return number;
 }
 
-export function parsePacking(list: List, value: string) {
+export function parseDataElements(value: string) {
   return rowsOf(value).map(row => {
-    if (list === "mappings") {
-      const target = row.element || row.interface;
-      if (!target) throw new Error("Choose a DataElement or opaque Signal.");
-      return {
-        [row.element ? "element" : "interface"]: target,
-        start_bit: integer(row.start_bit, "Start bit", 0),
-        byte_order: row.byte_order,
-      };
-    }
     if (!row.id?.trim() || !row.name?.trim() || !row.type?.trim()) {
       throw new Error("DataElement ID, name and type are required.");
     }
@@ -42,11 +48,14 @@ export function parsePacking(list: List, value: string) {
       length_bits: integer(row.length_bits, "Length", 1),
     };
     if (row.unit?.trim()) result.unit = row.unit.trim();
-    for (const key of ["factor", "offset", "min", "max"]) {
+    for (const { key, label } of DATA_ELEMENT_NUMERIC_FIELDS) {
       if (!row[key]?.trim()) continue;
       const number = Number(row[key]);
-      if (!Number.isFinite(number)) throw new Error(`${key} must be a finite number.`);
+      if (!Number.isFinite(number)) throw new Error(`${label} must be a finite number.`);
       result[key] = number;
+    }
+    if (typeof result.min === "number" && typeof result.max === "number" && result.min > result.max) {
+      throw new Error("DataElement 'min' must be <= 'max'.");
     }
     if (row.enum?.trim()) {
       try {
@@ -62,78 +71,128 @@ export function parsePacking(list: List, value: string) {
   });
 }
 
-export function PackingFields({list, value, model, busy, onChange, single}: {
-  list: List;
+export function parseSignalMappings(value: string) {
+  return rowsOf(value).map(row => {
+    const target = row.element || row.interface;
+    if (!target) throw new Error("Choose a DataElement or opaque Signal.");
+    return {
+      [row.element ? "element" : "interface"]: target,
+      start_bit: integer(row.start_bit, "Start bit", 0),
+      byte_order: row.byte_order,
+    };
+  });
+}
+
+function rowInput(
+  row: Row,
+  update: (changes: Row) => void,
+  key: string,
+  title: string,
+  numeric = false,
+) {
+  return (
+    <label className="arction-authoring-field" key={key}>{title}
+      <input type={numeric ? "number" : "text"} step={numeric ? "any" : undefined}
+        value={row[key] ?? ""} onChange={event => update({[key]: event.target.value})} />
+    </label>
+  );
+}
+
+export function DataElementFields({ value, busy, onChange, single }: {
   value: string;
-  model: PagesModelBundle;
   busy: boolean;
   onChange: (value: string) => void;
   single?: boolean;
 }) {
   const rows = rowsOf(value);
-  const elements = list === "data_elements";
-  const label = elements ? "DataElement" : "SignalMapping";
-  const targets = model.model.interfaces.filter(s => s.kind === "signal").flatMap(s =>
-    s.data_elements?.length
-      ? s.data_elements.map(e => ({id: e.id, label: `${s.name} / ${e.name}`, key: "element"}))
-      : [{id: s.id, label: `${s.name} (whole Signal)`, key: "interface"}],
-  );
   function add() {
-    const next = elements ? {type: "uint", length_bits: "8"} : {start_bit: "0", byte_order: "little_endian"};
-    onChange(JSON.stringify([...rows, next]));
+    onChange(serializeRows([...rows, { type: "uint", length_bits: "8" }]));
   }
   return (
     <fieldset className="arction-subitems arction-packing" disabled={busy}>
-      <legend>{single ? label : label + "s"}</legend>
+      <legend>{single ? "DataElement" : "DataElements"}</legend>
       {rows.map((row, i) => {
         function update(changes: Row) {
-          onChange(JSON.stringify(rows.map((item, index) => index === i ? {...item, ...changes} : item)));
+          onChange(serializeRows(rows.map((item, index) => index === i ? { ...item, ...changes } : item)));
         }
-        const input = (key: string, title: string, numeric = false) => (
-          <label className="arction-authoring-field" key={key}>{title}
-            <input type={numeric ? "number" : "text"} step={numeric ? "any" : undefined}
-              value={row[key] ?? ""} onChange={event => update({[key]:event.target.value})} />
-          </label>
+        return (
+          <div key={i} className="arction-packing-row">
+            {rowInput(row, update, "id", "DataElement ID")}
+            {rowInput(row, update, "name", "DataElement name")}
+            {rowInput(row, update, "type", "Type")}
+            {rowInput(row, update, "length_bits", "Length (bits)", true)}
+            {rowInput(row, update, "unit", "Unit")}
+            {DATA_ELEMENT_NUMERIC_FIELDS.map(({ key, label }) => rowInput(row, update, key, label, true))}
+            {rowInput(row, update, "enum", "Enum (JSON object)")}
+            <button type="button" className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
+              onClick={() => onChange(serializeRows(rows.filter((_, index) => i !== index)))}>
+              Remove DataElement
+            </button>
+          </div>
         );
+      })}
+      {single && !rows.length && <span>Save to delete this DataElement.</span>}
+      {!single && (
+        <button type="button" className="arction-desktop-btn arction-desktop-btn--sm" onClick={add}>
+          Add DataElement
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
+export function SignalMappingFields({ value, model, busy, onChange }: {
+  value: string;
+  model: PagesModelBundle;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  const rows = rowsOf(value);
+  const targets = model.model.interfaces.filter(s => s.kind === "signal").flatMap(s =>
+    s.data_elements?.length
+      ? s.data_elements.map(e => ({ id: e.id, label: `${s.name} / ${e.name}`, key: "element" }))
+      : [{ id: s.id, label: `${s.name} (whole Signal)`, key: "interface" }],
+  );
+  function add() {
+    onChange(serializeRows([...rows, { start_bit: "0", byte_order: "little_endian" }]));
+  }
+  return (
+    <fieldset className="arction-subitems arction-packing" disabled={busy}>
+      <legend>SignalMappings</legend>
+      {rows.map((row, i) => {
+        function update(changes: Row) {
+          onChange(serializeRows(rows.map((item, index) => index === i ? { ...item, ...changes } : item)));
+        }
         const target = row.element || row.interface || "";
-        return <div key={i} className="arction-packing-row">
-          {elements ? <>
-            {input("id", "DataElement ID")}
-            {input("name", "DataElement name")}
-            {input("type", "Type")}
-            {input("length_bits", "Length (bits)", true)}
-            {input("unit", "Unit")}
-            {["factor", "offset", "min", "max"].map(key => input(key, key, true))}
-            {input("enum", "Enum (JSON object)")}
-          </> : <>
+        return (
+          <div key={i} className="arction-packing-row">
             <label className="arction-authoring-field">Mapping target
               <select value={target} onChange={event => {
                 const item = targets.find(t => t.id === event.target.value);
-                update({element: "", interface: "", ...(item && {[item.key]:item.id})});
+                update({ element: "", interface: "", ...(item && { [item.key]: item.id }) });
               }}>
                 <option value="">Choose a Signal or DataElement</option>
                 {target && !targets.some(t => t.id === target) && <option value={target}>{target} (missing)</option>}
                 {targets.map(t => <option key={t.id} value={t.id}>{t.label} · {t.id}</option>)}
               </select>
             </label>
-            {input("start_bit", "Start bit", true)}
+            {rowInput(row, update, "start_bit", "Start bit", true)}
             <label className="arction-authoring-field">Byte order
-              <select value={row.byte_order} onChange={event => update({byte_order:event.target.value})}>
+              <select value={row.byte_order} onChange={event => update({ byte_order: event.target.value })}>
                 <option value="little_endian">Little endian</option>
                 <option value="big_endian">Big endian</option>
               </select>
             </label>
-          </>}
-          <button type="button" className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
-            onClick={() => onChange(JSON.stringify(rows.filter((_, index) => i !== index)))}>
-            Remove {label}
-          </button>
-        </div>;
+            <button type="button" className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
+              onClick={() => onChange(serializeRows(rows.filter((_, index) => i !== index)))}>
+              Remove SignalMapping
+            </button>
+          </div>
+        );
       })}
-      {single && !rows.length && <span>Save to delete this DataElement.</span>}
-      {!single && <button type="button" className="arction-desktop-btn arction-desktop-btn--sm" onClick={add}>
-        Add {label}
-      </button>}
+      <button type="button" className="arction-desktop-btn arction-desktop-btn--sm" onClick={add}>
+        Add SignalMapping
+      </button>
     </fieldset>
   );
 }

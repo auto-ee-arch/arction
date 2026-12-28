@@ -2,7 +2,16 @@ use crate::layout::{NodeLayout, ViewLayout};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_SCHEMA_VERSION: u32 = 1;
+pub const SUPPORTED_SCHEMA_VERSIONS: [u32; 2] = [1, 2];
+
+pub const fn is_supported_schema_version(version: u32) -> bool {
+    matches!(version, 1 | 2)
+}
+
+pub const fn supports_v2_packing(version: u32) -> bool {
+    version >= 2
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -214,6 +223,12 @@ pub struct Manifest {
     pub budgets: BudgetConfig,
     #[serde(default)]
     pub rules: BTreeMap<String, RuleSeverity>,
+}
+
+impl Manifest {
+    pub const fn supports_v2_packing(&self) -> bool {
+        supports_v2_packing(self.schema_version)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

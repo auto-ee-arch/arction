@@ -78,6 +78,24 @@ interface TreeLayerGroup {
   count: number;
 }
 
+function groupChildrenByParent(
+  parentIds: Set<string>,
+  children: IndexedEntity[],
+  target = new Map<string, IndexedEntity[]>(),
+): { nestedByParent: Map<string, IndexedEntity[]>; orphans: IndexedEntity[] } {
+  const orphans: IndexedEntity[] = [];
+  for (const child of children) {
+    if (child.parentId && parentIds.has(child.parentId)) {
+      const list = target.get(child.parentId) ?? [];
+      list.push(child);
+      target.set(child.parentId, list);
+    } else {
+      orphans.push(child);
+    }
+  }
+  return { nestedByParent: target, orphans };
+}
+
 function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
   const byKind = new Map<SearchableEntityKind, IndexedEntity[]>();
   for (const item of entities) {
@@ -91,7 +109,6 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
   const visibleNodeIds = new Set(allNodes.map((n) => n.id));
   const nestedByNode = new Map<string, IndexedEntity[]>();
   const topLevelNodes: IndexedEntity[] = [];
-  const orphans: IndexedEntity[] = [];
 
   for (const nodeItem of allNodes) {
     if (nodeItem.parentId && visibleNodeIds.has(nodeItem.parentId)) {
@@ -103,15 +120,11 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
     }
   }
 
-  for (const part of partitions) {
-    if (part.parentId && visibleNodeIds.has(part.parentId)) {
-      const list = nestedByNode.get(part.parentId) ?? [];
-      list.push(part);
-      nestedByNode.set(part.parentId, list);
-    } else {
-      orphans.push(part);
-    }
-  }
+  const { orphans: partitionOrphans } = groupChildrenByParent(
+    visibleNodeIds,
+    partitions,
+    nestedByNode,
+  );
 
   const layers: TreeLayerGroup[] = [];
 
@@ -126,7 +139,7 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
         for (const nodeItem of topLevelNodes) {
           nestedCount += (nestedByNode.get(nodeItem.id) ?? []).length;
         }
-        const total = topLevelNodes.length + nestedCount + orphans.length;
+        const total = topLevelNodes.length + nestedCount + partitionOrphans.length;
         if (total === 0) {
           continue;
         }
@@ -136,7 +149,7 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
           label: kindSpec.label,
           items: topLevelNodes,
           nestedByParent: nestedByNode,
-          orphans,
+          orphans: partitionOrphans,
           count: total,
         });
         layerCount += total;
@@ -144,18 +157,8 @@ function buildHierarchy(entities: IndexedEntity[]): TreeLayerGroup[] {
         const children = kindSpec.kind === "Interface" ? byKind.get("DataElement") ?? [] : [];
         const count = items.length + children.length;
         if (!count) continue;
-        const parentIds = new Set(items.map(item => item.id));
-        const nestedByParent = new Map<string, IndexedEntity[]>();
-        const orphans: IndexedEntity[] = [];
-        for (const child of children) {
-          if (child.parentId && parentIds.has(child.parentId)) {
-            const list = nestedByParent.get(child.parentId) ?? [];
-            list.push(child);
-            nestedByParent.set(child.parentId, list);
-          } else {
-            orphans.push(child);
-          }
-        }
+        const parentIds = new Set(items.map((item) => item.id));
+        const { nestedByParent, orphans } = groupChildrenByParent(parentIds, children);
         groups.push({
           key: `${layerSpec.id}:${kindSpec.kind}`,
           kind: kindSpec.kind,

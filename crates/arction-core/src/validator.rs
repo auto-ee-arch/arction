@@ -392,7 +392,7 @@ fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Proble
         |v| &v.name,
         problems,
     );
-    if project.manifest.schema_version == 2 {
+    if project.manifest.supports_v2_packing() {
         check_slice_names(&project.pdus, "PDU", |p| &p.id, |p| &p.name, problems);
     }
     for (node_idx, s) in project.nodes.iter().enumerate() {
@@ -1012,7 +1012,7 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
         &mut seen,
         problems,
     );
-    if project.manifest.schema_version == 2 {
+    if project.manifest.supports_v2_packing() {
         register_slice_ids(&project.pdus, "PDU", |p| &p.id, &mut seen, problems);
         for s in &project.interfaces {
             for e in &s.item.data_elements {
@@ -1205,7 +1205,7 @@ fn validate_references(
         }
     }
 
-    if project.manifest.schema_version == 2 {
+    if project.manifest.supports_v2_packing() {
         for p in &project.pdus {
             check_owner_and_domain_refs(
                 problems,

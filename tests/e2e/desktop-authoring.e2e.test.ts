@@ -151,7 +151,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await page.getByTestId("problems-section").getByText("missing_element_mapping").waitFor();
       await page.getByLabel("Create entity").selectOption("pdu");
       const dialog = page.getByRole("dialog",{name:"Create PDU"});
-      await dialog.locator('[data-yaml-key="name"] input').fill("Speed Message");
+      await dialog.locator('[data-yaml-key="name"] input').fill("Speed PDU");
       await dialog.locator('[data-yaml-key="length_bytes"] input').fill("2");
       await dialog.getByText("Add SignalMapping").click();
       await dialog.getByLabel("Mapping target").selectOption("velocity");

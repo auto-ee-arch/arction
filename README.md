@@ -54,7 +54,7 @@ pdus:
 
 Each DataElement needs a globally unique ID and exactly one mapping. Use zero-based, contiguous bit ranges with `little_endian` or `big_endian` byte order. The sum of `e2e.reserved_bits` and `secoc.reserved_bits` reduces the available space at the end of the PDU. The PDU inherits the default Owner of the producer function’s Domain. Set `owner` explicitly when no single producer Domain applies.
 
-For a camera stream, declare a Signal with `avg_mbps` and `peak_mbps`, omit `data_elements`, and map the whole Signal using `interface` at bit 0. Choose `length_kind: variable` with `max_length_bytes` for a bounded message.
+For a camera stream, declare a Signal with `avg_mbps` and `peak_mbps`, omit `data_elements`, and map the whole Signal using `interface` at bit 0. Choose `length_kind: variable` with `max_length_bytes` for a bounded PDU.
 
 In Desktop, select a Signal in the Explorer and use **Add DataElement**, then **Save Changes**. Use **Create → PDU** and **Add SignalMapping** to choose a target and start bit. Each save refreshes **Problems**. Select a nested DataElement or PDU and choose **View in YAML** to jump to the declaration. Pages shows the same fields and source line range in read-only mode.
 

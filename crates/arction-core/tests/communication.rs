@@ -33,7 +33,7 @@ fn project(version: u32, logical: &str, pdus: &str) -> tempfile::TempDir {
     )
     .unwrap();
     fs::create_dir(root.join("pack")).unwrap();
-    fs::write(root.join("pack/messages.yml"), pdus).unwrap();
+    fs::write(root.join("pack/pdus.yml"), pdus).unwrap();
     dir
 }
 
@@ -199,7 +199,7 @@ fn patch_mapping_keeps_human_comments_and_changes_only_the_selected_bit() {
     )
     .unwrap();
     assert_eq!(
-        fs::read_to_string(dir.path().join("pack/messages.yml")).unwrap(),
+        fs::read_to_string(dir.path().join("pack/pdus.yml")).unwrap(),
         source.replace("bit: 0", "bit: 1")
     );
 }
@@ -227,7 +227,7 @@ fn retargeting_one_mapping_preserves_its_comments_and_siblings() {
     let patch = arction_core::FieldPatch::set(["mappings"], &value["pdus"][0]["mappings"]).unwrap();
     arction_core::patch_entity(dir.path(), "motion-data", &[patch]).unwrap();
     assert_eq!(
-        fs::read_to_string(dir.path().join("pack/messages.yml")).unwrap(),
+        fs::read_to_string(dir.path().join("pack/pdus.yml")).unwrap(),
         expected
     );
 }
@@ -271,4 +271,89 @@ fn duplicate_element_problem_points_to_the_repeated_declaration() {
         .unwrap();
     assert_eq!(duplicate.file.as_deref(), Some("logical/zz.yaml"));
     assert_eq!(duplicate.line, Some(6));
+}
+
+#[test]
+fn data_element_rejects_inverted_range_and_non_finite_numbers() {
+    let inverted = SPEED.replace("factor: 0.01", "factor: 0.01\n        min: 100\n        max: -100");
+    let report = check_project(project(2, &inverted, PDU).path());
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.code == "invalid_data_elements" && p.entity_id.as_deref() == Some("velocity")),
+        "expected inverted range problem, got {:?}",
+        report.problems
+    );
+
+    for field in ["factor: .nan", "offset: .inf", "min: -.inf", "max: .nan"] {
+        let non_finite = SPEED.replace("factor: 0.01", field);
+        let report = check_project(project(2, &non_finite, PDU).path());
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.code == "invalid_data_elements"
+                    && p.entity_id.as_deref() == Some("velocity")),
+            "expected finite-number problem for {field}, got {:?}",
+            report.problems
+        );
+    }
+}
+
+#[test]
+fn v2_media_signal_bandwidth_errors_do_not_report_v1_service_field_restriction() {
+    for (signal, expected_fragment) in [
+        (
+            "  - {id: video, name: Camera, kind: signal, domain: motion, producer: drive, avg_mbps: 450, peak_mbps: 320}",
+            "less than avg_mbps",
+        ),
+        (
+            "  - {id: video, name: Camera, kind: signal, domain: motion, producer: drive, avg_mbps: 320}",
+            "must specify both 'avg_mbps' and 'peak_mbps'",
+        ),
+        (
+            "  - {id: video, name: Camera, kind: signal, domain: motion, producer: drive, avg_mbps: 320, peak_mbps: 450, bandwidth_mbps: 100}",
+            "cannot combine 'avg_mbps'/'peak_mbps'",
+        ),
+    ] {
+        let report = check_project(project(2, signal, "").path());
+        let bw_messages: Vec<&str> = report
+            .problems
+            .iter()
+            .filter(|p| p.code == "invalid_interface_bandwidth")
+            .map(|p| p.message.as_str())
+            .collect();
+        assert_eq!(bw_messages.len(), 1, "{bw_messages:?}");
+        assert!(
+            bw_messages[0].contains(expected_fragment),
+            "expected '{expected_fragment}', got {:?}",
+            bw_messages
+        );
+        assert!(
+            !bw_messages[0].contains("cannot declare Service fields"),
+            "unexpected v1 message: {:?}",
+            bw_messages
+        );
+    }
+}
+
+#[test]
+fn invalid_pdu_length_still_tracks_mapped_elements_and_mapping_errors() {
+    let bad_len = PDU.replace("length_bytes: 4", "max_length_bytes: 4");
+    let problems = codes(2, SPEED, &bad_len);
+    assert!(problems.contains(&"invalid_pdu_length".into()), "{problems:?}");
+    assert!(
+        !problems.contains(&"missing_element_mapping".into()),
+        "mapped DataElement should not be reported missing when PDU length is invalid: {problems:?}"
+    );
+
+    let bad_len_with_dup = format!(
+        "{bad_len}      - element: velocity\n        start_bit: 16\n        byte_order: big_endian\n"
+    );
+    let dup_problems = codes(2, SPEED, &bad_len_with_dup);
+    assert!(
+        dup_problems.contains(&"duplicate_element_mapping".into()),
+        "duplicate mapping should still be reported on invalid-length PDU: {dup_problems:?}"
+    );
 }

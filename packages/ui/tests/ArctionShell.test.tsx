@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArctionShell } from "../src/index";
 import { createFixtureBundle } from "./fixtureModel";
@@ -363,3 +363,101 @@ it("switches to Logical Interfaces when locating a DataElement problem", () => {
   expect(screen.getByTestId("entity-inspector").dataset.entityId).toBe("de-speed");
   expect(screen.getByRole("tab", { name: "Logical Interfaces" }).getAttribute("aria-selected")).toBe("true");
 });
+
+it.each(["Communication Topology", "Power Topology"])(
+  "temporarily reveals just the unconnected node selected in Elements on %s before wiring exists",
+  async name => {
+    const model = createFixtureBundle();
+    model.model.links = [];
+    model.model.networks = [];
+    model.model.power_channels = [];
+    render(<ArctionShell mode="desktop" model={model} />);
+    fireEvent.click(screen.getByRole("tab", { name }));
+    const explorer = screen.getByTestId("search-results");
+    const select = (id: string) => fireEvent.click(explorer.querySelector(`[data-entity-id="${id}"] button`)!);
+    select("node-front-radar");
+    await screen.findByTestId("rf-node-node-front-radar");
+    expect(screen.queryByTestId("rf-node-node-ccu")).toBeNull();
+    const toggle = screen.getByRole("checkbox", { name: "Show unconnected nodes (2)" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    select("node-ccu");
+    await screen.findByTestId("rf-node-node-ccu");
+    await waitFor(() => expect(screen.queryByTestId("rf-node-node-front-radar")).toBeNull());
+    fireEvent.click(toggle);
+    await screen.findByTestId("rf-node-node-front-radar");
+  },
+);
+
+it.each(["Communication Topology", "Power Topology"])(
+  "groups unconnected devices to the right without shifting the wired layout in %s",
+  async name => {
+    const model = createFixtureBundle();
+    model.model.power_channels[0].targets.push("node-front-radar");
+    for (const id of ["spare-a", "spare-b"]) {
+      model.model.nodes.push({ ...model.model.nodes[1], id, name: id });
+    }
+    render(<ArctionShell mode="readonly" model={model} />);
+    fireEvent.click(screen.getByRole("tab", { name }));
+    const radar = await screen.findByTestId("rf-node-node-front-radar");
+    const position = [radar.dataset.x, radar.dataset.y];
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show unconnected nodes (2)" }));
+    const a = await screen.findByTestId("rf-node-spare-a");
+    const b = screen.getByTestId("rf-node-spare-b");
+    const wired = screen.getByTestId("rf-node-node-front-radar");
+    expect([wired.dataset.x, wired.dataset.y]).toEqual(position);
+    expect(Number(a.dataset.x)).toBeGreaterThan(Number(wired.dataset.x) + 200);
+    expect(a.dataset.x).toBe(b.dataset.x);
+    expect(Number(b.dataset.y)).toBeGreaterThan(Number(a.dataset.y) + 100);
+  },
+);
+
+it("does not carry an unconnected node reveal to another topology or keep it after hiding spares", async () => {
+  render(<ArctionShell mode="desktop" model={createFixtureBundle()} />);
+  const id = "rf-node-node-front-radar";
+  fireEvent.click(await screen.findByTestId(id));
+  fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+  await screen.findByTestId("rf-node-node-ccu");
+  expect(screen.queryByTestId(id)).toBeNull();
+  const toggle = screen.getByRole("checkbox", { name: "Show unconnected nodes (1)" });
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByTestId(id));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByTestId(id)).toBeNull());
+});
+
+it.each(["communication", "power"] as const)(
+  "reveals a newly created unconnected device outside the %s scope without resetting the filter",
+  async initialView => {
+    const model = createFixtureBundle();
+    const props = { mode: "desktop" as const, model, initialView };
+    const { rerender } = render(<ArctionShell {...props} selectedEntityId={null} />);
+    const domain = screen.getByLabelText("Domain Filter") as HTMLSelectElement;
+    fireEvent.change(domain, { target: { value: "domain-platform" } });
+    const updated = createFixtureBundle();
+    updated.model.nodes.push({ ...updated.model.nodes[1], id: "new-adas", name: "ADAS spare" });
+    rerender(<ArctionShell {...props} model={updated} selectedEntityId="new-adas"
+      locateRequest={{ id: "new-adas", createdNode: true }} />);
+    await screen.findByTestId("rf-node-new-adas");
+    expect(domain.value).toBe("domain-platform");
+    expect(screen.queryByTestId("rf-node-node-front-radar")).toBeNull();
+  },
+);
+
+it.each(["communication", "power"] as const)(
+  "reserves saved positions before placing other unconnected devices in %s",
+  async initialView => {
+    const model = createFixtureBundle();
+    model.model.nodes = ["a", "b"].map(id => ({ ...model.model.nodes[1], id, name: id }));
+    model.model.links = [];
+    model.model.networks = [];
+    model.model.power_channels = [];
+    model.model.power_rails = [];
+    model.layouts[initialView] = { view: initialView, nodes: { b: { x: 72, y: 40, width: 300, height: 240 } } };
+    render(<ArctionShell mode="desktop" initialView={initialView} model={model} />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show unconnected nodes (2)" }));
+    const saved = await screen.findByTestId("rf-node-b");
+    expect([saved.dataset.x, saved.dataset.y]).toEqual(["72", "40"]);
+    expect(Number(screen.getByTestId("rf-node-a").dataset.y)).toBeGreaterThan(280);
+    expect(saved.closest<HTMLElement>(".react-flow__node")?.style.height).toBe("240px");
+  },
+);

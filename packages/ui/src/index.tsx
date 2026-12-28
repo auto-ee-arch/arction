@@ -74,7 +74,7 @@ export interface ArctionShellProps {
   selectedEntityId?: string | null;
   onSelectedEntityChange?: (entityId: string | null) => void;
   revealProblemsRequest?: number;
-  locateRequest?: {id: string};
+  locateRequest?: {id: string; createdNode?: boolean};
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   onSaveNodeLayouts?: (
@@ -113,11 +113,13 @@ export function ArctionShell({
   const isViewControlled = controlledActiveView !== undefined;
   const activeView = isViewControlled ? controlledActiveView : uncontrolledActiveView;
   const setActiveView = (nextView: ArctionViewId) => {
+    setRevealedNode(null);
     if (!isViewControlled) {
       setUncontrolledActiveView(nextView);
     }
     onActiveViewChange?.(nextView);
   };
+  const [revealedNode, setRevealedNode] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(true);
   const [jump, setJump] = useState({id:"", seq:0});
   const [dockOpen, setDockOpen] = useState(true);
@@ -139,7 +141,8 @@ export function ArctionShell({
   }
 
   useEffect(() => {
-    if (locateRequest) locateOnCanvas(locateRequest.id);
+    if (locateRequest?.createdNode) setRevealedNode(locateRequest.id);
+    else if (locateRequest) locateOnCanvas(locateRequest.id);
   }, [locateRequest]);
 
   const isSelectionControlled = controlledSelectedEntityId !== undefined;
@@ -148,6 +151,7 @@ export function ArctionShell({
     : uncontrolledSelectedEntityId;
 
   const setSelectedEntityId = (nextId: string | null) => {
+    setRevealedNode(null);
     if (nextId && nextId === selectedEntityId) {
       setDockOpen(true);
       setShowBudget(false);
@@ -307,6 +311,8 @@ export function ArctionShell({
     model,
     filter: filterCriteria,
     selectedEntityId: canvasEntityId,
+    revealNodeId: revealedNode === canvasEntityId ? revealedNode : null,
+    onDismissReveal: () => setRevealedNode(null),
     traceChain,
     readonly: !editable,
     onSelectEntity: setSelectedEntityId,
@@ -413,7 +419,10 @@ export function ArctionShell({
             totalCount={entityIndex.length}
             hasActiveFilter={hasActiveFilter}
             selectedEntityId={effectiveSelectedEntityId}
-            onSelectEntity={setSelectedEntityId}
+            onSelectEntity={id => {
+              setSelectedEntityId(id);
+              setRevealedNode(id);
+            }}
           />
         )}
 

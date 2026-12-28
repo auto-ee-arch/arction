@@ -10,7 +10,7 @@ import {
   type RectBox,
   type RoutePoint,
 } from "./orthogonalRouting";
-import type { ViewLayout } from "./types";
+import type { NodeLayout, ViewLayout } from "./types";
 
 const elk = new ELK();
 
@@ -41,6 +41,36 @@ export interface LayeredElkLayoutOptions {
   sourceHandlePrefix: string;
   targetHandlePrefix: string;
   computeLabelPoint: (edge: Edge) => boolean;
+}
+
+export function positionFlowNode<N extends Node<LayeredElkNodeData>>(
+  node: N,
+  auto: { x: number; y: number },
+  override?: NodeLayout,
+) {
+  const { x, y } = override ?? auto;
+  const width = override?.width ?? node.data.estimatedWidth;
+  const height = override?.height ?? node.data.estimatedHeight;
+  return {
+    ...node,
+    position: { x, y },
+    initialWidth: width,
+    initialHeight: height,
+    ...(override?.width !== undefined && node.width !== undefined ? { width } : {}),
+    ...(override?.height !== undefined && node.height !== undefined ? { height } : {}),
+    style: {
+      ...node.style,
+      width,
+      minHeight: height,
+      ...(override?.height !== undefined ? { height } : {}),
+    },
+    data: {
+      ...node.data,
+      layoutSource: override ? "override" : "auto",
+      layoutX: x,
+      layoutY: y,
+    },
+  };
 }
 
 function defaultAnchorPoint(box: RectBox, side: Position): RoutePoint {
@@ -146,31 +176,12 @@ export async function layoutLayeredElkGraph<
   const baseNodes: TNode[] = graph.nodes.map((node) => {
     const override = layoutOverride?.nodes[node.id];
     const auto = autoCoords.get(node.id) ?? { x: 0, y: 0 };
-    const x = override ? override.x : auto.x;
-    const y = override ? override.y : auto.y;
-    const width = override?.width ?? node.data.estimatedWidth;
-    const height = override?.height ?? node.data.estimatedHeight;
-    nodeBoxes.set(node.id, { id: node.id, x, y, width, height });
+    const placed = positionFlowNode(node, auto, override);
+    nodeBoxes.set(node.id, {
+      id: node.id, ...placed.position, width: placed.initialWidth, height: placed.initialHeight,
+    });
     handlesByNode.set(node.id, []);
-
-    return {
-      ...node,
-      position: { x, y },
-      initialWidth: width,
-      initialHeight: height,
-      style: {
-        ...node.style,
-        width,
-        minHeight: height,
-        ...(override?.height !== undefined ? { height: override.height } : {}),
-      },
-      data: {
-        ...node.data,
-        layoutSource: override ? "override" : "auto",
-        layoutX: x,
-        layoutY: y,
-      },
-    };
+    return placed;
   });
 
   const allBoxes = Array.from(nodeBoxes.values());

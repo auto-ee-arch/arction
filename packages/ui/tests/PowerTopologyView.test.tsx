@@ -482,3 +482,19 @@ it("folds a rail while retaining loads supplied by another feed", async () => {
   fireEvent.click(within(screen.getByTestId("rf-node-rail-48v")).getByRole("button",{name:/Expand/}));
   await screen.findByTestId("rf-node-ch-48v-pdu");
 });
+
+it.each(["desktop", "readonly"] as const)("reveals an integrated switch without its own feed on demand in %s", async mode => {
+  const model = createCascadingPowerFixture();
+  model.model.nodes.push({
+    ...model.model.nodes[1], id: "sw", name: "Integrated switch", kind: "switch", parent_node: "node-ccu",
+  });
+  render(<ArctionShell mode={mode} model={model} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Power Topology" }));
+  await screen.findByTestId("rf-node-node-pdu-primary");
+  expect(screen.queryByTestId("rf-node-sw")).toBeNull();
+  const toggle = screen.getByRole("checkbox", { name: "Show unconnected nodes (1)" });
+  fireEvent.click(toggle);
+  await screen.findByTestId("rf-node-sw");
+  fireEvent.click(toggle);
+  await waitFor(() => expect(screen.queryByTestId("rf-node-sw")).toBeNull());
+});

@@ -547,6 +547,8 @@ body,
   font-size: 12px;
 }
 
+.arction-power-controls { flex-wrap: wrap; }
+
 .arction-subbar select {
   background: var(--arction-bg);
   color: var(--arction-text);
@@ -1830,3 +1832,12 @@ select option {
 .arction-matrix td button { font: 600 13px var(--arction-font-mono); color: var(--arction-accent); padding: 0; border: 0; background: none; cursor: pointer; }
 .arction-matrix small { display: block; color: var(--arction-muted); font-size: 11px; margin-top: 3px; }
 .arction-matrix p { padding: 10px 12px; color: var(--arction-muted); }
+
+.arction-unconnected > :is(.arction-rf-node, .arction-integrated-host-container) {
+  border-style: dashed;
+}
+.arction-unconnected > :is(.arction-rf-node, .arction-integrated-host-container):not(.arction-rf-node--highlighted) {
+  background: var(--arction-surface-alt);
+  color: var(--arction-muted);
+  box-shadow: none;
+}

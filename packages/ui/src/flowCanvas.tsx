@@ -293,7 +293,8 @@ function FitDiagram({ids, revision, overview}: {ids:string; revision:number; ove
   useEffect(() => {
     if (!revision) return;
     const frame = requestAnimationFrame(() => {
-      void fitView({nodes:ids ? ids.split(",").map(id => ({id})) : undefined, padding:0.18, maxZoom:1.2});
+      // Newly revealed cards may have initial dimensions but no DOM measurement yet.
+      void fitView({includeHiddenNodes:true, nodes:ids ? ids.split(",").map(id => ({id})) : undefined, padding:0.18, maxZoom:1.2});
     });
     return () => cancelAnimationFrame(frame);
   }, [fitView, ids, revision, overview]);

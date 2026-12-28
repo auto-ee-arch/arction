@@ -1089,6 +1089,15 @@ frames:
         await page.getByTestId("entity-inspector").getByText(id, { exact: true }).first().waitFor();
       };
       await page.getByRole("tab", { name: "Communication Topology" }).click();
+      const revealSpare = async () => {
+        await node("node-ccu").waitFor();
+        expect(await node("node-spare").count()).toBe(0);
+        await page.getByRole("checkbox", { name: /Show unconnected nodes/ }).check();
+        const card = node("node-spare");
+        await card.waitFor();
+        expect(await card.evaluate(el => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+      };
+      await revealSpare();
       const spare = node("node-spare").locator('[data-handleid="port-port-a"]');
       expect(await node("net-eth-backbone").count()).toBe(0);
       const ccuSpare = node("node-ccu").locator('[data-handleid="port-eth1"]');
@@ -1111,6 +1120,7 @@ frames:
       expect(await node("node-spare").locator('[data-port-id="port-a"]').getAttribute("data-highlighted")).toBe("true");
 
       await page.getByRole("tab", { name: "Power Topology" }).click();
+      await revealSpare();
       await connect(page, node("node-ccu").locator(".source").first(), node("node-spare").locator(".target").first());
       expect(await field("source").inputValue()).toBe("node-ccu");
       expect(await modalFor("PowerChannel").getByRole("checkbox", { name: /node-spare/ }).isChecked()).toBe(true);

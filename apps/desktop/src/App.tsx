@@ -51,7 +51,7 @@ export function App({ backend }: AppProps) {
   const [layout, setLayout] = useState<LayoutSession | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [locateRequest, setLocateRequest] = useState<{id: string}>();
+  const [locateRequest, setLocateRequest] = useState<{id: string; createdNode?: boolean}>();
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
   const [yamlJumpRequest, setYamlJumpRequest] = useState(0);
@@ -61,6 +61,7 @@ export function App({ backend }: AppProps) {
     backend: resolvedBackend,
     onProjectOpened: (openedSnapshot) => {
       setSelectedEntityId(null);
+      setLocateRequest(undefined);
       setSelectedPowerMode(null);
       setEntityDraft(null);
       setLayout(null);
@@ -77,7 +78,10 @@ export function App({ backend }: AppProps) {
       markProjectInitialized(initializedSnapshot.project_path);
       setSetupGuideOpen(true);
     },
-    onEntityCreated: (entityId) => setSelectedEntityId(entityId),
+    onEntityCreated: (id, kind) => {
+      setSelectedEntityId(id);
+      if (kind === "node") setLocateRequest({ id, createdNode: true });
+    },
     onEntityDeleted: (entityId) => {
       setSelectedEntityId((cur) => (cur === entityId ? null : cur));
     },

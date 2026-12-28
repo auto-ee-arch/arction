@@ -345,6 +345,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
           ?.textContent?.includes("3 / 7"),
       );
 
+      await page.getByTestId("rf-node-node-hpc").waitFor();
+      expect(await page.getByRole("checkbox", { name: "Show unconnected nodes (1)" }).isChecked()).toBe(false);
+
       // Step 3 (Communication) with only 1 Node and 0 Bus Networks guides creating a 2nd Node before Create Link
       await guide.getByTestId("setup-step-communication").click();
       await submitCreate("Create Node", [
@@ -357,6 +360,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/cpu_cores/i, "2", "fill"],
         [/ram_mb/i, "512", "fill"],
       ]);
+
+      await page.getByTestId("rf-node-node-radar").waitFor();
+      expect(await page.getByTestId("rf-node-node-hpc").count()).toBe(0);
 
       // Step 3 (Communication): Bus Network (CAN-FD) + direct Ethernet Link via Setup Guide
       await guide.getByRole("button", { name: "+ Network" }).click();

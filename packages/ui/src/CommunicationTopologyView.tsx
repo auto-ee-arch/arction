@@ -1,3 +1,4 @@
+import { assignPortOffsets } from "./communication/ports";
 import { bandwidthRow, bandwidthUnit } from "./format";
 import { ConnectionMode, type EdgeTypes } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -17,6 +18,7 @@ import { formatPct } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
 import type { TraceabilityChain } from "./traceability";
+import { layoutTopology, useUnconnectedNodes } from "./unconnectedNodes";
 import { ethernetHighlight, vlanLabel } from "./vlan";
 import { isEthernetNetwork, resolveNetworkTopology, type PagesModelBundle, type ViewLayout } from "./types";
 
@@ -79,6 +81,8 @@ function buildCommunicationEdgeTooltip(
 export interface CommunicationTopologyViewProps extends FlowActions {
   model: PagesModelBundle;
   filter: FilterCriteria;
+  revealNodeId?: string | null;
+  onDismissReveal?: () => void;
   selectedEntityId?: string | null;
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
@@ -88,7 +92,7 @@ export interface CommunicationTopologyViewProps extends FlowActions {
 export function CommunicationTopologyView({
   model,
   filter,
-  selectedEntityId = null, initialFocus,
+  selectedEntityId = null, initialFocus, revealNodeId, onDismissReveal,
   traceChain = null,
   readonly,
   onSelectEntity,
@@ -144,10 +148,13 @@ export function CommunicationTopologyView({
     [filter.domainId, filter.teamId],
   );
 
+  const { visibility, toggle } = useUnconnectedNodes(
+    model, scope, "communication", revealNodeId ?? initialFocus ?? null, onDismissReveal, highlight?.nodes,
+  );
   const dense = availableNetworks.filter(n => n.topology === "bus").length >= 6;
   const [folds, setFolds] = useState<Record<string,boolean>>({});
   const graphInput = useMemo(() => {
-    const graph = buildCommunicationGraph(model, scope, activeSelectedNetworkIds);
+    const graph = buildCommunicationGraph(model, scope, activeSelectedNetworkIds, visibility);
     const hidden = new Set<string>();
     const byNode = new Map<string, Set<string>>();
     for (const link of model.model.links) {
@@ -177,15 +184,15 @@ export function CommunicationTopologyView({
     }
     return {nodes:graph.nodes.filter(n => !hidden.has(n.id)),
       edges:graph.edges.filter(e => !hidden.has(e.source) && !hidden.has(e.target))};
-  }, [model, scope, activeSelectedNetworkIds, dense, folds, initialFocus]);
+  }, [model, scope, activeSelectedNetworkIds, dense, folds, initialFocus, visibility]);
 
   const layoutOverride = model.layouts.communication ?? null;
   const runLayout = useCallback(
     (
       graph: { nodes: CommunicationFlowNode[]; edges: CommunicationFlowEdge[] },
       override?: ViewLayout | null,
-    ) => layoutCommunicationGraph(graph, override),
-    [],
+    ) => layoutTopology(graph, override, visibility.ids, layoutCommunicationGraph, assignPortOffsets),
+    [visibility],
   );
 
   const {
@@ -260,6 +267,7 @@ export function CommunicationTopologyView({
           }}
           onToggleNetwork={toggleNetworkFilter}
         >
+          {toggle}
           {vlans.length > 0 && (
             <label className="arction-inline-label">
               VLAN{" "}

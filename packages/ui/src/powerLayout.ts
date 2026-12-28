@@ -1,3 +1,4 @@
+import { unconnectedNodes, type NodeVisibility } from "./unconnectedNodes";
 import { MarkerType, Position, type Edge, type Node } from "@xyflow/react";
 import { formatPct, resolvePowerModes } from "./format";
 import { layoutLayeredElkGraph } from "./layeredElkLayout";
@@ -222,7 +223,7 @@ export function buildPowerGraph(
   bundle: PagesModelBundle,
   scope: ScopeCriteria,
   activePowerMode: string,
-  includeUnpowered = false,
+  visibility: boolean | NodeVisibility = false,
 ): PowerGraphInput {
   const hasScopeFilter =
     scope.domainId.trim().length > 0 || scope.teamId.trim().length > 0;
@@ -248,17 +249,10 @@ export function buildPowerGraph(
     }
   }
 
-  const connectedPowerNodes = new Set<string>();
-  for (const ch of bundle.model.power_channels) {
-    if (nodeById.has(ch.source)) {
-      connectedPowerNodes.add(ch.source);
-    }
-    for (const target of ch.targets) {
-      if (nodeById.has(target)) {
-        connectedPowerNodes.add(target);
-      }
-    }
-  }
+  // The boolean form retains the public includeUnpowered option.
+  const hidden = typeof visibility === "boolean"
+    ? (visibility ? undefined : unconnectedNodes(bundle, "power"))
+    : visibility.hidden;
 
   const directVertexIds = new Set<string>();
   const contextVertexIds = new Set<string>();
@@ -278,12 +272,14 @@ export function buildPowerGraph(
   }
 
   for (const node of bundle.model.nodes) {
-    if (!includeUnpowered && !connectedPowerNodes.has(node.id)) {
+    if (hidden?.has(node.id)) {
       continue;
     }
     const owner = resolveEntityOwner(node, bundle);
     if (!hasScopeFilter || matchesScope(node.domain, owner, scope)) {
       directVertexIds.add(node.id);
+    } else if (typeof visibility !== "boolean" && node.id === visibility.reveal) {
+      contextVertexIds.add(node.id);
     }
   }
 

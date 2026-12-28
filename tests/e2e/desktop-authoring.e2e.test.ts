@@ -114,6 +114,81 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
+  it("authors DataElements and SignalMappings with live layout Problems and YAML navigation", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-packing-"));
+    fs.cpSync(fixtureRoot, repo, {recursive:true});
+    fs.writeFileSync(path.join(repo,"arction.yaml"),"schema_version: 2\n");
+    const file = path.join(repo, "logical/adas.yaml");
+    fs.appendFileSync(file, `  - id: speed
+    name: Speed
+    kind: signal
+    producer: fn-perception
+    consumers: [fn-planning]
+    domain: domain-adas
+    payload_bytes: 2 # preserve this
+    rate_hz: 10
+`);
+    const bridge = startIpcBridge();
+    const session = await openOfflineDesktopSession(browser, bridge);
+    try {
+      const {page} = session;
+      await page.getByLabel("Architecture Project Path").fill(repo);
+      await page.getByText("Open Path").click();
+      const explorer = page.getByTestId("search-results");
+      const select = (id: string) => explorer.locator(`[data-entity-id="${id}"]`).click();
+      await select("speed");
+      const form = page.getByTestId("entity-authoring-form");
+      const save = async () => {
+        await form.getByText("Save Changes").click();
+        await form.getByText("Saved minimal YAML diff.").waitFor();
+      };
+      await form.getByRole("button", {name: "Add DataElement"}).click();
+      await form.getByLabel("DataElement ID").fill("velocity");
+      await form.getByLabel("DataElement name").fill("Velocity");
+      await form.getByLabel("Length (bits)").fill("16");
+      await save();
+      await page.getByRole("button", {name: "Close inspector"}).click();
+      await page.getByTestId("problems-section").getByText("missing_element_mapping").waitFor();
+      await page.getByLabel("Create entity").selectOption("pdu");
+      const dialog = page.getByRole("dialog",{name:"Create PDU"});
+      await dialog.locator('[data-yaml-key="name"] input').fill("Speed PDU");
+      await dialog.locator('[data-yaml-key="length_bytes"] input').fill("2");
+      await dialog.getByText("Add SignalMapping").click();
+      await dialog.getByLabel("Mapping target").selectOption("velocity");
+      await dialog.getByLabel("Start bit").fill("1");
+      await dialog.getByRole("button",{name:"Create",exact:true}).click();
+      const problems = page.getByTestId("problems-section");
+      await problems.getByText("mapping_out_of_bounds").waitFor({state:"attached"});
+      if (!(await form.getByLabel("Start bit").count())) await select("pdu-1");
+      await form.getByLabel("Start bit").fill("0");
+      await save();
+      await problems.getByText("mapping_out_of_bounds").waitFor({state:"detached"});
+      expect(fs.readFileSync(file,"utf8")).toContain("payload_bytes: 2 # preserve this");
+      await select("velocity");
+      await form.getByLabel("Unit", {exact: true}).fill("km/h");
+      await save();
+      expect(fs.readFileSync(file, "utf8")).toContain("unit: km/h");
+      await page.getByRole("button",{name:"View in YAML"}).click();
+      await page.getByTestId("yaml-source-pane").getByText(/id: velocity/).first().waitFor();
+      await form.getByText("Remove DataElement").click();
+      await form.getByText("Save Changes").click();
+      await explorer.locator('[data-entity-id="velocity"]').waitFor({state: "detached"});
+      expect(fs.readFileSync(file, "utf8")).not.toContain("id: velocity");
+      await select("pdu-1");
+      await form.getByText("Remove SignalMapping").click();
+      await save();
+      await page.getByRole("button",{name:"Delete",exact:true}).click();
+      await page.getByText("Confirm Delete").click();
+      await explorer.locator('[data-entity-id="pdu-1"]').waitFor({state: "detached"});
+      session.assertCleanOffline();
+    } finally {
+      await session.context.close();
+      await session.server.close();
+      await bridge.closeAndCheckOffline();
+      fs.rmSync(repo,{recursive:true,force:true});
+    }
+  });
+
   it.each(budgetWarningProjects())("shows both budget warnings as Problems in $name offline", async ({ project }) => {
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);

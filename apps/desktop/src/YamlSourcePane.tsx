@@ -136,6 +136,9 @@ export function resolveEntitySourceTarget(
 
   const entity = findEntity(model, entityId);
   if (!entity) return null;
+  if (entity.kind === "DataElement") {
+    return { file: entity.signal.source_file, span: model.data_element_spans?.[entityId] ?? null };
+  }
   if (entity.kind === "ComputePartition") {
     return { file: entity.node.source_file, span: model.partition_spans?.[entityId] ?? null };
   }

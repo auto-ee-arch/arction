@@ -310,11 +310,19 @@ pub(super) fn plan_incremental_sequence_diff(
 ) -> Option<DiffOp> {
     let fallback_value = prune_empty_defaults(Value::Sequence(new_seq.to_vec()));
 
-    // Case 1: Keyed mapping sequence (items each have a unique string `id`)
-    if let (Some(old_ids), Some(new_ids)) = (
-        extract_unique_mapping_ids(old_seq),
-        extract_unique_mapping_ids(new_seq),
-    ) {
+    // A rename or retarget edits a row in place. Insertions and deletions
+    // instead follow the surviving IDs so sibling comments stay with them.
+    let row_keys = |items: &[Value]| {
+        if matches!(seq_field, "data_elements" | "mappings")
+            && old_seq.len() == new_seq.len()
+            && items.iter().all(Value::is_mapping)
+        {
+            Some((0..items.len()).map(|i| i.to_string()).collect())
+        } else {
+            extract_unique_mapping_ids(seq_field, items)
+        }
+    };
+    if let (Some(old_ids), Some(new_ids)) = (row_keys(old_seq), row_keys(new_seq)) {
         let new_id_set: BTreeSet<&str> = new_ids.iter().map(String::as_str).collect();
         let old_id_set: BTreeSet<&str> = old_ids.iter().map(String::as_str).collect();
 
@@ -430,18 +438,22 @@ pub(super) fn plan_incremental_sequence_diff(
     None
 }
 
-fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
+fn extract_unique_mapping_ids(field: &str, seq: &[Value]) -> Option<Vec<String>> {
     if seq.is_empty() {
         return None;
     }
-    let id_key = Value::String("id".to_string());
     let mut ids = Vec::with_capacity(seq.len());
     let mut seen = BTreeSet::new();
     for item in seq {
         let Value::Mapping(map) = item else {
             return None;
         };
-        let Some(Value::String(id)) = map.get(&id_key) else {
+        let key = if field == "mappings" {
+            map.get("element").or_else(|| map.get("interface"))
+        } else {
+            map.get("id")
+        };
+        let Some(Value::String(id)) = key else {
             return None;
         };
         if !seen.insert(id.clone()) {

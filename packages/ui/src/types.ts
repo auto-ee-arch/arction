@@ -92,7 +92,39 @@ export interface LogicalFunction extends OwnedBundleFields {
   description?: string | null;
 }
 
+export interface DataElement {
+  id: string;
+  name: string;
+  type: string;
+  length_bits: number;
+  unit?: string | null;
+  factor?: number | null;
+  offset?: number | null;
+  min?: number | null;
+  max?: number | null;
+  enum?: Record<string, string> | null;
+}
+
+export interface SignalMapping {
+  element?: string | null;
+  interface?: string | null;
+  start_bit: number;
+  byte_order: "little_endian" | "big_endian";
+}
+
+export interface Pdu extends OwnedBundleFields {
+  id: string;
+  name: string;
+  length_kind: "fixed" | "variable";
+  length_bytes?: number | null;
+  max_length_bytes?: number | null;
+  e2e?: { reserved_bits: number } | null;
+  secoc?: { reserved_bits: number } | null;
+  mappings: SignalMapping[];
+}
+
 export interface InterfaceEntity extends OwnedBundleFields {
+  data_elements?: DataElement[];
   max_latency_ms?: number;
   vlan_id?: number;
   priority?: number;
@@ -263,6 +295,7 @@ export interface BundleModel {
   domains: Domain[];
   functions: LogicalFunction[];
   interfaces: InterfaceEntity[];
+  pdus?: Pdu[];
   nodes: NodeEntity[];
   networks: NetworkEntity[];
   links: LinkEntity[];
@@ -382,13 +415,14 @@ export interface BudgetReport {
   compute: ComputeBudgetReport;
 }
 
-export type EntityLayer = "governance" | "logical" | "physical" | "allocation";
+export type EntityLayer = "governance" | "logical" | "communication" | "physical" | "allocation";
 
 export type EntityKind =
   | "team"
   | "domain"
   | "logical_function"
   | "interface"
+  | "pdu"
   | "node"
   | "network"
   | "link"
@@ -420,6 +454,7 @@ export interface ViewLayout {
 
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
+  data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
   bundle_version: number;
   schema_version: number;
@@ -433,4 +468,8 @@ export interface PagesModelBundle {
   problems: Problem[];
   traceability: Record<string, TraceabilityEntry>;
   layouts: Record<string, ViewLayout>;
+}
+
+export function supportsV2Packing(schemaVersion?: number): boolean {
+  return (schemaVersion ?? 1) >= 2;
 }

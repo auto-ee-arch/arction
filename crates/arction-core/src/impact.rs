@@ -416,7 +416,7 @@ where
                     }
                 }
             }
-            EntityKind::Team | EntityKind::Domain => {}
+            EntityKind::Team | EntityKind::Domain | EntityKind::Pdu => {}
         }
     }
 }

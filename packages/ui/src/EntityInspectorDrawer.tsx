@@ -11,6 +11,7 @@ import type {
   CheckStatus,
   ComputeDimensionUtilization,
   PagesModelBundle,
+  SourceSpan,
 } from "./types";
 
 export interface EntityInspectorDrawerProps {
@@ -49,6 +50,12 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (fn) return fn.name;
   const iface = bundle.model.interfaces.find((item) => item.id === id);
   if (iface) return iface.name;
+  const pdu = bundle.model.pdus?.find(item => item.id === id);
+  if (pdu) return pdu.name;
+  for (const signal of bundle.model.interfaces) {
+    const element = signal.data_elements?.find(e => e.id === id);
+    if (element) return element.name;
+  }
   for (const node of bundle.model.nodes) {
     if (node.id === id) return node.name;
     const part = node.partitions.find((p) => p.id === id);
@@ -67,6 +74,24 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   const route = bundle.model.interface_routes.find((item) => item.id === id);
   if (route) return route.id;
   return id;
+}
+
+const DATA_ELEMENT_FIELD_LABELS: Array<{
+  key: "type" | "length_bits" | "unit" | "factor" | "offset" | "min" | "max" | "enum";
+  label: string;
+}> = [
+  { key: "type", label: "Type" },
+  { key: "length_bits", label: "Length (bits)" },
+  { key: "unit", label: "Unit" },
+  { key: "factor", label: "Factor" },
+  { key: "offset", label: "Offset" },
+  { key: "min", label: "Min" },
+  { key: "max", label: "Max" },
+  { key: "enum", label: "Enum" },
+];
+
+function sourceLocation(file: string, span?: SourceSpan | null) {
+  return span ? `${file}:${span.start_line}–${span.end_line}` : file;
 }
 
 function resolveInspectedEntity(
@@ -131,6 +156,41 @@ function resolveInspectedEntity(
     };
   }
 
+  const pdu = bundle.model.pdus?.find(p => p.id === entityId);
+  if (pdu) {
+    const details: InspectedEntityInfo["details"] = [{ label: "Length kind", value: pdu.length_kind }];
+    if (pdu.length_bytes != null) details.push({ label: "Length (bytes)", value: String(pdu.length_bytes) });
+    if (pdu.max_length_bytes != null) details.push({ label: "Max length (bytes)", value: String(pdu.max_length_bytes) });
+    for (const key of ["e2e", "secoc"] as const) {
+      if (pdu[key]) details.push({ label: key === "e2e" ? "E2E" : "SecOC", value: `${pdu[key].reserved_bits} reserved bits` });
+    }
+    pdu.mappings.forEach((m, i) => details.push({
+      label: `SignalMapping ${i + 1}`,
+      value: `${m.element ?? m.interface ?? "missing target"} · bit ${m.start_bit} · ${m.byte_order}`,
+    }));
+    return {
+      id: pdu.id, name: pdu.name, kindLabel: "PDU", layer: "communication",
+      domain: pdu.domain ?? undefined, owner: resolveEntityOwner(pdu, bundle),
+      sourceFile: sourceLocation(pdu.source_file, pdu.source_span), status: problemStatus, details,
+    };
+  }
+  for (const signal of bundle.model.interfaces) {
+    const element = signal.data_elements?.find(e => e.id === entityId);
+    if (!element) continue;
+    const details = [{ label: "Signal", value: signal.id }];
+    for (const { key, label } of DATA_ELEMENT_FIELD_LABELS) {
+      const field = element[key];
+      if (field != null) {
+        details.push({ label, value: typeof field === "object" ? JSON.stringify(field) : String(field) });
+      }
+    }
+    return {
+      id: element.id, name: element.name, kindLabel: "DataElement", layer: "logical",
+      domain: signal.domain ?? undefined, owner: resolveEntityOwner(signal, bundle),
+      sourceFile: sourceLocation(signal.source_file, bundle.data_element_spans?.[element.id]),
+      status: problemStatus, details,
+    };
+  }
   const iface = bundle.model.interfaces.find((item) => item.id === entityId);
   if (iface) {
     const route = bundle.budgets.network.routes[iface.id];
@@ -139,6 +199,9 @@ function resolveInspectedEntity(
       { label: "Producer", value: iface.producer ?? "none" },
       { label: "Consumers", value: iface.consumers.length > 0 ? iface.consumers.join(", ") : "none" },
     ];
+    if (iface.data_elements?.length) {
+      details.push({ label: "DataElements", value: iface.data_elements.map(e => e.id).join(", ") });
+    }
     let routeStatus: CheckStatus = "ok";
     if (route) {
       details.push({ label: "Routing Mode", value: route.kind.replace(/_/g, " ") });

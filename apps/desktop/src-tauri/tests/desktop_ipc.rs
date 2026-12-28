@@ -2436,3 +2436,38 @@ fn codeowners_sync_succeeds_when_a_layout_breaks_after_open() {
         arction_core::SyncCodeownersOutcome::UpToDate { .. }
     ));
 }
+
+#[test]
+fn v2_pdu_crud_refreshes_live_layout_problems() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path":tmp.path()})).unwrap();
+    let created = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({"kind":"pdu","data":{
+            "id":"pdu-video","name":"Video","length_kind":"variable","max_length_bytes":1024,
+            "mappings":[{"interface":"unknown","byte_order":"big_endian","start_bit":0}]
+        }}),
+    )
+    .unwrap();
+    assert_eq!(created["outcome"]["file"], "communication/pdus.yaml");
+    assert!(created["snapshot"]["bundle"]["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["code"] == "invalid_signal_mapping"));
+    let edited = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({"entityId":"pdu-video","patches":[{"path":["mappings"],"op":"set","value":[]}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        edited["snapshot"]["bundle"]["model"]["pdus"][0]["mappings"],
+        json!([])
+    );
+    let deleted = invoke_ipc(&webview, "delete_entity", json!({"entityId":"pdu-video"})).unwrap();
+    assert_eq!(deleted["snapshot"]["bundle"]["model"]["pdus"], json!([]));
+}

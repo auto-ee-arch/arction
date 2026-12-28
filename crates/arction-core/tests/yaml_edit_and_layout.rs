@@ -1210,6 +1210,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
         root,
         "logical/adas.yaml",
         &EntityRecord::Interface(Interface {
+            data_elements: Vec::new(),
             max_latency_ms: None,
             vlan_id: None,
             priority: None,
@@ -1859,6 +1860,7 @@ fn utf8_bom_doc_end_marker_non_recursive_glob_and_empty_id_edge_cases() {
         root,
         "logical/adas.yaml",
         &EntityRecord::Interface(Interface {
+            data_elements: Vec::new(),
             max_latency_ms: None,
             vlan_id: None,
             priority: None,

@@ -41,6 +41,7 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
     let expected_files = vec![
         ".arction/schemas/allocations.schema.json",
         ".arction/schemas/arction.schema.json",
+        ".arction/schemas/communication.schema.json",
         ".arction/schemas/logical.schema.json",
         ".arction/schemas/networks.schema.json",
         ".arction/schemas/nodes.schema.json",
@@ -90,7 +91,7 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
 
     let schema_check =
         check_schemas_in_dir(&target.join(".arction/schemas")).expect("check exported schemas");
-    assert_eq!(schema_check, SchemaCheckOutcome::UpToDate { count: 7 });
+    assert_eq!(schema_check, SchemaCheckOutcome::UpToDate { count: 8 });
 
     let codeowners_check = sync_codeowners(&target, None, true).expect("check CODEOWNERS");
     assert!(matches!(
@@ -211,7 +212,7 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached
 
     let schema_check =
         check_schemas_in_dir(&target.join(".arction/schemas")).expect("check exported schemas");
-    assert_eq!(schema_check, SchemaCheckOutcome::UpToDate { count: 7 });
+    assert_eq!(schema_check, SchemaCheckOutcome::UpToDate { count: 8 });
 
     let codeowners_check = sync_codeowners(&target, None, true).expect("check CODEOWNERS");
     assert!(

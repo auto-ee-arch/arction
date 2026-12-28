@@ -831,7 +831,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if !seen_interfaces.insert(iface.item.id.as_str()) {
             continue;
         }
-        let Some(demand) = compute_interface_demand(iface, &mut problems) else {
+        let Some(demand) =
+            compute_interface_demand(iface, project.manifest.schema_version, &mut problems)
+        else {
             continue;
         };
 
@@ -1260,6 +1262,7 @@ fn build_and_check_utilization(
 
 fn compute_interface_demand(
     sourced: &Sourced<Interface>,
+    schema_version: u32,
     problems: &mut Vec<Problem>,
 ) -> Option<BandwidthDemand> {
     let iface = &sourced.item;
@@ -1316,6 +1319,29 @@ fn compute_interface_demand(
     match iface.kind {
         InterfaceKind::Signal => {
             if has_avg_peak {
+                if crate::model::supports_v2_packing(schema_version) {
+                    if iface.avg_mbps.is_none() || iface.peak_mbps.is_none() {
+                        push_invalid_bw(
+                            problems,
+                            format!(
+                                "Signal Interface '{}' must specify both 'avg_mbps' and 'peak_mbps'",
+                                iface.id
+                            ),
+                        );
+                        has_error = true;
+                    }
+                    if iface.bandwidth_mbps.is_some() || has_payload_fields {
+                        push_invalid_bw(
+                            problems,
+                            format!(
+                                "Signal Interface '{}' cannot combine 'avg_mbps'/'peak_mbps' with 'bandwidth_mbps' or 'payload_bytes'/'rate_hz'/'overhead_factor'",
+                                iface.id
+                            ),
+                        );
+                        has_error = true;
+                    }
+                    return (!has_error).then(|| compute_avg_peak(iface)).flatten();
+                }
                 push_invalid_bw(
                     problems,
                     format!(

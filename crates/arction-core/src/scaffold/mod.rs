@@ -8,7 +8,7 @@ use crate::problems::{
 use crate::loader::check_project;
 use crate::model::{
     default_power_modes, BudgetConfig, Domain, Network, Node, PowerRail, Team, TeamsFile,
-    SUPPORTED_SCHEMA_VERSION,
+    DEFAULT_SCHEMA_VERSION,
 };
 use crate::mutation::prune_empty_defaults;
 use companions::stage_companion_files;
@@ -20,7 +20,7 @@ use std::fmt;
 use std::path::PathBuf;
 use templates::{build_layers, default_domains, default_teams};
 
-pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v1.0.0";
+pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.0.0";
 
 fn default_true() -> bool {
     true
@@ -390,7 +390,7 @@ fn render_manifest_yaml(
     let desc = description.map(str::trim).filter(|s| !s.is_empty());
     let budgets_val = render_budgets_value(budgets)?;
     let doc = ManifestYaml {
-        schema_version: SUPPORTED_SCHEMA_VERSION,
+        schema_version: DEFAULT_SCHEMA_VERSION,
         project: ManifestYamlProject {
             id: project_id,
             name: project_name,

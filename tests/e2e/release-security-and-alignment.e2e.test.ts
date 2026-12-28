@@ -525,7 +525,7 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
   it("aligns default and documented pinned release versions across reusable workflows and README", () => {
     const prReview = loadWorkflow(".github/workflows/pr-review.yml");
     const canonicalVersion = getCanonicalReleaseVersion();
-    expect(canonicalVersion).toBe("v1.0.0");
+    expect(canonicalVersion).toBe("v2.0.0");
     expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
 

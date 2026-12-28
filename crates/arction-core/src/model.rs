@@ -2,7 +2,16 @@ use crate::layout::{NodeLayout, ViewLayout};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_SCHEMA_VERSION: u32 = 1;
+pub const SUPPORTED_SCHEMA_VERSIONS: [u32; 2] = [1, 2];
+
+pub const fn is_supported_schema_version(version: u32) -> bool {
+    matches!(version, 1 | 2)
+}
+
+pub const fn supports_v2_packing(version: u32) -> bool {
+    version >= 2
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
@@ -36,6 +45,8 @@ pub struct ProjectPaths {
     pub teams: StringOrVec,
     #[serde(default = "default_logical_paths")]
     pub logical: StringOrVec,
+    #[serde(default = "default_communication_paths")]
+    pub communication: StringOrVec,
     #[serde(default = "default_nodes_paths")]
     pub nodes: StringOrVec,
     #[serde(default = "default_networks_paths")]
@@ -54,6 +65,13 @@ fn default_logical_paths() -> StringOrVec {
     StringOrVec::Multiple(vec![
         "logical/**/*.yaml".to_string(),
         "logical/**/*.yml".to_string(),
+    ])
+}
+
+fn default_communication_paths() -> StringOrVec {
+    StringOrVec::Multiple(vec![
+        "communication/**/*.yaml".into(),
+        "communication/**/*.yml".into(),
     ])
 }
 
@@ -90,6 +108,7 @@ impl Default for ProjectPaths {
         Self {
             teams: default_teams_paths(),
             logical: default_logical_paths(),
+            communication: default_communication_paths(),
             nodes: default_nodes_paths(),
             networks: default_networks_paths(),
             power: default_power_paths(),
@@ -206,6 +225,12 @@ pub struct Manifest {
     pub rules: BTreeMap<String, RuleSeverity>,
 }
 
+impl Manifest {
+    pub const fn supports_v2_packing(&self) -> bool {
+        supports_v2_packing(self.schema_version)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Team {
@@ -304,7 +329,80 @@ impl InterfaceKind {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct DataElement {
+    #[serde(skip)]
+    pub source_span: Option<SourceSpan>,
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub data_type: String,
+    pub length_bits: u64,
+    pub unit: Option<String>,
+    pub factor: Option<f64>,
+    pub offset: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    #[serde(rename = "enum")]
+    pub values: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LengthKind {
+    Fixed,
+    Variable,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ByteOrder {
+    LittleEndian,
+    BigEndian,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalMapping {
+    pub element: Option<String>,
+    pub interface: Option<String>,
+    pub start_bit: u64,
+    pub byte_order: ByteOrder,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Protection {
+    pub reserved_bits: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pdu {
+    pub id: String,
+    pub name: String,
+    pub owner: Option<String>,
+    pub domain: Option<String>,
+    pub length_kind: LengthKind,
+    pub length_bytes: Option<u64>,
+    pub max_length_bytes: Option<u64>,
+    pub e2e: Option<Protection>,
+    pub secoc: Option<Protection>,
+    #[serde(default)]
+    pub mappings: Vec<SignalMapping>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommunicationFile {
+    #[serde(default)]
+    pub pdus: Vec<Pdu>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Interface {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_elements: Vec<DataElement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_latency_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -714,6 +812,7 @@ pub struct AllocationsFile {
 pub enum EntityLayer {
     Governance,
     Logical,
+    Communication,
     Physical,
     Allocation,
 }
@@ -723,6 +822,7 @@ impl EntityLayer {
         match self {
             Self::Governance => "Governance",
             Self::Logical => "Logical",
+            Self::Communication => "Communication",
             Self::Physical => "Physical",
             Self::Allocation => "Allocation",
         }
@@ -736,6 +836,7 @@ pub enum EntityKind {
     Domain,
     LogicalFunction,
     Interface,
+    Pdu,
     Node,
     Network,
     Link,
@@ -746,11 +847,12 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
         Self::Interface,
+        Self::Pdu,
         Self::Node,
         Self::Network,
         Self::Link,
@@ -764,6 +866,7 @@ impl EntityKind {
         match self {
             Self::Team | Self::Domain => EntityLayer::Governance,
             Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
+            Self::Pdu => EntityLayer::Communication,
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
@@ -777,6 +880,7 @@ impl EntityKind {
             Self::Domain => "Domain",
             Self::LogicalFunction => "LogicalFunction",
             Self::Interface => "Interface",
+            Self::Pdu => "PDU",
             Self::Node => "Node",
             Self::Network => "Network",
             Self::Link => "Link",
@@ -793,6 +897,7 @@ impl EntityKind {
             Self::Domain => "domains",
             Self::LogicalFunction => "functions",
             Self::Interface => "interfaces",
+            Self::Pdu => "pdus",
             Self::Node => "nodes",
             Self::Network => "networks",
             Self::Link => "links",
@@ -833,6 +938,7 @@ pub struct LoadedProject {
     pub domains: Vec<Sourced<Domain>>,
     pub functions: Vec<Sourced<LogicalFunction>>,
     pub interfaces: Vec<Sourced<Interface>>,
+    pub pdus: Vec<Sourced<Pdu>>,
     pub nodes: Vec<Sourced<Node>>,
     pub networks: Vec<Sourced<Network>>,
     pub links: Vec<Sourced<Link>>,
@@ -843,6 +949,84 @@ pub struct LoadedProject {
     pub layouts: BTreeMap<String, ViewLayout>,
     pub partition_spans: BTreeMap<String, SourceSpan>,
     pub node_partition_spans: Vec<Vec<Option<SourceSpan>>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MappingTarget<'a> {
+    pub signal: &'a Interface,
+    pub element: Option<&'a DataElement>,
+}
+
+pub(crate) struct SignalIndex<'a> {
+    targets: BTreeMap<&'a str, MappingTarget<'a>>,
+    domains: BTreeMap<&'a str, &'a str>,
+}
+
+impl LoadedProject {
+    pub(crate) fn signal_index(&self) -> SignalIndex<'_> {
+        let mut targets = BTreeMap::new();
+        for signal in self
+            .interfaces
+            .iter()
+            .map(|s| &s.item)
+            .filter(|s| s.kind == InterfaceKind::Signal)
+        {
+            if signal.data_elements.is_empty() {
+                targets.insert(
+                    signal.id.as_str(),
+                    MappingTarget {
+                        signal,
+                        element: None,
+                    },
+                );
+            }
+            for element in &signal.data_elements {
+                targets.insert(
+                    element.id.as_str(),
+                    MappingTarget {
+                        signal,
+                        element: Some(element),
+                    },
+                );
+            }
+        }
+        let domains = self
+            .functions
+            .iter()
+            .filter_map(|f| Some((f.item.id.as_str(), f.item.domain.as_deref()?)))
+            .collect();
+        SignalIndex { targets, domains }
+    }
+}
+
+impl<'a> SignalIndex<'a> {
+    pub(crate) fn resolve(&self, mapping: &SignalMapping) -> Option<MappingTarget<'a>> {
+        match (&mapping.interface, &mapping.element) {
+            (Some(id), None) => self
+                .targets
+                .get(id.as_str())
+                .filter(|t| t.element.is_none())
+                .copied(),
+            (None, Some(id)) => self
+                .targets
+                .get(id.as_str())
+                .filter(|t| t.element.is_some())
+                .copied(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pdu_domain(&self, pdu: &'a Pdu) -> Option<&'a str> {
+        if let Some(domain) = pdu.domain.as_deref() {
+            return Some(domain);
+        }
+        let mut domains = pdu.mappings.iter().map(|mapping| {
+            let producer = self.resolve(mapping)?.signal.producer_id()?;
+            self.domains.get(producer).copied()
+        });
+        let first = domains.next()??;
+        domains.all(|d| d == Some(first)).then_some(first)
+    }
 }
 
 /// Only explicitly bound Ethernet ports supply a catalog. Display-only port
@@ -946,6 +1130,10 @@ impl LoadedProject {
         extend_ids(&self.domains, |v| &v.id, &mut ids);
         extend_ids(&self.functions, |v| &v.id, &mut ids);
         extend_ids(&self.interfaces, |v| &v.id, &mut ids);
+        extend_ids(&self.pdus, |p| &p.id, &mut ids);
+        for s in &self.interfaces {
+            ids.extend(s.item.data_elements.iter().map(|e| e.id.clone()));
+        }
         extend_ids(&self.nodes, |v| &v.id, &mut ids);
         for s in &self.nodes {
             for part in &s.item.partitions {
@@ -993,6 +1181,7 @@ impl LoadedProject {
             &mut map,
         );
         collect(&self.interfaces, EntityKind::Interface, |i| &i.id, &mut map);
+        collect(&self.pdus, EntityKind::Pdu, |p| &p.id, &mut map);
         collect(&self.nodes, EntityKind::Node, |n| &n.id, &mut map);
         collect(&self.networks, EntityKind::Network, |n| &n.id, &mut map);
         collect(&self.links, EntityKind::Link, |l| &l.id, &mut map);

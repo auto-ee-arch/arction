@@ -32,6 +32,7 @@ macro_rules! impl_owned_entity {
 impl_owned_entity!(
     LogicalFunction,
     Interface,
+    crate::model::Pdu,
     Node,
     Network,
     Link,
@@ -80,6 +81,20 @@ impl LoadedProject {
 
         visit_slice(&self.functions, &mut f);
         visit_slice(&self.interfaces, &mut f);
+        if self.manifest.supports_v2_packing() {
+            let signals = self.signal_index();
+            for s in &self.pdus {
+                f(
+                    OwnedEntityRef {
+                        id: &s.item.id,
+                        file: &s.file,
+                        owner: s.item.owner(),
+                        domain: signals.pdu_domain(&s.item),
+                    },
+                    s.span.map(|sp| sp.start_line),
+                );
+            }
+        }
         visit_slice(&self.nodes, &mut f);
         visit_slice(&self.networks, &mut f);
         visit_slice(&self.links, &mut f);

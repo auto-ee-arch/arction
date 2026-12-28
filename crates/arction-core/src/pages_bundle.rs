@@ -88,6 +88,8 @@ pub struct BundleModel {
     pub domains: Vec<BundleGovernanceEntity<Domain>>,
     pub functions: Vec<BundleOwnedEntity<LogicalFunction>>,
     pub interfaces: Vec<BundleOwnedEntity<Interface>>,
+    #[serde(default)]
+    pub pdus: Vec<BundleOwnedEntity<crate::model::Pdu>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -124,6 +126,8 @@ pub struct PagesModelBundle {
     /// Links whose effective Network comes from a port, not a YAML field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inherited_link_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data_element_spans: BTreeMap<String, SourceSpan>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub partition_spans: BTreeMap<String, SourceSpan>,
 }
@@ -168,6 +172,17 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
     let traceability = build_traceability_index(&project, &model.links, &report.budgets);
 
+    let mut data_element_spans = BTreeMap::new();
+    for element in project
+        .interfaces
+        .iter()
+        .flat_map(|s| &s.item.data_elements)
+    {
+        if let Some(span) = element.source_span {
+            data_element_spans.entry(element.id.clone()).or_insert(span);
+        }
+    }
+
     Ok(PagesModelBundle {
         bundle_version: PAGES_BUNDLE_VERSION,
         schema_version: report.schema_version,
@@ -182,6 +197,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         traceability,
         inherited_link_ids,
         partition_spans: project.partition_spans,
+        data_element_spans,
         layouts,
     })
 }
@@ -718,11 +734,17 @@ fn build_bundle_model(
             net.item.topology = Some(net.item.resolved_topology());
         }
     }
+    let signals = project.signal_index();
+    let mut pdus = build_owned_list(&project.pdus, resolved_owners);
+    for pdu in &mut pdus {
+        pdu.item.domain = signals.pdu_domain(&pdu.item).map(str::to_owned);
+    }
     BundleModel {
         teams: build_governance_list(&project.teams, |t| &t.id),
         domains: build_governance_list(&project.domains, |d| &d.id),
         functions: build_owned_list(&project.functions, resolved_owners),
         interfaces: build_owned_list(&project.interfaces, resolved_owners),
+        pdus,
         nodes: build_owned_list(&project.nodes, resolved_owners),
         networks,
         links: build_owned_list(&project.links, resolved_owners),
@@ -856,6 +878,16 @@ fn build_traceability_index(
     }
     for s in &project.interface_routes {
         tb.register(&s.item.id, EntityKind::InterfaceRoute);
+    }
+
+    let signals = project.signal_index();
+    for pdu in &project.pdus {
+        tb.register(&pdu.item.id, EntityKind::Pdu);
+        for mapping in &pdu.item.mappings {
+            if let Some(target) = signals.resolve(mapping) {
+                tb.add_directed(&target.signal.id, &pdu.item.id);
+            }
+        }
     }
 
     // Logical dataflow: producer -> Interface -> consumers

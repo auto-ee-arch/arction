@@ -1,3 +1,4 @@
+mod communication;
 use crate::codeowners::is_valid_github_team;
 use crate::problems::{Problem, Severity};
 use crate::model::{
@@ -37,6 +38,7 @@ pub struct ValidationOutput {
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     let mut problems = Vec::new();
     validate_manifest(project, &mut problems);
+    communication::validate(project, &mut problems);
     validate_ids(project, &mut problems);
     validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
@@ -390,6 +392,9 @@ fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Proble
         |v| &v.name,
         problems,
     );
+    if project.manifest.supports_v2_packing() {
+        check_slice_names(&project.pdus, "PDU", |p| &p.id, |p| &p.name, problems);
+    }
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = ProblemSite::from_sourced(s);
         check_non_empty_name(problems, "Node", node_site, &s.item.id, &s.item.name);
@@ -1007,6 +1012,15 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
         &mut seen,
         problems,
     );
+    if project.manifest.supports_v2_packing() {
+        register_slice_ids(&project.pdus, "PDU", |p| &p.id, &mut seen, problems);
+        for s in &project.interfaces {
+            for e in &s.item.data_elements {
+                let site = ProblemSite::new(&s.file, e.source_span.map(|sp| sp.start_line));
+                register_id(&mut seen, problems, "DataElement", &e.id, site);
+            }
+        }
+    }
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = ProblemSite::from_sourced(s);
         register_id(&mut seen, problems, "Node", &s.item.id, node_site);
@@ -1188,6 +1202,20 @@ fn validate_references(
                     owner,
                 );
             }
+        }
+    }
+
+    if project.manifest.supports_v2_packing() {
+        for p in &project.pdus {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(p),
+                &p.item.id,
+                p.item.owner.as_deref(),
+                p.item.domain.as_deref(),
+            );
         }
     }
 

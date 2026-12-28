@@ -11,6 +11,7 @@ const VSCODE_SETTINGS_JSON: &str = r#"{
   "yaml.schemas": {
     "./.arction/schemas/arction.schema.json": "arction.yaml",
     "./.arction/schemas/teams.schema.json": ["teams.yaml", "teams.yml"],
+    "./.arction/schemas/communication.schema.json": "communication/**/*.y*ml",
     "./.arction/schemas/logical.schema.json": "logical/**/*.y*ml",
     "./.arction/schemas/nodes.schema.json": "physical/nodes/**/*.y*ml",
     "./.arction/schemas/networks.schema.json": "physical/networks/**/*.y*ml",

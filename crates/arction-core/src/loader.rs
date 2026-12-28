@@ -2,8 +2,9 @@ use crate::compute_budget::evaluate_compute_budget;
 use crate::problems::{BudgetReport, CheckReport, Problem, EntityCounts, Severity};
 use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
-    AllocationsFile, LoadedProject, LogicalFile, Manifest, NetworksFile, NodesFile, PowerFile,
-    SourceSpan, Sourced, StringOrVec, TeamsFile, SUPPORTED_SCHEMA_VERSION,
+    is_supported_schema_version, AllocationsFile, LoadedProject, LogicalFile, Manifest,
+    NetworksFile, NodesFile, PowerFile, SourceSpan, Sourced, StringOrVec, TeamsFile,
+    DEFAULT_SCHEMA_VERSION,
 };
 use crate::network_budget::evaluate_network_budget;
 use crate::power_budget::evaluate_power_budget;
@@ -39,19 +40,19 @@ pub(crate) fn load_project_with_layout_error(
 fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Problem>)> {
     let manifest: Manifest = serde_yaml_ng::from_str(content).map_err(|err| {
         (
-            SUPPORTED_SCHEMA_VERSION,
+            DEFAULT_SCHEMA_VERSION,
             Box::new(yaml_error_problem(MANIFEST_FILENAME, &err)),
         )
     })?;
-    if manifest.schema_version != SUPPORTED_SCHEMA_VERSION {
+    if !is_supported_schema_version(manifest.schema_version) {
         return Err((
             manifest.schema_version,
             Box::new(Problem {
                 code: "invalid_schema_version".to_string(),
                 severity: Severity::Error,
                 message: format!(
-                    "unsupported schema_version {} (expected {})",
-                    manifest.schema_version, SUPPORTED_SCHEMA_VERSION
+                    "unsupported schema_version {} (expected 1 or 2)",
+                    manifest.schema_version
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,
@@ -87,7 +88,7 @@ fn load_project_inner(
             return (
                 LoadResult {
                     project: None,
-                    schema_version: SUPPORTED_SCHEMA_VERSION,
+                    schema_version: DEFAULT_SCHEMA_VERSION,
                     problems,
                 },
                 None,
@@ -116,6 +117,7 @@ fn load_project_inner(
         domains: Vec::new(),
         functions: Vec::new(),
         interfaces: Vec::new(),
+        pdus: Vec::new(),
         nodes: Vec::new(),
         networks: Vec::new(),
         links: Vec::new(),
@@ -163,9 +165,55 @@ fn load_project_inner(
         project
             .functions
             .extend(wrap_sourced(file.functions, &rel, &spans.sections, "functions"));
-        project
-            .interfaces
-            .extend(wrap_sourced(file.interfaces, &rel, &spans.sections, "interfaces"));
+        let mut interfaces = wrap_sourced(file.interfaces, &rel, &spans.sections, "interfaces");
+        for (i, signal) in interfaces.iter_mut().enumerate() {
+            for (j, element) in signal.item.data_elements.iter_mut().enumerate() {
+                element.source_span = spans
+                    .elements
+                    .get(i)
+                    .and_then(|row| row.get(j))
+                    .copied()
+                    .or(signal.span);
+            }
+        }
+        project.interfaces.extend(interfaces);
+    }
+
+    if manifest.supports_v2_packing() {
+        for (rel, file, spans) in load_layer_files::<crate::model::CommunicationFile>(
+            project_root,
+            &manifest.paths.communication,
+            &mut problems,
+        ) {
+            project
+                .pdus
+                .extend(wrap_sourced(file.pdus, &rel, &spans.sections, "pdus"));
+        }
+    } else {
+        // v1 may use communication/ for an unrelated layer. Only actual PDU
+        // declarations opt into the version error, never a v2 parse failure.
+        for (rel, file, spans) in load_layer_files::<serde_yaml_ng::Value>(
+            project_root,
+            &manifest.paths.communication,
+            &mut Vec::new(),
+        ) {
+            if let Some(pdus) = file.get("pdus").and_then(|v| v.as_sequence()) {
+                for (i, pdu) in pdus.iter().enumerate() {
+                    problems.push(Problem {
+                        code: "requires_schema_v2".into(),
+                        message: "PDUs require schema_version: 2".into(),
+                        severity: Severity::Error,
+                        entity_id: pdu.get("id").and_then(|id| id.as_str()).map(String::from),
+                        file: Some(rel.clone()),
+                        line: spans
+                            .sections
+                            .get("pdus")
+                            .and_then(|v| v.get(i))
+                            .map(|sp| sp.start_line),
+                    });
+                }
+            }
+        }
     }
 
     for (rel, file, spans) in
@@ -359,6 +407,7 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 struct FileSpans {
     sections: BTreeMap<String, Vec<SourceSpan>>,
     partitions: Vec<Vec<SourceSpan>>,
+    elements: Vec<Vec<SourceSpan>>,
 }
 
 fn load_layer_files<T: DeserializeOwned + Default>(
@@ -444,7 +493,15 @@ fn load_layer_files<T: DeserializeOwned + Default>(
                                 nested_sequence_spans(&content, nodes, "partitions")
                             })
                             .unwrap_or_default();
-                        let spans = FileSpans { sections, partitions };
+                        let elements = sections
+                            .get("interfaces")
+                            .map(|items| nested_sequence_spans(&content, items, "data_elements"))
+                            .unwrap_or_default();
+                        let spans = FileSpans {
+                            sections,
+                            partitions,
+                            elements,
+                        };
                         parsed_files.push((rel, parsed.unwrap_or_default(), spans));
                     }
                     Err(err) => problems.push(yaml_error_problem(&rel, &err)),

@@ -1,0 +1,99 @@
+{
+  "$id": "https://arction.dev/schemas/v1/allocations.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "FunctionAllocation": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this Allocation belongs to."
+        },
+        "function": {
+          "$ref": "#/definitions/SlugId",
+          "description": "LogicalFunction ID being allocated."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "node": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Target hardware Node ID."
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "partition": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Target ComputePartition ID (required when the target Node declares partitions)."
+        }
+      },
+      "required": [
+        "id",
+        "function",
+        "node"
+      ],
+      "type": "object"
+    },
+    "InterfaceRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this InterfaceRoute belongs to."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "interface": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Interface ID whose communication path is explicitly routed."
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "path": {
+          "description": "Ordered non-empty sequence of Network and/or Link IDs traversed from producer Node to consumer Node.",
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "interface",
+        "path"
+      ],
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    }
+  },
+  "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
+  "properties": {
+    "function_allocations": {
+      "description": "Allocations placing LogicalFunctions onto physical Nodes or ComputePartitions.",
+      "items": {
+        "$ref": "#/definitions/FunctionAllocation"
+      },
+      "type": "array"
+    },
+    "interface_routes": {
+      "description": "Explicit single-hop or multi-hop Network/Link paths overriding shortest-path inference for Interfaces.",
+      "items": {
+        "$ref": "#/definitions/InterfaceRoute"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Allocations (allocations/*.yaml)",
+  "type": "object"
+}

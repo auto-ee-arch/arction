@@ -1,0 +1,185 @@
+{
+  "$id": "https://arction.dev/schemas/v1/power.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "PowerChannel": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "Optional description of the PowerChannel.",
+          "type": "string"
+        },
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this PowerChannel belongs to."
+        },
+        "efficiency": {
+          "description": "Conversion efficiency in (0.0, 1.0] applied when rolling downstream power up to the source.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "type": "number"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "max_current_a": {
+          "description": "Maximum protected channel current in amperes (A).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "max_power_w": {
+          "description": "Maximum channel power capacity in watts (W).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "mode_limits": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PowerLimit"
+          },
+          "description": "Per-PowerMode capacity overrides (e.g., sleep dark-current limits).",
+          "propertyNames": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "object"
+        },
+        "name": {
+          "description": "Human-readable name of the PowerChannel.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "share_ratio": {
+          "description": "Explicit load share ratio in [0.0, 1.0] for multi-fed redundant Nodes (omitting uses N-1 100% sizing).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "source": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Upstream PowerRail ID or intermediate Node ID feeding this PowerChannel."
+        },
+        "targets": {
+          "description": "Downstream Node IDs supplied by this PowerChannel.",
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "array"
+        },
+        "voltage_v": {
+          "description": "Output voltage in volts (V); set alongside efficiency when stepping voltage via DC-DC conversion.",
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source"
+      ],
+      "type": "object"
+    },
+    "PowerLimit": {
+      "additionalProperties": false,
+      "description": "Upper electrical capacity limit for a PowerRail or PowerChannel.",
+      "properties": {
+        "max_current_a": {
+          "description": "Maximum allowed electrical current in amperes (A).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "max_power_w": {
+          "description": "Maximum allowed electrical power in watts (W).",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "PowerRail": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "Optional description of the PowerRail.",
+          "type": "string"
+        },
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this PowerRail belongs to."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "max_current_a": {
+          "description": "Maximum rail current capacity in amperes (A).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "max_power_w": {
+          "description": "Maximum rail power capacity in watts (W).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "mode_limits": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PowerLimit"
+          },
+          "description": "Per-PowerMode capacity overrides (e.g., sleep quiescent dark-current limits).",
+          "propertyNames": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "object"
+        },
+        "name": {
+          "description": "Human-readable name of the PowerRail.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "voltage_v": {
+          "description": "Nominal rail voltage in volts (V).",
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "voltage_v"
+      ],
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    }
+  },
+  "description": "Vehicle PowerRails (voltage domains) and cascading or redundant PowerChannels feeding Nodes.",
+  "properties": {
+    "power_channels": {
+      "description": "Protected power distribution paths (fuses, eFuses, DC-DC outputs) supplying downstream Nodes.",
+      "items": {
+        "$ref": "#/definitions/PowerChannel"
+      },
+      "type": "array"
+    },
+    "power_rails": {
+      "description": "Vehicle voltage domains and primary supply buses (e.g., 12V, 48V).",
+      "items": {
+        "$ref": "#/definitions/PowerRail"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Power Topology (physical/power/*.yaml)",
+  "type": "object"
+}

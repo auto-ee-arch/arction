@@ -1,0 +1,15 @@
+function_allocations:
+  - id: alloc-cluster-hmi
+    function: fn-cluster-hmi
+    node: node-ccu
+    partition: part-cockpit-soc
+    domain: domain-cockpit
+  - id: alloc-navigation-ivi
+    function: fn-navigation-ivi
+    node: node-ccu
+    partition: part-cockpit-soc
+    domain: domain-cockpit
+  - id: alloc-display-render
+    function: fn-display-render
+    node: node-ivi-display
+    domain: domain-cockpit

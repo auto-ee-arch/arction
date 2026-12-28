@@ -528,6 +528,16 @@ mod commands {
     }
 
     #[tauri::command]
+    pub async fn preview_pdu_layout(
+        entity_id: String,
+        mappings: Vec<arction_core::model::SignalMapping>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<Vec<Problem>, DesktopCommandError> {
+        let root = state.require_active_project_path()?;
+        run_blocking(move || authoring::preview_pdu_layout(&root, &entity_id, mappings)).await
+    }
+
+    #[tauri::command]
     pub async fn patch_entity_fields(
         entity_id: String,
         patches: Vec<IpcFieldPatch>,
@@ -672,6 +682,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::list_git_refs,
         commands::preview_impact,
         commands::close_project,
+        commands::preview_pdu_layout,
         commands::patch_entity_fields,
         commands::update_compute_partition,
         commands::set_node_compute_partitions,

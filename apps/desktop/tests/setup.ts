@@ -30,3 +30,9 @@ if (typeof Range !== "undefined") {
       }) as DOMRect;
   }
 }
+
+// jsdom does not implement native dialog visibility.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+}

@@ -1,3 +1,4 @@
+import type { LayoutSession } from "./BitLayoutModal";
 import { packingDraft } from "./PackingFields";
 import { formatBandwidthLimit, supportsV2Packing } from "@arction/ui";
 import { planRoute } from "./routePlanner";
@@ -46,6 +47,7 @@ export interface EntityAuthoringFormProps {
   entityId: string;
   activePowerMode: string;
   busy?: boolean;
+  onOpenLayout?: (session: LayoutSession) => void;
   onPatchFields: (entityId: string, patches: IpcFieldPatch[]) => Promise<void>;
   onUpdatePartition: (
     nodeId: string,
@@ -161,7 +163,7 @@ function buildPatches(
 }
 
 export function EntityAuthoringForm({
-  model, entityId, activePowerMode, busy = false, onPatchFields,
+  model, entityId, activePowerMode, busy = false, onPatchFields, onOpenLayout,
   onUpdatePartition, onSetPartitions, onDeleteEntity, onJumpToYaml,
 }: EntityAuthoringFormProps) {
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
@@ -283,6 +285,7 @@ export function EntityAuthoringForm({
 
   if (!entity || !kind) return null;
 
+  const pdu = kind === "PDU" ? model.model.pdus?.find(p => p.id === entityId) : undefined;
   const invalidDraft = fields.some(f => f.error) ||
     (kind === "InterfaceRoute" && !planRoute(model.model, values).valid);
   const submitDraft = async () => {
@@ -375,6 +378,19 @@ export function EntityAuthoringForm({
     await submitDraft();
   };
 
+  async function persistModalChange(persist: () => Promise<void>) {
+    pendingOwnSaveRef.current = "all";
+    try {
+      await persist();
+      setDiskChangedNotice(false);
+      setSaveSyncSeq((seq) => seq + 1);
+      setSaveSuccess("Saved minimal YAML diff.");
+    } catch (err) {
+      pendingOwnSaveRef.current = "none";
+      throw err;
+    }
+  }
+
   const commitModalChange = async (options: {
     saveDirectly: boolean;
     unchanged: boolean;
@@ -383,22 +399,27 @@ export function EntityAuthoringForm({
   }) => {
     if (options.saveDirectly) {
       if (options.unchanged) return;
-      pendingOwnSaveRef.current = "all";
-      try {
-        await options.persist();
-        setDiskChangedNotice(false);
-        setSaveSyncSeq((seq) => seq + 1);
-        setSaveSuccess("Saved minimal YAML diff.");
-      } catch (err) {
-        pendingOwnSaveRef.current = "none";
-        throw err;
-      }
+      await persistModalChange(options.persist);
     } else {
       pendingOwnSaveRef.current = "none";
       options.stage();
       clearMessages();
     }
   };
+
+  function layoutSession(pdu: LayoutSession["pdu"]): LayoutSession {
+    return {
+      pdu,
+      onSave: (mappings, sourceRows) => persistModalChange(() => onPatchFields(entityId, [{
+        expected_pdu: pdu,
+        mapping_rows: sourceRows,
+        path: ["mappings"],
+        op: "set",
+        value: mappings.map(mapping =>
+          Object.fromEntries(Object.entries(mapping).filter(([, value]) => value != null))),
+      }])),
+    };
+  }
 
   return (
     <section
@@ -408,6 +429,13 @@ export function EntityAuthoringForm({
       <div className="arction-authoring-section__head">
         <h4>Edit {kind}</h4>
         <div className="arction-authoring-section__quick-actions">
+          {pdu && onOpenLayout && (
+            <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
+              disabled={busy || isDirty} title={isDirty ? "Save or reset property changes first" : undefined}
+              onClick={() => onOpenLayout(layoutSession(pdu))}>
+              Bit Layout…
+            </button>
+          )}
           {onJumpToYaml && (
             <button
               type="button"

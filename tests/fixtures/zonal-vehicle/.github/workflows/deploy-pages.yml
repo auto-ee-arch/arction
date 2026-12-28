@@ -1,0 +1,23 @@
+name: Deploy Architecture Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  arction-pages:
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.0.0
+    with:
+      version: v2.0.0
+      project_path: "."

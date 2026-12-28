@@ -1,0 +1,43 @@
+function_allocations:
+  - id: alloc-camera-capture
+    function: fn-camera-capture
+    node: node-front-camera
+    domain: domain-adas
+  - id: alloc-front-radar-acq
+    function: fn-front-radar-acq
+    node: node-front-radar
+    domain: domain-adas
+  - id: alloc-rear-radar-acq
+    function: fn-rear-radar-acq
+    node: node-rear-radar
+    domain: domain-adas
+  - id: alloc-perception
+    function: fn-perception
+    node: node-ccu
+    partition: part-adas-soc
+    domain: domain-adas
+  - id: alloc-sensor-fusion
+    function: fn-sensor-fusion
+    node: node-ccu
+    partition: part-adas-soc
+    domain: domain-adas
+  - id: alloc-path-planning
+    function: fn-path-planning
+    node: node-ccu
+    partition: part-adas-soc
+    domain: domain-adas
+  - id: alloc-aeb-supervisor
+    function: fn-aeb-supervisor
+    node: node-ccu
+    partition: part-safety-mcu
+    domain: domain-adas
+
+interface_routes:
+  - id: route-front-camera-stream
+    interface: if-front-camera-stream
+    path:
+      - link-front-camera-zcu
+      - link-zcu-front-backbone
+      - net-eth-backbone
+      - link-ccu-backbone
+    domain: domain-adas

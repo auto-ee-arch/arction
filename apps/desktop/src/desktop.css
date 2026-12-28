@@ -1626,3 +1626,108 @@
   grid-column: 1 / -1;
 }
 .arction-packing-row label { display: grid; gap: 3px; min-width: 0; }
+
+.bit-layout {
+  max-width: 980px;
+  color: var(--arction-text);
+}
+
+.bit-layout::backdrop { background: rgba(2, 6, 23, 0.72); }
+
+.bit-grid {
+  max-height: 52vh;
+  overflow: auto;
+  font: 12px var(--arction-font-mono);
+}
+
+.bit-grid > div {
+  display: grid;
+  grid-template-columns: 72px repeat(8, minmax(48px, 1fr));
+  gap: 3px;
+  padding-bottom: 3px;
+  text-align: center;
+  line-height: 29px;
+  color: var(--arction-muted);
+}
+
+.bit-grid > div:first-child {
+  position: sticky;
+  top: 0;
+  background: var(--arction-surface);
+}
+
+.bit-grid button {
+  padding: 0;
+  font: inherit;
+  background: var(--arction-bg);
+  border: 1px solid var(--arction-border);
+  border-radius: 4px;
+  color: inherit;
+}
+
+.bit-grid [data-region="payload"] { background: #164e63; color: #cffafe; }
+.bit-layout [data-region="E2E"] { background: #503c18; color: #fde68a; }
+.bit-layout [data-region="SecOC"] { background: #493478; color: #e9d5ff; }
+
+.bit-layout-body {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 20px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.bit-layout-body aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 56vh;
+  overflow: auto;
+}
+
+.bit-layout-body p { margin: 0 0 8px; color: var(--arction-muted); }
+.bit-target {
+  display: grid;
+  gap: 3px;
+  background: var(--arction-bg);
+  color: var(--arction-text);
+  border: 1px solid var(--arction-border);
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.bit-target span { color: var(--arction-muted); font-size: 12px; }
+.bit-layout-body [aria-pressed="true"] { border-color: var(--arction-accent); }
+.bit-layout-body button:hover { border-color: white; cursor: pointer; }
+.bit-layout-body button[aria-invalid="true"] {
+  background: #632333;
+  color: #ffe4e6;
+  border-color: #fb7185;
+}
+.bit-overflow {
+  border-top: 2px solid #fb7185;
+  color: #fda4af;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+.bit-problems {
+  color: #fda4af;
+  font-size: 12px;
+  max-height: 10vh;
+  overflow: auto;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.bit-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.bit-nav label { margin-left: auto; }
+.bit-nav input { width: 100px; }
+.bit-summary { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.bit-summary button { border: 1px solid currentColor; border-radius: 5px; padding: 4px 8px; cursor: pointer; }
+.bit-summary button:hover { border-color: white; }

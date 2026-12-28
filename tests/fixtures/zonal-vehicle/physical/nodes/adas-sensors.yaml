@@ -1,0 +1,62 @@
+nodes:
+  - id: node-front-camera
+    name: Front 8MP ADAS Camera
+    kind: sensor
+    domain: domain-adas
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.001
+      standby:
+        power_w: 2.0
+      normal:
+        power_w: 6.5
+      peak:
+        power_w: 9.0
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+    description: High-resolution front perception camera connected via 1 Gbps point-to-point Automotive Ethernet to Front ZCU.
+  - id: node-front-radar
+    name: Front 77 GHz Long-Range Radar
+    kind: sensor
+    domain: domain-adas
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.001
+      standby:
+        power_w: 1.5
+      normal:
+        power_w: 7.5
+      peak:
+        power_w: 11.0
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Front bumper long-range radar reporting object tracks over Front CAN-FD.
+  - id: node-rear-radar
+    name: Rear Corner 77 GHz Radar
+    kind: sensor
+    domain: domain-adas
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.001
+      standby:
+        power_w: 1.0
+      normal:
+        power_w: 5.5
+      peak:
+        power_w: 8.5
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Rear corner radar unit reporting blind-spot and cross-traffic tracks over Rear CAN-FD.

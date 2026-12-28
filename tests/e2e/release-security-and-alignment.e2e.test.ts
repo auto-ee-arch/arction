@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCli,
-  requireExample2Dir,
+  zonalVehicle,
   stageReleaseFixture,
   workspaceRoot,
 } from "./helpers";
@@ -534,16 +534,11 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
     expect(readme).toContain(`arction-pages-ui-${canonicalVersion}.tar.gz`);
   });
 
-  it("aligns sibling ee-arch-example2 workflow refs and JSON Schemas with canonical release version", (ctx) => {
-    const exampleRepo = requireExample2Dir(ctx);
-    if (!exampleRepo) {
-      return;
-    }
-
+  it("aligns fixture workflow refs and JSON Schemas with canonical release version", () => {
     const canonicalVersion = getCanonicalReleaseVersion();
 
-    const examplePr = loadWorkflow(path.join(exampleRepo, ".github/workflows/pr-review.yml"));
-    const examplePages = loadWorkflow(path.join(exampleRepo, ".github/workflows/deploy-pages.yml"));
+    const examplePr = loadWorkflow(path.join(zonalVehicle, ".github/workflows/pr-review.yml"));
+    const examplePages = loadWorkflow(path.join(zonalVehicle, ".github/workflows/deploy-pages.yml"));
 
     expect(examplePr.jobs?.["arction-review"]?.uses).toBe(
       `auto-ee-arch/arction/.github/workflows/pr-review.yml@${canonicalVersion}`,
@@ -555,13 +550,13 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
     );
     expect(examplePages.jobs?.["arction-pages"]?.with?.version).toBe(canonicalVersion);
 
-    const exampleReadme = fs.readFileSync(path.join(exampleRepo, "README.md"), "utf-8");
-    assertAllWorkflowRefsMatch(exampleReadme, canonicalVersion, "ee-arch-example2/README.md");
+    const exampleReadme = fs.readFileSync(path.join(zonalVehicle, "README.md"), "utf-8");
+    assertAllWorkflowRefsMatch(exampleReadme, canonicalVersion, "zonal-vehicle/README.md");
 
     const bin = buildCli();
     const schemaCheck = spawnSync(
       bin,
-      ["export-schema", "--out-dir", path.join(exampleRepo, ".arction/schemas"), "--check"],
+      ["export-schema", "--out-dir", path.join(zonalVehicle, ".arction/schemas"), "--check"],
       { cwd: workspaceRoot, encoding: "utf-8" },
     );
     expect(schemaCheck.status, schemaCheck.stderr).toBe(0);
@@ -647,7 +642,7 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
     }
   });
 
-  it("avoids GLOSSARY _Avoid_ term 'pins' for CommunicationPort and aligns README Docker verification snippet with AGENTS.md", () => {
+  it("avoids GLOSSARY _Avoid_ term 'pins' for CommunicationPort and checks the documented Docker verification commands", () => {
     const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf-8");
     expect(readme).not.toMatch(/\bpins\b/i);
 

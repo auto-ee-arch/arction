@@ -1,0 +1,96 @@
+nodes:
+  - id: node-ccu
+    name: Central Compute Unit (CCU)
+    kind: ecu
+    domain: domain-platform
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.015
+      standby:
+        power_w: 18.0
+      normal:
+        power_w: 95.0
+      peak:
+        power_w: 145.0
+    partitions:
+      - id: part-adas-soc
+        name: ADAS SoC & NPU Partition
+        compute_capacity:
+          cpu_cores: 16.0
+          ram_mb: 32768.0
+          flash_mb: 65536.0
+          npu_tops: 200.0
+        description: High-performance ADAS SoC hosting perception, sensor fusion, and trajectory planning.
+      - id: part-cockpit-soc
+        name: Digital Cockpit IVI SoC Partition
+        compute_capacity:
+          cpu_cores: 12.0
+          ram_mb: 16384.0
+          flash_mb: 65536.0
+          npu_tops: 40.0
+        description: Isolated infotainment and instrument cluster SoC partition.
+      - id: part-safety-mcu
+        name: ASIL-D Safety MCU Island
+        compute_capacity:
+          cpu_cores: 6.0
+          ram_mb: 256.0
+          flash_mb: 64.0
+        description: Lockstep ASIL-D microcontroller island hosting AEB supervision and VCU coordination.
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        ethernet: {pvid: 10, tagged_vlans: [20, 30]}
+        phy: 10GBASE-KR
+        max_bandwidth_mbps: 10000.0
+        description: Internal 10G host-to-switch uplink connecting CCU compute complex to the integrated Ethernet switch.
+    description: Dual-fed fail-operational Central Compute Unit integrating ADAS, Cockpit, ASIL-D Safety compute partitions, and an onboard TSN Ethernet switch.
+  - id: node-eth-switch
+    name: Central Ethernet Switch (TSN)
+    kind: switch
+    parent_node: node-ccu
+    domain: domain-platform
+    ports:
+      - id: p0
+        name: HOST
+        technology: ethernet
+        ethernet: {vlan_network: net-eth-backbone, pvid: 10, tagged_vlans: [20, 30]}
+        phy: 10GBASE-KR
+        max_bandwidth_mbps: 10000.0
+        description: Internal host uplink port to CCU compute complex.
+      - id: p1
+        name: P1
+        technology: ethernet
+        ethernet: {vlan_network: net-eth-backbone, pvid: 10}
+        phy: 2.5GBASE-T1
+        max_bandwidth_mbps: 2500.0
+        description: Front ZCU zonal backbone port.
+      - id: p2
+        name: P2
+        technology: ethernet
+        ethernet: {vlan_network: net-eth-backbone, pvid: 10}
+        phy: 2.5GBASE-T1
+        max_bandwidth_mbps: 2500.0
+        description: Rear ZCU zonal backbone port.
+      - id: p3
+        name: P3
+        technology: ethernet
+        ethernet: {vlan_network: net-eth-backbone, pvid: 20}
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+        description: Panoramic Cockpit Display Ethernet port.
+      - id: p4
+        name: P4
+        technology: ethernet
+        ethernet: {vlan_network: net-eth-backbone, pvid: 30}
+        phy: 100BASE-T1
+        max_bandwidth_mbps: 100.0
+        description: Reserved 100BASE-T1 gateway expansion port, provisioned for Diagnostics before wiring.
+      - id: p5
+        name: P5
+        technology: ethernet
+        phy: 100BASE-TX
+        max_bandwidth_mbps: 100.0
+        description: Reserved 100BASE-TX DoIP diagnostics & service port.
+    description: Integrated managed Automotive Ethernet TSN switch hosted inside the Central Compute Unit with mixed-rate ports (10G/2.5G/1000BASE-T1/100BASE-T1/100BASE-TX).

@@ -1,0 +1,92 @@
+{
+  "$id": "https://arction.dev/schemas/v1/teams.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Domain": {
+      "additionalProperties": false,
+      "properties": {
+        "default_owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Team ID inherited as the default Owner by elements belonging to this Domain."
+        },
+        "description": {
+          "description": "Optional description of the vehicle Domain.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "description": "Display name of the vehicle Domain.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    },
+    "Team": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "Optional summary of the Team's responsibilities.",
+          "type": "string"
+        },
+        "email": {
+          "description": "Optional contact email address for the Team.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "github_team": {
+          "description": "GitHub user, team slug (e.g., '@org/adas'), or email used for CODEOWNERS and PR notifications.",
+          "minLength": 1,
+          "pattern": "^(?:@?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)?|[^\\s@#/]+@[^\\s@#/.]+(?:\\.[^\\s@#/.]+)+)$",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "description": "Display name of the Team.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Organizational Teams (with GitHub handles for CODEOWNERS and PR reviews) and vehicle Domains with default Owners.",
+  "properties": {
+    "domains": {
+      "description": "Functional vehicle Domains providing default Owners for their elements.",
+      "items": {
+        "$ref": "#/definitions/Domain"
+      },
+      "type": "array"
+    },
+    "teams": {
+      "description": "Organizational Teams owning Domains or individual architecture elements.",
+      "items": {
+        "$ref": "#/definitions/Team"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Teams and Domains (teams.yaml)",
+  "type": "object"
+}

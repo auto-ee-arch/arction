@@ -16,7 +16,8 @@ import {
   budgetWarningProjects,
   buildCli,
   fixtureRoot,
-  requireExample2Dir,
+  createV1Vehicle,
+  zonalVehicle,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
@@ -114,6 +115,145 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
+  async function withLayoutProject(
+    test: (page: Page, repo: string) => Promise<void>,
+    prepare?: (repo: string) => void,
+  ) {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-layout-"));
+    fs.cpSync(zonalVehicle, repo, { recursive: true });
+    prepare?.(repo);
+    commitBaseline(repo);
+    const bridge = startIpcBridge();
+    const session = await openOfflineDesktopSession(browser, bridge);
+    try {
+      const { page } = session;
+      await page.getByLabel("Architecture Project Path").fill(repo);
+      await page.getByText("Open Path").click();
+      await test(page, repo);
+      session.assertCleanOffline();
+    } finally {
+      await session.context.close();
+      await session.server.close();
+      await bridge.closeAndCheckOffline();
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  async function openLayout(page: Page, id: string) {
+    await page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();
+    await page.getByRole("button", { name: "Bit Layout…" }).click();
+    return page.getByRole("dialog", { name: "Bit Layout" });
+  }
+
+  describe("zonal-vehicle PDU layout", () => {
+    it("shows payload and trailing protection bits on the byte grid", async () => {
+      await withLayoutProject(async page => {
+        const grid = await openLayout(page, "pdu-inverter-status");
+        expect(await grid.getByRole("button", { name: /^Byte \d+, bit / }).count()).toBe(512);
+        await grid.getByLabel("Byte 0, bit 0 · de-motor-torque").waitFor();
+        await grid.getByLabel("Byte 59, bit 7 · Free").waitFor();
+        await grid.getByLabel("Byte 60, bit 0 · E2E").waitFor();
+        await grid.getByRole("button", { name: "Cancel" }).click();
+        const rear = await openLayout(page, "pdu-rear-access");
+        await rear.getByLabel("Byte 22, bit 0 · E2E").waitFor();
+        await rear.getByLabel("Byte 24, bit 0 · SecOC").waitFor();
+      });
+    });
+
+    it("marks byte grid conflicts and previews core Problems before saving", async () => {
+      await withLayoutProject(async (page, repo) => {
+        const grid = await openLayout(page, "pdu-inverter-status");
+        await grid.getByRole("button", { name: /Inverter Temperature/ }).click();
+        await grid.getByLabel("Byte 1, bit 7 · de-motor-torque").click();
+        await grid.getByLabel(/Byte 1, bit 7 .*Overlap/).waitFor();
+        await grid.getByText("mapping_overlap", { exact: true }).waitFor();
+        await grid.getByLabel("Byte 59, bit 7 · Free").click();
+        await grid.getByLabel(/Byte 60, bit 0 .*E2E.*Collision/).waitFor();
+        await grid.getByText("mapping_out_of_bounds", { exact: true }).waitFor();
+        await grid.getByLabel("Byte 63, bit 7 · E2E").click();
+        await grid.getByLabel(/Byte 63, bit 7 .*Overflow/).waitFor();
+        await grid.getByRole("button", { name: "Remove mapping" }).click();
+        await grid.getByText("missing_element_mapping", { exact: true }).waitFor();
+        expect(runGit(repo, ["diff"])).toBe("");
+      });
+    });
+
+    it("saves byte grid changes as a minimal Git diff and refreshes Problems and YAML", async () => {
+      await withLayoutProject(async (page, repo) => {
+        const file = path.join(repo, "communication/powertrain.yaml");
+        const original = fs.readFileSync(file, "utf8");
+        const grid = await openLayout(page, "pdu-inverter-status");
+        const save = grid.getByRole("button", { name: "Save Layout" });
+        await grid.getByRole("button", { name: /Actual Motor Torque/ }).click();
+        await grid.getByRole("button", { name: "Remove mapping" }).click();
+        await grid.getByLabel("Byte 0, bit 0 · Free").click();
+        expect(await save.isDisabled()).toBe(true);
+        await grid.getByRole("button", { name: /Inverter Temperature/ }).click();
+        await grid.getByLabel("Byte 3, bit 0 · Free").click();
+        await save.click();
+        await grid.waitFor({ state: "detached" });
+        expect(runGit(repo, ["diff", "--numstat"]).trim()).toBe("1\t1\tcommunication/powertrain.yaml");
+        expect(fs.readFileSync(file, "utf8")).toBe(original.replace("start_bit: 16", "start_bit: 24"));
+        await page.getByRole("button", { name: "View in YAML" }).click();
+        const yaml = page.getByTestId("yaml-source-pane");
+        await yaml.getByText(/start_bit: 24/).first().waitFor();
+        await page.getByRole("button", { name: "Bit Layout…" }).click();
+        await grid.getByRole("button", { name: /Inverter Temperature/ }).click();
+        await grid.getByRole("button", { name: "Remove mapping" }).click();
+        await save.click();
+        await grid.waitFor({ state: "detached" });
+        await page.getByTestId("problems-section").getByText("missing_element_mapping").waitFor({ state: "attached" });
+        await yaml.getByText(/start_bit: 24/).first().waitFor({ state: "detached" });
+        expect(fs.readFileSync(file, "utf8")).not.toContain("de-inverter-temperature");
+      });
+    });
+
+    it("keeps the surviving Signal comment when deleting one copy and moving another", async () => {
+      const first = "      - {interface: if-status, start_bit: 32, byte_order: little_endian} # first copy\n";
+      const second = "      - {interface: if-status, start_bit: 40, byte_order: little_endian} # second copy\n";
+      await withLayoutProject(async (page, repo) => {
+        const file = path.join(repo, "communication/powertrain.yaml");
+        const original = fs.readFileSync(file, "utf8");
+        const grid = await openLayout(page, "pdu-inverter-status");
+        await grid.getByRole("button", { name: /Status Byte.*@32/ }).click();
+        await grid.getByRole("button", { name: "Remove mapping" }).click();
+        await grid.getByLabel("Byte 6, bit 0 · Free").click();
+        await grid.getByRole("button", { name: "Save Layout" }).click();
+        await grid.waitFor({ state: "detached" });
+        expect(fs.readFileSync(file, "utf8")).toBe(
+          original.replace(first, "").replace(second, second.replace("bit: 40", "bit: 48")),
+        );
+      }, repo => {
+        fs.appendFileSync(path.join(repo, "logical/body.yaml"), `  - id: if-status
+    name: Status Byte
+    kind: signal
+    payload_bytes: 1
+    rate_hz: 10
+`);
+        fs.appendFileSync(path.join(repo, "communication/powertrain.yaml"), first + second);
+      });
+    });
+
+    it("navigates the variable byte grid and discards an opaque Signal draft", async () => {
+      await withLayoutProject(async (page, repo) => {
+        const grid = await openLayout(page, "pdu-camera-video");
+        expect(await grid.getByLabel("Byte 0, bit 0 · if-front-camera-stream").textContent()).toBe("16777208");
+        await grid.getByRole("button", { name: "Remove mapping" }).click();
+        await grid.getByRole("button", { name: /Front Camera Video Stream.*Whole Signal/ }).click();
+        await grid.getByLabel("Byte 0, bit 0 · Free").click();
+        await grid.getByLabel("Byte order").selectOption("little_endian");
+        await grid.getByLabel("Go to byte").fill("2097151");
+        await grid.getByLabel("Go to byte").press("Enter");
+        expect(await grid.getByLabel("Byte 2097151, bit 7 · if-front-camera-stream").textContent()).toBe("16777215");
+        expect(await grid.getByRole("button", { name: /^Byte \d+, bit / }).count()).toBeLessThanOrEqual(512);
+        await page.keyboard.press("Escape");
+        await grid.getByRole("button", { name: "Discard Changes" }).click();
+        await grid.waitFor({ state: "detached" });
+        expect(runGit(repo, ["diff"])).toBe("");
+      });
+    });
+  });
+
   it("authors DataElements and SignalMappings with live layout Problems and YAML navigation", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-packing-"));
     fs.cpSync(fixtureRoot, repo, {recursive:true});
@@ -189,7 +329,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
-  it.each(budgetWarningProjects())("shows both budget warnings as Problems in $name offline", async ({ project }) => {
+  it.each(budgetWarningProjects)("shows both budget warnings as Problems in $name offline", async ({ project }) => {
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);
     try {
@@ -211,14 +351,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
-  it("saves a shared VLAN membership on a spare switch port in the example project", async ctx => {
-    const source = requireExample2Dir(ctx);
-    if (!source) return;
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vlan-"));
+  it("saves a shared VLAN membership on a spare switch port in the v1 zonal vehicle", async () => {
+    const repo = createV1Vehicle();
     const bridge = startIpcBridge();
     let server: StaticServer | null = null;
     try {
-      fs.cpSync(source, repo, {recursive:true, filter: file => path.basename(file) !== ".git"});
       commitBaseline(repo);
       const session = await openOfflineDesktopSession(browser, bridge);
       server = session.server;
@@ -258,7 +395,6 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     } finally {
       await bridge.closeAndCheckOffline();
       await server?.close();
-      fs.rmSync(repo,{recursive:true,force:true});
     }
   }, 60_000);
 

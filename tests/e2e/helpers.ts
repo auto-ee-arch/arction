@@ -2,10 +2,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
+import { onTestFinished } from "vitest";
 
 export const workspaceRoot = path.resolve(import.meta.dirname, "../..");
-export const fixtureRoot = path.join(workspaceRoot, "tests/fixtures/minimal-project");
+const fixtures = path.join(workspaceRoot, "tests/fixtures");
+export const fixtureRoot = path.join(fixtures, "minimal-project");
+export const zonalVehicle = path.join(fixtures, "zonal-vehicle");
 export const cliBinary = path.join(
   workspaceRoot,
   "target/debug",
@@ -104,31 +108,23 @@ export const AMBIENT_GITHUB_ENV_VARS = [
   "GITHUB_PATH",
 ] as const;
 
-function optionalExampleDir(variable: "ARCTION_EXAMPLE2_DIR" | "ARCTION_EXAMPLE3_DIR") {
-  const configured = process.env[variable];
-  if (configured === undefined) return null;
-
-  const project = path.resolve(workspaceRoot, configured);
-  if (!fs.existsSync(path.join(project, "arction.yaml"))) {
-    throw new Error(`${variable} has no arction.yaml: ${project}`);
-  }
+// Only the manifest, three Signal declarations and ownership rules differ.
+// Keep the shared vehicle and schema snapshots immutable for parallel runs.
+export function createV1Vehicle(): string {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "arction-zonal-v1-"));
+  onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.cpSync(zonalVehicle, project, {
+    recursive: true,
+    filter: file => file !== path.join(zonalVehicle, "communication"),
+  });
+  fs.cpSync(path.join(fixtures, "zonal-v1-overrides"), project, { recursive: true });
   return project;
 }
 
-export function requireExample2Dir(ctx: { skip: () => void }): string | null {
-  const project = optionalExampleDir("ARCTION_EXAMPLE2_DIR");
-  if (!project) ctx.skip();
-  return project;
-}
-
-export function budgetWarningProjects() {
-  const projects = [
-    { name: "budget-warnings", project: path.join(workspaceRoot, "tests/fixtures/budget-warnings") },
-  ];
-  const example = optionalExampleDir("ARCTION_EXAMPLE3_DIR");
-  if (example) projects.push({ name: "ee-arch-example3", project: example });
-  return projects;
-}
+export const budgetWarningProjects = [
+  { name: "budget-warnings", project: path.join(fixtures, "budget-warnings") },
+  { name: "zonal-vehicle", project: zonalVehicle },
+];
 
 export function parseGithubOutputs(outputFile: string): Record<string, string> {
   if (!fs.existsSync(outputFile)) {

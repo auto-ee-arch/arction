@@ -1,0 +1,48 @@
+teams:
+  - id: team-ee-platform
+    name: E/E Platform & Architecture Team
+    github_team: "@arction-example/ee-platform"
+    email: ee-platform@example.invalid
+    description: Owns the central compute hardware, zone controllers, Ethernet backbone, CAN-FD zonal buses, and 48V/12V power distribution.
+  - id: team-adas
+    name: ADAS & Autonomous Driving Team
+    github_team: "@arction-example/adas"
+    email: adas@example.invalid
+    description: Owns perception, sensor fusion, path planning, AEB supervision, and ADAS perception sensors.
+  - id: team-cockpit
+    name: Digital Cockpit & IVI Team
+    github_team: "@arction-example/cockpit"
+    email: cockpit@example.invalid
+    description: Owns instrument cluster HMI, navigation/IVI applications, and cabin displays.
+  - id: team-body
+    name: Body & Comfort Electronics Team
+    github_team: "@arction-example/body"
+    email: body@example.invalid
+    description: Owns zonal I/O aggregation, adaptive exterior lighting, and vehicle access control.
+  - id: team-powertrain
+    name: Powertrain & Energy Systems Team
+    github_team: "@arction-example/powertrain"
+    email: powertrain@example.invalid
+    description: Owns vehicle motion coordination, traction inverter torque control, and HV battery management.
+
+domains:
+  - id: domain-platform
+    name: E/E Platform & Backbone
+    default_owner: team-ee-platform
+    description: Shared compute platforms, zone controllers, vehicle networks, and power distribution infrastructure.
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+    description: Advanced driver assistance and automated driving functions and sensors.
+  - id: domain-cockpit
+    name: Cockpit
+    default_owner: team-cockpit
+    description: Driver information, infotainment, and cabin display subsystems.
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+    description: Exterior lighting, access control, and zonal body I/O electronics.
+  - id: domain-powertrain
+    name: Powertrain
+    default_owner: team-powertrain
+    description: Electric propulsion, traction control, and battery energy management.

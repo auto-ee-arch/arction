@@ -9,7 +9,7 @@ describe("arction-cli check E2E", () => {
     bin = buildCli();
   });
 
-  it.each(budgetWarningProjects())("reports both budget warnings as non-blocking Problems in $name", ({ project }) => {
+  it.each(budgetWarningProjects)("reports both budget warnings as non-blocking Problems in $name", ({ project }) => {
     const report = JSON.parse(execFileSync(bin, ["check", project, "--format", "json"], {
       encoding: "utf-8",
     }));

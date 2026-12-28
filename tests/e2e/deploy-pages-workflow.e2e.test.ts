@@ -8,7 +8,8 @@ import { parse as parseYaml } from "yaml";
 import {
   buildCli,
   fixtureRoot,
-  requireExample2Dir,
+  createV1Vehicle,
+  zonalVehicle,
   startStaticServer,
   workspaceRoot,
 } from "./helpers";
@@ -439,16 +440,11 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     }
   });
 
-  it("verifies ee-arch-example2 caller workflow references deploy-pages.yml with valid permissions, concurrency, and inputs", (ctx) => {
-    const candidate = requireExample2Dir(ctx);
-    if (!candidate) {
-      return;
-    }
-
-    const callerPath = path.join(candidate, ".github/workflows/deploy-pages.yml");
+  it("verifies zonal-vehicle caller workflow references deploy-pages.yml with valid permissions, concurrency, and inputs", () => {
+    const callerPath = path.join(zonalVehicle, ".github/workflows/deploy-pages.yml");
     expect(
       fs.existsSync(callerPath),
-      "missing ee-arch-example2/.github/workflows/deploy-pages.yml",
+      "missing zonal-vehicle/.github/workflows/deploy-pages.yml",
     ).toBe(true);
 
     const reusable = loadDeployPagesWorkflow();
@@ -575,17 +571,14 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
   );
 
   it(
-    "loads ee-arch-example2 assembled via deploy-pages.yml under /ee-arch-example2/ sub-path with all four views working and zero external requests",
-    async (ctx) => {
-      const candidate = requireExample2Dir(ctx);
-      if (!candidate) {
-        return;
-      }
+    "loads zonal-vehicle assembled via deploy-pages.yml under /zonal-vehicle/ sub-path with all four views working and zero external requests",
+    async () => {
+      const candidate = createV1Vehicle();
 
       const workflow = loadDeployPagesWorkflow();
       const buildSiteStep = getBuildStep(workflow, "build-site");
 
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-subpath-ex2-"));
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-subpath-zonal-"));
       let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
@@ -620,7 +613,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         expect(built.status, built.stderr).toBe(0);
 
         const siteDir = built.outputs.site_dir;
-        server = await startSubPathStaticServer(siteDir, "/ee-arch-example2");
+        server = await startSubPathStaticServer(siteDir, "/zonal-vehicle");
         const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
           attachPageRequestMonitor(page, server.origin);
 
@@ -632,7 +625,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         expect(pageErrors).toEqual([]);
         expect(failedResponses).toEqual([]);
         expect(outboundRequests).toEqual([]);
-        expect(requestedUrls.some((u) => u.endsWith("/ee-arch-example2/model.json"))).toBe(true);
+        expect(requestedUrls.some((u) => u.endsWith("/zonal-vehicle/model.json"))).toBe(true);
 
         // 1. Communication Topology
         expect(await page.getByTestId("rf-node-node-ccu").isVisible()).toBe(true);

@@ -1,0 +1,156 @@
+{
+  "$id": "https://arction.dev/schemas/v2/communication.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "PDU": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "length_bytes": true,
+            "length_kind": {
+              "const": "fixed"
+            },
+            "max_length_bytes": false
+          },
+          "required": [
+            "length_bytes"
+          ]
+        },
+        {
+          "properties": {
+            "length_bytes": false,
+            "length_kind": {
+              "const": "variable"
+            },
+            "max_length_bytes": true
+          },
+          "required": [
+            "max_length_bytes"
+          ]
+        }
+      ],
+      "properties": {
+        "domain": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "e2e": {
+          "$ref": "#/definitions/Protection"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "length_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "length_kind": {
+          "enum": [
+            "fixed",
+            "variable"
+          ]
+        },
+        "mappings": {
+          "items": {
+            "$ref": "#/definitions/SignalMapping"
+          },
+          "type": "array"
+        },
+        "max_length_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "secoc": {
+          "$ref": "#/definitions/Protection"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "length_kind"
+      ],
+      "type": "object"
+    },
+    "Protection": {
+      "additionalProperties": false,
+      "properties": {
+        "reserved_bits": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reserved_bits"
+      ],
+      "type": "object"
+    },
+    "SignalMapping": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "element": true
+          },
+          "required": [
+            "element"
+          ]
+        },
+        {
+          "properties": {
+            "interface": true
+          },
+          "required": [
+            "interface"
+          ]
+        }
+      ],
+      "properties": {
+        "byte_order": {
+          "enum": [
+            "little_endian",
+            "big_endian"
+          ]
+        },
+        "element": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "interface": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "start_bit": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_bit",
+        "byte_order"
+      ],
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    }
+  },
+  "description": "Schema v2 PDUs with SignalMappings and optional protection reservations.",
+  "properties": {
+    "pdus": {
+      "items": {
+        "$ref": "#/definitions/PDU"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Communication (communication/*.yaml)",
+  "type": "object"
+}

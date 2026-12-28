@@ -278,7 +278,7 @@ fn collect_mapping_diff_ops(
                             continue;
                         }
                         if prefix.is_empty() && !os.is_empty() {
-                            if let Some(inc_op) = plan_incremental_sequence_diff(ks, os, ns) {
+                            if let Some(inc_op) = plan_incremental_sequence_diff(ks, os, ns, None) {
                                 ops.push(inc_op);
                                 continue;
                             }
@@ -307,6 +307,7 @@ pub(super) fn plan_incremental_sequence_diff(
     seq_field: &str,
     old_seq: &[Value],
     new_seq: &[Value],
+    mapping_rows: Option<&[Option<usize>]>,
 ) -> Option<DiffOp> {
     let fallback_value = prune_empty_defaults(Value::Sequence(new_seq.to_vec()));
 
@@ -319,10 +320,15 @@ pub(super) fn plan_incremental_sequence_diff(
         {
             Some((0..items.len()).map(|i| i.to_string()).collect())
         } else {
-            extract_unique_mapping_ids(seq_field, items)
+            extract_unique_mapping_ids(items)
         }
     };
-    if let (Some(old_ids), Some(new_ids)) = (row_keys(old_seq), row_keys(new_seq)) {
+    let keys = if seq_field == "mappings" && old_seq.len() != new_seq.len() {
+        Some(mapping_row_keys(old_seq, new_seq, mapping_rows))
+    } else {
+        row_keys(old_seq).zip(row_keys(new_seq))
+    };
+    if let Some((old_ids, new_ids)) = keys {
         let new_id_set: BTreeSet<&str> = new_ids.iter().map(String::as_str).collect();
         let old_id_set: BTreeSet<&str> = old_ids.iter().map(String::as_str).collect();
 
@@ -438,7 +444,56 @@ pub(super) fn plan_incremental_sequence_diff(
     None
 }
 
-fn extract_unique_mapping_ids(field: &str, seq: &[Value]) -> Option<Vec<String>> {
+// An opaque Signal can occur more than once. Match unchanged occurrences
+// before matching edited rows by target, keeping comments with surviving rows.
+fn mapping_row_keys(
+    old: &[Value],
+    new: &[Value],
+    mapping_rows: Option<&[Option<usize>]>,
+) -> (Vec<String>, Vec<String>) {
+    let old_keys: Vec<_> = (0..old.len()).map(|i| i.to_string()).collect();
+    let inferred;
+    let rows = match mapping_rows {
+        Some(rows) if rows.len() == new.len() => rows,
+        _ => {
+            inferred = match_mapping_rows(old, new);
+            &inferred
+        }
+    };
+    let new_keys = rows
+        .iter()
+        .enumerate()
+        .map(|(i, index)| index.unwrap_or(old.len() + i).to_string())
+        .collect();
+    (old_keys, new_keys)
+}
+
+fn match_mapping_rows(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
+    let mut used = vec![false; old.len()];
+    let mut matches = vec![None; new.len()];
+    for exact in [true, false] {
+        for (row, slot) in new.iter().zip(&mut matches) {
+            if slot.is_some() {
+                continue;
+            }
+            if let Some(index) = old.iter().enumerate().position(|(i, previous)| {
+                !used[i]
+                    && if exact {
+                        yaml_values_equal(previous, row)
+                    } else {
+                        previous.get("interface") == row.get("interface")
+                            && previous.get("element") == row.get("element")
+                    }
+            }) {
+                used[index] = true;
+                *slot = Some(index);
+            }
+        }
+    }
+    matches
+}
+
+fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
     if seq.is_empty() {
         return None;
     }
@@ -448,12 +503,7 @@ fn extract_unique_mapping_ids(field: &str, seq: &[Value]) -> Option<Vec<String>>
         let Value::Mapping(map) = item else {
             return None;
         };
-        let key = if field == "mappings" {
-            map.get("element").or_else(|| map.get("interface"))
-        } else {
-            map.get("id")
-        };
-        let Some(Value::String(id)) = key else {
+        let Some(Value::String(id)) = map.get("id") else {
             return None;
         };
         if !seen.insert(id.clone()) {

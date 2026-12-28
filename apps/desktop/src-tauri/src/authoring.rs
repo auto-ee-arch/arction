@@ -9,12 +9,12 @@ use arction_core::layout::{
 use arction_core::loader::validate_manifest_yaml;
 use arction_core::model::{
     ComputePartition, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LogicalFunction, Network, Node, PowerChannel, PowerRail, Team,
+    LogicalFunction, Network, Node, Pdu, PowerChannel, PowerRail, Team,
 };
 use arction_core::mutation::{
     atomic_write_file, create_entity_observed, default_target_file, delete_entity_observed,
-    patch_entity_observed, update_entity_observed, validate_project_yaml_content,
-    validate_project_yaml_path, WriteObserver,
+    patch_entity_with_pdu_guard, update_entity_observed, validate_project_yaml_content,
+    validate_project_yaml_path, PduLayoutGuard, WriteObserver,
 };
 use arction_core::{
     load_project, DeleteOutcome, EntityRecord, FieldPatch, LayoutError, MutationError,
@@ -38,6 +38,8 @@ pub struct IpcFieldPatch {
     pub op: IpcPatchOp,
     #[serde(default)]
     pub value: Option<serde_json::Value>,
+    pub mapping_rows: Option<Vec<Option<usize>>>,
+    pub expected_pdu: Option<arction_core::pages_bundle::BundleOwnedEntity<Pdu>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,7 +163,13 @@ pub fn apply_entity_field_patches(
         core_patches.push(converted);
     }
 
-    let outcome = patch_entity_observed(project_root, entity_id, &core_patches, tracker)
+    let guard = patches.iter().find_map(|patch| {
+        patch.expected_pdu.as_ref().map(|pdu| PduLayoutGuard {
+            original: &pdu.item,
+            mapping_rows: patch.mapping_rows.as_deref(),
+        })
+    });
+    let outcome = patch_entity_with_pdu_guard(project_root, entity_id, &core_patches, tracker, guard)
         .map_err(map_mutation_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(EntityMutationResponse { outcome, snapshot })
@@ -479,4 +487,40 @@ pub fn write_project_yaml_file(
             Err(err)
         }
     }
+}
+
+/// Check a draft in the context of all PDUs, without mutating the workspace.
+pub fn preview_pdu_layout(
+    root: &Path,
+    entity_id: &str,
+    mappings: Vec<arction_core::model::SignalMapping>,
+) -> Result<Vec<arction_core::Problem>, DesktopCommandError> {
+    let loaded = arction_core::load_semantic_project(root);
+    let Some(mut project) = loaded.project else {
+        return Err(map_mutation_error(MutationError::ProjectLoadFailed(
+            loaded.problems,
+        )));
+    };
+    let Some(index) = project.pdus.iter().position(|p| p.item.id == entity_id) else {
+        return Err(map_mutation_error(MutationError::EntityNotFound {
+            entity_id: entity_id.to_string(),
+        }));
+    };
+    // Core reports duplicates on the later mapping. Validate the draft last
+    // so conflicts with any other PDU are attributed to the open editor.
+    let mut draft = project.pdus.remove(index);
+    draft.item.mappings = mappings;
+    project.pdus.push(draft);
+    Ok(arction_core::validator::validate_project(&project)
+        .problems
+        .into_iter()
+        .filter(|problem| match problem.code.as_str() {
+            "missing_element_mapping" => true,
+            "invalid_pdu_length" | "invalid_signal_mapping" | "duplicate_element_mapping"
+            | "mapping_overlap" | "mapping_out_of_bounds" => {
+                problem.entity_id.as_deref() == Some(entity_id)
+            }
+            _ => false,
+        })
+        .collect())
 }

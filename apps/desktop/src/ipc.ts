@@ -4,6 +4,8 @@ import type {
   ComputePartition,
   ComputeResources,
   Problem,
+  SignalMapping,
+  Pdu,
   EntityKind,
   EntityLayer,
   NetworkTopology,
@@ -193,6 +195,8 @@ export interface InitProjectResponse {
 export type IpcPatchOp = "set" | "remove";
 
 export interface IpcFieldPatch {
+  expected_pdu?: Pdu;
+  mapping_rows?: (number | null)[];
   path: string[];
   op: IpcPatchOp;
   value?: unknown;
@@ -359,6 +363,7 @@ export interface DesktopBackend {
   onProjectReloaded(
     handler: (event: DesktopReloadEvent) => void,
   ): Promise<() => void>;
+  previewPduLayout(entityId: string, mappings: SignalMapping[]): Promise<Problem[]>;
   patchEntityFields(
     entityId: string,
     patches: IpcFieldPatch[],
@@ -519,6 +524,11 @@ export function createTauriBackend(): DesktopBackend {
         },
       );
       return unlisten;
+    },
+
+    async previewPduLayout(entityId, mappings) {
+      assertTauriRuntime();
+      return invoke<Problem[]>("preview_pdu_layout", { entityId, mappings });
     },
 
     async patchEntityFields(entityId, patches) {

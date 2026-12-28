@@ -1,0 +1,69 @@
+networks:
+  - id: net-canfd-front
+    name: Front Zone CAN-FD Bus
+    technology: can_fd
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}
+    topology: bus
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+    description: >-
+      5 Mbps Front Zone CAN-FD bus serving front radar, traction inverter, and
+      adaptive lighting (~76% utilization intentional warning hotspot).
+  - id: net-canfd-rear
+    name: Rear Zone CAN-FD Bus
+    technology: can_fd
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}
+    topology: bus
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+    description: 5 Mbps Rear Zone CAN-FD bus serving rear radar, BMS, and rear body access actuators.
+
+links:
+  - id: link-zcu-front-canfd
+    name: Front ZCU Front CAN-FD Tap
+    from_node: node-zcu-front
+    from_port: can0
+    network: net-canfd-front
+    domain: domain-platform
+  - id: link-front-radar-canfd
+    name: Front Radar Front CAN-FD Tap
+    from_node: node-front-radar
+    from_port: can0
+    network: net-canfd-front
+    domain: domain-adas
+  - id: link-front-lighting-canfd
+    name: Front Lighting Front CAN-FD Tap
+    from_node: node-front-lighting
+    from_port: can0
+    network: net-canfd-front
+    domain: domain-body
+  - id: link-inverter-canfd
+    name: Traction Inverter Front CAN-FD Tap
+    from_node: node-inverter-ecu
+    from_port: can0
+    network: net-canfd-front
+    domain: domain-powertrain
+  - id: link-zcu-rear-canfd
+    name: Rear ZCU Rear CAN-FD Tap
+    from_node: node-zcu-rear
+    from_port: can0
+    network: net-canfd-rear
+    domain: domain-platform
+  - id: link-rear-radar-canfd
+    name: Rear Radar Rear CAN-FD Tap
+    from_node: node-rear-radar
+    from_port: can0
+    network: net-canfd-rear
+    domain: domain-adas
+  - id: link-rear-body-canfd
+    name: Rear Body Module Rear CAN-FD Tap
+    from_node: node-rear-body-module
+    from_port: can0
+    network: net-canfd-rear
+    domain: domain-body
+  - id: link-bms-canfd
+    name: BMS Rear CAN-FD Tap
+    from_node: node-bms-ecu
+    from_port: can0
+    network: net-canfd-rear
+    domain: domain-powertrain

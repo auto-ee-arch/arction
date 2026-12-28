@@ -1,4 +1,4 @@
-import type { PagesModelBundle } from "@arction/ui";
+import type { PagesModelBundle, SignalMapping } from "@arction/ui";
 
 type Row = Record<string, string>;
 
@@ -141,6 +141,33 @@ export function DataElementFields({ value, busy, onChange, single }: {
   );
 }
 
+export function mappingTargets(model: PagesModelBundle, payloadBits = 0) {
+  return model.model.interfaces.filter(s => s.kind === "signal").flatMap(s =>
+    s.data_elements?.length
+      ? s.data_elements.map(e => ({
+          id: e.id, key: "element", name: e.name, label: `${s.name} / ${e.name}`, width: e.length_bits,
+        }))
+      : [{
+          id: s.id, key: "interface", name: s.name, label: `${s.name} (whole Signal)`,
+          width: s.payload_bytes == null ? payloadBits : s.payload_bytes * 8,
+        }],
+  );
+}
+
+export function ByteOrderField({ value, onChange }: {
+  value: string;
+  onChange: (order: SignalMapping["byte_order"]) => void;
+}) {
+  return (
+    <label className="arction-authoring-field">Byte order
+      <select value={value} onChange={event => onChange(event.target.value as SignalMapping["byte_order"])}>
+        <option value="little_endian">Little endian</option>
+        <option value="big_endian">Big endian</option>
+      </select>
+    </label>
+  );
+}
+
 export function SignalMappingFields({ value, model, busy, onChange }: {
   value: string;
   model: PagesModelBundle;
@@ -148,11 +175,7 @@ export function SignalMappingFields({ value, model, busy, onChange }: {
   onChange: (value: string) => void;
 }) {
   const rows = rowsOf(value);
-  const targets = model.model.interfaces.filter(s => s.kind === "signal").flatMap(s =>
-    s.data_elements?.length
-      ? s.data_elements.map(e => ({ id: e.id, label: `${s.name} / ${e.name}`, key: "element" }))
-      : [{ id: s.id, label: `${s.name} (whole Signal)`, key: "interface" }],
-  );
+  const targets = mappingTargets(model);
   function add() {
     onChange(serializeRows([...rows, { start_bit: "0", byte_order: "little_endian" }]));
   }
@@ -177,12 +200,7 @@ export function SignalMappingFields({ value, model, busy, onChange }: {
               </select>
             </label>
             {rowInput(row, update, "start_bit", "Start bit", true)}
-            <label className="arction-authoring-field">Byte order
-              <select value={row.byte_order} onChange={event => update({ byte_order: event.target.value })}>
-                <option value="little_endian">Little endian</option>
-                <option value="big_endian">Big endian</option>
-              </select>
-            </label>
+            <ByteOrderField value={row.byte_order} onChange={byte_order => update({ byte_order })} />
             <button type="button" className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
               onClick={() => onChange(serializeRows(rows.filter((_, index) => i !== index)))}>
               Remove SignalMapping

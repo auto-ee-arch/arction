@@ -1,0 +1,49 @@
+nodes:
+  - id: node-inverter-ecu
+    name: Traction Inverter Controller
+    kind: ecu
+    domain: domain-powertrain
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.002
+      standby:
+        power_w: 4.0
+      normal:
+        power_w: 18.0
+      peak:
+        power_w: 28.0
+    compute_capacity:
+      cpu_cores: 4.0
+      ram_mb: 128.0
+      flash_mb: 32.0
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Low-voltage control electronics for the primary electric traction inverter on Front CAN-FD.
+  - id: node-bms-ecu
+    name: Battery Management System (BMS) ECU
+    kind: ecu
+    domain: domain-powertrain
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.004
+      standby:
+        power_w: 3.0
+      normal:
+        power_w: 11.0
+      peak:
+        power_w: 16.0
+    compute_capacity:
+      cpu_cores: 2.0
+      ram_mb: 64.0
+      flash_mb: 16.0
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: High-voltage battery monitoring and contactor control ECU on Rear CAN-FD.

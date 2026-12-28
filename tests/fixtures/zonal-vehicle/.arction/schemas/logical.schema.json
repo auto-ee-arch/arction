@@ -1,0 +1,320 @@
+{
+  "$id": "https://arction.dev/schemas/v2/logical.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "ComputeResources": {
+      "additionalProperties": false,
+      "description": "Multi-dimensional compute capacity or demand using strictly typed unit-suffixed numeric fields.",
+      "properties": {
+        "cpu_cores": {
+          "description": "CPU core count (vCPU or physical cores).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "flash_mb": {
+          "description": "Non-volatile flash storage in megabytes (MB).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "npu_tops": {
+          "description": "Neural processing throughput in TOPS (trillion operations per second).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "ram_mb": {
+          "description": "Volatile memory in megabytes (MB).",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "DataElement": {
+      "additionalProperties": false,
+      "properties": {
+        "enum": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "factor": {
+          "type": "number"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "length_bits": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "offset": {
+          "type": "number"
+        },
+        "type": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "length_bits"
+      ],
+      "type": "object"
+    },
+    "Interface": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "signal"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "dependencies": {
+              "avg_mbps": [
+                "peak_mbps"
+              ],
+              "bandwidth_mbps": {
+                "properties": {
+                  "overhead_factor": false,
+                  "payload_bytes": false,
+                  "rate_hz": false
+                }
+              },
+              "overhead_factor": [
+                "payload_bytes",
+                "rate_hz"
+              ],
+              "payload_bytes": [
+                "rate_hz"
+              ],
+              "peak_mbps": {
+                "properties": {
+                  "avg_mbps": true,
+                  "bandwidth_mbps": false,
+                  "overhead_factor": false,
+                  "payload_bytes": false,
+                  "rate_hz": false
+                },
+                "required": [
+                  "avg_mbps"
+                ]
+              },
+              "rate_hz": [
+                "payload_bytes"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "service"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "dependencies": {
+              "bandwidth_mbps": {
+                "properties": {
+                  "avg_mbps": false,
+                  "peak_mbps": false
+                }
+              }
+            },
+            "properties": {
+              "data_elements": false,
+              "overhead_factor": false,
+              "payload_bytes": false,
+              "rate_hz": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "avg_mbps": {
+          "description": "Average bandwidth profile in megabits per second (Mbps) for Services or v2 media Signals.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "bandwidth_mbps": {
+          "description": "Explicit bandwidth demand in megabits per second (Mbps).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "consumers": {
+          "description": "Consumer LogicalFunction IDs subscribing to this Interface.",
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "array"
+        },
+        "data_elements": {
+          "items": {
+            "$ref": "#/definitions/DataElement"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Optional description of the Interface.",
+          "type": "string"
+        },
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this Interface belongs to."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "kind": {
+          "description": "Communication paradigm: periodic/event 'signal' or service-oriented 'service'.",
+          "enum": [
+            "signal",
+            "service"
+          ],
+          "type": "string"
+        },
+        "max_latency_ms": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "name": {
+          "description": "Human-readable name of the Interface.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "overhead_factor": {
+          "description": "Protocol framing overhead multiplier (>= 1.0) applied to payload_bytes * rate_hz (defaults to 1.0).",
+          "minimum": 1.0,
+          "type": "number"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "payload_bytes": {
+          "description": "Signal payload size in bytes (used with rate_hz to derive bandwidth).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peak_mbps": {
+          "description": "Peak bandwidth profile in megabits per second (Mbps) for Services or v2 media Signals.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "priority": {
+          "maximum": 7,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "producer": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Producer LogicalFunction ID (single source of truth)."
+        },
+        "rate_hz": {
+          "description": "Signal transmission frequency in hertz (Hz).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "vlan_id": {
+          "maximum": 4094,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "LogicalFunction": {
+      "additionalProperties": false,
+      "properties": {
+        "compute_demand": {
+          "$ref": "#/definitions/ComputeResources",
+          "description": "Multi-dimensional compute resource demand for this LogicalFunction."
+        },
+        "description": {
+          "description": "Optional functional summary.",
+          "type": "string"
+        },
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this LogicalFunction belongs to."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "description": "Human-readable name of the LogicalFunction.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    }
+  },
+  "description": "Hardware-independent LogicalFunctions and cross-team Interfaces (Signals and Services).",
+  "properties": {
+    "functions": {
+      "description": "LogicalFunctions consuming compute resources and exchanging Interfaces.",
+      "items": {
+        "$ref": "#/definitions/LogicalFunction"
+      },
+      "type": "array"
+    },
+    "interfaces": {
+      "description": "Cross-team Signal and Service Interfaces binding producer and consumer LogicalFunctions.",
+      "items": {
+        "$ref": "#/definitions/Interface"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Logical Layer (logical/*.yaml)",
+  "type": "object"
+}

@@ -27,7 +27,7 @@ normalize_release_version() {
 # Resolve the package version label for release.yml triggers:
 # - workflow_dispatch: explicit input version takes precedence
 # - branch push (e.g. main): <branch>-<7-char-sha> (e.g. main-a1b2c3d)
-# - tag push (e.g. v1.0.0): the normalized tag
+# - tag push (e.g. v2.0.0): the normalized tag
 resolve_workflow_version() {
   local input_version="${1:-}"
   local ref_name="${2:-}"

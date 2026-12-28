@@ -21,6 +21,7 @@ export interface EntityInspectorDrawerProps {
   traceChain: TraceabilityChain | null;
   onSelectEntity: (entityId: string) => void;
   onClose: () => void;
+  onJumpToYaml?: () => void;
   authoringContent?: import("react").ReactNode;
 }
 
@@ -539,6 +540,7 @@ export function EntityInspectorDrawer({
   traceChain,
   onSelectEntity,
   onClose,
+  onJumpToYaml,
   authoringContent,
 }: EntityInspectorDrawerProps) {
   const info = resolveInspectedEntity(model, entityId, activePowerMode);
@@ -604,7 +606,18 @@ export function EntityInspectorDrawer({
           {info.sourceFile && (
             <div>
               <dt>Source File</dt>
-              <dd className="arction-mono">{info.sourceFile}</dd>
+              <dd className="arction-mono">
+                <span>{info.sourceFile}</span>
+                {onJumpToYaml && (
+                  <button
+                    type="button"
+                    className="arction-inspector__yaml-btn"
+                    onClick={onJumpToYaml}
+                  >
+                    View in YAML
+                  </button>
+                )}
+              </dd>
             </div>
           )}
           {info.details.map((row) => (

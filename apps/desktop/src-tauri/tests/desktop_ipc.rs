@@ -2653,3 +2653,56 @@ fn bus_crud_preserves_slot_comments_and_refreshes_the_bundle() {
         assert_eq!(deleted["snapshot"]["bundle"]["model"][key], json!([]));
     }
 }
+
+#[test]
+fn deleting_first_duplicate_lin_slot_via_ipc_preserves_surviving_comment() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+    invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({"kind": "frame", "data": {"id": "poll-frame", "name": "Reading", "network": "lin", "publisher": "ecu", "pdu": "temperature", "length_bytes": 2, "frame_id": 10}}),
+    )
+    .unwrap();
+    let created = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({"kind": "schedule_table", "data": {"id": "poll", "name": "Cycle", "network": "lin", "slots": [{"frame": "poll-frame", "delay_ms": 10}, {"frame": "poll-frame", "delay_ms": 10}]}}),
+    )
+    .unwrap();
+    let path = tmp
+        .path()
+        .join(created["outcome"]["file"].as_str().unwrap());
+    let text = fs::read_to_string(&path).unwrap();
+    let (head, tail) = text.split_once("delay_ms: 10.0").unwrap();
+    let commented = format!(
+        "{head}delay_ms: 10.0 # first slot{}",
+        tail.replacen("delay_ms: 10.0", "delay_ms: 10.0 # second slot", 1)
+    );
+    assert!(
+        commented.contains("# first slot") && commented.contains("# second slot"),
+        "{commented}"
+    );
+    fs::write(&path, &commented).unwrap();
+
+    invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "poll",
+            "patches": [{
+                "path": ["slots"],
+                "op": "set",
+                "value": [{"frame": "poll-frame", "delay_ms": 10}],
+                "mapping_rows": [1]
+            }]
+        }),
+    )
+    .unwrap();
+
+    let updated = fs::read_to_string(&path).unwrap();
+    assert!(!updated.contains("# first slot"), "{updated}");
+    assert!(updated.contains("# second slot"), "{updated}");
+}

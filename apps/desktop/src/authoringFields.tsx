@@ -10,6 +10,8 @@ import { ProtocolFields, parseProtocol } from "./ProtocolFields";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
+  isFrameBusNetwork,
+  isLinBusNetwork,
   supportsV2Packing,
   type PagesModelBundle,
   type SearchableEntityKind,
@@ -387,12 +389,12 @@ export function fieldsFor(
       result = [field("data_elements", "text", { editor: "data_elements", single: true })];
       break;
     case "ScheduleTable":
-      result = [name, select("network", options(m.networks.filter(n => n.technology?.toLowerCase() === "lin")), true),
+      result = [name, select("network", options(m.networks.filter(isLinBusNetwork)), true),
         field("slots","text",{editor:"slots",required:true})];
       break;
     case "Frame": {
-      const networks = m.networks.filter(n => /^(can([-_]?fd)?|lin)$/i.test(n.technology ?? ""));
-      const lin = networks.find(n => n.id === values.network)?.technology?.toLowerCase() === "lin";
+      const networks = m.networks.filter(isFrameBusNetwork);
+      const lin = isLinBusNetwork(networks.find(n => n.id === values.network));
       const key = lin ? "frame_id" : "can_id";
       const conflict = m.frames?.find(f => f.network === values.network && (creating || f.id !== values.id)
         && values[key] && ("can_id" in f ? f.can_id : f.frame_id) === Number(values[key]));

@@ -23,6 +23,31 @@ pub struct LoadResult {
     pub problems: Vec<Problem>,
 }
 
+fn is_v2_communication_declaration(section: &str, entity: &serde_yaml_ng::Value) -> bool {
+    let Some(map) = entity.as_mapping() else {
+        return false;
+    };
+    if !map.get("id").is_some_and(serde_yaml_ng::Value::is_string) {
+        return false;
+    }
+    match section {
+        "pdus" => {
+            map.contains_key("length_kind")
+                || map.contains_key("length_bytes")
+                || map.contains_key("max_length_bytes")
+                || map.contains_key("mappings")
+        }
+        "frames" => {
+            map.contains_key("pdu")
+                || map.contains_key("can_id")
+                || map.contains_key("frame_id")
+                || map.contains_key("network")
+        }
+        "schedule_tables" => map.contains_key("slots") || map.contains_key("network"),
+        _ => false,
+    }
+}
+
 pub fn load_project(project_root: &Path) -> LoadResult {
     load_project_inner(project_root, true).0
 }
@@ -216,6 +241,9 @@ fn load_project_inner(
                     .flatten()
                     .enumerate()
                 {
+                    if !is_v2_communication_declaration(section, entity) {
+                        continue;
+                    }
                     problems.push(Problem {
                         code: "requires_schema_v2".into(),
                         message: format!("{section} require schema_version: 2"),

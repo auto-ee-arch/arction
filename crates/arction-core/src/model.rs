@@ -443,6 +443,32 @@ impl Frame {
     }
 }
 
+impl Interface {
+    /// Average and peak frame rate (Hz) implied by this Interface for a PDU of `pdu_length_bytes`.
+    pub(crate) fn pdu_rate_hz(&self, pdu_length_bytes: Option<u64>) -> (f64, f64) {
+        let payload_bits = pdu_length_bytes.unwrap_or_default().max(1) as f64 * 8.0;
+        let frequency = |mbps: Option<f64>| {
+            self.rate_hz.unwrap_or_else(|| {
+                mbps.or(self.bandwidth_mbps).unwrap_or_default() * 1_000_000.0 / payload_bits
+            })
+        };
+        let avg = frequency(self.avg_mbps);
+        let peak = frequency(self.peak_mbps.or(self.avg_mbps));
+        (
+            if avg.is_finite() && avg > 0.0 {
+                avg
+            } else {
+                0.0
+            },
+            if peak.is_finite() && peak > 0.0 {
+                peak
+            } else {
+                0.0
+            },
+        )
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleSlot {
@@ -726,9 +752,47 @@ pub fn is_ethernet(tech: &str) -> bool {
     tech.contains("ethernet") || tech == "eth"
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusProtocol {
+    Can,
+    CanFd,
+    Lin,
+}
+
 impl Network {
     pub fn is_ethernet(&self) -> bool {
         self.technology.as_deref().is_some_and(is_ethernet)
+    }
+
+    pub fn bus_protocol(&self) -> Option<BusProtocol> {
+        if self.resolved_topology() != NetworkTopology::Bus {
+            return None;
+        }
+        match self
+            .technology
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "can" => Some(BusProtocol::Can),
+            "can_fd" | "canfd" | "can-fd" => Some(BusProtocol::CanFd),
+            "lin" => Some(BusProtocol::Lin),
+            _ => None,
+        }
+    }
+
+    pub fn supports_can_frame(&self, fd: bool) -> bool {
+        match self.bus_protocol() {
+            Some(BusProtocol::CanFd) => true,
+            Some(BusProtocol::Can) => !fd,
+            _ => false,
+        }
+    }
+
+    pub fn is_lin_bus(&self) -> bool {
+        self.bus_protocol() == Some(BusProtocol::Lin)
     }
 
     pub fn capacity_mbps(&self) -> Option<f64> {

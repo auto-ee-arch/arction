@@ -1,6 +1,9 @@
 import { defaultInterface, planRoute, prefillRoute } from "./routePlanner";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  busProtocol,
+  isFrameBusNetwork,
+  isLinBusNetwork,
   resolveActivePowerMode,
   type EntityKind,
   type PagesModelBundle,
@@ -129,11 +132,11 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         network: m.networks.find(n => n.id === targetId)?.id ?? "",
       });
     case "schedule_table":
-      return {id,name:"",network:m.networks.find(n => n.technology?.toLowerCase() === "lin")?.id ?? "",slots:"[]"};
+      return {id,name:"",network:m.networks.find(isLinBusNetwork)?.id ?? "",slots:"[]"};
     case "frame": {
       const pdu = m.pdus?.find(p => p.length_kind === "fixed");
-      const bus = m.networks.find(n => /^(can([-_]?fd)?|lin)$/i.test(n.technology ?? ""));
-      const fd = String(/^can[-_]?fd$/i.test(bus?.technology ?? ""));
+      const bus = m.networks.find(isFrameBusNetwork);
+      const fd = String(busProtocol(bus) === "can_fd");
       return {id, name: "", network: bus?.id ?? "", pdu: pdu?.id ?? "", length_bytes: String(pdu?.length_bytes ?? 8),
         can_id:"", id_format:"standard", fd, brs:fd, send_type:"cyclic", cycle_ms:"10",
         publisher:m.nodes[0]?.id ?? "", transmitter:m.nodes[0]?.id ?? ""};

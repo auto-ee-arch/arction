@@ -476,6 +476,7 @@ export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
+  source_files?: Record<string, string>;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

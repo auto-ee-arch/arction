@@ -195,6 +195,7 @@ fn patch_mapping_keeps_human_comments_and_changes_only_the_selected_bit() {
         &[arction_core::FieldPatch {
             path: vec!["mappings".into()],
             op: arction_core::PatchOp::Set(mappings["pdus"][0]["mappings"].clone()),
+            source_rows: None,
         }],
     )
     .unwrap();
@@ -705,7 +706,7 @@ fn classic_event_frame_accounts_for_explicit_average_and_peak_rates() {
 }
 
 #[test]
-fn incomplete_signal_mapping_keeps_the_payload_estimate() {
+fn incomplete_signal_mapping_keeps_active_frames_and_charges_unmapped_share() {
     let dir = routed(BUS);
     let path = dir.path().join("logical/signals.yaml");
     fs::write(&path, fs::read_to_string(&path).unwrap().replace("length_bits: 16",
@@ -715,7 +716,314 @@ fn incomplete_signal_mapping_keeps_the_payload_estimate() {
         .problems
         .iter()
         .any(|p| p.code == "missing_element_mapping"));
-    for id in ["front", "doors"] {
-        assert_eq!(report.budgets.network.networks[id].avg_mbps, 0.00016);
+    assert!(
+        (report.budgets.network.networks["front"].avg_mbps - 0.02098).abs() < 1e-10,
+        "{:?}",
+        report.budgets.network.networks["front"]
+    );
+    assert!(
+        (report.budgets.network.networks["doors"].avg_mbps - 0.00848).abs() < 1e-10,
+        "{:?}",
+        report.budgets.network.networks["doors"]
+    );
+}
+
+#[test]
+fn lowering_can_fd_capacity_cap_keeps_demand_and_raises_utilization() {
+    let dir = routed(BUS);
+    let path = dir.path().join("physical/networks/buses.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace(
+            "data_bitrate_kbps: 2000}",
+            "data_bitrate_kbps: 2000}, max_bandwidth_mbps: 1.0",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    let front = &report.budgets.network.networks["front"];
+    assert!((front.avg_mbps - 0.0209).abs() < 1e-10, "{front:?}");
+    assert!(
+        (front.avg_utilization_pct.unwrap() - 2.09).abs() < 1e-6,
+        "{front:?}"
+    );
+
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("max_bandwidth_mbps: 1.0", "max_bandwidth_mbps: 0.01"),
+    )
+    .unwrap();
+    let exceeded = check_project(dir.path());
+    assert!(
+        exceeded
+            .problems
+            .iter()
+            .any(|p| p.code == "network_budget_exceeded" && p.entity_id.as_deref() == Some("front")),
+        "{:?}",
+        exceeded.problems
+    );
+}
+
+#[test]
+fn scheduled_and_cyclic_frames_without_routed_interface_are_charged() {
+    let extra_bus = format!(
+        "{}  - id: extra-can\n    name: Extra CAN\n    network: front\n    pdu: extra-pdu\n    can_id: 0x102\n    id_format: standard\n    fd: true\n    brs: true\n    length_bytes: 4\n    send_type: cyclic\n    cycle_ms: 10\n    transmitter: ecu\n  - id: extra-lin\n    name: Extra LIN\n    network: doors\n    pdu: extra-pdu\n    frame_id: 13\n    length_bytes: 2\n    publisher: gateway\nschedule_tables:\n  - id: poll\n    name: Door cycle\n    network: doors\n    slots:\n      - frame: motion-lin\n        delay_ms: 10\n      - frame: extra-lin\n        delay_ms: 10\n",
+        BUS.split("schedule_tables:").next().unwrap(),
+    );
+    let dir = routed(&extra_bus);
+    let pack = dir.path().join("pack/pdus.yml");
+    fs::write(
+        &pack,
+        fs::read_to_string(&pack).unwrap().replace(
+            "frames:",
+            "  - id: extra-pdu\n    name: Extra\n    owner: controls\n    length_kind: fixed\n    length_bytes: 4\n    mappings: []\n  - id: extra-lin-pdu\n    name: Extra LIN\n    owner: controls\n    length_kind: fixed\n    length_bytes: 2\n    mappings: []\nframes:",
+        )
+        .replace(
+            "id: extra-lin\n    name: Extra LIN\n    network: doors\n    pdu: extra-pdu",
+            "id: extra-lin\n    name: Extra LIN\n    network: doors\n    pdu: extra-lin-pdu",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    let nets = &report.budgets.network.networks;
+    // Two identical 4-byte CAN-FD frames at 10 ms each: 2 * 0.0209 = 0.0418 Mbps.
+    assert!((nets["front"].avg_mbps - 0.0418).abs() < 1e-10, "{nets:?}");
+    // 20 ms cycle (50 Hz): motion-lin (84 bits = 0.0042) + extra-lin (64 bits = 0.0032) = 0.0074 Mbps.
+    assert!((nets["doors"].avg_mbps - 0.0074).abs() < 1e-10, "{nets:?}");
+    assert!(
+        (nets["doors"].avg_utilization_pct.unwrap() - 37.0).abs() < 1e-6,
+        "{nets:?}"
+    );
+}
+
+#[test]
+fn partial_signal_framing_keeps_active_frame_and_charges_only_unframed_share() {
+    let dir = routed(BUS);
+    let sig_path = dir.path().join("logical/signals.yaml");
+    fs::write(
+        &sig_path,
+        fs::read_to_string(&sig_path).unwrap().replace(
+            "length_bits: 16",
+            "length_bits: 8\n      - id: quality\n        name: Quality\n        type: uint\n        length_bits: 8",
+        ),
+    )
+    .unwrap();
+    let pack_path = dir.path().join("pack/pdus.yml");
+    fs::write(
+        &pack_path,
+        fs::read_to_string(&pack_path).unwrap().replace(
+            "frames:",
+            "  - id: extra-pdu\n    name: Extra\n    length_kind: fixed\n    length_bytes: 2\n    mappings:\n      - element: quality\n        start_bit: 0\n        byte_order: little_endian\nframes:",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    let nets = &report.budgets.network.networks;
+    // velocity (8/16 bits) is carried by motion-can (0.0209) and motion-lin (0.0084);
+    // quality (8/16 bits) is unframed, adding only 8/16 of speed's 0.00016 Mbps estimate (0.00008).
+    assert!((nets["front"].avg_mbps - 0.02098).abs() < 1e-10, "{nets:?}");
+    assert!((nets["doors"].avg_mbps - 0.00848).abs() < 1e-10, "{nets:?}");
+    assert_eq!(
+        report
+            .problems
+            .iter()
+            .filter(|p| p.code == "partially_packed")
+            .count(),
+        2,
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn shared_frame_with_partially_framed_second_signal_never_double_charges() {
+    let dir = routed(BUS);
+    let sig_path = dir.path().join("logical/signals.yaml");
+    fs::write(
+        &sig_path,
+        fs::read_to_string(&sig_path)
+            .unwrap()
+            .replace("length_bits: 16", "length_bits: 8")
+            + "  - id: flag\n    name: Flag\n    kind: signal\n    domain: motion\n    producer: drive\n    consumers: [latch]\n    payload_bytes: 2\n    rate_hz: 20\n    data_elements:\n      - {id: flag_a, name: A, type: uint, length_bits: 8}\n      - {id: flag_b, name: B, type: uint, length_bits: 8}\n",
+    )
+    .unwrap();
+    let pack_path = dir.path().join("pack/pdus.yml");
+    fs::write(
+        &pack_path,
+        fs::read_to_string(&pack_path).unwrap().replace(
+            "frames:",
+            "      - {element: flag_a, start_bit: 8, byte_order: little_endian}\n  - id: flag-extra\n    name: Flag extra\n    length_kind: fixed\n    length_bytes: 1\n    mappings:\n      - {element: flag_b, start_bit: 0, byte_order: little_endian}\nframes:",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    let nets = &report.budgets.network.networks;
+    // motion-can (0.0209) + unframed 8/16 of flag's 0.00032 estimate (0.00016) = 0.02106, NOT 0.02122.
+    assert!((nets["front"].avg_mbps - 0.02106).abs() < 1e-10, "{nets:?}");
+    // motion-lin (0.0084) + unframed 8/16 of flag's 0.00032 estimate (0.00016) = 0.00856, NOT 0.00872.
+    assert!((nets["doors"].avg_mbps - 0.00856).abs() < 1e-10, "{nets:?}");
+}
+
+#[test]
+fn lin_schedule_enforces_interface_bandwidth_rate_as_well_as_rate_hz() {
+    // 4-byte PDU (32 bits) on a 20 ms schedule (50 Hz):
+    // 0.0032 Mbps = 100 Hz (> 50 Hz, violates); 0.0016 Mbps = 50 Hz (fits).
+    for (rate_spec, expect_violation) in [
+        ("bandwidth_mbps: 0.0032", true),
+        ("bandwidth_mbps: 0.0016", false),
+        ("avg_mbps: 0.0016\n    peak_mbps: 0.0032", true),
+    ] {
+        let dir = bus_project(&BUS.replace("delay_ms: 10", "delay_ms: 20"));
+        let sig = dir.path().join("logical/signals.yaml");
+        fs::write(
+            &sig,
+            fs::read_to_string(&sig)
+                .unwrap()
+                .replace("payload_bytes: 2\n    rate_hz: 10", rate_spec),
+        )
+        .unwrap();
+        let report = check_project(dir.path());
+        let has_violation = report
+            .problems
+            .iter()
+            .any(|p| p.code == "lin_rate_violation" && p.entity_id.as_deref() == Some("poll"));
+        assert_eq!(
+            has_violation, expect_violation,
+            "rate_spec={rate_spec:?}, problems={:?}",
+            report.problems
+        );
     }
+}
+
+#[test]
+fn frame_rejects_transmitter_or_publisher_not_attached_to_frame_network() {
+    for (from, to, frame_id) in [
+        ("transmitter: ecu", "transmitter: door", "motion-can"),
+        ("publisher: gateway", "publisher: ecu", "motion-lin"),
+    ] {
+        let dir = bus_project(&BUS.replace(from, to));
+        let report = check_project(dir.path());
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.code == "invalid_frame_sender"
+                    && p.entity_id.as_deref() == Some(frame_id)
+                    && p.line.is_some()),
+            "expected invalid_frame_sender for {frame_id}, got {:?}",
+            report.problems
+        );
+    }
+
+    // A Node attached via a Link's to_node is valid on that Network.
+    let dir = bus_project(BUS);
+    let nets_path = dir.path().join("physical/networks/buses.yaml");
+    fs::write(
+        &nets_path,
+        fs::read_to_string(&nets_path).unwrap().replace(
+            "{id: tap-a, name: A, domain: motion, from_node: ecu, network: front}",
+            "{id: tap-a, name: A, domain: motion, from_node: gateway, to_node: ecu, network: front}",
+        ),
+    )
+    .unwrap();
+    let valid = check_project(dir.path());
+    assert_eq!(valid.summary.errors, 0, "{:?}", valid.problems);
+}
+
+#[test]
+fn v1_ignores_unrelated_frames_list_in_communication_files() {
+    let dir = project(
+        1,
+        "",
+        "frames: [video timing notes]\npdus: [meeting summary]\nschedule_tables:\n  - note: unrelated object\n",
+    );
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    assert!(
+        !report
+            .problems
+            .iter()
+            .any(|p| p.code == "requires_schema_v2"),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn removing_first_duplicate_lin_slot_preserves_surviving_slot_comment() {
+    let dup_bus = BUS.replace(
+        "      - frame: motion-lin\n        delay_ms: 10\n",
+        "      - frame: motion-lin\n        delay_ms: 10 # first slot\n      - frame: motion-lin\n        delay_ms: 10 # second slot\n",
+    );
+    let dir = bus_project(&dup_bus);
+    let patch = arction_core::FieldPatch::set(
+        ["slots"],
+        serde_json::json!([{"frame": "motion-lin", "delay_ms": 10}]),
+    )
+    .unwrap()
+    .with_source_rows(vec![Some(1)]);
+    arction_core::patch_entity(dir.path(), "poll", &[patch]).unwrap();
+    let updated = fs::read_to_string(dir.path().join("pack/pdus.yml")).unwrap();
+    assert!(!updated.contains("# first slot"), "{updated}");
+    assert!(updated.contains("# second slot"), "{updated}");
+
+    // Deleting the remaining original slot while appending a new slot (same length) also drops old comment.
+    let dir2 = bus_project(&dup_bus);
+    let replace_patch = arction_core::FieldPatch::set(
+        ["slots"],
+        serde_json::json!([
+            {"frame": "motion-lin", "delay_ms": 10},
+            {"frame": "motion-lin", "delay_ms": 15}
+        ]),
+    )
+    .unwrap()
+    .with_source_rows(vec![Some(1), None]);
+    arction_core::patch_entity(dir2.path(), "poll", &[replace_patch]).unwrap();
+    let updated2 = fs::read_to_string(dir2.path().join("pack/pdus.yml")).unwrap();
+    assert!(!updated2.contains("# first slot"), "{updated2}");
+    assert!(updated2.contains("# second slot"), "{updated2}");
+    assert!(updated2.contains("delay_ms: 15"), "{updated2}");
+}
+
+#[test]
+fn pages_bundle_includes_referenced_yaml_source_files() {
+    let dir = bus_project(BUS);
+    let doc = serde_json::to_value(arction_core::build_pages_bundle(dir.path()).unwrap()).unwrap();
+    let pdu_yaml = doc["source_files"]["pack/pdus.yml"].as_str().unwrap_or("");
+    assert!(pdu_yaml.contains("id: motion-can"), "{doc}");
+    assert!(pdu_yaml.contains("id: poll"), "{doc}");
+}
+
+#[test]
+fn point_to_point_lin_network_is_rejected_for_both_frames_and_schedule_tables() {
+    let dir = bus_project(BUS);
+    let nets_path = dir.path().join("physical/networks/buses.yaml");
+    fs::write(
+        &nets_path,
+        fs::read_to_string(&nets_path).unwrap().replace(
+            "technology: lin, domain: motion",
+            "technology: lin, topology: point_to_point, domain: motion",
+        ),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.code == "invalid_frame_network" && p.entity_id.as_deref() == Some("motion-lin")),
+        "{:?}",
+        report.problems
+    );
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.code == "invalid_schedule_network" && p.entity_id.as_deref() == Some("poll")),
+        "{:?}",
+        report.problems
+    );
 }

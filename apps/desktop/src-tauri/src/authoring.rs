@@ -145,7 +145,7 @@ pub fn apply_entity_field_patches(
 ) -> Result<EntityMutationResponse, DesktopCommandError> {
     let mut core_patches = Vec::with_capacity(patches.len());
     for patch in patches {
-        let converted = match patch.op {
+        let mut converted = match patch.op {
             IpcPatchOp::Set => {
                 let value = patch.value.clone().ok_or_else(|| {
                     DesktopCommandError::new(
@@ -160,6 +160,9 @@ pub fn apply_entity_field_patches(
             }
             IpcPatchOp::Remove => FieldPatch::remove(patch.path.iter().cloned()),
         };
+        if let Some(rows) = &patch.mapping_rows {
+            converted = converted.with_source_rows(rows.clone());
+        }
         core_patches.push(converted);
     }
 

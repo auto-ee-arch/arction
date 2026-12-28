@@ -33,6 +33,13 @@ impl BandwidthLoad {
         self.peak_mbps += demand.peak_mbps;
         self.interfaces.insert(iface_id.to_string());
     }
+
+    pub(super) fn add_frame(&mut self, frame_id: &str, demand: BandwidthDemand) {
+        if self.frames.insert(frame_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1136,6 +1143,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         );
     }
 
+    packing.charge_network_frames(&mut network_loads);
     frames::check_gateway_segments(project, &routes, &mut problems);
     let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 

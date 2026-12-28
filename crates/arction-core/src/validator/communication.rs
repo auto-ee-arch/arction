@@ -1,5 +1,5 @@
 use super::{LoadedProject, Problem, ProblemSite, Severity};
-use crate::model::{FrameFields, IdFormat, InterfaceKind, LengthKind, NetworkTopology, SendType};
+use crate::model::{FrameFields, IdFormat, InterfaceKind, LengthKind, SendType};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) -> Problem {
@@ -207,6 +207,16 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
         .collect();
     let pdus: BTreeMap<_, _> = project.pdus.iter().map(|p| (&p.item.id, &p.item)).collect();
     let nodes: BTreeSet<_> = project.nodes.iter().map(|n| &n.item.id).collect();
+    let port_networks = project.port_networks();
+    let mut attached = BTreeSet::new();
+    for link in &project.links {
+        if let Some(net_id) = port_networks.effective(&link.item) {
+            attached.insert((net_id, link.item.from_node.as_str()));
+            if let Some(to_node) = link.item.to_node.as_deref() {
+                attached.insert((net_id, to_node));
+            }
+        }
+    }
     let mut ids = BTreeMap::new();
     let mut segments = BTreeSet::new();
     for source in &project.frames {
@@ -232,10 +242,6 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
             _ => {}
         }
         let net = networks.get(&f.network);
-        let tech = net
-            .and_then(|n| n.technology.as_deref())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         let (id, sender, compatible) = match &f.fields {
             FrameFields::Can {
                 can_id,
@@ -276,8 +282,7 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 (
                     *can_id,
                     transmitter,
-                    matches!(tech.as_str(), "can_fd" | "canfd" | "can-fd")
-                        || (!fd && tech == "can"),
+                    net.is_some_and(|n| n.supports_can_frame(*fd)),
                 )
             }
             FrameFields::Lin {
@@ -293,7 +298,7 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
                         "LIN length_bytes must be in 1..=8".into(),
                     );
                 }
-                (*frame_id, publisher, tech == "lin")
+                (*frame_id, publisher, net.is_some_and(|n| n.is_lin_bus()))
             }
         };
         if !nodes.contains(sender) {
@@ -307,11 +312,20 @@ fn validate_frames(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 "dangling_reference",
                 format!("unknown Network '{}'", f.network),
             );
-        } else if !compatible || net.is_some_and(|n| n.resolved_topology() != NetworkTopology::Bus)
-        {
+        } else if !compatible {
             fail(
                 "invalid_frame_network",
                 format!("incompatible bus '{}'", f.network),
+            );
+        } else if nodes.contains(sender)
+            && !attached.contains(&(f.network.as_str(), sender.as_str()))
+        {
+            fail(
+                "invalid_frame_sender",
+                format!(
+                    "sending Node '{sender}' is not attached to Network '{}'",
+                    f.network
+                ),
             );
         }
         if let Some(first) = ids.insert((&f.network, id), &f.id) {
@@ -352,12 +366,7 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
             .networks
             .iter()
             .map(|n| &n.item)
-            .find(|n| {
-                n.id == t.network
-                    && n.technology
-                        .as_deref()
-                        .is_some_and(|s| s.eq_ignore_ascii_case("lin"))
-            })
+            .find(|n| n.id == t.network && n.is_lin_bus())
             .and_then(|n| n.capacity_mbps())
             .filter(|v| v.is_finite() && *v > 0.);
         if speed.is_none() {
@@ -414,9 +423,8 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
                 let mut checked = BTreeSet::new();
                 for target in pdu.mappings.iter().filter_map(|m| signals.resolve(m)) {
                     let signal = target.signal;
-                    if checked.insert(&signal.id)
-                        && signal.rate_hz.is_some_and(|hz| gap * hz > 1000. + 1e-8)
-                    {
+                    let (_, peak_hz) = signal.pdu_rate_hz(pdu.length_bytes);
+                    if checked.insert(&signal.id) && peak_hz > 0.0 && gap * peak_hz > 1000. + 1e-8 {
                         fail(
                             "lin_rate_violation",
                             format!(

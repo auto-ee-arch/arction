@@ -323,7 +323,9 @@ pub(super) fn plan_incremental_sequence_diff(
             extract_unique_mapping_ids(items)
         }
     };
-    let keys = if matches!(seq_field, "mappings" | "slots") && old_seq.len() != new_seq.len() {
+    let keys = if matches!(seq_field, "mappings" | "slots")
+        && (old_seq.len() != new_seq.len() || mapping_rows.is_some())
+    {
         Some(mapping_row_keys(old_seq, new_seq, mapping_rows))
     } else {
         row_keys(old_seq).zip(row_keys(new_seq))

@@ -129,6 +129,7 @@ pub enum PatchOp {
 pub struct FieldPatch {
     pub path: Vec<String>,
     pub op: PatchOp,
+    pub source_rows: Option<Vec<Option<usize>>>,
 }
 
 impl FieldPatch {
@@ -145,6 +146,7 @@ impl FieldPatch {
         Ok(Self {
             path: path_vec,
             op: PatchOp::Set(yaml_val),
+            source_rows: None,
         })
     }
 
@@ -156,7 +158,13 @@ impl FieldPatch {
         Self {
             path: path.into_iter().map(Into::into).collect(),
             op: PatchOp::Remove,
+            source_rows: None,
         }
+    }
+
+    pub fn with_source_rows(mut self, rows: Vec<Option<usize>>) -> Self {
+        self.source_rows = Some(rows);
+        self
     }
 }
 
@@ -554,7 +562,10 @@ pub fn patch_entity_with_pdu_guard(
         // Repeated edits to the same field must instead apply to the intermediate document.
         if let ([key], Some(Value::Sequence(items))) = (patch.path.as_slice(), val_opt) {
             if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
-                let rows = guard.as_ref().and_then(|g| g.mapping_rows);
+                let rows = patch
+                    .source_rows
+                    .as_deref()
+                    .or_else(|| guard.as_ref().and_then(|g| g.mapping_rows));
                 let old = located.record.to_raw_yaml_value()?;
                 if let Some(op) = old
                     .get(key)

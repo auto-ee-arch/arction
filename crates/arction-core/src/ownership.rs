@@ -29,24 +29,6 @@ macro_rules! impl_owned_entity {
     };
 }
 
-macro_rules! network_owned {
-    ($ty:ty) => {
-        impl OwnedEntity for $ty {
-            fn id(&self) -> &str {
-                &self.id
-            }
-            fn owner(&self) -> Option<&str> {
-                None
-            }
-            fn domain(&self) -> Option<&str> {
-                None
-            }
-        }
-    };
-}
-network_owned!(crate::model::Frame);
-network_owned!(crate::model::ScheduleTable);
-
 impl_owned_entity!(
     LogicalFunction,
     Interface,

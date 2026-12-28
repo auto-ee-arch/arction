@@ -1,6 +1,15 @@
 import type { Frame } from "@arction/ui";
 
-type Slot = { frame: string; delay_ms: string | number };
+type Slot = { frame: string; delay_ms: string | number; source?: number | null };
+
+export function encodeSlots(slots: Array<{ frame: string; delay_ms: string | number }>) {
+  return JSON.stringify(slots.map((slot, source) => ({ ...slot, source })));
+}
+
+export function parseSlotRows(value: string): (number | null)[] {
+  const slots: Slot[] = JSON.parse(value || "[]");
+  return slots.map((slot) => (typeof slot.source === "number" ? slot.source : null));
+}
 
 export function parseSlots(value: string) {
   const slots: Slot[] = JSON.parse(value);
@@ -71,7 +80,7 @@ export function ScheduleSlots({
         <button
           type="button"
           className="arction-desktop-btn arction-desktop-btn--sm"
-          onClick={() => save([...slots, { frame: frames[0].id, delay_ms: 10 }])}
+          onClick={() => save([...slots, { frame: frames[0].id, delay_ms: 10, source: null }])}
         >
           Add slot
         </button>

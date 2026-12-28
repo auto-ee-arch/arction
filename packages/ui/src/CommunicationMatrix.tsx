@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import type { IndexedEntity } from "./search";
 import type { Frame, PagesModelBundle, SignalMapping } from "./types";
 
@@ -18,9 +19,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
   const ids = new Set(visible.map((e) => e.id));
   const [lin, setLin] = useState(false);
   const [network, setNetwork] = useState("");
-  const networks = model.networks.filter((n) =>
-    (lin ? /^lin$/i : /^can([-_]?fd)?$/i).test(n.technology ?? ""),
-  );
+  const networks = model.networks.filter((n) => (lin ? isLinBusNetwork(n) : isCanBusNetwork(n)));
   const active = networks.some((n) => n.id === network) ? network : "";
   const matches = (item: { id: string; network: string }) =>
     ids.has(item.id) && (!active || item.network === active);

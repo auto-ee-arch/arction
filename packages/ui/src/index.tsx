@@ -1,4 +1,5 @@
 import { CommunicationMatrix } from "./CommunicationMatrix";
+import { ReadonlyYamlPane, resolveReadonlySourceTarget } from "./ReadonlyYamlPane";
 import type { CanvasConnection } from "./flowInteraction";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AllocationLoadView } from "./AllocationLoadView";
@@ -16,6 +17,7 @@ import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
+export * from "./busProtocol";
 export * from "./vlan";
 export * from "./format";
 export * from "./search";
@@ -130,6 +132,8 @@ export function ArctionShell({
   const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
     useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+  const [readonlyYamlOpen, setReadonlyYamlOpen] = useState(false);
+  const [readonlyYamlJumpSeq, setReadonlyYamlJumpSeq] = useState(0);
 
   function locateOnCanvas(id: string) {
     setSelectedDomain("");
@@ -437,7 +441,23 @@ export function ArctionShell({
             />
           )}
           {activeView === "allocation" && <AllocationLoadView {...flowProps} />}
-          {activeView === "matrix" && <CommunicationMatrix bundle={model} visible={filteredEntities} selected={effectiveSelectedEntityId} onSelect={setSelectedEntityId} />}
+          {activeView === "matrix" && (
+            <CommunicationMatrix
+              bundle={model}
+              visible={filteredEntities}
+              selected={effectiveSelectedEntityId}
+              onSelect={(id) => {
+                setSelectedEntityId(id);
+                if (mode === "readonly") {
+                  const target = resolveReadonlySourceTarget(model, id);
+                  if (target && model.source_files?.[target.file] !== undefined) {
+                    setReadonlyYamlOpen(true);
+                    setReadonlyYamlJumpSeq((seq) => seq + 1);
+                  }
+                }
+              }}
+            />
+          )}
         </section>
 
         <div className="arction-dock" hidden={!dockOpen}>
@@ -456,6 +476,18 @@ export function ArctionShell({
                 traceChain={inspectorChain}
                 onSelectEntity={setSelectedEntityId}
                 onClose={() => setSelectedEntityId(null)}
+                onJumpToYaml={
+                  mode === "readonly" &&
+                  (() => {
+                    const target = resolveReadonlySourceTarget(model, effectiveSelectedEntityId);
+                    return target && model.source_files?.[target.file] !== undefined;
+                  })()
+                    ? () => {
+                        setReadonlyYamlOpen(true);
+                        setReadonlyYamlJumpSeq((seq) => seq + 1);
+                      }
+                    : undefined
+                }
                 authoringContent={
                   mode === "desktop" && renderInspectorAuthoring
                     ? renderInspectorAuthoring({
@@ -490,6 +522,14 @@ export function ArctionShell({
       </div>
 
       {mode === "desktop" && bottomPane}
+      {mode === "readonly" && readonlyYamlOpen && effectiveSelectedEntityId && (
+        <ReadonlyYamlPane
+          model={model}
+          selectedEntityId={effectiveSelectedEntityId}
+          jumpSeq={readonlyYamlJumpSeq}
+          onClose={() => setReadonlyYamlOpen(false)}
+        />
+      )}
 
       <div className="arction-footer">
         {statusBar}

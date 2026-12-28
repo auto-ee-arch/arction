@@ -157,3 +157,36 @@ it("shows the gateway on this bus separately from end-to-end consumers", () => {
   expect(within(row).getByRole("cell", { name: "node-bridge" })).toBeTruthy();
   expect(row.textContent).toContain("fn-planning");
 });
+
+it("jumps to highlighted YAML lines in readonly Pages mode when clicking a Matrix row or Inspector source link", () => {
+  const bundle = vehicle();
+  const yamlLines = Array.from({ length: 32 }, (_, i) =>
+    i + 1 === 20 ? "  - id: tx" : i + 1 === 21 ? "    can_id: 0x101" : `# line ${i + 1}`,
+  ).join("\n");
+  bundle.source_files = { "communication/body.yaml": yamlLines };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("row", { name: /0x101/ }));
+
+  const yamlPane = screen.getByTestId("readonly-yaml-pane");
+  expect(yamlPane.textContent).toContain("communication/body.yaml");
+  expect(yamlPane.textContent).toContain("- id: tx");
+  expect(yamlPane.textContent).toContain("can_id: 0x101");
+  expect(
+    yamlPane.querySelector('[data-line="20"]')?.getAttribute("data-highlighted"),
+  ).toBe("true");
+  expect(
+    yamlPane.querySelector('[data-line="19"]')?.getAttribute("data-highlighted"),
+  ).toBeNull();
+  expect(within(yamlPane).queryByRole("button", { name: /save|edit|delete/i })).toBeNull();
+
+  // Closing the pane and clicking the Inspector's "View in YAML" button reopens it.
+  fireEvent.click(within(yamlPane).getByRole("button", { name: /close yaml/i }));
+  expect(screen.queryByTestId("readonly-yaml-pane")).toBeNull();
+  fireEvent.click(
+    within(screen.getByTestId("entity-inspector")).getByRole("button", {
+      name: /view in yaml/i,
+    }),
+  );
+  expect(screen.getByTestId("readonly-yaml-pane")).toBeTruthy();
+});

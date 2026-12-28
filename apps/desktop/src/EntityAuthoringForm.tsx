@@ -24,6 +24,7 @@ import {
 } from "./authoringFields";
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
 import { collectDeleteImpact } from "./deleteImpact";
+import { encodeSlots, parseSlotRows } from "./ScheduleSlots";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
@@ -84,6 +85,7 @@ function asValues(item: object, version?: number): Values {
     for (const [key, value] of Object.entries(obj)) {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
       if (key === "mappings" || key === "data_elements") values[key] = packingDraft(value);
+      else if (key === "slots" && Array.isArray(value)) values[key] = encodeSlots(value);
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
@@ -161,6 +163,8 @@ function buildPatches(
     const value = parsed[key];
     if (value === undefined) {
       fieldRemoves.push({ path: removePath ?? path, op: "remove" });
+    } else if (editor === "slots") {
+      fieldSets.push({ path, op: "set", value, mapping_rows: parseSlotRows(values[key] ?? "[]") });
     } else {
       fieldSets.push({ path, op: "set", value });
     }

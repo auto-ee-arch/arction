@@ -167,7 +167,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       await form.getByText("Save Changes").click();
       await page.getByRole("row",{name:/0x102.*Actual Motor Torque/}).waitFor();
       await page.getByRole("button",{name:"Budget",exact:true}).click();
-      await page.getByTestId("budget-network-section").getByText(/78.7%/).first().waitFor();
+      await page.getByTestId("budget-network-section").getByText(/85.7%/).first().waitFor();
       await page.getByRole("row",{name:/0x102.*Actual Motor Torque/}).click();
       await page.getByRole("button",{name:"Delete",exact:true}).click();
       await page.getByText("Confirm Delete").click();

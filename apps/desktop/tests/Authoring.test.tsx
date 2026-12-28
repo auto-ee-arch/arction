@@ -2064,4 +2064,111 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     expect(within(schedNetSelect).queryByRole("option", { name: /net-lin-bus/ })).toBeTruthy();
     expect(within(schedNetSelect).queryByRole("option", { name: /net-lin-p2p/ })).toBeNull();
   });
+
+  it("edits ethernet.vlans[].subnet and authors SocketConnections with live IP/subnet/port conflict hints", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    const eth = bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    eth.ethernet = {
+      vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }],
+      queues: [],
+    };
+    bundle.model.pdus = [
+      {
+        id: "pdu-cam",
+        name: "Camera Video",
+        length_kind: "variable",
+        max_length_bytes: 2097152,
+        mappings: [],
+        source_file: "communication/adas.yaml",
+      },
+    ];
+    bundle.model.socket_connections = [
+      {
+        id: "sock-existing",
+        name: "Existing TCP",
+        protocol: "tcp",
+        network: "net-eth-backbone",
+        vlan_id: 10,
+        pdus: ["pdu-cam"],
+        provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: 30500 },
+        consumers: [{ node: "node-front-radar", ip: "10.10.0.20", l4_port: "dynamic" }],
+        tcp: { role: "server", connection: "persistent" },
+        source_file: "communication/sockets.yaml",
+      },
+    ];
+    const { backend, createEntity, patchEntityFields, deleteEntity } =
+      createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1. Edit VLAN subnet on Ethernet Network
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByText("net-eth-backbone", {
+        selector: ".arction-mono",
+      }),
+    );
+    const netForm = within(await screen.findByTestId("entity-authoring-form"));
+    const subnetInput = netForm.getByLabelText("VLAN 1 Subnet (CIDR)");
+    expect((subnetInput as HTMLInputElement).value).toBe("10.10.0.0/24");
+    fireEvent.change(subnetInput, { target: { value: "10.10.1.0/24" } });
+    fireEvent.click(netForm.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("net-eth-backbone", [
+        {
+          path: ["ethernet"],
+          op: "set",
+          value: {
+            vlans: [{ id: 10, name: "ADAS", subnet: "10.10.1.0/24" }],
+            queues: [],
+          },
+        },
+      ]);
+    });
+
+    // 2. Create SocketConnection with live subnet, IP conflict, and provider port conflict hints
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add SocketConnection" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /create socketconnection/i }));
+    fireEvent.change(dialog.getByLabelText(/^name/i), { target: { value: "Camera UDP" } });
+    fireEvent.change(dialog.getByLabelText("Provider Node"), { target: { value: "node-ccu" } });
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.99.0.10" } });
+    const alerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(alerts).toContain("outside VLAN 10 subnet");
+    expect(alerts).toContain("already uses IP 10.10.0.10");
+
+    // Fix provider IP to 10.10.0.10 with dynamic port, set UDP multicast consumer 239.10.0.1:5000
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.10.0.10" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 Node"), { target: { value: "node-front-radar" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 IP"), { target: { value: "239.10.0.1" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 Port"), { target: { value: "5000" } });
+    expect(dialog.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "socket_connection",
+        expect.objectContaining({
+          name: "Camera UDP",
+          protocol: "udp",
+          network: "net-eth-backbone",
+          vlan_id: 10,
+          pdus: ["pdu-cam"],
+          provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: "dynamic" },
+          consumers: [{ node: "node-front-radar", ip: "239.10.0.1", l4_port: 5000 }],
+        }),
+      );
+    });
+
+    // 3. Edit and delete existing SocketConnection from Matrix Socket tab
+    fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+    fireEvent.click(screen.getByRole("row", { name: /Existing TCP/ }));
+    await screen.findByTestId("entity-authoring-form");
+    const sockInspector = within(screen.getByTestId("entity-inspector"));
+    fireEvent.click(sockInspector.getByRole("button", { name: /^delete$/i }));
+    fireEvent.click(sockInspector.getByRole("button", { name: /confirm delete/i }));
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("sock-existing");
+    });
+  });
 });

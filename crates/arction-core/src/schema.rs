@@ -777,12 +777,13 @@ fn communication_schema() -> Value {
         "$schema": JSON_SCHEMA_DRAFT_07,
         "$id": "https://arction.dev/schemas/v2/communication.schema.json",
         "title":"Arction Communication (communication/*.yaml)",
-        "description":"Schema v2 PDUs, CAN/CAN-FD and LIN Frames, and LIN ScheduleTables.",
+        "description":"Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, and Ethernet SocketConnections.",
         "type":"object", "additionalProperties":false,
         "properties":{
             "pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}},
             "frames":{"type":"array","items":{"$ref":"#/definitions/Frame"}},
-            "schedule_tables":{"type":"array","items":{"$ref":"#/definitions/ScheduleTable"}}
+            "schedule_tables":{"type":"array","items":{"$ref":"#/definitions/ScheduleTable"}},
+            "socket_connections":{"type":"array","items":{"$ref":"#/definitions/SocketConnection"}}
         },
         "definitions":{
             "SlugId":slug_id_def(),
@@ -860,6 +861,50 @@ fn communication_schema() -> Value {
             "Protection":{
                 "type":"object","additionalProperties":false,"required":["reserved_bits"],
                 "properties":{"reserved_bits":{"type":"integer","minimum":0}}
+            },
+            "L4Port":{
+                "oneOf":[
+                    {"type":"integer","minimum":1,"maximum":65535},
+                    {"const":"dynamic"}
+                ],
+                "description":"Fixed L4 port (1..65535) or 'dynamic' for client/sender endpoints."
+            },
+            "SocketEndpoint":{
+                "type":"object","additionalProperties":false,
+                "required":["node","ip","l4_port"],
+                "properties":{
+                    "node":{"$ref":"#/definitions/SlugId"},
+                    "ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+                    "l4_port":{"$ref":"#/definitions/L4Port"}
+                }
+            },
+            "TcpConfig":{
+                "type":"object","additionalProperties":false,
+                "properties":{
+                    "role":{"type":"string","enum":crate::model::TcpRole::VARIANTS},
+                    "connection":{"type":"string","enum":crate::model::TcpConnectionMode::VARIANTS},
+                    "overhead_factor":{"type":"number","minimum":1.0}
+                }
+            },
+            "SocketConnection":{
+                "type":"object","additionalProperties":false,
+                "required":["id","name","protocol","pdus","provider","consumers"],
+                "properties":{
+                    "id":{"$ref":"#/definitions/SlugId"},
+                    "name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+                    "protocol":{"type":"string","enum":crate::model::SocketProtocol::VARIANTS},
+                    "network":{"$ref":"#/definitions/SlugId"},
+                    "vlan_id":vlan_id_def(),
+                    "priority":pcp_def(),
+                    "pdus":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/definitions/SlugId"}},
+                    "provider":{"$ref":"#/definitions/SocketEndpoint"},
+                    "consumers":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/SocketEndpoint"}},
+                    "tcp":{"$ref":"#/definitions/TcpConfig"},
+                    "owner":{"$ref":"#/definitions/SlugId"}
+                },
+                "allOf":[
+                    {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}}
+                ]
             }
         }
     })
@@ -1271,7 +1316,16 @@ fn ethernet_def(scope: EthernetScope) -> Value {
         EthernetScope::Network => {
             props["vlans"] = json!({"type":"array","items":{
                 "type":"object","additionalProperties":false,"required":["id"],
-                "properties":{"id":vlan_id_def(),"name":name}
+                "properties":{
+                    "id":vlan_id_def(),
+                    "name":name,
+                    "subnet":{
+                        "type":"string",
+                        "minLength":1,
+                        "pattern":NON_EMPTY_TEXT_PATTERN,
+                        "description":"Optional CIDR subnet declared for this Ethernet VLAN (e.g. 10.10.0.0/24)."
+                    }
+                }
             }})
         }
         EthernetScope::Port => {

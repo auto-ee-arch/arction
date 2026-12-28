@@ -128,6 +128,36 @@ export interface ScheduleTable extends BusEntity {
   slots: Array<{ frame: string; delay_ms: number }>;
 }
 
+export type SocketProtocol = "udp" | "tcp";
+export type L4Port = number | "dynamic";
+export type TcpRole = "server" | "client";
+export type TcpConnectionMode = "persistent" | "per_request";
+
+export interface SocketEndpoint {
+  node: string;
+  ip: string;
+  l4_port: L4Port;
+}
+
+export interface TcpConfig {
+  role?: TcpRole | null;
+  connection?: TcpConnectionMode | null;
+  overhead_factor?: number | null;
+}
+
+export interface SocketConnection extends OwnedBundleFields {
+  id: string;
+  name: string;
+  protocol: SocketProtocol;
+  network?: string | null;
+  vlan_id?: number | null;
+  priority?: number | null;
+  pdus: string[];
+  provider: SocketEndpoint;
+  consumers: SocketEndpoint[];
+  tcp?: TcpConfig | null;
+}
+
 export interface Pdu extends OwnedBundleFields {
   id: string;
   name: string;
@@ -177,7 +207,7 @@ export interface CanFd {
   data_bitrate_kbps: number;
 }
 export interface Ethernet {
-  vlans: { id: number; name?: string }[];
+  vlans: { id: number; name?: string; subnet?: string | null }[];
   queues: { id: number; name?: string; vlan_id?: number | null }[];
 }
 export interface PortEthernet {
@@ -314,6 +344,7 @@ export interface BundleModel {
   pdus?: Pdu[];
   frames?: Frame[];
   schedule_tables?: ScheduleTable[];
+  socket_connections?: SocketConnection[];
   nodes: NodeEntity[];
   networks: NetworkEntity[];
   links: LinkEntity[];
@@ -443,6 +474,7 @@ export type EntityKind =
   | "pdu"
   | "frame"
   | "schedule_table"
+  | "socket_connection"
   | "node"
   | "network"
   | "link"

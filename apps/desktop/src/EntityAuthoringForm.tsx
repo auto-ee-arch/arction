@@ -25,6 +25,7 @@ import {
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
 import { collectDeleteImpact } from "./deleteImpact";
 import { encodeSlots, parseSlotRows } from "./ScheduleSlots";
+import { encodeConsumers, encodeEndpoint } from "./SocketEndpoints";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
@@ -70,6 +71,7 @@ const deletable = new Set<SearchableEntityKind>([
   "PDU",
   "Frame",
   "ScheduleTable",
+  "SocketConnection",
   "Node",
   "Network",
   "Link",
@@ -86,6 +88,11 @@ function asValues(item: object, version?: number): Values {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
       if (key === "mappings" || key === "data_elements") values[key] = packingDraft(value);
       else if (key === "slots" && Array.isArray(value)) values[key] = encodeSlots(value);
+      else if (key === "provider" && typeof value === "object" && "l4_port" in value) {
+        values[key] = encodeEndpoint(value as import("@arction/ui").SocketEndpoint);
+      } else if (key === "consumers" && Array.isArray(value) && value.every((v) => typeof v === "object" && v !== null && "l4_port" in v)) {
+        values[key] = encodeConsumers(value as import("@arction/ui").SocketEndpoint[]);
+      }
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
@@ -125,6 +132,11 @@ function buildPatches(
   if (kind === "Frame" && values.network !== initial.network) {
     for (const key of ["publisher","frame_id","can_id","id_format","fd","brs","cycle_ms","send_type","transmitter"]) {
       if (initial[key] != null && !fields.some(f => f.key === key)) patches.push({path:[key],op:"remove"});
+    }
+  }
+  if (kind === "SocketConnection" && values.protocol !== "tcp" && initial.protocol === "tcp") {
+    if (initial["tcp.role"] || initial["tcp.connection"] || initial["tcp.overhead_factor"]) {
+      patches.push({ path: ["tcp"], op: "remove" });
     }
   }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {

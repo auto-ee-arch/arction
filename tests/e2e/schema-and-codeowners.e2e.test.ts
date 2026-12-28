@@ -102,7 +102,37 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       const can = { id: "status", name: "Status", network: "front", pdu: "data", can_id: 256, id_format: "standard",
         transmitter: "ecu", length_bytes: 12, fd: true, brs: true, send_type: "cyclic", cycle_ms: 20 };
       const table = { id: "poll", name: "Cycle", network: "doors", slots: [{frame: "reading", delay_ms: 20}] };
-      expect(communication({frames: [lin, can], schedule_tables: [table]})).toBe(true);
+      const sockUdp = {
+        id: "sock-cam",
+        name: "Camera UDP",
+        protocol: "udp",
+        network: "net-eth",
+        vlan_id: 10,
+        priority: 6,
+        pdus: ["data"],
+        provider: { node: "node-a", ip: "10.10.0.10", l4_port: "dynamic" },
+        consumers: [{ node: "node-b", ip: "239.10.0.1", l4_port: 5000 }],
+      };
+      const sockTcp = {
+        id: "sock-ctrl",
+        name: "Control TCP",
+        protocol: "tcp",
+        vlan_id: 10,
+        pdus: ["data"],
+        provider: { node: "node-a", ip: "10.10.0.10", l4_port: 30500 },
+        consumers: [{ node: "node-b", ip: "10.10.0.20", l4_port: "dynamic" }],
+        tcp: { role: "server", connection: "persistent", overhead_factor: 1.15 },
+      };
+      expect(communication({frames: [lin, can], schedule_tables: [table], socket_connections: [sockUdp, sockTcp]})).toBe(true);
+      expect(communication({socket_connections: [{...sockUdp, tcp: {role: "server"}}]})).toBe(false);
+      expect(communication({socket_connections: [{...sockTcp, tcp: {overhead_factor: 0.9}}]})).toBe(false);
+      expect(communication({socket_connections: [{...sockUdp, pdus: []}]})).toBe(false);
+      expect(
+        validators["networks.schema.json"]({
+          networks: [{ id: "net-eth", name: "Eth", technology: "ethernet", ethernet: { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }] } }],
+        }),
+      ).toBe(true);
+      expect(validators["arction.schema.json"]({ schema_version: 2, rules: { udp_fragmentation: "error" } })).toBe(true);
       for (const invalid of [{...lin, frame_id: 64}, {...lin, can_id: 5}, {...can, length_bytes: 9}, {...can, fd: false}]) {
         expect(communication({frames: [invalid]})).toBe(false);
       }

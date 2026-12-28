@@ -22,7 +22,12 @@ const LAYER_SPECS: LayerSpec[] = [
   {
     id: "communication",
     label: "Communication",
-    kinds: [{ kind: "PDU", label: "PDUs" }, { kind: "Frame", label: "Frames" }, { kind: "ScheduleTable", label: "ScheduleTables" }],
+    kinds: [
+      { kind: "PDU", label: "PDUs" },
+      { kind: "Frame", label: "Frames" },
+      { kind: "ScheduleTable", label: "ScheduleTables" },
+      { kind: "SocketConnection", label: "SocketConnections" },
+    ],
   },
   {
     id: "physical",

@@ -1,0 +1,530 @@
+use crate::model::{L4Port, LoadedProject, SocketProtocol, TcpRole};
+use crate::problems::{Problem, ResolvedInterfaceRoute, RouteKind, Severity};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpCidr {
+    pub addr: IpAddr,
+    pub prefix_len: u8,
+}
+
+impl IpCidr {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed != raw || trimmed.is_empty() {
+            return Err(format!("invalid CIDR subnet '{raw}'"));
+        }
+        let Some((ip_part, prefix_part)) = trimmed.split_once('/') else {
+            return Err(format!(
+                "invalid CIDR subnet '{raw}' (expected '<ip>/<prefix_len>')"
+            ));
+        };
+        let addr: IpAddr = ip_part
+            .parse()
+            .map_err(|_| format!("invalid IP address '{ip_part}' in CIDR subnet '{raw}'"))?;
+        let prefix_len: u8 = prefix_part
+            .parse()
+            .map_err(|_| format!("invalid prefix length '{prefix_part}' in CIDR subnet '{raw}'"))?;
+        let max_prefix = match addr {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        if prefix_len > max_prefix {
+            return Err(format!(
+                "CIDR prefix length '/{prefix_len}' exceeds /{max_prefix} in '{raw}'"
+            ));
+        }
+        Ok(Self { addr, prefix_len })
+    }
+
+    pub fn is_multicast(&self) -> bool {
+        self.addr.is_multicast()
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(target)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u32::MAX << (32 - u32::from(self.prefix_len));
+                (u32::from(net) & mask) == (u32::from(target) & mask)
+            }
+            (IpAddr::V6(net), IpAddr::V6(target)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u128::MAX << (128 - u32::from(self.prefix_len));
+                (u128::from(net) & mask) == (u128::from(target) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn parse_ip(raw: &str) -> Result<IpAddr, String> {
+    let trimmed = raw.trim();
+    if trimmed != raw || trimmed.is_empty() {
+        return Err(format!("invalid IP address '{raw}'"));
+    }
+    trimmed
+        .parse::<IpAddr>()
+        .map_err(|_| format!("invalid IP address '{raw}'"))
+}
+
+pub fn is_ipv4_multicast(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => (224..=239).contains(&v4.octets()[0]),
+        IpAddr::V6(v6) => v6.is_multicast(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AddressingEndpoint<'a> {
+    pub node: &'a str,
+    pub ip: &'a str,
+    pub l4_port: L4Port,
+    pub protocol: SocketProtocol,
+    pub is_provider: bool,
+    pub is_server_or_listen: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AddressingSubject<'a> {
+    pub entity_kind: &'static str,
+    pub entity_id: &'a str,
+    pub file: &'a str,
+    pub line: Option<usize>,
+    pub network: Option<&'a str>,
+    pub vlan_id: Option<u16>,
+    pub interface_ids: Vec<&'a str>,
+    pub endpoints: Vec<AddressingEndpoint<'a>>,
+}
+
+pub fn socket_connection_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
+    let signals = project.signal_index();
+    let pdus: BTreeMap<_, _> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+
+    project
+        .socket_connections
+        .iter()
+        .map(|sourced| {
+            let sc = &sourced.item;
+            let mut iface_set = BTreeSet::new();
+            for pdu_id in &sc.pdus {
+                if let Some(pdu) = pdus.get(pdu_id.as_str()) {
+                    for mapping in &pdu.mappings {
+                        if let Some(target) = signals.resolve(mapping) {
+                            iface_set.insert(target.signal.id.as_str());
+                        }
+                    }
+                }
+            }
+
+            let (provider_is_listen, consumer_is_listen) = match sc.protocol {
+                SocketProtocol::Udp => (false, true),
+                SocketProtocol::Tcp => match sc.tcp.as_ref().and_then(|t| t.role) {
+                    Some(TcpRole::Client) => (false, true),
+                    Some(TcpRole::Server) | None => (true, false),
+                },
+            };
+
+            let mut endpoints = Vec::with_capacity(1 + sc.consumers.len());
+            endpoints.push(AddressingEndpoint {
+                node: sc.provider.node.as_str(),
+                ip: sc.provider.ip.as_str(),
+                l4_port: sc.provider.l4_port,
+                protocol: sc.protocol,
+                is_provider: true,
+                is_server_or_listen: provider_is_listen,
+            });
+            for consumer in &sc.consumers {
+                endpoints.push(AddressingEndpoint {
+                    node: consumer.node.as_str(),
+                    ip: consumer.ip.as_str(),
+                    l4_port: consumer.l4_port,
+                    protocol: sc.protocol,
+                    is_provider: false,
+                    is_server_or_listen: consumer_is_listen,
+                });
+            }
+
+            AddressingSubject {
+                entity_kind: "SocketConnection",
+                entity_id: sc.id.as_str(),
+                file: sourced.file.as_str(),
+                line: sourced.span.map(|sp| sp.start_line),
+                network: sc.network.as_deref(),
+                vlan_id: sc.vlan_id,
+                interface_ids: iface_set.into_iter().collect(),
+                endpoints,
+            }
+        })
+        .collect()
+}
+
+fn push_error(
+    problems: &mut Vec<Problem>,
+    subject: &AddressingSubject<'_>,
+    code: &str,
+    message: String,
+) {
+    problems.push(Problem {
+        code: code.to_string(),
+        severity: Severity::Error,
+        message: format!("{} '{}': {message}", subject.entity_kind, subject.entity_id),
+        file: Some(subject.file.to_string()),
+        line: subject.line,
+        entity_id: Some(subject.entity_id.to_string()),
+    });
+}
+
+fn resolve_vlan_subnet<'a>(
+    project: &'a LoadedProject,
+    network: Option<&'a str>,
+    vlan_id: Option<u16>,
+) -> (Option<&'a str>, Option<IpCidr>) {
+    let Some(vid) = vlan_id else {
+        return (network, None);
+    };
+    if let Some(net_id) = network {
+        let cidr = project
+            .networks
+            .iter()
+            .find(|n| n.item.id == net_id && n.item.is_ethernet())
+            .and_then(|n| n.item.ethernet.as_ref())
+            .and_then(|eth| eth.vlans.iter().find(|v| v.id == vid))
+            .and_then(|v| v.subnet.as_deref())
+            .and_then(|raw| IpCidr::parse(raw).ok());
+        return (Some(net_id), cidr);
+    }
+    let matches: Vec<_> = project
+        .networks
+        .iter()
+        .filter(|n| n.item.is_ethernet())
+        .filter_map(|n| {
+            let vlan = n.item.ethernet.as_ref()?.vlans.iter().find(|v| v.id == vid)?;
+            Some((n.item.id.as_str(), vlan.subnet.as_deref()))
+        })
+        .collect();
+    if matches.len() == 1 {
+        let (net_id, raw_subnet) = matches[0];
+        let cidr = raw_subnet.and_then(|raw| IpCidr::parse(raw).ok());
+        (Some(net_id), cidr)
+    } else {
+        (None, None)
+    }
+}
+
+type NodeVlanKey<'a> = (&'a str, Option<&'a str>, Option<u16>);
+type NodeVlanIpMap<'a> = BTreeMap<NodeVlanKey<'a>, (IpAddr, &'a str)>;
+
+pub fn validate_static(
+    project: &LoadedProject,
+    subjects: &[AddressingSubject<'_>],
+    problems: &mut Vec<Problem>,
+) {
+    let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
+    let mut node_vlan_ip: NodeVlanIpMap<'_> = BTreeMap::new();
+    let mut provider_tuples: BTreeMap<(IpAddr, u16, SocketProtocol), &str> = BTreeMap::new();
+
+    for subject in subjects {
+        let (resolved_net, subnet) = resolve_vlan_subnet(project, subject.network, subject.vlan_id);
+
+        for ep in &subject.endpoints {
+            if !node_ids.contains(ep.node) {
+                push_error(
+                    problems,
+                    subject,
+                    "dangling_reference",
+                    format!("unknown endpoint Node '{}'", ep.node),
+                );
+            }
+
+            match ep.l4_port {
+                L4Port::Fixed(0) => {
+                    push_error(
+                        problems,
+                        subject,
+                        "invalid_l4_port",
+                        format!("endpoint on Node '{}' has invalid l4_port 0 (expected 1..=65535 or 'dynamic')", ep.node),
+                    );
+                }
+                L4Port::Dynamic if ep.is_server_or_listen => {
+                    push_error(
+                        problems,
+                        subject,
+                        "dynamic_server_port",
+                        format!(
+                            "server/listen endpoint on Node '{}' must declare a fixed l4_port instead of 'dynamic'",
+                            ep.node
+                        ),
+                    );
+                }
+                _ => {}
+            }
+
+            let ip = match parse_ip(ep.ip) {
+                Ok(ip) => ip,
+                Err(msg) => {
+                    push_error(problems, subject, "invalid_ip_address", msg);
+                    continue;
+                }
+            };
+
+            let multicast = is_ipv4_multicast(ip);
+            if multicast {
+                if ep.protocol == SocketProtocol::Tcp {
+                    push_error(
+                        problems,
+                        subject,
+                        "tcp_multicast_forbidden",
+                        format!(
+                            "multicast IP '{ip}' on Node '{}' is only allowed on UDP, not TCP",
+                            ep.node
+                        ),
+                    );
+                }
+            } else {
+                if let Some(cidr) = subnet {
+                    if !cidr.contains(ip) {
+                        push_error(
+                            problems,
+                            subject,
+                            "ip_outside_vlan_subnet",
+                            format!(
+                                "unicast IP '{ip}' on Node '{}' is outside VLAN {} subnet '{}/{}'",
+                                ep.node,
+                                subject.vlan_id.unwrap_or_default(),
+                                cidr.addr,
+                                cidr.prefix_len
+                            ),
+                        );
+                    }
+                }
+                if node_ids.contains(ep.node) {
+                    let key = (ep.node, resolved_net, subject.vlan_id);
+                    if let Some(&(existing_ip, first_entity)) = node_vlan_ip.get(&key) {
+                        if existing_ip != ip {
+                            let vlan_desc = subject
+                                .vlan_id
+                                .map_or_else(|| "default VLAN".to_string(), |v| format!("VLAN {v}"));
+                            push_error(
+                                problems,
+                                subject,
+                                "node_vlan_ip_conflict",
+                                format!(
+                                    "Node '{}' declares conflicting unicast IP '{ip}' in {vlan_desc} (already uses '{existing_ip}' in '{first_entity}')",
+                                    ep.node
+                                ),
+                            );
+                        }
+                    } else {
+                        node_vlan_ip.insert(key, (ip, subject.entity_id));
+                    }
+                }
+            }
+
+            if ep.is_provider {
+                if let L4Port::Fixed(port) = ep.l4_port {
+                    if port > 0 {
+                        let tuple = (ip, port, ep.protocol);
+                        if let Some(&first_entity) = provider_tuples.get(&tuple) {
+                            let proto = match ep.protocol {
+                                SocketProtocol::Udp => "udp",
+                                SocketProtocol::Tcp => "tcp",
+                            };
+                            push_error(
+                                problems,
+                                subject,
+                                "duplicate_provider_endpoint",
+                                format!(
+                                    "provider endpoint ({ip}, {port}, {proto}) is already claimed by '{first_entity}'"
+                                ),
+                            );
+                        } else {
+                            provider_tuples.insert(tuple, subject.entity_id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn validate_routes(
+    project: &LoadedProject,
+    subjects: &[AddressingSubject<'_>],
+    routes: &BTreeMap<String, ResolvedInterfaceRoute>,
+    has_vlan_path: impl Fn(&str, &str, Option<u16>) -> bool,
+    problems: &mut Vec<Problem>,
+) {
+    let fn_to_node: BTreeMap<&str, &str> = project
+        .function_allocations
+        .iter()
+        .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
+        .collect();
+    let link_by_id: BTreeMap<&str, &crate::model::Link> = project
+        .links
+        .iter()
+        .map(|l| (l.item.id.as_str(), &l.item))
+        .collect();
+    let iface_by_id: BTreeMap<&str, &crate::model::Interface> = project
+        .interfaces
+        .iter()
+        .map(|i| (i.item.id.as_str(), &i.item))
+        .collect();
+    let node_ids: BTreeSet<&str> = project.nodes.iter().map(|n| n.item.id.as_str()).collect();
+
+    let mut route_nodes_by_iface: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (iface_id, route) in routes {
+        if route.kind == RouteKind::Unrouted {
+            continue;
+        }
+        let mut nodes = BTreeSet::new();
+        if let Some(iface) = iface_by_id.get(iface_id.as_str()) {
+            if let Some(p_fn) = iface.producer_id() {
+                if let Some(&p_node) = fn_to_node.get(p_fn) {
+                    nodes.insert(p_node);
+                }
+            }
+            for c_fn in &iface.consumers {
+                if let Some(&c_node) = fn_to_node.get(c_fn.as_str()) {
+                    nodes.insert(c_node);
+                }
+            }
+        }
+        for link_id in &route.traversed_links {
+            if let Some(link) = link_by_id.get(link_id.as_str()) {
+                nodes.insert(link.from_node.as_str());
+                if let Some(to_node) = link.to_node.as_deref() {
+                    nodes.insert(to_node);
+                }
+            }
+        }
+        route_nodes_by_iface.insert(iface_id.as_str(), nodes);
+    }
+
+    for subject in subjects {
+        let provider_node = subject
+            .endpoints
+            .iter()
+            .find(|ep| ep.is_provider)
+            .map(|ep| ep.node);
+
+        let effective_vlan = subject.vlan_id.or_else(|| {
+            subject
+                .interface_ids
+                .iter()
+                .find_map(|id| routes.get(*id).and_then(|r| r.vlan_id))
+        });
+
+        for ep in &subject.endpoints {
+            if !node_ids.contains(ep.node) {
+                continue;
+            }
+            for &iface_id in &subject.interface_ids {
+                if let Some(route_nodes) = route_nodes_by_iface.get(iface_id) {
+                    if !route_nodes.contains(ep.node) {
+                        push_error(
+                            problems,
+                            subject,
+                            "endpoint_not_on_route",
+                            format!(
+                                "endpoint Node '{}' does not lie on Interface '{iface_id}' route",
+                                ep.node
+                            ),
+                        );
+                    }
+                }
+            }
+
+            if let Ok(ip) = parse_ip(ep.ip) {
+                if is_ipv4_multicast(ip) && ep.protocol == SocketProtocol::Udp {
+                    if let Some(p_node) = provider_node {
+                        if node_ids.contains(p_node)
+                            && p_node != ep.node
+                            && !has_vlan_path(p_node, ep.node, effective_vlan)
+                        {
+                            let vlan_label = effective_vlan
+                                .map_or_else(|| "a common VLAN".to_string(), |v| format!("VLAN {v}"));
+                            push_error(
+                                problems,
+                                subject,
+                                "multicast_vlan_unreachable",
+                                format!(
+                                    "UDP multicast endpoint '{ip}' on Node '{}' is not reachable from provider Node '{p_node}' over {vlan_label}",
+                                    ep.node
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Find the subset of links (and their effective Ethernet networks) connecting `from_node` to
+/// `to_node` within `allowed_links`. Used to identify the exact IP-terminating Ethernet segment
+/// spanned by a SocketConnection.
+pub(crate) fn segment_links_between<'a>(
+    from_node: &'a str,
+    to_node: &'a str,
+    allowed_links: &BTreeSet<&'a str>,
+    links: &BTreeMap<&'a str, &'a crate::model::Link>,
+) -> Option<BTreeSet<&'a str>> {
+    if from_node == to_node {
+        return Some(BTreeSet::new());
+    }
+    let mut adj: BTreeMap<&'a str, Vec<(&'a str, &'a str)>> = BTreeMap::new();
+    for &link_id in allowed_links {
+        let Some(link) = links.get(link_id) else {
+            continue;
+        };
+        if let Some(to) = link.to_node.as_deref() {
+            adj.entry(link.from_node.as_str())
+                .or_default()
+                .push((to, link_id));
+            adj.entry(to)
+                .or_default()
+                .push((link.from_node.as_str(), link_id));
+        }
+    }
+
+    let mut queue = VecDeque::new();
+    let mut parent: BTreeMap<&'a str, (&'a str, &'a str)> = BTreeMap::new();
+    let mut visited = BTreeSet::new();
+    visited.insert(from_node);
+    queue.push_back(from_node);
+
+    while let Some(curr) = queue.pop_front() {
+        if curr == to_node {
+            let mut result = BTreeSet::new();
+            let mut cursor = to_node;
+            while cursor != from_node {
+                let (prev, link_id) = parent[cursor];
+                result.insert(link_id);
+                cursor = prev;
+            }
+            return Some(result);
+        }
+        if let Some(neighbors) = adj.get(curr) {
+            for &(next, link_id) in neighbors {
+                if visited.insert(next) {
+                    parent.insert(next, (curr, link_id));
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
+fn _assert_ip_types(_: Ipv4Addr, _: Ipv6Addr) {}

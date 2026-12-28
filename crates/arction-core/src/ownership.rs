@@ -108,6 +108,33 @@ impl LoadedProject {
                     span.map(|s| s.start_line),
                 );
             }
+            let pdu_by_id: BTreeMap<_, _> = self
+                .pdus
+                .iter()
+                .map(|p| (p.item.id.as_str(), &p.item))
+                .collect();
+            for s in &self.socket_connections {
+                let net_domain = s
+                    .item
+                    .network
+                    .as_ref()
+                    .and_then(|net_id| domains.get(net_id).copied().flatten());
+                let pdu_domain = s
+                    .item
+                    .pdus
+                    .first()
+                    .and_then(|pdu_id| pdu_by_id.get(pdu_id.as_str()))
+                    .and_then(|pdu| signals.pdu_domain(pdu));
+                f(
+                    OwnedEntityRef {
+                        id: &s.item.id,
+                        file: &s.file,
+                        owner: s.item.owner.as_deref(),
+                        domain: net_domain.or(pdu_domain),
+                    },
+                    s.span.map(|sp| sp.start_line),
+                );
+            }
             for s in &self.pdus {
                 f(
                     OwnedEntityRef {

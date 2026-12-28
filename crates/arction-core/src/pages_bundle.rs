@@ -93,6 +93,8 @@ pub struct BundleModel {
     pub frames: Vec<BundleOwnedEntity<crate::model::Frame>>,
     #[serde(default)]
     pub schedule_tables: Vec<BundleOwnedEntity<crate::model::ScheduleTable>>,
+    #[serde(default)]
+    pub socket_connections: Vec<BundleOwnedEntity<crate::model::SocketConnection>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -763,6 +765,11 @@ fn build_bundle_model(
         pdus,
         frames: build_owned_list(&project.frames, resolved_owners, |f| &f.id),
         schedule_tables: build_owned_list(&project.schedule_tables, resolved_owners, |t| &t.id),
+        socket_connections: build_owned_list(
+            &project.socket_connections,
+            resolved_owners,
+            |s| &s.id,
+        ),
         nodes: build_owned_list(&project.nodes, resolved_owners, |n| &n.id),
         networks,
         links: build_owned_list(&project.links, resolved_owners, |l| &l.id),
@@ -920,6 +927,19 @@ fn build_traceability_index(
         tb.register(&t.item.id, EntityKind::ScheduleTable);
         for slot in &t.item.slots {
             tb.add_directed(&slot.frame, &t.item.id);
+        }
+    }
+    for sc in &project.socket_connections {
+        tb.register(&sc.item.id, EntityKind::SocketConnection);
+        for pdu_id in &sc.item.pdus {
+            tb.add_directed(pdu_id, &sc.item.id);
+        }
+        if let Some(net_id) = sc.item.network.as_deref() {
+            tb.add_directed(&sc.item.id, net_id);
+        }
+        tb.add_related(&sc.item.id, &sc.item.provider.node);
+        for consumer in &sc.item.consumers {
+            tb.add_related(&sc.item.id, &consumer.node);
         }
     }
 

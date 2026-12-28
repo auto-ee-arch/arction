@@ -111,6 +111,46 @@ For LIN, set the Network’s `max_bandwidth_mbps` to its wire rate, e.g. `0.0192
 
 **Budget accounting** charges each shared Frame once per traversed bus or Link. CAN includes framing, CRC, conservative bit stuffing and intermission. Set `can_fd.arbitration_bitrate_kbps` and `can_fd.data_bitrate_kbps` for separate nominal and BRS rates. Without those fields, the budget assumes one rate. Cyclic traffic uses `cycle_ms`. Event and mixed traffic use the higher of the cycle frequency, if supplied, and the fastest mapped Signal rate. Explicit average and peak bandwidth convert to rates using the PDU size. LIN uses nominal wire time and slot frequency, taking each Frame’s highest frequency across tables. Unpacked traffic retains the Interface estimate. Networks mixing both methods report `partially_packed` as a Warning by default. Change its severity in `arction.yaml` with `rules: {partially_packed: error}` or disable it with `off`.
 
+### Ethernet SocketConnections and IP/Subnet Addressing
+
+Model Ethernet PDU transport at the L4 socket level rather than per-hop L2 frames. Add optional CIDR `subnet` declarations to `ethernet.vlans[]` on an Ethernet Network, and declare `socket_connections` in `communication/*.yaml`. A SocketConnection spans the IP-terminating segment between Nodes without splitting at `switch` hops, may carry multiple PDUs, and inherits its Owner from its Ethernet Network’s Domain (if declared) or its first PDU’s producer Domain, overridable via `owner`.
+
+```yaml
+# On an Ethernet Network (physical/networks/backbone.yaml)
+ethernet:
+  vlans:
+    - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+---
+# In communication/sockets.yaml
+socket_connections:
+  - id: sock-camera-video
+    name: Front Camera Video UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-camera-video]
+    provider: {node: node-front-camera, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5000}
+  - id: sock-motion-control-tcp
+    name: Motion & Power Control TCP
+    protocol: tcp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus: [pdu-motion-request, pdu-power-limit]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+```
+
+- **Addressing validation**: Unicast endpoint IPs must lie within the VLAN’s declared CIDR `subnet`, and all unicast endpoints of one Node in one VLAN must share a single IP. Server/listen endpoints (TCP server provider, TCP client-mode consumer, or UDP consumer) require a fixed `l4_port` (`1..65535`), while client/sender endpoints may use `l4_port: dynamic` and are skipped by port-conflict checks. Provider `(ip, l4_port, l4_protocol)` tuples must be unique. UDP multicast addresses (`224.0.0.0/4`) are rejected on TCP and require VLAN reachability rather than subnet membership. Every endpoint Node must lie on the carried Interface’s route. DHCP, dynamic addressing, and DNS remain out of scope.
+- **UDP & TCP load accounting**: Fixed-length UDP PDUs are charged as `PDU length + 8 B UDP + 20 B IP + Ethernet/VLAN L2 header` (18 B untagged, 22 B with 802.1Q VLAN tag, 64 B minimum frame), adding IPv4 fragment overhead above the 1500 B MTU and emitting a configurable `udp_fragmentation` Warning (`rules: {udp_fragmentation: error|warning|off}`). Fixed-length TCP PDUs use an overhead estimate based on `ceil(len / 1460)` MSS segments plus 1 pure ACK per 2 segments, overridable via `tcp.overhead_factor` (`>= 1.0`), without storing or exporting segment counts. Variable-length streams (`length_kind: variable`) use their Interface’s explicit `avg_mbps`/`peak_mbps` without double-counting. Every traversed Ethernet Network and Link is charged once per `(SocketConnection, PDU)`.
+- **Communication Matrix & Desktop authoring**: Open **Communication Matrix → Socket (UDP/TCP)** to browse UDP/TCP sockets with Network, Domain, and Team filters, `dynamic` port and `multicast` badges, TCP role/connection metadata, and click-through to the Inspector and YAML source. In Desktop, edit VLAN `subnet` CIDRs on Ethernet Networks and use **+ Add SocketConnection** for create/edit/delete forms with live IP/subnet/port conflict hints and comment-preserving YAML write-back.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

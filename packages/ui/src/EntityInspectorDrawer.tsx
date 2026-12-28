@@ -53,7 +53,9 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (iface) return iface.name;
   const pdu = bundle.model.pdus?.find(item => item.id === id);
   if (pdu) return pdu.name;
-  const bus = bundle.model.frames?.find(f => f.id === id) ?? bundle.model.schedule_tables?.find(t => t.id === id);
+  const bus = bundle.model.frames?.find(f => f.id === id)
+    ?? bundle.model.schedule_tables?.find(t => t.id === id)
+    ?? bundle.model.socket_connections?.find(s => s.id === id);
   if (bus) return bus.name;
   for (const signal of bundle.model.interfaces) {
     const element = signal.data_elements?.find(e => e.id === id);
@@ -159,6 +161,54 @@ function resolveInspectedEntity(
     };
   }
 
+  const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
+  if (socket) {
+    const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;
+    const firstPdu = socket.pdus[0] ? bundle.model.pdus?.find(p => p.id === socket.pdus[0]) : undefined;
+    const vlan = socket.vlan_id != null
+      ? net?.ethernet?.vlans.find(v => v.id === socket.vlan_id)
+      : undefined;
+    const details: InspectedEntityInfo["details"] = [
+      { label: "Protocol", value: socket.protocol.toUpperCase() },
+    ];
+    if (socket.network) details.push({ label: "Network", value: socket.network });
+    if (socket.vlan_id != null) {
+      details.push({
+        label: "VLAN",
+        value: `VLAN ${socket.vlan_id}${vlan?.name ? ` · ${vlan.name}` : ""}${vlan?.subnet ? ` (${vlan.subnet})` : ""}`,
+      });
+    }
+    if (socket.priority != null) details.push({ label: "Priority (PCP)", value: String(socket.priority) });
+    if (socket.protocol === "tcp" && socket.tcp) {
+      if (socket.tcp.role) details.push({ label: "TCP Role", value: socket.tcp.role });
+      if (socket.tcp.connection) details.push({ label: "TCP Connection", value: socket.tcp.connection });
+      if (socket.tcp.overhead_factor != null) {
+        details.push({ label: "TCP Overhead Factor", value: `${socket.tcp.overhead_factor}×` });
+      }
+    }
+    details.push({
+      label: "Provider",
+      value: `${socket.provider.node} · ${socket.provider.ip}:${socket.provider.l4_port}`,
+    });
+    socket.consumers.forEach((ep, i) => {
+      details.push({
+        label: socket.consumers.length === 1 ? "Consumer" : `Consumer ${i + 1}`,
+        value: `${ep.node} · ${ep.ip}:${ep.l4_port}`,
+      });
+    });
+    details.push({ label: "PDUs", value: socket.pdus.join(", ") || "none" });
+    return {
+      id: socket.id,
+      name: socket.name,
+      kindLabel: "SocketConnection",
+      layer: "communication",
+      domain: net?.domain ?? firstPdu?.domain ?? undefined,
+      owner: resolveEntityOwner(socket, bundle),
+      sourceFile: sourceLocation(socket.source_file, socket.source_span),
+      status: problemStatus,
+      details,
+    };
+  }
   const bus = bundle.model.frames?.find(f => f.id === entityId)
     ?? bundle.model.schedule_tables?.find(t => t.id === entityId);
   if (bus) {
@@ -800,7 +850,7 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
         {fd && <p>CAN-FD arbitration {fd.arbitration_bitrate_kbps} kbps · data {fd.data_bitrate_kbps} kbps</p>}
         {net?.ethernet?.vlans.map(v =>
           <div key={v.id} role="group" aria-label={"VLAN " + label(v.id)}>
-            <p>VLAN {label(v.id)}</p>
+            <p>VLAN {label(v.id)}{v.subnet && ` · ${v.subnet}`}</p>
             {members.get(v.id)?.map(member =>
               <button type="button" className="arction-view-tab-btn" key={member.node + "." + member.port}
                 onClick={() => onSelectEntity(member.node)}>

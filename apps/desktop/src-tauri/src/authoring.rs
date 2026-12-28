@@ -322,6 +322,9 @@ fn deserialize_entity_record(
         EntityKind::ScheduleTable => Ok(EntityRecord::ScheduleTable(
             serde_json::from_value(data).map_err(map_err)?,
         )),
+        EntityKind::SocketConnection => Ok(EntityRecord::SocketConnection(
+            serde_json::from_value(data).map_err(map_err)?,
+        )),
         EntityKind::Pdu => Ok(EntityRecord::Pdu(
             serde_json::from_value(data).map_err(map_err)?,
         )),

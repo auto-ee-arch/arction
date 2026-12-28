@@ -1,3 +1,4 @@
+pub mod addressing;
 pub mod bandwidth;
 mod budget_common;
 pub mod codeowners;

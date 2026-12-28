@@ -1737,6 +1737,11 @@
 .arction-slots label { font-size: 12px; color: var(--arction-muted); }
 .arction-slots :is(input, select) { display: block; width: 100%; min-width: 0; padding: 5px; background: var(--arction-bg); color: var(--arction-text); border: 1px solid var(--arction-border); }
 
+.arction-socket-endpoints { min-width: 0; grid-column: 1 / -1; border-radius: 6px; }
+.arction-socket-ep-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 96px auto auto; align-items: end; gap: 6px; margin: 8px 0; }
+.arction-socket-ep-row label { font-size: 12px; color: var(--arction-muted); min-width: 0; }
+.arction-socket-ep-row :is(input, select) { display: block; width: 100%; min-width: 0; padding: 5px; background: var(--arction-bg); color: var(--arction-text); border: 1px solid var(--arction-border); }
+
 /* Keep every view and its authoring actions reachable on laptop screens. */
 [data-arction-mode="desktop"] .arction-view-bar {
   height: auto;

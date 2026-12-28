@@ -885,4 +885,92 @@ nodes:
     },
     60_000,
   );
+
+  it("renders the Socket (UDP/TCP) Matrix tab with dynamic, multicast, TCP metadata, and read-only YAML jump", async () => {
+    const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-sockets-pages-"));
+    try {
+      fs.cpSync(zonalVehicle, tmpProject, {
+        recursive: true,
+        filter: (src) => !src.includes(`${path.sep}.git`),
+      });
+      const backbonePath = path.join(tmpProject, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        backbonePath,
+        fs
+          .readFileSync(backbonePath, "utf-8")
+          .replace("{id: 10, name: ADAS}", "{id: 10, name: ADAS, subnet: 10.10.0.0/24}"),
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "communication/sockets.yaml"),
+        `socket_connections:
+  - id: sock-cam-udp
+    name: Camera Stream UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-camera-video]
+    provider: {node: node-front-camera, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 239.10.0.1, l4_port: 5000}
+  - id: sock-ctrl-tcp
+    name: Motion Control TCP
+    protocol: tcp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus: [pdu-motion-request]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+`,
+      );
+      await withServedPagesSite(
+        {
+          browser,
+          cliBin,
+          sourceProjectDir: tmpProject,
+          tmpPrefix: "arction-sockets-site-",
+          layoutYaml: "view: communication\nnodes: {}\n",
+        },
+        async ({ page, outboundRequests, pageErrors }) => {
+          await page.getByRole("tab", { name: "Communication Matrix" }).click();
+          await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
+
+          const table = page.getByRole("table", { name: "Socket Connections" });
+          await table.waitFor();
+          const headers = await table.getByRole("columnheader").allTextContents();
+          expect(headers.some((h) => /segment/i.test(h))).toBe(false);
+
+          const udpRow = table.getByRole("row", { name: /Camera Stream UDP/ });
+          const udpText = await udpRow.textContent();
+          expect(udpText).toContain("UDP");
+          expect(udpText).toContain("dynamic");
+          expect(udpText).toContain("multicast");
+          expect(udpText).toContain("10.10.0.0/24");
+
+          const tcpRow = table.getByRole("row", { name: /Motion Control TCP/ });
+          const tcpText = await tcpRow.textContent();
+          expect(tcpText).toContain("TCP");
+          expect(tcpText).toContain("server");
+          expect(tcpText).toContain("persistent");
+
+          await udpRow.click();
+          const inspector = page.getByTestId("entity-inspector");
+          expect(await inspector.textContent()).toContain("SocketConnection");
+          expect(await inspector.textContent()).toContain("communication/sockets.yaml");
+          const yamlPane = page.getByTestId("readonly-yaml-pane");
+          await yamlPane.waitFor();
+          expect(await yamlPane.textContent()).toContain("id: sock-cam-udp");
+          expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
+          expect(outboundRequests).toEqual([]);
+          expect(pageErrors).toEqual([]);
+        },
+      );
+    } finally {
+      fs.rmSync(tmpProject, { recursive: true, force: true });
+    }
+  });
 });

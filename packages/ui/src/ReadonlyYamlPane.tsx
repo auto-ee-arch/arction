@@ -20,6 +20,7 @@ export function resolveReadonlySourceTarget(
     m.pdus ?? [],
     m.frames ?? [],
     m.schedule_tables ?? [],
+    m.socket_connections ?? [],
     m.nodes,
     m.networks,
     m.links,

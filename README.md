@@ -58,6 +58,14 @@ For a camera stream, declare a Signal with `avg_mbps` and `peak_mbps`, omit `dat
 
 In Desktop, select a Signal in the Explorer and use **Add DataElement**, then **Save Changes**. Use **Create → PDU** and **Add SignalMapping** to choose a target and start bit. Each save refreshes **Problems**. Select a nested DataElement or PDU and choose **View in YAML** to jump to the declaration. Pages shows the same fields and source line range in read-only mode.
 
+### Edit a PDU bit layout in Desktop
+
+Select a PDU in the Explorer and choose **Bit Layout…** in the Inspector. Save or revert any pending property edits first. Pick a mapped item or an available DataElement or whole Signal, then click the cell where it should start. **Remove mapping** returns an item to the available list. To change a DataElement’s width, edit its **Length (bits)** on the Signal.
+
+Rows and columns start at zero. Each row represents one byte, with bit 0 on the left. Cell numbers show the bit position within the mapped value. For a 16-bit value, the first row starts with bit 0 in little endian and bit 8 in big endian. Both orders occupy the same contiguous range. For large PDUs, use **Go to byte** or page through the grid in groups of 64 bytes.
+
+The grid shows E2E followed by SecOC at the end of the PDU. Red cells mark conflicts. The preview checks the draft against the other PDUs in the project. **Save Layout** writes only the mappings and refreshes Problems and the linked YAML view. As in the property editor, you can save an incomplete layout and resolve remaining Problems later.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

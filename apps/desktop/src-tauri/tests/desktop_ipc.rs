@@ -2471,3 +2471,50 @@ fn v2_pdu_crud_refreshes_live_layout_problems() {
     let deleted = invoke_ipc(&webview, "delete_entity", json!({"entityId":"pdu-video"})).unwrap();
     assert_eq!(deleted["snapshot"]["bundle"]["model"]["pdus"], json!([]));
 }
+
+#[test]
+fn v2_layout_preview_reports_draft_problems_without_writing() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    let logical = tmp.path().join("logical/adas.yaml");
+    let mut contents = fs::read_to_string(&logical).unwrap();
+    contents.push_str(
+        "  - id: speed
+    name: Speed
+    kind: signal
+    payload_bytes: 2
+    rate_hz: 10
+    data_elements:
+      - {id: value, name: Value, type: uint, length_bits: 8}
+      - {id: valid, name: Valid, type: bool, length_bits: 1}
+",
+    );
+    fs::write(logical, contents).unwrap();
+    fs::create_dir(tmp.path().join("communication")).unwrap();
+    let file = tmp.path().join("communication/status.yaml");
+    let source = "pdus:
+  - id: status
+    name: Status
+    length_kind: fixed
+    length_bytes: 2
+    e2e: {reserved_bits: 4}
+    mappings:
+      - {element: value, start_bit: 0, byte_order: little_endian}
+      - {element: valid, start_bit: 8, byte_order: little_endian}
+";
+    fs::write(&file, source).unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path":tmp.path()})).unwrap();
+    let preview = invoke_ipc(
+        &webview,
+        "preview_pdu_layout",
+        json!({"entityId":"status","mappings":[
+            {"element":"value","start_bit":5,"byte_order":"big_endian"}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(preview[0]["code"], "mapping_out_of_bounds");
+    assert_eq!(preview[1]["code"], "missing_element_mapping");
+    assert_eq!(preview[1]["entity_id"], "valid");
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+}

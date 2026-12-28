@@ -203,6 +203,7 @@ export function App({ backend }: AppProps) {
         entityId={ctx.entityId}
         activePowerMode={ctx.activePowerMode}
         busy={authoringBusy}
+        onPreviewLayout={resolvedBackend.previewPduLayout}
         onPatchFields={handlePatchFields}
         onUpdatePartition={handleUpdatePartition}
         onSetPartitions={handleSetPartitions}
@@ -212,6 +213,7 @@ export function App({ backend }: AppProps) {
     ),
     [
       authoringBusy,
+      resolvedBackend,
       handlePatchFields,
       handleUpdatePartition,
       handleSetPartitions,

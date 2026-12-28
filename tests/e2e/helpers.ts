@@ -104,7 +104,7 @@ export const AMBIENT_GITHUB_ENV_VARS = [
   "GITHUB_PATH",
 ] as const;
 
-function optionalExampleDir(variable: "ARCTION_EXAMPLE2_DIR" | "ARCTION_EXAMPLE3_DIR") {
+export function optionalExampleDir(variable: "ARCTION_EXAMPLE2_DIR" | "ARCTION_EXAMPLE3_DIR") {
   const configured = process.env[variable];
   if (configured === undefined) return null;
 

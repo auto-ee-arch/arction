@@ -480,3 +480,35 @@ pub fn write_project_yaml_file(
         }
     }
 }
+
+/// Check a draft in the context of all PDUs, without mutating the workspace.
+pub fn preview_pdu_layout(
+    root: &Path,
+    entity_id: &str,
+    mappings: Vec<arction_core::model::SignalMapping>,
+) -> Result<Vec<arction_core::Problem>, DesktopCommandError> {
+    let loaded = arction_core::load_semantic_project(root);
+    let Some(mut project) = loaded.project else {
+        return Err(map_mutation_error(MutationError::ProjectLoadFailed(
+            loaded.problems,
+        )));
+    };
+    let Some(pdu) = project.pdus.iter_mut().find(|p| p.item.id == entity_id) else {
+        return Err(map_mutation_error(MutationError::EntityNotFound {
+            entity_id: entity_id.to_string(),
+        }));
+    };
+    pdu.item.mappings = mappings;
+    Ok(arction_core::validator::validate_project(&project)
+        .problems
+        .into_iter()
+        .filter(|problem| match problem.code.as_str() {
+            "missing_element_mapping" => true,
+            "invalid_pdu_length" | "invalid_signal_mapping" | "duplicate_element_mapping"
+            | "mapping_overlap" | "mapping_out_of_bounds" => {
+                problem.entity_id.as_deref() == Some(entity_id)
+            }
+            _ => false,
+        })
+        .collect())
+}

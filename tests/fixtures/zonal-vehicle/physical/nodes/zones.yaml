@@ -1,0 +1,96 @@
+nodes:
+  - id: node-zcu-front
+    name: Front Zone Controller (ZCU-F)
+    kind: ecu
+    domain: domain-platform
+    voltage_v: 48.0
+    power_draw:
+      sleep:
+        current_a: 0.005
+      standby:
+        power_w: 8.0
+      normal:
+        power_w: 22.0
+      peak:
+        power_w: 35.0
+    compute_capacity:
+      cpu_cores: 6.0
+      ram_mb: 512.0
+      flash_mb: 128.0
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        ethernet: {pvid: 10}
+        phy: 2.5GBASE-T1
+        max_bandwidth_mbps: 2500.0
+      - id: eth1
+        name: ETH1
+        technology: ethernet
+        phy: 1000BASE-T1
+        max_bandwidth_mbps: 1000.0
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Dual-fed 48V Front Zone Controller bridging Front CAN-FD and Front Camera Ethernet to the backbone while distributing 12V eFuse power.
+  - id: node-zcu-rear
+    name: Rear Zone Controller (ZCU-R)
+    kind: ecu
+    domain: domain-platform
+    voltage_v: 48.0
+    power_draw:
+      sleep:
+        current_a: 0.005
+      standby:
+        power_w: 7.0
+      normal:
+        power_w: 20.0
+      peak:
+        power_w: 32.0
+    compute_capacity:
+      cpu_cores: 6.0
+      ram_mb: 512.0
+      flash_mb: 128.0
+    ports:
+      - id: eth0
+        name: ETH0
+        technology: ethernet
+        ethernet: {pvid: 10}
+        phy: 2.5GBASE-T1
+        max_bandwidth_mbps: 2500.0
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Dual-fed 48V Rear Zone Controller bridging Rear CAN-FD to the Ethernet backbone and distributing 12V eFuse power to rear loads.
+  - id: node-pdu-primary
+    name: Primary 48V Smart PDU
+    kind: pdu
+    domain: domain-platform
+    voltage_v: 48.0
+    power_draw:
+      sleep:
+        power_w: 0.2
+      standby:
+        power_w: 3.0
+      normal:
+        power_w: 6.0
+      peak:
+        power_w: 10.0
+    description: Primary 48V power distribution unit feeding both Zone Controllers and the 48V-to-12V DC-DC supply for the CCU.
+  - id: node-pdu-secondary
+    name: Secondary 48V Redundant PDU
+    kind: pdu
+    domain: domain-platform
+    voltage_v: 48.0
+    power_draw:
+      sleep:
+        power_w: 0.2
+      standby:
+        power_w: 3.0
+      normal:
+        power_w: 5.0
+      peak:
+        power_w: 8.0
+    description: Redundant 48V power distribution unit providing independent N-1 backup feeds to Front and Rear Zone Controllers.

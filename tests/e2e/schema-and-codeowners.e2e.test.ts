@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { buildCli, fixtureRoot, requireExample2Dir, workspaceRoot } from "./helpers";
+import { buildCli, fixtureRoot, createV1Vehicle, workspaceRoot, zonalVehicle } from "./helpers";
 
 function collectYamlFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) {
@@ -587,22 +587,20 @@ interface_routes:
     }
   });
 
-  it("validates v2 reference packing and exported schemas", ctx => {
-    const project = process.env.ARCTION_EXAMPLE3_DIR;
-    if (!project) return ctx.skip();
+  it("validates v2 zonal vehicle packing and exported schemas", () => {
+    const project = zonalVehicle;
     const dir = path.join(project, ".arction/schemas");
     execFileSync(bin, ["export-schema", "--out-dir", dir, "--check"]);
     validateProjectWithSchemas(project, loadValidators(dir));
     execFileSync(bin, ["sync-codeowners", project, "--check"]);
     const manifest = parseYaml(fs.readFileSync(path.join(project, "arction.yaml"), "utf8"));
-    expect(manifest).toMatchObject({ schema_version: 2, project: { id: "ee-arch-example3" } });
+    expect(manifest).toMatchObject({ schema_version: 2, project: { id: "zonal-vehicle" } });
   });
 
-  it("validates ee-arch-example2 (when available) against check, export-schema --check, JSON Schema, and sync-codeowners --check", (ctx) => {
-    const candidate = requireExample2Dir(ctx);
-    if (!candidate) {
-      return;
-    }
+  it("validates the v1 zonal vehicle against check, exported schema snapshots and CODEOWNERS", () => {
+    const candidate = createV1Vehicle();
+    const manifest = parseYaml(fs.readFileSync(path.join(candidate, "arction.yaml"), "utf8"));
+    expect(manifest.schema_version).toBe(1);
 
     const schemasDir = path.join(candidate, ".arction/schemas");
     const schemaCheck = spawnSync(bin, ["export-schema", "--out-dir", schemasDir, "--check"], {

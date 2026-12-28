@@ -1,0 +1,69 @@
+power_rails:
+  - id: rail-48v-primary
+    name: 48V Primary Traction-Backed Bus
+    voltage_v: 48.0
+    max_current_a: 120.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.15
+    domain: domain-platform
+    description: Primary 48V vehicle electrical bus feeding the Primary Smart PDU with strict sleep dark-current budget.
+  - id: rail-48v-backup
+    name: 48V Redundant Backup Bus
+    voltage_v: 48.0
+    max_current_a: 80.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.10
+    domain: domain-platform
+    description: Independent 48V backup supply bus feeding the Secondary Redundant PDU for N-1 fail-operational coverage.
+
+power_channels:
+  - id: ch-48v-primary-pdu
+    name: Primary 48V PDU Main Feed
+    source: rail-48v-primary
+    targets:
+      - node-pdu-primary
+    max_current_a: 100.0
+    domain: domain-platform
+    description: Main 48V feeder from the Primary 48V Rail to the Primary Smart PDU.
+  - id: ch-48v-backup-pdu
+    name: Secondary 48V PDU Main Feed
+    source: rail-48v-backup
+    targets:
+      - node-pdu-secondary
+    max_current_a: 70.0
+    domain: domain-platform
+    description: Independent 48V feeder from the Backup 48V Rail to the Secondary Redundant PDU.
+  - id: ch-pdu-pri-zcu-front
+    name: Front ZCU 48V Primary eFuse Feed
+    source: node-pdu-primary
+    targets:
+      - node-zcu-front
+    max_current_a: 35.0
+    domain: domain-platform
+    description: Primary 48V feed to Front ZCU sized for 100% N-1 fail-operational load.
+  - id: ch-pdu-sec-zcu-front
+    name: Front ZCU 48V Redundant eFuse Feed
+    source: node-pdu-secondary
+    targets:
+      - node-zcu-front
+    max_current_a: 35.0
+    domain: domain-platform
+    description: Secondary 48V redundant feed to Front ZCU sized for 100% N-1 fail-operational load.
+  - id: ch-pdu-pri-zcu-rear
+    name: Rear ZCU 48V Primary eFuse Feed
+    source: node-pdu-primary
+    targets:
+      - node-zcu-rear
+    max_current_a: 30.0
+    domain: domain-platform
+    description: Primary 48V feed to Rear ZCU sized for 100% N-1 fail-operational load.
+  - id: ch-pdu-sec-zcu-rear
+    name: Rear ZCU 48V Redundant eFuse Feed
+    source: node-pdu-secondary
+    targets:
+      - node-zcu-rear
+    max_current_a: 30.0
+    domain: domain-platform
+    description: Secondary 48V redundant feed to Rear ZCU sized for 100% N-1 fail-operational load.

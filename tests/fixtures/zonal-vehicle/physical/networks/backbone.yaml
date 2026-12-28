@@ -1,0 +1,66 @@
+networks:
+  - id: net-eth-backbone
+    name: Automotive Ethernet 10G Backbone
+    technology: automotive_ethernet_10g
+    ethernet:
+      vlans:
+        - {id: 10, name: ADAS}
+        - {id: 20, name: Cockpit}
+        - {id: 30, name: Diagnostics}
+      queues:
+        - {id: 6, name: Camera, vlan_id: 10}
+    topology: switched
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+    description: High-speed switched Automotive Ethernet backbone interconnecting CCU, Front/Rear ZCUs, and Cabin Display via the Central Ethernet Switch.
+
+links:
+  - id: link-ccu-backbone
+    name: CCU to Ethernet Switch
+    from_node: node-ccu
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p0
+    ethernet: {allowed_vlans: [10, 20, 30]}
+    max_bandwidth_mbps: 10000.0
+    domain: domain-platform
+    description: Internal 10GBASE-KR host uplink connecting Central Compute Unit compute complex to its integrated Ethernet Switch.
+  - id: link-zcu-front-backbone
+    name: Front ZCU to Ethernet Switch
+    from_node: node-zcu-front
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p1
+    ethernet: {allowed_vlans: [10]}
+    max_bandwidth_mbps: 2500.0
+    domain: domain-platform
+    description: 2.5GBASE-T1 point-to-point zonal uplink from Front Zone Controller to the Central Ethernet Switch.
+  - id: link-zcu-rear-backbone
+    name: Rear ZCU to Ethernet Switch
+    from_node: node-zcu-rear
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p2
+    ethernet: {allowed_vlans: [10]}
+    max_bandwidth_mbps: 2500.0
+    domain: domain-platform
+    description: 2.5GBASE-T1 point-to-point zonal uplink from Rear Zone Controller to the Central Ethernet Switch.
+  - id: link-ivi-display-backbone
+    name: Cockpit Display to Ethernet Switch
+    from_node: node-ivi-display
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p3
+    # Both access ports have PVID 20. No extra Link allowlist is needed.
+    max_bandwidth_mbps: 1000.0
+    domain: domain-cockpit
+    description: 1000BASE-T1 point-to-point display video link between the Central Ethernet Switch and the Panoramic Cockpit Display.
+  - id: link-front-camera-zcu
+    name: Front Camera to Front ZCU Ethernet Link
+    from_node: node-front-camera
+    from_port: eth0
+    to_node: node-zcu-front
+    to_port: eth1
+    max_bandwidth_mbps: 1000.0
+    domain: domain-adas
+    description: Dedicated 1000BASE-T1 point-to-point sensor link from Front ADAS Camera into Front ZCU.

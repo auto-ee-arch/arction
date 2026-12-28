@@ -8,7 +8,7 @@ import {
   AMBIENT_GITHUB_ENV_VARS,
   buildCli,
   fixtureRoot,
-  requireExample2Dir,
+  createV1Vehicle,
   startStaticServer,
   workspaceRoot,
 } from "./helpers";
@@ -110,6 +110,13 @@ function publishEnvFromOutputs(
   };
 }
 
+function commitFixtureBaseline(repoDir: string): string {
+  runGit(repoDir, ["init", "-b", "main"]);
+  runGit(repoDir, ["add", "."]);
+  runGit(repoDir, ["commit", "-m", "base architecture"]);
+  return runGit(repoDir, ["rev-parse", "HEAD"]);
+}
+
 function initFixtureGitRepo(bin: string): { repoDir: string; baseSha: string; cleanup: () => void } {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pr-git-"));
   const repoDir = path.join(tmpDir, "arch-repo");
@@ -135,10 +142,7 @@ function initFixtureGitRepo(bin: string): { repoDir: string; baseSha: string; cl
   // Sync CODEOWNERS so base branch starts cleanly up to date
   execFileSync(bin, ["sync-codeowners", repoDir], { encoding: "utf-8" });
 
-  runGit(repoDir, ["init", "-b", "main"]);
-  runGit(repoDir, ["add", "."]);
-  runGit(repoDir, ["commit", "-m", "base architecture"]);
-  const baseSha = runGit(repoDir, ["rev-parse", "HEAD"]);
+  const baseSha = commitFixtureBaseline(repoDir);
 
   return {
     repoDir,
@@ -978,7 +982,7 @@ exec "${bin}" "$@"
     const fixture = initFixtureGitRepo(bin);
     const fakeApi = createFakeGithubApi();
     const prContext = {
-      repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
+      repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
       payload: {
         pull_request: {
           number: 42,
@@ -1096,7 +1100,7 @@ exec "${bin}" "$@"
         expect(fakeApi.reviewerRequests).toEqual([
           {
             owner: "auto-ee-arch",
-            repo: "ee-arch-example2",
+            repo: "zonal-vehicle",
             pull_number: 42,
             team_reviewers: ["platform"],
           },
@@ -1177,7 +1181,7 @@ exec "${bin}" "$@"
           fakeApi.github,
           fakeApi.core,
           {
-            repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
+            repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
             payload: { pull_request: { number: 7, user: { login: "PR-Author" } } },
           },
         );
@@ -1196,7 +1200,7 @@ exec "${bin}" "$@"
       expect(fakeApi.reviewerRequests).toEqual([
         {
           owner: "auto-ee-arch",
-          repo: "ee-arch-example2",
+          repo: "zonal-vehicle",
           pull_number: 7,
           reviewers: ["alice"],
           team_reviewers: ["power"],
@@ -1235,7 +1239,7 @@ exec "${bin}" "$@"
         forkApi.github,
         forkApi.core,
         {
-          repo: { owner: "auto-ee-arch", repo: "ee-arch-example2" },
+          repo: { owner: "auto-ee-arch", repo: "zonal-vehicle" },
           payload: { pull_request: { number: 8, user: { login: "fork-contributor" } } },
         },
       );
@@ -1327,14 +1331,12 @@ mkdir -p "${runnerTemp}/arction-cli-bin"
     }
   });
 
-  it("verifies ee-arch-example2 caller workflow references pr-review.yml with valid inputs and passes warning-only PR gating", (ctx) => {
-    const candidate = requireExample2Dir(ctx);
-    if (!candidate) {
-      return;
-    }
+  it("verifies the zonal vehicle PR caller inputs and warning-only PR gating", () => {
+    const candidate = createV1Vehicle();
+    commitFixtureBaseline(candidate);
 
     const callerPath = path.join(candidate, ".github/workflows/pr-review.yml");
-    expect(fs.existsSync(callerPath), "missing ee-arch-example2/.github/workflows/pr-review.yml").toBe(
+    expect(fs.existsSync(callerPath), "missing fixture .github/workflows/pr-review.yml").toBe(
       true,
     );
 
@@ -1362,10 +1364,10 @@ mkdir -p "${runnerTemp}/arction-cli-bin"
       expect(declaredInputs.has(key), `unknown input '${key}' in caller workflow`).toBe(true);
     }
 
-    // Smoke-test run-analysis + gate-status against ee-arch-example2 (which has 0 errors, 2 intentional warnings)
+    // Run the actual workflow steps with two intentional warnings.
     const analysisStep = getReviewStep(reusable, "run-analysis");
     const gateStep = getReviewStep(reusable, "gate-status");
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-ex2-review-"));
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-zonal-review-"));
     try {
       const analysis = runBashStep(
         analysisStep.run!,

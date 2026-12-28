@@ -1,0 +1,45 @@
+functions:
+  - id: fn-cluster-hmi
+    name: Instrument Cluster & ADAS HMI
+    domain: domain-cockpit
+    compute_demand:
+      cpu_cores: 3.0
+      ram_mb: 3072.0
+      flash_mb: 8192.0
+      npu_tops: 8.0
+    description: Renders real-time instrument cluster telemetry, ADAS surround visualization, and driver alerts.
+  - id: fn-navigation-ivi
+    name: Navigation & Infotainment Suite
+    domain: domain-cockpit
+    compute_demand:
+      cpu_cores: 3.5
+      ram_mb: 4096.0
+      flash_mb: 16384.0
+      npu_tops: 10.0
+    description: Runs map rendering, voice assistant, and connected media services on the Cockpit SoC partition.
+  - id: fn-display-render
+    name: Cabin Display Frame Receiver
+    domain: domain-cockpit
+    description: Receives composited display video streams and drives the panoramic cockpit display panel.
+
+interfaces:
+  - id: if-display-video
+    name: Composited Cockpit Display Stream
+    kind: service
+    domain: domain-cockpit
+    producer: fn-cluster-hmi
+    consumers:
+      - fn-display-render
+    avg_mbps: 280.0
+    peak_mbps: 420.0
+    description: High-definition Ethernet video stream from CCU Cockpit SoC to the Cabin IVI Display.
+  - id: if-nav-route-overlay
+    name: Navigation Route Overlay
+    kind: service
+    domain: domain-cockpit
+    producer: fn-navigation-ivi
+    consumers:
+      - fn-cluster-hmi
+    avg_mbps: 12.0
+    peak_mbps: 24.0
+    description: Intra-Node route guidance overlay shared between IVI and Instrument Cluster HMI on CCU.

@@ -1,0 +1,99 @@
+power_rails:
+  - id: rail-12v-aux
+    name: 12V Auxiliary & Backup Rail
+    voltage_v: 12.0
+    max_current_a: 80.0
+    mode_limits:
+      sleep:
+        max_current_a: 0.08
+    domain: domain-platform
+    description: 12V auxiliary supply bus feeding Cockpit Display and the redundant 12V backup feed to Central Compute.
+
+power_channels:
+  - id: ch-pdu-pri-ccu-12v
+    name: CCU 12V Primary DC-DC Feed
+    source: node-pdu-primary
+    targets:
+      - node-ccu
+    voltage_v: 12.0
+    efficiency: 0.94
+    max_current_a: 25.0
+    domain: domain-platform
+    description: 48V-to-12V DC-DC converted primary supply to CCU sized for 100% N-1 fail-operational load.
+  - id: ch-rail-12v-ccu-backup
+    name: CCU 12V Auxiliary Backup Feed
+    source: rail-12v-aux
+    targets:
+      - node-ccu
+    max_current_a: 25.0
+    domain: domain-platform
+    description: Independent 12V auxiliary backup supply to CCU sized for 100% N-1 fail-operational load.
+  - id: ch-rail-12v-ivi
+    name: Cockpit Display 12V eFuse Feed
+    source: rail-12v-aux
+    targets:
+      - node-ivi-display
+    max_current_a: 15.0
+    domain: domain-cockpit
+    description: Protected 12V feed supplying the Panoramic Cockpit Display.
+  - id: ch-zcu-front-adas-12v
+    name: Front Zone ADAS Sensors 12V DC-DC eFuse
+    source: node-zcu-front
+    targets:
+      - node-front-camera
+      - node-front-radar
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 10.0
+    domain: domain-adas
+    description: Cascading 48V-to-12V eFuse channel inside Front ZCU powering Front Camera and Front Radar.
+  - id: ch-zcu-front-body-12v
+    name: Front Zone Lighting 12V DC-DC eFuse
+    source: node-zcu-front
+    targets:
+      - node-front-lighting
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 15.0
+    domain: domain-body
+    description: Cascading 48V-to-12V eFuse channel inside Front ZCU powering the Matrix LED Headlamp Module.
+  - id: ch-zcu-front-pt-12v
+    name: Front Zone Inverter Logic 12V DC-DC eFuse
+    source: node-zcu-front
+    targets:
+      - node-inverter-ecu
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 10.0
+    domain: domain-powertrain
+    description: Cascading 48V-to-12V eFuse channel inside Front ZCU powering the Traction Inverter Controller.
+  - id: ch-zcu-rear-adas-12v
+    name: Rear Zone ADAS Radar 12V DC-DC eFuse
+    source: node-zcu-rear
+    targets:
+      - node-rear-radar
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 8.0
+    domain: domain-adas
+    description: Cascading 48V-to-12V eFuse channel inside Rear ZCU powering the Rear Corner Radar.
+  - id: ch-zcu-rear-body-12v
+    name: Rear Zone Body Module 12V DC-DC eFuse
+    source: node-zcu-rear
+    targets:
+      - node-rear-body-module
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 12.0
+    domain: domain-body
+    description: Cascading 48V-to-12V eFuse channel inside Rear ZCU powering the Rear Tailgate & Lighting Module.
+  - id: ch-zcu-rear-pt-12v
+    name: Rear Zone BMS 12V DC-DC eFuse
+    source: node-zcu-rear
+    targets:
+      - node-bms-ecu
+    voltage_v: 12.0
+    efficiency: 0.92
+    max_current_a: 8.0
+    domain: domain-powertrain
+    description: Cascading 48V-to-12V eFuse channel inside Rear ZCU powering the Battery Management System ECU.

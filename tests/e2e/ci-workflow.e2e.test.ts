@@ -207,13 +207,16 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
   });
 
   it("runs E2E with only the Arction checkout and no external example paths", () => {
-    const job = getJob(loadCiWorkflow(), "e2e");
+    const workflow = loadCiWorkflow();
+    const job = getJob(workflow, "e2e");
     const checkouts = job.steps?.filter(step => step.uses?.startsWith("actions/checkout@"));
     expect(checkouts).toHaveLength(1);
     expect(checkouts?.[0].with?.repository).toBeUndefined();
     const run = job.steps?.find(step => step.run?.includes("pnpm test:e2e"));
-    expect(run?.env?.ARCTION_EXAMPLE2_DIR).toBeUndefined();
-    expect(run?.env?.ARCTION_EXAMPLE3_DIR).toBeUndefined();
+    expect(run).toBeDefined();
+    for (const env of [workflow.env, job.env, run?.env]) {
+      expect(Object.keys(env ?? {}).filter(key => /^ARCTION_EXAMPLE\d+_DIR$/.test(key))).toEqual([]);
+    }
   });
 
   it("defines an independent Desktop CI job verifying Tauri v2 compilation, Clippy, and IPC tests on Linux and Windows", () => {
@@ -265,7 +268,7 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
     expect(testIdx).toBeGreaterThan(buildDesktopUiIdx);
   });
 
-  it("keeps Rust, Frontend, E2E, and Desktop jobs independent and maintains full verification command parity with AGENTS.md", () => {
+  it("keeps Rust, Frontend, E2E, and Desktop jobs independent and documents all CI verification commands in the repository README", () => {
     const workflow = loadCiWorkflow();
 
     // Clear, independent job boundaries
@@ -298,13 +301,9 @@ describe("arction repository CI workflow (ci.yml) contract", () => {
       expect(allCiCommands, `expected ci.yml to run verification command '${cmd}'`).toContain(cmd);
     }
 
-    const agentsMdPath =
-      process.env.ARCTION_AGENTS_MD ?? path.resolve(workspaceRoot, "../AGENTS.md");
-    if (fs.existsSync(agentsMdPath)) {
-      const agentsMd = fs.readFileSync(agentsMdPath, "utf-8");
-      for (const cmd of requiredVerificationCommands) {
-        expect(agentsMd, `expected AGENTS.md to document '${cmd}'`).toContain(cmd);
-      }
+    const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf8");
+    for (const cmd of requiredVerificationCommands) {
+      expect(readme, `expected README.md to document '${cmd}'`).toContain(cmd);
     }
   });
 });

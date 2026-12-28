@@ -1,0 +1,17 @@
+function_allocations:
+  - id: alloc-front-zone-io
+    function: fn-front-zone-io
+    node: node-zcu-front
+    domain: domain-body
+  - id: alloc-rear-zone-io
+    function: fn-rear-zone-io
+    node: node-zcu-rear
+    domain: domain-body
+  - id: alloc-adaptive-lighting
+    function: fn-adaptive-lighting
+    node: node-front-lighting
+    domain: domain-body
+  - id: alloc-rear-access-ctrl
+    function: fn-rear-access-ctrl
+    node: node-rear-body-module
+    domain: domain-body

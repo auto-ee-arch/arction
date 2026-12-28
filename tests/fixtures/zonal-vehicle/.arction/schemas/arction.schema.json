@@ -1,0 +1,334 @@
+{
+  "$id": "https://arction.dev/schemas/v2/arction.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "PowerBudgetConfig": {
+      "additionalProperties": false,
+      "description": "Power Budget thresholds with optional per-PowerMode overrides.",
+      "properties": {
+        "error_pct": {
+          "description": "Default power utilization error threshold percentage.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "modes": {
+          "additionalProperties": {
+            "$ref": "#/definitions/ThresholdConfig"
+          },
+          "description": "Optional per-PowerMode warning/error threshold overrides.",
+          "propertyNames": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "object"
+        },
+        "warning_pct": {
+          "description": "Default power utilization warning threshold percentage.",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    },
+    "StringOrVec": {
+      "description": "A relative glob pattern or list of relative glob patterns from the Architecture Project root.",
+      "oneOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "ThresholdConfig": {
+      "additionalProperties": false,
+      "description": "Utilization percentage thresholds triggering Warning and Error problems.",
+      "properties": {
+        "error_pct": {
+          "description": "Utilization percentage above which an Error problem is emitted.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "warning_pct": {
+          "description": "Utilization percentage above which a Warning problem is emitted.",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "description": "Root manifest configuring an Arction Architecture Project, layer globs, PowerModes, Budget thresholds, and rule severities.",
+  "properties": {
+    "budgets": {
+      "additionalProperties": false,
+      "description": "Configurable Warning and Error utilization thresholds for Network, Power, and Compute Budgets.",
+      "properties": {
+        "compute": {
+          "$ref": "#/definitions/ThresholdConfig"
+        },
+        "network": {
+          "$ref": "#/definitions/ThresholdConfig"
+        },
+        "power": {
+          "$ref": "#/definitions/PowerBudgetConfig"
+        }
+      },
+      "type": "object"
+    },
+    "paths": {
+      "additionalProperties": false,
+      "description": "Optional relative glob overrides for architecture layer YAML files.",
+      "properties": {
+        "allocations": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "communication": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "logical": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "networks": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "nodes": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "power": {
+          "$ref": "#/definitions/StringOrVec"
+        },
+        "teams": {
+          "$ref": "#/definitions/StringOrVec"
+        }
+      },
+      "type": "object"
+    },
+    "power_modes": {
+      "description": "Declared vehicle electrical PowerModes (defaults to sleep, standby, normal, peak).",
+      "items": {
+        "$ref": "#/definitions/SlugId"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "project": {
+      "additionalProperties": false,
+      "description": "Metadata identifying the Architecture Project.",
+      "properties": {
+        "description": {
+          "description": "Optional description of the vehicle E/E architecture baseline.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "description": "Human-readable name of the Architecture Project.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "rules": {
+      "additionalProperties": false,
+      "description": "Project-level severity overrides for configurable validation rules.",
+      "properties": {
+        "compute_node_budget_exceeded": {
+          "description": "Severity override for validation rule 'compute_node_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "compute_node_budget_warning": {
+          "description": "Severity override for validation rule 'compute_node_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "compute_partition_budget_exceeded": {
+          "description": "Severity override for validation rule 'compute_partition_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "compute_partition_budget_warning": {
+          "description": "Severity override for validation rule 'compute_partition_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "domain_missing_default_owner": {
+          "description": "Severity override for validation rule 'domain_missing_default_owner'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "interface_missing_producer": {
+          "description": "Severity override for validation rule 'interface_missing_producer'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "interface_no_consumers": {
+          "description": "Severity override for validation rule 'interface_no_consumers'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "link_budget_exceeded": {
+          "description": "Severity override for validation rule 'link_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "link_budget_warning": {
+          "description": "Severity override for validation rule 'link_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "network_budget_exceeded": {
+          "description": "Severity override for validation rule 'network_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "network_budget_warning": {
+          "description": "Severity override for validation rule 'network_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "power_channel_budget_exceeded": {
+          "description": "Severity override for validation rule 'power_channel_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "power_channel_budget_warning": {
+          "description": "Severity override for validation rule 'power_channel_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "power_rail_budget_exceeded": {
+          "description": "Severity override for validation rule 'power_rail_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "power_rail_budget_warning": {
+          "description": "Severity override for validation rule 'power_rail_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "unallocated_function": {
+          "description": "Severity override for validation rule 'unallocated_function'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "unattached_network": {
+          "description": "Severity override for validation rule 'unattached_network'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "unowned_element": {
+          "description": "Severity override for validation rule 'unowned_element'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "schema_version": {
+      "description": "Arction Architecture Project schema version (1 or 2).",
+      "enum": [
+        1,
+        2
+      ],
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "Arction Project Manifest (arction.yaml)",
+  "type": "object"
+}

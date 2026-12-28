@@ -402,6 +402,8 @@ pnpm exec playwright install chromium
 pnpm typecheck
 pnpm lint
 pnpm test && pnpm build
+cargo build --bin arction-cli
+pnpm exec tsc -p tests/tsconfig.json
 pnpm test:e2e
 
 # Tauri Desktop backend & IPC tests
@@ -417,23 +419,16 @@ docker compose build dev
 docker compose run --rm dev bash -lc "cargo check --workspace --all-targets && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm install --frozen-lockfile && pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm test:e2e && cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets && cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml"
 ```
 
-### Optional example integration tests
+### Integration test fixtures
 
-CI and local `pnpm test:e2e` runs use the projects in [tests/fixtures](tests/fixtures). The [budget-warnings fixture](tests/fixtures/budget-warnings) produces one CAN-FD bandwidth warning and one compute partition warning. The CLI and offline Desktop tests always check both.
+Run `pnpm build && pnpm test:e2e` with just this checkout. CI and local runs use the same [fixtures](tests/fixtures). The [budget-warnings](tests/fixtures/budget-warnings) and [zonal-vehicle](tests/fixtures/zonal-vehicle) projects each produce one CAN-FD bandwidth warning and one compute partition warning.
 
-To run the same checks against a local `ee-arch-example3` checkout as well, set `ARCTION_EXAMPLE3_DIR`. Paths are relative to the Arction repository root or absolute. The older `ee-arch-example2` integration tests are also opt-in through `ARCTION_EXAMPLE2_DIR`. An explicitly configured directory must contain `arction.yaml`.
+The zonal vehicle covers PDU editing, all four views, VLANs, schema exports, CODEOWNERS and reusable workflow callers. Tests build the schema v1 variant in a temporary directory using [v1 overrides](tests/fixtures/zonal-v1-overrides). Tests that edit YAML or require Git history work in disposable copies.
 
-```bash
-pnpm build
-ARCTION_EXAMPLE3_DIR=../ee-arch-example3 pnpm test:e2e
-```
-
-To run only the example3 checks in Docker, mount the checkout read-only.
+To run just the PDU editor flows in Docker, use
 
 ```bash
-docker compose run --rm -v "$PWD/../ee-arch-example3:/ee-arch-example3:ro" \
-  -e ARCTION_EXAMPLE3_DIR=/ee-arch-example3 dev \
-  bash -lc 'pnpm build && pnpm exec vitest run --config tests/vitest.config.ts -t ee-arch-example3'
+docker compose run --rm dev bash -lc 'pnpm build && pnpm test:e2e -t "zonal-vehicle PDU layout"'
 ```
 
 ## License

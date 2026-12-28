@@ -1,0 +1,9 @@
+pdus:
+  - id: pdu-camera-video
+    name: Front Camera Encoded Video
+    length_kind: variable
+    max_length_bytes: 2097152
+    mappings:
+      - interface: if-front-camera-stream
+        start_bit: 0
+        byte_order: big_endian

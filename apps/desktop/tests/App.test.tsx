@@ -158,19 +158,19 @@ describe("Arction Desktop App", () => {
   it("opens a project via native folder picker, renders all four views, Budget dashboard, problems, and Git status with zero outbound network calls", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const snapshot: DesktopProjectSnapshot = {
-      project_path: "/workspace/ee-arch-example2",
+      project_path: "/workspace/tests/fixtures/zonal-vehicle",
       bundle: createDesktopFixtureBundle(),
       git_status: {
         is_git_repo: true,
         branch: "feat/zonal-power",
         modified_files: 2,
-        repo_root: "/workspace/ee-arch-example2",
+        repo_root: "/workspace/tests/fixtures/zonal-vehicle",
       },
       loaded_at_ms: 1735036800000,
     };
 
     const { backend, openProjectMock } = createFakeBackend({
-      pickedPath: "/workspace/ee-arch-example2",
+      pickedPath: "/workspace/tests/fixtures/zonal-vehicle",
       snapshot,
     });
 
@@ -181,7 +181,7 @@ describe("Arction Desktop App", () => {
     fireEvent.click(openBtn);
 
     await waitFor(() => {
-      expect(openProjectMock).toHaveBeenCalledWith("/workspace/ee-arch-example2");
+      expect(openProjectMock).toHaveBeenCalledWith("/workspace/tests/fixtures/zonal-vehicle");
     });
 
     expect(
@@ -209,7 +209,7 @@ describe("Arction Desktop App", () => {
     // Status bar displays Git branch, modified file count, project path, and offline indicator
     const statusBar = screen.getByTestId("desktop-status-bar");
     expect(within(statusBar).getByTestId("status-project-path").textContent).toContain(
-      "/workspace/ee-arch-example2",
+      "/workspace/tests/fixtures/zonal-vehicle",
     );
     expect(within(statusBar).getByTestId("status-git").textContent).toContain(
       "feat/zonal-power",

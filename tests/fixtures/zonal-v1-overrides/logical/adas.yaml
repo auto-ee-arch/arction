@@ -1,0 +1,119 @@
+functions:
+  - id: fn-camera-capture
+    name: Front Camera ISP & Capture
+    domain: domain-adas
+    description: Captures and encodes 8MP front camera frames for Ethernet streaming to the Central Compute Unit.
+  - id: fn-front-radar-acq
+    name: Front Radar Track Acquisition
+    domain: domain-adas
+    description: Acquires long-range 77 GHz front radar detections and publishes tracked objects over Front CAN-FD.
+  - id: fn-rear-radar-acq
+    name: Rear Corner Radar Acquisition
+    domain: domain-adas
+    description: Acquires rear cross-traffic and blind-spot radar detections over Rear CAN-FD.
+  - id: fn-perception
+    name: Vision & Deep Perception
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 4.0
+      ram_mb: 8192.0
+      flash_mb: 12288.0
+      npu_tops: 92.0
+    description: Runs multi-task neural networks on the ADAS SoC partition for object, lane, and free-space perception.
+  - id: fn-sensor-fusion
+    name: Multi-Modal Sensor Fusion
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 3.0
+      ram_mb: 4096.0
+      flash_mb: 4096.0
+      npu_tops: 38.0
+    description: Fuses camera perception objects with front and rear radar tracks into a unified 360-degree world model.
+  - id: fn-path-planning
+    name: Trajectory & Motion Planning
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 2.5
+      ram_mb: 4096.0
+      flash_mb: 4096.0
+      npu_tops: 22.0
+    description: Generates lateral and longitudinal driving trajectories; brings part-adas-soc NPU load to ~76% (intentional warning hotspot).
+  - id: fn-aeb-supervisor
+    name: ASIL-D AEB Safety Supervisor
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 1.5
+      ram_mb: 48.0
+      flash_mb: 12.0
+    description: Monitors world model and trajectory commands on the ASIL-D safety MCU island for autonomous emergency braking.
+
+interfaces:
+  - id: if-front-camera-stream
+    max_latency_ms: 20
+    priority: 6
+    vlan_id: 10
+    name: Front Camera Video Stream
+    kind: service
+    domain: domain-adas
+    producer: fn-camera-capture
+    consumers:
+      - fn-perception
+    avg_mbps: 320.0
+    peak_mbps: 450.0
+    description: High-bandwidth Ethernet camera video feed routed from Front Camera through Front ZCU and Ethernet Backbone to CCU.
+  - id: if-front-radar-tracks
+    name: Front Radar Object Tracks
+    kind: signal
+    domain: domain-adas
+    producer: fn-front-radar-acq
+    consumers:
+      - fn-sensor-fusion
+    payload_bytes: 64
+    rate_hz: 2400.0
+    overhead_factor: 1.35
+    description: Periodic front radar track frames traversing Front CAN-FD, Front ZCU gateway, and Ethernet Backbone.
+  - id: if-rear-radar-tracks
+    name: Rear Radar Object Tracks
+    kind: signal
+    domain: domain-adas
+    producer: fn-rear-radar-acq
+    consumers:
+      - fn-sensor-fusion
+    payload_bytes: 64
+    rate_hz: 1500.0
+    overhead_factor: 1.35
+    description: Periodic rear radar track frames traversing Rear CAN-FD, Rear ZCU gateway, and Ethernet Backbone.
+  - id: if-perception-objects
+    name: Camera Perception Object List
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-sensor-fusion
+    avg_mbps: 45.0
+    peak_mbps: 80.0
+    description: Intra-Node shared-memory service on CCU (incurs zero external network bandwidth).
+  - id: if-world-model
+    name: Fused 360 World Model
+    kind: service
+    domain: domain-adas
+    producer: fn-sensor-fusion
+    consumers:
+      - fn-path-planning
+      - fn-aeb-supervisor
+      - fn-cluster-hmi
+    avg_mbps: 18.0
+    peak_mbps: 35.0
+    description: Intra-Node cross-partition service feeding planning, safety supervision, and driver visualization on CCU.
+  - id: if-motion-request
+    name: Longitudinal Motion Request
+    kind: signal
+    domain: domain-adas
+    producer: fn-path-planning
+    consumers:
+      - fn-aeb-supervisor
+      - fn-torque-control
+    payload_bytes: 48
+    rate_hz: 1000.0
+    overhead_factor: 1.35
+    description: Motion arbitration setpoint consumed locally by AEB Supervisor and remotely by Inverter Torque Control via Front CAN-FD.

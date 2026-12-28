@@ -21,6 +21,7 @@ export interface WorkflowStep {
 }
 
 export interface WorkflowJob {
+  env?: Record<string, string>;
   name?: string;
   "runs-on"?: string;
   uses?: string;

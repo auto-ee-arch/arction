@@ -1,0 +1,60 @@
+functions:
+  - id: fn-front-zone-io
+    name: Front Zone Body & Gateway Manager
+    domain: domain-body
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 160.0
+      flash_mb: 32.0
+    description: Aggregates front cabin/chassis I/O, drives adaptive headlamp requests, and bridges front zonal signals.
+  - id: fn-rear-zone-io
+    name: Rear Zone Body & Gateway Manager
+    domain: domain-body
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 144.0
+      flash_mb: 32.0
+    description: Aggregates rear body sensors, tailgate access requests, and rear lighting state on the Rear ZCU.
+  - id: fn-adaptive-lighting
+    name: Matrix LED Headlamp Actuator
+    domain: domain-body
+    description: Applies pixel-level matrix LED headlamp dimming patterns from Front Zone Body Manager.
+  - id: fn-rear-access-ctrl
+    name: Rear Tailgate & Latch Controller
+    domain: domain-body
+    description: Executes lock, latch, and powered tailgate actuation commands on the Rear Body Module.
+
+interfaces:
+  - id: if-headlamp-matrix-cmd
+    name: Adaptive Headlamp Matrix Command
+    kind: signal
+    domain: domain-body
+    producer: fn-front-zone-io
+    consumers:
+      - fn-adaptive-lighting
+    payload_bytes: 64
+    rate_hz: 1000.0
+    overhead_factor: 1.35
+    description: Periodic matrix LED beam-shaping commands over Front CAN-FD.
+  - id: if-rear-access-cmd
+    name: Rear Access & Lighting Command
+    kind: signal
+    domain: domain-body
+    producer: fn-rear-zone-io
+    consumers:
+      - fn-rear-access-ctrl
+    payload_bytes: 32
+    rate_hz: 500.0
+    overhead_factor: 1.35
+    description: Periodic tailgate, lock, and rear light control frames over Rear CAN-FD.
+  - id: if-vehicle-body-state
+    name: Vehicle Body & Comfort State
+    kind: service
+    domain: domain-body
+    producer: fn-front-zone-io
+    consumers:
+      - fn-cluster-hmi
+      - fn-rear-zone-io
+    avg_mbps: 2.5
+    peak_mbps: 5.0
+    description: Publishes consolidated door, lighting, and wiper status across Ethernet Backbone to Cockpit HMI and Rear ZCU.

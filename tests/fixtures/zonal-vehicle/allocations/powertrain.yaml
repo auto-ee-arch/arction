@@ -1,0 +1,14 @@
+function_allocations:
+  - id: alloc-vcu-coordinator
+    function: fn-vcu-coordinator
+    node: node-ccu
+    partition: part-safety-mcu
+    domain: domain-powertrain
+  - id: alloc-torque-control
+    function: fn-torque-control
+    node: node-inverter-ecu
+    domain: domain-powertrain
+  - id: alloc-battery-monitor
+    function: fn-battery-monitor
+    node: node-bms-ecu
+    domain: domain-powertrain

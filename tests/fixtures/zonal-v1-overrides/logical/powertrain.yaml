@@ -1,0 +1,59 @@
+functions:
+  - id: fn-vcu-coordinator
+    name: Vehicle Control Unit Coordinator
+    domain: domain-powertrain
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 64.0
+      flash_mb: 16.0
+    description: Coordinates propulsion modes, energy limits, and regenerative braking targets on the CCU Safety MCU island.
+  - id: fn-torque-control
+    name: Traction Inverter Torque Control
+    domain: domain-powertrain
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 48.0
+      flash_mb: 12.0
+    description: Executes closed-loop motor torque control and publishes inverter telemetry on Front CAN-FD.
+  - id: fn-battery-monitor
+    name: HV Battery State & Thermal Monitor
+    domain: domain-powertrain
+    compute_demand:
+      cpu_cores: 1.0
+      ram_mb: 24.0
+      flash_mb: 6.0
+    description: Monitors cell voltages, state-of-charge, and pack temperatures on Rear CAN-FD.
+
+interfaces:
+  - id: if-torque-telemetry
+    name: Inverter Torque & Thermal Telemetry
+    kind: signal
+    domain: domain-powertrain
+    producer: fn-torque-control
+    consumers:
+      - fn-vcu-coordinator
+    payload_bytes: 64
+    rate_hz: 1300.0
+    overhead_factor: 1.35
+    description: High-rate inverter status and torque feedback traversing Front CAN-FD and Ethernet Backbone to CCU.
+  - id: if-bms-cell-status
+    name: HV Battery Pack Status
+    kind: signal
+    domain: domain-powertrain
+    producer: fn-battery-monitor
+    consumers:
+      - fn-vcu-coordinator
+      - fn-cluster-hmi
+    payload_bytes: 64
+    rate_hz: 800.0
+    overhead_factor: 1.35
+    description: Battery state-of-charge, power limits, and pack health routed from Rear CAN-FD to CCU VCU and Cluster HMI.
+  - id: if-vcu-power-limit
+    name: VCU Propulsion Torque Limit
+    kind: signal
+    domain: domain-powertrain
+    producer: fn-vcu-coordinator
+    consumers:
+      - fn-torque-control
+    bandwidth_mbps: 0.05
+    description: Safety-critical torque ceiling transmitted from CCU Safety MCU to Inverter ECU.

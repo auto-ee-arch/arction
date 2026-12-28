@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildCli,
   fixtureRoot,
-  requireExample2Dir,
+  createV1Vehicle,
+  zonalVehicle,
   startStaticServer,
   workspaceRoot,
   type StaticServer,
@@ -123,11 +124,9 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await browser?.close();
   });
 
-  it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async ctx => {
-    const sourceProjectDir = process.env.ARCTION_EXAMPLE3_DIR;
-    if (!sourceProjectDir) return ctx.skip();
+  it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async () => {
     await withServedPagesSite({
-      browser, cliBin, sourceProjectDir, tmpPrefix: "arction-pdu-",
+      browser, cliBin, sourceProjectDir: zonalVehicle, tmpPrefix: "arction-pdu-",
       layoutYaml: "view: communication\nnodes: {}\n",
     }, async ({page, outboundRequests, pageErrors}) => {
       const row = page.locator('.arction-result-item--nested[data-entity-id="de-motor-torque"]');
@@ -274,19 +273,14 @@ nodes:
   );
 
   it(
-    "renders ee-arch-example2 compiled bundle with Communication Topology, search/filter, Budget dashboard, read-only enforcement, and zero outbound requests",
-    async (ctx) => {
-      const candidate = requireExample2Dir(ctx);
-      if (!candidate) {
-        return;
-      }
-
+    "renders zonal-vehicle compiled bundle with Communication Topology, search/filter, Budget dashboard, read-only enforcement, and zero outbound requests",
+    async () => {
       await withServedPagesSite(
         {
           browser,
           cliBin,
-          tmpPrefix: "arction-pages-ex2-",
-          sourceProjectDir: candidate,
+          tmpPrefix: "arction-pages-zonal-",
+          sourceProjectDir: createV1Vehicle(),
           layoutYaml: `view: communication
 nodes:
   node-ccu:
@@ -515,19 +509,14 @@ nodes:
   );
 
   it(
-    "verifies all four interactive views, PowerMode switching, N-1 redundancy, nested Allocation bars, inspector drawer, traceability chains, and strict read-only zero-network behavior on ee-arch-example2",
-    async (ctx) => {
-      const candidate = requireExample2Dir(ctx);
-      if (!candidate) {
-        return;
-      }
-
+    "verifies all four interactive views, PowerMode switching, N-1 redundancy, nested Allocation bars, inspector drawer, traceability chains, and strict read-only zero-network behavior on zonal-vehicle",
+    async () => {
       await withServedPagesSite(
         {
           browser,
           cliBin,
           tmpPrefix: "arction-pages-4views-",
-          sourceProjectDir: candidate,
+          sourceProjectDir: createV1Vehicle(),
           layoutYaml: `view: communication
 nodes:
   node-ccu:

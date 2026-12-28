@@ -1,0 +1,14 @@
+pdus:
+  - id: pdu-inverter-status
+    name: Inverter Status
+    length_kind: fixed
+    length_bytes: 64
+    e2e:
+      reserved_bits: 32
+    mappings:
+      - element: de-motor-torque
+        start_bit: 0
+        byte_order: little_endian
+      - element: de-inverter-temperature
+        start_bit: 16 # Temperature follows the torque word
+        byte_order: little_endian

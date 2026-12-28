@@ -1,0 +1,329 @@
+{
+  "$id": "https://arction.dev/schemas/v1/nodes.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "CommunicationPort": {
+      "additionalProperties": false,
+      "dependencies": {
+        "can_fd": {
+          "properties": {
+            "technology": {
+              "pattern": "^[Cc][Aa][Nn][_-]?[Ff][Dd]$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "technology"
+          ]
+        },
+        "ethernet": {
+          "properties": {
+            "technology": {
+              "pattern": "[Ee][Tt][Hh][Ee][Rr][Nn][Ee][Tt]|^[Ee][Tt][Hh]$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "technology"
+          ]
+        }
+      },
+      "description": "Physical or logical CommunicationPort on a hardware Node (e.g., ETH0, P1, CAN0, LIN0).",
+      "properties": {
+        "can_fd": {
+          "additionalProperties": false,
+          "properties": {
+            "arbitration_bitrate_kbps": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "data_bitrate_kbps": {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "arbitration_bitrate_kbps",
+            "data_bitrate_kbps"
+          ],
+          "type": "object"
+        },
+        "description": {
+          "description": "Optional description of the communication port.",
+          "type": "string"
+        },
+        "ethernet": {
+          "additionalProperties": false,
+          "properties": {
+            "pvid": {
+              "maximum": 4094,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "queues": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "maximum": 7,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  "vlan_id": {
+                    "maximum": 4094,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "tagged_vlans": {
+              "items": {
+                "maximum": 4094,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "vlan_network": {
+              "$ref": "#/definitions/SlugId"
+            }
+          },
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "max_bandwidth_mbps": {
+          "description": "Maximum port bandwidth capacity in megabits per second (Mbps).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "name": {
+          "description": "Optional short display label for the port (e.g., 'P1', 'ETH0', 'CAN0').",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "phy": {
+          "description": "Optional physical-layer standard or speed label (e.g., '100BASE-T1', '100BASE-TX', '1000BASE-T1', '2.5GBASE-T1', '10GBASE-T1').",
+          "minLength": 1,
+          "type": "string"
+        },
+        "technology": {
+          "description": "Communication technology of the port (e.g., ethernet, can_fd, can, lin).",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "ComputePartition": {
+      "additionalProperties": false,
+      "description": "Isolated compute resource pool inside a Node (e.g., ADAS SoC, Cockpit SoC, or Safety MCU).",
+      "properties": {
+        "compute_capacity": {
+          "$ref": "#/definitions/ComputeResources",
+          "description": "Compute resource capacity available within this ComputePartition."
+        },
+        "description": {
+          "description": "Optional description of the ComputePartition.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "description": "Human-readable name of the ComputePartition.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ComputeResources": {
+      "additionalProperties": false,
+      "description": "Multi-dimensional compute capacity or demand using strictly typed unit-suffixed numeric fields.",
+      "properties": {
+        "cpu_cores": {
+          "description": "CPU core count (vCPU or physical cores).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "flash_mb": {
+          "description": "Non-volatile flash storage in megabytes (MB).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "npu_tops": {
+          "description": "Neural processing throughput in TOPS (trillion operations per second).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "ram_mb": {
+          "description": "Volatile memory in megabytes (MB).",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "compute_capacity": {
+          "$ref": "#/definitions/ComputeResources",
+          "description": "Aggregate or single-pool compute resource capacity of the Node."
+        },
+        "description": {
+          "description": "Optional hardware description.",
+          "type": "string"
+        },
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Domain ID this Node belongs to."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "kind": {
+          "description": "Hardware classification of the Node.",
+          "enum": [
+            "ecu",
+            "switch",
+            "sensor",
+            "actuator",
+            "pdu"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Human-readable name of the hardware Node.",
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+        },
+        "parent_node": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional host Node ID when a switch Node is integrated inside a host Node (e.g., ecu)."
+        },
+        "partitions": {
+          "description": "Optional isolated ComputePartitions hosted inside this Node.",
+          "items": {
+            "$ref": "#/definitions/ComputePartition"
+          },
+          "type": "array"
+        },
+        "ports": {
+          "description": "Optional declared communication ports on this Node (including spare/unconnected ports).",
+          "items": {
+            "$ref": "#/definitions/CommunicationPort"
+          },
+          "type": "array"
+        },
+        "power_draw": {
+          "additionalProperties": {
+            "$ref": "#/definitions/PowerDraw"
+          },
+          "description": "Per-PowerMode electrical consumption keyed by declared PowerMode slug.",
+          "propertyNames": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "object"
+        },
+        "voltage_v": {
+          "description": "Nominal operating input voltage of the Node in volts (V).",
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "PowerDraw": {
+      "additionalProperties": false,
+      "description": "Electrical consumption for a single PowerMode (specify either power_w or current_a, not both).",
+      "oneOf": [
+        {
+          "properties": {
+            "power_w": {
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "power_w"
+          ]
+        },
+        {
+          "properties": {
+            "current_a": {
+              "minimum": 0.0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "current_a"
+          ]
+        }
+      ],
+      "properties": {
+        "current_a": {
+          "description": "Electrical current draw in amperes (A) at the Node's operating voltage.",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "power_w": {
+          "description": "Power consumption in watts (W).",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "SlugId": {
+      "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "type": "string"
+    }
+  },
+  "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, and per-PowerMode power draw.",
+  "properties": {
+    "nodes": {
+      "description": "Hardware Nodes in the vehicle E/E topology.",
+      "items": {
+        "$ref": "#/definitions/Node"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Arction Physical Nodes (physical/nodes/*.yaml)",
+  "type": "object"
+}

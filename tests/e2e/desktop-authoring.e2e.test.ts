@@ -16,8 +16,8 @@ import {
   budgetWarningProjects,
   buildCli,
   fixtureRoot,
-  optionalExampleDir,
-  requireExample2Dir,
+  createV1Vehicle,
+  zonalVehicle,
   workspaceRoot,
   type StaticServer,
 } from "./helpers";
@@ -116,13 +116,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   });
 
   async function withLayoutProject(
-    ctx: { skip: () => void }, test: (page: Page, repo: string) => Promise<void>,
+    test: (page: Page, repo: string) => Promise<void>,
     prepare?: (repo: string) => void,
   ) {
-    const source = optionalExampleDir("ARCTION_EXAMPLE3_DIR");
-    if (!source) return ctx.skip();
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-layout-"));
-    fs.cpSync(source, repo, { recursive: true, filter: file => path.basename(file) !== ".git" });
+    fs.cpSync(zonalVehicle, repo, { recursive: true });
     prepare?.(repo);
     commitBaseline(repo);
     const bridge = startIpcBridge();
@@ -147,9 +145,9 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     return page.getByRole("dialog", { name: "Bit Layout" });
   }
 
-  describe("ee-arch-example3", () => {
-    it("shows payload and trailing protection bits on the byte grid", async ctx => {
-      await withLayoutProject(ctx, async page => {
+  describe("zonal-vehicle PDU layout", () => {
+    it("shows payload and trailing protection bits on the byte grid", async () => {
+      await withLayoutProject(async page => {
         const grid = await openLayout(page, "pdu-inverter-status");
         expect(await grid.getByRole("button", { name: /^Byte \d+, bit / }).count()).toBe(512);
         await grid.getByLabel("Byte 0, bit 0 · de-motor-torque").waitFor();
@@ -162,8 +160,8 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       });
     });
 
-    it("marks byte grid conflicts and previews core Problems before saving", async ctx => {
-      await withLayoutProject(ctx, async (page, repo) => {
+    it("marks byte grid conflicts and previews core Problems before saving", async () => {
+      await withLayoutProject(async (page, repo) => {
         const grid = await openLayout(page, "pdu-inverter-status");
         await grid.getByRole("button", { name: /Inverter Temperature/ }).click();
         await grid.getByLabel("Byte 1, bit 7 · de-motor-torque").click();
@@ -180,8 +178,8 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       });
     });
 
-    it("saves byte grid changes as a minimal Git diff and refreshes Problems and YAML", async ctx => {
-      await withLayoutProject(ctx, async (page, repo) => {
+    it("saves byte grid changes as a minimal Git diff and refreshes Problems and YAML", async () => {
+      await withLayoutProject(async (page, repo) => {
         const file = path.join(repo, "communication/powertrain.yaml");
         const original = fs.readFileSync(file, "utf8");
         const grid = await openLayout(page, "pdu-inverter-status");
@@ -210,10 +208,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       });
     });
 
-    it("keeps the surviving Signal comment when deleting one copy and moving another", async ctx => {
+    it("keeps the surviving Signal comment when deleting one copy and moving another", async () => {
       const first = "      - {interface: if-status, start_bit: 32, byte_order: little_endian} # first copy\n";
       const second = "      - {interface: if-status, start_bit: 40, byte_order: little_endian} # second copy\n";
-      await withLayoutProject(ctx, async (page, repo) => {
+      await withLayoutProject(async (page, repo) => {
         const file = path.join(repo, "communication/powertrain.yaml");
         const original = fs.readFileSync(file, "utf8");
         const grid = await openLayout(page, "pdu-inverter-status");
@@ -236,8 +234,8 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       });
     });
 
-    it("navigates the variable byte grid and discards an opaque Signal draft", async ctx => {
-      await withLayoutProject(ctx, async (page, repo) => {
+    it("navigates the variable byte grid and discards an opaque Signal draft", async () => {
+      await withLayoutProject(async (page, repo) => {
         const grid = await openLayout(page, "pdu-camera-video");
         expect(await grid.getByLabel("Byte 0, bit 0 · if-front-camera-stream").textContent()).toBe("16777208");
         await grid.getByRole("button", { name: "Remove mapping" }).click();
@@ -331,7 +329,7 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
-  it.each(budgetWarningProjects())("shows both budget warnings as Problems in $name offline", async ({ project }) => {
+  it.each(budgetWarningProjects)("shows both budget warnings as Problems in $name offline", async ({ project }) => {
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);
     try {
@@ -353,14 +351,11 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }
   });
 
-  it("saves a shared VLAN membership on a spare switch port in the example project", async ctx => {
-    const source = requireExample2Dir(ctx);
-    if (!source) return;
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-vlan-"));
+  it("saves a shared VLAN membership on a spare switch port in the v1 zonal vehicle", async () => {
+    const repo = createV1Vehicle();
     const bridge = startIpcBridge();
     let server: StaticServer | null = null;
     try {
-      fs.cpSync(source, repo, {recursive:true, filter: file => path.basename(file) !== ".git"});
       commitBaseline(repo);
       const session = await openOfflineDesktopSession(browser, bridge);
       server = session.server;
@@ -400,7 +395,6 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     } finally {
       await bridge.closeAndCheckOffline();
       await server?.close();
-      fs.rmSync(repo,{recursive:true,force:true});
     }
   }, 60_000);
 

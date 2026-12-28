@@ -379,7 +379,13 @@ pub(crate) fn apply_nested_seq_item_field_edit(
             .get_mut(nested_index)
             .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_field}'"))?;
         apply_value_path(item, sub_path, new_value)?;
-        return replace_entry_value(src, &lines, seq_entry, &Value::Sequence(parsed), eol);
+        let expected = Value::Sequence(parsed);
+        let start = lines[seq_entry.key_line_idx].start + seq_entry.colon_byte_in_line + 1;
+        let range = start..lines[seq_entry.end_line_idx].end;
+        if let Some(updated) = edit_flow_scalar(src, range, sub_path, new_value, &expected) {
+            return Ok(updated);
+        }
+        return replace_entry_value(src, &lines, seq_entry, &expected, eol);
     }
     if seq_entry.key_line_idx >= seq_entry.end_line_idx {
         return Err(format!("nested sequence '{seq_field}' is not a block sequence"));
@@ -526,6 +532,41 @@ fn extract_flow_mapping_item_text(
     (dash_indent, text)
 }
 
+// Keep flow syntax and comments. Only accept a scalar replacement if parsing
+// yields exactly the requested collection, even for repeated or quoted keys.
+fn edit_flow_scalar(
+    src: &str,
+    range: std::ops::Range<usize>,
+    path: &[String],
+    new_value: Option<&Value>,
+    expected: &Value,
+) -> Option<String> {
+    let [key] = path else { return None };
+    let scalar = format_yaml_scalar(new_value?).ok()?;
+    let text = &src[range.clone()];
+    for (separator, _) in text.match_indices(['{', ',']) {
+        let field = text[separator + 1..].trim_start();
+        let Some((name, _, rest)) = parse_mapping_key(field) else {
+            continue;
+        };
+        if &name != key {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let token = rest.split([',', '}', '\n', '\r']).next()?;
+        let token = strip_inline_comment_in_value(token).0.trim_end();
+        let offset = text.len() - rest.len();
+        let mut candidate = text.to_owned();
+        candidate.replace_range(offset..offset + token.len(), &scalar);
+        if serde_yaml_ng::from_str::<Value>(&candidate).ok().as_ref() == Some(expected) {
+            let mut out = src.to_owned();
+            out.replace_range(range, &candidate);
+            return Some(out);
+        }
+    }
+    None
+}
+
 fn edit_flow_mapping_item(
     src: &str,
     lines: &[LineInfo<'_>],
@@ -539,6 +580,14 @@ fn edit_flow_mapping_item(
     let mut parsed: Value = serde_yaml_ng::from_str(&raw_text)
         .map_err(|e| format!("failed to parse flow mapping item: {e}"))?;
     apply_value_path(&mut parsed, path, new_value)?;
+    if let Some(brace) = lines[start_idx].content.find('{') {
+        let start = lines[start_idx].start + brace;
+        if let Some(updated) =
+            edit_flow_scalar(src, start..lines[end_idx].end, path, new_value, &parsed)
+        {
+            return Ok(updated);
+        }
+    }
     let rendered = render_sequence_item_mapping(&parsed, dash_indent, eol)?;
     let replace_start = lines[start_idx].start;
     let replace_end = lines[end_idx].end;

@@ -357,3 +357,47 @@ fn invalid_pdu_length_still_tracks_mapped_elements_and_mapping_errors() {
         "duplicate mapping should still be reported on invalid-length PDU: {dup_problems:?}"
     );
 }
+
+fn save_mappings_and_check_text(source: &str, expected: &str) {
+    let dir = project(2, SPEED, source);
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(expected).unwrap();
+    let patch = arction_core::FieldPatch::set(["mappings"], &value["pdus"][0]["mappings"]).unwrap();
+    arction_core::patch_entity(dir.path(), "motion-data", &[patch]).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("pack/pdus.yml")).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn moving_an_inline_mapping_preserves_spacing_comments_and_key_order() {
+    let source = PDU.replace(
+        "element: velocity\n        start_bit: 0\n        byte_order: little_endian",
+        "{element: velocity, start_bit:  0, byte_order: little_endian} # velocity",
+    );
+    let expected = source
+        .replace("bit:  0", "bit:  8")
+        .replace("little_endian", "big_endian");
+    save_mappings_and_check_text(&source, &expected);
+}
+
+#[test]
+fn removing_one_opaque_mapping_preserves_the_other_occurrence_and_siblings() {
+    let source = PDU
+        .replace("length_bytes: 4", "length_bytes: 8")
+        .replace("velocity", "velocity # retain this comment");
+    let first = "      - interface: status\n        start_bit: 16 # first copy\n        byte_order: little_endian\n";
+    let second = "      - interface: status\n        start_bit: 24 # second copy\n        byte_order: big_endian\n";
+    let both = format!("{source}{first}{second}");
+    save_mappings_and_check_text(&both, &format!("{source}{second}"));
+    save_mappings_and_check_text(&both, &format!("{source}{first}"));
+}
+
+#[test]
+fn moving_an_inline_sequence_item_keeps_sibling_comments_and_flow_syntax() {
+    let source = format!(
+        "{}    mappings: [{{element: velocity, start_bit: 0, byte_order: little_endian}}, # measured\n               {{interface: status, start_bit: 16, byte_order: big_endian}}] # trailer\n",
+        PDU.split("    mappings:").next().unwrap()
+    );
+    save_mappings_and_check_text(&source, &source.replace("bit: 16", "bit: 24"));
+}

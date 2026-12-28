@@ -66,6 +66,8 @@ Rows and columns start at zero. Each row represents one byte, with bit 0 on the 
 
 The grid shows E2E followed by SecOC at the end of the PDU. Red cells mark conflicts. The preview checks the draft against the other PDUs in the project. **Save Layout** writes only the mappings and refreshes Problems and the linked YAML view. As in the property editor, you can save an incomplete layout and resolve remaining Problems later.
 
+If a mapping starts beyond the last byte, select its highlighted entry and click a valid starting cell to move it back. The editor checks the PDU again on disk before writing. If another editor changes, renames or removes it, your draft stays open and the save is blocked. Review the draft before discarding it and reopening the current PDU.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

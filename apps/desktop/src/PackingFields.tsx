@@ -1,4 +1,4 @@
-import type { PagesModelBundle } from "@arction/ui";
+import type { PagesModelBundle, SignalMapping } from "@arction/ui";
 
 type Row = Record<string, string>;
 
@@ -154,6 +154,20 @@ export function mappingTargets(model: PagesModelBundle, payloadBits = 0) {
   );
 }
 
+export function ByteOrderField({ value, onChange }: {
+  value: string;
+  onChange: (order: SignalMapping["byte_order"]) => void;
+}) {
+  return (
+    <label className="arction-authoring-field">Byte order
+      <select value={value} onChange={event => onChange(event.target.value as SignalMapping["byte_order"])}>
+        <option value="little_endian">Little endian</option>
+        <option value="big_endian">Big endian</option>
+      </select>
+    </label>
+  );
+}
+
 export function SignalMappingFields({ value, model, busy, onChange }: {
   value: string;
   model: PagesModelBundle;
@@ -186,12 +200,7 @@ export function SignalMappingFields({ value, model, busy, onChange }: {
               </select>
             </label>
             {rowInput(row, update, "start_bit", "Start bit", true)}
-            <label className="arction-authoring-field">Byte order
-              <select value={row.byte_order} onChange={event => update({ byte_order: event.target.value })}>
-                <option value="little_endian">Little endian</option>
-                <option value="big_endian">Big endian</option>
-              </select>
-            </label>
+            <ByteOrderField value={row.byte_order} onChange={byte_order => update({ byte_order })} />
             <button type="button" className="arction-desktop-btn arction-desktop-btn--danger arction-desktop-btn--sm"
               onClick={() => onChange(serializeRows(rows.filter((_, index) => i !== index)))}>
               Remove SignalMapping

@@ -260,6 +260,14 @@ pub trait WriteObserver {
 /// Atomically write `bytes` to `target` using a same-directory `.tmp` file and rename so readers
 /// never observe partial/truncated YAML files on disk.
 pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    atomic_write_checked(target, bytes, || Ok(()))
+}
+
+fn atomic_write_checked(
+    target: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -271,6 +279,7 @@ pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .tempfile_in(parent)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
+    check()?;
     tmp.persist(target).map_err(|err| err.error)?;
     Ok(())
 }
@@ -430,6 +439,23 @@ pub fn patch_entity_observed(
     patches: &[FieldPatch],
     observer: Option<&dyn WriteObserver>,
 ) -> Result<MutationOutcome, MutationError> {
+    patch_entity_with_pdu_guard(project_root, entity_id, patches, observer, None)
+}
+
+/// Original PDU and the source row of each draft mapping (None for additions).
+pub struct PduLayoutGuard<'a> {
+    pub original: &'a crate::model::Pdu,
+    pub mapping_rows: Option<&'a [Option<usize>]>,
+}
+
+/// Compare the editor's opening snapshot with the same YAML used for the patch.
+pub fn patch_entity_with_pdu_guard(
+    project_root: &Path,
+    entity_id: &str,
+    patches: &[FieldPatch],
+    observer: Option<&dyn WriteObserver>,
+    guard: Option<PduLayoutGuard<'_>>,
+) -> Result<MutationOutcome, MutationError> {
     if patches.is_empty() {
         return Err(MutationError::InvalidPatch {
             message: "at least one FieldPatch is required".to_string(),
@@ -481,6 +507,28 @@ pub fn patch_entity_observed(
         MutationError::IoError(format!("failed to read '{}': {err}", located.file))
     })?;
 
+    const CONFLICT: &str = "PDU changed on disk. Reopen Bit Layout to load the latest version.";
+    if let Some(expected) = &guard {
+        let mut file: crate::model::CommunicationFile = serde_yaml_ng::from_str(&original)
+            .map_err(|err| MutationError::SchemaValidationFailed {
+                file: located.file.clone(),
+                message: err.to_string(),
+            })?;
+        let actual = file
+            .pdus
+            .get_mut(located.index_in_file_section)
+            .ok_or_else(|| MutationError::InvalidPatch {
+                message: CONFLICT.into(),
+            })?;
+        // The desktop bundle includes the inherited producer domain.
+        actual.domain = project.signal_index().pdu_domain(actual).map(str::to_owned);
+        if actual != expected.original {
+            return Err(MutationError::InvalidPatch {
+                message: CONFLICT.into(),
+            });
+        }
+    }
+
     let mut current = original.clone();
     for patch in patches {
         let ordered_ports;
@@ -498,11 +546,12 @@ pub fn patch_entity_observed(
         // Repeated edits to the same field must instead apply to the intermediate document.
         if let ([key], Some(Value::Sequence(items))) = (patch.path.as_slice(), val_opt) {
             if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
+                let rows = guard.as_ref().and_then(|g| g.mapping_rows);
                 let old = located.record.to_raw_yaml_value()?;
                 if let Some(op) = old
                     .get(key)
                     .and_then(Value::as_sequence)
-                    .and_then(|previous| plan_incremental_sequence_diff(key, previous, items))
+                    .and_then(|previous| plan_incremental_sequence_diff(key, previous, items, rows))
                 {
                     apply_diff_ops(&mut current, section_key, located.index_in_file_section, [op])?;
                     continue;
@@ -534,7 +583,13 @@ pub fn patch_entity_observed(
         if let Some(observer) = observer {
             observer.before_write(&located.file, current.as_bytes());
         }
-        atomic_write_file(&abs_file, current.as_bytes()).map_err(|err| {
+        atomic_write_checked(&abs_file, current.as_bytes(), || {
+            if guard.is_some() && fs::read(&abs_file)? != original.as_bytes() {
+                return Err(std::io::Error::other(CONFLICT));
+            }
+            Ok(())
+        })
+        .map_err(|err| {
             MutationError::IoError(format!("failed to write '{}': {err}", located.file))
         })?;
     }

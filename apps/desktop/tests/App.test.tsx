@@ -644,3 +644,37 @@ it("groups project actions and governance creation in the header across diagram 
   fireEvent.change(header.getByLabelText("Create entity"), { target: { value: "team" } });
   expect(screen.getByRole("dialog", { name: "Create Team" })).toBeTruthy();
 });
+
+it("keeps a dirty layout open for explicit discard when its PDU disappears on reload", async () => {
+  const bundle = createDesktopFixtureBundle({ schema_version: 2 });
+  bundle.model.interfaces.push({
+    id: "stream", name: "Video", kind: "signal", consumers: [], source_file: "logical/video.yaml",
+    payload_bytes: 1,
+  });
+  bundle.model.pdus = [{
+    id: "pdu-stream", name: "Video PDU", length_kind: "fixed", length_bytes: 2,
+    source_file: "communication/video.yaml",
+    mappings: [{ interface: "stream", start_bit: 0, byte_order: "little_endian" }],
+  }];
+  const snapshot: DesktopProjectSnapshot = {
+    project_path: "/workspace/car", bundle, loaded_at_ms: 1,
+    git_status: { is_git_repo: false, branch: null, modified_files: 0, repo_root: null },
+  };
+  const { backend, emitReload } = createFakeBackend({ snapshot, initialPath: snapshot.project_path });
+  render(<App backend={backend} />);
+  const results = await screen.findByTestId("search-results");
+  fireEvent.click(within(results).getByText("pdu-stream"));
+  fireEvent.click(await screen.findByRole("button", { name: "Bit Layout…" }));
+  fireEvent.click(screen.getByLabelText("Byte 1, bit 0 · Free"));
+  await act(async () => emitReload({
+    kind: "reloaded", changed_paths: ["communication/video.yaml"],
+    snapshot: { ...snapshot, bundle: { ...bundle, model: { ...bundle.model, pdus: [] } } },
+  }));
+  const modal = within(screen.getByRole("dialog", { name: "Bit Layout" }));
+  expect(modal.getByRole("alert").textContent).toMatch(/removed or renamed/);
+  expect(modal.getByLabelText("Byte 1, bit 0 · stream")).toBeTruthy();
+  expect((modal.getByRole("button", { name: "Save Layout" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(modal.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(modal.getByRole("button", { name: "Discard Changes" }));
+  expect(screen.queryByRole("dialog", { name: "Bit Layout" })).toBeNull();
+});

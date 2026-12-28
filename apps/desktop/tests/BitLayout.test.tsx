@@ -5,11 +5,6 @@ import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { BitLayoutModal } from "../src/BitLayoutModal";
 
 afterEach(cleanup);
-// jsdom does not implement native dialog visibility.
-if (!HTMLDialogElement.prototype.showModal) {
-  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-  HTMLDialogElement.prototype.close = function () { this.open = false; };
-}
 
 function layout(length = 4, otherMappings: Pdu["mappings"] = [], mappings?: Pdu["mappings"],
   onSave: (items: Pdu["mappings"]) => Promise<void> = async () => {}) {
@@ -106,4 +101,26 @@ it("keeps unchanged YAML rows in place when replacing one target with another", 
   fireEvent.click(screen.getByLabelText("Byte 0, bit 0 · Free"));
   fireEvent.click(screen.getByRole("button", { name: "Save Layout" }));
   expect(saved[1]).toEqual({ element: "speed", start_bit: 4, byte_order: "little_endian" });
+});
+
+it("marks a mapping entirely past the grid and clears the warning after moving it back", () => {
+  render(layout(4, [], [{ element: "speed", start_bit: 32, byte_order: "little_endian" }]));
+  const speed = screen.getByRole("button", { name: /Speed/ });
+  expect(speed.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(/Beyond grid.*speed/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Byte 0, bit 0 · Free"));
+  expect(speed.getAttribute("aria-invalid")).toBe("false");
+  expect(screen.queryByText(/Beyond grid/)).toBeNull();
+});
+
+it("selects the surviving occurrence after removing a duplicate and retains sibling order", () => {
+  let saved: Pdu["mappings"] = [];
+  const gear = { element: "gear", start_bit: 16, byte_order: "little_endian" } as const;
+  const speed = { element: "speed", start_bit: 32, byte_order: "big_endian" } as const;
+  render(layout(8, [], [{ ...speed, start_bit: 0 }, gear, speed], async items => { saved = items; }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove mapping" }));
+  expect(screen.getByRole("button", { name: /Speed/ }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByLabelText("Byte 3, bit 0 · Free"));
+  fireEvent.click(screen.getByRole("button", { name: "Save Layout" }));
+  expect(saved).toEqual([gear, { ...speed, start_bit: 24 }]);
 });

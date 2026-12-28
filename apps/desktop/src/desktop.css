@@ -1706,6 +1706,12 @@
   color: #ffe4e6;
   border-color: #fb7185;
 }
+.bit-overflow {
+  border-top: 2px solid #fb7185;
+  color: #fda4af;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
 .bit-problems {
   color: #fda4af;
   font-size: 12px;

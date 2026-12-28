@@ -5,6 +5,7 @@ import type {
   ComputeResources,
   Problem,
   SignalMapping,
+  Pdu,
   EntityKind,
   EntityLayer,
   NetworkTopology,
@@ -194,6 +195,8 @@ export interface InitProjectResponse {
 export type IpcPatchOp = "set" | "remove";
 
 export interface IpcFieldPatch {
+  expected_pdu?: Pdu;
+  mapping_rows?: (number | null)[];
   path: string[];
   op: IpcPatchOp;
   value?: unknown;

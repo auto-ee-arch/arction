@@ -2518,3 +2518,91 @@ fn v2_layout_preview_reports_draft_problems_without_writing() {
     assert_eq!(preview[1]["entity_id"], "valid");
     assert_eq!(fs::read_to_string(file).unwrap(), source);
 }
+
+#[test]
+fn layout_save_rejects_external_changes_before_the_watcher_reloads() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::create_dir(tmp.path().join("communication")).unwrap();
+    let file = tmp.path().join("communication/status.yaml");
+    let source = "pdus:
+  - id: status
+    name: Status
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - interface: video
+        start_bit: 0
+        byte_order: little_endian
+";
+    fs::write(&file, source).unwrap();
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path":tmp.path()})).unwrap();
+    let original = &opened["bundle"]["model"]["pdus"][0];
+    let request = json!({"entityId":"status","patches":[{"path":["mappings"],"op":"set",
+        "expected_pdu":original,
+        "value":[{"interface":"video","start_bit":8,"byte_order":"little_endian"}]}]});
+    let external = source.replace("little_endian", "big_endian");
+    fs::write(&file, &external).unwrap();
+    let error = invoke_ipc(&webview, "patch_entity_fields", request.clone()).unwrap_err();
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("changed on disk"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), external);
+
+    fs::write(&file, source).unwrap();
+    invoke_ipc(&webview, "patch_entity_fields", request).unwrap();
+    assert_eq!(
+        fs::read_to_string(file).unwrap(),
+        source.replace("start_bit: 0", "start_bit: 8")
+    );
+}
+
+#[test]
+fn layout_preview_reports_duplicate_elements_from_either_participating_pdu() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        tmp.path().join("logical/speed.yaml"),
+        "interfaces:
+  - id: speed
+    name: Speed
+    kind: signal
+    payload_bytes: 1
+    rate_hz: 10
+    data_elements:
+      - {id: reading, name: Reading, type: uint, length_bits: 8}
+",
+    )
+    .unwrap();
+    fs::create_dir(tmp.path().join("communication")).unwrap();
+    fs::write(
+        tmp.path().join("communication/speed.yaml"),
+        "pdus:
+  - id: first
+    name: First
+    length_kind: fixed
+    length_bytes: 1
+    mappings: [{element: reading, start_bit: 0, byte_order: little_endian}]
+  - id: second
+    name: Second
+    length_kind: fixed
+    length_bytes: 1
+    mappings: [{element: reading, start_bit: 0, byte_order: little_endian}]
+",
+    )
+    .unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path":tmp.path()})).unwrap();
+    for id in ["first", "second"] {
+        let problems = invoke_ipc(&webview, "preview_pdu_layout", json!({
+            "entityId": id, "mappings": [{"element":"reading","start_bit":0,"byte_order":"little_endian"}]
+        })).unwrap();
+        assert_eq!(
+            problems[0]["code"], "duplicate_element_mapping",
+            "{id}: {problems}"
+        );
+        assert_eq!(problems[0]["entity_id"], id);
+    }
+}

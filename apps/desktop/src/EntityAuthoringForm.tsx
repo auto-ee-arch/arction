@@ -1,4 +1,4 @@
-import { BitLayoutModal } from "./BitLayoutModal";
+import type { LayoutSession } from "./BitLayoutModal";
 import { packingDraft } from "./PackingFields";
 import { formatBandwidthLimit, supportsV2Packing } from "@arction/ui";
 import { planRoute } from "./routePlanner";
@@ -25,7 +25,7 @@ import {
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
 import { collectDeleteImpact } from "./deleteImpact";
 import { findEntity } from "./entitySources";
-import type { DesktopBackend, IpcFieldPatch } from "./ipc";
+import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
 import { portOccupancy } from "./linkPorts";
 import { ManagePortsModal } from "./ManagePortsModal";
@@ -47,7 +47,7 @@ export interface EntityAuthoringFormProps {
   entityId: string;
   activePowerMode: string;
   busy?: boolean;
-  onPreviewLayout?: DesktopBackend["previewPduLayout"];
+  onOpenLayout?: (session: LayoutSession) => void;
   onPatchFields: (entityId: string, patches: IpcFieldPatch[]) => Promise<void>;
   onUpdatePartition: (
     nodeId: string,
@@ -163,7 +163,7 @@ function buildPatches(
 }
 
 export function EntityAuthoringForm({
-  model, entityId, activePowerMode, busy = false, onPatchFields, onPreviewLayout,
+  model, entityId, activePowerMode, busy = false, onPatchFields, onOpenLayout,
   onUpdatePartition, onSetPartitions, onDeleteEntity, onJumpToYaml,
 }: EntityAuthoringFormProps) {
   const entity = useMemo(() => findEntity(model, entityId), [model, entityId]);
@@ -198,7 +198,6 @@ export function EntityAuthoringForm({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [layoutOpen, setLayoutOpen] = useState(false);
   const [portsModalOpen, setPortsModalOpen] = useState(false);
   const [partitionsModalOpen, setPartitionsModalOpen] = useState(false);
 
@@ -379,6 +378,19 @@ export function EntityAuthoringForm({
     await submitDraft();
   };
 
+  async function persistModalChange(persist: () => Promise<void>) {
+    pendingOwnSaveRef.current = "all";
+    try {
+      await persist();
+      setDiskChangedNotice(false);
+      setSaveSyncSeq((seq) => seq + 1);
+      setSaveSuccess("Saved minimal YAML diff.");
+    } catch (err) {
+      pendingOwnSaveRef.current = "none";
+      throw err;
+    }
+  }
+
   const commitModalChange = async (options: {
     saveDirectly: boolean;
     unchanged: boolean;
@@ -387,22 +399,27 @@ export function EntityAuthoringForm({
   }) => {
     if (options.saveDirectly) {
       if (options.unchanged) return;
-      pendingOwnSaveRef.current = "all";
-      try {
-        await options.persist();
-        setDiskChangedNotice(false);
-        setSaveSyncSeq((seq) => seq + 1);
-        setSaveSuccess("Saved minimal YAML diff.");
-      } catch (err) {
-        pendingOwnSaveRef.current = "none";
-        throw err;
-      }
+      await persistModalChange(options.persist);
     } else {
       pendingOwnSaveRef.current = "none";
       options.stage();
       clearMessages();
     }
   };
+
+  function layoutSession(pdu: LayoutSession["pdu"]): LayoutSession {
+    return {
+      pdu,
+      onSave: (mappings, sourceRows) => persistModalChange(() => onPatchFields(entityId, [{
+        expected_pdu: pdu,
+        mapping_rows: sourceRows,
+        path: ["mappings"],
+        op: "set",
+        value: mappings.map(mapping =>
+          Object.fromEntries(Object.entries(mapping).filter(([, value]) => value != null))),
+      }])),
+    };
+  }
 
   return (
     <section
@@ -412,10 +429,10 @@ export function EntityAuthoringForm({
       <div className="arction-authoring-section__head">
         <h4>Edit {kind}</h4>
         <div className="arction-authoring-section__quick-actions">
-          {pdu && (
+          {pdu && onOpenLayout && (
             <button type="button" className="arction-desktop-btn arction-desktop-btn--sm"
               disabled={busy || isDirty} title={isDirty ? "Save or reset property changes first" : undefined}
-              onClick={() => setLayoutOpen(true)}>
+              onClick={() => onOpenLayout(layoutSession(pdu))}>
               Bit Layout…
             </button>
           )}
@@ -440,21 +457,6 @@ export function EntityAuthoringForm({
           )}
         </div>
       </div>
-
-      {pdu && layoutOpen && (
-        <BitLayoutModal pdu={pdu} model={model} busy={busy} onPreview={onPreviewLayout}
-          onClose={() => setLayoutOpen(false)}
-          onSave={mappings => commitModalChange({
-            saveDirectly: !isDirty,
-            unchanged: false,
-            persist: () => onPatchFields(entityId, [{
-              path: ["mappings"], op: "set", value: mappings.map(mapping =>
-                Object.fromEntries(Object.entries(mapping).filter(([, value]) => value != null))),
-            }]),
-            stage: () => setDraft({ ...draft, mappings: packingDraft(mappings) }),
-          })}
-        />
-      )}
 
       {confirming && deleteImpact && (
         <DeleteConfirmationDialog

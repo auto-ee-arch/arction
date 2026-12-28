@@ -11,6 +11,7 @@ import { createActionsByView, resolveCanvasConnectDraft } from "./canvasConnect"
 import { DesktopEmptyState } from "./DesktopEmptyState";
 import { DesktopNoticeBanner } from "./DesktopNoticeBanner";
 import { DesktopStatusBar } from "./DesktopStatusBar";
+import { BitLayoutModal, type LayoutSession } from "./BitLayoutModal";
 import { EntityAuthoringForm } from "./EntityAuthoringForm";
 import { ImpactPreview } from "./ImpactPreview";
 import { createTauriBackend, type DesktopBackend } from "./ipc";
@@ -47,6 +48,7 @@ export function App({ backend }: AppProps) {
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
+  const [layout, setLayout] = useState<LayoutSession | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [locateRequest, setLocateRequest] = useState<{id: string}>();
@@ -61,6 +63,7 @@ export function App({ backend }: AppProps) {
       setSelectedEntityId(null);
       setSelectedPowerMode(null);
       setEntityDraft(null);
+      setLayout(null);
       setYamlJumpRequest(0);
       setProblemsRevealRequest(0);
       setSetupGuideOpen(
@@ -203,7 +206,7 @@ export function App({ backend }: AppProps) {
         entityId={ctx.entityId}
         activePowerMode={ctx.activePowerMode}
         busy={authoringBusy}
-        onPreviewLayout={resolvedBackend.previewPduLayout}
+        onOpenLayout={setLayout}
         onPatchFields={handlePatchFields}
         onUpdatePartition={handleUpdatePartition}
         onSetPartitions={handleSetPartitions}
@@ -213,7 +216,6 @@ export function App({ backend }: AppProps) {
     ),
     [
       authoringBusy,
-      resolvedBackend,
       handlePatchFields,
       handleUpdatePartition,
       handleSetPartitions,
@@ -276,6 +278,8 @@ export function App({ backend }: AppProps) {
       )}
     </>
   );
+
+  const currentPdu = layout && snapshot?.bundle.model.pdus?.find(pdu => pdu.id === layout.pdu.id);
 
   return (
     <>
@@ -362,6 +366,17 @@ export function App({ backend }: AppProps) {
         }
         onCanvasConnect={handleCanvasConnect}
       />
+      {snapshot && layout && (
+        <BitLayoutModal
+          pdu={currentPdu ?? layout.pdu}
+          missing={!currentPdu}
+          model={snapshot.bundle}
+          busy={authoringBusy}
+          onPreview={resolvedBackend.previewPduLayout}
+          onSave={layout.onSave}
+          onClose={() => setLayout(null)}
+        />
+      )}
       {snapshot && previewOpen && (
         <ImpactPreview
           key={snapshot.project_path}

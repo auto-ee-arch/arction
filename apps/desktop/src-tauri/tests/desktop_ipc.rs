@@ -2706,3 +2706,118 @@ fn deleting_first_duplicate_lin_slot_via_ipc_preserves_surviving_comment() {
     assert!(!updated.contains("# first slot"), "{updated}");
     assert!(updated.contains("# second slot"), "{updated}");
 }
+
+#[test]
+fn socket_connection_and_vlan_subnet_crud_preserves_comments_and_refreshes_bundle() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        tmp.path().join("physical/networks/eth.yaml"),
+        r#"networks:
+  # Backbone comment
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - id: 10
+          name: ADAS # keep vlan comment
+"#,
+    )
+    .unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+
+    // Patch VLAN subnet on Ethernet Network while preserving sibling comments
+    let patched_net = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "net-eth",
+            "patches": [{
+                "path": ["ethernet"],
+                "op": "set",
+                "value": {
+                    "vlans": [{"id": 10, "name": "ADAS", "subnet": "10.10.0.0/24"}],
+                    "queues": []
+                }
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        patched_net["snapshot"]["bundle"]["model"]["networks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == "net-eth")
+            .unwrap()["ethernet"]["vlans"][0]["subnet"],
+        "10.10.0.0/24"
+    );
+    let eth_yaml = fs::read_to_string(tmp.path().join("physical/networks/eth.yaml")).unwrap();
+    assert!(eth_yaml.contains("# Backbone comment"), "{eth_yaml}");
+    assert!(eth_yaml.contains("# keep vlan comment"), "{eth_yaml}");
+    assert!(eth_yaml.contains("subnet: 10.10.0.0/24"), "{eth_yaml}");
+    assert!(!eth_yaml.contains("queues: []"), "{eth_yaml}");
+
+    // Create, edit, and delete SocketConnection over IPC
+    let created = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "socket_connection",
+            "data": {
+                "id": "sock-cam",
+                "name": "Camera UDP",
+                "protocol": "udp",
+                "network": "net-eth",
+                "vlan_id": 10,
+                "pdus": ["temperature"],
+                "provider": {"node": "node-a", "ip": "10.10.0.10", "l4_port": "dynamic"},
+                "consumers": [{"node": "node-b", "ip": "10.10.0.20", "l4_port": 5000}]
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        created["snapshot"]["bundle"]["model"]["socket_connections"][0]["id"],
+        "sock-cam"
+    );
+    let sock_file = tmp
+        .path()
+        .join(created["outcome"]["file"].as_str().unwrap());
+    let commented = fs::read_to_string(&sock_file)
+        .unwrap()
+        .replace("name: Camera UDP", "name: Camera UDP # camera stream");
+    fs::write(&sock_file, &commented).unwrap();
+
+    let updated = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "sock-cam",
+            "patches": [{
+                "path": ["priority"],
+                "op": "set",
+                "value": 6
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        updated["snapshot"]["bundle"]["model"]["socket_connections"][0]["priority"],
+        6
+    );
+    let after_patch = fs::read_to_string(&sock_file).unwrap();
+    assert!(after_patch.contains("# camera stream"), "{after_patch}");
+    assert!(after_patch.contains("priority: 6"), "{after_patch}");
+
+    let deleted = invoke_ipc(&webview, "delete_entity", json!({"entityId": "sock-cam"})).unwrap();
+    assert_eq!(
+        deleted["snapshot"]["bundle"]["model"]["socket_connections"],
+        json!([])
+    );
+}

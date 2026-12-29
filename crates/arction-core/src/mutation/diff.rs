@@ -12,7 +12,7 @@ pub(super) enum DiffOp {
         value: Option<Value>,
     },
     NestedSeqIncremental {
-        seq_field: String,
+        seq_path: Vec<String>,
         delete_indices_desc: Vec<usize>,
         item_field_edits: Vec<(usize, Vec<String>, Option<Value>)>,
         append_items: Vec<Value>,
@@ -115,7 +115,7 @@ pub(super) fn apply_diff_ops(
                     .map_err(|message| MutationError::InvalidPatch { message })?;
             }
             DiffOp::NestedSeqIncremental {
-                seq_field,
+                seq_path,
                 delete_indices_desc,
                 item_field_edits,
                 append_items,
@@ -129,7 +129,7 @@ pub(super) fn apply_diff_ops(
                         &candidate,
                         section_key,
                         item_index,
-                        &seq_field,
+                        &seq_path,
                         idx,
                     ) {
                         Ok(Some(updated)) => candidate = updated,
@@ -146,7 +146,7 @@ pub(super) fn apply_diff_ops(
                             &candidate,
                             section_key,
                             item_index,
-                            &seq_field,
+                            &seq_path,
                             nested_index,
                             &sub_path,
                             value.as_ref(),
@@ -166,7 +166,7 @@ pub(super) fn apply_diff_ops(
                             &candidate,
                             section_key,
                             item_index,
-                            &seq_field,
+                            &seq_path,
                             &item,
                         ) {
                             Ok(Some(updated)) => candidate = updated,
@@ -185,7 +185,7 @@ pub(super) fn apply_diff_ops(
                         src,
                         section_key,
                         item_index,
-                        &[seq_field],
+                        &seq_path,
                         Some(&fallback_value),
                     )
                     .map_err(|message| MutationError::InvalidPatch { message })?;
@@ -206,7 +206,7 @@ fn is_empty_container(val: &Value) -> bool {
     }
 }
 
-fn collect_mapping_diff_ops(
+pub(super) fn collect_mapping_diff_ops(
     old_map: &serde_yaml_ng::Mapping,
     new_map: &serde_yaml_ng::Mapping,
     prefix: Vec<String>,
@@ -277,8 +277,9 @@ fn collect_mapping_diff_ops(
                             ops.push(DiffOp::TopLevel { path, value: None });
                             continue;
                         }
-                        if prefix.is_empty() && !os.is_empty() {
-                            if let Some(inc_op) = plan_incremental_sequence_diff(ks, os, ns, None) {
+                        if !os.is_empty() {
+                            if let Some(inc_op) = plan_incremental_sequence_diff(&path, os, ns, None)
+                            {
                                 ops.push(inc_op);
                                 continue;
                             }
@@ -300,15 +301,16 @@ fn collect_mapping_diff_ops(
     }
 }
 
-/// Plan an incremental (delete-removed / patch-modified / append-new) edit for a top-level
-/// sequence field (`partitions`, `ports`, `consumers`, `targets`, `path`) so untouched sibling
-/// items keep their comments and formatting.
+/// Plan an incremental (delete-removed / patch-modified / append-new) edit for a sequence field
+/// (e.g., `partitions`, `ports`, `consumers`, `targets`, `path`, `ethernet.vlans`) so untouched
+/// sibling items keep their comments and formatting.
 pub(super) fn plan_incremental_sequence_diff(
-    seq_field: &str,
+    seq_path: &[String],
     old_seq: &[Value],
     new_seq: &[Value],
     mapping_rows: Option<&[Option<usize>]>,
 ) -> Option<DiffOp> {
+    let seq_field = seq_path.last().map(String::as_str).unwrap_or("");
     let fallback_value = prune_empty_defaults(Value::Sequence(new_seq.to_vec()));
 
     // A rename or retarget edits a row in place. Insertions and deletions
@@ -393,7 +395,7 @@ pub(super) fn plan_incremental_sequence_diff(
             .collect();
 
         return Some(DiffOp::NestedSeqIncremental {
-            seq_field: seq_field.to_string(),
+            seq_path: seq_path.to_vec(),
             delete_indices_desc,
             item_field_edits,
             append_items,
@@ -435,7 +437,7 @@ pub(super) fn plan_incremental_sequence_diff(
         let append_items: Vec<Value> = new_seq[new_cursor..].to_vec();
 
         return Some(DiffOp::NestedSeqIncremental {
-            seq_field: seq_field.to_string(),
+            seq_path: seq_path.to_vec(),
             delete_indices_desc,
             item_field_edits: Vec::new(),
             append_items,
@@ -506,13 +508,15 @@ fn extract_unique_mapping_ids(seq: &[Value]) -> Option<Vec<String>> {
         let Value::Mapping(map) = item else {
             return None;
         };
-        let Some(Value::String(id)) = map.get("id") else {
-            return None;
+        let id = match map.get("id") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => return None,
         };
         if !seen.insert(id.clone()) {
             return None;
         }
-        ids.push(id.clone());
+        ids.push(id);
     }
     Some(ids)
 }

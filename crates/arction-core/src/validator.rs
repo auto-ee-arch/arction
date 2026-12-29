@@ -17,6 +17,7 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
     "interface_no_consumers",
     "unattached_network",
     "partially_packed",
+    "udp_fragmentation",
     "network_budget_warning",
     "network_budget_exceeded",
     "link_budget_warning",
@@ -403,6 +404,13 @@ fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Proble
             |p| &p.name,
             problems,
         );
+        check_slice_names(
+            &project.socket_connections,
+            "SocketConnection",
+            |p| &p.id,
+            |p| &p.name,
+            problems,
+        );
     }
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = ProblemSite::from_sourced(s);
@@ -574,6 +582,29 @@ fn validate_numeric_fields(
                     format!("VLAN {} is already defined on this Network", v.id)
                 } else if v.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
                     format!("VLAN {} name cannot be blank", v.id)
+                } else if let Some(raw_subnet) = v.subnet.as_deref() {
+                    if !project.manifest.supports_v2_packing() {
+                        problems.push(Problem {
+                            code: "requires_schema_v2".into(),
+                            severity: Severity::Error,
+                            message: format!(
+                                "Network '{}' VLAN {} 'subnet' requires schema_version: 2 in arction.yaml",
+                                n.id, v.id
+                            ),
+                            file: Some(site.file.into()),
+                            line: site.line,
+                            entity_id: Some(n.id.clone()),
+                        });
+                        continue;
+                    }
+                    match crate::addressing::IpCidr::parse(raw_subnet) {
+                        Err(err) => format!("VLAN {}: {err}", v.id),
+                        Ok(cidr) if cidr.is_multicast() => format!(
+                            "VLAN {} subnet '{raw_subnet}' cannot be a multicast range",
+                            v.id
+                        ),
+                        Ok(_) => continue,
+                    }
                 } else {
                     continue;
                 };
@@ -1031,6 +1062,13 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
             &mut seen,
             problems,
         );
+        register_slice_ids(
+            &project.socket_connections,
+            "SocketConnection",
+            |p| &p.id,
+            &mut seen,
+            problems,
+        );
         for s in &project.interfaces {
             for e in &s.item.data_elements {
                 let site = ProblemSite::new(&s.file, e.source_span.map(|sp| sp.start_line));
@@ -1232,6 +1270,17 @@ fn validate_references(
                 &p.item.id,
                 p.item.owner.as_deref(),
                 p.item.domain.as_deref(),
+            );
+        }
+        for s in &project.socket_connections {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(s),
+                &s.item.id,
+                s.item.owner.as_deref(),
+                None,
             );
         }
     }

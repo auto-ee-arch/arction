@@ -1,7 +1,16 @@
 import { portCatalog } from "./linkPorts";
-import type { CanFd, Ethernet, PagesModelBundle, LinkEthernet, PortEthernet } from "@arction/ui";
+import {
+  isMulticastIp,
+  parseCidr,
+  supportsV2Packing,
+  type CanFd,
+  type Ethernet,
+  type PagesModelBundle,
+  type LinkEthernet,
+  type PortEthernet,
+} from "@arction/ui";
 
-type Row = { id: string | number; name?: string; vlan_id?: string | number | null };
+type Row = { id: string | number; name?: string; subnet?: string | null; vlan_id?: string | number | null };
 type EthernetDraft = Omit<PortEthernet & LinkEthernet, "queues"> & { vlans?: Row[]; queues?: Row[] };
 type Scope = "network" | "port" | "link";
 type CanDraft = Partial<Record<keyof CanFd, string | number>>;
@@ -32,7 +41,22 @@ export function parseProtocol(key: string, raw: string, scope: Scope = "network"
       seen.add(id);
       const vlan = row.vlan_id;
       const name = row.name?.trim();
-      return {id, ...(name ? {name} : {}), ...(vlan == null || vlan === "" ? {} : { vlan_id: Number(vlan) })};
+      const subnet = !queue ? row.subnet?.trim() : undefined;
+      if (subnet) {
+        const parsed = parseCidr(subnet);
+        if (!parsed) {
+          throw new Error(`VLAN ${id} subnet '${subnet}' must be a valid CIDR (e.g. 10.10.0.0/24).`);
+        }
+        if (isMulticastIp(parsed.ip.normalized)) {
+          throw new Error(`VLAN ${id} subnet '${subnet}' cannot be a multicast range.`);
+        }
+      }
+      return {
+        id,
+        ...(name ? { name } : {}),
+        ...(subnet ? { subnet } : {}),
+        ...(vlan == null || vlan === "" ? {} : { vlan_id: Number(vlan) }),
+      };
     });
   }
   const vlans = rows(eth.vlans);
@@ -199,6 +223,10 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
           <label>{title} {key === "vlans" ? "ID" : "PCP"}<input type="number" value={row.id}
             onChange={e => change({id:e.target.value})} /></label>
           <label>{title} Name<input value={row.name ?? ""} onChange={e => change({name:e.target.value})}/></label>
+          {key === "vlans" && (supportsV2Packing(model?.schema_version) || Boolean(row.subnet)) && (
+            <label>{title} Subnet (CIDR)<input placeholder="10.10.0.0/24" value={row.subnet ?? ""}
+              onChange={e => change({subnet:e.target.value})} /></label>
+          )}
           {key === "queues" && <label>{title} VLAN<select value={row.vlan_id ?? ""}
             onChange={e => change({vlan_id:e.target.value})}>
             <option value="">Any</option>

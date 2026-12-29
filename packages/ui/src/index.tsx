@@ -18,6 +18,7 @@ import "./styles.css";
 
 export * from "./types";
 export * from "./busProtocol";
+export * from "./ipAddressing";
 export * from "./vlan";
 export * from "./format";
 export * from "./search";
@@ -506,6 +507,7 @@ export function ArctionShell({
               onLocate={(id, target) => {
                 const kind = entityIndex.find(e => e.id === id)?.kind;
                 setActiveView(target ?? (kind === "PowerChannel" || kind === "PowerRail" ? "power" :
+                  kind === "Frame" || kind === "ScheduleTable" || kind === "SocketConnection" ? "matrix" :
                   kind === "ComputePartition" || kind === "FunctionAllocation" || kind === "InterfaceRoute" ? "allocation" :
                   kind === "LogicalFunction" || kind === "Interface" || kind === "DataElement" || kind === "Domain" ? "logical" : "communication"));
                 locateOnCanvas(id);
@@ -556,6 +558,13 @@ export function ArctionShell({
             <>
               {model.model.nodes.length} Nodes ·{" "}
               {model.model.function_allocations.length} Allocations
+            </>
+          )}
+          {activeView === "matrix" && (
+            <>
+              {(model.model.frames ?? []).length} Frames ·{" "}
+              {(model.model.schedule_tables ?? []).length} ScheduleTables ·{" "}
+              {(model.model.socket_connections ?? []).length} SocketConnections
             </>
           )}
         </span>

@@ -15,8 +15,8 @@ use crate::model::{
 use crate::yaml_cst::extract_section_item_spans;
 use crate::yaml_edit::{append_section_item, apply_entity_field_edit, delete_section_item};
 use diff::{
-    apply_diff_ops, apply_minimal_mapping_diff, order_port_fields, plan_incremental_sequence_diff,
-    prune_null_values,
+    apply_diff_ops, apply_minimal_mapping_diff, collect_mapping_diff_ops, order_port_fields,
+    plan_incremental_sequence_diff, prune_null_values,
 };
 use paths::{validate_target_file_matches_layer, validate_target_file_path};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,7 @@ pub enum EntityRecord {
     Pdu(crate::model::Pdu),
     Frame(crate::model::Frame),
     ScheduleTable(crate::model::ScheduleTable),
+    SocketConnection(crate::model::SocketConnection),
     Node(Node),
     Network(Network),
     Link(Link),
@@ -58,6 +59,7 @@ impl EntityRecord {
             Self::Pdu(v) => &v.id,
             Self::Frame(v) => &v.id,
             Self::ScheduleTable(v) => &v.id,
+            Self::SocketConnection(v) => &v.id,
             Self::Node(v) => &v.id,
             Self::Network(v) => &v.id,
             Self::Link(v) => &v.id,
@@ -77,6 +79,7 @@ impl EntityRecord {
             Self::Pdu(_) => EntityKind::Pdu,
             Self::Frame(_) => EntityKind::Frame,
             Self::ScheduleTable(_) => EntityKind::ScheduleTable,
+            Self::SocketConnection(_) => EntityKind::SocketConnection,
             Self::Node(_) => EntityKind::Node,
             Self::Network(_) => EntityKind::Network,
             Self::Link(_) => EntityKind::Link,
@@ -100,6 +103,7 @@ impl EntityRecord {
             Self::Pdu(v) => serde_yaml_ng::to_value(v),
             Self::Frame(v) => serde_yaml_ng::to_value(v),
             Self::ScheduleTable(v) => serde_yaml_ng::to_value(v),
+            Self::SocketConnection(v) => serde_yaml_ng::to_value(v),
             Self::Node(v) => serde_yaml_ng::to_value(v),
             Self::Network(v) => serde_yaml_ng::to_value(v),
             Self::Link(v) => serde_yaml_ng::to_value(v),
@@ -558,8 +562,9 @@ pub fn patch_entity_with_pdu_guard(
             PatchOp::Set(v) => Some(v),
             PatchOp::Remove => None,
         };
-        // A single list patch can use the same sibling-preserving edits as update_entity.
-        // Repeated edits to the same field must instead apply to the intermediate document.
+        // A single list or mapping patch can use the same sibling-preserving edits as
+        // update_entity. Repeated edits to the same field must instead apply to the intermediate
+        // document.
         if let ([key], Some(Value::Sequence(items))) = (patch.path.as_slice(), val_opt) {
             if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
                 let rows = patch
@@ -570,9 +575,22 @@ pub fn patch_entity_with_pdu_guard(
                 if let Some(op) = old
                     .get(key)
                     .and_then(Value::as_sequence)
-                    .and_then(|previous| plan_incremental_sequence_diff(key, previous, items, rows))
+                    .and_then(|previous| {
+                        plan_incremental_sequence_diff(&patch.path, previous, items, rows)
+                    })
                 {
                     apply_diff_ops(&mut current, section_key, located.index_in_file_section, [op])?;
+                    continue;
+                }
+            }
+        }
+        if let ([key], Some(Value::Mapping(new_map))) = (patch.path.as_slice(), val_opt) {
+            if patches.iter().filter(|p| p.path.first() == Some(key)).count() == 1 {
+                let old = located.record.to_raw_yaml_value()?;
+                if let Some(Value::Mapping(old_map)) = old.get(key) {
+                    let mut ops = Vec::new();
+                    collect_mapping_diff_ops(old_map, new_map, vec![key.clone()], &mut ops);
+                    apply_diff_ops(&mut current, section_key, located.index_in_file_section, ops)?;
                     continue;
                 }
             }

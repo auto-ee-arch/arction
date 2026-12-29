@@ -3,8 +3,8 @@ use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
 use crate::loader::{check_loaded_project, load_project_with_layout_error};
 use crate::model::{
-    Domain, EntityKind, EntityLayer, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
+    Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface, InterfaceRoute,
+    Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
     SourceSpan, Sourced, Team,
 };
 use flate2::read::GzDecoder;
@@ -93,6 +93,8 @@ pub struct BundleModel {
     pub frames: Vec<BundleOwnedEntity<crate::model::Frame>>,
     #[serde(default)]
     pub schedule_tables: Vec<BundleOwnedEntity<crate::model::ScheduleTable>>,
+    #[serde(default)]
+    pub socket_connections: Vec<BundleOwnedEntity<crate::model::SocketConnection>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -763,6 +765,11 @@ fn build_bundle_model(
         pdus,
         frames: build_owned_list(&project.frames, resolved_owners, |f| &f.id),
         schedule_tables: build_owned_list(&project.schedule_tables, resolved_owners, |t| &t.id),
+        socket_connections: build_owned_list(
+            &project.socket_connections,
+            resolved_owners,
+            |s| &s.id,
+        ),
         nodes: build_owned_list(&project.nodes, resolved_owners, |n| &n.id),
         networks,
         links: build_owned_list(&project.links, resolved_owners, |l| &l.id),
@@ -902,24 +909,93 @@ fn build_traceability_index(
         tb.register(&s.item.id, EntityKind::InterfaceRoute);
     }
 
+    // Bottom-up communication carrier dependencies (ADR 0016):
+    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> Interface
     let signals = project.signal_index();
     for pdu in &project.pdus {
         tb.register(&pdu.item.id, EntityKind::Pdu);
         for mapping in &pdu.item.mappings {
             if let Some(target) = signals.resolve(mapping) {
-                tb.add_directed(&target.signal.id, &pdu.item.id);
+                tb.add_directed(&pdu.item.id, &target.signal.id);
             }
         }
     }
     for f in &project.frames {
         tb.register(&f.item.id, EntityKind::Frame);
-        tb.add_directed(&f.item.pdu, &f.item.id);
-        tb.add_directed(&f.item.id, &f.item.network);
+        tb.add_directed(&f.item.network, &f.item.id);
+        tb.add_directed(&f.item.id, &f.item.pdu);
+        let sender = match &f.item.fields {
+            FrameFields::Can { transmitter, .. } => transmitter.as_str(),
+            FrameFields::Lin { publisher, .. } => publisher.as_str(),
+        };
+        tb.add_related(&f.item.id, sender);
     }
     for t in &project.schedule_tables {
         tb.register(&t.item.id, EntityKind::ScheduleTable);
+        tb.add_directed(&t.item.network, &t.item.id);
         for slot in &t.item.slots {
-            tb.add_directed(&slot.frame, &t.item.id);
+            tb.add_directed(&t.item.id, &slot.frame);
+        }
+    }
+    let eth_nets: BTreeSet<&str> = project
+        .networks
+        .iter()
+        .filter(|n| n.item.is_ethernet())
+        .map(|n| n.item.id.as_str())
+        .collect();
+    let pdu_by_id: BTreeMap<&str, &crate::model::Pdu> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+    for sc in &project.socket_connections {
+        tb.register(&sc.item.id, EntityKind::SocketConnection);
+        if let Some(net_id) = sc.item.network.as_deref() {
+            tb.add_directed(net_id, &sc.item.id);
+        } else {
+            let mut carrier_nets = BTreeSet::new();
+            for pdu_id in &sc.item.pdus {
+                if let Some(pdu) = pdu_by_id.get(pdu_id.as_str()) {
+                    for signal in signals.pdu_interfaces(pdu) {
+                        if let Some(route) = budgets.network.routes.get(&signal.id) {
+                            for net_id in &route.traversed_networks {
+                                if eth_nets.contains(net_id.as_str()) {
+                                    carrier_nets.insert(net_id.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if carrier_nets.is_empty() {
+                if let Some(vid) = sc.item.vlan_id {
+                    let matches: Vec<&str> = project
+                        .networks
+                        .iter()
+                        .filter(|n| {
+                            n.item.is_ethernet()
+                                && n.item
+                                    .ethernet
+                                    .as_ref()
+                                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
+                        })
+                        .map(|n| n.item.id.as_str())
+                        .collect();
+                    if matches.len() == 1 {
+                        carrier_nets.insert(matches[0]);
+                    }
+                }
+            }
+            for net_id in carrier_nets {
+                tb.add_directed(net_id, &sc.item.id);
+            }
+        }
+        for pdu_id in &sc.item.pdus {
+            tb.add_directed(&sc.item.id, pdu_id);
+        }
+        tb.add_related(&sc.item.id, &sc.item.provider.node);
+        for consumer in &sc.item.consumers {
+            tb.add_related(&sc.item.id, &consumer.node);
         }
     }
 

@@ -222,6 +222,12 @@
                   "name": {
                     "pattern": "\\S",
                     "type": "string"
+                  },
+                  "subnet": {
+                    "description": "Optional CIDR subnet declared for this Ethernet VLAN (e.g. 10.10.0.0/24).",
+                    "minLength": 1,
+                    "pattern": "\\S",
+                    "type": "string"
                   }
                 },
                 "required": [

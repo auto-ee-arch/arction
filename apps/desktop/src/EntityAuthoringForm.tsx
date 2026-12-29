@@ -5,8 +5,9 @@ import { planRoute } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
-  SearchableEntityKind,
   PagesModelBundle,
+  SearchableEntityKind,
+  SocketEndpoint,
 } from "@arction/ui";
 import {
   Fields,
@@ -25,6 +26,7 @@ import {
 import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
 import { collectDeleteImpact } from "./deleteImpact";
 import { encodeSlots, parseSlotRows } from "./ScheduleSlots";
+import { encodeConsumers, encodeEndpoint } from "./SocketEndpoints";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
@@ -70,6 +72,7 @@ const deletable = new Set<SearchableEntityKind>([
   "PDU",
   "Frame",
   "ScheduleTable",
+  "SocketConnection",
   "Node",
   "Network",
   "Link",
@@ -79,13 +82,18 @@ const deletable = new Set<SearchableEntityKind>([
   "InterfaceRoute",
 ]);
 
-function asValues(item: object, version?: number): Values {
+function asValues(item: object, version?: number, kind?: SearchableEntityKind): Values {
   const values: Values = {};
   function visit(obj: object, prefix: string) {
     for (const [key, value] of Object.entries(obj)) {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
       if (key === "mappings" || key === "data_elements") values[key] = packingDraft(value);
       else if (key === "slots" && Array.isArray(value)) values[key] = encodeSlots(value);
+      else if (kind === "SocketConnection" && key === "provider" && typeof value === "object") {
+        values[key] = encodeEndpoint(value as SocketEndpoint);
+      } else if (kind === "SocketConnection" && key === "consumers" && Array.isArray(value)) {
+        values[key] = encodeConsumers(value as SocketEndpoint[]);
+      }
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
@@ -126,6 +134,9 @@ function buildPatches(
     for (const key of ["publisher","frame_id","can_id","id_format","fd","brs","cycle_ms","send_type","transmitter"]) {
       if (initial[key] != null && !fields.some(f => f.key === key)) patches.push({path:[key],op:"remove"});
     }
+  }
+  if (kind === "SocketConnection" && values.protocol !== "tcp" && initial.protocol === "tcp") {
+    patches.push({ path: ["tcp"], op: "remove" });
   }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {
     const previous = initial.length_kind === "fixed" ? "length_bytes" : "max_length_bytes";
@@ -182,7 +193,11 @@ export function EntityAuthoringForm({
   const initial = useMemo(() => ({
     values: entity?.kind === "DataElement"
       ? { data_elements: packingDraft([entity.item]) }
-      : asValues(inherited ? { ...entity.item, network: null } : entity?.item ?? {}, model.schema_version),
+      : asValues(
+          inherited ? { ...entity.item, network: null } : entity?.item ?? {},
+          model.schema_version,
+          entity?.kind,
+        ),
     ports: entity?.kind === "Node" && "ports" in entity.item
       ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
       : [],

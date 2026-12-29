@@ -420,7 +420,8 @@ where
             | EntityKind::Domain
             | EntityKind::Pdu
             | EntityKind::Frame
-            | EntityKind::ScheduleTable => {}
+            | EntityKind::ScheduleTable
+            | EntityKind::SocketConnection => {}
         }
     }
 }

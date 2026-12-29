@@ -885,4 +885,330 @@ nodes:
     },
     60_000,
   );
+
+  it("renders the Socket (UDP/TCP) Matrix tab with dynamic, multicast, TCP metadata, and read-only YAML jump", async () => {
+    const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-sockets-pages-"));
+    try {
+      fs.cpSync(zonalVehicle, tmpProject, {
+        recursive: true,
+        filter: (src) => !src.includes(`${path.sep}.git`),
+      });
+      const backbonePath = path.join(tmpProject, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        backbonePath,
+        fs
+          .readFileSync(backbonePath, "utf-8")
+          .replace("{id: 10, name: ADAS}", "{id: 10, name: ADAS, subnet: 10.10.0.0/24}"),
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "communication/sockets.yaml"),
+        `socket_connections:
+  - id: sock-cam-udp
+    name: Camera Stream UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-camera-video]
+    provider: {node: node-front-camera, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 239.10.0.1, l4_port: 5000}
+  - id: sock-ctrl-tcp
+    name: Motion Control TCP
+    protocol: tcp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus: [pdu-motion-request]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+`,
+      );
+      await withServedPagesSite(
+        {
+          browser,
+          cliBin,
+          sourceProjectDir: tmpProject,
+          tmpPrefix: "arction-sockets-site-",
+          layoutYaml: "view: communication\nnodes: {}\n",
+        },
+        async ({ page, outboundRequests, pageErrors }) => {
+          await page.getByRole("tab", { name: "Communication Matrix" }).click();
+          await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
+
+          const table = page.getByRole("table", { name: "SocketConnections" });
+          await table.waitFor();
+          const headers = await table.getByRole("columnheader").allTextContents();
+          expect(headers.some((h) => /segment/i.test(h))).toBe(false);
+
+          const udpRow = table.getByRole("row", { name: /Camera Stream UDP/ });
+          const udpText = await udpRow.textContent();
+          expect(udpText).toContain("UDP");
+          expect(udpText).toContain("dynamic");
+          expect(udpText).toContain("multicast");
+          expect(udpText).toContain("10.10.0.0/24");
+
+          const tcpRow = table.getByRole("row", { name: /Motion Control TCP/ });
+          const tcpText = await tcpRow.textContent();
+          expect(tcpText).toContain("TCP");
+          expect(tcpText).toContain("server");
+          expect(tcpText).toContain("persistent");
+
+          await udpRow.click();
+          const inspector = page.getByTestId("entity-inspector");
+          expect(await inspector.textContent()).toContain("SocketConnection");
+          expect(await inspector.textContent()).toContain("communication/sockets.yaml");
+          const yamlPane = page.getByTestId("readonly-yaml-pane");
+          await yamlPane.waitFor();
+          expect(await yamlPane.textContent()).toContain("id: sock-cam-udp");
+          expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
+          expect(outboundRequests).toEqual([]);
+          expect(pageErrors).toEqual([]);
+        },
+      );
+    } finally {
+      fs.rmSync(tmpProject, { recursive: true, force: true });
+    }
+  });
+
+  it("highlights focused communication paths and separates direct vs transitive traceability in Inspector", async () => {
+    const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-comm-path-pages-"));
+    try {
+      fs.cpSync(zonalVehicle, tmpProject, {
+        recursive: true,
+        filter: (src) => !src.includes(`${path.sep}.git`),
+      });
+      const backbonePath = path.join(tmpProject, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        backbonePath,
+        fs
+          .readFileSync(backbonePath, "utf-8")
+          .replace("{id: 10, name: ADAS}", "{id: 10, name: ADAS, subnet: 10.10.0.0/24}"),
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "physical/nodes/lin.yaml"),
+        `nodes:
+  - id: node-latch
+    name: Tailgate Latch
+    kind: actuator
+    domain: domain-body
+    power_draw: {normal: {power_w: 1.0}}
+`,
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "physical/networks/lin.yaml"),
+        `networks:
+  - id: net-lin-latch
+    name: Tailgate LIN
+    technology: lin
+    topology: bus
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+links:
+  - id: link-lin-master
+    name: Tailgate LIN Master
+    from_node: node-rear-body-module
+    network: net-lin-latch
+    domain: domain-body
+  - id: link-lin-latch
+    name: Latch LIN Tap
+    from_node: node-latch
+    network: net-lin-latch
+    domain: domain-body
+`,
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "logical/latch.yaml"),
+        `functions:
+  - id: fn-latch-drive
+    name: Latch Drive
+    domain: domain-body
+interfaces:
+  - id: if-latch-cmd
+    name: Latch Command
+    kind: signal
+    domain: domain-body
+    producer: fn-rear-access-ctrl
+    consumers: [fn-latch-drive]
+    payload_bytes: 2
+    rate_hz: 50
+`,
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "allocations/latch.yaml"),
+        `function_allocations:
+  - id: alloc-latch-drive
+    function: fn-latch-drive
+    node: node-latch
+    domain: domain-body
+`,
+      );
+      fs.writeFileSync(
+        path.join(tmpProject, "communication/frames-and-sockets.yaml"),
+        `pdus:
+  - id: pdu-front-radar
+    name: Front Radar Tracks PDU
+    length_kind: fixed
+    length_bytes: 64
+    mappings:
+      - interface: if-front-radar-tracks
+        start_bit: 0
+        byte_order: little_endian
+  - id: pdu-latch-cmd
+    name: Latch Command PDU
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - interface: if-latch-cmd
+        start_bit: 0
+        byte_order: little_endian
+frames:
+  - id: frame-front-radar
+    name: Front Radar Frame
+    network: net-canfd-front
+    pdu: pdu-front-radar
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 4
+    transmitter: node-front-radar
+  - id: frame-lin-latch
+    name: Latch LIN Frame
+    network: net-lin-latch
+    pdu: pdu-latch-cmd
+    frame_id: 16
+    length_bytes: 2
+    publisher: node-rear-body-module
+schedule_tables:
+  - id: schedule-latch
+    name: Latch Control Schedule
+    network: net-lin-latch
+    slots:
+      - frame: frame-lin-latch
+        delay_ms: 10
+socket_connections:
+  - id: sock-front-radar-udp
+    name: Front Radar Telemetry UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus: [pdu-front-radar]
+    provider: {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5010}
+`,
+      );
+
+      await withServedPagesSite(
+        {
+          browser,
+          cliBin,
+          sourceProjectDir: tmpProject,
+          tmpPrefix: "arction-comm-path-site-",
+          layoutYaml: "view: communication\nnodes: {}\n",
+        },
+        async ({ page, outboundRequests, pageErrors }) => {
+          await page.waitForSelector(
+            '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+          );
+
+          // Reveal unconnected power-only nodes (e.g. node-pdu-primary) to assert they stay dimmed
+          await page.getByRole("checkbox", { name: /Show unconnected nodes/ }).check();
+          await page.getByTestId("rf-node-node-pdu-primary").waitFor();
+
+          const selectExplorer = async (entityId: string) => {
+            await page
+              .locator(`[data-testid="search-results"] [data-entity-id="${entityId}"] button`)
+              .click();
+          };
+          const edgeClass = async (linkId: string) =>
+            page.locator(`.react-flow__edge[data-id="${linkId}"]`).getAttribute("class");
+
+          // 1. Frame selection highlights only its CAN-FD bus, traversed taps, and endpoints
+          await selectExplorer("frame-front-radar");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-front-radar").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-zcu-front").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-net-canfd-rear").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-net-lin-latch").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-front-lighting").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await edgeClass("link-front-radar-canfd")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-zcu-front-canfd")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-front-lighting-canfd")).toContain("arction-rf-edge--trace-dimmed");
+          expect(await edgeClass("link-ccu-backbone")).toContain("arction-rf-edge--trace-dimmed");
+
+          // 2. ScheduleTable highlights only its LIN bus, taps, and LIN endpoints + Inspector Direct vs Transitive
+          await selectExplorer("schedule-latch");
+          expect(await page.getByTestId("rf-node-net-lin-latch").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-rear-body-module").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-latch").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await edgeClass("link-lin-master")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-lin-latch")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-front-radar-canfd")).toContain("arction-rf-edge--trace-dimmed");
+
+          const inspector = page.getByTestId("entity-inspector");
+          const upDirect = inspector.getByTestId("inspector-upstream-direct");
+          expect(await upDirect.textContent()).toContain("net-lin-latch");
+          const downDirect = inspector.getByTestId("inspector-downstream-direct");
+          expect(await downDirect.textContent()).toContain("frame-lin-latch");
+          expect(await downDirect.textContent()).not.toContain("fn-latch-drive");
+          const downTransitive = inspector.getByTestId("inspector-downstream-transitive");
+          expect(await downTransitive.getAttribute("open")).toBeNull();
+          await downTransitive.locator("summary").click();
+          expect(await downTransitive.getAttribute("open")).not.toBeNull();
+          expect(await downTransitive.textContent()).toContain("pdu-latch-cmd");
+          expect(await downTransitive.textContent()).toContain("if-latch-cmd");
+          expect(await downTransitive.textContent()).toContain("fn-latch-drive");
+
+          // 3. SocketConnection highlights only traversed Ethernet links, switch, and provider/consumer Nodes
+          await selectExplorer("sock-front-radar-udp");
+          expect(await page.getByTestId("rf-node-node-zcu-front").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-eth-switch").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-ivi-display").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await edgeClass("link-zcu-front-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-ccu-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-ivi-display-backbone")).toContain("arction-rf-edge--trace-dimmed");
+          expect(await edgeClass("link-front-radar-canfd")).toContain("arction-rf-edge--trace-dimmed");
+
+          // 4. Gateway PDU highlights union of CAN-FD Frame and Ethernet SocketConnection paths
+          await selectExplorer("pdu-front-radar");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-front-radar").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-zcu-front").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-eth-switch").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-net-canfd-rear").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await edgeClass("link-front-radar-canfd")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-zcu-front-canfd")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-zcu-front-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-ccu-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-front-lighting-canfd")).toContain("arction-rf-edge--trace-dimmed");
+
+          // 5. Interface selection keeps power-only upstream PDU dimmed on Communication Topology
+          await selectExplorer("if-front-radar-tracks");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("upstream");
+
+          expect(outboundRequests).toEqual([]);
+          expect(pageErrors).toEqual([]);
+        },
+      );
+    } finally {
+      fs.rmSync(tmpProject, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

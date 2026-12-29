@@ -832,6 +832,28 @@ body,
   font-size: 12px;
 }
 
+.arction-trace-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arction-trace-group__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--arction-muted);
+}
+
+.arction-trace-transitive {
+  margin-top: 8px;
+}
+
+.arction-trace-transitive > summary {
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+}
+
 .arction-trace-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1832,6 +1854,18 @@ select option {
 .arction-matrix td button { font: 600 13px var(--arction-font-mono); color: var(--arction-accent); padding: 0; border: 0; background: none; cursor: pointer; }
 .arction-matrix small { display: block; color: var(--arction-muted); font-size: 11px; margin-top: 3px; }
 .arction-matrix p { padding: 10px 12px; color: var(--arction-muted); }
+.arction-socket-ep + .arction-socket-ep { margin-top: 4px; }
+.arction-matrix-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+.arction-matrix-pill--dyn { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+.arction-matrix-pill--mcast { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
 
 .arction-unconnected > :is(.arction-rf-node, .arction-integrated-host-container) {
   border-style: dashed;

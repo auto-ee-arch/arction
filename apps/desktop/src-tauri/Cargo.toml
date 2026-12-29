@@ -2,7 +2,7 @@
 
 [package]
 name = "arction-desktop"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
 description = "Arction offline-first desktop IDE for automotive E/E Architecture Projects"

@@ -1,6 +1,6 @@
 import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
-import { boundNetwork, vlanLabel } from "./vlan";
-import { resolveEntityOwner } from "./search";
+import { boundNetwork, formatVlanWithSubnet, vlanLabel } from "./vlan";
+import { resolveEntityOwner, resolveSocketDomain } from "./search";
 import {
   getProblemStatus,
   getNonModePowerProblemStatus,
@@ -53,8 +53,10 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (iface) return iface.name;
   const pdu = bundle.model.pdus?.find(item => item.id === id);
   if (pdu) return pdu.name;
-  const bus = bundle.model.frames?.find(f => f.id === id) ?? bundle.model.schedule_tables?.find(t => t.id === id);
-  if (bus) return bus.name;
+  const carrier = bundle.model.frames?.find(f => f.id === id)
+    ?? bundle.model.schedule_tables?.find(t => t.id === id)
+    ?? bundle.model.socket_connections?.find(s => s.id === id);
+  if (carrier) return carrier.name;
   for (const signal of bundle.model.interfaces) {
     const element = signal.data_elements?.find(e => e.id === id);
     if (element) return element.name;
@@ -159,6 +161,53 @@ function resolveInspectedEntity(
     };
   }
 
+  const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
+  if (socket) {
+    const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;
+    const vlan = socket.vlan_id != null
+      ? net?.ethernet?.vlans.find(v => v.id === socket.vlan_id)
+      : undefined;
+    const details: InspectedEntityInfo["details"] = [
+      { label: "Protocol", value: socket.protocol.toUpperCase() },
+    ];
+    if (socket.network) details.push({ label: "Network", value: socket.network });
+    if (socket.vlan_id != null) {
+      details.push({
+        label: "VLAN",
+        value: formatVlanWithSubnet(vlan, socket.vlan_id),
+      });
+    }
+    if (socket.priority != null) details.push({ label: "Priority (PCP)", value: String(socket.priority) });
+    if (socket.protocol === "tcp" && socket.tcp) {
+      if (socket.tcp.role) details.push({ label: "TCP Role", value: socket.tcp.role });
+      if (socket.tcp.connection) details.push({ label: "TCP Connection", value: socket.tcp.connection });
+      if (socket.tcp.overhead_factor != null) {
+        details.push({ label: "TCP Overhead Factor", value: `${socket.tcp.overhead_factor}×` });
+      }
+    }
+    details.push({
+      label: "Provider",
+      value: `${socket.provider.node} · ${socket.provider.ip}:${socket.provider.l4_port}`,
+    });
+    socket.consumers.forEach((ep, i) => {
+      details.push({
+        label: socket.consumers.length === 1 ? "Consumer" : `Consumer ${i + 1}`,
+        value: `${ep.node} · ${ep.ip}:${ep.l4_port}`,
+      });
+    });
+    details.push({ label: "PDUs", value: socket.pdus.join(", ") || "none" });
+    return {
+      id: socket.id,
+      name: socket.name,
+      kindLabel: "SocketConnection",
+      layer: "communication",
+      domain: resolveSocketDomain(socket, bundle),
+      owner: resolveEntityOwner(socket, bundle),
+      sourceFile: sourceLocation(socket.source_file, socket.source_span),
+      status: problemStatus,
+      details,
+    };
+  }
   const bus = bundle.model.frames?.find(f => f.id === entityId)
     ?? bundle.model.schedule_tables?.find(t => t.id === entityId);
   if (bus) {
@@ -533,6 +582,78 @@ function resolveInspectedEntity(
   return null;
 }
 
+function partitionTraceIds(all: Set<string> | undefined, direct: string[] | undefined) {
+  const directIds = direct ?? [];
+  const directSet = new Set(directIds);
+  const transitiveIds = all
+    ? Array.from(all)
+        .filter((id) => !directSet.has(id))
+        .sort()
+    : [];
+  return { directIds, transitiveIds, total: directIds.length + transitiveIds.length };
+}
+
+function TraceabilitySection({
+  title,
+  emptyText,
+  testIdPrefix,
+  chipModifier,
+  directIds,
+  transitiveIds,
+  total,
+  model,
+  onSelectEntity,
+}: {
+  title: string;
+  emptyText: string;
+  testIdPrefix: string;
+  chipModifier: "upstream" | "downstream";
+  directIds: string[];
+  transitiveIds: string[];
+  total: number;
+  model: PagesModelBundle;
+  onSelectEntity: (id: string) => void;
+}) {
+  const renderChip = (id: string) => (
+    <button
+      key={id}
+      type="button"
+      className={`arction-trace-chip arction-trace-chip--${chipModifier}`}
+      onClick={() => onSelectEntity(id)}
+    >
+      <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+      <span className="arction-mono arction-trace-chip__id">{id}</span>
+    </button>
+  );
+
+  return (
+    <div className="arction-inspector__section" data-testid={testIdPrefix}>
+      <h4>{title} ({total})</h4>
+      {total === 0 ? (
+        <p className="arction-muted arction-inspector__empty">{emptyText}</p>
+      ) : (
+        <>
+          <div className="arction-trace-group" data-testid={`${testIdPrefix}-direct`}>
+            <div className="arction-trace-group__label">Direct ({directIds.length})</div>
+            <div className="arction-trace-chips">{directIds.map(renderChip)}</div>
+          </div>
+          {transitiveIds.length > 0 && (
+            <details
+              className="arction-trace-transitive"
+              data-testid={`${testIdPrefix}-transitive`}
+            >
+              <summary className="arction-trace-group__label">
+                Transitive ({transitiveIds.length})
+              </summary>
+              <div className="arction-trace-chips">{transitiveIds.map(renderChip)}</div>
+            </details>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function EntityInspectorDrawer({
   model,
   entityId,
@@ -549,8 +670,8 @@ export function EntityInspectorDrawer({
   }
 
   const problems = model.problems.filter((d) => d.entity_id === entityId);
-  const upstreamIds = traceChain ? Array.from(traceChain.upstream).sort() : [];
-  const downstreamIds = traceChain ? Array.from(traceChain.downstream).sort() : [];
+  const upstream = partitionTraceIds(traceChain?.upstream, traceChain?.directUpstream);
+  const downstream = partitionTraceIds(traceChain?.downstream, traceChain?.directDownstream);
   const relatedIds = traceChain ? traceChain.directRelated : [];
   const ownerTeam = info.owner
     ? model.model.teams.find((t) => t.id === info.owner)
@@ -684,47 +805,29 @@ export function EntityInspectorDrawer({
           </div>
         )}
 
-        <div className="arction-inspector__section" data-testid="inspector-upstream">
-          <h4>Upstream Dependencies ({upstreamIds.length})</h4>
-          {upstreamIds.length === 0 ? (
-            <p className="arction-muted arction-inspector__empty">No upstream dependencies.</p>
-          ) : (
-            <div className="arction-trace-chips">
-              {upstreamIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="arction-trace-chip arction-trace-chip--upstream"
-                  onClick={() => onSelectEntity(id)}
-                >
-                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
-                  <span className="arction-mono arction-trace-chip__id">{id}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <TraceabilitySection
+          title="Upstream Dependencies"
+          emptyText="No upstream dependencies."
+          testIdPrefix="inspector-upstream"
+          chipModifier="upstream"
+          directIds={upstream.directIds}
+          transitiveIds={upstream.transitiveIds}
+          total={upstream.total}
+          model={model}
+          onSelectEntity={onSelectEntity}
+        />
 
-        <div className="arction-inspector__section" data-testid="inspector-downstream">
-          <h4>Downstream Impact ({downstreamIds.length})</h4>
-          {downstreamIds.length === 0 ? (
-            <p className="arction-muted arction-inspector__empty">No downstream impact.</p>
-          ) : (
-            <div className="arction-trace-chips">
-              {downstreamIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="arction-trace-chip arction-trace-chip--downstream"
-                  onClick={() => onSelectEntity(id)}
-                >
-                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
-                  <span className="arction-mono arction-trace-chip__id">{id}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <TraceabilitySection
+          title="Downstream Impact"
+          emptyText="No downstream impact."
+          testIdPrefix="inspector-downstream"
+          chipModifier="downstream"
+          directIds={downstream.directIds}
+          transitiveIds={downstream.transitiveIds}
+          total={downstream.total}
+          model={model}
+          onSelectEntity={onSelectEntity}
+        />
 
         {relatedIds.length > 0 && (
           <div className="arction-inspector__section" data-testid="inspector-related">
@@ -800,7 +903,7 @@ function ProtocolDetails({model, entityId, onSelectEntity}: Pick<EntityInspector
         {fd && <p>CAN-FD arbitration {fd.arbitration_bitrate_kbps} kbps · data {fd.data_bitrate_kbps} kbps</p>}
         {net?.ethernet?.vlans.map(v =>
           <div key={v.id} role="group" aria-label={"VLAN " + label(v.id)}>
-            <p>VLAN {label(v.id)}</p>
+            <p>{formatVlanWithSubnet(v, v.id)}</p>
             {members.get(v.id)?.map(member =>
               <button type="button" className="arction-view-tab-btn" key={member.node + "." + member.port}
                 onClick={() => onSelectEntity(member.node)}>

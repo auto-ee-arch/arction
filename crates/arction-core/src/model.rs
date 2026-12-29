@@ -485,6 +485,132 @@ pub struct ScheduleTable {
     pub slots: Vec<ScheduleSlot>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SocketProtocol {
+    Udp,
+    Tcp,
+}
+
+impl SocketProtocol {
+    pub const VARIANTS: [&'static str; 2] = ["udp", "tcp"];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum L4Port {
+    Fixed(u16),
+    Dynamic,
+}
+
+impl Serialize for L4Port {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Fixed(port) => serializer.serialize_u16(*port),
+            Self::Dynamic => serializer.serialize_str("dynamic"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for L4Port {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PortVisitor;
+        impl serde::de::Visitor<'_> for PortVisitor {
+            type Value = L4Port;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "an integer port (1..=65535) or \"dynamic\"")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                u16::try_from(v)
+                    .map(L4Port::Fixed)
+                    .map_err(|_| E::custom(format!("l4_port {v} out of range (expected 1..=65535)")))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                u16::try_from(v)
+                    .map(L4Port::Fixed)
+                    .map_err(|_| E::custom(format!("l4_port {v} out of range (expected 1..=65535)")))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                if v == "dynamic" {
+                    Ok(L4Port::Dynamic)
+                } else {
+                    Err(E::custom(format!(
+                        "invalid l4_port '{v}' (expected integer 1..=65535 or \"dynamic\")"
+                    )))
+                }
+            }
+        }
+        deserializer.deserialize_any(PortVisitor)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketEndpoint {
+    pub node: String,
+    pub ip: String,
+    pub l4_port: L4Port,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TcpRole {
+    Server,
+    Client,
+}
+
+impl TcpRole {
+    pub const VARIANTS: [&'static str; 2] = ["server", "client"];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TcpConnectionMode {
+    Persistent,
+    PerRequest,
+}
+
+impl TcpConnectionMode {
+    pub const VARIANTS: [&'static str; 2] = ["persistent", "per_request"];
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TcpConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<TcpRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<TcpConnectionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overhead_factor: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketConnection {
+    pub id: String,
+    pub name: String,
+    pub protocol: SocketProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    #[serde(default)]
+    pub pdus: Vec<String>,
+    pub provider: SocketEndpoint,
+    #[serde(default)]
+    pub consumers: Vec<SocketEndpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<TcpConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommunicationFile {
@@ -494,6 +620,8 @@ pub struct CommunicationFile {
     pub frames: Vec<Frame>,
     #[serde(default)]
     pub schedule_tables: Vec<ScheduleTable>,
+    #[serde(default)]
+    pub socket_connections: Vec<SocketConnection>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -589,6 +717,8 @@ pub struct Vlan {
     pub id: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -975,6 +1105,7 @@ pub enum EntityKind {
     Pdu,
     Frame,
     ScheduleTable,
+    SocketConnection,
     Node,
     Network,
     Link,
@@ -985,7 +1116,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
@@ -993,6 +1124,7 @@ impl EntityKind {
         Self::Pdu,
         Self::Frame,
         Self::ScheduleTable,
+        Self::SocketConnection,
         Self::Node,
         Self::Network,
         Self::Link,
@@ -1006,7 +1138,9 @@ impl EntityKind {
         match self {
             Self::Team | Self::Domain => EntityLayer::Governance,
             Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Pdu | Self::Frame | Self::ScheduleTable => EntityLayer::Communication,
+            Self::Pdu | Self::Frame | Self::ScheduleTable | Self::SocketConnection => {
+                EntityLayer::Communication
+            }
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
@@ -1023,6 +1157,7 @@ impl EntityKind {
             Self::Pdu => "PDU",
             Self::Frame => "Frame",
             Self::ScheduleTable => "ScheduleTable",
+            Self::SocketConnection => "SocketConnection",
             Self::Node => "Node",
             Self::Network => "Network",
             Self::Link => "Link",
@@ -1042,6 +1177,7 @@ impl EntityKind {
             Self::Pdu => "pdus",
             Self::Frame => "frames",
             Self::ScheduleTable => "schedule_tables",
+            Self::SocketConnection => "socket_connections",
             Self::Node => "nodes",
             Self::Network => "networks",
             Self::Link => "links",
@@ -1085,6 +1221,7 @@ pub struct LoadedProject {
     pub pdus: Vec<Sourced<Pdu>>,
     pub frames: Vec<Sourced<Frame>>,
     pub schedule_tables: Vec<Sourced<ScheduleTable>>,
+    pub socket_connections: Vec<Sourced<SocketConnection>>,
     pub nodes: Vec<Sourced<Node>>,
     pub networks: Vec<Sourced<Network>>,
     pub links: Vec<Sourced<Link>>,
@@ -1160,6 +1297,15 @@ impl<'a> SignalIndex<'a> {
                 .copied(),
             _ => None,
         }
+    }
+
+    pub(crate) fn pdu_interfaces<'b>(
+        &'b self,
+        pdu: &'b Pdu,
+    ) -> impl Iterator<Item = &'a Interface> + 'b {
+        pdu.mappings
+            .iter()
+            .filter_map(|mapping| self.resolve(mapping).map(|target| target.signal))
     }
 
     pub(crate) fn pdu_domain(&self, pdu: &'a Pdu) -> Option<&'a str> {
@@ -1279,6 +1425,7 @@ impl LoadedProject {
         extend_ids(&self.pdus, |p| &p.id, &mut ids);
         extend_ids(&self.frames, |p| &p.id, &mut ids);
         extend_ids(&self.schedule_tables, |p| &p.id, &mut ids);
+        extend_ids(&self.socket_connections, |p| &p.id, &mut ids);
         for s in &self.interfaces {
             ids.extend(s.item.data_elements.iter().map(|e| e.id.clone()));
         }
@@ -1334,6 +1481,12 @@ impl LoadedProject {
         collect(
             &self.schedule_tables,
             EntityKind::ScheduleTable,
+            |p| &p.id,
+            &mut map,
+        );
+        collect(
+            &self.socket_connections,
+            EntityKind::SocketConnection,
             |p| &p.id,
             &mut map,
         );

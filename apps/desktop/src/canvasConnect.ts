@@ -24,7 +24,11 @@ export const createActionsByView: Record<
   ArctionViewId,
   Array<{ label: string; kind: EntityDraftKind }>
 > = {
-  matrix: [{ label: "+ Add Frame", kind: "frame" }, { label: "+ Add ScheduleTable", kind: "schedule_table" }],
+  matrix: [
+    { label: "+ Add Frame", kind: "frame" },
+    { label: "+ Add ScheduleTable", kind: "schedule_table" },
+    { label: "+ Add SocketConnection", kind: "socket_connection" },
+  ],
   logical: [
     { label: "+ Add LogicalFunction", kind: "logical_function" },
     { label: "+ Add Interface", kind: "interface" },

@@ -254,9 +254,10 @@ fn bundle_inherits_domains_only_from_valid_signal_targets() {
         assert_eq!(data.item.domain.as_deref(), expected);
         assert_eq!(data.resolved_owner.as_deref(), expected.map(|_| "controls"));
         assert_eq!(
-            bundle.traceability["motion-data"].upstream.len(),
+            bundle.traceability["motion-data"].downstream.len(),
             usize::from(expected.is_some())
         );
+        assert!(bundle.traceability["motion-data"].upstream.is_empty());
     }
 }
 
@@ -657,13 +658,17 @@ fn inspector_can_trace_a_gateway_pdu_to_both_segments_and_its_schedule() {
     let dir = routed(BUS);
     let bundle = arction_core::build_pages_bundle(dir.path()).unwrap();
     assert_eq!(
-        bundle.traceability["motion-data"].downstream,
+        bundle.traceability["motion-data"].upstream,
         ["motion-can", "motion-lin"]
     );
+    assert_eq!(bundle.traceability["motion-data"].downstream, ["speed"]);
     assert_eq!(
-        bundle.traceability["motion-lin"].downstream,
+        bundle.traceability["motion-lin"].upstream,
         ["doors", "poll"]
     );
+    assert_eq!(bundle.traceability["motion-lin"].downstream, ["motion-data"]);
+    assert_eq!(bundle.traceability["poll"].upstream, ["doors"]);
+    assert_eq!(bundle.traceability["poll"].downstream, ["motion-lin"]);
 }
 
 #[test]

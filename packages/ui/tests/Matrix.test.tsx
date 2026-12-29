@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { ArctionShell } from "../src/index";
+import { ArctionShell, parseCidr, parseIp } from "../src/index";
 import { createFixtureBundle } from "./fixtureModel";
 
 afterEach(cleanup);
@@ -189,4 +189,236 @@ it("jumps to highlighted YAML lines in readonly Pages mode when clicking a Matri
     }),
   );
   expect(screen.getByTestId("readonly-yaml-pane")).toBeTruthy();
+});
+
+it("renders the Socket (UDP/TCP) tab with dynamic, multicast, TCP metadata, filters, zero segment columns, and budget fragmentation warning", () => {
+  const bundle = vehicle();
+  const m = bundle.model;
+  m.networks.push({
+    ...source,
+    id: "net-eth-2",
+    name: "Secondary Ethernet",
+    technology: "ethernet",
+    domain: "domain-adas",
+    ethernet: { vlans: [{ id: 30, name: "Diag", subnet: "10.30.0.0/24" }], queues: [] },
+  });
+  const backbone = m.networks.find((n) => n.id === "net-eth-backbone")!;
+  backbone.ethernet = {
+    vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }],
+    queues: [{ id: 6, name: "Camera", vlan_id: 10 }],
+  };
+  m.interfaces.push({
+    id: "if-cam",
+    name: "Camera Stream",
+    kind: "signal",
+    producer: "fn-perception",
+    consumers: ["fn-planning"],
+    domain: "domain-adas",
+    avg_mbps: 320,
+    peak_mbps: 450,
+    source_file: "logical/adas.yaml",
+  });
+  m.pdus?.push({
+    ...source,
+    id: "pdu-cam",
+    name: "Camera Video",
+    domain: "domain-adas",
+    length_kind: "variable",
+    max_length_bytes: 2097152,
+    mappings: [{ interface: "if-cam", start_bit: 0, byte_order: "big_endian" }],
+  });
+  m.socket_connections = [
+    {
+      ...source,
+      id: "sock-cam-mcast",
+      name: "Camera Multicast UDP",
+      protocol: "udp",
+      network: "net-eth-backbone",
+      vlan_id: 10,
+      priority: 6,
+      pdus: ["pdu-cam"],
+      provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: "dynamic" },
+      consumers: [{ node: "node-zcu-front", ip: "239.10.0.1", l4_port: 5000 }],
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 3, end_line: 12 },
+      resolved_owner: "team-platform",
+    },
+    {
+      ...source,
+      id: "sock-ctrl-tcp",
+      name: "Control TCP",
+      protocol: "tcp",
+      network: "net-eth-2",
+      vlan_id: 30,
+      pdus: ["data"],
+      provider: { node: "node-ccu", ip: "10.30.0.10", l4_port: 30500 },
+      consumers: [{ node: "node-zcu-front", ip: "10.30.0.20", l4_port: "dynamic" }],
+      tcp: { role: "server", connection: "persistent", overhead_factor: 1.15 },
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 14, end_line: 24 },
+      resolved_owner: "team-adas",
+    },
+  ];
+  bundle.problems.push({
+    code: "udp_fragmentation",
+    severity: "warning",
+    message: "SocketConnection 'sock-cam-mcast' UDP PDU exceeds 1500 B MTU",
+    entity_id: "sock-cam-mcast",
+    file: "communication/sockets.yaml",
+    line: 3,
+  });
+  bundle.summary.warnings += 1;
+  bundle.source_files = {
+    "communication/sockets.yaml": Array.from({ length: 25 }, (_, i) =>
+      i + 1 === 3 ? "  - id: sock-cam-mcast" : `# line ${i + 1}`,
+    ).join("\n"),
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  // Clicking a SocketConnection Problem in Budget Dashboard auto-switches to the Socket (UDP/TCP) tab.
+  const problemBtn = within(screen.getByTestId("problems-section")).getByRole("button", {
+    name: /udp_fragmentation/i,
+  });
+  fireEvent.click(problemBtn);
+  expect(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }).getAttribute("aria-selected")).toBe("true");
+
+  const table = screen.getByRole("table", { name: "SocketConnections" });
+  const headers = within(table)
+    .getAllByRole("columnheader")
+    .map((h) => h.textContent ?? "");
+  expect(headers.some((h) => /segment/i.test(h))).toBe(false);
+
+  const udpRow = within(table).getByRole("row", { name: /Camera Multicast UDP/ });
+  expect(udpRow.textContent).toContain("UDP");
+  expect(udpRow.textContent).toContain("dynamic");
+  expect(udpRow.textContent).toContain("multicast");
+  expect(udpRow.textContent).toContain("239.10.0.1:5000");
+  expect(udpRow.textContent).toContain("10.10.0.0/24");
+
+  const tcpRow = within(table).getByRole("row", { name: /Control TCP/ });
+  expect(tcpRow.textContent).toContain("TCP");
+  expect(tcpRow.textContent).toContain("server");
+  expect(tcpRow.textContent).toContain("persistent");
+  expect(tcpRow.textContent).toContain("1.15");
+
+  // Network, Domain, and Team filters narrow SocketConnection rows
+  const netFilter = screen.getByLabelText("Matrix Network");
+  fireEvent.change(netFilter, { target: { value: "net-eth-2" } });
+  expect(within(table).queryByRole("row", { name: /Camera Multicast UDP/ })).toBeNull();
+  expect(within(table).getByRole("row", { name: /Control TCP/ })).toBeTruthy();
+  fireEvent.change(netFilter, { target: { value: "" } });
+
+  const domainFilter = screen.getByLabelText("Domain Filter");
+  fireEvent.change(domainFilter, { target: { value: "domain-adas" } });
+  expect(within(table).queryByRole("row", { name: /Camera Multicast UDP/ })).toBeNull();
+  expect(within(table).getByRole("row", { name: /Control TCP/ })).toBeTruthy();
+  fireEvent.change(domainFilter, { target: { value: "" } });
+
+  const teamFilter = screen.getByLabelText("Team Filter");
+  fireEvent.change(teamFilter, { target: { value: "team-platform" } });
+  expect(within(table).getByRole("row", { name: /Camera Multicast UDP/ })).toBeTruthy();
+  expect(within(table).queryByRole("row", { name: /Control TCP/ })).toBeNull();
+  fireEvent.change(teamFilter, { target: { value: "" } });
+
+  // Budget dashboard surfaces udp_fragmentation warning
+  expect(screen.getByTestId("problems-section").textContent).toContain("udp_fragmentation");
+
+  // Clicking a socket row opens Inspector and Read-Only YAML pane
+  fireEvent.click(within(table).getByRole("row", { name: /Camera Multicast UDP/ }));
+  const inspector = screen.getByTestId("entity-inspector");
+  expect(inspector.textContent).toContain("SocketConnection");
+  expect(inspector.textContent).toContain("communication/sockets.yaml:3");
+  expect(within(inspector).queryByRole("button", { name: /save|edit|delete/i })).toBeNull();
+  const yamlPane = screen.getByTestId("readonly-yaml-pane");
+  expect(yamlPane.textContent).toContain("- id: sock-cam-mcast");
+  expect(yamlPane.querySelector('[data-line="3"]')?.getAttribute("data-highlighted")).toBe("true");
+
+  // IPv4-only addressing helper parity with arction-core
+  expect(parseIp("10.10.0.10")?.normalized).toBe("10.10.0.10");
+  expect(parseIp("fd00::1")).toBeNull();
+  expect(parseCidr("fd00::/64")).toBeNull();
+});
+
+it("clears a stale Matrix Network filter when selecting a SocketConnection that omits network", () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  bundle.model.networks.push(
+    {
+      id: "net-eth-1",
+      name: "Eth 1",
+      technology: "automotive_ethernet_1000",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+      ethernet: { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }], queues: [] },
+      source_file: "physical/networks.yaml",
+      source_span: { start_line: 1, end_line: 4 },
+    },
+    {
+      id: "net-eth-2",
+      name: "Eth 2",
+      technology: "automotive_ethernet_1000",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-adas",
+      ethernet: { vlans: [{ id: 20, name: "Control", subnet: "10.20.0.0/24" }], queues: [] },
+      source_file: "physical/networks.yaml",
+      source_span: { start_line: 5, end_line: 8 },
+    },
+  );
+  bundle.model.pdus = [
+    {
+      id: "pdu-cam",
+      name: "Cam PDU",
+      length_kind: "fixed",
+      length_bytes: 100,
+      mappings: [{ interface: "if-radar-objects", start_bit: 0, byte_order: "little_endian" }],
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 1, end_line: 2 },
+    },
+  ];
+  bundle.budgets.network.routes["if-radar-objects"] = {
+    interface_id: "if-radar-objects",
+    avg_mbps: 1,
+    peak_mbps: 1,
+    kind: "inferred",
+    traversed_networks: ["net-eth-1"],
+    traversed_links: [],
+  };
+  bundle.model.socket_connections = [
+    {
+      id: "sock-no-net",
+      name: "Omitted Network UDP",
+      protocol: "udp",
+      vlan_id: 10,
+      pdus: ["pdu-cam"],
+      provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: "dynamic" },
+      consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: 5000 }],
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 3, end_line: 10 },
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.problems.push({
+    code: "udp_fragmentation",
+    severity: "warning",
+    message: "SocketConnection 'sock-no-net' fragments",
+    entity_id: "sock-no-net",
+    file: "communication/sockets.yaml",
+    line: 3,
+  });
+  bundle.summary.warnings += 1;
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+  const table = screen.getByRole("table", { name: "SocketConnections" });
+  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-2" } });
+  expect(within(table).queryByRole("row", { name: /Omitted Network UDP/ })).toBeNull();
+
+  // Selecting sock-no-net in ElementExplorer keeps CommunicationMatrix mounted and MUST clear the stale net-eth-2 filter
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("Omitted Network UDP"));
+  expect((screen.getByLabelText("Matrix Network") as HTMLSelectElement).value).toBe("");
+  expect(within(screen.getByRole("table", { name: "SocketConnections" })).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
 });

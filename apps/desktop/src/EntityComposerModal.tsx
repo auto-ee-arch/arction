@@ -2,12 +2,14 @@ import { defaultInterface, planRoute, prefillRoute } from "./routePlanner";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   busProtocol,
+  isEthernetNetwork,
   isFrameBusNetwork,
   isLinBusNetwork,
   resolveActivePowerMode,
   type EntityKind,
   type PagesModelBundle,
 } from "@arction/ui";
+import { encodeConsumers, encodeEndpoint } from "./SocketEndpoints";
 import {
   buildEntityPayload,
   changeValue,
@@ -34,6 +36,7 @@ const creatableEntities = {
   pdu: { prefix: "pdu", kind: "PDU", label: "PDU" },
   frame: { prefix: "frame", kind: "Frame", label: "Frame" },
   schedule_table: { prefix: "schedule", kind: "ScheduleTable", label: "ScheduleTable" },
+  socket_connection: { prefix: "sock", kind: "SocketConnection", label: "SocketConnection" },
   interface: { prefix: "if", kind: "Interface", label: "Interface" },
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
@@ -133,6 +136,23 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
       });
     case "schedule_table":
       return {id,name:"",network:m.networks.find(isLinBusNetwork)?.id ?? "",slots:"[]"};
+    case "socket_connection": {
+      const eth = m.networks.find(isEthernetNetwork);
+      const vlan = eth?.ethernet?.vlans[0]?.id;
+      const pdu = m.pdus?.[0];
+      const providerNode = m.nodes[0]?.id ?? "";
+      const consumerNode = m.nodes.find((n) => n.id !== providerNode)?.id ?? providerNode;
+      return {
+        id,
+        name: "",
+        protocol: "udp",
+        network: eth?.id ?? "",
+        vlan_id: vlan != null ? String(vlan) : "",
+        pdus: pdu?.id ?? "",
+        provider: encodeEndpoint({ node: providerNode, ip: "", l4_port: "dynamic" }),
+        consumers: encodeConsumers([{ node: consumerNode, ip: "", l4_port: 5000 }]),
+      };
+    }
     case "frame": {
       const pdu = m.pdus?.find(p => p.length_kind === "fixed");
       const bus = m.networks.find(isFrameBusNetwork);

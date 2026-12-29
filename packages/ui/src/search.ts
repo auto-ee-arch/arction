@@ -9,6 +9,7 @@ export type SearchableEntityKind =
   | "PDU"
   | "Frame"
   | "ScheduleTable"
+  | "SocketConnection"
   | "Node"
   | "ComputePartition"
   | "Network"
@@ -72,6 +73,15 @@ export function matchesScope(
     return false;
   }
   return true;
+}
+
+export function resolveSocketDomain(
+  sc: { network?: string | null; pdus: string[] },
+  bundle: PagesModelBundle,
+): string | undefined {
+  const network = sc.network ? bundle.model.networks.find((n) => n.id === sc.network) : undefined;
+  const firstPdu = sc.pdus[0] ? bundle.model.pdus?.find((p) => p.id === sc.pdus[0]) : undefined;
+  return network?.domain ?? firstPdu?.domain ?? undefined;
 }
 
 export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
@@ -140,6 +150,31 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       layer: "communication", domain: network?.domain ?? undefined, owner: resolveEntityOwner(item, bundle),
     }, [item.network, network?.name, ...("slots" in item ? item.slots.map(s => s.frame)
       : [item.pdu, "can_id" in item ? item.transmitter : item.publisher])]);
+  }
+  for (const sc of bundle.model.socket_connections ?? []) {
+    const network = sc.network ? bundle.model.networks.find(n => n.id === sc.network) : undefined;
+    const domain = resolveSocketDomain(sc, bundle);
+    const endpoints = [sc.provider, ...sc.consumers];
+    push(
+      {
+        id: sc.id,
+        name: sc.name,
+        kind: "SocketConnection",
+        layer: "communication",
+        domain,
+        owner: resolveEntityOwner(sc, bundle),
+      },
+      [
+        sc.protocol,
+        sc.network,
+        network?.name,
+        sc.vlan_id != null ? `vlan ${sc.vlan_id}` : undefined,
+        sc.tcp?.role,
+        sc.tcp?.connection,
+        ...sc.pdus,
+        ...endpoints.flatMap((ep) => [ep.node, ep.ip, String(ep.l4_port)]),
+      ],
+    );
   }
   for (const node of bundle.model.nodes) {
     const owner = resolveEntityOwner(node, bundle);

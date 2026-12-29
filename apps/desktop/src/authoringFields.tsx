@@ -1,5 +1,14 @@
 import { ScheduleSlots, parseSlots } from "./ScheduleSlots";
 import {
+  SocketConsumersField,
+  SocketProviderField,
+  computeSocketLiveHints,
+  parseSocketConsumers,
+  parseSocketEndpoint,
+  socketPortPermissions,
+  type SocketLiveHints,
+} from "./SocketEndpoints";
+import {
   DataElementFields,
   SignalMappingFields,
   hasPackingRows,
@@ -10,6 +19,8 @@ import { ProtocolFields, parseProtocol } from "./ProtocolFields";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
+  formatVlanWithSubnet,
+  isEthernetNetwork,
   isFrameBusNetwork,
   isLinBusNetwork,
   supportsV2Packing,
@@ -37,7 +48,16 @@ export interface Field {
   scope?: "network" | "port" | "link";
   networkId?: string;
   error?: string;
-  editor?: "slots" | "data_elements" | "mappings" | "protocol" | "route_path" | "signal_mode";
+  socketHints?: SocketLiveHints;
+  editor?:
+    | "slots"
+    | "data_elements"
+    | "mappings"
+    | "protocol"
+    | "route_path"
+    | "signal_mode"
+    | "socket_provider"
+    | "socket_consumers";
   single?: boolean;
   hint?: string;
   required?: boolean;
@@ -94,6 +114,13 @@ const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
   partition: "ComputePartition",
   interface: "Interface",
   path: "Route Path (ordered Networks / Links)",
+  protocol: "Protocol",
+  vlan_id: "VLAN ID",
+  priority: "Priority (PCP)",
+  pdus: "PDUs",
+  provider: "Provider Endpoint",
+  role: "TCP Role",
+  connection: "TCP Connection",
 };
 
 export function humanLabelForKey(key: string): string {
@@ -392,6 +419,50 @@ export function fieldsFor(
       result = [name, select("network", options(m.networks.filter(isLinBusNetwork)), true),
         field("slots","text",{editor:"slots",required:true})];
       break;
+    case "SocketConnection": {
+      const ethNetworks = m.networks.filter(isEthernetNetwork);
+      const selectedNet = values.network
+        ? ethNetworks.find((n) => n.id === values.network)
+        : undefined;
+      const vlanChoices = selectedNet?.ethernet?.vlans.map((v) => ({
+        value: String(v.id),
+        label: formatVlanWithSubnet(v, v.id),
+      }));
+      const liveHints = computeSocketLiveHints(bundle, values, creating);
+      result = [
+        name,
+        select("protocol", choices("udp", "tcp"), true, "Protocol"),
+        select("network", options(ethNetworks), false, "Ethernet Network", "(optional)"),
+        vlanChoices && vlanChoices.length > 0
+          ? select("vlan_id", vlanChoices, false, "VLAN", "(none)")
+          : field("vlan_id", "integer", { positive: true, max: 4094, label: "VLAN ID" }),
+        field("priority", "integer", { max: 7, label: "Priority (PCP)" }),
+        field("pdus", "list", { required: true, options: options(m.pdus ?? []), label: "PDUs" }),
+        field("provider", "text", {
+          editor: "socket_provider",
+          required: true,
+          error: liveHints.errors[0],
+          socketHints: liveHints,
+        }),
+        field("consumers", "text", { editor: "socket_consumers", required: true }),
+        ...(values.protocol === "tcp"
+          ? [
+              select("tcp.role", choices("server", "client"), false, "TCP Role", "(default: server)"),
+              select("tcp.connection", choices("persistent", "per_request"), false, "TCP Connection", "(none)"),
+              field("tcp.overhead_factor", "number", {
+                label: "TCP Overhead Factor",
+                yamlKey: "overhead_factor",
+                hint: "Optional multiplier (>= 1.0) overriding the default MSS + delayed-ACK overhead estimate.",
+              }),
+            ].map((f) => ({
+              ...f,
+              path: f.key.split("."),
+            }))
+          : []),
+        select("owner", options(m.teams), false, "Owner", "(inherit network / PDU domain)"),
+      ];
+      break;
+    }
     case "Frame": {
       const networks = m.networks.filter(isFrameBusNetwork);
       const lin = isLinBusNetwork(networks.find(n => n.id === values.network));
@@ -467,6 +538,12 @@ export function changeValue(values: Values, key: string, value: string, model: P
   const next = { ...values, [key]: value };
   if (key === "pdu") next.length_bytes = String(model.model.pdus?.find(p => p.id === value)?.length_bytes ?? "");
   if (key === "fd" && value === "false") next.brs = "false";
+  if (key === "network" && "protocol" in values && next.vlan_id) {
+    const vlans = model.model.networks.find(n => n.id === value)?.ethernet?.vlans;
+    if (vlans && vlans.length > 0 && !vlans.some(v => String(v.id) === next.vlan_id)) {
+      next.vlan_id = "";
+    }
+  }
   if (key === "network" && "pdu" in values) {
     const tech = model.model.networks.find(n => n.id === value)?.technology;
     next.publisher ??= next.transmitter;
@@ -514,6 +591,8 @@ export function parseField(field: Field, raw = "") {
   if (field.editor === "slots") return parseSlots(text);
   if (field.editor === "mappings") return parseSignalMappings(text);
   if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
+  if (field.editor === "socket_provider") return text;
+  if (field.editor === "socket_consumers") return text;
   if (field.type === "list") {
     const items = parseList(text);
     if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
@@ -535,10 +614,24 @@ export function parseField(field: Field, raw = "") {
 
 export function parseValues(fields: Field[], values: Values): Record<string, unknown> {
   const parsed: Record<string, unknown> = {};
+  const { providerDynamic, consumerDynamic } = socketPortPermissions(
+    values.protocol ?? "udp",
+    values["tcp.role"],
+  );
   for (const spec of fields) {
     if (spec.editor === "signal_mode") continue;
-    const value = parseField(spec, values[spec.key]);
+    let value: unknown = parseField(spec, values[spec.key]);
+    if (spec.editor === "socket_provider" && typeof value === "string") {
+      value = parseSocketEndpoint(value, "Provider", providerDynamic);
+    } else if (spec.editor === "socket_consumers" && typeof value === "string") {
+      value = parseSocketConsumers(value, consumerDynamic);
+    } else if (spec.key === "vlan_id" && spec.type === "select" && typeof value === "string") {
+      value = Number(value);
+    }
     if (value !== undefined) parsed[spec.key] = value;
+  }
+  if (parsed["tcp.overhead_factor"] !== undefined && Number(parsed["tcp.overhead_factor"]) < 1) {
+    throw new Error("'TCP Overhead Factor' (overhead_factor) must be >= 1.0.");
   }
   if (parsed.kind === "service") {
     if (hasPackingRows(values.data_elements)) {
@@ -709,7 +802,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, socketHints }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -722,6 +815,33 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
     if (editor === "slots" && model) {
       const frames = model.model.frames?.filter(f => "frame_id" in f && f.network === values.network) ?? [];
       return <ScheduleSlots key={key} value={value} busy={busy} frames={frames} onChange={raw => onChange(key, raw)} />;
+    }
+    if (editor === "socket_provider" && model && socketHints) {
+      const { providerDynamic } = socketPortPermissions(values.protocol ?? "udp", values["tcp.role"]);
+      return (
+        <SocketProviderField
+          key={key}
+          value={value}
+          nodes={model.model.nodes}
+          allowDynamic={providerDynamic}
+          busy={busy}
+          hints={socketHints}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
+    if (editor === "socket_consumers" && model) {
+      const { consumerDynamic } = socketPortPermissions(values.protocol ?? "udp", values["tcp.role"]);
+      return (
+        <SocketConsumersField
+          key={key}
+          value={value}
+          nodes={model.model.nodes}
+          allowDynamic={consumerDynamic}
+          busy={busy}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
     }
     if (editor === "mappings" && model) {
       return <SignalMappingFields key={key} model={model} busy={busy} value={value}

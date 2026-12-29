@@ -111,6 +111,46 @@ For LIN, set the Network’s `max_bandwidth_mbps` to its wire rate, e.g. `0.0192
 
 **Budget accounting** charges each shared Frame once per traversed bus or Link. CAN includes framing, CRC, conservative bit stuffing and intermission. Set `can_fd.arbitration_bitrate_kbps` and `can_fd.data_bitrate_kbps` for separate nominal and BRS rates. Without those fields, the budget assumes one rate. Cyclic traffic uses `cycle_ms`. Event and mixed traffic use the higher of the cycle frequency, if supplied, and the fastest mapped Signal rate. Explicit average and peak bandwidth convert to rates using the PDU size. LIN uses nominal wire time and slot frequency, taking each Frame’s highest frequency across tables. Unpacked traffic retains the Interface estimate. Networks mixing both methods report `partially_packed` as a Warning by default. Change its severity in `arction.yaml` with `rules: {partially_packed: error}` or disable it with `off`.
 
+### Ethernet SocketConnections and IP/Subnet Addressing
+
+Model Ethernet PDU transport at the L4 socket level rather than per-hop L2 frames. Add optional CIDR `subnet` declarations to `ethernet.vlans[]` on an Ethernet Network, and declare `socket_connections` in `communication/*.yaml`. A SocketConnection spans the IP-terminating segment between Nodes without splitting at `switch` hops, may carry multiple PDUs, and inherits its Owner from its Ethernet Network’s Domain (if declared) or its first PDU’s producer Domain, overridable via `owner`.
+
+```yaml
+# On an Ethernet Network (physical/networks/backbone.yaml)
+ethernet:
+  vlans:
+    - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+---
+# In communication/sockets.yaml
+socket_connections:
+  - id: sock-camera-video
+    name: Front Camera Video UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-camera-video]
+    provider: {node: node-front-camera, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5000}
+  - id: sock-motion-control-tcp
+    name: Motion & Power Control TCP
+    protocol: tcp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus: [pdu-motion-request, pdu-power-limit]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+```
+
+- **Addressing validation**: Unicast endpoint IPs must lie within the VLAN’s declared CIDR `subnet`, and all unicast endpoints of one Node in one VLAN must share a single IP. Server/listen endpoints (TCP server provider, TCP client-mode consumer, or UDP consumer) require a fixed `l4_port` (`1..65535`), while client/sender endpoints may use `l4_port: dynamic` and are skipped by port-conflict checks. Provider `(ip, l4_port, l4_protocol)` tuples must be unique. UDP multicast addresses (`224.0.0.0/4`) are rejected on TCP and require VLAN reachability rather than subnet membership. Every endpoint Node must lie on the carried Interface’s route. DHCP, dynamic addressing, and DNS remain out of scope.
+- **UDP & TCP load accounting**: Fixed-length UDP PDUs are charged as `PDU length + 8 B UDP + 20 B IP + Ethernet/VLAN L2 header` (18 B untagged, 22 B with 802.1Q VLAN tag, 64 B minimum frame), adding IPv4 fragment overhead above the 1500 B MTU and emitting a configurable `udp_fragmentation` Warning (`rules: {udp_fragmentation: error|warning|off}`). Fixed-length TCP PDUs use an overhead estimate based on `ceil(len / 1460)` MSS segments plus 1 pure ACK per 2 segments, overridable via `tcp.overhead_factor` (`>= 1.0`), without storing or exporting segment counts. Variable-length streams (`length_kind: variable`) use their Interface’s explicit `avg_mbps`/`peak_mbps` without double-counting. Every traversed Ethernet Network and Link is charged once per `(SocketConnection, PDU)`.
+- **Communication Matrix & Desktop authoring**: Open **Communication Matrix → Socket (UDP/TCP)** to browse UDP/TCP sockets with Network, Domain, and Team filters, `dynamic` port and `multicast` badges, TCP role/connection metadata, and click-through to the Inspector and YAML source. In Desktop, edit VLAN `subnet` CIDRs on Ethernet Networks and use **+ Add SocketConnection** for create/edit/delete forms with live IP/subnet/port conflict hints and comment-preserving YAML write-back.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.
@@ -257,7 +297,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.1.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.2.0.tar.gz --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -279,7 +319,7 @@ Desktop and Pages list validation errors and warnings under **Problems**. Both `
 
 `apps/pages` bundles `@arction/ui` into an offline-safe, zero-CDN static web application (`base: "./"`) that loads `./model.json` and renders in strict read-only mode (no editing, drag-mutating, or save controls):
 
-- **Communication Matrix** displays CAN, CAN-FD and LIN Frames, their mapped Signals and LIN schedules.
+- **Communication Matrix** displays CAN, CAN-FD and LIN Frames, their mapped Signals, LIN ScheduleTables, and Ethernet `SocketConnections` (`Socket (UDP/TCP)` tab with `dynamic` port, `multicast`, and TCP metadata).
 - **Four interactive diagrams (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, shared buses and `Links` with Ethernet Network and VLAN highlighting, live bandwidth utilization, integrated switches, `CommunicationPort` PHY/speed badges, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four diagrams overlay optional `.arction/views/<view>.layout.yaml` coordinates.
 - **Budget Utilization Heatmaps & Traceability Highlighting**: All four diagrams reflect `ok`/`warning`/`error` status colors and badges consistent with `model.json` **Problems**. Clicking any element on the canvas or in the Explorer switches the right panel from **Budget** to the read-only **Inspector** (metadata, budgets, **Problems**, and clickable dependency chips) and highlights its transitive upstream dependency and downstream impact chain across all four diagrams.
 - **Global Search & Domain/Team Filtering**: Instant search across all Logical, Physical, and Allocation entities alongside **Domain** and **Team** filters that narrow both the element explorer and active diagram view.
@@ -350,9 +390,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.1.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.2.0
     with:
-      version: v2.1.0
+      version: v2.2.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -390,9 +430,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.1.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.2.0
     with:
-      version: v2.1.0
+      version: v2.2.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -405,7 +445,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.1.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.2.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)

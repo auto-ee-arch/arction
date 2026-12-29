@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as communicationLayout from "../src/communicationLayout";
 import {
   ArctionShell,
   applyCommunicationHighlights,
   buildCommunicationGraph,
+  communicationPathHighlight,
+  computeTraceabilityChain,
   layoutCommunicationGraph,
 } from "../src/index";
 import { createFixtureBundle } from "./fixtureModel";
@@ -890,4 +892,733 @@ it("temporarily reveals an unwired VLAN member when inspecting its Ethernet netw
   expect(standby.dataset.highlighted).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: /^All \(/ }));
   await waitFor(() => expect(screen.queryByTestId("rf-node-standby")).toBeNull());
+});
+
+function multiSegmentCommVehicle() {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  bundle.model.networks = [
+    {
+      id: "net-eth-backbone",
+      name: "Ethernet Backbone",
+      technology: "automotive_ethernet_10g",
+      topology: "switched",
+      ethernet: { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }], queues: [] },
+      max_bandwidth_mbps: 10000,
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      source_file: "physical/networks/backbone.yaml",
+    },
+    {
+      id: "net-canfd-front",
+      name: "Front Zone CAN-FD Bus",
+      technology: "can_fd",
+      topology: "bus",
+      max_bandwidth_mbps: 5,
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      source_file: "physical/networks/can.yaml",
+    },
+    {
+      id: "net-lin-latch",
+      name: "Tailgate LIN",
+      technology: "lin",
+      topology: "bus",
+      max_bandwidth_mbps: 0.0192,
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      source_file: "physical/networks/lin.yaml",
+    },
+  ];
+  bundle.model.nodes = [
+    {
+      id: "node-ccu",
+      name: "Central Compute Unit",
+      kind: "ecu",
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      power_draw: {},
+      partitions: [],
+      ports: [{ id: "eth0", technology: "ethernet", ethernet: { pvid: 10 } }],
+      source_file: "physical/nodes/ccu.yaml",
+    },
+    {
+      id: "node-eth-switch",
+      name: "Central Ethernet Switch",
+      kind: "switch",
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      power_draw: {},
+      partitions: [],
+      ports: [
+        { id: "p0", technology: "ethernet", ethernet: { pvid: 10 } },
+        { id: "p1", technology: "ethernet", ethernet: { pvid: 10 } },
+        { id: "p2", technology: "ethernet", ethernet: { pvid: 10 } },
+      ],
+      source_file: "physical/nodes/switch.yaml",
+    },
+    {
+      id: "node-zcu-front",
+      name: "Front ZCU",
+      kind: "ecu",
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      power_draw: {},
+      partitions: [],
+      ports: [
+        { id: "eth0", technology: "ethernet", ethernet: { pvid: 10 } },
+        { id: "can0", technology: "can_fd" },
+      ],
+      source_file: "physical/nodes/zcu.yaml",
+    },
+    {
+      id: "node-front-radar",
+      name: "Front Radar",
+      kind: "sensor",
+      domain: "domain-adas",
+      resolved_owner: "team-adas",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/sensors.yaml",
+    },
+    {
+      id: "node-front-lighting",
+      name: "Front Lighting",
+      kind: "actuator",
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/actuators.yaml",
+    },
+    {
+      id: "node-ivi-display",
+      name: "Cockpit Display",
+      kind: "ecu",
+      domain: "domain-cockpit",
+      resolved_owner: "team-cockpit",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/cockpit.yaml",
+    },
+    {
+      id: "node-rear-body",
+      name: "Rear Body Module",
+      kind: "ecu",
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/body.yaml",
+    },
+    {
+      id: "node-latch",
+      name: "Tailgate Latch",
+      kind: "actuator",
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/body.yaml",
+    },
+    {
+      id: "node-pdu-primary",
+      name: "Primary Power PDU",
+      kind: "pdu",
+      domain: "domain-platform",
+      resolved_owner: "team-platform",
+      power_draw: {},
+      partitions: [],
+      source_file: "physical/nodes/power.yaml",
+    },
+  ];
+  bundle.model.links = [
+    {
+      id: "link-ccu-eth",
+      name: "CCU Eth",
+      from_node: "node-ccu",
+      from_port: "eth0",
+      to_node: "node-eth-switch",
+      to_port: "p0",
+      network: "net-eth-backbone",
+      max_bandwidth_mbps: 10000,
+      source_file: "physical/networks/backbone.yaml",
+    },
+    {
+      id: "link-zcu-eth",
+      name: "ZCU Eth",
+      from_node: "node-zcu-front",
+      from_port: "eth0",
+      to_node: "node-eth-switch",
+      to_port: "p1",
+      network: "net-eth-backbone",
+      max_bandwidth_mbps: 2500,
+      source_file: "physical/networks/backbone.yaml",
+    },
+    {
+      id: "link-ivi-eth",
+      name: "IVI Eth",
+      from_node: "node-ivi-display",
+      to_node: "node-eth-switch",
+      to_port: "p2",
+      network: "net-eth-backbone",
+      max_bandwidth_mbps: 1000,
+      source_file: "physical/networks/backbone.yaml",
+    },
+    {
+      id: "link-extra-zcu-ccu",
+      name: "Unrelated Direct Link",
+      from_node: "node-zcu-front",
+      to_node: "node-ccu",
+      max_bandwidth_mbps: 1000,
+      source_file: "physical/networks/backbone.yaml",
+    },
+    {
+      id: "link-radar-canfd",
+      name: "Radar CAN-FD",
+      from_node: "node-front-radar",
+      network: "net-canfd-front",
+      source_file: "physical/networks/can.yaml",
+    },
+    {
+      id: "link-zcu-canfd",
+      name: "ZCU CAN-FD",
+      from_node: "node-zcu-front",
+      from_port: "can0",
+      network: "net-canfd-front",
+      source_file: "physical/networks/can.yaml",
+    },
+    {
+      id: "link-lighting-canfd",
+      name: "Lighting CAN-FD",
+      from_node: "node-front-lighting",
+      network: "net-canfd-front",
+      source_file: "physical/networks/can.yaml",
+    },
+    {
+      id: "link-pdu-canfd",
+      name: "PDU Diag CAN-FD",
+      from_node: "node-pdu-primary",
+      network: "net-canfd-front",
+      source_file: "physical/networks/can.yaml",
+    },
+    {
+      id: "link-lin-master",
+      name: "LIN Master",
+      from_node: "node-rear-body",
+      network: "net-lin-latch",
+      source_file: "physical/networks/lin.yaml",
+    },
+    {
+      id: "link-lin-latch",
+      name: "LIN Latch",
+      from_node: "node-latch",
+      network: "net-lin-latch",
+      source_file: "physical/networks/lin.yaml",
+    },
+  ];
+  bundle.model.power_channels = [
+    {
+      id: "ch-pdu-feed",
+      name: "48V Feed",
+      source: "node-pdu-primary",
+      targets: ["node-ccu", "node-zcu-front", "node-front-radar"],
+      mode_limits: {},
+      source_file: "physical/power/power.yaml",
+    },
+  ];
+  bundle.model.functions = [
+    {
+      id: "fn-radar",
+      name: "Radar Acq",
+      domain: "domain-adas",
+      resolved_owner: "team-adas",
+      source_file: "logical/adas.yaml",
+    },
+    {
+      id: "fn-perception",
+      name: "Perception",
+      domain: "domain-adas",
+      resolved_owner: "team-adas",
+      source_file: "logical/adas.yaml",
+    },
+    {
+      id: "fn-rear-ctrl",
+      name: "Rear Ctrl",
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      source_file: "logical/body.yaml",
+    },
+    {
+      id: "fn-latch-drive",
+      name: "Latch Drive",
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      source_file: "logical/body.yaml",
+    },
+  ];
+  bundle.model.function_allocations = [
+    { id: "alloc-radar", function: "fn-radar", node: "node-front-radar", source_file: "alloc.yaml" },
+    { id: "alloc-perc", function: "fn-perception", node: "node-ccu", source_file: "alloc.yaml" },
+    { id: "alloc-rear", function: "fn-rear-ctrl", node: "node-rear-body", source_file: "alloc.yaml" },
+    { id: "alloc-latch", function: "fn-latch-drive", node: "node-latch", source_file: "alloc.yaml" },
+  ];
+  bundle.model.interfaces = [
+    {
+      id: "if-front-radar-tracks",
+      name: "Front Radar Tracks",
+      kind: "signal",
+      producer: "fn-radar",
+      consumers: ["fn-perception"],
+      domain: "domain-adas",
+      resolved_owner: "team-adas",
+      source_file: "logical/adas.yaml",
+    },
+    {
+      id: "if-latch-request",
+      name: "Latch Request",
+      kind: "signal",
+      producer: "fn-rear-ctrl",
+      consumers: ["fn-latch-drive"],
+      domain: "domain-body",
+      resolved_owner: "team-body",
+      data_elements: [{ id: "de-latch-target", name: "Target", type: "uint", length_bits: 8 }],
+      source_file: "logical/body.yaml",
+    },
+  ];
+  bundle.model.pdus = [
+    {
+      id: "pdu-front-radar",
+      name: "Front Radar PDU",
+      length_kind: "fixed",
+      length_bytes: 64,
+      mappings: [{ interface: "if-front-radar-tracks", start_bit: 0, byte_order: "little_endian" }],
+      source_file: "communication/adas.yaml",
+    },
+    {
+      id: "pdu-latch-request",
+      name: "Latch Request PDU",
+      length_kind: "fixed",
+      length_bytes: 2,
+      mappings: [{ element: "de-latch-target", start_bit: 0, byte_order: "little_endian" }],
+      source_file: "communication/latch.yaml",
+    },
+  ];
+  bundle.model.frames = [
+    {
+      id: "frame-front-radar",
+      name: "Front Radar Frame",
+      network: "net-canfd-front",
+      pdu: "pdu-front-radar",
+      length_bytes: 64,
+      can_id: 0x100,
+      id_format: "standard",
+      fd: true,
+      brs: true,
+      send_type: "cyclic",
+      cycle_ms: 4,
+      transmitter: "node-front-radar",
+      source_file: "communication/can.yaml",
+    },
+    {
+      id: "frame-lin-request",
+      name: "Latch LIN Frame",
+      network: "net-lin-latch",
+      pdu: "pdu-latch-request",
+      length_bytes: 2,
+      frame_id: 16,
+      publisher: "node-rear-body",
+      source_file: "communication/latch.yaml",
+    },
+  ];
+  bundle.model.schedule_tables = [
+    {
+      id: "schedule-latch",
+      name: "Latch Schedule",
+      network: "net-lin-latch",
+      slots: [{ frame: "frame-lin-request", delay_ms: 10 }],
+      source_file: "communication/latch.yaml",
+    },
+  ];
+  bundle.model.socket_connections = [
+    {
+      id: "sock-front-telemetry",
+      name: "Front Telemetry UDP",
+      protocol: "udp",
+      network: "net-eth-backbone",
+      vlan_id: 10,
+      pdus: ["pdu-front-radar"],
+      provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: "dynamic" },
+      consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: 5010 }],
+      source_file: "communication/sockets.yaml",
+    },
+  ];
+  bundle.budgets.network.routes = {
+    "if-front-radar-tracks": {
+      interface_id: "if-front-radar-tracks",
+      kind: "inferred",
+      avg_mbps: 1,
+      peak_mbps: 1,
+      traversed_networks: ["net-canfd-front", "net-eth-backbone"],
+      traversed_links: ["link-radar-canfd", "link-zcu-canfd", "link-zcu-eth", "link-ccu-eth"],
+    },
+    "if-latch-request": {
+      interface_id: "if-latch-request",
+      kind: "inferred",
+      avg_mbps: 0.005,
+      peak_mbps: 0.005,
+      traversed_networks: ["net-lin-latch"],
+      traversed_links: ["link-lin-master", "link-lin-latch"],
+    },
+  };
+  bundle.traceability = {
+    "node-pdu-primary": {
+      entity_id: "node-pdu-primary",
+      kind: "node",
+      layer: "physical",
+      upstream: [],
+      downstream: ["ch-pdu-feed"],
+      related: ["ch-pdu-feed", "link-pdu-canfd"],
+    },
+    "ch-pdu-feed": {
+      entity_id: "ch-pdu-feed",
+      kind: "power_channel",
+      layer: "physical",
+      upstream: ["node-pdu-primary"],
+      downstream: ["node-ccu", "node-zcu-front", "node-front-radar"],
+      related: ["node-pdu-primary", "node-ccu", "node-zcu-front", "node-front-radar"],
+    },
+    "node-ccu": {
+      entity_id: "node-ccu",
+      kind: "node",
+      layer: "physical",
+      upstream: ["ch-pdu-feed"],
+      downstream: ["fn-perception"],
+      related: ["ch-pdu-feed", "link-ccu-eth", "link-extra-zcu-ccu"],
+    },
+    "node-zcu-front": {
+      entity_id: "node-zcu-front",
+      kind: "node",
+      layer: "physical",
+      upstream: ["ch-pdu-feed"],
+      downstream: [],
+      related: ["ch-pdu-feed", "link-zcu-canfd", "link-zcu-eth", "link-extra-zcu-ccu"],
+    },
+    "node-front-radar": {
+      entity_id: "node-front-radar",
+      kind: "node",
+      layer: "physical",
+      upstream: ["ch-pdu-feed"],
+      downstream: ["fn-radar"],
+      related: ["ch-pdu-feed", "link-radar-canfd", "frame-front-radar"],
+    },
+    "net-canfd-front": {
+      entity_id: "net-canfd-front",
+      kind: "network",
+      layer: "physical",
+      upstream: [],
+      downstream: ["frame-front-radar", "if-front-radar-tracks"],
+      related: ["link-radar-canfd", "link-zcu-canfd", "link-lighting-canfd", "link-pdu-canfd"],
+    },
+    "net-eth-backbone": {
+      entity_id: "net-eth-backbone",
+      kind: "network",
+      layer: "physical",
+      upstream: [],
+      downstream: ["sock-front-telemetry", "if-front-radar-tracks"],
+      related: ["link-ccu-eth", "link-zcu-eth", "link-ivi-eth"],
+    },
+    "net-lin-latch": {
+      entity_id: "net-lin-latch",
+      kind: "network",
+      layer: "physical",
+      upstream: [],
+      downstream: ["schedule-latch", "frame-lin-request", "if-latch-request"],
+      related: ["link-lin-master", "link-lin-latch"],
+    },
+    "link-radar-canfd": {
+      entity_id: "link-radar-canfd",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-front-radar-tracks"],
+      related: ["node-front-radar", "net-canfd-front"],
+    },
+    "link-zcu-canfd": {
+      entity_id: "link-zcu-canfd",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-front-radar-tracks"],
+      related: ["node-zcu-front", "net-canfd-front"],
+    },
+    "link-zcu-eth": {
+      entity_id: "link-zcu-eth",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-front-radar-tracks"],
+      related: ["node-zcu-front", "node-eth-switch", "net-eth-backbone"],
+    },
+    "link-ccu-eth": {
+      entity_id: "link-ccu-eth",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: ["if-front-radar-tracks"],
+      related: ["node-ccu", "node-eth-switch", "net-eth-backbone"],
+    },
+    "link-extra-zcu-ccu": {
+      entity_id: "link-extra-zcu-ccu",
+      kind: "link",
+      layer: "physical",
+      upstream: [],
+      downstream: [],
+      related: ["node-zcu-front", "node-ccu"],
+    },
+    "frame-front-radar": {
+      entity_id: "frame-front-radar",
+      kind: "frame",
+      layer: "communication",
+      upstream: ["net-canfd-front"],
+      downstream: ["pdu-front-radar"],
+      related: ["net-canfd-front", "pdu-front-radar", "node-front-radar"],
+    },
+    "frame-lin-request": {
+      entity_id: "frame-lin-request",
+      kind: "frame",
+      layer: "communication",
+      upstream: ["net-lin-latch", "schedule-latch"],
+      downstream: ["pdu-latch-request"],
+      related: ["net-lin-latch", "schedule-latch", "pdu-latch-request", "node-rear-body"],
+    },
+    "schedule-latch": {
+      entity_id: "schedule-latch",
+      kind: "schedule_table",
+      layer: "communication",
+      upstream: ["net-lin-latch"],
+      downstream: ["frame-lin-request"],
+      related: ["net-lin-latch", "frame-lin-request"],
+    },
+    "sock-front-telemetry": {
+      entity_id: "sock-front-telemetry",
+      kind: "socket_connection",
+      layer: "communication",
+      upstream: ["net-eth-backbone"],
+      downstream: ["pdu-front-radar"],
+      related: ["net-eth-backbone", "pdu-front-radar", "node-zcu-front", "node-ccu"],
+    },
+    "pdu-front-radar": {
+      entity_id: "pdu-front-radar",
+      kind: "pdu",
+      layer: "communication",
+      upstream: ["frame-front-radar", "sock-front-telemetry"],
+      downstream: ["if-front-radar-tracks"],
+      related: ["frame-front-radar", "sock-front-telemetry", "if-front-radar-tracks"],
+    },
+    "pdu-latch-request": {
+      entity_id: "pdu-latch-request",
+      kind: "pdu",
+      layer: "communication",
+      upstream: ["frame-lin-request"],
+      downstream: ["if-latch-request"],
+      related: ["frame-lin-request", "if-latch-request"],
+    },
+    "fn-radar": {
+      entity_id: "fn-radar",
+      kind: "logical_function",
+      layer: "logical",
+      upstream: ["node-front-radar"],
+      downstream: ["if-front-radar-tracks"],
+      related: ["node-front-radar", "if-front-radar-tracks"],
+    },
+    "fn-perception": {
+      entity_id: "fn-perception",
+      kind: "logical_function",
+      layer: "logical",
+      upstream: ["node-ccu", "if-front-radar-tracks"],
+      downstream: [],
+      related: ["node-ccu", "if-front-radar-tracks"],
+    },
+    "if-front-radar-tracks": {
+      entity_id: "if-front-radar-tracks",
+      kind: "interface",
+      layer: "logical",
+      upstream: [
+        "fn-radar",
+        "pdu-front-radar",
+        "net-canfd-front",
+        "net-eth-backbone",
+        "link-radar-canfd",
+        "link-zcu-canfd",
+        "link-zcu-eth",
+        "link-ccu-eth",
+      ],
+      downstream: ["fn-perception"],
+      related: ["fn-radar", "fn-perception", "pdu-front-radar"],
+    },
+    "if-latch-request": {
+      entity_id: "if-latch-request",
+      kind: "interface",
+      layer: "logical",
+      upstream: ["pdu-latch-request", "net-lin-latch", "link-lin-master", "link-lin-latch"],
+      downstream: ["fn-latch-drive"],
+      related: ["pdu-latch-request", "fn-latch-drive"],
+    },
+  };
+  return bundle;
+}
+
+it("applies dedicated communication-path highlighting for Frame, ScheduleTable, SocketConnection, and PDU while dimming unrelated links and power-only nodes", async () => {
+  const bundle = multiSegmentCommVehicle();
+  const graph = buildCommunicationGraph(bundle, { domainId: "", teamId: "" });
+  const laidOut = await layoutCommunicationGraph(graph, null);
+
+  // 1. Frame: highlights owning CAN-FD bus, actual traversed CAN-FD taps, and sender/receiver Nodes only
+  const framePath = communicationPathHighlight(bundle, "frame-front-radar");
+  expect(framePath).toBeDefined();
+  const frameGraph = applyCommunicationHighlights(laidOut, "", "frame-front-radar", null, framePath);
+  expect(frameGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
+    "link-radar-canfd",
+    "link-zcu-canfd",
+  ]);
+  expect(frameGraph.nodes.filter(n => n.data.isHighlighted).map(n => n.id).sort()).toEqual([
+    "net-canfd-front",
+    "node-front-radar",
+    "node-zcu-front",
+  ]);
+  expect(frameGraph.edges.find(e => e.id === "link-lighting-canfd")?.data?.traceRole).toBe("dimmed");
+  expect(frameGraph.edges.find(e => e.id === "link-extra-zcu-ccu")?.data?.traceRole).toBe("dimmed");
+  expect(frameGraph.nodes.find(n => n.id === "node-pdu-primary")?.data.traceRole).toBe("dimmed");
+
+  // 2. ScheduleTable: highlights owning LIN bus, scheduled frame taps, and LIN endpoints only
+  const schedPath = communicationPathHighlight(bundle, "schedule-latch");
+  const schedGraph = applyCommunicationHighlights(laidOut, "", "schedule-latch", null, schedPath);
+  expect(schedGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
+    "link-lin-latch",
+    "link-lin-master",
+  ]);
+  expect(schedGraph.nodes.filter(n => n.data.isHighlighted).map(n => n.id).sort()).toEqual([
+    "net-lin-latch",
+    "node-latch",
+    "node-rear-body",
+  ]);
+
+  // 3. SocketConnection: highlights traversed Ethernet links, switch, and provider/consumer Nodes;
+  //    unrelated direct link between highlighted provider & consumer stays dimmed!
+  const sockPath = communicationPathHighlight(bundle, "sock-front-telemetry");
+  const sockGraph = applyCommunicationHighlights(laidOut, "", "sock-front-telemetry", null, sockPath);
+  expect(sockGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
+    "link-ccu-eth",
+    "link-zcu-eth",
+  ]);
+  expect(sockGraph.edges.find(e => e.id === "link-extra-zcu-ccu")?.data?.traceRole).toBe("dimmed");
+  expect(sockGraph.nodes.filter(n => n.data.isHighlighted).map(n => n.id).sort()).toEqual([
+    "node-ccu",
+    "node-eth-switch",
+    "node-zcu-front",
+  ]);
+  expect(sockGraph.nodes.find(n => n.id === "net-canfd-front")?.data.traceRole).toBe("dimmed");
+  expect(sockGraph.nodes.find(n => n.id === "node-pdu-primary")?.data.traceRole).toBe("dimmed");
+
+  // 4. PDU (gateway across Frame + SocketConnection): highlights union of both carrying segments only
+  const pduPath = communicationPathHighlight(bundle, "pdu-front-radar");
+  const pduGraph = applyCommunicationHighlights(laidOut, "", "pdu-front-radar", null, pduPath);
+  expect(pduGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
+    "link-ccu-eth",
+    "link-radar-canfd",
+    "link-zcu-canfd",
+    "link-zcu-eth",
+  ]);
+  expect(pduGraph.nodes.filter(n => n.data.isHighlighted).map(n => n.id).sort()).toEqual([
+    "net-canfd-front",
+    "node-ccu",
+    "node-eth-switch",
+    "node-front-radar",
+    "node-zcu-front",
+  ]);
+  expect(pduGraph.edges.find(e => e.id === "link-extra-zcu-ccu")?.data?.traceRole).toBe("dimmed");
+  expect(pduGraph.nodes.find(n => n.id === "net-lin-latch")?.data.traceRole).toBe("dimmed");
+  expect(pduGraph.nodes.find(n => n.id === "node-pdu-primary")?.data.traceRole).toBe("dimmed");
+
+  // 5. Tightened edge trace for Interface selection: unrelated link between highlighted Nodes stays dimmed,
+  //    and power-only upstream Node (node-pdu-primary) stays dimmed
+  const commChain = computeTraceabilityChain(bundle, "if-front-radar-tracks", { excludePower: true });
+  const ifaceGraph = applyCommunicationHighlights(laidOut, "", "if-front-radar-tracks", commChain);
+  expect(ifaceGraph.edges.find(e => e.id === "link-extra-zcu-ccu")?.data?.traceRole).toBe("dimmed");
+  expect(ifaceGraph.edges.find(e => e.id === "link-zcu-eth")?.data?.traceRole).toBe("upstream");
+  expect(ifaceGraph.nodes.find(n => n.id === "node-pdu-primary")?.data.traceRole).toBe("dimmed");
+
+  // 6. Interactive ArctionShell wiring: clicking Frame / ScheduleTable / SocketConnection / PDU / Interface in Explorer
+  render(<ArctionShell mode="readonly" model={bundle} />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  const selectEntity = (id: string) =>
+    fireEvent.click(within(screen.getByTestId("search-results")).getByText(id));
+
+  selectEntity("frame-front-radar");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-front-radar").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-zcu-front").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-front-lighting").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-net-lin-latch").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-ccu").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
+
+  selectEntity("schedule-latch");
+  expect(screen.getByTestId("rf-node-net-lin-latch").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-rear-body").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-latch").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
+
+  selectEntity("sock-front-telemetry");
+  expect(screen.getByTestId("rf-node-node-zcu-front").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-eth-switch").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-ccu").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-ivi-display").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
+
+  selectEntity("pdu-front-radar");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-front-radar").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-zcu-front").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-eth-switch").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-node-ccu").dataset.traceRole).toBe("related");
+  expect(screen.getByTestId("rf-node-net-lin-latch").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
+
+  selectEntity("if-front-radar-tracks");
+  expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
+  expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("upstream");
+});
+
+it("keeps non-Ethernet bus segments and unattached p2p links dimmed when highlighting a SocketConnection", () => {
+  const bundle = multiSegmentCommVehicle();
+  // Route carries both CAN-FD links and Ethernet links, plus an extra CAN-FD link connecting node-ccu to net-canfd-front
+  // so segmentLinksBetween would otherwise find a CAN-FD path between node-zcu-front and node-ccu!
+  bundle.model.links.push({
+    id: "link-ccu-canfd",
+    name: "CCU CAN-FD Tap",
+    from_node: "node-ccu",
+    network: "net-canfd-front",
+    max_bandwidth_mbps: 5,
+    domain: "domain-adas",
+    source_file: "physical/networks.yaml",
+    source_span: { start_line: 35, end_line: 38 },
+  });
+  bundle.budgets.network.routes["if-front-radar-tracks"].traversed_links.push("link-ccu-canfd");
+
+  const sockPath = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect(sockPath).toBeTruthy();
+  expect(Array.from(sockPath!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+  expect(sockPath!.nodes.has("net-canfd-front")).toBe(false);
+
+  // Fallback (unrouted) case: SocketConnection declares network: net-eth-backbone;
+  // an unrelated direct p2p link with no network (link-extra-zcu-ccu) MUST NOT be highlighted.
+  delete bundle.budgets.network.routes["if-front-radar-tracks"];
+  const fallbackPath = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect(fallbackPath).toBeTruthy();
+  expect(fallbackPath!.links.has("link-extra-zcu-ccu")).toBe(false);
+  expect(Array.from(fallbackPath!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
 });

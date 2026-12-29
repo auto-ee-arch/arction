@@ -31,7 +31,10 @@ import { useDesktopProject } from "./useDesktopProject";
 import { YamlSourcePane } from "./YamlSourcePane";
 
 function isCreateActionAvailable(action: { kind: EntityDraftKind }, schemaVersion?: number): boolean {
-  return !["pdu", "frame", "schedule_table"].includes(action.kind) || supportsV2Packing(schemaVersion);
+  return (
+    !["pdu", "frame", "schedule_table", "socket_connection"].includes(action.kind) ||
+    supportsV2Packing(schemaVersion)
+  );
 }
 
 export interface AppProps {

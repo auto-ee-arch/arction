@@ -296,6 +296,15 @@
           ],
           "type": "string"
         },
+        "udp_fragmentation": {
+          "description": "Severity override for validation rule 'udp_fragmentation'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
         "unallocated_function": {
           "description": "Severity override for validation rule 'unallocated_function'.",
           "enum": [

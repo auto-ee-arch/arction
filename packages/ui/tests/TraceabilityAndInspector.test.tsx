@@ -267,3 +267,127 @@ it("labels an inferred VLAN without requiring a declared Interface VID", async (
   fireEvent.click(within(screen.getByTestId("search-results")).getByText("if-objects"));
   expect(within(screen.getByTestId("entity-inspector")).getByText("Inferred VLAN 20")).toBeTruthy();
 });
+
+it("traces PDU -> DataElement -> Interface bottom-up without cycles and can exclude power-only carriers", () => {
+  const model = createTraceableBundle();
+  model.model.nodes.push({
+    id: "node-pdu-primary",
+    name: "Primary Power Distribution Unit",
+    kind: "pdu",
+    domain: "domain-platform",
+    resolved_owner: "team-platform",
+    power_draw: {},
+    partitions: [],
+    source_file: "physical/nodes/power.yaml",
+  });
+  model.traceability["node-pdu-primary"] = {
+    entity_id: "node-pdu-primary",
+    kind: "node",
+    layer: "physical",
+    upstream: ["rail-12v"],
+    downstream: ["ch-ccu"],
+    related: ["rail-12v", "ch-ccu"],
+  };
+  model.traceability["ch-ccu"].upstream = ["node-pdu-primary"];
+  model.model.interfaces[0].data_elements = [
+    { id: "de-obj-count", name: "Object Count", type: "uint", length_bits: 8 },
+  ];
+  model.model.pdus = [
+    {
+      id: "pdu-objects",
+      name: "Objects PDU",
+      length_kind: "fixed",
+      length_bytes: 8,
+      mappings: [{ element: "de-obj-count", start_bit: 0, byte_order: "little_endian" }],
+      source_file: "communication/adas.yaml",
+    },
+  ];
+  model.traceability["frame-objects"] = {
+    entity_id: "frame-objects",
+    kind: "frame",
+    layer: "communication",
+    upstream: ["net-canfd-front"],
+    downstream: ["pdu-objects"],
+    related: ["net-canfd-front", "pdu-objects"],
+  };
+  model.traceability["pdu-objects"] = {
+    entity_id: "pdu-objects",
+    kind: "pdu",
+    layer: "communication",
+    upstream: ["frame-objects"],
+    downstream: ["if-objects"],
+    related: ["frame-objects", "if-objects"],
+  };
+  model.traceability["net-canfd-front"].downstream.push("frame-objects");
+  model.traceability["if-objects"].upstream.push("pdu-objects");
+
+  // Bottom-up: net-canfd-front -> frame-objects -> pdu-objects -> de-obj-count -> if-objects -> fn-planning
+  const pduChain = computeTraceabilityChain(model, "pdu-objects");
+  expect(pduChain).not.toBeNull();
+  expect(pduChain!.directUpstream).toEqual(["frame-objects"]);
+  expect(Array.from(pduChain!.upstream).sort()).toEqual(["frame-objects", "net-canfd-front"]);
+  expect(pduChain!.directDownstream).toEqual(["de-obj-count", "if-objects"]);
+  expect(Array.from(pduChain!.downstream).sort()).toEqual([
+    "de-obj-count",
+    "fn-planning",
+    "if-objects",
+  ]);
+
+  const elementChain = computeTraceabilityChain(model, "de-obj-count");
+  expect(elementChain!.directUpstream).toEqual(["pdu-objects"]);
+  expect(Array.from(elementChain!.upstream).sort()).toEqual([
+    "frame-objects",
+    "net-canfd-front",
+    "pdu-objects",
+  ]);
+  expect(elementChain!.directDownstream).toEqual(["if-objects"]);
+  expect(Array.from(elementChain!.downstream).sort()).toEqual(["fn-planning", "if-objects"]);
+
+  // Interface downstream must not cycle back into DataElement or PDU
+  const ifaceChain = computeTraceabilityChain(model, "if-objects");
+  expect(Array.from(ifaceChain!.downstream).sort()).toEqual(["fn-planning"]);
+  expect(ifaceChain!.upstream.has("node-pdu-primary")).toBe(true);
+
+  // Communication-scoped traceability excludes power-only upstream carriers (ch-ccu, node-pdu-primary, rail-12v)
+  const commChain = computeTraceabilityChain(model, "if-objects", { excludePower: true });
+  expect(commChain!.upstream.has("node-ccu")).toBe(true);
+  expect(commChain!.upstream.has("net-canfd-front")).toBe(true);
+  expect(commChain!.upstream.has("ch-ccu")).toBe(false);
+  expect(commChain!.upstream.has("node-pdu-primary")).toBe(false);
+  expect(commChain!.upstream.has("rail-12v")).toBe(false);
+});
+
+it("separates direct (1-hop) from transitive traceability entries in Entity Inspector", async () => {
+  const model = createTraceableBundle();
+  render(<ArctionShell mode="readonly" model={model} />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+
+  // Select fn-perception:
+  // Direct upstream: node-ccu, part-adas-soc | Transitive upstream: ch-ccu, rail-12v
+  // Direct downstream: if-objects | Transitive downstream: fn-planning
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("fn-perception"));
+
+  const inspector = screen.getByTestId("entity-inspector");
+  const upDirect = within(inspector).getByTestId("inspector-upstream-direct");
+  const upTransitive = within(inspector).getByTestId("inspector-upstream-transitive");
+  expect(within(upDirect).getByRole("button", { name: /node-ccu/i })).toBeTruthy();
+  expect(within(upDirect).getByRole("button", { name: /part-adas-soc/i })).toBeTruthy();
+  expect(within(upDirect).queryByRole("button", { name: /rail-12v/i })).toBeNull();
+  expect(within(upDirect).queryByRole("button", { name: /ch-ccu/i })).toBeNull();
+  expect(upTransitive.hasAttribute("open")).toBe(false);
+  expect(within(upTransitive).getByText(/Transitive \(2\)/i)).toBeTruthy();
+  expect(within(upTransitive).getByRole("button", { name: /rail-12v/i })).toBeTruthy();
+  expect(within(upTransitive).getByRole("button", { name: /ch-ccu/i })).toBeTruthy();
+
+  const downDirect = within(inspector).getByTestId("inspector-downstream-direct");
+  const downTransitive = within(inspector).getByTestId("inspector-downstream-transitive");
+  expect(within(downDirect).getByRole("button", { name: /if-objects/i })).toBeTruthy();
+  expect(within(downDirect).queryByRole("button", { name: /fn-planning/i })).toBeNull();
+  expect(downTransitive.hasAttribute("open")).toBe(false);
+  expect(within(downTransitive).getByText(/Transitive \(1\)/i)).toBeTruthy();
+  expect(within(downTransitive).getByRole("button", { name: /fn-planning/i })).toBeTruthy();
+
+  // Select rail-12v (0 upstream) -> no upstream transitive section rendered
+  fireEvent.click(within(upTransitive).getByRole("button", { name: /rail-12v/i }));
+  expect(within(inspector).queryByTestId("inspector-upstream-transitive")).toBeNull();
+});

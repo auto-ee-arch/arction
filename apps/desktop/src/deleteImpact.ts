@@ -49,6 +49,7 @@ function addScopedFieldMatches(
     ["PowerChannels", "PowerChannel", m.power_channels],
     ["Allocations", "Allocation", m.function_allocations],
     ["PDUs", "PDU", m.pdus ?? []],
+    ["SocketConnections", "SocketConnection", m.socket_connections ?? []],
     ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
   ];
   for (const [label, singular, list] of lists) {
@@ -227,6 +228,14 @@ export function collectDeleteImpact(
     const tables = (m.schedule_tables ?? []).filter(t => kind === "Network"
       ? t.network === entityId : t.slots.some(s => s.frame === entityId));
     addGroup(groups, "ScheduleTables", "ScheduleTable", tables.map(t => t.id));
+  }
+  if (kind === "Network" || kind === "PDU" || kind === "Node") {
+    const sockets = (m.socket_connections ?? []).filter((sc) => {
+      if (kind === "Network") return sc.network === entityId;
+      if (kind === "PDU") return sc.pdus.includes(entityId);
+      return sc.provider.node === entityId || sc.consumers.some((c) => c.node === entityId);
+    });
+    addGroup(groups, "SocketConnections", "SocketConnection", sockets.map((sc) => sc.id));
   }
 
   const totalReferences = groups.reduce((acc, g) => acc + g.ids.length, 0);

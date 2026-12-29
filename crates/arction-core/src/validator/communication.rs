@@ -29,6 +29,7 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
     }
     validate_frames(project, problems);
     validate_schedules(project, problems);
+    validate_socket_connections(project, problems);
     let signals = project.signal_index();
     let mut mapped = std::collections::BTreeSet::new();
     for p in &project.pdus {
@@ -447,4 +448,133 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
             ));
         }
     }
+}
+
+fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Problem>) {
+    let pdus: BTreeMap<&str, &crate::model::Pdu> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+    let signals = project.signal_index();
+    let networks: BTreeMap<&str, &crate::model::Network> = project
+        .networks
+        .iter()
+        .map(|n| (n.item.id.as_str(), &n.item))
+        .collect();
+
+    for source in &project.socket_connections {
+        let sc = &source.item;
+        let site = ProblemSite::from_sourced(source);
+        let mut fail = |code: &str, message: String| {
+            problems.push(error(
+                site,
+                &sc.id,
+                code,
+                format!("SocketConnection '{}': {message}", sc.id),
+            ));
+        };
+
+        if sc.pdus.is_empty() {
+            fail(
+                "invalid_socket_connection",
+                "at least one PDU is required".into(),
+            );
+        }
+        let mut seen_pdus = BTreeSet::new();
+        for pdu_id in &sc.pdus {
+            if !pdus.contains_key(pdu_id.as_str()) {
+                fail("dangling_reference", format!("unknown PDU '{pdu_id}'"));
+            }
+            if !seen_pdus.insert(pdu_id.as_str()) {
+                fail(
+                    "invalid_socket_connection",
+                    format!("PDU '{pdu_id}' is listed more than once"),
+                );
+            }
+        }
+
+        if sc.consumers.is_empty() {
+            fail(
+                "invalid_socket_connection",
+                "at least one consumer endpoint is required".into(),
+            );
+        }
+
+        if let Some(vid) = sc.vlan_id {
+            if !(1..=4094).contains(&vid) {
+                fail("invalid_protocol", format!("vlan_id {vid} must be in 1..4094"));
+            }
+        }
+        if let Some(pcp) = sc.priority {
+            if pcp > 7 {
+                fail("invalid_protocol", format!("priority {pcp} must be in 0..7"));
+            }
+        }
+
+        if let Some(net_id) = sc.network.as_deref() {
+            match networks.get(net_id) {
+                None => fail("dangling_reference", format!("unknown Network '{net_id}'")),
+                Some(net) if !net.is_ethernet() => fail(
+                    "invalid_socket_network",
+                    format!("Network '{net_id}' must be an Ethernet Network"),
+                ),
+                Some(net) => {
+                    if let Some(pcp) = sc.priority {
+                        let mut iface_vlans = BTreeSet::new();
+                        for pdu_id in &sc.pdus {
+                            if let Some(pdu) = pdus.get(pdu_id.as_str()) {
+                                for signal in signals.pdu_interfaces(pdu) {
+                                    if let Some(vid) = signal.vlan_id {
+                                        iface_vlans.insert(vid);
+                                    }
+                                }
+                            }
+                        }
+                        let effective_vlan = sc.vlan_id.or_else(|| {
+                            if iface_vlans.len() == 1 {
+                                iface_vlans.iter().next().copied()
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(eth) = &net.ethernet {
+                            if !eth.queues.is_empty()
+                                && !eth.queues.iter().any(|q| {
+                                    q.id == pcp && q.vlan_id.is_none_or(|v| effective_vlan == Some(v))
+                                })
+                            {
+                                fail(
+                                    "undeclared_queue",
+                                    format!(
+                                        "no matching queue for priority {pcp} on Ethernet Network '{net_id}'"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(tcp) = &sc.tcp {
+            if sc.protocol != crate::model::SocketProtocol::Tcp {
+                fail(
+                    "invalid_socket_connection",
+                    "'tcp' options are only valid when protocol is 'tcp'".into(),
+                );
+            }
+            if let Some(factor) = tcp.overhead_factor {
+                if !factor.is_finite() || factor < 1.0 {
+                    fail(
+                        "invalid_numeric_value",
+                        format!("tcp.overhead_factor must be a finite number >= 1.0 (got {factor})"),
+                    );
+                }
+            }
+        }
+    }
+
+    let subjects = crate::addressing::socket_connection_subjects(project);
+    crate::addressing::validate_static(project, &subjects, problems);
 }

@@ -8,7 +8,6 @@ import {
 } from "../search";
 import {
   getProblemStatus,
-  getEdgeTraceRole,
   getEntityTraceRole,
   isActiveTraceRole,
   traceStrokeColor,
@@ -24,7 +23,7 @@ import {
   type NodeEntity,
   type PagesModelBundle,
 } from "../types";
-import type { EthernetHighlight } from "../vlan";
+import type { TopologyPathHighlight } from "../vlan";
 import { resolveNodePorts } from "./ports";
 import {
   BUS_PILL_WIDTH,
@@ -1026,13 +1025,13 @@ export function applyCommunicationHighlights(
   query: string,
   selectedEntityId?: string | null,
   traceChain?: TraceabilityChain | null,
-  ethernet?: EthernetHighlight,
+  pathHighlight?: TopologyPathHighlight,
 ): CommunicationGraphLayout {
-  const trimmedQuery = ethernet ? "" : query.trim();
+  const trimmedQuery = pathHighlight ? "" : query.trim();
 
   const nodes = layout.nodes.map((node) => {
-    const traceRole = ethernet
-      ? ethernet.nodes.has(node.id) ? "related" : "dimmed"
+    const traceRole = pathHighlight
+      ? pathHighlight.nodes.has(node.id) ? "related" : "dimmed"
       : getEntityTraceRole(node.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const portSearchTokens = (node.data.ports ?? []).flatMap((p) => [
@@ -1058,21 +1057,21 @@ export function applyCommunicationHighlights(
         trimmedQuery,
       );
     if (
-      !ethernet && node.data.isHighlighted === isHighlighted &&
+      !pathHighlight && node.data.isHighlighted === isHighlighted &&
       node.data.traceRole === traceRole
     ) {
       return node;
     }
     const markPorts = (ports?: DisplayPort[]) => ports?.map(port => ({
       ...port,
-      highlighted: !!ethernet?.ports.get(node.id)?.has(port.id) ||
-        port.connectedLinkIds.some(id => ethernet?.links.has(id)),
+      highlighted: !!pathHighlight?.ports.get(node.id)?.has(port.id) ||
+        port.connectedLinkIds.some(id => pathHighlight?.links.has(id)),
     }));
     return {
       ...node,
       data: {
         ...node.data,
-        ...(ethernet && {
+        ...(pathHighlight && {
           ports: markPorts(node.data.ports),
           hostPorts: markPorts(node.data.hostPorts),
           externalSidePorts: markPorts(node.data.externalSidePorts),
@@ -1088,9 +1087,9 @@ export function applyCommunicationHighlights(
     const data = edge.data;
     const status: CheckStatus = data?.status ?? "ok";
     const linkKind: CommunicationLinkKind = data?.linkKind ?? "switched_p2p";
-    const traceRole = ethernet
-      ? ethernet.links.has(edge.id) ? "related" : "dimmed"
-      : getEdgeTraceRole(edge.id, edge.source, edge.target, traceChain);
+    const traceRole = pathHighlight
+      ? pathHighlight.links.has(edge.id) ? "related" : "dimmed"
+      : getEntityTraceRole(edge.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
       [

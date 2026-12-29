@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v2.1.0) for dry-run packaging"
+        description: "Release version tag (e.g. v2.2.0) for dry-run packaging"
         required: true
         type: string
 

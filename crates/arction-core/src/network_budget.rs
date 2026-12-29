@@ -1,4 +1,6 @@
 mod frames;
+mod packing;
+mod sockets;
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
@@ -24,6 +26,7 @@ struct BandwidthLoad {
     peak_mbps: f64,
     interfaces: BTreeSet<String>,
     frames: BTreeSet<String>,
+    sockets: BTreeSet<String>,
     estimated: bool,
 }
 
@@ -36,6 +39,13 @@ impl BandwidthLoad {
 
     pub(super) fn add_frame(&mut self, frame_id: &str, demand: BandwidthDemand) {
         if self.frames.insert(frame_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+        }
+    }
+
+    pub(super) fn add_socket(&mut self, socket_unit: &str, demand: BandwidthDemand) {
+        if self.sockets.insert(socket_unit.to_string()) {
             self.avg_mbps += demand.avg_mbps;
             self.peak_mbps += demand.peak_mbps;
         }
@@ -233,6 +243,49 @@ impl<'a> TopologyGraph<'a> {
                 "Node '{node_id}' has multiple parallel Links to Network '{network_id}'; specify the Link explicitly in InterfaceRoute '{route_id}'"
             )),
         }
+    }
+
+    fn has_vlan_path(
+        &self,
+        from_node: &'a str,
+        to_node: &'a str,
+        wires: &BTreeMap<&str, WireVlans>,
+        eth_links: &BTreeSet<&str>,
+        link_network: impl Fn(&str) -> Option<&'a str>,
+        (network, vlan_id): (Option<&str>, Option<u16>),
+    ) -> bool {
+        let on_network = |id: &str| {
+            eth_links.contains(id) && network.is_none_or(|net| link_network(id) == Some(net))
+        };
+        if let Some(vid) = vlan_id {
+            return !matches!(
+                self.shortest_path(from_node, to_node, |id| {
+                    on_network(id) && wires[id].permits(Some(vid))
+                })
+                .1,
+                PathResult::Unreachable
+            );
+        }
+        let candidates: BTreeSet<Option<u16>> = std::iter::once(None)
+            .chain(
+                wires
+                    .iter()
+                    .filter(|(id, _)| on_network(id))
+                    .filter_map(|(_, w)| w.allowed.as_ref())
+                    .flatten()
+                    .copied()
+                    .map(Some),
+            )
+            .collect();
+        candidates.into_iter().any(|vid| {
+            !matches!(
+                self.shortest_path(from_node, to_node, |id| {
+                    on_network(id) && wires[id].permits(vid)
+                })
+                .1,
+                PathResult::Unreachable
+            )
+        })
     }
 
     fn shortest_path(
@@ -735,7 +788,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
     let graph = TopologyGraph::build(project);
-    let networks: BTreeMap<_, _> = project
+    let eth_networks: BTreeMap<_, _> = project
         .networks
         .iter()
         .map(|n| &n.item)
@@ -758,10 +811,45 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         })
         .collect();
     let mut wires = BTreeMap::new();
+    let mut eth_links: BTreeSet<&str> = BTreeSet::new();
+    let port_tech: BTreeMap<(&String, &String), bool> = project
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.item.ports.iter().map(move |p| {
+                let is_eth = p.ethernet.is_some()
+                    || p.technology
+                        .as_deref()
+                        .is_some_and(crate::model::is_ethernet);
+                ((&node.item.id, &p.id), is_eth)
+            })
+        })
+        .collect();
     let bindings = project.port_networks();
     for (&id, link) in &links {
+        let eff_net = bindings.effective(link);
+        let is_eth_link = match eff_net {
+            Some(net_id) => eth_networks.contains_key(net_id),
+            None => {
+                let from_eth = link
+                    .from_port
+                    .as_ref()
+                    .and_then(|p| port_tech.get(&(&link.from_node, p)).copied())
+                    .unwrap_or(false);
+                let to_eth = link
+                    .to_node
+                    .as_ref()
+                    .zip(link.to_port.as_ref())
+                    .and_then(|key| port_tech.get(&key).copied())
+                    .unwrap_or(false);
+                link.ethernet.is_some() || from_eth || to_eth
+            }
+        };
+        if is_eth_link {
+            eth_links.insert(id);
+        }
         let mut wire = WireVlans::default();
-        if let Some(net) = bindings.effective(link).and_then(|id| networks.get(id)) {
+        if let Some(net) = eff_net.and_then(|id| eth_networks.get(id)) {
             if let Some(eth) = net.filter(|eth| !eth.vlans.is_empty()) {
                 wire.restrict(eth.vlans.iter().map(|v| v.id));
             } else {
@@ -825,7 +913,21 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             .push(route);
     }
 
+    let mut interface_demands: BTreeMap<&str, BandwidthDemand> = BTreeMap::new();
+    let mut seen_demand_ifaces: BTreeSet<&str> = BTreeSet::new();
+    for iface in &project.interfaces {
+        if !seen_demand_ifaces.insert(iface.item.id.as_str()) {
+            continue;
+        }
+        if let Some(demand) =
+            compute_interface_demand(iface, project.manifest.schema_version, &mut problems)
+        {
+            interface_demands.insert(iface.item.id.as_str(), demand);
+        }
+    }
+
     let packing = frames::Packing::new(project);
+    let socket_packing = sockets::SocketPacking::new(project, &interface_demands, &mut problems);
     let mut network_loads: BTreeMap<String, BandwidthLoad> = BTreeMap::new();
     for s in &project.networks {
         network_loads.entry(s.item.id.clone()).or_default();
@@ -842,9 +944,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         if !seen_interfaces.insert(iface.item.id.as_str()) {
             continue;
         }
-        let Some(demand) =
-            compute_interface_demand(iface, project.manifest.schema_version, &mut problems)
-        else {
+        let Some(&demand) = interface_demands.get(iface.item.id.as_str()) else {
             continue;
         };
 
@@ -1057,7 +1157,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
         let vlan_id = resolve_vlan(iface, &wires, &traversed_links, &mut problems);
         for net_id in &traversed_networks {
-            if let Some(eth) = networks.get(net_id) {
+            if let Some(eth) = eth_networks.get(net_id) {
                 check_ethernet(
                     iface,
                     vlan_id,
@@ -1114,17 +1214,48 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             traversed_networks = nets;
             traversed_links = links;
         }
+        let socket_topo = sockets::SocketTopologyContext {
+            links: &links,
+            bindings: &bindings,
+            eth_links: &eth_links,
+        };
+        let socket_plan = socket_packing.plan_interface(
+            &iface.item.id,
+            vlan_id,
+            &traversed_links,
+            &traversed_networks,
+            &socket_topo,
+        );
         for net_id in &traversed_networks {
             if let Some(load) = network_loads.get_mut(*net_id) {
-                packing.charge(load, net_id, &iface.item.id, demand);
+                if eth_networks.contains_key(net_id) {
+                    socket_packing.charge_resource(
+                        load,
+                        net_id,
+                        &iface.item.id,
+                        demand,
+                        &socket_plan.network_entries,
+                    );
+                } else {
+                    packing.charge(load, net_id, &iface.item.id, demand);
+                }
             }
         }
         for link_id in &traversed_links {
             if let Some(load) = link_loads.get_mut(*link_id) {
-                if let Some(net) = bindings.effective(links[link_id]) {
-                    packing.charge(load, net, &iface.item.id, demand);
-                } else {
-                    load.add(&iface.item.id, demand);
+                match bindings.effective(links[link_id]) {
+                    Some(net) if !eth_networks.contains_key(net) => {
+                        packing.charge(load, net, &iface.item.id, demand);
+                    }
+                    _ => {
+                        socket_packing.charge_resource(
+                            load,
+                            link_id,
+                            &iface.item.id,
+                            demand,
+                            &socket_plan.link_entries,
+                        );
+                    }
                 }
             }
         }
@@ -1145,6 +1276,25 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
     packing.charge_network_frames(&mut network_loads);
     frames::check_gateway_segments(project, &routes, &mut problems);
+    if project.manifest.supports_v2_packing() && !project.socket_connections.is_empty() {
+        let subjects = crate::addressing::socket_connection_subjects(project);
+        crate::addressing::validate_routes(
+            project,
+            &subjects,
+            &routes,
+            |from, to, net, vid| {
+                graph.has_vlan_path(
+                    from,
+                    to,
+                    &wires,
+                    &eth_links,
+                    |link_id| links.get(link_id).and_then(|l| bindings.effective(l)),
+                    (net, vid),
+                )
+            },
+            &mut problems,
+        );
+    }
     let thresholds = BudgetThresholds::valid(warning_pct, error_pct);
 
     let mut networks = BTreeMap::new();
@@ -1154,7 +1304,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             continue;
         }
         let load = network_loads.get(id).cloned().unwrap_or_default();
-        if load.estimated && !load.frames.is_empty() {
+        if load.estimated && (!load.frames.is_empty() || !load.sockets.is_empty()) {
             if let Some(severity) =
                 crate::validator::rule_severity(project, "partially_packed", Severity::Warning)
             {
@@ -1165,7 +1315,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     file: Some(s.file.clone()),
                     line: s.span.map(|sp| sp.start_line),
                     message: format!(
-                        "Network {id} mixes frame-based load and estimated Interface bandwidth"
+                        "Network {id} mixes packed load and estimated Interface bandwidth"
                     ),
                 });
             }

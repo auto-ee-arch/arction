@@ -156,6 +156,19 @@
         }
       ]
     },
+    "L4Port": {
+      "description": "Fixed L4 port (1..65535) or 'dynamic' for client/sender endpoints.",
+      "oneOf": [
+        {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "const": "dynamic"
+        }
+      ]
+    },
     "LinFrame": {
       "additionalProperties": false,
       "properties": {
@@ -377,9 +390,136 @@
       "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
       "pattern": "^[a-z0-9][a-z0-9_-]*$",
       "type": "string"
+    },
+    "SocketConnection": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "udp"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "tcp": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "consumers": {
+          "items": {
+            "$ref": "#/definitions/SocketEndpoint"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "pdus": {
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "priority": {
+          "maximum": 7,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol": {
+          "enum": [
+            "udp",
+            "tcp"
+          ],
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/definitions/SocketEndpoint"
+        },
+        "tcp": {
+          "$ref": "#/definitions/TcpConfig"
+        },
+        "vlan_id": {
+          "maximum": 4094,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "protocol",
+        "pdus",
+        "provider",
+        "consumers"
+      ],
+      "type": "object"
+    },
+    "SocketEndpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "ip": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "l4_port": {
+          "$ref": "#/definitions/L4Port"
+        },
+        "node": {
+          "$ref": "#/definitions/SlugId"
+        }
+      },
+      "required": [
+        "node",
+        "ip",
+        "l4_port"
+      ],
+      "type": "object"
+    },
+    "TcpConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "enum": [
+            "persistent",
+            "per_request"
+          ],
+          "type": "string"
+        },
+        "overhead_factor": {
+          "minimum": 1.0,
+          "type": "number"
+        },
+        "role": {
+          "enum": [
+            "server",
+            "client"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
     }
   },
-  "description": "Schema v2 PDUs, CAN/CAN-FD and LIN Frames, and LIN ScheduleTables.",
+  "description": "Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, and Ethernet SocketConnections.",
   "properties": {
     "frames": {
       "items": {
@@ -396,6 +536,12 @@
     "schedule_tables": {
       "items": {
         "$ref": "#/definitions/ScheduleTable"
+      },
+      "type": "array"
+    },
+    "socket_connections": {
+      "items": {
+        "$ref": "#/definitions/SocketConnection"
       },
       "type": "array"
     }

@@ -650,6 +650,12 @@ export interface ReprogrammingNodeBudget {
   status: CheckStatus;
 }
 
+export const DEFAULT_REPROGRAMMING_BUDGET = {
+  efficiency: 0.5,
+  warning_pct: 80,
+  error_pct: 100,
+} as const;
+
 export interface ReprogrammingBudgetReport {
   efficiency: number;
   warning_pct: number;

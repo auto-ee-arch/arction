@@ -26,6 +26,16 @@ pub enum CheckStatus {
     Error,
 }
 
+impl CheckStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct EntityCounts {
     pub teams: usize,
@@ -214,6 +224,34 @@ pub struct ReprogrammingNodeBudget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub utilization_pct: Option<f64>,
     pub status: CheckStatus,
+}
+
+impl ReprogrammingNodeBudget {
+    pub fn unresolved(
+        node_id: impl Into<String>,
+        tester_id: Option<String>,
+        route_id: Option<String>,
+        image_mb: f64,
+        max_time_min: f64,
+        efficiency: f64,
+        status: CheckStatus,
+    ) -> Self {
+        Self {
+            node_id: node_id.into(),
+            tester_id,
+            route_id,
+            image_mb,
+            max_time_min,
+            efficiency,
+            bottleneck_kind: None,
+            bottleneck_id: None,
+            bottleneck_mbps: None,
+            estimated_time_min: None,
+            margin_min: None,
+            utilization_pct: None,
+            status,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

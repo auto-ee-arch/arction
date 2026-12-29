@@ -8,7 +8,7 @@ import {
   type PagesModelBundle,
   type ResolvedDiagnosticRoute,
 } from "../types";
-import type { TopologyPathHighlight } from "../vlan";
+import { addHighlightPort, type TopologyPathHighlight } from "../vlan";
 
 export interface DiagnosticNodeOverlay {
   role: DiagnosticRole;
@@ -82,6 +82,7 @@ export function diagnosticPathHighlight(
 
   let activeRoutes: ResolvedDiagnosticRoute[] = routed;
   let focusedLabel: string | undefined;
+  let focusedNodeId: string | undefined;
 
   if (selectedExplicitRoute) {
     const matched = routed.filter(
@@ -97,18 +98,15 @@ export function diagnosticPathHighlight(
     if (selectedNode?.diagnostics) {
       if (selectedNode.diagnostics.role === "tester") {
         activeRoutes = routed.filter((r) => r.tester === selectedNode.id);
-        focusedLabel = selectedNode.id;
       } else {
-        const matching = routed.filter(
+        activeRoutes = routed.filter(
           (r) =>
             r.target === selectedNode.id ||
             (r.translation_nodes ?? []).includes(selectedNode.id),
         );
-        if (matching.length > 0) {
-          activeRoutes = matching;
-          focusedLabel = selectedNode.id;
-        }
       }
+      focusedLabel = selectedNode.id;
+      focusedNodeId = selectedNode.id;
     }
   }
 
@@ -117,16 +115,6 @@ export function diagnosticPathHighlight(
   const ports = new Map<string, Set<string>>();
   const linkStatuses = new Map<string, CheckStatus>();
   const translationNodeIds = new Set<string>();
-
-  const markPort = (nodeId: string, portId: string | null | undefined) => {
-    if (!portId) return;
-    let set = ports.get(nodeId);
-    if (!set) {
-      set = new Set<string>();
-      ports.set(nodeId, set);
-    }
-    set.add(portId);
-  };
 
   for (const route of activeRoutes) {
     const targetReprog = formatReprogLabel(bundle, route.target);
@@ -149,10 +137,10 @@ export function diagnosticPathHighlight(
       const link = linkById.get(linkId);
       if (link) {
         nodes.add(link.from_node);
-        markPort(link.from_node, link.from_port);
+        addHighlightPort(ports, link.from_node, link.from_port);
         if (link.to_node) {
           nodes.add(link.to_node);
-          markPort(link.to_node, link.to_port);
+          addHighlightPort(ports, link.to_node, link.to_port);
         } else if (link.network) {
           const net = netById.get(link.network);
           if (net && !isEthernetNetwork(net)) {
@@ -163,9 +151,10 @@ export function diagnosticPathHighlight(
     }
   }
 
-  // If overlay is enabled and there are diagnostic nodes with no resolved routes yet (e.g. unrouted),
-  // keep those diagnostic nodes highlighted when nothing else is focused so users can spot them.
-  if (overlayEnabled && !focusedLabel && activeRoutes.length === 0) {
+  if (focusedNodeId) {
+    nodes.add(focusedNodeId);
+  } else if (overlayEnabled && !focusedLabel) {
+    // Keep all diagnostic Nodes (including unrouted targets) highlighted when nothing is focused.
     for (const node of bundle.model.nodes) {
       if (node.diagnostics) {
         nodes.add(node.id);

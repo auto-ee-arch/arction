@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   bandwidthRow,
-  formatBandwidthLimit,
   formatPct,
+  formatReprogrammingSummary,
   resolvePowerModes,
   statusBadgeClass,
 } from "./format";
@@ -19,7 +19,6 @@ import {
   type PagesModelBundle,
   type PowerModeUtilization,
   type Problem,
-  type ReprogrammingNodeBudget,
 } from "./types";
 
 export interface BudgetDashboardProps {
@@ -58,23 +57,6 @@ function formatPowerMetric(modeUtil: PowerModeUtilization): string {
         ? ` · max ${modeUtil.max_current_a.toFixed(3)} A`
         : "";
   return `${powerPart}${currentPart} (${formatPct(modeUtil.utilization_pct)})`;
-}
-
-function formatReprogrammingMetric(item: ReprogrammingNodeBudget): string {
-  const timePart =
-    item.estimated_time_min != null
-      ? `${item.estimated_time_min.toFixed(2)} / ${item.max_time_min.toFixed(2)} min (${formatPct(item.utilization_pct)})`
-      : `n/a / ${item.max_time_min.toFixed(2)} min`;
-  const marginPart =
-    item.margin_min != null
-      ? ` · margin ${item.margin_min >= 0 ? "+" : ""}${item.margin_min.toFixed(2)} min`
-      : "";
-  const bnPart = item.bottleneck_id
-    ? ` · via ${item.bottleneck_id}${
-        item.bottleneck_mbps != null ? ` @ ${formatBandwidthLimit(item.bottleneck_mbps)}` : ""
-      }`
-    : "";
-  return `${timePart}${marginPart}${bnPart}`;
 }
 
 export function BudgetDashboard({
@@ -138,12 +120,14 @@ export function BudgetDashboard({
   const showReprogramming =
     supportsV2Packing(model.schema_version) &&
     Boolean(reprogramming) &&
-    (reprogrammingNodes.length > 0 || model.model.nodes.some((n) => Boolean(n.diagnostics)));
+    (reprogrammingNodes.length > 0 ||
+      model.model.nodes.some((n) => Boolean(n.diagnostics)) ||
+      Boolean(renderReprogrammingAction));
   const reprogrammingRows: Row[] = reprogrammingNodes.map((entry) => ({
     id: entry.node_id,
     status: worstStatus(entry.status, getProblemStatus(model, entry.node_id)),
     usage: entry.utilization_pct,
-    metric: formatReprogrammingMetric(entry),
+    metric: formatReprogrammingSummary(entry),
   }));
   const taps = new Set(model.model.links.filter(l => l.network && !l.to_node).map(l => l.id));
   const access: Row[] = [];

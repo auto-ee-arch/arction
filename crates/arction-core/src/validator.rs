@@ -144,7 +144,7 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
             project.manifest.budgets.reprogramming_thresholds(),
         ),
     ] {
-        if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
+        if crate::budget_common::BudgetThresholds::valid(warn, err).is_none() {
             problems.push(Problem {
                 code: "invalid_budget_threshold".to_string(),
                 severity: Severity::Error,
@@ -158,9 +158,7 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
         }
     }
 
-    if !project.manifest.supports_v2_packing()
-        && project.manifest.budgets.reprogramming.is_explicit()
-    {
+    if !project.manifest.supports_v2_packing() && project.manifest.budgets.reprogramming.is_some() {
         problems.push(Problem {
             code: "requires_schema_v2".to_string(),
             severity: Severity::Error,
@@ -173,8 +171,14 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
         });
     }
 
-    if let Some(eff) = project.manifest.budgets.reprogramming.efficiency {
-        if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {
+    if let Some(eff) = project
+        .manifest
+        .budgets
+        .reprogramming
+        .as_ref()
+        .and_then(|cfg| cfg.efficiency)
+    {
+        if !crate::model::ReprogrammingBudgetConfig::is_valid_efficiency(eff) {
             problems.push(Problem {
                 code: "invalid_numeric_value".to_string(),
                 severity: Severity::Error,

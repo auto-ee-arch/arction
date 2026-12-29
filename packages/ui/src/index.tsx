@@ -138,6 +138,7 @@ export function ArctionShell({
   const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
     useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+  const [diagnosticOverlayActive, setDiagnosticOverlayActive] = useState(false);
   const [readonlyYamlOpen, setReadonlyYamlOpen] = useState(false);
   const [readonlyYamlJumpSeq, setReadonlyYamlJumpSeq] = useState(0);
 
@@ -437,7 +438,13 @@ export function ArctionShell({
         )}
 
         <section key={jump.seq} className="arction-canvas-area" aria-label="Architecture Diagram">
-          {activeView === "communication" && <CommunicationTopologyView {...flowProps} />}
+          {activeView === "communication" && (
+            <CommunicationTopologyView
+              {...flowProps}
+              diagnosticOverlayActive={diagnosticOverlayActive}
+              onDiagnosticOverlayChange={setDiagnosticOverlayActive}
+            />
+          )}
           {activeView === "logical" && <LogicalInterfacesView {...flowProps} />}
           {activeView === "power" && (
             <PowerTopologyView

@@ -1,5 +1,6 @@
 import {
   ArctionShell,
+  DEFAULT_REPROGRAMMING_BUDGET,
   resolveActivePowerMode,
   supportsV2Packing,
   type ArctionViewId,
@@ -466,9 +467,17 @@ export function App({ backend }: AppProps) {
       )}
       {snapshot && reprogSettingsOpen && (
         <ReprogrammingSettingsModal
-          initialEfficiency={snapshot.bundle.budgets.reprogramming?.efficiency ?? 0.5}
-          initialWarningPct={snapshot.bundle.budgets.reprogramming?.warning_pct ?? 80}
-          initialErrorPct={snapshot.bundle.budgets.reprogramming?.error_pct ?? 100}
+          initialConfig={{
+            efficiency:
+              snapshot.bundle.budgets.reprogramming?.efficiency ??
+              DEFAULT_REPROGRAMMING_BUDGET.efficiency,
+            warning_pct:
+              snapshot.bundle.budgets.reprogramming?.warning_pct ??
+              DEFAULT_REPROGRAMMING_BUDGET.warning_pct,
+            error_pct:
+              snapshot.bundle.budgets.reprogramming?.error_pct ??
+              DEFAULT_REPROGRAMMING_BUDGET.error_pct,
+          }}
           busy={authoringBusy}
           onSave={handleUpdateReprogrammingBudgetConfig}
           onClose={() => setReprogSettingsOpen(false)}

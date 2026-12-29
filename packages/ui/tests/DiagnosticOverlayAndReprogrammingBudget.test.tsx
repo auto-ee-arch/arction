@@ -417,5 +417,207 @@ describe("Reprogramming Budget Dashboard, Inspector, and Diagnostic Paths Overla
     expect(screen.getByTestId("rf-node-node-inverter").getAttribute("data-highlighted")).toBe("true");
     expect(screen.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("dimmed");
     expect(screen.getByTestId("rf-node-node-unrelated").getAttribute("data-trace-role")).toBe("dimmed");
+
+    // F16: Translation hop badge uses clear " · translate" wording with tooltip instead of " · xlat"
+    const zcuCard = screen.getByTestId("rf-node-node-zcu");
+    expect(zcuCard.textContent).toContain("edge · translate");
+    expect(zcuCard.textContent).not.toContain("xlat");
+    expect(zcuCard.querySelector('[title="Protocol translation hop"]')).toBeTruthy();
+  });
+
+  it("preserves Diagnostic Paths overlay across Budget Dashboard locate jumps and syncs Ethernet toggle (F4)", async () => {
+    const model = createDiagnosticReprogrammingBundle();
+    render(<ArctionShell mode="readonly" model={model} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-inverter")).toBeTruthy();
+    });
+
+    const toggleBtn = screen.getByTestId("toggle-diagnostic-paths-overlay");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking a Reprogramming Budget row triggers locateOnCanvas (remounting the canvas section);
+    // Diagnostic Paths overlay MUST stay active and trace the located target.
+    const reprogSection = screen.getByTestId("budget-reprogramming-section");
+    const invRow = reprogSection.querySelector('[data-entity-id="node-inverter"]')!;
+    fireEvent.click(within(invRow as HTMLElement).getByRole("button"));
+
+    await waitFor(() => {
+      const afterToggle = screen.getByTestId("toggle-diagnostic-paths-overlay");
+      expect(afterToggle.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByTestId("diagnostic-paths-status").textContent).toContain(
+        "Trace: node-inverter",
+      );
+    });
+
+    // Selecting an Ethernet Network chip turns off Diagnostic Paths so toggle states never contradict
+    const commView = screen.getByTestId("communication-topology-view");
+    const ethChip = within(commView).getByRole("button", { name: /Ethernet Backbone/i });
+    fireEvent.click(ethChip);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("toggle-diagnostic-paths-overlay").getAttribute("aria-pressed"),
+      ).toBe("false");
+      expect(screen.queryByTestId("diagnostic-paths-status")).toBeNull();
+    });
+
+    // Clicking Diagnostic Paths again turns it cleanly back ON and clears Ethernet selection
+    fireEvent.click(screen.getByTestId("toggle-diagnostic-paths-overlay"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("toggle-diagnostic-paths-overlay").getAttribute("aria-pressed"),
+      ).toBe("true");
+      expect(screen.getByTestId("diagnostic-paths-status")).toBeTruthy();
+    });
+  });
+
+  it("keeps unrouted diagnostic target Nodes highlighted and focusable alongside routed targets (F5)", async () => {
+    const model = createDiagnosticReprogrammingBundle();
+    model.model.nodes.push({
+      id: "node-unrouted",
+      name: "Unrouted Rear Radar",
+      kind: "ecu",
+      domain: "domain-platform",
+      power_draw: {},
+      partitions: [],
+      ports: [{ id: "can0", technology: "can_fd", max_bandwidth_mbps: 5 }],
+      diagnostics: {
+        role: "node",
+        reprogramming: { image_mb: 12, max_time_min: 1.5 },
+      },
+      source_file: "physical/nodes/nodes.yaml",
+    });
+    model.model.links.push({
+      id: "link-unrouted-eth",
+      name: "Isolated Link",
+      from_node: "node-unrouted",
+      from_port: "can0",
+      to_node: "node-unrelated",
+      to_port: "eth0",
+      source_file: "physical/networks/networks.yaml",
+    });
+    model.resolved_owners["node-unrouted"] = "team-platform";
+    model.resolved_diagnostic_routes!.push({
+      tester: "node-tester",
+      target: "node-unrouted",
+      kind: "unrouted",
+      traversed_nodes: [],
+      traversed_networks: [],
+      traversed_links: [],
+    });
+    model.budgets.reprogramming!.nodes["node-unrouted"] = {
+      node_id: "node-unrouted",
+      tester_id: "node-tester",
+      image_mb: 12,
+      max_time_min: 1.5,
+      efficiency: 0.5,
+      status: "error",
+    };
+
+    render(<ArctionShell mode="readonly" model={model} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-unrouted")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("toggle-diagnostic-paths-overlay"));
+
+    // Both routed and unrouted diagnostic targets stay highlighted (not dimmed) when overlay is ON
+    expect(screen.getByTestId("rf-node-node-inverter").getAttribute("data-highlighted")).toBe("true");
+    expect(screen.getByTestId("rf-node-node-unrouted").getAttribute("data-highlighted")).toBe("true");
+    expect(screen.getByTestId("rf-node-node-unrouted").getAttribute("data-trace-role")).not.toBe("dimmed");
+    expect(screen.getByTestId("rf-node-node-unrouted").getAttribute("data-status")).toBe("error");
+
+    // Clicking the unrouted target focuses it and dims unrelated routed paths
+    fireEvent.click(screen.getByTestId("rf-node-node-unrouted"));
+    expect(screen.getByTestId("rf-node-node-unrouted").getAttribute("data-highlighted")).toBe("true");
+    expect(screen.getByTestId("rf-node-node-unrouted").getAttribute("data-trace-role")).toBe("related");
+    expect(screen.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("dimmed");
+    expect(screen.getByTestId("rf-node-node-inverter").getAttribute("data-trace-role")).toBe("dimmed");
+    expect(screen.getByTestId("diagnostic-paths-status").textContent).toContain("Trace: node-unrouted");
+  });
+
+  it("shows Reprogramming Budget section on v2 projects with renderReprogrammingAction even before Node.diagnostics exists (F9)", async () => {
+    const model = createDiagnosticReprogrammingBundle();
+    for (const node of model.model.nodes) {
+      delete node.diagnostics;
+    }
+    model.resolved_diagnostic_routes = [];
+    model.model.diagnostic_routes = [];
+    model.budgets.reprogramming = {
+      efficiency: 0.5,
+      warning_pct: 80,
+      error_pct: 100,
+      nodes: {},
+    };
+    model.problems = [];
+    model.status = "ok";
+    model.summary.warnings = 0;
+
+    render(
+      <ArctionShell
+        mode="desktop"
+        model={model}
+        renderReprogrammingAction={() => (
+          <button type="button" data-testid="reprogramming-settings-btn">
+            Settings…
+          </button>
+        )}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("budget-reprogramming-section")).toBeTruthy();
+    });
+    expect(screen.getByTestId("reprogramming-settings-btn")).toBeTruthy();
+  });
+
+  it("folds reprogramming status on integrated/switched switch Nodes and shows reprogramming problems in DiagnosticsMatrixTab (F12)", async () => {
+    const model = createDiagnosticReprogrammingBundle();
+    // Attach reprogramming warning to switch node-sw (integrated inside node-ccu or standalone switch)
+    const swNode = model.model.nodes.find((n) => n.id === "node-sw")!;
+    swNode.parent_node = "node-ccu";
+    swNode.diagnostics = {
+      role: "gateway",
+      reprogramming: { image_mb: 100, max_time_min: 1.0 },
+    };
+    model.budgets.reprogramming!.nodes["node-sw"] = {
+      node_id: "node-sw",
+      tester_id: "node-tester",
+      image_mb: 100,
+      max_time_min: 1.0,
+      efficiency: 0.5,
+      bottleneck_kind: "link",
+      bottleneck_id: "link-tester-sw",
+      bottleneck_mbps: 100,
+      estimated_time_min: 0.85,
+      margin_min: 0.15,
+      utilization_pct: 85,
+      status: "warning",
+    };
+    model.problems.push({
+      code: "reprogramming_route_unavailable",
+      severity: "warning",
+      message: "Node 'node-ccu' has no Tester",
+      file: "physical/nodes/nodes.yaml",
+      line: 20,
+      entity_id: "node-ccu",
+    });
+
+    render(<ArctionShell mode="readonly" model={model} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rf-node-node-sw")).toBeTruthy();
+    });
+    // Integrated switch reflects reprogramming warning status
+    expect(screen.getByTestId("rf-node-node-sw").getAttribute("data-status")).toBe("warning");
+
+    // Switch to Communication Matrix -> Diagnostics tab and verify reprogramming problem pills appear
+    fireEvent.click(screen.getByRole("tab", { name: /Communication Matrix/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Diagnostics/i }));
+    const diagTable = await screen.findByRole("table", { name: "Diagnostic Nodes" });
+    expect(diagTable.textContent).toContain("reprogramming_budget_warning");
+    expect(diagTable.textContent).toContain("reprogramming_route_unavailable");
   });
 });

@@ -428,7 +428,7 @@ describe("Desktop Diagnostics Authoring", () => {
     expect(within(inspector).getByTestId("diagnostics-live-hints").textContent).toContain(
       "max_time_min",
     );
-    fireEvent.change(within(inspector).getByLabelText(/Max Flashing Time \(min\)/i), {
+    fireEvent.change(within(inspector).getByLabelText(/Max Reprogramming Time \(min\)/i), {
       target: { value: "10" },
     });
     fireEvent.click(within(inspector).getByRole("button", { name: /^Save Changes$/i }));
@@ -443,6 +443,133 @@ describe("Desktop Diagnostics Authoring", () => {
           }),
         },
       ]),
+    );
+  });
+
+  it("clears reprogramming fields when switching Diagnostic Role to tester (F2)", async () => {
+    const bundle = createV2DiagnosticsBundle();
+    const ccu = bundle.model.nodes.find((n) => n.id === "node-ccu")!;
+    ccu.diagnostics = {
+      role: "gateway",
+      doip: { logical_address: 0x0100 },
+      reprogramming: { image_mb: 512, max_time_min: 8 },
+    };
+    const snapshot = makeSnapshot(bundle);
+    const capturedPatches: Array<{ entityId: string; patches: Array<{ path: string[]; op: string; value?: unknown }> }> = [];
+    const patchEntityFields = vi.fn(
+      async (entityId: string, patches: Array<{ path: string[]; op: string; value?: unknown }>) => {
+        capturedPatches.push({ entityId, patches });
+        return {
+          outcome: {
+            entity_id: entityId,
+            kind: "node" as const,
+            file: "physical/nodes/compute.yaml",
+            span: null,
+          },
+          snapshot,
+        };
+      },
+    );
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => "/tmp/diag-project"),
+      openProject: vi.fn(async () => snapshot),
+      patchEntityFields,
+    });
+    render(<App backend={backend} />);
+
+    await waitFor(() => expect(screen.getByTestId("search-results")).toBeTruthy());
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByRole("button", {
+        name: /Central Compute Unit/i,
+      }),
+    );
+    const inspector = await screen.findByTestId("entity-inspector");
+
+    // Switch role to tester — must clear hidden reprogramming draft fields without trapping user
+    fireEvent.change(within(inspector).getByLabelText(/Diagnostic Role/i), {
+      target: { value: "tester" },
+    });
+    expect(within(inspector).queryByTestId("diagnostics-live-hints")).toBeNull();
+
+    fireEvent.click(within(inspector).getByRole("button", { name: /^Save Changes$/i }));
+    await waitFor(() => expect(capturedPatches.length).toBeGreaterThan(0));
+    expect(capturedPatches[0].entityId).toBe("node-ccu");
+    const diagPatch = capturedPatches[0].patches.find(
+      (p) => p.path[0] === "diagnostics",
+    );
+    const diagValue = diagPatch?.value as Record<string, unknown> | undefined;
+    expect(diagValue?.role).toBe("tester");
+    expect(diagValue?.reprogramming).toBeUndefined();
+  });
+
+  it("validates blank thresholds, allows (0, 0.01) efficiencies, exposes Settings on empty v2, and guards dirty modal close (F3, F9, F13)", async () => {
+    const bundle = createV2DiagnosticsBundle();
+    // Remove all Node.diagnostics to verify Settings... is still exposed on v2 projects (F9)
+    for (const node of bundle.model.nodes) {
+      delete node.diagnostics;
+    }
+    bundle.resolved_diagnostic_routes = [];
+    bundle.budgets.reprogramming = {
+      efficiency: 0.5,
+      warning_pct: 80,
+      error_pct: 100,
+      nodes: {},
+    };
+    const snapshot = makeSnapshot(bundle);
+    const updateReprogrammingBudgetConfig = vi.fn(async () => snapshot);
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => "/tmp/diag-project"),
+      openProject: vi.fn(async () => snapshot),
+      updateReprogrammingBudgetConfig,
+    });
+    render(<App backend={backend} />);
+
+    // F9: Settings button visible even when zero Nodes declare diagnostics
+    const settingsBtn = await screen.findByTestId("reprogramming-settings-btn");
+    fireEvent.click(settingsBtn);
+
+    // F13: role="dialog" is on .arction-modal (not backdrop) and uses <h3>
+    const dialog = await screen.findByRole("dialog", { name: /Reprogramming Budget Settings/i });
+    expect(dialog.className).toContain("arction-modal");
+    expect(dialog.className).not.toContain("arction-modal-backdrop");
+    expect(within(dialog).getByRole("heading", { level: 3, name: /Reprogramming Budget Settings/i })).toBeTruthy();
+
+    // F13: Escape closes clean modal immediately
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("reprogramming-settings-modal")).toBeNull(),
+    );
+
+    // Reopen and make dirty -> Escape opens discard confirmation
+    fireEvent.click(settingsBtn);
+    const modal = await screen.findByTestId("reprogramming-settings-modal");
+    fireEvent.change(within(modal).getByLabelText(/Warning Threshold/i), {
+      target: { value: "" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByTestId("modal-discard-confirm")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Keep Editing/i }));
+    expect(screen.queryByTestId("modal-discard-confirm")).toBeNull();
+
+    // F3: Blank warning threshold must be rejected (NOT coerced to 0)
+    fireEvent.click(within(modal).getByRole("button", { name: /^Save Settings$/i }));
+    expect(await within(modal).findByRole("alert")).toBeTruthy();
+    expect(updateReprogrammingBudgetConfig).not.toHaveBeenCalled();
+
+    // F3: Valid efficiency in (0, 0.01) such as 0.005 is accepted
+    fireEvent.change(within(modal).getByLabelText(/Transfer Efficiency/i), {
+      target: { value: "0.005" },
+    });
+    fireEvent.change(within(modal).getByLabelText(/Warning Threshold/i), {
+      target: { value: "80" },
+    });
+    fireEvent.click(within(modal).getByRole("button", { name: /^Save Settings$/i }));
+    await waitFor(() =>
+      expect(updateReprogrammingBudgetConfig).toHaveBeenCalledWith({
+        efficiency: 0.005,
+        warning_pct: 80,
+        error_pct: 100,
+      }),
     );
   });
 });

@@ -499,10 +499,8 @@ fn semantic_diff_computes_reprogramming_budget_deltas_markdown_and_impact() {
         "diagnostic_routes: []\n",
     );
 
-    // Increase node-inverter image from 15 MB (0.8 min, 40% Ok) to 33.75 MB (1.8 min, 90% Warning)
-    // and drop link-tester-sw from 100 Mbps to 40 Mbps so node-ccu jumps from 4.0 min (40% Ok)
-    // to 10.0 min (100% Ok -> actually 10.0 min at 40 Mbps * 0.5 = 20 Mbps -> 12000/20 = 600s = 10 min,
-    // wait: 30 Mbps * 0.5 = 15 Mbps -> 12000/15 = 800s = 13.333 min -> 133.3% Error!).
+    // Increase node-inverter image from 15 MB (0.8 min, 40% Ok) to 33.75 MB (1.8 min, 90% Warning),
+    // and drop link-tester-sw from 100 Mbps to 30 Mbps so node-ccu rises from 4.0 min (40% Ok) to 13.33 min (133.3% Error).
     let head_nodes = BASE_NODES.replace(
         "image_mb: 15.0\n        max_time_min: 2.0",
         "image_mb: 33.75\n        max_time_min: 2.0",
@@ -658,5 +656,214 @@ budgets:
     assert_eq!(
         final_report.budgets.reprogramming.nodes["node-inverter"].max_time_min,
         3.0
+    );
+}
+
+#[test]
+fn no_tester_reprogramming_target_emits_warning_problem() {
+    let dir = tempdir().unwrap();
+    write_project(
+        dir.path(),
+        "schema_version: 2\n",
+        r#"nodes:
+  - id: node-inverter
+    name: Traction Inverter
+    kind: ecu
+    domain: domain-powertrain
+    diagnostics:
+      role: node
+      cantp: {physical_request_id: 0x720, response_id: 0x728}
+      reprogramming:
+        image_mb: 15.0
+        max_time_min: 2.0
+"#,
+        "networks: []\nlinks: []\n",
+        "diagnostic_routes: []\n",
+    );
+
+    let report = check_project(dir.path());
+    assert_eq!(report.status, CheckStatus::Warning);
+    assert_eq!(report.summary.warnings, 1);
+    assert_eq!(report.summary.errors, 0);
+    assert_eq!(
+        report.budgets.reprogramming.nodes["node-inverter"].status,
+        CheckStatus::Warning
+    );
+    assert!(
+        report.problems.iter().any(|p| {
+            p.code == "reprogramming_route_unavailable"
+                && p.severity == Severity::Warning
+                && p.entity_id.as_deref() == Some("node-inverter")
+        }),
+        "expected reprogramming_route_unavailable warning, got: {:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn reprogramming_impact_reason_uses_human_readable_status() {
+    let base_dir = tempdir().unwrap();
+    let head_dir = tempdir().unwrap();
+
+    write_project(
+        base_dir.path(),
+        "schema_version: 2\n",
+        BASE_NODES,
+        BASE_NETWORKS,
+        "diagnostic_routes: []\n",
+    );
+    // Change budgets.reprogramming.efficiency so node-inverter crosses warning without editing node-inverter directly,
+    // ensuring team-powertrain is reported as an ImpactedTeam.
+    write_project(
+        head_dir.path(),
+        r#"schema_version: 2
+budgets:
+  reprogramming:
+    efficiency: 0.22
+"#,
+        BASE_NODES,
+        BASE_NETWORKS,
+        "diagnostic_routes: []\n",
+    );
+
+    let diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    let powertrain_impact = diff
+        .impacted_teams
+        .iter()
+        .find(|t| t.team.team_id == "team-powertrain")
+        .expect("expected team-powertrain to be impacted by efficiency change");
+    let reprog_reason = powertrain_impact
+        .reasons
+        .iter()
+        .find(|r| r.affected_entity_id == "node-inverter" && r.reason.contains("Reprogramming Budget"))
+        .expect("expected Reprogramming Budget impact reason for node-inverter");
+    assert!(
+        reprog_reason.reason.contains("status ok → warning"),
+        "expected human-readable status label in impact reason, got: {}",
+        reprog_reason.reason
+    );
+    assert!(
+        !reprog_reason.reason.contains("Some(") && !reprog_reason.reason.contains("None"),
+        "must not leak Rust Debug formatting into impact reason: {}",
+        reprog_reason.reason
+    );
+}
+
+#[test]
+fn reprogramming_problem_message_formats_bandwidth_with_capacity_unit() {
+    let dir = tempdir().unwrap();
+    write_project(
+        dir.path(),
+        "schema_version: 2\n",
+        r#"nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-diag
+    diagnostics: {role: tester}
+  - id: node-lin-ecu
+    name: Tailgate LIN ECU
+    kind: ecu
+    domain: domain-powertrain
+    diagnostics:
+      role: node
+      reprogramming:
+        image_mb: 1.0
+        max_time_min: 1.0
+"#,
+        r#"networks:
+  - id: net-lin
+    name: Tailgate LIN Bus
+    technology: lin
+    topology: bus
+    max_bandwidth_mbps: 0.0192
+    domain: domain-platform
+links:
+  - {id: link-tester-lin, name: Tester LIN Tap, from_node: node-tester, network: net-lin, domain: domain-diag}
+  - {id: link-ecu-lin, name: ECU LIN Tap, from_node: node-lin-ecu, network: net-lin, domain: domain-powertrain}
+"#,
+        "diagnostic_routes: []\n",
+    );
+
+    let report = check_project(dir.path());
+    let prob = report
+        .problems
+        .iter()
+        .find(|p| p.code == "reprogramming_budget_exceeded" && p.entity_id.as_deref() == Some("node-lin-ecu"))
+        .expect("expected reprogramming_budget_exceeded for node-lin-ecu");
+    assert!(
+        prob.message.contains("19.2 kbps"),
+        "expected capacity-scaled unit '19.2 kbps' per ADR 0008, got: {}",
+        prob.message
+    );
+    assert!(
+        !prob.message.contains("0.02 Mbps"),
+        "must not hardcode Mbps for sub-1 Mbps bus: {}",
+        prob.message
+    );
+}
+
+#[test]
+fn semantic_diff_markdown_includes_efficiency_column_and_delta() {
+    let base_dir = tempdir().unwrap();
+    let head_dir = tempdir().unwrap();
+
+    write_project(
+        base_dir.path(),
+        r#"schema_version: 2
+budgets:
+  reprogramming:
+    efficiency: 0.5
+"#,
+        BASE_NODES,
+        BASE_NETWORKS,
+        "diagnostic_routes: []\n",
+    );
+    write_project(
+        head_dir.path(),
+        r#"schema_version: 2
+budgets:
+  reprogramming:
+    efficiency: 0.4
+"#,
+        BASE_NODES,
+        BASE_NETWORKS,
+        "diagnostic_routes: []\n",
+    );
+
+    let diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    let md = render_diff_markdown(&diff);
+    assert!(
+        md.contains("| Efficiency |"),
+        "expected Efficiency column in Reprogramming Budgets markdown table:\n{md}"
+    );
+    assert!(
+        md.contains("0.50 → 0.40"),
+        "expected efficiency delta '0.50 → 0.40' in markdown:\n{md}"
+    );
+}
+
+#[test]
+fn v1_rejects_empty_budgets_reprogramming_block() {
+    let dir = tempdir().unwrap();
+    write_project(
+        dir.path(),
+        r#"schema_version: 1
+budgets:
+  reprogramming: {}
+"#,
+        "nodes: []\n",
+        "networks: []\nlinks: []\n",
+        "diagnostic_routes: []\n",
+    );
+
+    let report = check_project(dir.path());
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.severity == Severity::Error && p.code == "requires_schema_v2"),
+        "expected requires_schema_v2 error for empty budgets.reprogramming on v1, got: {:?}",
+        report.problems
     );
 }

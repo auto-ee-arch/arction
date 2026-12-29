@@ -744,7 +744,7 @@ pub fn patch_manifest_reprogramming_budget_observed(
         });
     }
     if let Some(eff) = config.efficiency {
-        if !eff.is_finite() || eff <= 0.0 || eff > 1.0 {
+        if !crate::model::ReprogrammingBudgetConfig::is_valid_efficiency(eff) {
             return Err(MutationError::InvalidPatch {
                 message: format!(
                     "budgets.reprogramming.efficiency must be in (0.0, 1.0] (got {eff})"
@@ -753,7 +753,7 @@ pub fn patch_manifest_reprogramming_budget_observed(
         }
     }
     let (warn, err) = config.thresholds();
-    if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
+    if crate::budget_common::BudgetThresholds::valid(warn, err).is_none() {
         return Err(MutationError::InvalidPatch {
             message: format!(
                 "budgets.reprogramming has invalid thresholds (warning_pct={warn}, error_pct={err}); expected 0 <= warning_pct <= error_pct"

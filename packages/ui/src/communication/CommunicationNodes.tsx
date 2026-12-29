@@ -13,11 +13,31 @@ import {
   PortProtocolIcon,
   SwitchGlyph,
 } from "./CommunicationGlyphs";
+import type { DiagnosticNodeOverlay } from "./diagnosticOverlay";
 import type {
   CommunicationFlowNode,
   CommunicationNodeData,
   DisplayPort,
 } from "./types";
+
+function DiagnosticOverlayBadge({ overlay }: { overlay: DiagnosticNodeOverlay }) {
+  return (
+    <div className={`arction-diag-badge arction-diag-badge--${overlay.role}`}>
+      <span
+        className="arction-diag-badge__role"
+        title={overlay.isTranslation ? "Protocol translation hop" : undefined}
+      >
+        {overlay.role}
+        {overlay.isTranslation ? " · translate" : ""}
+      </span>
+      {overlay.reprogLabel && (
+        <span className={statusBadgeClass(overlay.status)}>
+          {overlay.reprogLabel}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function PortChip({
   port,
@@ -231,19 +251,7 @@ function TopologyNodeFrame({
       </div>
       <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
       {data.diagnosticOverlay && (
-        <div
-          className={`arction-diag-badge arction-diag-badge--${data.diagnosticOverlay.role}`}
-        >
-          <span className="arction-diag-badge__role">
-            {data.diagnosticOverlay.role}
-            {data.diagnosticOverlay.isTranslation ? " · xlat" : ""}
-          </span>
-          {data.diagnosticOverlay.reprogLabel && (
-            <span className={statusBadgeClass(data.diagnosticOverlay.status)}>
-              {data.diagnosticOverlay.reprogLabel}
-            </span>
-          )}
-        </div>
+        <DiagnosticOverlayBadge overlay={data.diagnosticOverlay} />
       )}
       {children}
     </div>
@@ -421,19 +429,7 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
         </div>
         <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
         {data.diagnosticOverlay && (
-          <div
-            className={`arction-diag-badge arction-diag-badge--${data.diagnosticOverlay.role}`}
-          >
-            <span className="arction-diag-badge__role">
-              {data.diagnosticOverlay.role}
-              {data.diagnosticOverlay.isTranslation ? " · xlat" : ""}
-            </span>
-            {data.diagnosticOverlay.reprogLabel && (
-              <span className={statusBadgeClass(data.diagnosticOverlay.status)}>
-                {data.diagnosticOverlay.reprogLabel}
-              </span>
-            )}
-          </div>
+          <DiagnosticOverlayBadge overlay={data.diagnosticOverlay} />
         )}
       </div>
 

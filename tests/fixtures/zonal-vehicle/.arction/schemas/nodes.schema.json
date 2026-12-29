@@ -489,7 +489,7 @@
     },
     "ReprogrammingConfig": {
       "additionalProperties": false,
-      "description": "Software reprogramming image size and maximum allowed flashing time for Reprogramming Budget analysis.",
+      "description": "Software reprogramming image size and maximum allowed reprogramming time for Reprogramming Budget analysis.",
       "properties": {
         "image_mb": {
           "description": "Software image size to transfer in megabytes (MB).",
@@ -497,7 +497,7 @@
           "type": "number"
         },
         "max_time_min": {
-          "description": "Maximum allowed flashing time in minutes.",
+          "description": "Maximum allowed reprogramming time in minutes.",
           "exclusiveMinimum": 0.0,
           "type": "number"
         }

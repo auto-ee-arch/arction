@@ -273,10 +273,10 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
             writeln!(out).unwrap();
             writeln!(
                 out,
-                "| Node | Image (MB) | Est. Time (min) | Max Time (min) | Bottleneck | Util | Status |"
+                "| Node | Image (MB) | Est. Time (min) | Max Time (min) | Efficiency | Bottleneck | Util | Status |"
             )
             .unwrap();
-            writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
+            writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
             for d in &report.budgets.reprogramming {
                 let image = format_metric_delta(d.before_image_mb, d.after_image_mb, None, 2, "", "");
                 let est = format_metric_delta(
@@ -290,6 +290,14 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                 let max_t = format_metric_delta(
                     d.before_max_time_min,
                     d.after_max_time_min,
+                    None,
+                    2,
+                    "",
+                    "",
+                );
+                let eff = format_metric_delta(
+                    d.before_efficiency,
+                    d.after_efficiency,
                     None,
                     2,
                     "",
@@ -325,7 +333,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                 let status = format_state_change(d.before_status, d.after_status, d.state_change);
                 writeln!(
                     out,
-                    "| `{}` | {image} | {est} | {max_t} | {bn} | {util} | {status} |",
+                    "| `{}` | {image} | {est} | {max_t} | {eff} | {bn} | {util} | {status} |",
                     escape_table_cell(&d.node_id)
                 )
                 .unwrap();
@@ -359,11 +367,7 @@ fn format_team_heading(team: &TeamRef) -> String {
 }
 
 fn status_label(status: CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Ok => "ok",
-        CheckStatus::Warning => "warning",
-        CheckStatus::Error => "error",
-    }
+    status.as_str()
 }
 
 fn format_field_change(fc: &FieldChange) -> String {

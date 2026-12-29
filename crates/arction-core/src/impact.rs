@@ -1916,6 +1916,10 @@ fn format_diagnostics_aspect(entity: &EntityDiff) -> String {
     }
 }
 
+fn format_opt_status(status: Option<crate::problems::CheckStatus>) -> &'static str {
+    status.map_or("none", crate::problems::CheckStatus::as_str)
+}
+
 fn propagate_reprogramming_deltas<F>(
     ctx: &ImpactContext,
     deltas: &[crate::diff::ReprogrammingBudgetDelta],
@@ -1937,6 +1941,8 @@ fn propagate_reprogramming_deltas<F>(
             .clone()
             .or_else(|| delta.before_bottleneck_id.clone())
             .unwrap_or_else(|| delta.node_id.clone());
+        let before_status = format_opt_status(delta.before_status);
+        let after_status = format_opt_status(delta.after_status);
         record(
             ctx.owner_of(&delta.node_id),
             ImpactReason {
@@ -1944,8 +1950,8 @@ fn propagate_reprogramming_deltas<F>(
                 affected_entity_id: delta.node_id.clone(),
                 via_entity_id: via,
                 reason: format!(
-                    "Node '{}' Reprogramming Budget changed ({before} → {after}, status {:?} → {:?})",
-                    delta.node_id, delta.before_status, delta.after_status
+                    "Node '{}' Reprogramming Budget changed ({before} → {after}, status {before_status} → {after_status})",
+                    delta.node_id
                 ),
             },
         );

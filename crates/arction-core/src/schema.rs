@@ -802,7 +802,7 @@ fn nodes_schema() -> Value {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["image_mb", "max_time_min"],
-                "description": "Software reprogramming image size and maximum allowed flashing time for Reprogramming Budget analysis.",
+                "description": "Software reprogramming image size and maximum allowed reprogramming time for Reprogramming Budget analysis.",
                 "properties": {
                     "image_mb": {
                         "type": "number",
@@ -812,7 +812,7 @@ fn nodes_schema() -> Value {
                     "max_time_min": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "description": "Maximum allowed flashing time in minutes."
+                        "description": "Maximum allowed reprogramming time in minutes."
                     }
                 }
             },

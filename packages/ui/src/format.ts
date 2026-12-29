@@ -1,4 +1,9 @@
-import type { CheckStatus, ComputeResources, PagesModelBundle } from "./types";
+import type {
+  CheckStatus,
+  ComputeResources,
+  PagesModelBundle,
+  ReprogrammingNodeBudget,
+} from "./types";
 
 export function formatPct(
   value: number | null | undefined,
@@ -58,6 +63,29 @@ export function formatComputeDemand(
   if (demand.flash_mb != null) parts.push(`${demand.flash_mb}MB Fl`);
   if (demand.npu_tops != null) parts.push(`${demand.npu_tops}T NPU`);
   return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+export function formatReprogrammingSummary(
+  item: ReprogrammingNodeBudget,
+  options?: { includeEfficiency?: boolean },
+): string {
+  const timePart =
+    item.estimated_time_min != null
+      ? `${item.estimated_time_min.toFixed(2)} / ${item.max_time_min.toFixed(2)} min (${formatPct(item.utilization_pct)})`
+      : `n/a / ${item.max_time_min.toFixed(2)} min`;
+  const marginPart =
+    item.margin_min != null
+      ? ` · margin ${item.margin_min >= 0 ? "+" : ""}${item.margin_min.toFixed(2)} min`
+      : "";
+  const bnPart = item.bottleneck_id
+    ? ` · via ${item.bottleneck_id}${
+        item.bottleneck_mbps != null
+          ? ` @ ${formatBandwidthLimit(item.bottleneck_mbps)}`
+          : ""
+      }`
+    : "";
+  const effPart = options?.includeEfficiency ? ` · eff ${item.efficiency}` : "";
+  return `${timePart}${marginPart}${bnPart}${effPart}`;
 }
 
 export function resolvePowerModes(bundle: PagesModelBundle): string[] {

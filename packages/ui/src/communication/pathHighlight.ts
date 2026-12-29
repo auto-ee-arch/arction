@@ -9,7 +9,7 @@ import {
   type ServiceBinding,
   type SocketConnection,
 } from "../types";
-import { vlanLinkSets, type TopologyPathHighlight } from "../vlan";
+import { addHighlightPort, vlanLinkSets, type TopologyPathHighlight } from "../vlan";
 
 type LinkAdjacency = Map<string, Array<{ nbr: string; linkId: string }>>;
 
@@ -238,16 +238,6 @@ export function communicationPathHighlight(
   }
   const ifaceById = new Map(model.interfaces.map((i) => [i.id, i]));
 
-  const markPort = (nodeId: string, portId: string | null | undefined) => {
-    if (!portId) return;
-    let set = ports.get(nodeId);
-    if (!set) {
-      set = new Set<string>();
-      ports.set(nodeId, set);
-    }
-    set.add(portId);
-  };
-
   const addCanvasNetwork = (netId: string | null | undefined) => {
     if (!netId) return;
     const net = netById.get(netId);
@@ -259,10 +249,10 @@ export function communicationPathHighlight(
   const addLink = (link: LinkEntity) => {
     links.add(link.id);
     nodes.add(link.from_node);
-    markPort(link.from_node, link.from_port);
+    addHighlightPort(ports, link.from_node, link.from_port);
     if (link.to_node) {
       nodes.add(link.to_node);
-      markPort(link.to_node, link.to_port);
+      addHighlightPort(ports, link.to_node, link.to_port);
     } else if (link.network) {
       addCanvasNetwork(link.network);
     }

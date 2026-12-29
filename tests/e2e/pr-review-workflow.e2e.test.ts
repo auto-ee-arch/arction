@@ -1756,6 +1756,7 @@ links:
       expect(api.comments).toHaveLength(1);
       const body = api.comments[0].body;
       expect(body).toContain("#### Reprogramming Budgets");
+      expect(body).toContain("| Efficiency |");
       expect(body).toContain("`node-inverter`");
       expect(body).toContain("0.80 → 1.80 (+1.00)");
       expect(body).toContain("**New Warning**");

@@ -179,8 +179,8 @@ pub struct ReprogrammingBudgetConfig {
 }
 
 impl ReprogrammingBudgetConfig {
-    pub fn is_explicit(&self) -> bool {
-        self.efficiency.is_some() || self.warning_pct.is_some() || self.error_pct.is_some()
+    pub fn is_valid_efficiency(eff: f64) -> bool {
+        eff.is_finite() && eff > 0.0 && eff <= 1.0
     }
 
     pub fn efficiency(&self) -> f64 {
@@ -205,8 +205,8 @@ pub struct BudgetConfig {
     pub power: PowerBudgetConfig,
     #[serde(default)]
     pub compute: ThresholdConfig,
-    #[serde(default)]
-    pub reprogramming: ReprogrammingBudgetConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reprogramming: Option<ReprogrammingBudgetConfig>,
 }
 
 impl BudgetConfig {
@@ -223,11 +223,19 @@ impl BudgetConfig {
     }
 
     pub fn reprogramming_efficiency(&self) -> f64 {
-        self.reprogramming.efficiency()
+        self.reprogramming
+            .as_ref()
+            .map_or(DEFAULT_REPROGRAMMING_EFFICIENCY, ReprogrammingBudgetConfig::efficiency)
     }
 
     pub fn reprogramming_thresholds(&self) -> (f64, f64) {
-        self.reprogramming.thresholds()
+        self.reprogramming.as_ref().map_or(
+            (
+                DEFAULT_REPROGRAMMING_WARNING_PCT,
+                DEFAULT_REPROGRAMMING_ERROR_PCT,
+            ),
+            ReprogrammingBudgetConfig::thresholds,
+        )
     }
 }
 
@@ -1087,6 +1095,14 @@ pub struct CommunicationPort {
     pub max_bandwidth_mbps: Option<f64>,
     #[serde(default)]
     pub description: Option<String>,
+}
+
+impl CommunicationPort {
+    pub fn capacity_mbps(&self) -> Option<f64> {
+        self.max_bandwidth_mbps
+            .or_else(|| self.can_fd.as_ref().map(|fd| fd.data_bitrate_kbps / 1000.0))
+            .filter(|c| c.is_finite() && *c >= 0.0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]

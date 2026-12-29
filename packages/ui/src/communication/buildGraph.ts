@@ -23,8 +23,6 @@ import {
   type NodeEntity,
   type PagesModelBundle,
 } from "../types";
-import type { DiagnosticOverlayHighlight } from "./diagnosticOverlay";
-import type { TopologyPathHighlight } from "../vlan";
 import { resolveNodePorts } from "./ports";
 import {
   BUS_PILL_WIDTH,
@@ -41,8 +39,10 @@ import {
   computeHardwareCardHeight,
   computeIntegratedHostGeometry,
   computeSwitchCardHeight,
+  diagnosticEdgeStrokeColor,
   formatCompactLinkLabel,
   type CommunicationFlowEdge,
+  type CommunicationHighlight,
   type CommunicationFlowNode,
   type CommunicationGraphInput,
   type CommunicationGraphLayout,
@@ -577,8 +577,10 @@ function buildNetworkFlowNodes(
         if (!swNode) continue;
         const swOwner = ownerById.get(swId);
         const computeUtil = bundle.budgets.compute.nodes[swId];
+        const reprogUtil = bundle.budgets.reprogramming?.nodes[swId];
         const swStatus: CheckStatus = worstStatus(
           computeUtil?.status,
+          reprogUtil?.status,
           getProblemStatus(bundle, swId),
         );
         const swPorts = portsByNode.get(swId) ?? [];
@@ -812,8 +814,10 @@ function buildIntegratedHostNodes(
   for (const spec of childSpecs) {
     const swOwner = ownerById.get(spec.swNode.id);
     const swCompute = bundle.budgets.compute.nodes[spec.swNode.id];
+    const swReprog = bundle.budgets.reprogramming?.nodes[spec.swNode.id];
     const swStatus: CheckStatus = worstStatus(
       swCompute?.status,
+      swReprog?.status,
       getProblemStatus(bundle, spec.swNode.id),
       spec.hostedNetworkStatus,
     );
@@ -1028,10 +1032,11 @@ export function applyCommunicationHighlights(
   query: string,
   selectedEntityId?: string | null,
   traceChain?: TraceabilityChain | null,
-  pathHighlight?: TopologyPathHighlight,
-  diagnosticOverlay?: DiagnosticOverlayHighlight,
+  selection?: CommunicationHighlight,
 ): CommunicationGraphLayout {
-  const effectiveHighlight = diagnosticOverlay ?? pathHighlight;
+  const effectiveHighlight = selection?.highlight;
+  const diagnosticOverlay =
+    selection?.kind === "diagnostic" ? selection.highlight : undefined;
   const trimmedQuery = effectiveHighlight ? "" : query.trim();
 
   const nodes = layout.nodes.map((node) => {
@@ -1120,11 +1125,7 @@ export function applyCommunicationHighlights(
     const baseStroke = baseEdgeStrokeColor(status, linkKind);
     const stroke =
       diagnosticOverlay && diagLinkStatus
-        ? diagLinkStatus === "error"
-          ? "#ef4444"
-          : diagLinkStatus === "warning"
-            ? "#f59e0b"
-            : "#a855f7"
+        ? diagnosticEdgeStrokeColor(diagLinkStatus)
         : isTraceActive
           ? traceStrokeColor(traceRole, baseStroke)
           : isHighlighted
@@ -1134,7 +1135,6 @@ export function applyCommunicationHighlights(
     const classNames = [
       isHighlighted ? "arction-rf-edge--highlighted" : "",
       traceRole !== "none" ? `arction-rf-edge--trace-${traceRole}` : "",
-      diagnosticOverlay && diagLinkStatus ? "arction-rf-edge--diagnostic" : "",
     ]
       .filter(Boolean)
       .join(" ");

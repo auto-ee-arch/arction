@@ -13,6 +13,7 @@ import {
   layoutCommunicationGraph,
   type CommunicationFlowEdge,
   type CommunicationFlowNode,
+  type CommunicationHighlight,
 } from "./communicationLayout";
 import type { EdgeTooltipContent } from "./EdgeTooltip";
 import { FlowCanvas, useAsyncFlowLayout } from "./flowCanvas";
@@ -89,6 +90,8 @@ export interface CommunicationTopologyViewProps extends FlowActions {
   selectedEntityId?: string | null;
   traceChain?: TraceabilityChain | null;
   readonly: boolean;
+  diagnosticOverlayActive?: boolean;
+  onDiagnosticOverlayChange?: (active: boolean) => void;
   onSelectEntity?: (entityId: string | null) => void;
 }
 
@@ -98,15 +101,31 @@ export function CommunicationTopologyView({
   selectedEntityId = null, initialFocus, revealNodeId, onDismissReveal,
   traceChain = null,
   readonly,
+  diagnosticOverlayActive: controlledDiagOverlay,
+  onDiagnosticOverlayChange,
   onSelectEntity,
   onSaveNodeLayouts,
   onCanvasConnect,
 }: CommunicationTopologyViewProps) {
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
-  const [diagnosticOverlayActive, setDiagnosticOverlayActive] = useState(false);
+  const [uncontrolledDiagOverlay, setUncontrolledDiagOverlay] = useState(false);
+  const isDiagOverlayControlled = controlledDiagOverlay !== undefined;
+  const diagnosticOverlayActive = isDiagOverlayControlled
+    ? controlledDiagOverlay
+    : uncontrolledDiagOverlay;
+  const setDiagnosticOverlayActive = useCallback(
+    (next: boolean) => {
+      if (!isDiagOverlayControlled) {
+        setUncontrolledDiagOverlay(next);
+      }
+      onDiagnosticOverlayChange?.(next);
+    },
+    [isDiagOverlayControlled, onDiagnosticOverlayChange],
+  );
 
   const hasDiagnostics = useMemo(() => hasDiagnosticOverlayData(model), [model]);
-  const effectiveDiagOverlay = hasDiagnostics && diagnosticOverlayActive;
+  const ethernet = model.model.networks.find(n => n.id === selectedEntityId && isEthernetNetwork(n));
+  const effectiveDiagOverlay = hasDiagnostics && diagnosticOverlayActive && !ethernet;
 
   const availableNetworks = useMemo(
     () =>
@@ -122,7 +141,6 @@ export function CommunicationTopologyView({
     [model],
   );
 
-  const ethernet = model.model.networks.find(n => n.id === selectedEntityId && isEthernetNetwork(n));
   const [selectedVid, setSelectedVid] = useState<number>();
   useEffect(() => setSelectedVid(undefined), [ethernet?.id]);
   const vlans = ethernet?.ethernet?.vlans ?? [];
@@ -145,7 +163,13 @@ export function CommunicationTopologyView({
         : undefined,
     [model, ethernet, diagnosticPath, selectedEntityId],
   );
-  const highlight = ethernetPath ?? diagnosticPath ?? commPath;
+  const communicationHighlight: CommunicationHighlight | undefined = useMemo(() => {
+    if (ethernetPath) return { kind: "path", highlight: ethernetPath };
+    if (diagnosticPath) return { kind: "diagnostic", highlight: diagnosticPath };
+    if (commPath) return { kind: "path", highlight: commPath };
+    return undefined;
+  }, [ethernetPath, diagnosticPath, commPath]);
+  const highlight = communicationHighlight?.highlight;
   const commTraceChain = useMemo(
     () =>
       !highlight && traceChain
@@ -163,7 +187,11 @@ export function CommunicationTopologyView({
   const toggleNetworkFilter = (netId: string) => {
     if (model.model.networks.some(n => n.id === netId && isEthernetNetwork(n))) {
       setSelectedNetworkIds(NO_FILTERS);
-      onSelectEntity?.(ethernet?.id === netId ? null : netId);
+      const nextSelected = ethernet?.id === netId ? null : netId;
+      if (nextSelected && diagnosticOverlayActive) {
+        setDiagnosticOverlayActive(false);
+      }
+      onSelectEntity?.(nextSelected);
       return;
     }
     if (ethernet) onSelectEntity?.(null);
@@ -261,8 +289,7 @@ export function CommunicationTopologyView({
       filter.query,
       selectedEntityId,
       commTraceChain,
-      highlight,
-      diagnosticPath,
+      communicationHighlight,
     );
     const nodes = decorateNodes(
       highlighted.nodes,
@@ -275,8 +302,7 @@ export function CommunicationTopologyView({
     filter.query,
     selectedEntityId,
     commTraceChain,
-    highlight,
-    diagnosticPath,
+    communicationHighlight,
     readonly,
     decorateNodes,
     decorateEdgesForDrag,
@@ -317,12 +343,16 @@ export function CommunicationTopologyView({
           {hasDiagnostics && (
             <button
               type="button"
-              className={`arction-net-chip arction-diag-overlay-btn${effectiveDiagOverlay ? " arction-net-chip--active" : ""}`}
+              className={`arction-net-chip${effectiveDiagOverlay ? " arction-net-chip--active" : ""}`}
               aria-pressed={effectiveDiagOverlay}
               data-testid="toggle-diagnostic-paths-overlay"
               onClick={() => {
-                if (ethernet) onSelectEntity?.(null);
-                setDiagnosticOverlayActive((prev) => !prev);
+                if (ethernet) {
+                  onSelectEntity?.(null);
+                  setDiagnosticOverlayActive(true);
+                } else {
+                  setDiagnosticOverlayActive(!diagnosticOverlayActive);
+                }
               }}
             >
               Diagnostic Paths

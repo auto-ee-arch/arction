@@ -2,7 +2,8 @@ import type { Edge, Node } from "@xyflow/react";
 import { bandwidthRow, formatBandwidthLimit, formatPct } from "../format";
 import type { RoutePoint } from "../orthogonalRouting";
 import type { TraceRole } from "../traceability";
-import type { DiagnosticNodeOverlay } from "./diagnosticOverlay";
+import type { DiagnosticNodeOverlay, DiagnosticOverlayHighlight } from "./diagnosticOverlay";
+import type { TopologyPathHighlight } from "../vlan";
 import type {
   CheckStatus,
   LinkEntity,
@@ -141,6 +142,21 @@ export interface IncidentLinkInfo {
   peerId: string;
   portId?: string;
   network?: NetworkEntity;
+}
+
+export type CommunicationHighlight =
+  | { kind: "path"; highlight: TopologyPathHighlight }
+  | { kind: "diagnostic"; highlight: DiagnosticOverlayHighlight };
+
+export function diagnosticEdgeStrokeColor(status: CheckStatus): string {
+  switch (status) {
+    case "error":
+      return "#ef4444";
+    case "warning":
+      return "#f59e0b";
+    case "ok":
+      return "#a855f7";
+  }
 }
 
 export function baseEdgeStrokeColor(

@@ -23,6 +23,10 @@ const DIAGNOSTIC_NODE_PROBLEM_CODES = new Set<string>([
   "ambiguous_diagnostic_route",
   "diagnostic_target_unreachable",
   "invalid_diagnostic_translation_hop",
+  "reprogramming_budget_warning",
+  "reprogramming_budget_exceeded",
+  "reprogramming_capacity_unknown",
+  "reprogramming_route_unavailable",
 ]);
 
 export function diagnosticRouteMatchesNetwork(

@@ -64,7 +64,18 @@ export function NodeDiagnosticsField({ value, busy, hints, onChange }: Props) {
             <select
               id={roleId}
               value={draft.role}
-              onChange={(e) => update({ role: e.currentTarget.value as DiagnosticRole })}
+              onChange={(e) => {
+                const nextRole = e.currentTarget.value as DiagnosticRole;
+                if (nextRole === "tester") {
+                  update({
+                    role: nextRole,
+                    reprogrammingImageMb: "",
+                    reprogrammingMaxTimeMin: "",
+                  });
+                } else {
+                  update({ role: nextRole });
+                }
+              }}
             >
               {ROLES.map((r) => (
                 <option key={r} value={r}>
@@ -226,7 +237,7 @@ export function NodeDiagnosticsField({ value, busy, hints, onChange }: Props) {
 
               <div className="arction-authoring-field" data-yaml-key="max_time_min">
                 <FieldHeader
-                  label="Reprogramming Max Flashing Time (min)"
+                  label="Max Reprogramming Time (min)"
                   yamlKey="max_time_min"
                   yamlPath="diagnostics.reprogramming.max_time_min"
                   htmlFor={reprogMaxTimeId}

@@ -1,4 +1,10 @@
-import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import {
+  bandwidthRow,
+  formatBandwidthLimit,
+  formatPct,
+  formatReprogrammingSummary,
+  statusBadgeClass,
+} from "./format";
 import {
   formatCanHex,
   formatDdsQosSummary,
@@ -547,24 +553,9 @@ function resolveInspectedEntity(
         }
         const reprogBudget = bundle.budgets.reprogramming?.nodes[node.id];
         if (reprogBudget) {
-          const est =
-            reprogBudget.estimated_time_min != null
-              ? `${reprogBudget.estimated_time_min.toFixed(2)} / ${reprogBudget.max_time_min.toFixed(2)} min (${formatPct(reprogBudget.utilization_pct)})`
-              : `n/a / ${reprogBudget.max_time_min.toFixed(2)} min`;
-          const margin =
-            reprogBudget.margin_min != null
-              ? ` · margin ${reprogBudget.margin_min >= 0 ? "+" : ""}${reprogBudget.margin_min.toFixed(2)} min`
-              : "";
-          const bn = reprogBudget.bottleneck_id
-            ? ` · via ${reprogBudget.bottleneck_id}${
-                reprogBudget.bottleneck_mbps != null
-                  ? ` (${formatBandwidthLimit(reprogBudget.bottleneck_mbps)})`
-                  : ""
-              }`
-            : "";
           details.push({
             label: "Reprogramming Budget",
-            value: `${est}${margin}${bn} · eff ${reprogBudget.efficiency}`,
+            value: formatReprogrammingSummary(reprogBudget, { includeEfficiency: true }),
           });
         }
         const diagRoutes = (bundle.resolved_diagnostic_routes ?? []).filter(

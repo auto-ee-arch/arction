@@ -2919,3 +2919,254 @@ fn service_binding_someip_and_dds_crud_preserves_comments_and_refreshes_bundle()
         json!([])
     );
 }
+
+#[test]
+fn preview_impact_covers_v1_to_v2_and_v2_communication_changes_and_bundle_tracks_unpacked_when_rule_off()
+{
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    run_git(root, &["init", "-b", "main"]);
+    run_git(root, &["config", "user.name", "Arction Test"]);
+    run_git(root, &["config", "user.email", "test@arction.invalid"]);
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+
+    // Base v1 commit with a cross-Node Signal (team-adas -> team-body) and cross-Node Service (team-body -> team-platform)
+    fs::write(root.join("arction.yaml"), "schema_version: 1\n").unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        r#"teams:
+  - {id: team-adas, name: ADAS Team, github_team: "@auto-ee/adas"}
+  - {id: team-body, name: Body Team, github_team: "@auto-ee/body"}
+  - {id: team-platform, name: Platform Team, github_team: "@auto-ee/platform"}
+domains:
+  - {id: domain-adas, name: ADAS, default_owner: team-adas}
+  - {id: domain-body, name: Body, default_owner: team-body}
+  - {id: domain-platform, name: Platform, default_owner: team-platform}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("logical/core.yaml"),
+        r#"functions:
+  - {id: fn-sensor, name: Sensor, domain: domain-adas}
+  - {id: fn-zcu, name: ZCU, domain: domain-body}
+  - {id: fn-ccu, name: CCU, domain: domain-platform}
+interfaces:
+  - id: if-speed
+    name: Speed Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-sensor
+    consumers: [fn-zcu]
+    payload_bytes: 8
+    rate_hz: 50
+  - id: if-body-svc
+    name: Body Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("physical/nodes/nodes.yaml"),
+        r#"nodes:
+  - {id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas}
+  - id: node-zcu
+    name: ZCU
+    kind: ecu
+    domain: domain-body
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}
+  - id: node-ccu
+    name: CCU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("physical/networks/nets.yaml"),
+        r#"networks:
+  - {id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform}
+  - id: net-eth
+    name: Backbone Ethernet
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: Main}
+links:
+  - {id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform}
+  - {id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform}
+  - {id: link-z-c-eth, name: ZCU CCU Eth, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, max_bandwidth_mbps: 1000.0, domain: domain-platform}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("allocations/alloc.yaml"),
+        r#"function_allocations:
+  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas}
+  - {id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body}
+  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}
+"#,
+    )
+    .unwrap();
+    run_git(root, &["add", "-A"]);
+    run_git(root, &["commit", "-m", "v1 baseline"]);
+
+    // Upgrade working tree to v2 with full packing
+    fs::write(root.join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        root.join("logical/core.yaml"),
+        r#"functions:
+  - {id: fn-sensor, name: Sensor, domain: domain-adas}
+  - {id: fn-zcu, name: ZCU, domain: domain-body}
+  - {id: fn-ccu, name: CCU, domain: domain-platform}
+interfaces:
+  - id: if-speed
+    name: Speed Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-sensor
+    consumers: [fn-zcu]
+    payload_bytes: 8
+    rate_hz: 50
+    data_elements:
+      - {id: de-speed, name: Speed, type: uint, length_bits: 16}
+  - id: if-body-svc
+    name: Body Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("physical/networks/nets.yaml"),
+        fs::read_to_string(root.join("physical/networks/nets.yaml"))
+            .unwrap()
+            .replace("{id: 10, name: Main}", "{id: 10, name: Main, subnet: 10.10.0.0/24}"),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("communication")).unwrap();
+    fs::write(
+        root.join("communication/comm.yaml"),
+        r#"pdus:
+  - id: pdu-speed
+    name: Speed PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {element: de-speed, start_bit: 0, byte_order: little_endian}
+frames:
+  - id: frame-speed
+    name: Speed Frame
+    network: net-canfd
+    pdu: pdu-speed
+    length_bytes: 8
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-sensor
+service_bindings:
+  - id: sb-body
+    name: Body SOME/IP
+    interface: if-body-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 10
+    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: 30500, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp, major_version: 1}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+"#,
+    )
+    .unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": root})).unwrap();
+    assert_eq!(opened["bundle"]["unpacked_interfaces"], json!([]));
+
+    // 1. v1 -> v2 Local Impact Preview parity with arction_core::diff_revisions
+    let mut v1_to_v2_preview = invoke_ipc(&webview, "preview_impact", json!({"base": "HEAD"})).unwrap();
+    v1_to_v2_preview.as_object_mut().unwrap().remove("full_ref");
+    let expected_v1_to_v2 =
+        serde_json::to_value(arction_core::diff_revisions(root, "HEAD", ".").unwrap()).unwrap();
+    assert_eq!(v1_to_v2_preview, expected_v1_to_v2);
+
+    // 2. Commit v2 baseline, modify Frame can_id and ServiceBinding service_id, verify IPC parity & consumer impact
+    run_git(root, &["add", "-A"]);
+    run_git(root, &["commit", "-m", "v2 packed baseline"]);
+    fs::write(
+        root.join("communication/comm.yaml"),
+        fs::read_to_string(root.join("communication/comm.yaml"))
+            .unwrap()
+            .replace("start_bit: 0", "start_bit: 8")
+            .replace("service_id: 0x1001", "service_id: 0x1002"),
+    )
+    .unwrap();
+
+    let mut v2_mod_preview = invoke_ipc(&webview, "preview_impact", json!({"base": "HEAD"})).unwrap();
+    v2_mod_preview.as_object_mut().unwrap().remove("full_ref");
+    let expected_v2_mod =
+        serde_json::to_value(arction_core::diff_revisions(root, "HEAD", ".").unwrap()).unwrap();
+    assert_eq!(v2_mod_preview, expected_v2_mod);
+    let impacted = v2_mod_preview["impacted_teams"].as_array().unwrap();
+    assert!(
+        impacted.iter().any(|t| {
+            t["team_id"] == "team-platform"
+                && t["reasons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["category"] == "communication" && r["via_entity_id"] == "sb-body")
+        }),
+        "expected team-platform communication impact in preview_impact: {impacted:#?}"
+    );
+
+    // 3. Lower unpacked_interface to off and remove ServiceBinding -> Problems stays 0 errors,
+    //    but bundle.unpacked_interfaces still lists if-body-svc for Setup Guide completeness!
+    fs::write(
+        root.join("arction.yaml"),
+        "schema_version: 2\nrules:\n  unpacked_interface: off\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("communication/comm.yaml"),
+        fs::read_to_string(root.join("communication/comm.yaml"))
+            .unwrap()
+            .split("service_bindings:")
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let reloaded = invoke_ipc(&webview, "reload_project", json!({})).unwrap();
+    assert_eq!(reloaded["bundle"]["summary"]["errors"], 0);
+    assert_eq!(
+        reloaded["bundle"]["unpacked_interfaces"][0]["interface_id"],
+        "if-body-svc"
+    );
+}

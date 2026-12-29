@@ -1,5 +1,10 @@
 import { useState } from "react";
-import type { ArctionViewId, PagesModelBundle } from "@arction/ui";
+import {
+  supportsV2Packing,
+  type ArctionViewId,
+  type PagesModelBundle,
+  type UnpackedInterface,
+} from "@arction/ui";
 import type { EntityDraftKind } from "./EntityComposerModal";
 
 const STORAGE_PREFIX = "arction:setup-guide:dismissed:";
@@ -60,6 +65,7 @@ export interface SetupMilestone {
     | "power"
     | "logical"
     | "allocations"
+    | "packing"
     | "validation";
   stepNumber: number;
   title: string;
@@ -73,6 +79,148 @@ export interface SetupMilestone {
 function unattachedNetworks({ model }: PagesModelBundle) {
   const attached = new Set(model.links.map(link => link.network));
   return model.networks.filter(net => !attached.has(net.id));
+}
+
+function crossNodeInterfaces({ model }: PagesModelBundle) {
+  const fnToNode = new Map<string, string>();
+  for (const alloc of model.function_allocations) {
+    if (!fnToNode.has(alloc.function)) {
+      fnToNode.set(alloc.function, alloc.node);
+    }
+  }
+  return model.interfaces.filter(iface => {
+    const pNode = iface.producer ? fnToNode.get(iface.producer) : undefined;
+    if (!pNode) return false;
+    return iface.consumers.some(c => {
+      const cNode = fnToNode.get(c);
+      return cNode !== undefined && cNode !== pNode;
+    });
+  });
+}
+
+function isBusTechnology(tech?: string | null): boolean {
+  const lower = (tech ?? "").trim().toLowerCase();
+  return lower === "can" || lower === "can_fd" || lower === "canfd" || lower === "can-fd" || lower === "lin";
+}
+
+function isEthTechnology(tech?: string | null): boolean {
+  const lower = (tech ?? "").trim().toLowerCase();
+  return lower.includes("ethernet") || lower === "eth";
+}
+
+export function unpackedCrossNodeInterfaces(bundle: PagesModelBundle): UnpackedInterface[] {
+  if (!supportsV2Packing(bundle.schema_version)) {
+    return [];
+  }
+  if (bundle.unpacked_interfaces !== undefined) {
+    return bundle.unpacked_interfaces;
+  }
+
+  const m = bundle.model;
+  const pdus = m.pdus ?? [];
+  const frames = m.frames ?? [];
+  const sockets = m.socket_connections ?? [];
+  const bindings = m.service_bindings ?? [];
+
+  const mappedElements = new Set<string>();
+  const pdusByInterface = new Map<string, Set<string>>();
+  const elementToInterface = new Map<string, string>();
+  for (const iface of m.interfaces) {
+    for (const de of iface.data_elements ?? []) {
+      elementToInterface.set(de.id, iface.id);
+    }
+  }
+  for (const pdu of pdus) {
+    for (const mapping of pdu.mappings) {
+      if (mapping.element) {
+        mappedElements.add(mapping.element);
+        const ownerIface = elementToInterface.get(mapping.element);
+        if (ownerIface) {
+          let set = pdusByInterface.get(ownerIface);
+          if (!set) {
+            set = new Set();
+            pdusByInterface.set(ownerIface, set);
+          }
+          set.add(pdu.id);
+        }
+      } else if (mapping.interface) {
+        let set = pdusByInterface.get(mapping.interface);
+        if (!set) {
+          set = new Set();
+          pdusByInterface.set(mapping.interface, set);
+        }
+        set.add(pdu.id);
+      }
+    }
+  }
+
+  const framedSegments = new Set(frames.map(f => `${f.pdu}:${f.network}`));
+  const boundServices = new Set(bindings.map(sb => sb.interface));
+  const busNetworks = new Set(
+    m.networks
+      .filter(n => (n.topology ?? "bus") === "bus" && isBusTechnology(n.technology))
+      .map(n => n.id),
+  );
+  const ethNetworks = new Set(
+    m.networks.filter(n => isEthTechnology(n.technology)).map(n => n.id),
+  );
+  const ethLinks = new Set(
+    m.links
+      .filter(l => (l.network ? ethNetworks.has(l.network) : Boolean(l.ethernet)))
+      .map(l => l.id),
+  );
+  const socketsByPdu = new Map<string, typeof sockets>();
+  for (const sc of sockets) {
+    for (const pduId of sc.pdus) {
+      const list = socketsByPdu.get(pduId) ?? [];
+      list.push(sc);
+      socketsByPdu.set(pduId, list);
+    }
+  }
+
+  const result: UnpackedInterface[] = [];
+  for (const iface of crossNodeInterfaces(bundle)) {
+    const reasons: string[] = [];
+    if (iface.kind === "service") {
+      if (!boundServices.has(iface.id)) {
+        reasons.push("missing ServiceBinding");
+      }
+    } else {
+      const elements = iface.data_elements ?? [];
+      const ifacePdus = pdusByInterface.get(iface.id) ?? new Set<string>();
+      if (elements.length > 0) {
+        const unmapped = elements.filter(de => !mappedElements.has(de.id)).map(de => de.id);
+        if (unmapped.length > 0) {
+          reasons.push(`unmapped DataElement(s): ${unmapped.join(", ")}`);
+        }
+      } else if (ifacePdus.size === 0) {
+        reasons.push("not mapped to any PDU");
+      }
+      const route = bundle.budgets.network.routes[iface.id];
+      if (route && route.kind !== "unrouted" && ifacePdus.size > 0) {
+        const hasEthSegment = route.traversed_links.some(id => ethLinks.has(id));
+        for (const pduId of ifacePdus) {
+          for (const netId of route.traversed_networks) {
+            if (busNetworks.has(netId) && !framedSegments.has(`${pduId}:${netId}`)) {
+              reasons.push(`PDU '${pduId}' is missing a Frame on bus Network '${netId}'`);
+            }
+          }
+          if (hasEthSegment) {
+            const pduSockets = (socketsByPdu.get(pduId) ?? []).filter(
+              sc => !sc.network || route.traversed_networks.includes(sc.network),
+            );
+            if (pduSockets.length === 0) {
+              reasons.push(`PDU '${pduId}' is missing a SocketConnection on Ethernet segment`);
+            }
+          }
+        }
+      }
+    }
+    if (reasons.length > 0) {
+      result.push({ interface_id: iface.id, name: iface.name, reasons });
+    }
+  }
+  return result;
 }
 
 export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
@@ -91,8 +239,11 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
     hasModelEntities && bundle.summary.errors === 0 && bundle.status !== "error";
   const needsNodeOrNetworkForLink =
     m.nodes.length === 0 || (m.nodes.length < 2 && m.networks.length === 0);
+  const v2 = supportsV2Packing(bundle.schema_version);
+  const crossNodeCount = crossNodeInterfaces(bundle).length;
+  const unpacked = unpackedCrossNodeInterfaces(bundle);
 
-  return [
+  const milestones: SetupMilestone[] = [
     {
       id: "governance",
       stepNumber: 1,
@@ -171,14 +322,36 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       targetView: "allocation",
       primaryKind: "function_allocation",
     },
-    {
-      id: "validation",
-      stepNumber: 7,
-      title: "Model Validation",
-      summary: `Problems (${bundle.problems.length}) · ${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
-      done: zeroErrors,
-    },
   ];
+
+  if (v2) {
+    const packedCount = Math.max(0, crossNodeCount - unpacked.length);
+    milestones.push({
+      id: "packing",
+      stepNumber: 7,
+      title: "Communication Packing",
+      summary:
+        m.interfaces.length === 0 || m.function_allocations.length === 0
+          ? "Add Interfaces & Allocations first"
+          : unpacked.length === 0
+            ? crossNodeCount > 0
+              ? `${crossNodeCount} / ${crossNodeCount} packed`
+              : "0 cross-Node Interfaces"
+            : `${packedCount} / ${Math.max(crossNodeCount, unpacked.length)} packed · ${unpacked.length} unpacked`,
+      done: m.interfaces.length > 0 && m.function_allocations.length > 0 && unpacked.length === 0,
+      targetView: "matrix",
+    });
+  }
+
+  milestones.push({
+    id: "validation",
+    stepNumber: v2 ? 8 : 7,
+    title: "Model Validation",
+    summary: `Problems (${bundle.problems.length}) · ${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
+    done: zeroErrors,
+  });
+
+  return milestones;
 }
 
 export function isSetupComplete(bundle: PagesModelBundle): boolean {
@@ -192,7 +365,7 @@ export interface SetupGuideProps {
     view: ArctionViewId | undefined,
     kind: EntityDraftKind | undefined,
   ) => void;
-  onLocate: (id: string) => void;
+  onLocate: (id: string, view?: ArctionViewId) => void;
   onDismiss: () => void;
 }
 
@@ -281,10 +454,34 @@ export function SetupGuide({
                 </button>
                 {step.id === "communication" && unattachedNetworks(model).map(net => (
                   <button type="button" className="arction-setup-guide__quick-btn" key={net.id}
-                    disabled={busy} onClick={() => onLocate(net.id)}>
+                    disabled={busy} onClick={() => onLocate(net.id, "communication")}>
                     Unattached · {net.name} ↗
                   </button>
                 ))}
+                {step.id === "packing" && unpackedCrossNodeInterfaces(model).length > 0 && (
+                  <div className="arction-setup-guide__quick">
+                    {unpackedCrossNodeInterfaces(model).map(item => (
+                      <button
+                        type="button"
+                        className="arction-setup-guide__quick-btn"
+                        key={item.interface_id}
+                        title={item.reasons.join("; ")}
+                        disabled={busy}
+                        onClick={() => onLocate(item.interface_id, "logical")}
+                      >
+                        Unpacked · {item.name} ↗
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="arction-setup-guide__quick-btn"
+                      disabled={busy}
+                      onClick={() => onTriggerStep("matrix", undefined)}
+                    >
+                      Communication Matrix ↗
+                    </button>
+                  </div>
+                )}
                 {step.quickActions && (
                   <div className="arction-setup-guide__quick">
                     {step.quickActions.map((qa) => (

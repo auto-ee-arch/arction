@@ -1,5 +1,6 @@
 mod frames;
 mod packing;
+pub(crate) use packing::compute_unpacked_interfaces;
 mod sockets;
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
@@ -1309,6 +1310,40 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
     packing.charge_network_frames(&mut network_loads);
     frames::check_gateway_segments(project, &routes, &mut problems);
+    if project.manifest.supports_v2_packing() {
+        if let Some(severity) =
+            crate::validator::rule_severity(project, "unpacked_interface", Severity::Error)
+        {
+            let iface_sites: BTreeMap<&str, (&str, Option<usize>)> = project
+                .interfaces
+                .iter()
+                .map(|s| {
+                    (
+                        s.item.id.as_str(),
+                        (s.file.as_str(), s.span.map(|sp| sp.start_line)),
+                    )
+                })
+                .collect();
+            for unpacked in compute_unpacked_interfaces(project, &routes) {
+                let (file, line) = iface_sites
+                    .get(unpacked.interface_id.as_str())
+                    .copied()
+                    .unwrap_or(("", None));
+                problems.push(Problem {
+                    code: "unpacked_interface".into(),
+                    severity,
+                    message: format!(
+                        "Interface '{}' is not fully packed: {}",
+                        unpacked.interface_id,
+                        unpacked.reasons.join("; ")
+                    ),
+                    file: (!file.is_empty()).then(|| file.to_string()),
+                    line,
+                    entity_id: Some(unpacked.interface_id),
+                });
+            }
+        }
+    }
     if project.manifest.supports_v2_packing()
         && (!project.socket_connections.is_empty() || !project.service_bindings.is_empty())
     {

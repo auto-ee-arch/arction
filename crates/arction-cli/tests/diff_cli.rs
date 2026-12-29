@@ -3008,3 +3008,242 @@ nodes:
         "expected CommonMark space padding for leading/trailing spaces without backticks, got:\n{md}"
     );
 }
+
+#[test]
+fn diff_cli_covers_v1_to_v2_and_v2_communication_entities_and_consumer_impact_in_json_and_markdown()
+{
+    let base_v1 = TempDir::new().expect("base v1 tempdir");
+    let head_v2 = TempDir::new().expect("head v2 tempdir");
+    let head_v2_mod = TempDir::new().expect("head v2 mod tempdir");
+
+    let write_common = |root: &Path, schema_version: u32, with_de: bool| {
+        write_file(
+            root,
+            "arction.yaml",
+            &format!("schema_version: {schema_version}\nproject:\n  id: cli-v2-diff\n  name: CLI v2 Diff\n"),
+        );
+        write_file(
+            root,
+            "teams.yaml",
+            r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@auto-ee/adas"
+  - id: team-body
+    name: Body Team
+    github_team: "@auto-ee/body"
+  - id: team-platform
+    name: Platform Team
+    github_team: "@auto-ee/platform"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+        );
+        let de = if with_de {
+            "    data_elements:\n      - {id: de-speed, name: Speed, type: uint, length_bits: 16}\n"
+        } else {
+            ""
+        };
+        write_file(
+            root,
+            "logical/core.yaml",
+            &format!(
+                r#"
+functions:
+  - {{id: fn-sensor, name: Sensor, domain: domain-adas}}
+  - {{id: fn-zcu, name: ZCU, domain: domain-body}}
+  - {{id: fn-ccu, name: CCU, domain: domain-platform}}
+interfaces:
+  - id: if-speed
+    name: Speed Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-sensor
+    consumers: [fn-zcu]
+    payload_bytes: 8
+    rate_hz: 50
+{de}  - id: if-body-svc
+    name: Body Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#
+            ),
+        );
+        let subnet = if schema_version >= 2 {
+            ", subnet: 10.10.0.0/24"
+        } else {
+            ""
+        };
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            r#"
+nodes:
+  - {id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas}
+  - id: node-zcu
+    name: ZCU
+    kind: ecu
+    domain: domain-body
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}
+  - id: node-ccu
+    name: CCU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}
+"#,
+        );
+        write_file(
+            root,
+            "physical/networks/nets.yaml",
+            &format!(
+                r#"
+networks:
+  - {{id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform}}
+  - id: net-eth
+    name: Backbone Ethernet
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {{id: 10, name: Main{subnet}}}
+links:
+  - {{id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform}}
+  - {{id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform}}
+  - {{id: link-z-c-eth, name: ZCU CCU Eth, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, max_bandwidth_mbps: 1000.0, domain: domain-platform}}
+"#
+            ),
+        );
+        write_file(
+            root,
+            "allocations/alloc.yaml",
+            r#"
+function_allocations:
+  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas}
+  - {id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body}
+  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}
+"#,
+        );
+    };
+
+    let write_comm = |root: &Path, start_bit: u64, can_id: u32, svc_id: u16| {
+        write_file(
+            root,
+            "communication/comm.yaml",
+            &format!(
+                r#"
+pdus:
+  - id: pdu-speed
+    name: Speed PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {{element: de-speed, start_bit: {start_bit}, byte_order: little_endian}}
+frames:
+  - id: frame-speed
+    name: Speed Frame
+    network: net-canfd
+    pdu: pdu-speed
+    length_bytes: 8
+    can_id: {can_id}
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-sensor
+service_bindings:
+  - id: sb-body
+    name: Body SOME/IP
+    interface: if-body-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 10
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: 30500, l4_protocol: udp}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp, major_version: 1}}
+    someip:
+      service_id: {svc_id}
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+"#
+            ),
+        );
+    };
+
+    write_common(base_v1.path(), 1, false);
+    write_common(head_v2.path(), 2, true);
+    write_comm(head_v2.path(), 0, 0x100, 0x1001);
+    write_common(head_v2_mod.path(), 2, true);
+    write_comm(head_v2_mod.path(), 8, 0x100, 0x1001);
+
+    // v1 -> v2 cross-schema diff
+    let v1_to_v2 = run_arction_cli(&[
+        "diff",
+        "--base",
+        base_v1.path().to_str().unwrap(),
+        "--head",
+        head_v2.path().to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        v1_to_v2.status.success(),
+        "v1->v2 diff failed: {}",
+        String::from_utf8_lossy(&v1_to_v2.stderr)
+    );
+    let v1_to_v2_json: Value = serde_json::from_slice(&v1_to_v2.stdout).unwrap();
+    assert_eq!(v1_to_v2_json["base_status"], "ok");
+    assert_eq!(v1_to_v2_json["head_status"], "ok");
+    let added_ids: Vec<&str> = v1_to_v2_json["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["change"] == "added")
+        .filter_map(|e| e["id"].as_str())
+        .collect();
+    assert!(added_ids.contains(&"pdu-speed"));
+    assert!(added_ids.contains(&"frame-speed"));
+    assert!(added_ids.contains(&"sb-body"));
+
+    // v2 -> v2 SignalMapping bit offset change impacts consumer team-body in Markdown output
+    let v2_mod_md = run_arction_cli(&[
+        "diff",
+        "--base",
+        head_v2.path().to_str().unwrap(),
+        "--head",
+        head_v2_mod.path().to_str().unwrap(),
+        "--format",
+        "markdown",
+    ]);
+    assert!(
+        v2_mod_md.status.success(),
+        "v2->v2 diff failed: {}",
+        String::from_utf8_lossy(&v2_mod_md.stderr)
+    );
+    let md = String::from_utf8(v2_mod_md.stdout).unwrap();
+    assert!(
+        md.contains("Body Team (`team-body`, @auto-ee/body)")
+            && md.contains("SignalMapping bit offset changed")
+            && md.contains("mappings[de-speed].start_bit: 0 -> 8"),
+        "expected explicit SignalMapping bit offset consumer impact in markdown:\n{md}"
+    );
+}

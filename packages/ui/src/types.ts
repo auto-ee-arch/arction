@@ -616,11 +616,18 @@ export interface ViewLayout {
   nodes: Record<string, NodeLayout>;
 }
 
+export interface UnpackedInterface {
+  interface_id: string;
+  name: string;
+  reasons: string[];
+}
+
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
   source_files?: Record<string, string>;
+  unpacked_interfaces?: UnpackedInterface[];
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

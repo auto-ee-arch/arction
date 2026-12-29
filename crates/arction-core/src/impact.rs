@@ -37,6 +37,7 @@ pub struct DirectOwnerChange {
 #[serde(rename_all = "snake_case")]
 pub enum ImpactCategory {
     LogicalInterface,
+    Communication,
     NetworkBudget,
     PowerTopology,
     ComputeNode,
@@ -416,13 +417,259 @@ where
                     }
                 }
             }
-            EntityKind::Team
-            | EntityKind::Domain
-            | EntityKind::Pdu
-            | EntityKind::Frame
-            | EntityKind::ScheduleTable
-            | EntityKind::SocketConnection
-            | EntityKind::ServiceBinding => {}
+            EntityKind::Pdu => {
+                let clause = format_communication_clause(entity, "PDU", "carried by");
+                if let Some(ifaces) = ctx.pdu_interfaces.get(entity.id.as_str()) {
+                    for iface_id in ifaces {
+                        notify_interface_and_functions(
+                            ctx,
+                            iface_id,
+                            &entity.id,
+                            ImpactCategory::Communication,
+                            &clause,
+                            record,
+                        );
+                    }
+                }
+            }
+            EntityKind::Frame => {
+                let clause = format_communication_clause(entity, "Frame", "carried by");
+                if let Some(pdus) = ctx.frame_pdus.get(entity.id.as_str()) {
+                    let mut seen_ifaces = BTreeSet::new();
+                    for pdu_id in pdus {
+                        record(
+                            ctx.owner_of(pdu_id),
+                            ImpactReason {
+                                category: ImpactCategory::Communication,
+                                affected_entity_id: pdu_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!("PDU '{pdu_id}' {clause}"),
+                            },
+                        );
+                        if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
+                            for iface_id in ifaces {
+                                if seen_ifaces.insert(iface_id.as_str()) {
+                                    notify_interface_and_functions(
+                                        ctx,
+                                        iface_id,
+                                        &entity.id,
+                                        ImpactCategory::Communication,
+                                        &clause,
+                                        record,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            EntityKind::ScheduleTable => {
+                let clause = format_communication_clause(entity, "ScheduleTable", "scheduled by");
+                if let Some(frames) = ctx.schedule_frames.get(entity.id.as_str()) {
+                    let mut seen_ifaces = BTreeSet::new();
+                    for frame_id in frames {
+                        if let Some(pdus) = ctx.frame_pdus.get(frame_id.as_str()) {
+                            for pdu_id in pdus {
+                                if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
+                                    for iface_id in ifaces {
+                                        if seen_ifaces.insert(iface_id.as_str()) {
+                                            notify_interface_and_functions(
+                                                ctx,
+                                                iface_id,
+                                                &entity.id,
+                                                ImpactCategory::Communication,
+                                                &clause,
+                                                record,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            EntityKind::SocketConnection => {
+                let clause =
+                    format_communication_clause(entity, "SocketConnection", "carried by");
+                if let Some(pdus) = ctx.socket_pdus.get(entity.id.as_str()) {
+                    let mut seen_ifaces = BTreeSet::new();
+                    for pdu_id in pdus {
+                        if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
+                            for iface_id in ifaces {
+                                if seen_ifaces.insert(iface_id.as_str()) {
+                                    notify_interface_and_functions(
+                                        ctx,
+                                        iface_id,
+                                        &entity.id,
+                                        ImpactCategory::Communication,
+                                        &clause,
+                                        record,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            EntityKind::ServiceBinding => {
+                let clause = format_communication_clause(entity, "ServiceBinding", "bound by");
+                if let Some(ifaces) = ctx.service_binding_interfaces.get(entity.id.as_str()) {
+                    for iface_id in ifaces {
+                        notify_interface_and_functions(
+                            ctx,
+                            iface_id,
+                            &entity.id,
+                            ImpactCategory::Communication,
+                            &clause,
+                            record,
+                        );
+                    }
+                }
+            }
+            EntityKind::Team | EntityKind::Domain => {}
+        }
+    }
+}
+
+fn format_communication_clause(entity: &EntityDiff, kind_label: &str, relation: &str) -> String {
+    let verb = entity.change.as_str();
+    if entity.change != ChangeKind::Modified || entity.field_changes.is_empty() {
+        return format!("is {relation} {verb} {kind_label} '{}'", entity.id);
+    }
+
+    let mut aspects: Vec<&'static str> = Vec::new();
+    let mut push_aspect = |label: &'static str| {
+        if !aspects.contains(&label) {
+            aspects.push(label);
+        }
+    };
+
+    for fc in &entity.field_changes {
+        let f = fc.field.as_str();
+        match entity.kind {
+            EntityKind::Pdu => {
+                if f.starts_with("mappings") && f.ends_with(".start_bit") {
+                    push_aspect("SignalMapping bit offset");
+                } else if f.starts_with("mappings") && f.ends_with(".byte_order") {
+                    push_aspect("SignalMapping byte order");
+                } else if f.starts_with("mappings") {
+                    push_aspect("SignalMapping");
+                } else if matches!(f, "length_bytes" | "max_length_bytes" | "length_kind")
+                    || f.starts_with("e2e")
+                    || f.starts_with("secoc")
+                {
+                    push_aspect("PDU layout");
+                }
+            }
+            EntityKind::Frame => {
+                if matches!(f, "can_id" | "frame_id" | "id_format") {
+                    push_aspect("Frame ID");
+                } else if matches!(f, "cycle_ms" | "send_type") {
+                    push_aspect("Frame timing");
+                } else {
+                    push_aspect("Frame configuration");
+                }
+            }
+            EntityKind::ScheduleTable => {
+                if f == "slots" || f.starts_with("slots") {
+                    push_aspect("LIN schedule slots");
+                }
+            }
+            EntityKind::SocketConnection => {
+                if f == "vlan_id" {
+                    push_aspect("VLAN");
+                } else if f.starts_with("provider") || f.starts_with("consumers") {
+                    push_aspect("endpoint");
+                } else if f == "protocol" || f == "priority" || f == "network" || f.starts_with("tcp") {
+                    push_aspect("transport");
+                } else if f == "pdus" {
+                    push_aspect("PDU assignment");
+                }
+            }
+            EntityKind::ServiceBinding => {
+                if matches!(
+                    f,
+                    "someip.service_id" | "someip.instance_id" | "dds.domain_id"
+                ) || f.starts_with("someip.methods")
+                    || f.starts_with("someip.events")
+                    || f.starts_with("someip.fields")
+                    || f.starts_with("someip.eventgroups")
+                {
+                    push_aspect("ID");
+                } else if matches!(f, "someip.major_version" | "someip.minor_version")
+                    || f.ends_with(".major_version")
+                {
+                    push_aspect("version");
+                } else if f.contains(".qos.") || f.ends_with(".qos") || f.contains(".readers") {
+                    push_aspect("QoS");
+                } else if f.starts_with("dds.topics") {
+                    push_aspect("DDS topic");
+                } else if f == "vlan_id" {
+                    push_aspect("VLAN");
+                } else if f.starts_with("provider") || f.starts_with("consumers") {
+                    push_aspect("endpoint");
+                } else {
+                    push_aspect("configuration");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let summary_label = if aspects.is_empty() {
+        "configuration changed".to_string()
+    } else {
+        format!("{} changed", aspects.join("/"))
+    };
+
+    let details: Vec<String> = entity
+        .field_changes
+        .iter()
+        .take(4)
+        .map(|fc| {
+            format!(
+                "{}: {} -> {}",
+                fc.field,
+                format_impact_value(&fc.field, &fc.before),
+                format_impact_value(&fc.field, &fc.after)
+            )
+        })
+        .collect();
+    let suffix = if entity.field_changes.len() > 4 {
+        format!("; +{} more", entity.field_changes.len() - 4)
+    } else {
+        String::new()
+    };
+
+    format!(
+        "is {relation} {kind_label} '{}' whose {summary_label} ({}{suffix})",
+        entity.id,
+        details.join("; ")
+    )
+}
+
+fn format_impact_value(field: &str, v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "none".to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                if field == "can_id" || field == "someip.service_id" || field == "someip.instance_id" {
+                    return format!("0x{u:X} ({u})");
+                }
+            }
+            n.to_string()
+        }
+        _ => {
+            let s = serde_json::to_string(v).unwrap_or_else(|_| "...".to_string());
+            if s.chars().count() > 48 {
+                let prefix: String = s.chars().take(45).collect();
+                format!("{prefix}...")
+            } else {
+                s
+            }
         }
     }
 }
@@ -994,6 +1241,11 @@ struct ImpactContext {
     node_attached_links: BTreeMap<String, BTreeSet<String>>,
     network_interfaces: BTreeMap<String, BTreeSet<String>>,
     link_interfaces: BTreeMap<String, BTreeSet<String>>,
+    pdu_interfaces: BTreeMap<String, BTreeSet<String>>,
+    frame_pdus: BTreeMap<String, BTreeSet<String>>,
+    schedule_frames: BTreeMap<String, BTreeSet<String>>,
+    socket_pdus: BTreeMap<String, BTreeSet<String>>,
+    service_binding_interfaces: BTreeMap<String, BTreeSet<String>>,
     channel_downstream_nodes: BTreeMap<String, BTreeSet<String>>,
     channel_downstream_channels: BTreeMap<String, BTreeSet<String>>,
     rail_downstream_nodes: BTreeMap<String, BTreeSet<String>>,
@@ -1019,6 +1271,11 @@ impl ImpactContext {
             node_attached_links: BTreeMap::new(),
             network_interfaces: BTreeMap::new(),
             link_interfaces: BTreeMap::new(),
+            pdu_interfaces: BTreeMap::new(),
+            frame_pdus: BTreeMap::new(),
+            schedule_frames: BTreeMap::new(),
+            socket_pdus: BTreeMap::new(),
+            service_binding_interfaces: BTreeMap::new(),
             channel_downstream_nodes: BTreeMap::new(),
             channel_downstream_channels: BTreeMap::new(),
             rail_downstream_nodes: BTreeMap::new(),
@@ -1104,6 +1361,38 @@ impl ImpactContext {
                 .entry(s.item.id.clone())
                 .or_default()
                 .insert(s.item.interface.clone());
+        }
+
+        let signals = project.signal_index();
+        for p in &project.pdus {
+            let entry = self.pdu_interfaces.entry(p.item.id.clone()).or_default();
+            for signal in signals.pdu_interfaces(&p.item) {
+                entry.insert(signal.id.clone());
+            }
+        }
+        for f in &project.frames {
+            self.frame_pdus
+                .entry(f.item.id.clone())
+                .or_default()
+                .insert(f.item.pdu.clone());
+        }
+        for t in &project.schedule_tables {
+            let entry = self.schedule_frames.entry(t.item.id.clone()).or_default();
+            for slot in &t.item.slots {
+                entry.insert(slot.frame.clone());
+            }
+        }
+        for sc in &project.socket_connections {
+            let entry = self.socket_pdus.entry(sc.item.id.clone()).or_default();
+            for pdu_id in &sc.item.pdus {
+                entry.insert(pdu_id.clone());
+            }
+        }
+        for sb in &project.service_bindings {
+            self.service_binding_interfaces
+                .entry(sb.item.id.clone())
+                .or_default()
+                .insert(sb.item.interface.clone());
         }
 
         for (net_id, util) in &check.budgets.network.networks {

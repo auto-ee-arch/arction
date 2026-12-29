@@ -1872,4 +1872,207 @@ frames:
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it("verifies v2 Setup Guide Communication Packing milestone (even with unpacked_interface off) and v2 Local Impact Preview parity offline", async () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-packing-guide-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      const writeProj = (rel: string, content: string) => {
+        const target = path.join(tmpRepo, rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content);
+      };
+
+      writeProj(
+        "arction.yaml",
+        "schema_version: 2\nproject:\n  id: packing-e2e\n  name: Packing E2E Vehicle\nrules:\n  unpacked_interface: off\n",
+      );
+      writeProj(
+        "teams.yaml",
+        [
+          "teams:",
+          "  - {id: team-adas, name: ADAS Team, github_team: '@auto-ee/adas'}",
+          "  - {id: team-body, name: Body Team, github_team: '@auto-ee/body'}",
+          "  - {id: team-platform, name: Platform Team, github_team: '@auto-ee/platform'}",
+          "domains:",
+          "  - {id: domain-adas, name: ADAS, default_owner: team-adas}",
+          "  - {id: domain-body, name: Body, default_owner: team-body}",
+          "  - {id: domain-platform, name: Platform, default_owner: team-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "logical/core.yaml",
+        [
+          "functions:",
+          "  - {id: fn-sensor, name: Sensor, domain: domain-adas}",
+          "  - {id: fn-zcu, name: ZCU, domain: domain-body}",
+          "  - {id: fn-ccu, name: CCU, domain: domain-platform}",
+          "interfaces:",
+          "  - id: if-speed",
+          "    name: Speed Signal",
+          "    kind: signal",
+          "    domain: domain-adas",
+          "    producer: fn-sensor",
+          "    consumers: [fn-zcu]",
+          "    payload_bytes: 8",
+          "    rate_hz: 50",
+          "    data_elements:",
+          "      - {id: de-speed, name: Speed, type: uint, length_bits: 16}",
+          "  - id: if-body-svc",
+          "    name: Body Service",
+          "    kind: service",
+          "    domain: domain-body",
+          "    producer: fn-zcu",
+          "    consumers: [fn-ccu]",
+          "    avg_mbps: 2.0",
+          "    peak_mbps: 4.0",
+          "    vlan_id: 10",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "physical/nodes/nodes.yaml",
+        [
+          "nodes:",
+          "  - {id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas}",
+          "  - id: node-zcu",
+          "    name: ZCU",
+          "    kind: ecu",
+          "    domain: domain-body",
+          "    ports:",
+          "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+          "  - id: node-ccu",
+          "    name: CCU",
+          "    kind: ecu",
+          "    domain: domain-platform",
+          "    ports:",
+          "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "physical/networks/nets.yaml",
+        [
+          "networks:",
+          "  - {id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform}",
+          "  - id: net-eth",
+          "    name: Ethernet Backbone",
+          "    technology: ethernet",
+          "    max_bandwidth_mbps: 1000.0",
+          "    domain: domain-platform",
+          "    ethernet:",
+          "      vlans:",
+          "        - {id: 10, name: Main, subnet: 10.10.0.0/24}",
+          "links:",
+          "  - {id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform}",
+          "  - {id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform}",
+          "  - {id: link-z-c-eth, name: ZCU CCU Eth, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "physical/power/power.yaml",
+        [
+          "power_rails:",
+          "  - {id: rail-12v, name: 12V Rail, voltage_v: 12.0, max_power_w: 500.0, domain: domain-platform}",
+          "power_channels:",
+          "  - {id: ch-main, name: Main Feed, source: rail-12v, targets: [node-ccu, node-zcu, node-sensor], max_power_w: 300.0, domain: domain-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "allocations/alloc.yaml",
+        [
+          "function_allocations:",
+          "  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas}",
+          "  - {id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body}",
+          "  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        "communication/comm.yaml",
+        [
+          "pdus:",
+          "  - id: pdu-speed",
+          "    name: Speed PDU",
+          "    length_kind: fixed",
+          "    length_bytes: 8",
+          "    mappings:",
+          "      - {element: de-speed, start_bit: 0, byte_order: little_endian}",
+          "frames:",
+          "  - id: frame-speed",
+          "    name: Speed Frame",
+          "    network: net-canfd",
+          "    pdu: pdu-speed",
+          "    length_bytes: 8",
+          "    can_id: 0x100",
+          "    id_format: standard",
+          "    fd: true",
+          "    brs: true",
+          "    send_type: cyclic",
+          "    cycle_ms: 20",
+          "    transmitter: node-sensor",
+          "",
+        ].join("\n"),
+      );
+      commitBaseline(tmpRepo);
+
+      // Modify PDU SignalMapping bit offset & Frame CAN ID in working tree for Local Impact Preview
+      writeProj(
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(tmpRepo, "communication/comm.yaml"), "utf-8")
+          .replace("start_bit: 0", "start_bit: 16")
+          .replace("can_id: 0x100", "can_id: 0x120"),
+      );
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Packing E2E Vehicle" }).waitFor();
+
+      // 1) Open Setup Guide: Model Validation has 0 Errors (unpacked_interface is off),
+      //    while Communication Packing lists unpacked if-body-svc with jump links!
+      await page.getByRole("button", { name: "Setup Guide" }).click();
+      const guide = page.getByTestId("setup-guide");
+      await guide.getByTestId("setup-step-validation").waitFor();
+      expect(await guide.getByTestId("setup-step-validation").textContent()).toContain("0 Errors");
+      expect(await guide.getByTestId("setup-step-packing").textContent()).toContain("Communication Packing");
+      expect(await guide.getByTestId("setup-step-packing").textContent()).not.toContain("✓");
+
+      await guide.getByRole("button", { name: /Unpacked · Body Service/i }).click();
+      expect(await page.getByRole("tab", { name: "Logical Interfaces" }).getAttribute("aria-selected")).toBe("true");
+      expect(await page.getByTestId("entity-inspector").textContent()).toContain("if-body-svc");
+
+      await guide.getByRole("button", { name: /Communication Matrix/i }).click();
+      expect(await page.getByRole("tab", { name: "Communication Matrix" }).getAttribute("aria-selected")).toBe("true");
+
+      // 2) Open Local Impact Preview: verifies PDU bit offset & Frame ID diffs + consumer impact reasons
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      await preview.getByText("mappings[de-speed].start_bit", { exact: true }).waitFor();
+      await preview.getByText(/Communication \/ PDU · pdu-speed/).waitFor();
+      await preview.getByText(/Communication \/ Frame · frame-speed/).waitFor();
+      await preview.getByText(/SignalMapping bit offset changed/).first().waitFor();
+      await preview.getByText(/Frame ID changed/).first().waitFor();
+      await preview.getByText("Body Team", { exact: true }).waitFor();
+      await preview.getByRole("button", { name: "Close" }).click();
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

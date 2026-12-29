@@ -1392,4 +1392,367 @@ mkdir -p "${runnerTemp}/arction-cli-bin"
       fs.rmSync(outDir, { recursive: true, force: true });
     }
   });
+
+  it("renders v2 communication entity diffs, consumer impact reasons, v1->v2 additions, and unpacked_interface gating identically to arction-cli diff", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pr-v2-"));
+    const repoDir = path.join(tmpDir, "repo");
+    const outDir = path.join(tmpDir, "out");
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    const writeProj = (dir: string, rel: string, content: string) => {
+      const target = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, content);
+    };
+
+    try {
+      // Base commit: schema_version: 1 project
+      writeProj(repoDir, "arction.yaml", "schema_version: 1\nproject:\n  id: pr-v2-demo\n  name: PR v2 Demo\n");
+      writeProj(
+        repoDir,
+        "teams.yaml",
+        [
+          "teams:",
+          "  - {id: team-adas, name: ADAS Team, github_team: '@auto-ee/adas'}",
+          "  - {id: team-body, name: Body Team, github_team: '@auto-ee/body'}",
+          "  - {id: team-platform, name: Platform Team, github_team: '@auto-ee/platform'}",
+          "domains:",
+          "  - {id: domain-adas, name: ADAS, default_owner: team-adas}",
+          "  - {id: domain-body, name: Body, default_owner: team-body}",
+          "  - {id: domain-platform, name: Platform, default_owner: team-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        repoDir,
+        "logical/core.yaml",
+        [
+          "functions:",
+          "  - {id: fn-sensor, name: Sensor, domain: domain-adas}",
+          "  - {id: fn-zcu, name: ZCU, domain: domain-body}",
+          "  - {id: fn-ccu, name: CCU, domain: domain-platform}",
+          "interfaces:",
+          "  - id: if-speed",
+          "    name: Speed Signal",
+          "    kind: signal",
+          "    domain: domain-adas",
+          "    producer: fn-sensor",
+          "    consumers: [fn-zcu]",
+          "    payload_bytes: 8",
+          "    rate_hz: 50",
+          "  - id: if-body-svc",
+          "    name: Body Service",
+          "    kind: service",
+          "    domain: domain-body",
+          "    producer: fn-zcu",
+          "    consumers: [fn-ccu]",
+          "    avg_mbps: 2.0",
+          "    peak_mbps: 4.0",
+          "    vlan_id: 10",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        repoDir,
+        "physical/nodes/nodes.yaml",
+        [
+          "nodes:",
+          "  - {id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas}",
+          "  - id: node-zcu",
+          "    name: ZCU",
+          "    kind: ecu",
+          "    domain: domain-body",
+          "    ports:",
+          "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+          "  - id: node-ccu",
+          "    name: CCU",
+          "    kind: ecu",
+          "    domain: domain-platform",
+          "    ports:",
+          "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        repoDir,
+        "physical/networks/nets.yaml",
+        [
+          "networks:",
+          "  - {id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform}",
+          "  - id: net-eth",
+          "    name: Ethernet Backbone",
+          "    technology: ethernet",
+          "    max_bandwidth_mbps: 1000.0",
+          "    domain: domain-platform",
+          "    ethernet:",
+          "      vlans:",
+          "        - {id: 10, name: Main}",
+          "links:",
+          "  - {id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform}",
+          "  - {id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform}",
+          "  - {id: link-z-c-eth, name: ZCU CCU Eth, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+          "",
+        ].join("\n"),
+      );
+      writeProj(
+        repoDir,
+        "allocations/alloc.yaml",
+        [
+          "function_allocations:",
+          "  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas}",
+          "  - {id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body}",
+          "  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}",
+          "",
+        ].join("\n"),
+      );
+      execFileSync(bin, ["sync-codeowners", repoDir], { encoding: "utf-8" });
+      const v1Sha = commitFixtureBaseline(repoDir);
+
+      // Branch 1: v1 -> v2 upgrade with full packing (passes gate cleanly)
+      const v2Sha = commitFixtureBranch(repoDir, "feat/v2-packing", (dir) => {
+        writeProj(dir, "arction.yaml", "schema_version: 2\nproject:\n  id: pr-v2-demo\n  name: PR v2 Demo\n");
+        writeProj(
+          dir,
+          "logical/core.yaml",
+          fs
+            .readFileSync(path.join(dir, "logical/core.yaml"), "utf-8")
+            .replace(
+              "    rate_hz: 50\n",
+              "    rate_hz: 50\n    data_elements:\n      - {id: de-speed, name: Speed, type: uint, length_bits: 16}\n",
+            ),
+        );
+        writeProj(
+          dir,
+          "physical/networks/nets.yaml",
+          fs
+            .readFileSync(path.join(dir, "physical/networks/nets.yaml"), "utf-8")
+            .replace("{id: 10, name: Main}", "{id: 10, name: Main, subnet: 10.10.0.0/24}"),
+        );
+        writeProj(
+          dir,
+          "communication/comm.yaml",
+          [
+            "pdus:",
+            "  - id: pdu-speed",
+            "    name: Speed PDU",
+            "    length_kind: fixed",
+            "    length_bytes: 8",
+            "    mappings:",
+            "      - {element: de-speed, start_bit: 0, byte_order: little_endian}",
+            "frames:",
+            "  - id: frame-speed",
+            "    name: Speed Frame",
+            "    network: net-canfd",
+            "    pdu: pdu-speed",
+            "    length_bytes: 8",
+            "    can_id: 0x100",
+            "    id_format: standard",
+            "    fd: true",
+            "    brs: true",
+            "    send_type: cyclic",
+            "    cycle_ms: 20",
+            "    transmitter: node-sensor",
+            "service_bindings:",
+            "  - id: sb-body",
+            "    name: Body SOME/IP",
+            "    interface: if-body-svc",
+            "    protocol: someip",
+            "    network: net-eth",
+            "    vlan_id: 10",
+            "    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: 30500, l4_protocol: udp}",
+            "    consumers:",
+            "      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp, major_version: 1}",
+            "    someip:",
+            "      service_id: 0x1001",
+            "      instance_id: 1",
+            "      major_version: 1",
+            "      minor_version: 0",
+            "      transport: udp",
+            "",
+          ].join("\n"),
+        );
+        execFileSync(bin, ["sync-codeowners", dir], { encoding: "utf-8" });
+      });
+
+      const reusable = loadPrReviewWorkflow();
+      const analysisStep = getReviewStep(reusable, "run-analysis");
+      const publishStep = getReviewStep(reusable, "publish-comment");
+      const gateStep = getReviewStep(reusable, "gate-status");
+
+      // Verify v1 -> v2 PR succeeds and lists added communication entities
+      const v1ToV2Analysis = runBashStep(
+        analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: v1Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(outDir, "v1-to-v2"),
+        },
+        repoDir,
+      );
+      expect(v1ToV2Analysis.status, v1ToV2Analysis.stderr).toBe(0);
+      expect(v1ToV2Analysis.outputs.check_exit_code).toBe("0");
+      expect(v1ToV2Analysis.outputs.diff_exit_code).toBe("0");
+      const v1ToV2Gate = runBashStep(gateStep.run!, gateEnvFromOutputs(v1ToV2Analysis.outputs));
+      expect(v1ToV2Gate.status, v1ToV2Gate.stderr).toBe(0);
+
+      // Branch 2: v2 -> v2 modifying SignalMapping bit offset & Frame ID (owned by ADAS/Platform -> impacts consumer team-body)
+      runGit(repoDir, ["checkout", "-B", "feat/v2-comm-edit", v2Sha]);
+      writeProj(
+        repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(repoDir, "communication/comm.yaml"), "utf-8")
+          .replace("start_bit: 0", "start_bit: 8")
+          .replace("can_id: 0x100", "can_id: 0x120"),
+      );
+      runGit(repoDir, ["add", "."]);
+      runGit(repoDir, ["commit", "-m", "edit comm bit offset and frame id"]);
+
+      const v2EditAnalysis = runBashStep(
+        analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(outDir, "v2-edit"),
+        },
+        repoDir,
+      );
+      expect(v2EditAnalysis.status, v2EditAnalysis.stderr).toBe(0);
+      expect(v2EditAnalysis.outputs.check_exit_code).toBe("0");
+
+      const expectedCliMd = execFileSync(
+        bin,
+        ["diff", "--repo", repoDir, "--base", v2Sha, "--head", "HEAD", "--format", "markdown"],
+        { encoding: "utf-8" },
+      )
+        .replace(/^##\s+Arction Architecture Impact Report\s*\r?\n+/, "")
+        .trim();
+
+      const fakeApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        publishStep.with!.script as string,
+        publishEnvFromOutputs(v2EditAnalysis.outputs, {
+          ARCTION_AUTO_REQUEST_REVIEWERS: "true",
+        }),
+        fakeApi.github,
+        fakeApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 77, user: { login: "architect" } } },
+        },
+      );
+      expect(fakeApi.comments).toHaveLength(1);
+      const commentBody = fakeApi.comments[0].body;
+      expect(commentBody).toContain(expectedCliMd);
+      expect(commentBody).toContain("SignalMapping bit offset changed");
+      expect(commentBody).toContain("Frame ID changed");
+      expect(fakeApi.reviewerRequests).toEqual([
+        {
+          owner: "auto-ee",
+          repo: "vehicle-arch",
+          pull_number: 77,
+          team_reviewers: ["body"],
+        },
+      ]);
+
+      // Branch 2b: v2 -> v2 modifying ServiceBinding SOME/IP ID -> impacts consumer team-platform
+      runGit(repoDir, ["checkout", "-B", "feat/v2-service-edit", v2Sha]);
+      writeProj(
+        repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(repoDir, "communication/comm.yaml"), "utf-8")
+          .replace("service_id: 0x1001", "service_id: 0x1002"),
+      );
+      runGit(repoDir, ["add", "."]);
+      runGit(repoDir, ["commit", "-m", "edit service_id"]);
+
+      const v2SvcAnalysis = runBashStep(
+        analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(outDir, "v2-svc-edit"),
+        },
+        repoDir,
+      );
+      expect(v2SvcAnalysis.status, v2SvcAnalysis.stderr).toBe(0);
+      const svcApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        publishStep.with!.script as string,
+        publishEnvFromOutputs(v2SvcAnalysis.outputs, {
+          ARCTION_AUTO_REQUEST_REVIEWERS: "true",
+        }),
+        svcApi.github,
+        svcApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 79, user: { login: "architect" } } },
+        },
+      );
+      expect(svcApi.comments[0].body).toContain("ServiceBinding 'sb-body' whose ID changed");
+      expect(svcApi.reviewerRequests).toEqual([
+        {
+          owner: "auto-ee",
+          repo: "vehicle-arch",
+          pull_number: 79,
+          team_reviewers: ["platform"],
+        },
+      ]);
+
+      // Branch 3: v2 branch leaving if-body-svc unpacked blocks PR gate with unpacked_interface Error
+      runGit(repoDir, ["checkout", "-B", "feat/v2-unpacked", v2Sha]);
+      writeProj(
+        repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(repoDir, "communication/comm.yaml"), "utf-8")
+          .split("service_bindings:")[0],
+      );
+      runGit(repoDir, ["add", "."]);
+      runGit(repoDir, ["commit", "-m", "remove service binding"]);
+
+      const unpackedAnalysis = runBashStep(
+        analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(outDir, "v2-unpacked"),
+        },
+        repoDir,
+      );
+      expect(unpackedAnalysis.outputs.check_exit_code).not.toBe("0");
+      expect(unpackedAnalysis.outputs.has_failure).toBe("true");
+      const unpackedGate = runBashStep(gateStep.run!, gateEnvFromOutputs(unpackedAnalysis.outputs));
+      expect(unpackedGate.status).not.toBe(0);
+
+      const unpackedApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        publishStep.with!.script as string,
+        publishEnvFromOutputs(unpackedAnalysis.outputs),
+        unpackedApi.github,
+        unpackedApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 78, user: { login: "architect" } } },
+        },
+      );
+      expect(unpackedApi.comments[0].body).toContain("`unpacked_interface`");
+      expect(unpackedApi.comments[0].body).toContain("`if-body-svc`");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

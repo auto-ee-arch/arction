@@ -27,3 +27,5 @@ budgets:
   compute:
     warning_pct: 70.0
     error_pct: 90.0
+rules:
+  unpacked_interface: off

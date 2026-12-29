@@ -17,6 +17,7 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
     "interface_missing_producer",
     "interface_no_consumers",
     "unattached_network",
+    "unpacked_interface",
     "partially_packed",
     "udp_fragmentation",
     "network_budget_warning",

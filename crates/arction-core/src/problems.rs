@@ -182,6 +182,13 @@ pub struct BudgetReport {
     pub compute: ComputeBudgetReport,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct UnpackedInterface {
+    pub interface_id: String,
+    pub name: String,
+    pub reasons: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct CheckReport {
     pub schema_version: u32,

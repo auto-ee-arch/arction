@@ -3422,11 +3422,22 @@ function_allocations:
         "# Hand-authored communication notes\npdus: []\n"
     );
 
+    // A changed target must not be overwritten using an earlier confirmation.
+    let target = root.join("communication/existing.yaml");
+    let external = "# Edited outside Desktop\npdus: []\n";
+    fs::write(&target, external).unwrap();
+    let options = json!({"target_file": "communication/existing.yaml"});
+    let request = json!({"options": options, "expectedRevision": plan["plan_revision"]});
+    let stale = invoke_ipc(&webview, "apply_auto_pack", request).unwrap_err();
+    assert!(stale.to_string().contains("Refresh Preview"), "{stale:?}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), external);
+
+    let plan = invoke_ipc(&webview, "preview_auto_pack", json!({"options": options})).unwrap();
     // 2. Apply Auto-pack atomically with comment preservation and verify live snapshot clears Problems & populates Matrix.
     let applied = invoke_ipc(
         &webview,
         "apply_auto_pack",
-        json!({"options": {"target_file": "communication/existing.yaml"}}),
+        json!({"options": options, "expectedRevision": plan["plan_revision"]}),
     )
     .unwrap();
     assert_eq!(
@@ -3460,5 +3471,5 @@ function_allocations:
     );
 
     let on_disk = fs::read_to_string(root.join("communication/existing.yaml")).unwrap();
-    assert!(on_disk.contains("# Hand-authored communication notes"));
+    assert!(on_disk.contains("# Edited outside Desktop"));
 }

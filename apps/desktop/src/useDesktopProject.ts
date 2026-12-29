@@ -252,9 +252,9 @@ export function useDesktopProject({
   );
 
   const handleApplyAutoPack = useCallback(
-    async (options: PackOptions) =>
+    async (options: PackOptions, expectedRevision: string) =>
       runAuthoringAction(async () => {
-        const res = await backend.applyAutoPack(options);
+        const res = await backend.applyAutoPack(options, expectedRevision);
         applyUpdatedSnapshot(res.snapshot);
       }, "throw"),
     [backend, applyUpdatedSnapshot, runAuthoringAction],

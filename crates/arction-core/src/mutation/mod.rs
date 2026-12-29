@@ -287,7 +287,7 @@ pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     atomic_write_checked(target, bytes, || Ok(()))
 }
 
-fn atomic_write_checked(
+pub(crate) fn atomic_write_checked(
     target: &Path,
     bytes: &[u8],
     check: impl FnOnce() -> std::io::Result<()>,

@@ -60,7 +60,7 @@ pub use mutation::{
 };
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
 pub use pack::{
-    apply_pack, apply_pack_observed, suggest_pack, PackApplyOutcome, PackError, PackFilePatch,
+    apply_pack, apply_pack_observed, apply_pack_guarded, suggest_pack, PackApplyOutcome, PackError, PackFilePatch,
     PackOptions, PackPlan, PlannedPackEntity, SkippedPackInterface, DEFAULT_AUTOPACK_FILE,
 };
 pub use pages_bundle::{

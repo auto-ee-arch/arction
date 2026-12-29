@@ -16,7 +16,7 @@ export interface AutoPackModalProps {
   backend: DesktopBackend;
   initialInterfaceId?: string;
   busy?: boolean;
-  onApply: (options: PackOptions) => Promise<void>;
+  onApply: (options: PackOptions, expectedRevision: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -28,15 +28,24 @@ export function AutoPackModal({
   onApply,
   onClose,
 }: AutoPackModalProps) {
-  const [scopeSingle, setScopeSingle] = useState(Boolean(initialInterfaceId));
+  const [options, setOptions] = useState<PackOptions>(() =>
+    initialInterfaceId ? { interface_ids: [initialInterfaceId] } : {},
+  );
+  const scopeSingle = Boolean(options.interface_ids);
   const [targetFileInput, setTargetFileInput] = useState("");
-  const [appliedTargetFile, setAppliedTargetFile] = useState<string | null>(null);
   const [plan, setPlan] = useState<PackPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
 
-  const activeInterfaceId = scopeSingle ? initialInterfaceId : undefined;
+  const refresh = (single: boolean) => {
+    const target = targetFileInput.trim();
+    setPlan(null);
+    setOptions({
+      ...(single && initialInterfaceId ? { interface_ids: [initialInterfaceId] } : {}),
+      ...(target ? { target_file: target } : {}),
+    });
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -52,19 +61,12 @@ export function AutoPackModal({
     let active = true;
     setLoading(true);
     setError(null);
-    const options: PackOptions = {};
-    if (activeInterfaceId) {
-      options.interface_ids = [activeInterfaceId];
-    }
-    if (appliedTargetFile) {
-      options.target_file = appliedTargetFile;
-    }
     void backend
       .previewAutoPack(options)
       .then((nextPlan) => {
         if (!active) return;
         setPlan(nextPlan);
-        setTargetFileInput((prev) => prev || nextPlan.target_file);
+        setTargetFileInput(nextPlan.target_file);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -77,7 +79,7 @@ export function AutoPackModal({
     return () => {
       active = false;
     };
-  }, [backend, activeInterfaceId, appliedTargetFile]);
+  }, [backend, options]);
 
   const targetInterface = initialInterfaceId
     ? model.model.interfaces.find((iface) => iface.id === initialInterfaceId)
@@ -98,21 +100,14 @@ export function AutoPackModal({
   ).sort();
 
   const handleConfirm = async () => {
-    if (!plan || plan.entities.length === 0 || applying || busy) return;
+    if (!plan || !canApply) return;
     setApplying(true);
     setError(null);
     try {
-      const options: PackOptions = {};
-      if (activeInterfaceId) {
-        options.interface_ids = [activeInterfaceId];
-      }
-      const trimmedTarget = targetFileInput.trim();
-      if (trimmedTarget) {
-        options.target_file = trimmedTarget;
-      }
-      await onApply(options);
+      await onApply(options, plan.plan_revision);
       onClose();
     } catch (err: unknown) {
+      setPlan(null);
       setError(formatDesktopError(err).message);
     } finally {
       setApplying(false);
@@ -123,7 +118,8 @@ export function AutoPackModal({
     !loading &&
     !busy &&
     !applying &&
-    Boolean(plan) &&
+    plan?.target_file === targetFileInput.trim() &&
+    !plan.has_conflicts &&
     (plan?.entities.length ?? 0) > 0;
 
   return (
@@ -171,7 +167,7 @@ export function AutoPackModal({
                     name="autopack-scope"
                     checked={scopeSingle}
                     disabled={loading || applying}
-                    onChange={() => setScopeSingle(true)}
+                    onChange={() => refresh(true)}
                   />
                   <span>
                     Selected Interface:{" "}
@@ -185,7 +181,7 @@ export function AutoPackModal({
                     name="autopack-scope"
                     checked={!scopeSingle}
                     disabled={loading || applying}
-                    onChange={() => setScopeSingle(false)}
+                    onChange={() => refresh(false)}
                   />
                   <span>All unpacked cross-Node Interfaces</span>
                 </label>
@@ -196,7 +192,7 @@ export function AutoPackModal({
               className="arction-autopack-target-row"
               onSubmit={(event) => {
                 event.preventDefault();
-                setAppliedTargetFile(targetFileInput.trim() || null);
+                refresh(scopeSingle);
               }}
             >
               <label htmlFor="autopack-target-file">Target communication file</label>
@@ -204,7 +200,7 @@ export function AutoPackModal({
                 id="autopack-target-file"
                 list="autopack-comm-files"
                 value={targetFileInput}
-                disabled={applying}
+                disabled={loading || applying}
                 placeholder="communication/auto-pack.yaml"
                 onChange={(event) => setTargetFileInput(event.target.value)}
               />
@@ -278,7 +274,7 @@ export function AutoPackModal({
 
               {plan.entities.length === 0 ? (
                 <p className="arction-muted" data-testid="auto-pack-empty">
-                  {plan.skipped.length > 0
+                  {plan.has_conflicts || plan.skipped.length > 0
                     ? "No communication entities could be drafted for the selected Interface(s)."
                     : "All targeted cross-Node Interfaces are already Packed."}
                 </p>

@@ -1191,6 +1191,31 @@ pub(crate) fn append_section_item(
         if section.is_flow_sequence {
             let mut items = parse_flow_section_items(&lines, &section)?;
             items.push(entity_value.clone());
+            // Keep comments and formatting inside a multi-line flow collection.
+            // JSON mappings are valid flow YAML. Check the parsed result, including
+            // the case where the last existing item already has a trailing comma.
+            if section.flow_end_line_idx > section.key_line_idx
+                && lines[section.key_line_idx..=section.flow_end_line_idx]
+                    .iter().any(|line| line.content.contains('#'))
+            {
+                let closing = &lines[section.flow_end_line_idx];
+                let end = strip_inline_comment_in_value(closing.content).0.trim_end()
+                    .strip_suffix(']').ok_or("cannot locate closing flow bracket")?;
+                let pos = closing.start + end.len();
+                let start = lines[section.key_line_idx].start + section.colon_byte_in_line + 1;
+                let item = serde_json::to_string(entity_value).map_err(|e| e.to_string())?;
+                for separator in ["", ", "] {
+                    let mut out = src.to_owned();
+                    let insertion = format!("{separator}  {item}{eol}");
+                    out.insert_str(pos, &insertion);
+                    if serde_yaml_ng::from_str::<Vec<Value>>(&out[start..closing.end + insertion.len()])
+                        .is_ok_and(|parsed| parsed == items)
+                    {
+                        return Ok(out);
+                    }
+                }
+                return Err(format!("cannot safely append to commented '{section_key}'"));
+            }
             return rewrite_flow_section(src, &lines, &section, &items);
         }
 

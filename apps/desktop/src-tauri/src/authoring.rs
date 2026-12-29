@@ -17,7 +17,7 @@ use arction_core::mutation::{
     validate_project_yaml_path, PduLayoutGuard, WriteObserver,
 };
 use arction_core::{
-    apply_pack_observed, load_project, suggest_pack, DeleteOutcome, EntityRecord, FieldPatch,
+    apply_pack_guarded, load_project, suggest_pack, DeleteOutcome, EntityRecord, FieldPatch,
     LayoutError, MutationError, MutationOutcome, NodeLayout, PackApplyOutcome, PackError,
     PackOptions, PackPlan, ViewLayout,
 };
@@ -155,10 +155,11 @@ pub fn preview_project_auto_pack(
 pub fn apply_project_auto_pack(
     project_root: &Path,
     options: &PackOptions,
+    expected_revision: &str,
     tracker: Option<&dyn WriteObserver>,
 ) -> Result<AutoPackApplyResponse, DesktopCommandError> {
-    let outcome =
-        apply_pack_observed(project_root, options, tracker).map_err(map_pack_error)?;
+    let outcome = apply_pack_guarded(project_root, options, tracker, Some(expected_revision))
+        .map_err(map_pack_error)?;
     let snapshot = load_project_snapshot(project_root)?;
     Ok(AutoPackApplyResponse { outcome, snapshot })
 }

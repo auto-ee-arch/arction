@@ -219,6 +219,12 @@ To lower the authoring friction of default-`Error` `unpacked_interface`, `arctio
 - **CLI preview & opt-in apply**: Run `arction-cli pack [path] --suggest` to print the standalone draft YAML patch (or `--format json` for structured entity, file-patch, and in-memory validation previews) without mutating disk. Add `--apply` to write files atomically with comment-preserving semantics, and optionally scope via `--interface <id>` or `--target-file <rel-path>`.
 - **Desktop Auto-pack assistant**: Accessible from three places on `schema_version: 2` projects — the **Communication Matrix** toolbar (`Auto-pack…`), the **Setup Guide** **"Communication Packing"** milestone, and individual `unpacked_interface` **Problems** (pre-scoped to that **Interface** with a toggle to pack all unpacked **Interfaces**). The preview modal lists every planned entity, target file, draft YAML, and conflict/validation status before writing; confirming **Apply Auto-pack** writes atomically with comment preservation, clears the targeted `unpacked_interface` **Problems**, populates **Communication Matrix** tabs, and updates **Modeling Completeness** live.
 
+**Before applying a draft**
+
+- Changing the target file requires **Refresh Preview**. Desktop checks the preview revision against the current project, target and scope. If files changed, refresh and review the new draft before confirming.
+- An unresolved route, an exhausted address pool, an infeasible LIN slot, a new validation error (including a Network or Link budget error), or a selected Interface that would remain unpacked blocks the entire write. The CLI exits with a nonzero status on a blocked `--apply`. Review `--suggest --format json` for `conflict_messages`, `preview_problems` and `remaining_unpacked`.
+- For a scoped `--interface` draft, unchanged errors elsewhere can still appear in the overall preview status. They do not prevent applying the selected fix.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

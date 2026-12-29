@@ -8,7 +8,7 @@ use crate::model::{
     Sourced,
 };
 use crate::mutation::{
-    atomic_write_file, default_target_file, validate_target_file_matches_layer,
+    atomic_write_checked, default_target_file, validate_target_file_matches_layer,
     validate_target_file_path, EntityRecord, MutationError, WriteObserver,
 };
 use crate::network_budget::{
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::Ipv4Addr;
 use std::path::Path;
 
@@ -67,6 +68,7 @@ pub struct PackFilePatch {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PackPlan {
+    pub plan_revision: String,
     pub target_file: String,
     pub ordered_interface_ids: Vec<String>,
     pub entities: Vec<PlannedPackEntity>,
@@ -91,6 +93,7 @@ pub struct PackApplyOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackError {
+    StalePreview,
     Conflicts(Vec<String>),
     RequiresSchemaV2 { schema_version: u32 },
     ProjectLoadFailed(Vec<Problem>),
@@ -103,6 +106,7 @@ pub enum PackError {
 impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::StalePreview => write!(f, "Project or Auto-pack options changed. Refresh Preview before applying."),
             Self::Conflicts(messages) => write!(f, "Auto-pack blocked: {}", messages.join("; ")),
             Self::RequiresSchemaV2 { schema_version } => write!(
                 f,
@@ -733,20 +737,8 @@ fn uncovered_eth_components<'a>(
     components
 }
 
-fn render_draft_yaml(records: &[EntityRecord]) -> Result<String, PackError> {
-    if records.is_empty() {
-        return Ok(String::new());
-    }
-    let mut content = String::new();
-    for rec in records {
-        let val = rec.to_clean_yaml_value()?;
-        content = append_section_item(&content, rec.section_key(), &val)
-            .map_err(|message| MutationError::InvalidPatch { message })?;
-    }
-    Ok(content)
-}
-
 fn apply_records_to_file_content(
+    target_file: &str,
     original: &str,
     records: &[EntityRecord],
 ) -> Result<String, PackError> {
@@ -756,9 +748,9 @@ fn apply_records_to_file_content(
         current = append_section_item(&current, rec.section_key(), &val)
             .map_err(|message| MutationError::InvalidPatch { message })?;
     }
-    let _: CommunicationFile =
-        serde_yaml_ng::from_str(&current).map_err(|err| MutationError::SchemaValidationFailed {
-            file: DEFAULT_AUTOPACK_FILE.to_string(),
+    let _: CommunicationFile = serde_yaml_ng::from_str(current.trim_start_matches('\u{feff}'))
+        .map_err(|err| MutationError::SchemaValidationFailed {
+            file: target_file.to_owned(),
             message: err.to_string(),
         })?;
     Ok(current)
@@ -766,14 +758,25 @@ fn apply_records_to_file_content(
 
 struct DraftBuildResult {
     plan: PackPlan,
-    records: Vec<EntityRecord>,
+    input_revision: u64,
+}
+
+// A local change detector, valid only for the lifetime of a preview.
+fn load_pack_inputs(root: &Path) -> (crate::LoadResult, u64) {
+    let mut revision = DefaultHasher::new();
+    root.hash(&mut revision);
+    let loaded = crate::loader::load_semantic_project_observed(root, &mut |path, text| {
+        path.hash(&mut revision);
+        text.hash(&mut revision);
+    });
+    (loaded, revision.finish())
 }
 
 fn build_pack_plan(
     project_root: &Path,
     options: &PackOptions,
 ) -> Result<DraftBuildResult, PackError> {
-    let loaded = load_semantic_project(project_root);
+    let (loaded, input_revision) = load_pack_inputs(project_root);
     let Some(project) = loaded.project else {
         return Err(PackError::ProjectLoadFailed(loaded.problems));
     };
@@ -1586,7 +1589,11 @@ fn build_pack_plan(
         }
     }
 
-    let draft_yaml = render_draft_yaml(&records)?;
+    let draft_yaml = if records.is_empty() {
+        String::new()
+    } else {
+        apply_records_to_file_content(&target_file, "", &records)?
+    };
     let abs_target = project_root.join(&target_file);
     let existed = abs_target.exists();
     let original_content = if existed {
@@ -1599,7 +1606,11 @@ fn build_pack_plan(
     let file_patches = if records.is_empty() {
         Vec::new()
     } else {
-        let updated_content = apply_records_to_file_content(&original_content, &records)?;
+        let updated_content = if original_content.is_empty() {
+            draft_yaml.clone()
+        } else {
+            apply_records_to_file_content(&target_file, &original_content, &records)?
+        };
         vec![PackFilePatch {
             file: target_file.clone(),
             existed,
@@ -1665,8 +1676,17 @@ fn build_pack_plan(
     }
     let has_conflicts = !conflict_messages.is_empty();
 
+    let mut revision = DefaultHasher::new();
+    input_revision.hash(&mut revision);
+    options.interface_ids.hash(&mut revision);
+    target_file.hash(&mut revision);
+    existed.hash(&mut revision);
+    original_content.hash(&mut revision);
+    draft_yaml.hash(&mut revision);
+
     Ok(DraftBuildResult {
         plan: PackPlan {
+            plan_revision: format!("{:016x}", revision.finish()),
             target_file,
             ordered_interface_ids,
             entities: planned,
@@ -1679,7 +1699,7 @@ fn build_pack_plan(
             has_conflicts,
             conflict_messages,
         },
-        records,
+        input_revision,
     })
 }
 
@@ -1699,7 +1719,19 @@ pub fn apply_pack_observed(
     options: &PackOptions,
     observer: Option<&dyn WriteObserver>,
 ) -> Result<PackApplyOutcome, PackError> {
+    apply_pack_guarded(project_root, options, observer, None)
+}
+
+pub fn apply_pack_guarded(
+    project_root: &Path,
+    options: &PackOptions,
+    observer: Option<&dyn WriteObserver>,
+    expected_revision: Option<&str>,
+) -> Result<PackApplyOutcome, PackError> {
     let built = build_pack_plan(project_root, options)?;
+    if expected_revision.is_some_and(|expected| expected != built.plan.plan_revision) {
+        return Err(PackError::StalePreview);
+    }
     if built.plan.has_conflicts {
         return Err(PackError::Conflicts(built.plan.conflict_messages));
     }
@@ -1709,9 +1741,13 @@ pub fn apply_pack_observed(
         if let Some(obs) = observer {
             obs.before_write(&patch.file, patch.content.as_bytes());
         }
-        atomic_write_file(&abs, patch.content.as_bytes()).map_err(|err| {
-            PackError::IoError(format!("failed to write '{}': {err}", patch.file))
-        })?;
+        atomic_write_checked(&abs, patch.content.as_bytes(), || {
+            if load_pack_inputs(project_root).1 != built.input_revision {
+                return Err(std::io::Error::other(PackError::StalePreview));
+            }
+            Ok(())
+        })
+        .map_err(|err| PackError::IoError(format!("failed to write '{}': {err}", patch.file)))?;
         written_files.push(patch.file.clone());
     }
 
@@ -1726,7 +1762,6 @@ pub fn apply_pack_observed(
         loaded.problems,
     );
 
-    let _ = built.records;
     Ok(PackApplyOutcome {
         written_files,
         created_entities: built.plan.entities,

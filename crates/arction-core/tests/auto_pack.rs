@@ -1488,6 +1488,52 @@ fn infeasible_lin_slot_is_rejected_before_schedule_creation() {
 }
 
 #[test]
+fn append_preserves_flow_comments_bom_and_crlf() {
+    let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
+    let rel = "communication/custom.yaml";
+    let original = "\u{FEFF}pdus: [ # keep header\r\n  # hand-edited ]\r\n] # end\r\n";
+    write_file(dir.path(), rel, original);
+    let options = PackOptions {
+        target_file: Some(rel.into()),
+        ..Default::default()
+    };
+    let plan = suggest_pack(dir.path(), &options).unwrap();
+    let content = &plan.file_patches[0].content;
+    assert!(
+        content.starts_with("\u{FEFF}pdus: [ # keep header\r\n  # hand-edited ]\r\n"),
+        "{content:?}"
+    );
+    assert!(content.contains("] # end\r\n"));
+    assert!(!content.replace("\r\n", "").contains('\n'));
+    assert_eq!(
+        apply_pack(dir.path(), &options).unwrap().status,
+        CheckStatus::Ok
+    );
+    assert_eq!(&fs::read_to_string(dir.path().join(rel)).unwrap(), content);
+}
+
+#[test]
+fn existing_flow_pdu_and_comments_survive_multiple_appends() {
+    let dir = TempDir::new().unwrap();
+    write_can_fixture(dir.path(), 2);
+    let rel = "communication/existing.yaml";
+    let original = fs::read_to_string(dir.path().join(rel)).unwrap();
+    let frames = original.split_once("frames:").unwrap().1;
+    let item = "{id: pdu-already-packed, name: Existing, length_kind: fixed, length_bytes: 4, mappings: [{interface: if-already-packed, start_bit: 0, byte_order: little_endian}]}";
+    let source = format!("pdus: [\n  {item}  # existing ]\n  # notes\n] # end\nframes:{frames}");
+    write_file(dir.path(), rel, &source);
+    let options = PackOptions {
+        target_file: Some(rel.into()),
+        ..Default::default()
+    };
+    let result = apply_pack(dir.path(), &options).unwrap();
+    assert!(result.remaining_unpacked.is_empty());
+    let out = fs::read_to_string(dir.path().join(rel)).unwrap();
+    assert!(out.contains(&format!("{item}  # existing ]\n  # notes\n")));
+    assert!(out.contains("] # end"));
+}
+
+#[test]
 fn no_subnet_fallback_exhaustion_is_a_conflict() {
     let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
     let mut nodes = String::from("nodes:\n");
@@ -1527,6 +1573,32 @@ fn no_subnet_fallback_exhaustion_is_a_conflict() {
         .iter()
         .any(|m| m.contains("ip_pool_exhausted")));
     assert!(plan.entities.is_empty());
+}
+
+#[test]
+fn confirmation_is_bound_to_the_scope_and_project_inputs() {
+    let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
+    let options = PackOptions::default();
+    let plan = suggest_pack(dir.path(), &options).unwrap();
+    let confirm = |opts: &PackOptions| {
+        arction_core::apply_pack_guarded(dir.path(), opts, None, Some(&plan.plan_revision))
+    };
+    let other = PackOptions {
+        target_file: Some("communication/other.yaml".into()),
+        ..Default::default()
+    };
+    assert!(matches!(confirm(&other), Err(PackError::StalePreview)));
+    let inputs = dir.path().join("logical/signals.yaml");
+    fs::write(
+        &inputs,
+        fs::read_to_string(&inputs)
+            .unwrap()
+            .replace("Measurement", "Edited"),
+    )
+    .unwrap();
+    assert!(matches!(confirm(&options), Err(PackError::StalePreview)));
+    assert!(!dir.path().join("communication/other.yaml").exists());
+    assert!(!dir.path().join("communication/auto-pack.yaml").exists());
 }
 
 #[test]

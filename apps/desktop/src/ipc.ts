@@ -275,6 +275,7 @@ export interface PackFilePatch {
 }
 
 export interface PackPlan {
+  plan_revision: string;
   target_file: string;
   ordered_interface_ids: string[];
   entities: PlannedPackEntity[];
@@ -420,7 +421,7 @@ export interface DesktopBackend {
     handler: (event: DesktopReloadEvent) => void,
   ): Promise<() => void>;
   previewAutoPack(options?: PackOptions): Promise<PackPlan>;
-  applyAutoPack(options?: PackOptions): Promise<AutoPackApplyResponse>;
+  applyAutoPack(options: PackOptions, expectedRevision: string): Promise<AutoPackApplyResponse>;
   previewPduLayout(entityId: string, mappings: SignalMapping[]): Promise<Problem[]>;
   patchEntityFields(
     entityId: string,
@@ -591,10 +592,11 @@ export function createTauriBackend(): DesktopBackend {
       });
     },
 
-    async applyAutoPack(options) {
+    async applyAutoPack(options, expectedRevision) {
       assertTauriRuntime();
       return invoke<AutoPackApplyResponse>("apply_auto_pack", {
-        options: options ?? null,
+        options,
+        expectedRevision,
       });
     },
 

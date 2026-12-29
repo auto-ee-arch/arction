@@ -540,12 +540,13 @@ mod commands {
 
     #[tauri::command]
     pub async fn apply_auto_pack(
+        expected_revision: String,
         options: Option<arction_core::PackOptions>,
         state: tauri::State<'_, DesktopState>,
     ) -> Result<AutoPackApplyResponse, DesktopCommandError> {
         let opts = options.unwrap_or_default();
         run_project_write(state, move |project_path, tracker| {
-            authoring::apply_project_auto_pack(project_path, &opts, Some(tracker))
+            authoring::apply_project_auto_pack(project_path, &opts, &expected_revision, Some(tracker))
         })
         .await
     }

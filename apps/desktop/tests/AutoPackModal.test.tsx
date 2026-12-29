@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PagesModelBundle } from "@arction/ui";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
+import { AutoPackModal } from "../src/AutoPackModal";
 import { App } from "../src/App";
 import type {
   DesktopProjectSnapshot,
@@ -159,6 +160,7 @@ function createV2PackedBundle(base: PagesModelBundle): PagesModelBundle {
 
 function createDraftPlan(overrides: Partial<PackPlan> = {}): PackPlan {
   return {
+    plan_revision: "fixture-revision",
     target_file: "communication/auto-pack.yaml",
     ordered_interface_ids: ["if-radar-objects"],
     entities: [
@@ -388,4 +390,83 @@ describe("Desktop Auto-pack assistant triggers and preview modal", () => {
         .disabled,
     ).toBe(true);
   });
+});
+
+it("requires a fresh preview for a changed target and confirms that revision only", async () => {
+  const onApply = vi.fn(async () => {});
+  const previewAutoPack = vi.fn(async (options?: { target_file?: string }) => {
+    const plan = createDraftPlan();
+    const file = options?.target_file ?? plan.target_file;
+    return {
+      ...plan,
+      target_file: file,
+      entities: plan.entities.map((entity) => ({ ...entity, target_file: file })),
+      file_patches: plan.file_patches.map((patch) => ({ ...patch, file })),
+      plan_revision: options?.target_file ? "new-version" : "original",
+    };
+  });
+  render(
+    <AutoPackModal
+      model={createV2UnpackedBundle()}
+      backend={createMockDesktopBackend({ previewAutoPack })}
+      onApply={onApply}
+      onClose={() => {}}
+    />,
+  );
+  const input = await screen.findByDisplayValue("communication/auto-pack.yaml");
+  const apply = screen.getByRole("button", { name: "Apply Auto-pack" }) as HTMLButtonElement;
+  fireEvent.change(input, { target: { value: "communication/custom.yaml" } });
+  expect(apply.disabled).toBe(true);
+  const refresh = screen.getByRole("button", { name: "Refresh Preview" });
+  fireEvent.click(refresh);
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  fireEvent.click(refresh);
+  await waitFor(() => expect(previewAutoPack).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(apply.disabled).toBe(false));
+  fireEvent.click(apply);
+  await waitFor(() => {
+    expect(onApply).toHaveBeenCalledWith({ target_file: "communication/custom.yaml" }, "new-version");
+  });
+});
+
+it("blocks confirmation of a nonempty draft with a budget conflict", async () => {
+  const plan = createDraftPlan({
+    preview_status: "error",
+    has_conflicts: true,
+    conflict_messages: ["[network_budget_exceeded] Front CAN-FD exceeds 85%"],
+  });
+  const backend = createMockDesktopBackend({ previewAutoPack: async () => plan });
+  render(
+    <AutoPackModal
+      model={createV2UnpackedBundle()}
+      backend={backend}
+      onApply={vi.fn()}
+      onClose={() => {}}
+    />,
+  );
+  await screen.findByText(/Front CAN-FD exceeds/);
+  expect((screen.getByTestId("auto-pack-confirm-btn") as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("does not describe an incomplete target as packed when no carrier can be added", async () => {
+  const plan = createDraftPlan({
+    preview_status: "error",
+    has_conflicts: true,
+    entities: [],
+    file_patches: [],
+    draft_yaml: "",
+    conflict_messages: ["Interface 'if-radar-objects' remains unpacked"],
+    remaining_unpacked: createV2UnpackedBundle().unpacked_interfaces ?? [],
+  });
+  const backend = createMockDesktopBackend({ previewAutoPack: async () => plan });
+  render(
+    <AutoPackModal
+      model={createV2UnpackedBundle()}
+      backend={backend}
+      onApply={vi.fn()}
+      onClose={() => {}}
+    />,
+  );
+  const empty = await screen.findByTestId("auto-pack-empty");
+  expect(empty.textContent).toContain("No communication entities could be drafted");
 });

@@ -4,8 +4,9 @@ mod git;
 mod watcher;
 
 pub use authoring::{
-    EntityDeleteResponse, EntityMutationResponse, IpcFieldPatch, IpcPatchOp,
-    LayoutMutationResponse, LayoutResetResponse, ProjectFileContent, ProjectFileWriteResponse,
+    AutoPackApplyResponse, EntityDeleteResponse, EntityMutationResponse, IpcFieldPatch,
+    IpcPatchOp, LayoutMutationResponse, LayoutResetResponse, ProjectFileContent,
+    ProjectFileWriteResponse,
 };
 
 use arction_core::{
@@ -528,6 +529,28 @@ mod commands {
     }
 
     #[tauri::command]
+    pub async fn preview_auto_pack(
+        options: Option<arction_core::PackOptions>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<arction_core::PackPlan, DesktopCommandError> {
+        let root = state.require_active_project_path()?;
+        let opts = options.unwrap_or_default();
+        run_blocking(move || authoring::preview_project_auto_pack(&root, &opts)).await
+    }
+
+    #[tauri::command]
+    pub async fn apply_auto_pack(
+        options: Option<arction_core::PackOptions>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<AutoPackApplyResponse, DesktopCommandError> {
+        let opts = options.unwrap_or_default();
+        run_project_write(state, move |project_path, tracker| {
+            authoring::apply_project_auto_pack(project_path, &opts, Some(tracker))
+        })
+        .await
+    }
+
+    #[tauri::command]
     pub async fn preview_pdu_layout(
         entity_id: String,
         mappings: Vec<arction_core::model::SignalMapping>,
@@ -682,6 +705,8 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::list_git_refs,
         commands::preview_impact,
         commands::close_project,
+        commands::preview_auto_pack,
+        commands::apply_auto_pack,
         commands::preview_pdu_layout,
         commands::patch_entity_fields,
         commands::update_compute_partition,

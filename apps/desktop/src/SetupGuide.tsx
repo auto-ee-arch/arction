@@ -245,6 +245,7 @@ export interface SetupGuideProps {
     kind: EntityDraftKind | undefined,
   ) => void;
   onLocate: (id: string, view?: ArctionViewId) => void;
+  onAutoPack?: (interfaceId?: string) => void;
   onDismiss: () => void;
 }
 
@@ -253,6 +254,7 @@ export function SetupGuide({
   busy = false,
   onTriggerStep,
   onLocate,
+  onAutoPack,
   onDismiss,
 }: SetupGuideProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -340,6 +342,17 @@ export function SetupGuide({
                 ))}
                 {step.id === "packing" && unpacked.length > 0 && (
                   <div className="arction-setup-guide__quick">
+                    {onAutoPack && (
+                      <button
+                        type="button"
+                        className="arction-setup-guide__quick-btn arction-setup-guide__quick-btn--accent"
+                        data-testid="setup-guide-auto-pack-btn"
+                        disabled={busy}
+                        onClick={() => onAutoPack()}
+                      >
+                        Auto-pack…
+                      </button>
+                    )}
                     {unpacked.map(item => (
                       <button
                         type="button"

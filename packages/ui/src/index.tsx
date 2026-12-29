@@ -12,7 +12,7 @@ import { PowerTopologyView } from "./PowerTopologyView";
 import { resolveActivePowerMode } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
-import type { NodeLayout, PagesModelBundle } from "./types";
+import type { NodeLayout, PagesModelBundle, Problem } from "./types";
 import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
@@ -80,6 +80,7 @@ export interface ArctionShellProps {
   locateRequest?: {id: string; createdNode?: boolean};
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
+  renderProblemAction?: (problem: Problem) => ReactNode;
   onSaveNodeLayouts?: (
     view: ArctionViewId,
     updates: Record<string, NodeLayout>,
@@ -108,6 +109,7 @@ export function ArctionShell({
   revealProblemsRequest = 0, locateRequest,
   renderViewToolbarActions,
   renderInspectorAuthoring,
+  renderProblemAction,
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
@@ -514,6 +516,7 @@ export function ArctionShell({
                 setSelectedEntityId(id);
               }}
               model={model}
+              renderProblemAction={mode === "desktop" ? renderProblemAction : undefined}
               powerMode={activePowerMode}
               onPowerModeChange={handlePowerModeChange}
               problemsScrollRequest={revealProblemsRequest}

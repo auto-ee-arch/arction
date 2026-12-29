@@ -17,6 +17,8 @@ export function createMockDesktopBackend(
     getGitStatus: vi.fn(),
     closeProject: vi.fn(async () => {}),
     onProjectReloaded: vi.fn(async () => () => {}),
+    previewAutoPack: vi.fn(),
+    applyAutoPack: vi.fn(),
     previewPduLayout: vi.fn(async () => []),
     patchEntityFields: vi.fn(),
     updateComputePartition: vi.fn(),

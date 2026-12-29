@@ -3186,3 +3186,279 @@ service_bindings:
         "if-body-svc"
     );
 }
+
+#[test]
+fn desktop_ipc_preview_and_apply_auto_pack_clears_problems_and_preserves_comments() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::create_dir_all(root.join("communication")).unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+
+    fs::write(
+        root.join("arction.yaml"),
+        "schema_version: 2\nproject:\n  id: desktop-pack\n  name: Desktop Pack Demo\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@org/adas"
+  - id: team-body
+    name: Body Team
+    github_team: "@org/body"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("physical/nodes/nodes.yaml"),
+        r#"
+nodes:
+  - id: node-radar
+    name: Front Radar
+    kind: sensor
+    domain: domain-adas
+  - id: node-zcu
+    name: Front ZCU
+    kind: ecu
+    domain: domain-body
+    ports:
+      - id: eth0
+        technology: automotive_ethernet_1000base_t1
+        ethernet: { vlan_network: net-eth, pvid: 10 }
+  - id: node-ccu
+    name: Central Compute
+    kind: ecu
+    domain: domain-adas
+    ports:
+      - id: eth0
+        technology: automotive_ethernet_1000base_t1
+        ethernet: { vlan_network: net-eth, pvid: 10 }
+  - id: node-latch
+    name: Latch Actuator
+    kind: actuator
+    domain: domain-body
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("physical/networks/nets.yaml"),
+        r#"
+networks:
+  - id: net-canfd
+    name: Front CAN-FD
+    technology: can_fd
+    topology: bus
+    can_fd: { arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000 }
+    max_bandwidth_mbps: 5.0
+    domain: domain-adas
+  - id: net-lin
+    name: Latch LIN
+    technology: lin
+    topology: bus
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+  - id: net-eth
+    name: Backbone Ethernet
+    technology: automotive_ethernet_1000base_t1
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    ethernet:
+      vlans:
+        - { id: 10, name: ADAS, subnet: 10.10.0.0/24 }
+    domain: domain-adas
+links:
+  - id: link-radar-can
+    name: Radar CAN Tap
+    from_node: node-radar
+    network: net-canfd
+    domain: domain-adas
+  - id: link-zcu-can
+    name: ZCU CAN Tap
+    from_node: node-zcu
+    network: net-canfd
+    domain: domain-body
+  - id: link-zcu-lin
+    name: ZCU LIN Master
+    from_node: node-zcu
+    network: net-lin
+    domain: domain-body
+  - id: link-latch-lin
+    name: Latch LIN Tap
+    from_node: node-latch
+    network: net-lin
+    domain: domain-body
+  - id: link-zcu-ccu
+    name: ZCU to CCU Ethernet
+    from_node: node-zcu
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth0
+    max_bandwidth_mbps: 1000.0
+    domain: domain-adas
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("logical/core.yaml"),
+        r#"
+functions:
+  - id: fn-radar
+    name: Radar App
+    domain: domain-adas
+  - id: fn-zcu
+    name: ZCU App
+    domain: domain-body
+  - id: fn-ccu
+    name: CCU App
+    domain: domain-adas
+  - id: fn-latch
+    name: Latch App
+    domain: domain-body
+interfaces:
+  - id: if-can-sig
+    name: Radar Track Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-zcu]
+    payload_bytes: 6
+    rate_hz: 100
+    data_elements:
+      - id: de-range
+        name: Range
+        type: uint
+        length_bits: 16
+  - id: if-lin-sig
+    name: Latch Command
+    kind: signal
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-latch]
+    payload_bytes: 2
+    rate_hz: 20
+  - id: if-udp-sig
+    name: ZCU Telemetry UDP
+    kind: signal
+    domain: domain-adas
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    payload_bytes: 16
+    rate_hz: 50
+    vlan_id: 10
+  - id: if-svc
+    name: Vehicle State Service
+    kind: service
+    domain: domain-adas
+    producer: fn-ccu
+    consumers: [fn-zcu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("allocations/alloc.yaml"),
+        r#"
+function_allocations:
+  - id: alloc-radar
+    function: fn-radar
+    node: node-radar
+    domain: domain-adas
+  - id: alloc-zcu
+    function: fn-zcu
+    node: node-zcu
+    domain: domain-body
+  - id: alloc-ccu
+    function: fn-ccu
+    node: node-ccu
+    domain: domain-adas
+  - id: alloc-latch
+    function: fn-latch
+    node: node-latch
+    domain: domain-body
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("communication/existing.yaml"),
+        "# Hand-authored communication notes\npdus: []\n",
+    )
+    .unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let opened = invoke_ipc(&webview, "open_project", json!({"path": root})).unwrap();
+    assert_eq!(opened["bundle"]["unpacked_interfaces"].as_array().unwrap().len(), 4);
+    assert_eq!(opened["bundle"]["summary"]["errors"], 5);
+
+    // 1. Preview Auto-pack without mutating disk.
+    let plan = invoke_ipc(
+        &webview,
+        "preview_auto_pack",
+        json!({"options": {"target_file": "communication/existing.yaml"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        plan["ordered_interface_ids"],
+        json!(["if-can-sig", "if-udp-sig", "if-lin-sig", "if-svc"])
+    );
+    assert_eq!(plan["has_conflicts"], false);
+    assert_eq!(plan["remaining_unpacked"], json!([]));
+    assert_eq!(
+        fs::read_to_string(root.join("communication/existing.yaml")).unwrap(),
+        "# Hand-authored communication notes\npdus: []\n"
+    );
+
+    // 2. Apply Auto-pack atomically with comment preservation and verify live snapshot clears Problems & populates Matrix.
+    let applied = invoke_ipc(
+        &webview,
+        "apply_auto_pack",
+        json!({"options": {"target_file": "communication/existing.yaml"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        applied["outcome"]["written_files"],
+        json!(["communication/existing.yaml"])
+    );
+    assert_eq!(applied["snapshot"]["bundle"]["summary"]["errors"], 0);
+    assert_eq!(applied["snapshot"]["bundle"]["unpacked_interfaces"], json!([]));
+    assert_eq!(applied["snapshot"]["bundle"]["model"]["pdus"].as_array().unwrap().len(), 3);
+    assert_eq!(applied["snapshot"]["bundle"]["model"]["frames"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        applied["snapshot"]["bundle"]["model"]["schedule_tables"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        applied["snapshot"]["bundle"]["model"]["socket_connections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        applied["snapshot"]["bundle"]["model"]["service_bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let on_disk = fs::read_to_string(root.join("communication/existing.yaml")).unwrap();
+    assert!(on_disk.contains("# Hand-authored communication notes"));
+}

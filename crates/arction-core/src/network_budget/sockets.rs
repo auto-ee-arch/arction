@@ -344,7 +344,7 @@ enum SegVertex<'a> {
 /// Find all Ethernet links along `route_eth_links` covered by `sc` between its provider and
 /// consumers, excluding non-Ethernet links and links belonging to a different Ethernet Network
 /// when `sc.network` is specified.
-pub(super) fn socket_covered_eth_links<'a>(
+pub(crate) fn socket_covered_eth_links<'a>(
     sc: &'a SocketConnection,
     traversed_networks: &BTreeSet<&str>,
     route_eth_links: &BTreeSet<&'a str>,

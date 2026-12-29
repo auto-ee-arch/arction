@@ -211,6 +211,14 @@ service_bindings:
 - **Communication Semantic Diff & Consumer Impact Analysis**: `arction-core`, `arction-cli diff`, Desktop **Local Impact Preview**, and `.github/workflows/pr-review.yml` cover `DataElement`, `PDU`, `SignalMapping`, `Frame`, `ScheduleTable`, `SocketConnection`, and `ServiceBinding`—including `v1 → v2` cross-schema comparisons where new communication entities appear cleanly as additions without error. Modifying a **Frame** ID, **SignalMapping** bit offset, **SocketConnection** endpoint/VLAN, or **ServiceBinding** ID/version/QoS marks affected consumer **Teams** as **Impacted Teams** with explicit causal reasons.
 - **Desktop Setup Guide "Communication Packing" Milestone**: On `schema_version: 2` projects, the in-app **Setup Guide** adds a **"Communication Packing"** milestone under **Modeling Completeness** (kept strictly separate from **Model Validation / Problems**), listing every unpacked cross-**Node** **Interface** with clickable jump links to the **Interface** and **Communication Matrix** even when `unpacked_interface` is lowered to `warning` or turned `off`.
 
+### One-Click Auto-Pack Assistant & `arction-cli pack --suggest`
+
+To lower the authoring friction of default-`Error` `unpacked_interface`, `arction-core` provides a deterministic, offline draft-**Packing** generator (`suggest_pack`, `apply_pack`, `apply_pack_observed`) exposed in both the CLI and Desktop IDE:
+
+- **Deterministic draft generation (not a bus optimizer)**: Skips intra-**Node** and already-**Packed** **Interfaces**, reuses existing **PDUs** for partially packed **Signals**, orders remaining cross-**Node** **Interfaces** by ascending period, assigns next free CAN/CAN-FD IDs, LIN frame IDs (with feasible LIN **ScheduleTables**), UDP L4 ports, VLAN-consistent node IPs, and SOME/IP `(service_id, instance_id)` pairs without colliding with existing entries, and emits valid YAML drafts (`PDU`/`SignalMapping`, **Frame** per bus segment, **SocketConnection** per IP-terminating Ethernet segment, or `ServiceBinding`).
+- **CLI preview & opt-in apply**: Run `arction-cli pack [path] --suggest` to print the standalone draft YAML patch (or `--format json` for structured entity, file-patch, and in-memory validation previews) without mutating disk. Add `--apply` to write files atomically with comment-preserving semantics, and optionally scope via `--interface <id>` or `--target-file <rel-path>`.
+- **Desktop Auto-pack assistant**: Accessible from three places on `schema_version: 2` projects — the **Communication Matrix** toolbar (`Auto-pack…`), the **Setup Guide** **"Communication Packing"** milestone, and individual `unpacked_interface` **Problems** (pre-scoped to that **Interface** with a toggle to pack all unpacked **Interfaces**). The preview modal lists every planned entity, target file, draft YAML, and conflict/validation status before writing; confirming **Apply Auto-pack** writes atomically with comment preservation, clears the targeted `unpacked_interface` **Problems**, populates **Communication Matrix** tabs, and updates **Modeling Completeness** live.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.
@@ -343,6 +351,11 @@ cargo run -p arction-cli -- check tests/fixtures/minimal-project --format json
 cargo run -p arction-cli -- diff --base main --head HEAD --format markdown
 cargo run -p arction-cli -- diff --base main --head HEAD --format json
 cargo run -p arction-cli -- diff --repo /path/to/arch-repo --base main --head . --format markdown
+
+# Preview or apply deterministic draft Packing for unpacked cross-Node Interfaces (schema v2)
+cargo run -p arction-cli -- pack /path/to/ee-arch-example3 --suggest
+cargo run -p arction-cli -- pack /path/to/ee-arch-example3 --suggest --format json
+cargo run -p arction-cli -- pack /path/to/ee-arch-example3 --suggest --apply
 
 # Export or verify Draft-07 JSON Schema documents for VS Code YAML IntelliSense & CI validation
 cargo run -p arction-cli -- export-schema --out-dir .arction/schemas

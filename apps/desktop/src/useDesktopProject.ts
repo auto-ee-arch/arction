@@ -15,6 +15,7 @@ import {
   type GitStatus,
   type InitProjectRequest,
   type IpcFieldPatch,
+  type PackOptions,
 } from "./ipc";
 
 export interface UseDesktopProjectOptions {
@@ -250,6 +251,15 @@ export function useDesktopProject({
     [backend, applyUpdatedSnapshot, runAuthoringAction],
   );
 
+  const handleApplyAutoPack = useCallback(
+    async (options: PackOptions) =>
+      runAuthoringAction(async () => {
+        const res = await backend.applyAutoPack(options);
+        applyUpdatedSnapshot(res.snapshot);
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
+  );
+
   const handleSaveNodeLayouts = useCallback(
     async (view: ArctionViewId, updates: Record<string, NodeLayout>) => {
       try {
@@ -382,6 +392,7 @@ export function useDesktopProject({
     handleSetPartitions,
     handleCreateEntity,
     handleDeleteEntity,
+    handleApplyAutoPack,
     handleSaveNodeLayouts,
     handleResetViewLayout,
     handleReadProjectFile,

@@ -5,8 +5,10 @@ import {
   type ArctionViewId,
   type CanvasConnectRequest,
   type InspectorAuthoringContext,
+  type Problem,
 } from "@arction/ui";
 import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { AutoPackModal } from "./AutoPackModal";
 import { createActionsByView, resolveCanvasConnectDraft } from "./canvasConnect";
 import { DesktopEmptyState } from "./DesktopEmptyState";
 import { DesktopNoticeBanner } from "./DesktopNoticeBanner";
@@ -51,6 +53,7 @@ export function App({ backend }: AppProps) {
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [entityDraft, setEntityDraft] = useState<EntityDraftSeed | null>(null);
+  const [autoPackSession, setAutoPackSession] = useState<{ interfaceId?: string } | null>(null);
   const [layout, setLayout] = useState<LayoutSession | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -67,6 +70,7 @@ export function App({ backend }: AppProps) {
       setLocateRequest(undefined);
       setSelectedPowerMode(null);
       setEntityDraft(null);
+      setAutoPackSession(null);
       setLayout(null);
       setYamlJumpRequest(0);
       setProblemsRevealRequest(0);
@@ -174,8 +178,21 @@ export function App({ backend }: AppProps) {
         snapshot?.bundle.layouts[view] &&
           Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,
       );
+      const v2 = supportsV2Packing(snapshot?.bundle.schema_version);
+      const unpackedCount = v2 ? (snapshot?.bundle.unpacked_interfaces?.length ?? 0) : 0;
       return (
         <div className="arction-desktop-view-actions">
+          {view === "matrix" && v2 && (
+            <button
+              type="button"
+              className="arction-desktop-btn arction-desktop-btn--sm"
+              disabled={authoringBusy}
+              data-testid="matrix-auto-pack-btn"
+              onClick={() => setAutoPackSession({})}
+            >
+              {unpackedCount > 0 ? `Auto-pack (${unpackedCount})…` : "Auto-pack…"}
+            </button>
+          )}
           {actions.map((action) => (
             <button
               key={action.kind}
@@ -203,6 +220,31 @@ export function App({ backend }: AppProps) {
       );
     },
     [snapshot, authoringBusy, handleResetViewLayout],
+  );
+
+  const renderProblemAction = useCallback(
+    (problem: Problem) => {
+      if (
+        problem.code !== "unpacked_interface" ||
+        !supportsV2Packing(snapshot?.bundle.schema_version)
+      ) {
+        return null;
+      }
+      return (
+        <button
+          type="button"
+          className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm arction-problem-action"
+          disabled={authoringBusy}
+          data-testid={`problem-auto-pack-${problem.entity_id ?? "all"}`}
+          onClick={() =>
+            setAutoPackSession({ interfaceId: problem.entity_id ?? undefined })
+          }
+        >
+          Auto-pack…
+        </button>
+      );
+    },
+    [snapshot?.bundle.schema_version, authoringBusy],
   );
 
   const renderInspectorAuthoring = useCallback(
@@ -323,6 +365,7 @@ export function App({ backend }: AppProps) {
                   setSelectedEntityId(id);
                   setLocateRequest({ id });
                 }}
+                onAutoPack={(interfaceId) => setAutoPackSession({ interfaceId })}
                 onDismiss={handleDismissSetupGuide}
               />
             )}
@@ -375,6 +418,7 @@ export function App({ backend }: AppProps) {
         revealProblemsRequest={problemsRevealRequest}
         renderViewToolbarActions={renderViewToolbarActions}
         renderInspectorAuthoring={renderInspectorAuthoring}
+        renderProblemAction={renderProblemAction}
         onSaveNodeLayouts={(view, updates) =>
           void project.handleSaveNodeLayouts(view, updates)
         }
@@ -407,6 +451,16 @@ export function App({ backend }: AppProps) {
           busy={project.authoringBusy}
           onCreate={project.handleCreateEntity}
           onClose={() => setEntityDraft(null)}
+        />
+      )}
+      {snapshot && autoPackSession && (
+        <AutoPackModal
+          model={snapshot.bundle}
+          backend={resolvedBackend}
+          initialInterfaceId={autoPackSession.interfaceId}
+          busy={project.authoringBusy}
+          onApply={project.handleApplyAutoPack}
+          onClose={() => setAutoPackSession(null)}
         />
       )}
       {wizardOpen && (

@@ -1946,4 +1946,250 @@ frames:
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it("verifies CLI pack --suggest and Desktop Auto-pack assistant against a temporary copy of ee-arch-example3", async () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-autopack-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      const candidateExample3 =
+        process.env.ARCTION_EXAMPLE3_DIR ??
+        path.resolve(workspaceRoot, "../ee-arch-example3");
+      const hasExample3 = fs.existsSync(path.join(candidateExample3, "arction.yaml"));
+
+      if (hasExample3) {
+        for (const entry of fs.readdirSync(candidateExample3, { withFileTypes: true })) {
+          if (entry.name === ".git") continue;
+          const srcPath = path.join(candidateExample3, entry.name);
+          const dstPath = path.join(tmpRepo, entry.name);
+          if (entry.isDirectory()) {
+            copyDirRecursive(srcPath, dstPath);
+          } else {
+            fs.copyFileSync(srcPath, dstPath);
+          }
+        }
+      } else {
+        // CI fallback when sibling ee-arch-example3 checkout is absent: use zonal-vehicle + LIN bus + default unpacked_interface: error
+        copyDirRecursive(zonalVehicle, tmpRepo);
+        writeProjectFile(
+          tmpRepo,
+          "arction.yaml",
+          fs
+            .readFileSync(path.join(tmpRepo, "arction.yaml"), "utf-8")
+            .replace(/rules:\s*\n\s*unpacked_interface:\s*off\s*/m, ""),
+        );
+        writeProjectFile(
+          tmpRepo,
+          "physical/nodes/latch.yaml",
+          `nodes:
+  - id: node-latch
+    name: Tailgate Latch
+    kind: actuator
+    domain: domain-body
+`,
+        );
+        writeProjectFile(
+          tmpRepo,
+          "physical/networks/latch.yaml",
+          `networks:
+  - id: net-lin-latch
+    name: Tailgate LIN
+    technology: lin
+    topology: bus
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+links:
+  - id: link-lin-master
+    name: Tailgate LIN Master
+    from_node: node-rear-body-module
+    network: net-lin-latch
+    domain: domain-body
+  - id: link-lin-latch
+    name: Latch LIN Tap
+    from_node: node-latch
+    network: net-lin-latch
+    domain: domain-body
+`,
+        );
+        writeProjectFile(
+          tmpRepo,
+          "logical/latch.yaml",
+          `functions:
+  - id: fn-latch-drive
+    name: Latch Actuator
+    domain: domain-body
+`,
+        );
+        writeProjectFile(
+          tmpRepo,
+          "allocations/latch.yaml",
+          `function_allocations:
+  - id: alloc-latch-drive
+    function: fn-latch-drive
+    node: node-latch
+    domain: domain-body
+`,
+        );
+      }
+
+      // Add 4 newly unpacked cross-Node Interfaces (CAN-FD, LIN, UDP, Service) + 1 intra-Node Signal.
+      writeProjectFile(
+        tmpRepo,
+        "logical/e2e-unpacked.yaml",
+        `interfaces:
+  - id: if-e2e-canfd
+    name: E2E CAN-FD Wheel Speed
+    kind: signal
+    domain: domain-adas
+    producer: fn-front-radar-acq
+    consumers: [fn-front-zone-io]
+    payload_bytes: 6
+    rate_hz: 100
+    data_elements:
+      - id: de-e2e-fl
+        name: Wheel Speed FL
+        type: uint
+        length_bits: 16
+      - id: de-e2e-fr
+        name: Wheel Speed FR
+        type: uint
+        length_bits: 16
+  - id: if-e2e-lin
+    name: E2E LIN Latch Status
+    kind: signal
+    domain: domain-body
+    producer: fn-latch-drive
+    consumers: [fn-rear-access-ctrl]
+    payload_bytes: 2
+    rate_hz: 20
+  - id: if-e2e-udp
+    name: E2E Camera Telemetry UDP
+    kind: signal
+    domain: domain-adas
+    producer: fn-camera-capture
+    consumers: [fn-perception]
+    payload_bytes: 32
+    rate_hz: 50
+    vlan_id: 10
+  - id: if-e2e-service
+    name: E2E Cockpit Audio Service
+    kind: service
+    domain: domain-cockpit
+    producer: fn-cluster-hmi
+    consumers: [fn-display-render]
+    avg_mbps: 4.0
+    peak_mbps: 8.0
+    vlan_id: 20
+  - id: if-e2e-intra
+    name: E2E Intra CCU Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-perception
+    consumers: [fn-sensor-fusion]
+    payload_bytes: 8
+    rate_hz: 50
+`,
+      );
+      // Pre-seed communication/auto-pack.yaml with a comment to prove comment-preserving atomic write.
+      writeProjectFile(
+        tmpRepo,
+        "communication/auto-pack.yaml",
+        "# Preserved header comment for Auto-pack\npdus: []\n",
+      );
+      commitBaseline(tmpRepo);
+
+      // 1) Verify CLI pack --suggest previews without mutating disk.
+      const cliDraft = execFileSync(cliBin, ["pack", tmpRepo, "--suggest"], {
+        encoding: "utf-8",
+      });
+      expect(cliDraft).toContain("pdu-e2e-canfd");
+      expect(cliDraft).toContain("frame-e2e-lin");
+      expect(cliDraft).toContain("sock-e2e-udp");
+      expect(cliDraft).toContain("sb-e2e-service-someip");
+      expect(cliDraft).not.toContain("if-e2e-intra");
+      expect(fs.readFileSync(path.join(tmpRepo, "communication/auto-pack.yaml"), "utf-8")).toBe(
+        "# Preserved header comment for Auto-pack\npdus: []\n",
+      );
+
+      // 2) Open temp project in offline Desktop and verify all 3 Auto-pack triggers + live updates.
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByTestId("problems-section").waitFor();
+
+      // Trigger A: unpacked_interface Problem button opens scoped preview without mutating disk.
+      await page.getByTestId("problem-auto-pack-if-e2e-canfd").click();
+      const scopedDialog = page.getByRole("dialog", { name: "Auto-pack Assistant" });
+      await scopedDialog.getByRole("cell", { name: "pdu-e2e-canfd", exact: true }).waitFor();
+      await scopedDialog.getByRole("cell", { name: "frame-e2e-canfd", exact: true }).waitFor();
+      await scopedDialog.getByText("No conflicts").waitFor();
+      await scopedDialog.getByRole("button", { name: "Cancel" }).click();
+      await scopedDialog.waitFor({ state: "detached" });
+
+      // Trigger B: Setup Guide "Communication Packing" milestone shows Auto-pack…
+      await page.getByRole("button", { name: "Setup Guide" }).click();
+      const guide = page.getByTestId("setup-guide");
+      await guide.getByTestId("setup-guide-auto-pack-btn").waitFor();
+
+      // Trigger C: Communication Matrix toolbar Auto-pack… previews ALL unpacked interfaces and applies atomically.
+      await page.getByRole("tab", { name: "Communication Matrix" }).click();
+      await page.getByTestId("matrix-auto-pack-btn").click();
+      const modal = page.getByRole("dialog", { name: "Auto-pack Assistant" });
+      await modal.getByRole("cell", { name: "pdu-e2e-canfd", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "frame-e2e-lin", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "sock-e2e-udp", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "sb-e2e-service-someip", exact: true }).waitFor();
+      await modal.getByText("No conflicts").waitFor();
+      await modal.getByTestId("auto-pack-confirm-btn").click();
+      await modal.waitFor({ state: "detached" });
+
+      // Verify live updates: unpacked_interface Problems cleared, Setup Guide milestone complete, Matrix populated!
+      await page.waitForFunction(
+        () =>
+          !document
+            .querySelector('[data-testid="problems-section"]')
+            ?.textContent?.includes("unpacked_interface"),
+      );
+      expect(await guide.getByTestId("setup-step-packing").textContent()).toContain("✓");
+
+      // Check populated Communication Matrix tabs (CAN/CAN-FD, LIN, Socket, SOME/IP)
+      await page.getByRole("tab", { name: "CAN/CAN-FD" }).click();
+      await page.getByText("E2E CAN-FD Wheel Speed").first().waitFor();
+      await page.getByRole("tab", { name: "LIN" }).click();
+      await page.getByText("E2E LIN Latch Status").first().waitFor();
+      await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
+      await page.getByText("E2E Camera Telemetry UDP").first().waitFor();
+      await page.getByRole("tab", { name: "SOME/IP" }).click();
+      await page.getByText("E2E Cockpit Audio Service SOME/IP").first().waitFor();
+
+      // Verify comment-preserving write on disk and 0 CLI errors on real ee-arch-example3 temp copy.
+      const writtenYaml = fs.readFileSync(
+        path.join(tmpRepo, "communication/auto-pack.yaml"),
+        "utf-8",
+      );
+      expect(writtenYaml).toContain("# Preserved header comment for Auto-pack");
+      expect(writtenYaml).toContain("pdu-e2e-canfd");
+      expect(writtenYaml).toContain("sb-e2e-service-someip");
+
+      if (hasExample3) {
+        const checkAfter = JSON.parse(
+          execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
+        ) as { summary: { errors: number } };
+        expect(checkAfter.summary.errors).toBe(0);
+      }
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

@@ -14,6 +14,7 @@ import type {
   PagesModelBundle,
   PowerDraw,
   SourceSpan,
+  UnpackedInterface,
   ViewLayout,
 } from "@arction/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -246,6 +247,60 @@ export interface ProjectFileWriteResponse {
   snapshot: DesktopProjectSnapshot;
 }
 
+export interface PackOptions {
+  interface_ids?: string[];
+  target_file?: string;
+}
+
+export interface PlannedPackEntity {
+  kind: EntityKind;
+  id: string;
+  name: string;
+  target_file: string;
+  interface_id: string;
+  summary: string;
+}
+
+export interface SkippedPackInterface {
+  interface_id: string;
+  name: string;
+  reason: string;
+}
+
+export interface PackFilePatch {
+  file: string;
+  existed: boolean;
+  content: string;
+  patch_yaml: string;
+}
+
+export interface PackPlan {
+  target_file: string;
+  ordered_interface_ids: string[];
+  entities: PlannedPackEntity[];
+  skipped: SkippedPackInterface[];
+  draft_yaml: string;
+  file_patches: PackFilePatch[];
+  preview_status: CheckStatus;
+  preview_problems: Problem[];
+  remaining_unpacked: UnpackedInterface[];
+  has_conflicts: boolean;
+  conflict_messages: string[];
+}
+
+export interface PackApplyOutcome {
+  written_files: string[];
+  created_entities: PlannedPackEntity[];
+  status: CheckStatus;
+  problems: Problem[];
+  remaining_unpacked: UnpackedInterface[];
+}
+
+export interface AutoPackApplyResponse {
+  outcome: PackApplyOutcome;
+  snapshot: DesktopProjectSnapshot;
+}
+
 export interface DesktopCommandError {
   code: DesktopErrorCode;
   message: string;
@@ -364,6 +419,8 @@ export interface DesktopBackend {
   onProjectReloaded(
     handler: (event: DesktopReloadEvent) => void,
   ): Promise<() => void>;
+  previewAutoPack(options?: PackOptions): Promise<PackPlan>;
+  applyAutoPack(options?: PackOptions): Promise<AutoPackApplyResponse>;
   previewPduLayout(entityId: string, mappings: SignalMapping[]): Promise<Problem[]>;
   patchEntityFields(
     entityId: string,
@@ -525,6 +582,20 @@ export function createTauriBackend(): DesktopBackend {
         },
       );
       return unlisten;
+    },
+
+    async previewAutoPack(options) {
+      assertTauriRuntime();
+      return invoke<PackPlan>("preview_auto_pack", {
+        options: options ?? null,
+      });
+    },
+
+    async applyAutoPack(options) {
+      assertTauriRuntime();
+      return invoke<AutoPackApplyResponse>("apply_auto_pack", {
+        options: options ?? null,
+      });
     },
 
     async previewPduLayout(entityId, mappings) {

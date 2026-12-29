@@ -1364,6 +1364,7 @@ fn assert_no_cross_layer_cycles(
                 | EntityKind::Frame
                 | EntityKind::ScheduleTable
                 | EntityKind::SocketConnection
+                | EntityKind::ServiceBinding
         ) {
             let up = collect_transitive(traceability, id, true);
             let down = collect_transitive(traceability, id, false);

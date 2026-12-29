@@ -777,13 +777,14 @@ fn communication_schema() -> Value {
         "$schema": JSON_SCHEMA_DRAFT_07,
         "$id": "https://arction.dev/schemas/v2/communication.schema.json",
         "title":"Arction Communication (communication/*.yaml)",
-        "description":"Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, and Ethernet SocketConnections.",
+        "description":"Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, Ethernet SocketConnections, and SOME/IP & DDS ServiceBindings.",
         "type":"object", "additionalProperties":false,
         "properties":{
             "pdus":{"type":"array","items":{"$ref":"#/definitions/PDU"}},
             "frames":{"type":"array","items":{"$ref":"#/definitions/Frame"}},
             "schedule_tables":{"type":"array","items":{"$ref":"#/definitions/ScheduleTable"}},
-            "socket_connections":{"type":"array","items":{"$ref":"#/definitions/SocketConnection"}}
+            "socket_connections":{"type":"array","items":{"$ref":"#/definitions/SocketConnection"}},
+            "service_bindings":{"type":"array","items":{"$ref":"#/definitions/ServiceBinding"}}
         },
         "definitions":{
             "SlugId":slug_id_def(),
@@ -905,8 +906,208 @@ fn communication_schema() -> Value {
                 "allOf":[
                     {"if":{"properties":{"protocol":{"const":"udp"}}},"then":{"properties":{"tcp":false}}}
                 ]
-            }
+            },
+            "ServiceEndpoint": service_endpoint_def(),
+            "SomeIpSdConfig": someip_sd_def(),
+            "SomeIpMethod": someip_method_def(),
+            "SomeIpEvent": someip_event_def(),
+            "SomeIpField": someip_field_def(),
+            "SomeIpEventgroup": someip_eventgroup_def(),
+            "SomeIpConfig": someip_config_def(),
+            "DdsQos": dds_qos_def(),
+            "DdsReaderQos": dds_reader_qos_def(),
+            "DdsTopic": dds_topic_def(),
+            "DdsConfig": dds_config_def(),
+            "ServiceBinding": service_binding_def()
         }
+    })
+}
+
+fn service_endpoint_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["node","ip","l4_port","l4_protocol"],
+        "properties":{
+            "node":{"$ref":"#/definitions/SlugId"},
+            "ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "l4_port":{"$ref":"#/definitions/L4Port"},
+            "l4_protocol":{"type":"string","enum":crate::model::SocketProtocol::VARIANTS},
+            "major_version":{"type":"integer","minimum":0,"maximum":255}
+        }
+    })
+}
+
+fn someip_sd_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "properties":{
+            "multicast_ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "port":{"type":"integer","minimum":1,"maximum":65535},
+            "ttl_s":{"type":"integer","minimum":0},
+            "initial_delay_ms":{"type":"number","minimum":0.0},
+            "cyclic_offer_ms":{"type":"number","exclusiveMinimum":0.0}
+        }
+    })
+}
+
+fn someip_method_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["id","name"],
+        "properties":{
+            "id":{"type":"integer","minimum":0,"maximum":32767},
+            "name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "kind":{"type":"string","enum":crate::model::SomeIpMethodKind::VARIANTS},
+            "avg_mbps":{"type":"number","minimum":0.0},
+            "peak_mbps":{"type":"number","minimum":0.0}
+        }
+    })
+}
+
+fn someip_event_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["id","name"],
+        "properties":{
+            "id":{"type":"integer","minimum":32768,"maximum":65535},
+            "name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "avg_mbps":{"type":"number","minimum":0.0},
+            "peak_mbps":{"type":"number","minimum":0.0}
+        }
+    })
+}
+
+fn someip_field_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["name"],
+        "anyOf":[
+            {"properties":{"getter_id":true},"required":["getter_id"]},
+            {"properties":{"setter_id":true},"required":["setter_id"]},
+            {"properties":{"notifier_id":true},"required":["notifier_id"]}
+        ],
+        "properties":{
+            "name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "getter_id":{"type":"integer","minimum":0,"maximum":32767},
+            "setter_id":{"type":"integer","minimum":0,"maximum":32767},
+            "notifier_id":{"type":"integer","minimum":32768,"maximum":65535},
+            "avg_mbps":{"type":"number","minimum":0.0},
+            "peak_mbps":{"type":"number","minimum":0.0}
+        }
+    })
+}
+
+fn someip_eventgroup_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["id","name","events"],
+        "dependencies":{"multicast_port":["multicast_ip"]},
+        "properties":{
+            "id":{"type":"integer","minimum":0,"maximum":65535},
+            "name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "events":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"integer","minimum":32768,"maximum":65535}},
+            "multicast_ip":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "multicast_port":{"type":"integer","minimum":1,"maximum":65535}
+        }
+    })
+}
+
+fn someip_config_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["service_id","instance_id","major_version","minor_version","transport"],
+        "properties":{
+            "service_id":{"type":"integer","minimum":0,"maximum":65535},
+            "instance_id":{"type":"integer","minimum":0,"maximum":65535},
+            "major_version":{"type":"integer","minimum":0,"maximum":255},
+            "minor_version":{"type":"integer","minimum":0,"maximum":4294967295u64},
+            "transport":{"type":"string","enum":crate::model::SomeIpTransport::VARIANTS},
+            "sd":{"$ref":"#/definitions/SomeIpSdConfig"},
+            "methods":{"type":"array","items":{"$ref":"#/definitions/SomeIpMethod"}},
+            "events":{"type":"array","items":{"$ref":"#/definitions/SomeIpEvent"}},
+            "fields":{"type":"array","items":{"$ref":"#/definitions/SomeIpField"}},
+            "eventgroups":{"type":"array","items":{"$ref":"#/definitions/SomeIpEventgroup"}}
+        }
+    })
+}
+
+fn dds_qos_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["reliability","durability"],
+        "allOf":[
+            {"if":{"properties":{"history":{"const":"keep_all"}}},"then":{"properties":{"depth":false}}}
+        ],
+        "properties":{
+            "reliability":{"type":"string","enum":crate::model::DdsReliability::VARIANTS},
+            "durability":{"type":"string","enum":crate::model::DdsDurability::VARIANTS},
+            "history":{"type":"string","enum":crate::model::DdsHistory::VARIANTS},
+            "depth":{"type":"integer","minimum":1},
+            "deadline_ms":{"type":"number","exclusiveMinimum":0.0},
+            "latency_budget_ms":{"type":"number","minimum":0.0}
+        }
+    })
+}
+
+fn dds_reader_qos_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["node","qos"],
+        "properties":{
+            "node":{"$ref":"#/definitions/SlugId"},
+            "qos":{"$ref":"#/definitions/DdsQos"}
+        }
+    })
+}
+
+fn dds_topic_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["name","type_name","qos"],
+        "properties":{
+            "name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "type_name":{"type":"string","minLength":1,"pattern":NON_EMPTY_TEXT_PATTERN},
+            "qos":{"$ref":"#/definitions/DdsQos"},
+            "readers":{"type":"array","items":{"$ref":"#/definitions/DdsReaderQos"}},
+            "avg_mbps":{"type":"number","minimum":0.0},
+            "peak_mbps":{"type":"number","minimum":0.0}
+        }
+    })
+}
+
+fn dds_config_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["domain_id","topics"],
+        "properties":{
+            "domain_id":{"type":"integer","minimum":0,"maximum":232},
+            "topics":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/DdsTopic"}}
+        }
+    })
+}
+
+fn service_binding_def() -> Value {
+    json!({
+        "type":"object","additionalProperties":false,
+        "required":["id","name","interface","protocol","provider","consumers"],
+        "properties":{
+            "id":{"$ref":"#/definitions/SlugId"},
+            "name":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},
+            "interface":{"$ref":"#/definitions/SlugId"},
+            "protocol":{"type":"string","enum":crate::model::ServiceProtocol::VARIANTS},
+            "network":{"$ref":"#/definitions/SlugId"},
+            "vlan_id":vlan_id_def(),
+            "priority":pcp_def(),
+            "provider":{"$ref":"#/definitions/ServiceEndpoint"},
+            "consumers":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/ServiceEndpoint"}},
+            "someip":{"$ref":"#/definitions/SomeIpConfig"},
+            "dds":{"$ref":"#/definitions/DdsConfig"},
+            "owner":{"$ref":"#/definitions/SlugId"}
+        },
+        "allOf":[
+            {"if":{"properties":{"protocol":{"const":"someip"}}},"then":{"properties":{"someip":true,"dds":false},"required":["someip"]}},
+            {"if":{"properties":{"protocol":{"const":"dds"}}},"then":{"properties":{"dds":true,"someip":false},"required":["dds"]}}
+        ]
     })
 }
 

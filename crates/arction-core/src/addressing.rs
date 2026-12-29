@@ -159,6 +159,101 @@ pub fn socket_connection_subjects<'a>(project: &'a LoadedProject) -> Vec<Address
         .collect()
 }
 
+pub fn service_binding_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
+    let iface_by_id: BTreeMap<&str, &crate::model::Interface> = project
+        .interfaces
+        .iter()
+        .map(|i| (i.item.id.as_str(), &i.item))
+        .collect();
+
+    project
+        .service_bindings
+        .iter()
+        .map(|sourced| {
+            let sb = &sourced.item;
+            let iface = iface_by_id.get(sb.interface.as_str()).copied();
+            let effective_vlan = sb.vlan_id.or_else(|| iface.and_then(|i| i.vlan_id));
+
+            let mut endpoints = Vec::with_capacity(1 + sb.consumers.len());
+            endpoints.push(AddressingEndpoint {
+                node: sb.provider.node.as_str(),
+                ip: sb.provider.ip.as_str(),
+                l4_port: sb.provider.l4_port,
+                protocol: sb.provider.l4_protocol,
+                is_provider: true,
+                is_server_or_listen: true,
+            });
+            for consumer in &sb.consumers {
+                endpoints.push(AddressingEndpoint {
+                    node: consumer.node.as_str(),
+                    ip: consumer.ip.as_str(),
+                    l4_port: consumer.l4_port,
+                    protocol: consumer.l4_protocol,
+                    is_provider: false,
+                    is_server_or_listen: false,
+                });
+            }
+
+            if let Some(someip) = &sb.someip {
+                for eg in &someip.eventgroups {
+                    if let Some(mcast_ip) = eg.multicast_ip.as_deref() {
+                        if parse_ip(mcast_ip).is_ok_and(|ip| ip.is_multicast()) {
+                            let port = eg.multicast_port.filter(|&p| p > 0).unwrap_or(1);
+                            for consumer in &sb.consumers {
+                                endpoints.push(AddressingEndpoint {
+                                    node: consumer.node.as_str(),
+                                    ip: mcast_ip,
+                                    l4_port: L4Port::Fixed(port),
+                                    protocol: SocketProtocol::Udp,
+                                    is_provider: false,
+                                    is_server_or_listen: true,
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Some(sd_mcast) = someip.sd.as_ref().and_then(|sd| sd.multicast_ip.as_deref()) {
+                    if parse_ip(sd_mcast).is_ok_and(|ip| ip.is_multicast()) {
+                        let port = someip
+                            .sd
+                            .as_ref()
+                            .and_then(|sd| sd.port)
+                            .filter(|&p| p > 0)
+                            .unwrap_or(30490);
+                        for consumer in &sb.consumers {
+                            endpoints.push(AddressingEndpoint {
+                                node: consumer.node.as_str(),
+                                ip: sd_mcast,
+                                l4_port: L4Port::Fixed(port),
+                                protocol: SocketProtocol::Udp,
+                                is_provider: false,
+                                is_server_or_listen: true,
+                            });
+                        }
+                    }
+                }
+            }
+
+            AddressingSubject {
+                entity_kind: "ServiceBinding",
+                entity_id: sb.id.as_str(),
+                file: sourced.file.as_str(),
+                line: sourced.span.map(|sp| sp.start_line),
+                network: sb.network.as_deref(),
+                vlan_id: effective_vlan,
+                interface_ids: iface.map(|i| vec![i.id.as_str()]).unwrap_or_default(),
+                endpoints,
+            }
+        })
+        .collect()
+}
+
+pub fn all_addressing_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
+    let mut subjects = socket_connection_subjects(project);
+    subjects.extend(service_binding_subjects(project));
+    subjects
+}
+
 fn push_error(
     problems: &mut Vec<Problem>,
     subject: &AddressingSubject<'_>,

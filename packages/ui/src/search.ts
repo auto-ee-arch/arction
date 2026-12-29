@@ -10,6 +10,7 @@ export type SearchableEntityKind =
   | "Frame"
   | "ScheduleTable"
   | "SocketConnection"
+  | "ServiceBinding"
   | "Node"
   | "ComputePartition"
   | "Network"
@@ -82,6 +83,16 @@ export function resolveSocketDomain(
   const network = sc.network ? bundle.model.networks.find((n) => n.id === sc.network) : undefined;
   const firstPdu = sc.pdus[0] ? bundle.model.pdus?.find((p) => p.id === sc.pdus[0]) : undefined;
   return network?.domain ?? firstPdu?.domain ?? undefined;
+}
+
+export function resolveServiceBindingDomain(
+  sb: { interface: string },
+  bundle: PagesModelBundle,
+): string | undefined {
+  const iface = bundle.model.interfaces.find((i) => i.id === sb.interface);
+  if (!iface?.producer) return undefined;
+  const producerFn = bundle.model.functions.find((f) => f.id === iface.producer);
+  return producerFn?.domain ?? undefined;
 }
 
 export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
@@ -174,6 +185,47 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
         ...sc.pdus,
         ...endpoints.flatMap((ep) => [ep.node, ep.ip, String(ep.l4_port)]),
       ],
+    );
+  }
+  for (const sb of bundle.model.service_bindings ?? []) {
+    const network = sb.network ? bundle.model.networks.find((n) => n.id === sb.network) : undefined;
+    const domain = resolveServiceBindingDomain(sb, bundle);
+    const endpoints = [sb.provider, ...sb.consumers];
+    const extra: Array<string | null | undefined> = [
+      sb.protocol,
+      sb.interface,
+      sb.network,
+      network?.name,
+      sb.vlan_id != null ? `vlan ${sb.vlan_id}` : undefined,
+      ...endpoints.flatMap((ep) => [ep.node, ep.ip, String(ep.l4_port), ep.l4_protocol]),
+    ];
+    if (sb.someip) {
+      extra.push(
+        `0x${sb.someip.service_id.toString(16)}`,
+        `0x${sb.someip.instance_id.toString(16)}`,
+        sb.someip.transport,
+        ...(sb.someip.methods ?? []).map((m) => m.name),
+        ...(sb.someip.events ?? []).map((e) => e.name),
+        ...(sb.someip.fields ?? []).map((f) => f.name),
+        ...(sb.someip.eventgroups ?? []).map((eg) => eg.name),
+      );
+    }
+    if (sb.dds) {
+      extra.push(
+        `domain ${sb.dds.domain_id}`,
+        ...sb.dds.topics.flatMap((t) => [t.name, t.type_name, t.qos.reliability, t.qos.durability]),
+      );
+    }
+    push(
+      {
+        id: sb.id,
+        name: sb.name,
+        kind: "ServiceBinding",
+        layer: "communication",
+        domain,
+        owner: resolveEntityOwner(sb, bundle),
+      },
+      extra,
     );
   }
   for (const node of bundle.model.nodes) {

@@ -1102,6 +1102,45 @@ socket_connections:
     provider: {node: node-zcu-front, ip: 10.10.0.20, l4_port: dynamic}
     consumers:
       - {node: node-ccu, ip: 10.10.0.10, l4_port: 5010}
+service_bindings:
+  - id: sb-display-someip
+    name: Display Composition SOME/IP
+    interface: if-display-video
+    protocol: someip
+    network: net-eth-backbone
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-ivi-display, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp, major_version: 1}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      sd: {multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3}
+      methods: [{id: 0x0001, name: SetDisplayLayout, kind: request_response}]
+      events: [{id: 0x8001, name: CompositedFrameStream}]
+      eventgroups: [{id: 1, name: DisplayVideoEvents, events: [0x8001], multicast_ip: 239.20.0.1, multicast_port: 30511}]
+  - id: sb-body-dds
+    name: Body State DDS
+    interface: if-vehicle-body-state
+    protocol: dds
+    network: net-eth-backbone
+    vlan_id: 10
+    provider: {node: node-zcu-front, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+      - {node: node-zcu-rear, ip: 10.10.0.21, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/BodyState
+          type_name: BodyStateMsg
+          qos: {reliability: reliable, durability: transient_local, history: keep_last, depth: 10, deadline_ms: 50}
+          readers:
+            - {node: node-ccu, qos: {reliability: reliable, durability: transient_local, deadline_ms: 100}}
+            - {node: node-zcu-rear, qos: {reliability: best_effort, durability: volatile, deadline_ms: 200}}
 `,
       );
 
@@ -1198,10 +1237,32 @@ socket_connections:
           expect(await edgeClass("link-ccu-backbone")).toContain("arction-rf-edge--highlighted");
           expect(await edgeClass("link-front-lighting-canfd")).toContain("arction-rf-edge--trace-dimmed");
 
-          // 5. Interface selection keeps power-only upstream PDU dimmed on Communication Topology
+          // 5. ServiceBinding selection highlights only its Ethernet links and endpoint Nodes
+          await selectExplorer("sb-display-someip");
+          expect(await page.getByTestId("rf-node-node-ccu").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-eth-switch").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-node-ivi-display").getAttribute("data-trace-role")).toBe("related");
+          expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
+          expect(await edgeClass("link-ccu-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-ivi-display-backbone")).toContain("arction-rf-edge--highlighted");
+          expect(await edgeClass("link-zcu-front-backbone")).toContain("arction-rf-edge--trace-dimmed");
+
+          // 6. Interface selection keeps power-only upstream PDU dimmed on Communication Topology
           await selectExplorer("if-front-radar-tracks");
           expect(await page.getByTestId("rf-node-node-pdu-primary").getAttribute("data-trace-role")).toBe("dimmed");
           expect(await page.getByTestId("rf-node-net-canfd-front").getAttribute("data-trace-role")).toBe("upstream");
+
+          // 7. Communication Matrix SOME/IP and DDS tabs render bindings and open Inspector + read-only YAML
+          await page.getByRole("tab", { name: "Communication Matrix" }).click();
+          await page.getByRole("tab", { name: "SOME/IP" }).click();
+          const someipTable = page.getByRole("table", { name: "SOME/IP ServiceBindings" });
+          expect(await someipTable.textContent()).toContain("0x1001");
+          expect(await someipTable.textContent()).toContain("239.20.0.1:30511");
+          await page.getByRole("tab", { name: "DDS" }).click();
+          const ddsTable = page.getByRole("table", { name: "DDS ServiceBindings" });
+          expect(await ddsTable.textContent()).toContain("Vehicle/BodyState");
+          expect(await ddsTable.textContent()).toContain("transient_local");
 
           expect(outboundRequests).toEqual([]);
           expect(pageErrors).toEqual([]);

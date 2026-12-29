@@ -1622,3 +1622,57 @@ it("keeps non-Ethernet bus segments and unattached p2p links dimmed when highlig
   expect(fallbackPath!.links.has("link-extra-zcu-ccu")).toBe(false);
   expect(Array.from(fallbackPath!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
 });
+
+
+it("projects ServiceBinding communication path onto its Ethernet links and endpoint nodes only", () => {
+  const bundle = multiSegmentCommVehicle();
+  bundle.model.interfaces.push({
+    id: "if-body-state-svc",
+    name: "Body State Service",
+    kind: "service",
+    domain: "domain-adas",
+    producer: "fn-radar",
+    consumers: ["fn-fusion"],
+    vlan_id: 10,
+    avg_mbps: 2.5,
+    peak_mbps: 5.0,
+    source_file: "logical/body.yaml",
+    source_span: { start_line: 1, end_line: 8 },
+  });
+  bundle.budgets.network.routes["if-body-state-svc"] = {
+    interface_id: "if-body-state-svc",
+    avg_mbps: 2.5,
+    peak_mbps: 5.0,
+    kind: "inferred",
+    vlan_id: 10,
+    traversed_networks: ["net-eth-backbone"],
+    traversed_links: ["link-zcu-eth", "link-ccu-eth"],
+  };
+  bundle.model.service_bindings = [
+    {
+      id: "sb-body-dds",
+      name: "Body State DDS",
+      interface: "if-body-state-svc",
+      protocol: "dds",
+      network: "net-eth-backbone",
+      vlan_id: 10,
+      provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: 7400, l4_protocol: "udp" },
+      consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: "dynamic", l4_protocol: "udp" }],
+      dds: {
+        domain_id: 0,
+        topics: [{ name: "Vehicle/BodyState", type_name: "BodyStateMsg", qos: { reliability: "reliable", durability: "volatile" } }],
+      },
+      source_file: "communication/services.yaml",
+      source_span: { start_line: 1, end_line: 12 },
+    },
+  ];
+
+  const path = communicationPathHighlight(bundle, "sb-body-dds");
+  expect(path).toBeTruthy();
+  expect(Array.from(path!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+  expect(path!.nodes.has("node-zcu-front")).toBe(true);
+  expect(path!.nodes.has("node-ccu")).toBe(true);
+  expect(path!.nodes.has("node-eth-switch")).toBe(true);
+  expect(path!.nodes.has("net-canfd-front")).toBe(false);
+  expect(path!.nodes.has("node-pdu-primary")).toBe(false);
+});

@@ -1932,3 +1932,24 @@ select option {
   user-select: none;
 }
 .arction-readonly-yaml__code { font-family: inherit; }
+
+.arction-matrix-problems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.arction-matrix-pill--err {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+.arction-matrix-pill--warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
+.arction-matrix-pill--ok {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}

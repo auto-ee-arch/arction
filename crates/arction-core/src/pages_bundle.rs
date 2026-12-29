@@ -95,6 +95,8 @@ pub struct BundleModel {
     pub schedule_tables: Vec<BundleOwnedEntity<crate::model::ScheduleTable>>,
     #[serde(default)]
     pub socket_connections: Vec<BundleOwnedEntity<crate::model::SocketConnection>>,
+    #[serde(default)]
+    pub service_bindings: Vec<BundleOwnedEntity<crate::model::ServiceBinding>>,
     pub nodes: Vec<BundleOwnedEntity<Node>>,
     pub networks: Vec<BundleOwnedEntity<Network>>,
     pub links: Vec<BundleOwnedEntity<Link>>,
@@ -770,6 +772,11 @@ fn build_bundle_model(
             resolved_owners,
             |s| &s.id,
         ),
+        service_bindings: build_owned_list(
+            &project.service_bindings,
+            resolved_owners,
+            |s| &s.id,
+        ),
         nodes: build_owned_list(&project.nodes, resolved_owners, |n| &n.id),
         networks,
         links: build_owned_list(&project.links, resolved_owners, |l| &l.id),
@@ -996,6 +1003,48 @@ fn build_traceability_index(
         tb.add_related(&sc.item.id, &sc.item.provider.node);
         for consumer in &sc.item.consumers {
             tb.add_related(&sc.item.id, &consumer.node);
+        }
+    }
+    for sb in &project.service_bindings {
+        tb.register(&sb.item.id, EntityKind::ServiceBinding);
+        if let Some(net_id) = sb.item.network.as_deref() {
+            tb.add_directed(net_id, &sb.item.id);
+        } else {
+            let mut carrier_nets = BTreeSet::new();
+            if let Some(route) = budgets.network.routes.get(&sb.item.interface) {
+                for net_id in &route.traversed_networks {
+                    if eth_nets.contains(net_id.as_str()) {
+                        carrier_nets.insert(net_id.as_str());
+                    }
+                }
+            }
+            if carrier_nets.is_empty() {
+                if let Some(vid) = sb.item.vlan_id {
+                    let matches: Vec<&str> = project
+                        .networks
+                        .iter()
+                        .filter(|n| {
+                            n.item.is_ethernet()
+                                && n.item
+                                    .ethernet
+                                    .as_ref()
+                                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
+                        })
+                        .map(|n| n.item.id.as_str())
+                        .collect();
+                    if matches.len() == 1 {
+                        carrier_nets.insert(matches[0]);
+                    }
+                }
+            }
+            for net_id in carrier_nets {
+                tb.add_directed(net_id, &sb.item.id);
+            }
+        }
+        tb.add_directed(&sb.item.id, &sb.item.interface);
+        tb.add_related(&sb.item.id, &sb.item.provider.node);
+        for consumer in &sb.item.consumers {
+            tb.add_related(&sb.item.id, &consumer.node);
         }
     }
 

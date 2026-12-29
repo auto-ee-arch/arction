@@ -2360,4 +2360,152 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       );
     });
   });
+
+  it("supports SOME/IP and DDS ServiceBinding CRUD with live ID/version/QoS/endpoint conflict hints and protocol switching", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    const eth = bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    eth.ethernet = {
+      vlans: [
+        { id: 10, name: "ADAS", subnet: "10.10.0.0/24" },
+        { id: 20, name: "Cockpit", subnet: "10.20.0.0/24" },
+      ],
+      queues: [],
+    };
+    bundle.model.interfaces.push(
+      {
+        id: "if-svc-display",
+        name: "Display Video Service",
+        kind: "service",
+        producer: "fn-perception",
+        consumers: ["fn-planning"],
+        domain: "domain-adas",
+        vlan_id: 20,
+        avg_mbps: 100,
+        peak_mbps: 200,
+        source_file: "logical/adas.yaml",
+      },
+      {
+        id: "if-svc-body",
+        name: "Body State Service",
+        kind: "service",
+        producer: "fn-planning",
+        consumers: ["fn-perception"],
+        domain: "domain-adas",
+        vlan_id: 10,
+        avg_mbps: 2.5,
+        peak_mbps: 5.0,
+        source_file: "logical/adas.yaml",
+      },
+    );
+    bundle.model.service_bindings = [
+      {
+        id: "sb-existing-someip",
+        name: "Existing SOME/IP",
+        interface: "if-svc-display",
+        protocol: "someip",
+        network: "net-eth-backbone",
+        vlan_id: 20,
+        provider: { node: "node-ccu", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp" },
+        consumers: [{ node: "node-front-radar", ip: "10.20.0.20", l4_port: "dynamic", l4_protocol: "udp", major_version: 1 }],
+        someip: {
+          service_id: 0x1001,
+          instance_id: 1,
+          major_version: 1,
+          minor_version: 0,
+          transport: "udp",
+        },
+        source_file: "communication/services.yaml",
+      },
+    ];
+    const { backend, createEntity, patchEntityFields, deleteEntity } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1. Open "+ Add ServiceBinding" in Matrix view and check live SOME/IP & endpoint hints
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add ServiceBinding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /create servicebinding/i }));
+
+    // Trigger duplicate Service/Instance ID (0x1001 / 1), consumer major_version mismatch, and subnet conflict
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.99.0.10" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 Major Ver"), { target: { value: "2" } });
+    const someipAlerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(someipAlerts).toContain("outside VLAN 10 subnet");
+    expect(someipAlerts).toContain("already used by 'sb-existing-someip'");
+    expect(someipAlerts).toContain("major_version (2) does not match provider major_version (1)");
+
+    // 2. Switch to DDS protocol, verify live RxO QoS mismatch hint, fix it, and create DDS ServiceBinding
+    fireEvent.change(dialog.getByLabelText(/^Middleware Protocol/i), { target: { value: "dds" } });
+    fireEvent.change(dialog.getByLabelText(/^Name/i), { target: { value: "Body State DDS" } });
+    fireEvent.change(dialog.getByLabelText("Provider Node"), { target: { value: "node-ccu" } });
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.10.0.10" } });
+    fireEvent.change(dialog.getByLabelText("Provider Port"), { target: { value: "7400" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 Node"), { target: { value: "node-front-radar" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 IP"), { target: { value: "10.10.0.20" } });
+    fireEvent.click(dialog.getByRole("button", { name: /\+ add dds topic/i }));
+    fireEvent.change(dialog.getByLabelText("Topic 1 Name"), { target: { value: "Vehicle/BodyState" } });
+    fireEvent.change(dialog.getByLabelText("Topic 1 Type"), { target: { value: "BodyStateMsg" } });
+    fireEvent.change(dialog.getByLabelText("Topic 1 Writer Reliability"), { target: { value: "best_effort" } });
+    fireEvent.click(dialog.getByRole("button", { name: /\+ add reader qos/i }));
+    fireEvent.change(dialog.getByLabelText("Topic 1 Reader 1 Node"), { target: { value: "node-front-radar" } });
+    fireEvent.change(dialog.getByLabelText("Topic 1 Reader 1 Reliability"), { target: { value: "reliable" } });
+
+    const ddsAlerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(ddsAlerts).toContain("RxO mismatch: writer offers best_effort");
+
+    // Fix writer reliability to reliable and submit
+    fireEvent.change(dialog.getByLabelText("Topic 1 Writer Reliability"), { target: { value: "reliable" } });
+    fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "service_binding",
+        expect.objectContaining({
+          name: "Body State DDS",
+          interface: "if-svc-body",
+          protocol: "dds",
+          dds: expect.objectContaining({
+            domain_id: 0,
+            topics: [
+              expect.objectContaining({
+                name: "Vehicle/BodyState",
+                type_name: "BodyStateMsg",
+                qos: expect.objectContaining({ reliability: "reliable" }),
+              }),
+            ],
+          }),
+        }),
+      );
+    });
+
+    // 3. Edit existing SOME/IP binding: switch protocol to DDS -> emits remove ["someip"] and set ["dds"], then delete
+    fireEvent.click(screen.getByRole("tab", { name: "SOME/IP" }));
+    fireEvent.click(screen.getByRole("row", { name: /Existing SOME\/IP/ }));
+    const editForm = within(await screen.findByTestId("entity-authoring-form"));
+    fireEvent.change(editForm.getByLabelText(/^Middleware Protocol/i), { target: { value: "dds" } });
+    fireEvent.click(editForm.getByRole("button", { name: /\+ add dds topic/i }));
+    fireEvent.change(editForm.getByLabelText("Topic 1 Name"), { target: { value: "Display/Frame" } });
+    fireEvent.change(editForm.getByLabelText("Topic 1 Type"), { target: { value: "FrameMsg" } });
+    fireEvent.click(editForm.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith(
+        "sb-existing-someip",
+        expect.arrayContaining([
+          { path: ["protocol"], op: "set", value: "dds" },
+          { path: ["someip"], op: "remove" },
+          expect.objectContaining({ path: ["dds"], op: "set" }),
+        ]),
+      );
+    });
+    await screen.findByText("Saved minimal YAML diff.");
+
+    const inspector = screen.getByTestId("entity-inspector");
+    fireEvent.click(within(inspector).getByRole("button", { name: /^delete$/i }));
+    fireEvent.click(within(inspector).getByRole("button", { name: /confirm delete/i }));
+    await waitFor(() => {
+      expect(deleteEntity).toHaveBeenCalledWith("sb-existing-someip");
+    });
+  });
 });

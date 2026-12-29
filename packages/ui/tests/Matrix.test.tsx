@@ -422,3 +422,200 @@ it("clears a stale Matrix Network filter when selecting a SocketConnection that 
   expect((screen.getByLabelText("Matrix Network") as HTMLSelectElement).value).toBe("");
   expect(within(screen.getByRole("table", { name: "SocketConnections" })).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
 });
+
+
+it("renders SOME/IP and DDS Matrix tabs with filters, QoS/version Problem badges, Inspector, and read-only YAML", () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  const m = bundle.model;
+  m.networks.push(
+    {
+      ...source,
+      id: "net-eth-backbone",
+      name: "Ethernet Backbone",
+      technology: "automotive_ethernet_10g",
+      topology: "switched",
+      max_bandwidth_mbps: 10000,
+      domain: "domain-platform",
+      ethernet: {
+        vlans: [
+          { id: 10, name: "ADAS", subnet: "10.10.0.0/24" },
+          { id: 20, name: "Cockpit", subnet: "10.20.0.0/24" },
+        ],
+        queues: [],
+      },
+    },
+    {
+      ...source,
+      id: "net-eth-aux",
+      name: "Ethernet Aux",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-adas",
+      ethernet: { vlans: [{ id: 30, name: "Aux", subnet: "10.30.0.0/24" }], queues: [] },
+    },
+  );
+  m.functions.push({
+    ...source,
+    id: "fn-hmi",
+    name: "Cluster HMI",
+    domain: "domain-adas",
+    resolved_owner: "team-adas",
+  });
+  m.interfaces.push(
+    {
+      ...source,
+      id: "if-display-svc",
+      name: "Display Video Service",
+      kind: "service",
+      domain: "domain-adas",
+      producer: "fn-hmi",
+      consumers: ["fn-perception"],
+      avg_mbps: 100,
+      peak_mbps: 200,
+      resolved_owner: "team-adas",
+    },
+    {
+      ...source,
+      id: "if-body-svc",
+      name: "Body State Service",
+      kind: "service",
+      domain: "domain-platform",
+      producer: "fn-sensor-fusion",
+      consumers: ["fn-hmi"],
+      avg_mbps: 2.5,
+      peak_mbps: 5.0,
+      resolved_owner: "team-platform",
+    },
+  );
+  m.service_bindings = [
+    {
+      ...source,
+      id: "sb-display-someip",
+      name: "Display Composition SOME/IP",
+      interface: "if-display-svc",
+      protocol: "someip",
+      network: "net-eth-backbone",
+      vlan_id: 20,
+      provider: { node: "node-ccu", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp" },
+      consumers: [{ node: "node-zcu-front", ip: "10.20.0.20", l4_port: "dynamic", l4_protocol: "udp", major_version: 2 }],
+      someip: {
+        service_id: 0x1001,
+        instance_id: 1,
+        major_version: 1,
+        minor_version: 0,
+        transport: "udp",
+        sd: { multicast_ip: "224.244.224.245", port: 30490, ttl_s: 3 },
+        methods: [{ id: 0x0001, name: "SetLayout", kind: "request_response", avg_mbps: 10, peak_mbps: 20 }],
+        events: [{ id: 0x8001, name: "FrameReady", avg_mbps: 90, peak_mbps: 180 }],
+        eventgroups: [{ id: 1, name: "DisplayEvents", events: [0x8001], multicast_ip: "239.20.0.1", multicast_port: 30511 }],
+      },
+      source_file: "communication/services.yaml",
+      source_span: { start_line: 4, end_line: 18 },
+      resolved_owner: "team-adas",
+    },
+    {
+      ...source,
+      id: "sb-body-dds",
+      name: "Body State DDS",
+      interface: "if-body-svc",
+      protocol: "dds",
+      network: "net-eth-aux",
+      vlan_id: 30,
+      provider: { node: "node-zcu-front", ip: "10.30.0.20", l4_port: 7400, l4_protocol: "udp" },
+      consumers: [{ node: "node-ccu", ip: "10.30.0.10", l4_port: "dynamic", l4_protocol: "udp" }],
+      dds: {
+        domain_id: 7,
+        topics: [
+          {
+            name: "Vehicle/BodyState",
+            type_name: "BodyStateMsg",
+            qos: { reliability: "best_effort", durability: "volatile", history: "keep_last", depth: 10, deadline_ms: 100 },
+            readers: [
+              { node: "node-ccu", qos: { reliability: "reliable", durability: "transient_local", deadline_ms: 50 } },
+            ],
+            avg_mbps: 2.5,
+            peak_mbps: 5.0,
+          },
+        ],
+      },
+      source_file: "communication/services.yaml",
+      source_span: { start_line: 20, end_line: 36 },
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.problems.push(
+    {
+      code: "someip_major_version_mismatch",
+      severity: "error",
+      message: "ServiceBinding 'sb-display-someip': consumer major_version (2) != provider (1)",
+      entity_id: "sb-display-someip",
+      file: "communication/services.yaml",
+      line: 4,
+    },
+    {
+      code: "dds_rxo_reliability_incompatible",
+      severity: "error",
+      message: "ServiceBinding 'sb-body-dds': DataWriter offers best_effort, incompatible with reliable",
+      entity_id: "sb-body-dds",
+      file: "communication/services.yaml",
+      line: 20,
+    },
+  );
+  bundle.summary.errors += 2;
+  bundle.source_files = {
+    "communication/services.yaml": Array.from({ length: 40 }, (_, i) =>
+      i + 1 === 4 ? "  - id: sb-display-someip" : i + 1 === 20 ? "  - id: sb-body-dds" : `# line ${i + 1}`,
+    ).join("\n"),
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+
+  // Clicking SOME/IP Problem auto-switches to SOME/IP tab
+  const someipProblemBtn = within(screen.getByTestId("problems-section")).getByRole("button", {
+    name: /someip_major_version_mismatch/i,
+  });
+  fireEvent.click(someipProblemBtn);
+  expect(screen.getByRole("tab", { name: "SOME/IP" }).getAttribute("aria-selected")).toBe("true");
+
+  const someipTable = screen.getByRole("table", { name: "SOME/IP ServiceBindings" });
+  const someipText = someipTable.textContent ?? "";
+  expect(someipText).toContain("0x1001");
+  expect(someipText).toContain("SetLayout");
+  expect(someipText).toContain("FrameReady");
+  expect(someipText).toContain("239.20.0.1:30511");
+  expect(someipText).toContain("someip_major_version_mismatch");
+
+  // Network filter narrows SOME/IP table
+  const netFilter = screen.getByLabelText("Matrix Network");
+  fireEvent.change(netFilter, { target: { value: "net-eth-aux" } });
+  expect(within(someipTable).queryByRole("row", { name: /Display Composition SOME\/IP/ })).toBeNull();
+  fireEvent.change(netFilter, { target: { value: "" } });
+
+  // Switch to DDS tab and check QoS + RxO Problem indicator
+  fireEvent.click(screen.getByRole("tab", { name: "DDS" }));
+  const ddsTable = screen.getByRole("table", { name: "DDS ServiceBindings" });
+  const ddsRow = within(ddsTable).getByRole("row", { name: /Body State DDS/ });
+  expect(ddsRow.textContent).toContain("Domain 7");
+  expect(ddsRow.textContent).toContain("Vehicle/BodyState");
+  expect(ddsRow.textContent).toContain("BodyStateMsg");
+  expect(ddsRow.textContent).toContain("best_effort");
+  expect(ddsRow.textContent).toContain("reliable");
+  expect(ddsRow.textContent).toContain("dds_rxo_reliability_incompatible");
+
+  // Team filter narrows DDS rows
+  const teamFilter = screen.getByLabelText("Team Filter");
+  fireEvent.change(teamFilter, { target: { value: "team-adas" } });
+  expect(within(ddsTable).queryByRole("row", { name: /Body State DDS/ })).toBeNull();
+  fireEvent.change(teamFilter, { target: { value: "" } });
+
+  // Click DDS row -> Inspector + Read-Only YAML pane
+  fireEvent.click(within(ddsTable).getByRole("row", { name: /Body State DDS/ }));
+  const inspector = screen.getByTestId("entity-inspector");
+  expect(inspector.textContent).toContain("ServiceBinding");
+  expect(inspector.textContent).toContain("communication/services.yaml:20");
+  const yamlPane = screen.getByTestId("readonly-yaml-pane");
+  expect(yamlPane.textContent).toContain("- id: sb-body-dds");
+  expect(yamlPane.querySelector('[data-line="20"]')?.getAttribute("data-highlighted")).toBe("true");
+});

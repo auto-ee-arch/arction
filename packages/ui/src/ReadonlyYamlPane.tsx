@@ -21,6 +21,7 @@ export function resolveReadonlySourceTarget(
     m.frames ?? [],
     m.schedule_tables ?? [],
     m.socket_connections ?? [],
+    m.service_bindings ?? [],
     m.nodes,
     m.networks,
     m.links,

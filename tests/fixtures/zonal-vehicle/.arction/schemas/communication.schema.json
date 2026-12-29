@@ -146,6 +146,143 @@
       ],
       "type": "object"
     },
+    "DdsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_id": {
+          "maximum": 232,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "topics": {
+          "items": {
+            "$ref": "#/definitions/DdsTopic"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "domain_id",
+        "topics"
+      ],
+      "type": "object"
+    },
+    "DdsQos": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "history": {
+                "const": "keep_all"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "depth": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "deadline_ms": {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        "depth": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "durability": {
+          "enum": [
+            "volatile",
+            "transient_local",
+            "transient",
+            "persistent"
+          ],
+          "type": "string"
+        },
+        "history": {
+          "enum": [
+            "keep_last",
+            "keep_all"
+          ],
+          "type": "string"
+        },
+        "latency_budget_ms": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "reliability": {
+          "enum": [
+            "best_effort",
+            "reliable"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "reliability",
+        "durability"
+      ],
+      "type": "object"
+    },
+    "DdsReaderQos": {
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "qos": {
+          "$ref": "#/definitions/DdsQos"
+        }
+      },
+      "required": [
+        "node",
+        "qos"
+      ],
+      "type": "object"
+    },
+    "DdsTopic": {
+      "additionalProperties": false,
+      "properties": {
+        "avg_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "peak_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "qos": {
+          "$ref": "#/definitions/DdsQos"
+        },
+        "readers": {
+          "items": {
+            "$ref": "#/definitions/DdsReaderQos"
+          },
+          "type": "array"
+        },
+        "type_name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type_name",
+        "qos"
+      ],
+      "type": "object"
+    },
     "Frame": {
       "oneOf": [
         {
@@ -342,6 +479,142 @@
       ],
       "type": "object"
     },
+    "ServiceBinding": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "someip"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dds": false,
+              "someip": true
+            },
+            "required": [
+              "someip"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "const": "dds"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dds": true,
+              "someip": false
+            },
+            "required": [
+              "dds"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "consumers": {
+          "items": {
+            "$ref": "#/definitions/ServiceEndpoint"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "dds": {
+          "$ref": "#/definitions/DdsConfig"
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "interface": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "name": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "priority": {
+          "maximum": 7,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol": {
+          "enum": [
+            "someip",
+            "dds"
+          ],
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/definitions/ServiceEndpoint"
+        },
+        "someip": {
+          "$ref": "#/definitions/SomeIpConfig"
+        },
+        "vlan_id": {
+          "maximum": 4094,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "interface",
+        "protocol",
+        "provider",
+        "consumers"
+      ],
+      "type": "object"
+    },
+    "ServiceEndpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "ip": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "l4_port": {
+          "$ref": "#/definitions/L4Port"
+        },
+        "l4_protocol": {
+          "enum": [
+            "udp",
+            "tcp"
+          ],
+          "type": "string"
+        },
+        "major_version": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "node": {
+          "$ref": "#/definitions/SlugId"
+        }
+      },
+      "required": [
+        "node",
+        "ip",
+        "l4_port",
+        "l4_protocol"
+      ],
+      "type": "object"
+    },
     "SignalMapping": {
       "additionalProperties": false,
       "oneOf": [
@@ -494,6 +767,274 @@
       ],
       "type": "object"
     },
+    "SomeIpConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "eventgroups": {
+          "items": {
+            "$ref": "#/definitions/SomeIpEventgroup"
+          },
+          "type": "array"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/definitions/SomeIpEvent"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/definitions/SomeIpField"
+          },
+          "type": "array"
+        },
+        "instance_id": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "major_version": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "methods": {
+          "items": {
+            "$ref": "#/definitions/SomeIpMethod"
+          },
+          "type": "array"
+        },
+        "minor_version": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sd": {
+          "$ref": "#/definitions/SomeIpSdConfig"
+        },
+        "service_id": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transport": {
+          "enum": [
+            "udp",
+            "tcp",
+            "both"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "service_id",
+        "instance_id",
+        "major_version",
+        "minor_version",
+        "transport"
+      ],
+      "type": "object"
+    },
+    "SomeIpEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "avg_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "id": {
+          "maximum": 65535,
+          "minimum": 32768,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "peak_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SomeIpEventgroup": {
+      "additionalProperties": false,
+      "dependencies": {
+        "multicast_port": [
+          "multicast_ip"
+        ]
+      },
+      "properties": {
+        "events": {
+          "items": {
+            "maximum": 65535,
+            "minimum": 32768,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "id": {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "multicast_ip": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "multicast_port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "events"
+      ],
+      "type": "object"
+    },
+    "SomeIpField": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "getter_id": true
+          },
+          "required": [
+            "getter_id"
+          ]
+        },
+        {
+          "properties": {
+            "setter_id": true
+          },
+          "required": [
+            "setter_id"
+          ]
+        },
+        {
+          "properties": {
+            "notifier_id": true
+          },
+          "required": [
+            "notifier_id"
+          ]
+        }
+      ],
+      "properties": {
+        "avg_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "getter_id": {
+          "maximum": 32767,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "notifier_id": {
+          "maximum": 65535,
+          "minimum": 32768,
+          "type": "integer"
+        },
+        "peak_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "setter_id": {
+          "maximum": 32767,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SomeIpMethod": {
+      "additionalProperties": false,
+      "properties": {
+        "avg_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "id": {
+          "maximum": 32767,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "request_response",
+            "fire_and_forget"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "peak_mbps": {
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SomeIpSdConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "cyclic_offer_ms": {
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        "initial_delay_ms": {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "multicast_ip": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "ttl_s": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "TcpConfig": {
       "additionalProperties": false,
       "properties": {
@@ -519,7 +1060,7 @@
       "type": "object"
     }
   },
-  "description": "Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, and Ethernet SocketConnections.",
+  "description": "Schema v2 PDUs, CAN/CAN-FD and LIN Frames, LIN ScheduleTables, Ethernet SocketConnections, and SOME/IP & DDS ServiceBindings.",
   "properties": {
     "frames": {
       "items": {
@@ -536,6 +1077,12 @@
     "schedule_tables": {
       "items": {
         "$ref": "#/definitions/ScheduleTable"
+      },
+      "type": "array"
+    },
+    "service_bindings": {
+      "items": {
+        "$ref": "#/definitions/ServiceBinding"
       },
       "type": "array"
     },

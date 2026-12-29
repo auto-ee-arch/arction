@@ -115,7 +115,8 @@ fn layer_patterns_for_kind(project: &LoadedProject, kind: EntityKind) -> &String
         EntityKind::Pdu
         | EntityKind::Frame
         | EntityKind::ScheduleTable
-        | EntityKind::SocketConnection => &paths.communication,
+        | EntityKind::SocketConnection
+        | EntityKind::ServiceBinding => &paths.communication,
         EntityKind::Node => &paths.nodes,
         EntityKind::Network | EntityKind::Link => &paths.networks,
         EntityKind::PowerRail | EntityKind::PowerChannel => &paths.power,

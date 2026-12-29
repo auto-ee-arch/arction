@@ -112,7 +112,8 @@ fn extract_layer_file_section_ids(
         EntityKind::Pdu
         | EntityKind::Frame
         | EntityKind::ScheduleTable
-        | EntityKind::SocketConnection => {
+        | EntityKind::SocketConnection
+        | EntityKind::ServiceBinding => {
             let parsed = serde_yaml_ng::from_str::<Option<crate::model::CommunicationFile>>(yaml)
                 .map_err(err_map)?
                 .unwrap_or_default();
@@ -126,6 +127,14 @@ fn extract_layer_file_section_ids(
                 "socket_connections",
                 parsed
                     .socket_connections
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect(),
+            );
+            sections.insert(
+                "service_bindings",
+                parsed
+                    .service_bindings
                     .into_iter()
                     .map(|p| p.id)
                     .collect(),
@@ -305,6 +314,13 @@ pub(super) fn find_entity_by_kind_and_id(
             entity_id,
             |p| &p.id,
             EntityRecord::SocketConnection,
+        ),
+        EntityKind::ServiceBinding => find_in_slice(
+            &project.service_bindings,
+            kind,
+            entity_id,
+            |p| &p.id,
+            EntityRecord::ServiceBinding,
         ),
         EntityKind::Interface => find_in_slice(
             &project.interfaces,

@@ -325,6 +325,9 @@ fn deserialize_entity_record(
         EntityKind::SocketConnection => Ok(EntityRecord::SocketConnection(
             serde_json::from_value(data).map_err(map_err)?,
         )),
+        EntityKind::ServiceBinding => Ok(EntityRecord::ServiceBinding(
+            serde_json::from_value(data).map_err(map_err)?,
+        )),
         EntityKind::Pdu => Ok(EntityRecord::Pdu(
             serde_json::from_value(data).map_err(map_err)?,
         )),

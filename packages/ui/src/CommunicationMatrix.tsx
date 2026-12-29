@@ -5,8 +5,13 @@ import { formatVlanWithSubnet } from "./vlan";
 import type { IndexedEntity } from "./search";
 import {
   isEthernetNetwork,
+  type DdsQos,
+  type DdsTopic,
   type Frame,
   type PagesModelBundle,
+  type Problem,
+  type ServiceBinding,
+  type ServiceEndpoint,
   type SignalMapping,
   type SocketConnection,
   type SocketEndpoint,
@@ -19,13 +24,81 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-type MatrixTab = "can" | "lin" | "socket";
+type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds";
 
 const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "can", label: "CAN/CAN-FD" },
   { id: "lin", label: "LIN" },
   { id: "socket", label: "Socket (UDP/TCP)" },
+  { id: "someip", label: "SOME/IP" },
+  { id: "dds", label: "DDS" },
 ];
+
+function hexId(id: number) {
+  return "0x" + id.toString(16).toUpperCase().padStart(4, "0");
+}
+
+function formatQosSummary(qos: DdsQos): string {
+  const parts = [
+    qos.reliability,
+    qos.durability,
+    qos.history ? `${qos.history}${qos.depth != null ? `(${qos.depth})` : ""}` : null,
+    qos.deadline_ms != null ? `deadline ${qos.deadline_ms} ms` : null,
+    qos.latency_budget_ms != null ? `budget ${qos.latency_budget_ms} ms` : null,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function ServiceEndpointCell({ ep }: { ep: ServiceEndpoint }) {
+  const dynamic = ep.l4_port === "dynamic";
+  const multicast = isMulticastIp(ep.ip);
+  return (
+    <div className="arction-socket-ep">
+      <span>
+        {ep.node}
+        {ep.major_version != null && (
+          <span className="arction-matrix-pill">v{ep.major_version}</span>
+        )}
+      </span>
+      <small>
+        <span className="arction-mono">
+          {ep.ip}:{ep.l4_port} ({ep.l4_protocol.toUpperCase()})
+        </span>
+        {dynamic && <span className="arction-matrix-pill arction-matrix-pill--dyn">dynamic</span>}
+        {multicast && <span className="arction-matrix-pill arction-matrix-pill--mcast">multicast</span>}
+      </small>
+    </div>
+  );
+}
+
+function ProblemPills({ problems }: { problems: Problem[] }) {
+  if (!problems.length) {
+    return <span className="arction-matrix-pill arction-matrix-pill--ok">OK</span>;
+  }
+  return (
+    <div className="arction-matrix-problems">
+      {problems.map((p, i) => (
+        <span
+          key={`${p.code}:${i}`}
+          title={p.message}
+          className={`arction-matrix-pill arction-matrix-pill--${p.severity === "error" ? "err" : "warn"}`}
+        >
+          {p.code}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function serviceMatchesNetworkId(
+  sb: ServiceBinding,
+  netId: string,
+  routes: PagesModelBundle["budgets"]["network"]["routes"],
+): boolean {
+  if (!netId) return true;
+  if (sb.network) return sb.network === netId;
+  return Boolean(routes[sb.interface]?.traversed_networks.includes(netId));
+}
 
 function dlc(bytes: number) {
   return [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64].indexOf(bytes);
@@ -82,9 +155,26 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
   const links = new Map(model.links.map((link) => [link.id, link]));
   const hosts = new Map(model.function_allocations.map((a) => [a.function, a.node]));
   const networksById = new Map(model.networks.map((n) => [n.id, n]));
+  const problemsByEntity = new Map<string, Problem[]>();
+  for (const p of bundle.problems) {
+    if (!p.entity_id) continue;
+    const list = problemsByEntity.get(p.entity_id) ?? [];
+    list.push(p);
+    problemsByEntity.set(p.entity_id, list);
+  }
 
   useEffect(() => {
     if (!selected) return;
+    const matchedService = model.service_bindings?.find((sb) => sb.id === selected);
+    if (matchedService) {
+      setTab(matchedService.protocol === "dds" ? "dds" : "someip");
+      setNetwork((prev) =>
+        prev && !serviceMatchesNetworkId(matchedService, prev, bundle.budgets.network.routes)
+          ? ""
+          : prev,
+      );
+      return;
+    }
     const matchedSocket = model.socket_connections?.find((sc) => sc.id === selected);
     if (matchedSocket) {
       const pduMap = new Map(model.pdus?.map((p) => [p.id, p]));
@@ -112,6 +202,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     }
   }, [
     selected,
+    model.service_bindings,
     model.socket_connections,
     model.frames,
     model.schedule_tables,
@@ -120,8 +211,9 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     bundle.budgets.network.routes,
   ]);
   const lin = tab === "lin";
+  const ethernetTab = tab === "socket" || tab === "someip" || tab === "dds";
   const networks = model.networks.filter((n) =>
-    tab === "socket" ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
+    ethernetTab ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
   );
   const active = networks.some((n) => n.id === network) ? network : "";
   const matches = (item: { id: string; network: string }) =>
@@ -131,6 +223,18 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
 
   const sockets = (model.socket_connections ?? []).filter(
     (sc) => ids.has(sc.id) && socketMatchesNetworkId(sc, active, pdus, elements, bundle.budgets.network.routes),
+  );
+  const someipBindings = (model.service_bindings ?? []).filter(
+    (sb) =>
+      sb.protocol === "someip" &&
+      ids.has(sb.id) &&
+      serviceMatchesNetworkId(sb, active, bundle.budgets.network.routes),
+  );
+  const ddsBindings = (model.service_bindings ?? []).filter(
+    (sb) =>
+      sb.protocol === "dds" &&
+      ids.has(sb.id) &&
+      serviceMatchesNetworkId(sb, active, bundle.budgets.network.routes),
   );
 
   function row(frame: Frame, mapping?: SignalMapping, index = 0) {
@@ -314,6 +418,195 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     );
   }
 
+  function someipRows(sb: ServiceBinding) {
+    const s = sb.someip;
+    const net = sb.network ? networksById.get(sb.network) : undefined;
+    const vlan = sb.vlan_id != null ? net?.ethernet?.vlans.find((v) => v.id === sb.vlan_id) : undefined;
+    const iface = signals.get(sb.interface);
+    const sbProblems = problemsByEntity.get(sb.id) ?? [];
+    const sdSummary = s?.sd
+      ? [
+          s.sd.multicast_ip ? `SD ${s.sd.multicast_ip}${s.sd.port ? `:${s.sd.port}` : ""}` : "SD",
+          s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
+        ].filter(Boolean).join(" · ")
+      : "";
+
+    type MemberEntry = { label: string; detail: string; eventIds: number[] };
+    const members: MemberEntry[] = [];
+    for (const m of s?.methods ?? []) {
+      const bw = m.avg_mbps != null || m.peak_mbps != null ? ` · ${m.avg_mbps ?? 0}/${m.peak_mbps ?? 0} Mbps` : "";
+      members.push({
+        label: `Method ${hexId(m.id)} · ${m.name}`,
+        detail: `${m.kind ?? "request_response"}${bw}`,
+        eventIds: [],
+      });
+    }
+    for (const ev of s?.events ?? []) {
+      const bw = ev.avg_mbps != null || ev.peak_mbps != null ? ` · ${ev.avg_mbps ?? 0}/${ev.peak_mbps ?? 0} Mbps` : "";
+      members.push({
+        label: `Event ${hexId(ev.id)} · ${ev.name}`,
+        detail: `event${bw}`,
+        eventIds: [ev.id],
+      });
+    }
+    for (const f of s?.fields ?? []) {
+      const idsText = [
+        f.getter_id != null ? `get ${hexId(f.getter_id)}` : null,
+        f.setter_id != null ? `set ${hexId(f.setter_id)}` : null,
+        f.notifier_id != null ? `notify ${hexId(f.notifier_id)}` : null,
+      ].filter(Boolean).join(", ");
+      const bw = f.avg_mbps != null || f.peak_mbps != null ? ` · ${f.avg_mbps ?? 0}/${f.peak_mbps ?? 0} Mbps` : "";
+      members.push({
+        label: `Field · ${f.name}`,
+        detail: `${idsText}${bw}`,
+        eventIds: f.notifier_id != null ? [f.notifier_id] : [],
+      });
+    }
+    const rows = members.length ? members : [{ label: "—", detail: "", eventIds: [] }];
+
+    return rows.map((member, index) => {
+      const matchingGroups = (s?.eventgroups ?? []).filter((eg) =>
+        member.eventIds.length ? member.eventIds.some((id) => eg.events.includes(id)) : index === 0,
+      );
+      return (
+        <tr
+          key={`${sb.id}:someip:${index}`}
+          aria-selected={selected === sb.id}
+          onClick={() => onSelect(sb.id)}
+        >
+          <td>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(sb.id);
+              }}
+            >
+              {sb.name}
+            </button>
+            <small>{sb.id}</small>
+          </td>
+          <td>
+            <span className="arction-mono">
+              {s ? `${hexId(s.service_id)} / ${hexId(s.instance_id)}` : "—"}
+            </span>
+            {s && (
+              <small>
+                v{s.major_version}.{s.minor_version} · {s.transport.toUpperCase()}
+              </small>
+            )}
+          </td>
+          <td>
+            {iface?.name ?? sb.interface}
+            <small>
+              {sb.network ?? "—"}
+              {sb.vlan_id != null ? ` · ${formatVlanWithSubnet(vlan, sb.vlan_id)}` : ""}
+              {sdSummary ? ` · ${sdSummary}` : ""}
+            </small>
+          </td>
+          <td>
+            <ServiceEndpointCell ep={sb.provider} />
+          </td>
+          <td>
+            {sb.consumers.map((ep, i) => (
+              <ServiceEndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
+            ))}
+          </td>
+          <td>
+            {member.label}
+            {member.detail && <small>{member.detail}</small>}
+          </td>
+          <td>
+            {matchingGroups.length
+              ? matchingGroups.map((eg) => (
+                  <div key={eg.id}>
+                    {hexId(eg.id)} · {eg.name}
+                    {eg.multicast_ip && (
+                      <small className="arction-mono">
+                        {eg.multicast_ip}
+                        {eg.multicast_port ? `:${eg.multicast_port}` : ""}
+                      </small>
+                    )}
+                  </div>
+                ))
+              : "—"}
+          </td>
+          <td>
+            <ProblemPills problems={sbProblems} />
+          </td>
+        </tr>
+      );
+    });
+  }
+
+  function ddsRow(sb: ServiceBinding, topic?: DdsTopic, index = 0) {
+    const net = sb.network ? networksById.get(sb.network) : undefined;
+    const vlan = sb.vlan_id != null ? net?.ethernet?.vlans.find((v) => v.id === sb.vlan_id) : undefined;
+    const iface = signals.get(sb.interface);
+    const sbProblems = problemsByEntity.get(sb.id) ?? [];
+    const bw =
+      topic && (topic.avg_mbps != null || topic.peak_mbps != null)
+        ? ` · ${topic.avg_mbps ?? 0}/${topic.peak_mbps ?? 0} Mbps`
+        : "";
+    return (
+      <tr
+        key={`${sb.id}:dds:${topic?.name ?? index}`}
+        aria-selected={selected === sb.id}
+        onClick={() => onSelect(sb.id)}
+      >
+        <td>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(sb.id);
+            }}
+          >
+            {sb.name}
+          </button>
+          <small>{sb.id}</small>
+        </td>
+        <td>
+          <strong>Domain {sb.dds?.domain_id ?? "—"}</strong>
+          {topic && (
+            <small>
+              {topic.name} ({topic.type_name}){bw}
+            </small>
+          )}
+        </td>
+        <td>
+          {iface?.name ?? sb.interface}
+          <small>
+            {sb.network ?? "—"}
+            {sb.vlan_id != null ? ` · ${formatVlanWithSubnet(vlan, sb.vlan_id)}` : ""}
+          </small>
+        </td>
+        <td>
+          <ServiceEndpointCell ep={sb.provider} />
+        </td>
+        <td>
+          {sb.consumers.map((ep, i) => (
+            <ServiceEndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
+          ))}
+        </td>
+        <td>{topic ? formatQosSummary(topic.qos) : "—"}</td>
+        <td>
+          {topic?.readers?.length
+            ? topic.readers.map((r, i) => (
+                <div key={`${r.node}:${i}`}>
+                  <strong>{r.node}</strong>
+                  <small>{formatQosSummary(r.qos)}</small>
+                </div>
+              ))
+            : "—"}
+        </td>
+        <td>
+          <ProblemPills problems={sbProblems} />
+        </td>
+      </tr>
+    );
+  }
+
   return (
     <div className="arction-matrix">
       <div className="arction-subbar" role="tablist" aria-label="Matrix protocol">
@@ -342,7 +635,59 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
         </select>
       </div>
       <div className="arction-matrix-scroll">
-        {tab === "socket" ? (
+        {tab === "someip" ? (
+          <>
+            <table aria-label="SOME/IP ServiceBindings">
+              <thead>
+                <tr>
+                  {[
+                    "Service",
+                    "Service / Instance",
+                    "Interface / Network",
+                    "Provider",
+                    "Consumers",
+                    "Member",
+                    "Eventgroups",
+                    "Status",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>{someipBindings.flatMap((sb) => someipRows(sb))}</tbody>
+            </table>
+            {!someipBindings.length && <p>No matching SOME/IP ServiceBindings.</p>}
+          </>
+        ) : tab === "dds" ? (
+          <>
+            <table aria-label="DDS ServiceBindings">
+              <thead>
+                <tr>
+                  {[
+                    "Service",
+                    "Domain / Topic",
+                    "Interface / Network",
+                    "Provider",
+                    "Consumers",
+                    "Writer QoS",
+                    "Reader QoS",
+                    "Status",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {ddsBindings.flatMap((sb) =>
+                  sb.dds?.topics.length
+                    ? sb.dds.topics.map((topic, i) => ddsRow(sb, topic, i))
+                    : [ddsRow(sb)],
+                )}
+              </tbody>
+            </table>
+            {!ddsBindings.length && <p>No matching DDS ServiceBindings.</p>}
+          </>
+        ) : tab === "socket" ? (
           <>
             <table aria-label="SocketConnections">
               <thead>

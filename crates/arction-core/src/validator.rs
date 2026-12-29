@@ -411,6 +411,13 @@ fn validate_names_and_handles(project: &LoadedProject, problems: &mut Vec<Proble
             |p| &p.name,
             problems,
         );
+        check_slice_names(
+            &project.service_bindings,
+            "ServiceBinding",
+            |p| &p.id,
+            |p| &p.name,
+            problems,
+        );
     }
     for (node_idx, s) in project.nodes.iter().enumerate() {
         let node_site = ProblemSite::from_sourced(s);
@@ -1069,6 +1076,13 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
             &mut seen,
             problems,
         );
+        register_slice_ids(
+            &project.service_bindings,
+            "ServiceBinding",
+            |p| &p.id,
+            &mut seen,
+            problems,
+        );
         for s in &project.interfaces {
             for e in &s.item.data_elements {
                 let site = ProblemSite::new(&s.file, e.source_span.map(|sp| sp.start_line));
@@ -1273,6 +1287,17 @@ fn validate_references(
             );
         }
         for s in &project.socket_connections {
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                ProblemSite::from_sourced(s),
+                &s.item.id,
+                s.item.owner.as_deref(),
+                None,
+            );
+        }
+        for s in &project.service_bindings {
             check_owner_and_domain_refs(
                 problems,
                 &team_ids,

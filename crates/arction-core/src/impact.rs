@@ -421,7 +421,8 @@ where
             | EntityKind::Pdu
             | EntityKind::Frame
             | EntityKind::ScheduleTable
-            | EntityKind::SocketConnection => {}
+            | EntityKind::SocketConnection
+            | EntityKind::ServiceBinding => {}
         }
     }
 }

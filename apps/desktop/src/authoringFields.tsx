@@ -9,6 +9,19 @@ import {
   type SocketLiveHints,
 } from "./SocketEndpoints";
 import {
+  DdsConfigField,
+  ServiceConsumersField,
+  ServiceProviderField,
+  SomeIpConfigField,
+  computeServiceBindingLiveHints,
+  encodeDdsConfig,
+  encodeSomeIpConfig,
+  parseDdsConfig,
+  parseServiceConsumers,
+  parseServiceEndpoint,
+  parseSomeIpConfig,
+} from "./ServiceBindingFields";
+import {
   DataElementFields,
   SignalMappingFields,
   hasPackingRows,
@@ -57,7 +70,11 @@ export interface Field {
     | "route_path"
     | "signal_mode"
     | "socket_provider"
-    | "socket_consumers";
+    | "socket_consumers"
+    | "service_provider"
+    | "service_consumers"
+    | "someip_config"
+    | "dds_config";
   single?: boolean;
   hint?: string;
   required?: boolean;
@@ -463,6 +480,40 @@ export function fieldsFor(
       ];
       break;
     }
+    case "ServiceBinding": {
+      const ethNetworks = m.networks.filter(isEthernetNetwork);
+      const selectedNet = values.network
+        ? ethNetworks.find((n) => n.id === values.network)
+        : undefined;
+      const vlanChoices = selectedNet?.ethernet?.vlans.map((v) => ({
+        value: String(v.id),
+        label: formatVlanWithSubnet(v, v.id),
+      }));
+      const serviceInterfaces = m.interfaces.filter((i) => i.kind === "service");
+      const liveHints = computeServiceBindingLiveHints(bundle, values, creating);
+      result = [
+        name,
+        select("interface", options(serviceInterfaces), true, "Service Interface"),
+        select("protocol", choices("someip", "dds"), true, "Middleware Protocol"),
+        select("network", options(ethNetworks), false, "Ethernet Network", "(optional)"),
+        vlanChoices && vlanChoices.length > 0
+          ? select("vlan_id", vlanChoices, false, "VLAN", "(none)")
+          : field("vlan_id", "integer", { positive: true, max: 4094, label: "VLAN ID" }),
+        field("priority", "integer", { max: 7, label: "Priority (PCP)" }),
+        field("provider", "text", {
+          editor: "service_provider",
+          required: true,
+          error: liveHints.errors[0],
+          socketHints: liveHints,
+        }),
+        field("consumers", "text", { editor: "service_consumers", required: true }),
+        ...(values.protocol === "dds"
+          ? [field("dds", "text", { editor: "dds_config", required: true })]
+          : [field("someip", "text", { editor: "someip_config", required: true })]),
+        select("owner", options(m.teams), false, "Owner", "(inherit producer domain)"),
+      ];
+      break;
+    }
     case "Frame": {
       const networks = m.networks.filter(isFrameBusNetwork);
       const lin = isLinBusNetwork(networks.find(n => n.id === values.network));
@@ -544,6 +595,10 @@ export function changeValue(values: Values, key: string, value: string, model: P
       next.vlan_id = "";
     }
   }
+  if (key === "protocol" && "interface" in values) {
+    if (value === "dds" && !next.dds) next.dds = encodeDdsConfig(null);
+    if (value === "someip" && !next.someip) next.someip = encodeSomeIpConfig(null);
+  }
   if (key === "network" && "pdu" in values) {
     const tech = model.model.networks.find(n => n.id === value)?.technology;
     next.publisher ??= next.transmitter;
@@ -563,9 +618,11 @@ export function changeValue(values: Values, key: string, value: string, model: P
   }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
   if (key === "interface" || key === "target") {
-    Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
+    if ("path" in values) {
+      Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
+    }
   }
-  if (key === "interface") next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
+  if (key === "interface" && !("protocol" in values)) next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
   if (key === "kind" && value !== "switch") next.parent_node = "";
   return next;
 }
@@ -593,6 +650,10 @@ export function parseField(field: Field, raw = "") {
   if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
   if (field.editor === "socket_provider") return text;
   if (field.editor === "socket_consumers") return text;
+  if (field.editor === "service_provider") return text;
+  if (field.editor === "service_consumers") return text;
+  if (field.editor === "someip_config") return parseSomeIpConfig(text);
+  if (field.editor === "dds_config") return parseDdsConfig(text);
   if (field.type === "list") {
     const items = parseList(text);
     if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
@@ -625,6 +686,10 @@ export function parseValues(fields: Field[], values: Values): Record<string, unk
       value = parseSocketEndpoint(value, "Provider", providerDynamic);
     } else if (spec.editor === "socket_consumers" && typeof value === "string") {
       value = parseSocketConsumers(value, consumerDynamic);
+    } else if (spec.editor === "service_provider" && typeof value === "string") {
+      value = parseServiceEndpoint(value, "Provider", false, values.protocol !== "dds");
+    } else if (spec.editor === "service_consumers" && typeof value === "string") {
+      value = parseServiceConsumers(value, values.protocol !== "dds");
     } else if (spec.key === "vlan_id" && spec.type === "select" && typeof value === "string") {
       value = Number(value);
     }
@@ -843,6 +908,52 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
         />
       );
     }
+    if (editor === "service_provider" && model && socketHints) {
+      return (
+        <ServiceProviderField
+          key={key}
+          value={value}
+          nodes={model.model.nodes}
+          isSomeip={values.protocol !== "dds"}
+          busy={busy}
+          hints={socketHints}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
+    if (editor === "service_consumers" && model) {
+      return (
+        <ServiceConsumersField
+          key={key}
+          value={value}
+          nodes={model.model.nodes}
+          isSomeip={values.protocol !== "dds"}
+          busy={busy}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
+    if (editor === "someip_config") {
+      return (
+        <SomeIpConfigField
+          key={key}
+          value={value}
+          busy={busy}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
+    if (editor === "dds_config" && model) {
+      return (
+        <DdsConfigField
+          key={key}
+          value={value}
+          nodes={model.model.nodes}
+          busy={busy}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
     if (editor === "mappings" && model) {
       return <SignalMappingFields key={key} model={model} busy={busy} value={value}
         onChange={next => onChange(key, next)} />;
@@ -901,7 +1012,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
           <select id={controlId} required={required} disabled={busy}
             aria-describedby={hintId}
             value={value} onChange={e => onChange(key, e.currentTarget.value)}>
-            {key === "interface" && model ? [...new Set(options.map(opt => endpoints(model.model, opt.value).group))]
+            {key === "interface" && !("protocol" in values) && model ? [...new Set(options.map(opt => endpoints(model.model, opt.value).group))]
               .map(group => <optgroup key={group} label={routeLabels[group]}>
                 {options.filter(opt => endpoints(model.model, opt.value).group === group).map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </optgroup>) : options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}

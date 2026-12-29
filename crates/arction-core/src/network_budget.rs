@@ -27,6 +27,7 @@ struct BandwidthLoad {
     interfaces: BTreeSet<String>,
     frames: BTreeSet<String>,
     sockets: BTreeSet<String>,
+    services: BTreeSet<String>,
     estimated: bool,
 }
 
@@ -48,6 +49,19 @@ impl BandwidthLoad {
         if self.sockets.insert(socket_unit.to_string()) {
             self.avg_mbps += demand.avg_mbps;
             self.peak_mbps += demand.peak_mbps;
+        }
+    }
+
+    pub(super) fn add_service(
+        &mut self,
+        binding_id: &str,
+        iface_id: &str,
+        demand: BandwidthDemand,
+    ) {
+        if self.services.insert(binding_id.to_string()) {
+            self.avg_mbps += demand.avg_mbps;
+            self.peak_mbps += demand.peak_mbps;
+            self.interfaces.insert(iface_id.to_string());
         }
     }
 }
@@ -928,6 +942,14 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
     let packing = frames::Packing::new(project);
     let socket_packing = sockets::SocketPacking::new(project, &interface_demands, &mut problems);
+    let mut service_bindings_by_iface: BTreeMap<&str, &str> = BTreeMap::new();
+    if project.manifest.supports_v2_packing() {
+        for sb in &project.service_bindings {
+            service_bindings_by_iface
+                .entry(sb.item.interface.as_str())
+                .or_insert(sb.item.id.as_str());
+        }
+    }
     let mut network_loads: BTreeMap<String, BandwidthLoad> = BTreeMap::new();
     for s in &project.networks {
         network_loads.entry(s.item.id.clone()).or_default();
@@ -1226,16 +1248,23 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             &traversed_networks,
             &socket_topo,
         );
+        let bound_service_id = (iface.item.kind == InterfaceKind::Service)
+            .then(|| service_bindings_by_iface.get(iface.item.id.as_str()).copied())
+            .flatten();
         for net_id in &traversed_networks {
             if let Some(load) = network_loads.get_mut(*net_id) {
                 if eth_networks.contains_key(net_id) {
-                    socket_packing.charge_resource(
-                        load,
-                        net_id,
-                        &iface.item.id,
-                        demand,
-                        &socket_plan.network_entries,
-                    );
+                    if let Some(sb_id) = bound_service_id {
+                        load.add_service(sb_id, &iface.item.id, demand);
+                    } else {
+                        socket_packing.charge_resource(
+                            load,
+                            net_id,
+                            &iface.item.id,
+                            demand,
+                            &socket_plan.network_entries,
+                        );
+                    }
                 } else {
                     packing.charge(load, net_id, &iface.item.id, demand);
                 }
@@ -1248,13 +1277,17 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                         packing.charge(load, net, &iface.item.id, demand);
                     }
                     _ => {
-                        socket_packing.charge_resource(
-                            load,
-                            link_id,
-                            &iface.item.id,
-                            demand,
-                            &socket_plan.link_entries,
-                        );
+                        if let Some(sb_id) = bound_service_id {
+                            load.add_service(sb_id, &iface.item.id, demand);
+                        } else {
+                            socket_packing.charge_resource(
+                                load,
+                                link_id,
+                                &iface.item.id,
+                                demand,
+                                &socket_plan.link_entries,
+                            );
+                        }
                     }
                 }
             }
@@ -1276,8 +1309,10 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
     packing.charge_network_frames(&mut network_loads);
     frames::check_gateway_segments(project, &routes, &mut problems);
-    if project.manifest.supports_v2_packing() && !project.socket_connections.is_empty() {
-        let subjects = crate::addressing::socket_connection_subjects(project);
+    if project.manifest.supports_v2_packing()
+        && (!project.socket_connections.is_empty() || !project.service_bindings.is_empty())
+    {
+        let subjects = crate::addressing::all_addressing_subjects(project);
         crate::addressing::validate_routes(
             project,
             &subjects,
@@ -1304,7 +1339,9 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             continue;
         }
         let load = network_loads.get(id).cloned().unwrap_or_default();
-        if load.estimated && (!load.frames.is_empty() || !load.sockets.is_empty()) {
+        if load.estimated
+            && (!load.frames.is_empty() || !load.sockets.is_empty() || !load.services.is_empty())
+        {
             if let Some(severity) =
                 crate::validator::rule_severity(project, "partially_packed", Severity::Warning)
             {

@@ -611,6 +611,247 @@ pub struct SocketConnection {
     pub owner: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceProtocol {
+    Someip,
+    Dds,
+}
+
+impl ServiceProtocol {
+    pub const VARIANTS: [&'static str; 2] = ["someip", "dds"];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceEndpoint {
+    pub node: String,
+    pub ip: String,
+    pub l4_port: L4Port,
+    pub l4_protocol: SocketProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub major_version: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SomeIpTransport {
+    Udp,
+    Tcp,
+    Both,
+}
+
+impl SomeIpTransport {
+    pub const VARIANTS: [&'static str; 3] = ["udp", "tcp", "both"];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SomeIpMethodKind {
+    RequestResponse,
+    FireAndForget,
+}
+
+impl SomeIpMethodKind {
+    pub const VARIANTS: [&'static str; 2] = ["request_response", "fire_and_forget"];
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpSdConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicast_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_s: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_delay_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyclic_offer_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpMethod {
+    pub id: u16,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SomeIpMethodKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_mbps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpEvent {
+    pub id: u16,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_mbps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpField {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub getter_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setter_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notifier_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_mbps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpEventgroup {
+    pub id: u16,
+    pub name: String,
+    #[serde(default)]
+    pub events: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicast_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicast_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SomeIpConfig {
+    pub service_id: u16,
+    pub instance_id: u16,
+    pub major_version: u8,
+    pub minor_version: u32,
+    pub transport: SomeIpTransport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sd: Option<SomeIpSdConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<SomeIpMethod>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<SomeIpEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<SomeIpField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eventgroups: Vec<SomeIpEventgroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DdsReliability {
+    BestEffort,
+    Reliable,
+}
+
+impl DdsReliability {
+    pub const VARIANTS: [&'static str; 2] = ["best_effort", "reliable"];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DdsDurability {
+    Volatile,
+    TransientLocal,
+    Transient,
+    Persistent,
+}
+
+impl DdsDurability {
+    pub const VARIANTS: [&'static str; 4] = [
+        "volatile",
+        "transient_local",
+        "transient",
+        "persistent",
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DdsHistory {
+    KeepLast,
+    KeepAll,
+}
+
+impl DdsHistory {
+    pub const VARIANTS: [&'static str; 2] = ["keep_last", "keep_all"];
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DdsQos {
+    pub reliability: DdsReliability,
+    pub durability: DdsDurability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<DdsHistory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_budget_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DdsReaderQos {
+    pub node: String,
+    pub qos: DdsQos,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DdsTopic {
+    pub name: String,
+    pub type_name: String,
+    pub qos: DdsQos,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readers: Vec<DdsReaderQos>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_mbps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_mbps: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DdsConfig {
+    pub domain_id: u32,
+    #[serde(default)]
+    pub topics: Vec<DdsTopic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceBinding {
+    pub id: String,
+    pub name: String,
+    pub interface: String,
+    pub protocol: ServiceProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    pub provider: ServiceEndpoint,
+    #[serde(default)]
+    pub consumers: Vec<ServiceEndpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub someip: Option<SomeIpConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dds: Option<DdsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommunicationFile {
@@ -622,6 +863,8 @@ pub struct CommunicationFile {
     pub schedule_tables: Vec<ScheduleTable>,
     #[serde(default)]
     pub socket_connections: Vec<SocketConnection>,
+    #[serde(default)]
+    pub service_bindings: Vec<ServiceBinding>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1106,6 +1349,7 @@ pub enum EntityKind {
     Frame,
     ScheduleTable,
     SocketConnection,
+    ServiceBinding,
     Node,
     Network,
     Link,
@@ -1116,7 +1360,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
@@ -1125,6 +1369,7 @@ impl EntityKind {
         Self::Frame,
         Self::ScheduleTable,
         Self::SocketConnection,
+        Self::ServiceBinding,
         Self::Node,
         Self::Network,
         Self::Link,
@@ -1138,9 +1383,11 @@ impl EntityKind {
         match self {
             Self::Team | Self::Domain => EntityLayer::Governance,
             Self::LogicalFunction | Self::Interface => EntityLayer::Logical,
-            Self::Pdu | Self::Frame | Self::ScheduleTable | Self::SocketConnection => {
-                EntityLayer::Communication
-            }
+            Self::Pdu
+            | Self::Frame
+            | Self::ScheduleTable
+            | Self::SocketConnection
+            | Self::ServiceBinding => EntityLayer::Communication,
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
@@ -1158,6 +1405,7 @@ impl EntityKind {
             Self::Frame => "Frame",
             Self::ScheduleTable => "ScheduleTable",
             Self::SocketConnection => "SocketConnection",
+            Self::ServiceBinding => "ServiceBinding",
             Self::Node => "Node",
             Self::Network => "Network",
             Self::Link => "Link",
@@ -1178,6 +1426,7 @@ impl EntityKind {
             Self::Frame => "frames",
             Self::ScheduleTable => "schedule_tables",
             Self::SocketConnection => "socket_connections",
+            Self::ServiceBinding => "service_bindings",
             Self::Node => "nodes",
             Self::Network => "networks",
             Self::Link => "links",
@@ -1222,6 +1471,7 @@ pub struct LoadedProject {
     pub frames: Vec<Sourced<Frame>>,
     pub schedule_tables: Vec<Sourced<ScheduleTable>>,
     pub socket_connections: Vec<Sourced<SocketConnection>>,
+    pub service_bindings: Vec<Sourced<ServiceBinding>>,
     pub nodes: Vec<Sourced<Node>>,
     pub networks: Vec<Sourced<Network>>,
     pub links: Vec<Sourced<Link>>,
@@ -1426,6 +1676,7 @@ impl LoadedProject {
         extend_ids(&self.frames, |p| &p.id, &mut ids);
         extend_ids(&self.schedule_tables, |p| &p.id, &mut ids);
         extend_ids(&self.socket_connections, |p| &p.id, &mut ids);
+        extend_ids(&self.service_bindings, |p| &p.id, &mut ids);
         for s in &self.interfaces {
             ids.extend(s.item.data_elements.iter().map(|e| e.id.clone()));
         }
@@ -1487,6 +1738,12 @@ impl LoadedProject {
         collect(
             &self.socket_connections,
             EntityKind::SocketConnection,
+            |p| &p.id,
+            &mut map,
+        );
+        collect(
+            &self.service_bindings,
+            EntityKind::ServiceBinding,
             |p| &p.id,
             &mut map,
         );

@@ -232,6 +232,29 @@ export function computeSocketLiveHints(
       }
     }
   }
+  for (const sb of bundle.model.service_bindings ?? []) {
+    const sbIface = bundle.model.interfaces.find((i) => i.id === sb.interface);
+    const sbVlan = sb.vlan_id ?? sbIface?.vlan_id;
+    const sbNet = resolveVlanNetwork(bundle, sb.network ?? undefined, sbVlan)?.id ?? sb.network ?? undefined;
+    for (const ep of [sb.provider, ...sb.consumers]) {
+      const parsed = parseIp(ep.ip);
+      if (parsed && !isMulticastIp(ep.ip)) {
+        const key = `${ep.node}|${sbNet ?? ""}|${sbVlan ?? ""}`;
+        if (!existingNodeIps.has(key)) {
+          existingNodeIps.set(key, { ip: parsed.normalized, entity: sb.id });
+        }
+      }
+    }
+    if (typeof sb.provider.l4_port === "number") {
+      const parsed = parseIp(sb.provider.ip);
+      if (parsed) {
+        existingProviders.set(
+          `${parsed.normalized}|${sb.provider.l4_port}|${sb.provider.l4_protocol}`,
+          sb.id,
+        );
+      }
+    }
+  }
 
   const draftNodeIps = new Map<string, string>();
   const checkEndpoint = (

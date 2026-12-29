@@ -2759,7 +2759,9 @@ fn socket_connection_and_vlan_subnet_crud_preserves_comments_and_refreshes_bundl
     );
     let eth_yaml = fs::read_to_string(tmp.path().join("physical/networks/eth.yaml")).unwrap();
     assert!(eth_yaml.contains("# Backbone comment"), "{eth_yaml}");
+    assert!(eth_yaml.contains("# keep vlan comment"), "{eth_yaml}");
     assert!(eth_yaml.contains("subnet: 10.10.0.0/24"), "{eth_yaml}");
+    assert!(!eth_yaml.contains("queues: []"), "{eth_yaml}");
 
     // Create, edit, and delete SocketConnection over IPC
     let created = invoke_ipc(

@@ -82,19 +82,26 @@ export function parseL4PortValue(
   return port;
 }
 
+function validateSocketEndpointDraft(
+  draft: SocketEndpointDraft,
+  label: string,
+  allowDynamic: boolean,
+): SocketEndpoint {
+  const node = draft.node.trim();
+  const ip = draft.ip.trim();
+  if (!node) throw new Error(`${label} Node is required.`);
+  if (!ip) throw new Error(`${label} IP address is required.`);
+  if (!parseIp(ip)) throw new Error(`${label} IP '${ip}' is not a valid IPv4 address.`);
+  const l4_port = parseL4PortValue(draft.l4_port, label, allowDynamic);
+  return { node, ip, l4_port };
+}
+
 export function parseSocketEndpoint(
   raw: string,
   label: string,
   allowDynamic: boolean,
 ): SocketEndpoint {
-  const draft = parseDraftEndpoint(raw);
-  const node = draft.node.trim();
-  const ip = draft.ip.trim();
-  if (!node) throw new Error(`${label} Node is required.`);
-  if (!ip) throw new Error(`${label} IP address is required.`);
-  if (!parseIp(ip)) throw new Error(`${label} IP '${ip}' is not a valid IP address.`);
-  const l4_port = parseL4PortValue(draft.l4_port, label, allowDynamic);
-  return { node, ip, l4_port };
+  return validateSocketEndpointDraft(parseDraftEndpoint(raw), label, allowDynamic);
 }
 
 export function parseSocketConsumers(
@@ -104,7 +111,7 @@ export function parseSocketConsumers(
   const list = parseDraftConsumers(raw);
   if (!list.length) throw new Error("Add at least one consumer endpoint.");
   return list.map((draft, i) =>
-    parseSocketEndpoint(JSON.stringify(draft), `Consumer ${i + 1}`, allowDynamic),
+    validateSocketEndpointDraft(draft, `Consumer ${i + 1}`, allowDynamic),
   );
 }
 
@@ -126,6 +133,23 @@ export interface SocketLiveHints {
   notes: string[];
 }
 
+function resolveVlanNetwork(
+  bundle: PagesModelBundle,
+  networkId: string | undefined,
+  vlanId: number | undefined,
+) {
+  if (networkId) {
+    return bundle.model.networks.find((n) => n.id === networkId);
+  }
+  if (vlanId != null) {
+    const matches = bundle.model.networks.filter((n) =>
+      n.ethernet?.vlans.some((v) => v.id === vlanId),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  return undefined;
+}
+
 export function computeSocketLiveHints(
   bundle: PagesModelBundle,
   values: Record<string, string>,
@@ -140,16 +164,7 @@ export function computeSocketLiveHints(
   );
   const vlanId = values.vlan_id?.trim() ? Number(values.vlan_id) : undefined;
   const networkId = values.network?.trim() || undefined;
-  const net = networkId
-    ? bundle.model.networks.find((n) => n.id === networkId)
-    : vlanId != null
-      ? (() => {
-          const matches = bundle.model.networks.filter((n) =>
-            n.ethernet?.vlans.some((v) => v.id === vlanId),
-          );
-          return matches.length === 1 ? matches[0] : undefined;
-        })()
-      : undefined;
+  const net = resolveVlanNetwork(bundle, networkId, vlanId);
   const subnet =
     vlanId != null
       ? net?.ethernet?.vlans.find((v) => v.id === vlanId)?.subnet ?? undefined
@@ -163,8 +178,8 @@ export function computeSocketLiveHints(
   const existingProviders = new Map<string, string>();
   for (const sc of bundle.model.socket_connections ?? []) {
     if (!creating && sc.id === values.id) continue;
-    const scNet = sc.network ?? undefined;
     const scVlan = sc.vlan_id ?? undefined;
+    const scNet = resolveVlanNetwork(bundle, sc.network ?? undefined, scVlan)?.id ?? sc.network ?? undefined;
     for (const ep of [sc.provider, ...sc.consumers]) {
       const parsed = parseIp(ep.ip);
       if (parsed && !isMulticastIp(ep.ip)) {

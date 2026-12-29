@@ -2171,4 +2171,97 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
       expect(deleteEntity).toHaveBeenCalledWith("sock-existing");
     });
   });
+
+  it("handles empty Interface consumers cleanly, detects live hints against network-omitted sockets, and resets stale vlan_id on network switch", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    bundle.model.interfaces.push({
+      id: "if-empty-consumers",
+      name: "Unconsumed Signal",
+      kind: "signal",
+      producer: "fn-perception",
+      consumers: [],
+      domain: "domain-adas",
+      payload_bytes: 8,
+      rate_hz: 10,
+      source_file: "logical/adas.yaml",
+    });
+    const eth = bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    eth.ethernet = {
+      vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }],
+      queues: [],
+    };
+    bundle.model.networks.push({
+      id: "net-eth-aux",
+      name: "Aux Ethernet",
+      technology: "ethernet",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+      ethernet: {
+        vlans: [{ id: 30, name: "Aux", subnet: "10.30.0.0/24" }],
+        queues: [],
+      },
+      source_file: "physical/networks/eth.yaml",
+    });
+    bundle.model.pdus = [
+      {
+        id: "pdu-cam",
+        name: "Camera Video",
+        length_kind: "variable",
+        max_length_bytes: 2097152,
+        mappings: [],
+        source_file: "communication/adas.yaml",
+      },
+    ];
+    // Existing socket intentionally omits `network` (resolves via unique VLAN 10)
+    bundle.model.socket_connections = [
+      {
+        id: "sock-no-net",
+        name: "Implicit Net TCP",
+        protocol: "tcp",
+        vlan_id: 10,
+        pdus: ["pdu-cam"],
+        provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: 30500 },
+        consumers: [{ node: "node-front-radar", ip: "10.10.0.20", l4_port: "dynamic" }],
+        source_file: "communication/sockets.yaml",
+      },
+    ];
+
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // 1. Editing an Interface with consumers: [] must not inject "[]" as a consumer ID
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByText("if-empty-consumers", {
+        selector: ".arction-mono",
+      }),
+    );
+    const ifaceForm = within(await screen.findByTestId("entity-authoring-form"));
+    expect(ifaceForm.getByPlaceholderText(/0 selected/i)).toBeTruthy();
+    fireEvent.click(ifaceForm.getByLabelText(/Path Planning/i));
+    fireEvent.click(ifaceForm.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith("if-empty-consumers", [
+        { path: ["consumers"], op: "set", value: ["fn-planning"] },
+      ]);
+    });
+
+    // 2. Live IP conflict hint catches conflict with existing socket that omitted `network`
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add SocketConnection" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /create socketconnection/i }));
+    fireEvent.change(dialog.getByLabelText("Provider Node"), { target: { value: "node-ccu" } });
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.10.0.99" } });
+    const alerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(alerts).toContain("already uses IP 10.10.0.10");
+
+    // 3. Switching Ethernet Network clears incompatible VLAN 10 instead of leaving stale vlan_id
+    const netSelect = dialog.getByLabelText(/^Ethernet Network/i) as HTMLSelectElement;
+    const vlanSelect = dialog.getByLabelText(/^VLAN/i) as HTMLSelectElement;
+    expect(vlanSelect.value).toBe("10");
+    fireEvent.change(netSelect, { target: { value: "net-eth-aux" } });
+    expect((dialog.getByLabelText(/^VLAN/i) as HTMLSelectElement).value).toBe("");
+  });
 });

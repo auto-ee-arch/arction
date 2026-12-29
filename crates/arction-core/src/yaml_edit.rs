@@ -317,19 +317,50 @@ pub(crate) fn apply_entity_field_edit(
     edit_mapping_range(src, start_idx, end_idx, path, new_value)
 }
 
-/// Apply a path-based field edit inside a nested sequence item (e.g., `partitions[i]` or `ports[i]`)
-/// of an entity at `(section_key, item_index)`.
+fn find_nested_mapping_entry(
+    lines: &[LineInfo<'_>],
+    start_idx: usize,
+    end_idx: usize,
+    path: &[String],
+) -> Option<MappingEntry> {
+    let (first, rest) = path.split_first()?;
+    let mut cur_start = start_idx;
+    let mut cur_end = end_idx;
+    let mut entry = parse_mapping_entries(lines, cur_start, cur_end)
+        .into_iter()
+        .find(|e| e.key == *first)?;
+    for segment in rest {
+        if entry.is_flow_value || entry.key_line_idx >= entry.end_line_idx {
+            return None;
+        }
+        cur_start = entry.key_line_idx + 1;
+        cur_end = entry.end_line_idx;
+        entry = parse_mapping_entries(lines, cur_start, cur_end)
+            .into_iter()
+            .find(|e| e.key == *segment)?;
+    }
+    Some(entry)
+}
+
+/// Apply a path-based field edit inside a nested sequence item (e.g., `partitions[i]`, `ports[i]`,
+/// or `ethernet.vlans[i]`) of an entity at `(section_key, item_index)`.
 pub(crate) fn apply_nested_seq_item_field_edit(
     src: &str,
     section_key: &str,
     item_index: usize,
-    seq_field: &str,
+    seq_path: &[String],
     nested_index: usize,
     sub_path: &[String],
     new_value: Option<&Value>,
 ) -> Result<String, String> {
+    let seq_label = seq_path.join(".");
     if let Some(section) = find_top_level_section(src, section_key) {
         if section.is_flow_sequence {
+            let [seq_field] = seq_path else {
+                return Err(format!(
+                    "nested flow section sequence '{seq_label}' requires fallback"
+                ));
+            };
             return edit_flow_section_nested_seq_item(
                 src,
                 &section,
@@ -353,6 +384,11 @@ pub(crate) fn apply_nested_seq_item_field_edit(
     let start_idx = item_span.start_line.saturating_sub(1);
     let end_idx = item_span.end_line.saturating_sub(1);
     if is_flow_mapping_item(&lines, start_idx) {
+        let [seq_field] = seq_path else {
+            return Err(format!(
+                "nested flow mapping sequence '{seq_label}' requires fallback"
+            ));
+        };
         return edit_flow_mapping_item_nested_seq(
             src,
             &lines,
@@ -365,19 +401,16 @@ pub(crate) fn apply_nested_seq_item_field_edit(
         );
     }
 
-    let entries = parse_mapping_entries(&lines, start_idx, end_idx);
-    let seq_entry = entries
-        .iter()
-        .find(|e| e.key == seq_field)
-        .ok_or_else(|| format!("nested sequence field '{seq_field}' not found"))?;
+    let seq_entry = find_nested_mapping_entry(&lines, start_idx, end_idx, seq_path)
+        .ok_or_else(|| format!("nested sequence field '{seq_label}' not found"))?;
     if seq_entry.is_flow_value {
         let eol = detect_line_ending(src);
-        let raw_val = extract_entry_value_text(&lines, seq_entry);
+        let raw_val = extract_entry_value_text(&lines, &seq_entry);
         let mut parsed: Vec<Value> = serde_yaml_ng::from_str(&raw_val)
-            .map_err(|e| format!("failed to parse flow sequence '{seq_field}': {e}"))?;
+            .map_err(|e| format!("failed to parse flow sequence '{seq_label}': {e}"))?;
         let item = parsed
             .get_mut(nested_index)
-            .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_field}'"))?;
+            .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_label}'"))?;
         apply_value_path(item, sub_path, new_value)?;
         let expected = Value::Sequence(parsed);
         let start = lines[seq_entry.key_line_idx].start + seq_entry.colon_byte_in_line + 1;
@@ -385,15 +418,15 @@ pub(crate) fn apply_nested_seq_item_field_edit(
         if let Some(updated) = edit_flow_scalar(src, range, sub_path, new_value, &expected) {
             return Ok(updated);
         }
-        return replace_entry_value(src, &lines, seq_entry, &expected, eol);
+        return replace_entry_value(src, &lines, &seq_entry, &expected, eol);
     }
     if seq_entry.key_line_idx >= seq_entry.end_line_idx {
-        return Err(format!("nested sequence '{seq_field}' is not a block sequence"));
+        return Err(format!("nested sequence '{seq_label}' is not a block sequence"));
     }
     let seq_items = parse_sequence_items(&lines, seq_entry.key_line_idx + 1, seq_entry.end_line_idx);
     let target = seq_items
         .get(nested_index)
-        .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_field}'"))?;
+        .ok_or_else(|| format!("nested sequence item #{nested_index} not found in '{seq_label}'"))?;
 
     edit_mapping_range(
         src,
@@ -405,14 +438,14 @@ pub(crate) fn apply_nested_seq_item_field_edit(
 }
 
 /// Surgically append a single item to an existing nested block sequence field (e.g. `partitions`,
-/// `ports`, `consumers`, `targets`, `path`) on an entity, preserving sibling items and comments.
-/// Returns `Ok(None)` if the sequence field is not currently a block sequence so the caller can
-/// fall back to replacing the field value.
+/// `ports`, `consumers`, `targets`, `path`, `ethernet.vlans`) on an entity, preserving sibling
+/// items and comments. Returns `Ok(None)` if the sequence field is not currently a block sequence
+/// so the caller can fall back to replacing the field value.
 pub(crate) fn try_append_nested_seq_item(
     src: &str,
     section_key: &str,
     item_index: usize,
-    seq_field: &str,
+    seq_path: &[String],
     new_item: &Value,
 ) -> Result<Option<String>, String> {
     if find_top_level_section(src, section_key).is_some_and(|s| s.is_flow_sequence) {
@@ -428,8 +461,7 @@ pub(crate) fn try_append_nested_seq_item(
     if is_flow_mapping_item(&lines, start_idx) {
         return Ok(None);
     }
-    let entries = parse_mapping_entries(&lines, start_idx, end_idx);
-    let Some(seq_entry) = entries.iter().find(|e| e.key == seq_field) else {
+    let Some(seq_entry) = find_nested_mapping_entry(&lines, start_idx, end_idx, seq_path) else {
         return Ok(None);
     };
     if seq_entry.is_flow_value || seq_entry.key_line_idx >= seq_entry.end_line_idx {
@@ -462,7 +494,7 @@ pub(crate) fn try_delete_nested_seq_item(
     src: &str,
     section_key: &str,
     item_index: usize,
-    seq_field: &str,
+    seq_path: &[String],
     nested_index: usize,
 ) -> Result<Option<String>, String> {
     if find_top_level_section(src, section_key).is_some_and(|s| s.is_flow_sequence) {
@@ -478,8 +510,7 @@ pub(crate) fn try_delete_nested_seq_item(
     if is_flow_mapping_item(&lines, start_idx) {
         return Ok(None);
     }
-    let entries = parse_mapping_entries(&lines, start_idx, end_idx);
-    let Some(seq_entry) = entries.iter().find(|e| e.key == seq_field) else {
+    let Some(seq_entry) = find_nested_mapping_entry(&lines, start_idx, end_idx, seq_path) else {
         return Ok(None);
     };
     if seq_entry.is_flow_value || seq_entry.key_line_idx >= seq_entry.end_line_idx {

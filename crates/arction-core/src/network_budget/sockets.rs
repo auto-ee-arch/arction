@@ -1,8 +1,8 @@
+use super::packing::SignalPackingIndex;
 use super::{BandwidthDemand, BandwidthLoad};
-use crate::addressing::segment_links_between;
 use crate::model::{LengthKind, Link, LoadedProject, PortNetworks, SocketConnection, SocketProtocol};
 use crate::problems::{Problem, Severity};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const ETH_MTU_BYTES: u64 = 1500;
 const IPV4_HEADER_BYTES: u64 = 20;
@@ -57,26 +57,34 @@ fn tcp_wire_bytes(pdu_len: u64, has_vlan: bool, overhead_factor: Option<f64>) ->
 pub(super) type ResourcePduEntries<'a> =
     BTreeMap<(&'a str, &'a str), Vec<(&'a str, BandwidthDemand)>>;
 
-enum SignalPacking<'a> {
-    Opaque {
-        pdus: BTreeSet<&'a str>,
-    },
-    Structured {
-        total_bits: u64,
-        elements: Vec<(u64, BTreeSet<&'a str>)>,
-    },
-}
-
 struct SocketPduCost<'a> {
     socket: &'a SocketConnection,
     unit_key: String,
-    demand: BandwidthDemand,
+    has_explicit_vlan: bool,
+    demand_untagged: BandwidthDemand,
+    demand_tagged: BandwidthDemand,
+}
+
+impl SocketPduCost<'_> {
+    fn demand(&self, route_has_vlan: bool) -> BandwidthDemand {
+        if self.has_explicit_vlan || route_has_vlan {
+            self.demand_tagged
+        } else {
+            self.demand_untagged
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct SocketPacking<'a> {
-    signals: BTreeMap<&'a str, SignalPacking<'a>>,
+    signals: SignalPackingIndex<'a>,
     by_pdu: BTreeMap<&'a str, Vec<SocketPduCost<'a>>>,
+}
+
+pub(super) struct SocketTopologyContext<'a> {
+    pub links: &'a BTreeMap<&'a str, &'a Link>,
+    pub bindings: &'a PortNetworks<'a>,
+    pub eth_links: &'a BTreeSet<&'a str>,
 }
 
 impl<'a> SocketPacking<'a> {
@@ -89,6 +97,7 @@ impl<'a> SocketPacking<'a> {
         if !project.manifest.supports_v2_packing() || project.socket_connections.is_empty() {
             return result;
         }
+        result.signals = SignalPackingIndex::build(project);
         let signals = project.signal_index();
         let pdus_by_id: BTreeMap<&'a str, &'a crate::model::Pdu> = project
             .pdus
@@ -99,8 +108,6 @@ impl<'a> SocketPacking<'a> {
         let mut pdu_rates: BTreeMap<&'a str, (f64, f64)> = BTreeMap::new();
         let mut pdu_var_demands: BTreeMap<&'a str, BandwidthDemand> = BTreeMap::new();
         let mut pdu_has_iface_vlan: BTreeMap<&'a str, bool> = BTreeMap::new();
-        let mut opaque_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
-        let mut element_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
 
         for p in &project.pdus {
             let pdu = &p.item;
@@ -115,17 +122,6 @@ impl<'a> SocketPacking<'a> {
                 let Some(target) = signals.resolve(m) else {
                     continue;
                 };
-                if let Some(element) = target.element {
-                    element_pdus
-                        .entry(element.id.as_str())
-                        .or_default()
-                        .insert(pdu.id.as_str());
-                } else {
-                    opaque_pdus
-                        .entry(target.signal.id.as_str())
-                        .or_default()
-                        .insert(pdu.id.as_str());
-                }
                 if target.signal.vlan_id.is_some() {
                     has_vlan = true;
                 }
@@ -151,34 +147,6 @@ impl<'a> SocketPacking<'a> {
             pdu_has_iface_vlan.insert(pdu.id.as_str(), has_vlan);
         }
 
-        for signal in &project.interfaces {
-            let s = &signal.item;
-            if !s.data_elements.is_empty() {
-                let total_bits: u64 = s.data_elements.iter().map(|e| e.length_bits).sum();
-                let elements = s
-                    .data_elements
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.length_bits,
-                            element_pdus.remove(e.id.as_str()).unwrap_or_default(),
-                        )
-                    })
-                    .collect();
-                result.signals.insert(
-                    s.id.as_str(),
-                    SignalPacking::Structured {
-                        total_bits,
-                        elements,
-                    },
-                );
-            } else if let Some(pdus) = opaque_pdus.remove(s.id.as_str()) {
-                result
-                    .signals
-                    .insert(s.id.as_str(), SignalPacking::Opaque { pdus });
-            }
-        }
-
         let frag_severity =
             crate::validator::rule_severity(project, "udp_fragmentation", Severity::Warning);
 
@@ -188,17 +156,23 @@ impl<'a> SocketPacking<'a> {
                 let Some(&pdu) = pdus_by_id.get(pdu_id.as_str()) else {
                     continue;
                 };
-                let has_vlan =
-                    sc.vlan_id.is_some() || pdu_has_iface_vlan.get(pdu.id.as_str()).copied().unwrap_or(false);
-
-                let demand = match pdu.length_kind {
-                    LengthKind::Variable => pdu_var_demands
+                let has_explicit_vlan = sc.vlan_id.is_some()
+                    || pdu_has_iface_vlan
                         .get(pdu.id.as_str())
                         .copied()
-                        .unwrap_or(BandwidthDemand {
-                            avg_mbps: 0.0,
-                            peak_mbps: 0.0,
-                        }),
+                        .unwrap_or(false);
+
+                let (demand_untagged, demand_tagged) = match pdu.length_kind {
+                    LengthKind::Variable => {
+                        let d = pdu_var_demands
+                            .get(pdu.id.as_str())
+                            .copied()
+                            .unwrap_or(BandwidthDemand {
+                                avg_mbps: 0.0,
+                                peak_mbps: 0.0,
+                            });
+                        (d, d)
+                    }
                     LengthKind::Fixed => {
                         let Some(len) = pdu.length_bytes.filter(|&n| n > 0) else {
                             continue;
@@ -207,9 +181,10 @@ impl<'a> SocketPacking<'a> {
                             .get(pdu.id.as_str())
                             .copied()
                             .unwrap_or((0.0, 0.0));
-                        let wire_bytes = match sc.protocol {
+                        let (bytes_untagged, bytes_tagged) = match sc.protocol {
                             SocketProtocol::Udp => {
-                                let (bytes, fragmented) = udp_wire_bytes(len, has_vlan);
+                                let (untagged, fragmented) = udp_wire_bytes(len, false);
+                                let (tagged, _) = udp_wire_bytes(len, true);
                                 if fragmented {
                                     if let Some(severity) = frag_severity {
                                         let datagram_bytes = len + UDP_HEADER_BYTES + IPV4_HEADER_BYTES;
@@ -226,30 +201,39 @@ impl<'a> SocketPacking<'a> {
                                         });
                                     }
                                 }
-                                bytes
+                                (untagged, tagged)
                             }
-                            SocketProtocol::Tcp => tcp_wire_bytes(
-                                len,
-                                has_vlan,
-                                sc.tcp.as_ref().and_then(|t| t.overhead_factor),
-                            ),
+                            SocketProtocol::Tcp => {
+                                let factor = sc.tcp.as_ref().and_then(|t| t.overhead_factor);
+                                (
+                                    tcp_wire_bytes(len, false, factor),
+                                    tcp_wire_bytes(len, true, factor),
+                                )
+                            }
                         };
-                        let avg_mbps = wire_bytes * 8.0 * avg_hz / 1_000_000.0;
-                        let peak_mbps = wire_bytes * 8.0 * peak_hz / 1_000_000.0;
-                        if !avg_mbps.is_finite() || !peak_mbps.is_finite() {
+                        let to_demand = |wire_bytes: f64| BandwidthDemand {
+                            avg_mbps: wire_bytes * 8.0 * avg_hz / 1_000_000.0,
+                            peak_mbps: wire_bytes * 8.0 * peak_hz / 1_000_000.0,
+                        };
+                        let d_untagged = to_demand(bytes_untagged);
+                        let d_tagged = to_demand(bytes_tagged);
+                        if !d_untagged.avg_mbps.is_finite()
+                            || !d_untagged.peak_mbps.is_finite()
+                            || !d_tagged.avg_mbps.is_finite()
+                            || !d_tagged.peak_mbps.is_finite()
+                        {
                             continue;
                         }
-                        BandwidthDemand {
-                            avg_mbps,
-                            peak_mbps,
-                        }
+                        (d_untagged, d_tagged)
                     }
                 };
 
                 result.by_pdu.entry(pdu.id.as_str()).or_default().push(SocketPduCost {
                     socket: sc,
                     unit_key: format!("{}:{}", sc.id, pdu.id),
-                    demand,
+                    has_explicit_vlan,
+                    demand_untagged,
+                    demand_tagged,
                 });
             }
         }
@@ -260,36 +244,40 @@ impl<'a> SocketPacking<'a> {
     pub fn plan_interface(
         &'a self,
         signal: &'a str,
+        route_vlan: Option<u16>,
         traversed_links: &BTreeSet<&'a str>,
         traversed_networks: &BTreeSet<&'a str>,
-        links: &BTreeMap<&'a str, &'a Link>,
-        bindings: &PortNetworks<'a>,
+        topo: &SocketTopologyContext<'a>,
     ) -> InterfaceSocketPlan<'a> {
         let mut plan = InterfaceSocketPlan::default();
-        let Some(packing) = self.signals.get(signal) else {
+        let pdu_ids = self.signals.pdu_ids(signal);
+        if pdu_ids.is_empty() {
             return plan;
-        };
-        let pdu_ids: BTreeSet<&'a str> = match packing {
-            SignalPacking::Opaque { pdus } => pdus.clone(),
-            SignalPacking::Structured { elements, .. } => {
-                elements.iter().flat_map(|(_, pdus)| pdus.iter().copied()).collect()
-            }
-        };
+        }
 
         for pdu_id in pdu_ids {
             let Some(entries) = self.by_pdu.get(pdu_id) else {
                 continue;
             };
             for entry in entries {
+                if let Some(net_id) = entry.socket.network.as_deref() {
+                    if !traversed_networks.contains(net_id) {
+                        continue;
+                    }
+                }
                 let mut seg_links: BTreeSet<&'a str> = BTreeSet::new();
                 for consumer in &entry.socket.consumers {
                     if let Some(path_links) = segment_links_between(
                         entry.socket.provider.node.as_str(),
                         consumer.node.as_str(),
                         traversed_links,
-                        links,
+                        topo.links,
                     ) {
-                        seg_links.extend(path_links);
+                        seg_links.extend(
+                            path_links
+                                .into_iter()
+                                .filter(|id| topo.eth_links.contains(id)),
+                        );
                     }
                 }
                 if seg_links.is_empty() {
@@ -297,8 +285,8 @@ impl<'a> SocketPacking<'a> {
                 }
                 let mut seg_nets: BTreeSet<&'a str> = BTreeSet::new();
                 for &link_id in &seg_links {
-                    if let Some(link) = links.get(link_id) {
-                        if let Some(net_id) = bindings.effective(link) {
+                    if let Some(link) = topo.links.get(link_id) {
+                        if let Some(net_id) = topo.bindings.effective(link) {
                             seg_nets.insert(net_id);
                         }
                     }
@@ -308,17 +296,18 @@ impl<'a> SocketPacking<'a> {
                         seg_nets.insert(net_id);
                     }
                 }
+                let demand = entry.demand(route_vlan.is_some());
                 for link_id in seg_links {
                     plan.link_entries
                         .entry((link_id, pdu_id))
                         .or_default()
-                        .push((entry.unit_key.as_str(), entry.demand));
+                        .push((entry.unit_key.as_str(), demand));
                 }
                 for net_id in seg_nets {
                     plan.network_entries
                         .entry((net_id, pdu_id))
                         .or_default()
-                        .push((entry.unit_key.as_str(), entry.demand));
+                        .push((entry.unit_key.as_str(), demand));
                 }
             }
         }
@@ -333,68 +322,15 @@ impl<'a> SocketPacking<'a> {
         estimate: BandwidthDemand,
         entries: &ResourcePduEntries<'_>,
     ) {
-        let Some(packing) = self.signals.get(signal) else {
-            load.estimated = true;
-            load.add(signal, estimate);
-            return;
-        };
-        match packing {
-            SignalPacking::Opaque { pdus } => {
-                let mut packed = false;
-                for &pdu in pdus {
-                    if let Some(items) = entries.get(&(resource_id, pdu)) {
-                        packed = true;
-                        for &(unit_key, demand) in items {
-                            load.add_socket(unit_key, demand);
-                        }
-                    }
-                }
-                if packed {
-                    load.interfaces.insert(signal.into());
-                } else {
-                    load.estimated = true;
-                    load.add(signal, estimate);
-                }
+        self.signals.charge(load, signal, estimate, |load, pdu| {
+            let Some(items) = entries.get(&(resource_id, pdu)) else {
+                return false;
+            };
+            for &(unit_key, demand) in items {
+                load.add_socket(unit_key, demand);
             }
-            SignalPacking::Structured {
-                total_bits,
-                elements,
-            } => {
-                let mut unpacked_bits = 0u64;
-                let mut any_packed = false;
-                for (bits, pdus) in elements {
-                    let mut element_packed = false;
-                    for &pdu in pdus {
-                        if let Some(items) = entries.get(&(resource_id, pdu)) {
-                            element_packed = true;
-                            any_packed = true;
-                            for &(unit_key, demand) in items {
-                                load.add_socket(unit_key, demand);
-                            }
-                        }
-                    }
-                    if !element_packed {
-                        unpacked_bits += *bits;
-                    }
-                }
-                if !any_packed {
-                    load.estimated = true;
-                    load.add(signal, estimate);
-                } else if unpacked_bits > 0 && *total_bits > 0 {
-                    let fraction = unpacked_bits as f64 / *total_bits as f64;
-                    load.estimated = true;
-                    load.add(
-                        signal,
-                        BandwidthDemand {
-                            avg_mbps: estimate.avg_mbps * fraction,
-                            peak_mbps: estimate.peak_mbps * fraction,
-                        },
-                    );
-                } else {
-                    load.interfaces.insert(signal.into());
-                }
-            }
-        }
+            true
+        });
     }
 }
 
@@ -402,4 +338,104 @@ impl<'a> SocketPacking<'a> {
 pub(super) struct InterfaceSocketPlan<'a> {
     pub network_entries: ResourcePduEntries<'a>,
     pub link_entries: ResourcePduEntries<'a>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SegVertex<'a> {
+    Node(&'a str),
+    Network(&'a str),
+}
+
+/// Find all traversed links lying on paths connecting `from_node` to `to_node` within
+/// `allowed_links`, supporting both point-to-point (`from_node -> to_node`) and shared-network
+/// (`from_node -> network`) links as well as parallel/redundant traversed paths.
+fn segment_links_between<'a>(
+    from_node: &'a str,
+    to_node: &'a str,
+    allowed_links: &BTreeSet<&'a str>,
+    links: &BTreeMap<&'a str, &'a Link>,
+) -> Option<BTreeSet<&'a str>> {
+    if from_node == to_node {
+        return Some(BTreeSet::new());
+    }
+    let mut adj: BTreeMap<SegVertex<'a>, Vec<(SegVertex<'a>, &'a str)>> = BTreeMap::new();
+    for &link_id in allowed_links {
+        let Some(link) = links.get(link_id) else {
+            continue;
+        };
+        let u = SegVertex::Node(link.from_node.as_str());
+        let v = if let Some(to) = link.to_node.as_deref() {
+            SegVertex::Node(to)
+        } else if let Some(net) = link.network.as_deref() {
+            SegVertex::Network(net)
+        } else {
+            continue;
+        };
+        if u == v {
+            continue;
+        }
+        adj.entry(u).or_default().push((v, link_id));
+        adj.entry(v).or_default().push((u, link_id));
+    }
+
+    let start = SegVertex::Node(from_node);
+    let target = SegVertex::Node(to_node);
+    if !adj.contains_key(&start) || !adj.contains_key(&target) {
+        return None;
+    }
+
+    // Prune dead-end branches (degree-1 vertices other than start/target) so unrelated consumer
+    // branches in `allowed_links` are excluded while preserving all parallel/redundant paths.
+    let mut degree: BTreeMap<SegVertex<'a>, usize> =
+        adj.iter().map(|(&v, edges)| (v, edges.len())).collect();
+    let mut removed_vertices: BTreeSet<SegVertex<'a>> = BTreeSet::new();
+    let mut removed_links: BTreeSet<&'a str> = BTreeSet::new();
+    let mut leaves: VecDeque<SegVertex<'a>> = degree
+        .iter()
+        .filter(|&(&v, &d)| v != start && v != target && d <= 1)
+        .map(|(&v, _)| v)
+        .collect();
+    while let Some(leaf) = leaves.pop_front() {
+        if !removed_vertices.insert(leaf) {
+            continue;
+        }
+        if let Some(edges) = adj.get(&leaf) {
+            for &(nbr, link_id) in edges {
+                if removed_links.insert(link_id) {
+                    if let Some(d) = degree.get_mut(&nbr) {
+                        *d = d.saturating_sub(1);
+                        if nbr != start && nbr != target && *d <= 1 && !removed_vertices.contains(&nbr)
+                        {
+                            leaves.push_back(nbr);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect edges in the remaining connected component containing both `start` and `target`.
+    let mut visited: BTreeSet<SegVertex<'a>> = BTreeSet::new();
+    let mut queue: VecDeque<SegVertex<'a>> = VecDeque::new();
+    let mut component_links: BTreeSet<&'a str> = BTreeSet::new();
+    visited.insert(start);
+    queue.push_back(start);
+    while let Some(curr) = queue.pop_front() {
+        if let Some(edges) = adj.get(&curr) {
+            for &(nbr, link_id) in edges {
+                if removed_links.contains(link_id) || removed_vertices.contains(&nbr) {
+                    continue;
+                }
+                component_links.insert(link_id);
+                if visited.insert(nbr) {
+                    queue.push_back(nbr);
+                }
+            }
+        }
+    }
+    if visited.contains(&target) {
+        Some(component_links)
+    } else {
+        None
+    }
 }

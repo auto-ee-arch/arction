@@ -1,6 +1,6 @@
 import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
 import { boundNetwork, vlanLabel } from "./vlan";
-import { resolveEntityOwner } from "./search";
+import { resolveEntityOwner, resolveSocketDomain } from "./search";
 import {
   getProblemStatus,
   getNonModePowerProblemStatus,
@@ -164,7 +164,6 @@ function resolveInspectedEntity(
   const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
   if (socket) {
     const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;
-    const firstPdu = socket.pdus[0] ? bundle.model.pdus?.find(p => p.id === socket.pdus[0]) : undefined;
     const vlan = socket.vlan_id != null
       ? net?.ethernet?.vlans.find(v => v.id === socket.vlan_id)
       : undefined;
@@ -202,7 +201,7 @@ function resolveInspectedEntity(
       name: socket.name,
       kindLabel: "SocketConnection",
       layer: "communication",
-      domain: net?.domain ?? firstPdu?.domain ?? undefined,
+      domain: resolveSocketDomain(socket, bundle),
       owner: resolveEntityOwner(socket, bundle),
       sourceFile: sourceLocation(socket.source_file, socket.source_span),
       status: problemStatus,

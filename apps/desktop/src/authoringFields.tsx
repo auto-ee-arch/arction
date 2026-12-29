@@ -6,6 +6,7 @@ import {
   parseSocketConsumers,
   parseSocketEndpoint,
   socketPortPermissions,
+  type SocketLiveHints,
 } from "./SocketEndpoints";
 import {
   DataElementFields,
@@ -46,6 +47,7 @@ export interface Field {
   scope?: "network" | "port" | "link";
   networkId?: string;
   error?: string;
+  socketHints?: SocketLiveHints;
   editor?:
     | "slots"
     | "data_elements"
@@ -116,7 +118,6 @@ const HUMAN_FIELD_LABELS: Readonly<Record<string, string>> = {
   priority: "Priority (PCP)",
   pdus: "PDUs",
   provider: "Provider Endpoint",
-  consumers_ep: "Consumer Endpoints",
   role: "TCP Role",
   connection: "TCP Connection",
 };
@@ -440,6 +441,7 @@ export function fieldsFor(
           editor: "socket_provider",
           required: true,
           error: liveHints.errors[0],
+          socketHints: liveHints,
         }),
         field("consumers", "text", { editor: "socket_consumers", required: true }),
         ...(values.protocol === "tcp"
@@ -536,6 +538,12 @@ export function changeValue(values: Values, key: string, value: string, model: P
   const next = { ...values, [key]: value };
   if (key === "pdu") next.length_bytes = String(model.model.pdus?.find(p => p.id === value)?.length_bytes ?? "");
   if (key === "fd" && value === "false") next.brs = "false";
+  if (key === "network" && "protocol" in values && next.vlan_id) {
+    const vlans = model.model.networks.find(n => n.id === value)?.ethernet?.vlans;
+    if (vlans && vlans.length > 0 && !vlans.some(v => String(v.id) === next.vlan_id)) {
+      next.vlan_id = "";
+    }
+  }
   if (key === "network" && "pdu" in values) {
     const tech = model.model.networks.find(n => n.id === value)?.technology;
     next.publisher ??= next.transmitter;
@@ -794,7 +802,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, socketHints }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -810,7 +818,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
     }
     if (editor === "socket_provider" && model) {
       const { providerDynamic } = socketPortPermissions(values.protocol ?? "udp", values["tcp.role"]);
-      const hints = computeSocketLiveHints(model, values, !model.model.socket_connections?.some((s) => s.id === values.id));
+      const hints = socketHints ?? computeSocketLiveHints(model, values, !model.model.socket_connections?.some((s) => s.id === values.id));
       return (
         <SocketProviderField
           key={key}

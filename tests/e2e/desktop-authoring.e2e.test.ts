@@ -1640,4 +1640,183 @@ frames:
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it("authors Ethernet VLAN subnets and SocketConnections with live conflict hints and minimal-diff YAML write-back", async () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-sockets-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      copyDirRecursive(fixtureRoot, tmpRepo);
+      fs.writeFileSync(
+        path.join(tmpRepo, "arction.yaml"),
+        "schema_version: 2\nproject:\n  id: minimal-zonal-v2\n  name: Minimal Zonal v2\n",
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "logical/adas.yaml"),
+        [
+          "functions:",
+          "  - id: fn-perception",
+          "    name: Perception",
+          "    domain: domain-adas",
+          "  - id: fn-planning",
+          "    name: Planning",
+          "    domain: domain-adas",
+          "interfaces:",
+          "  - id: if-objects",
+          "    name: Detected Objects",
+          "    kind: signal",
+          "    domain: domain-adas",
+          "    producer: fn-perception",
+          "    consumers: [fn-planning]",
+          "    vlan_id: 10",
+          "    payload_bytes: 64",
+          "    rate_hz: 10.0",
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "physical/nodes/compute.yaml"),
+        [
+          "nodes:",
+          "  - id: node-ccu",
+          "    name: Central Compute Unit",
+          "    kind: ecu",
+          "    domain: domain-platform",
+          "    voltage_v: 12.0",
+          "    partitions:",
+          "      - id: part-soc",
+          "        name: Application SoC",
+          "  - id: node-front-radar",
+          "    name: Front Radar",
+          "    kind: sensor",
+          "    domain: domain-adas",
+          "    voltage_v: 12.0",
+          "",
+        ].join("\n"),
+      );
+      fs.writeFileSync(
+        path.join(tmpRepo, "allocations/compute.yaml"),
+        [
+          "function_allocations:",
+          "  - id: alloc-perception",
+          "    function: fn-perception",
+          "    node: node-front-radar",
+          "    domain: domain-adas",
+          "  - id: alloc-planning",
+          "    function: fn-planning",
+          "    node: node-ccu",
+          "    partition: part-soc",
+          "    domain: domain-adas",
+          "",
+        ].join("\n"),
+      );
+      const netPath = path.join(tmpRepo, "physical/networks/backbone.yaml");
+      fs.writeFileSync(
+        netPath,
+        [
+          "# Ethernet backbone comment",
+          "networks:",
+          "  - id: net-eth-backbone",
+          "    name: Ethernet Backbone",
+          "    technology: ethernet",
+          "    topology: switched",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "    ethernet:",
+          "      vlans:",
+          "        - id: 10",
+          "          name: ADAS # keep vlan comment",
+          "links:",
+          "  - id: link-ccu-eth",
+          "    name: CCU Ethernet Link",
+          "    from_node: node-ccu",
+          "    network: net-eth-backbone",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "  - id: link-radar-eth",
+          "    name: Radar Ethernet Link",
+          "    from_node: node-front-radar",
+          "    network: net-eth-backbone",
+          "    max_bandwidth_mbps: 1000",
+          "    domain: domain-platform",
+          "",
+        ].join("\n"),
+      );
+      fs.mkdirSync(path.join(tmpRepo, "communication"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpRepo, "communication/sockets.yaml"),
+        [
+          "pdus:",
+          "  - id: pdu-objects",
+          "    name: Detected Objects PDU",
+          "    length_kind: fixed",
+          "    length_bytes: 64",
+          "    mappings:",
+          "      - {interface: if-objects, start_bit: 0, byte_order: little_endian}",
+          "",
+        ].join("\n"),
+      );
+      commitBaseline(tmpRepo);
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Minimal Zonal v2" }).waitFor();
+
+      // 1) Edit ethernet.vlans[].subnet with minimal-diff comment preservation
+      await page
+        .getByTestId("search-results")
+        .getByRole("button", { name: /Ethernet Backbone/i })
+        .click();
+      const form = page.getByTestId("entity-authoring-form");
+      await form.getByLabel("VLAN 1 Subnet (CIDR)").fill("10.10.0.0/24");
+      await form.getByRole("button", { name: "Save Changes" }).click();
+      await form.getByText("Saved minimal YAML diff.").waitFor();
+      const updatedNetYaml = fs.readFileSync(netPath, "utf-8");
+      expect(updatedNetYaml).toContain("# Ethernet backbone comment");
+      expect(updatedNetYaml).toContain("# keep vlan comment");
+      expect(updatedNetYaml).toContain("subnet: 10.10.0.0/24");
+      expect(updatedNetYaml).not.toContain("queues: []");
+
+      // 2) Author SocketConnection with live subnet violation hint, then fix and save
+      await page.getByRole("tab", { name: "Communication Matrix" }).click();
+      await page.getByRole("button", { name: "+ Add SocketConnection" }).click();
+      const dialog = page.getByRole("dialog", { name: "Create SocketConnection" });
+      await dialog.getByLabel("ID", { exact: true }).fill("sock-objects-udp");
+      await dialog.getByLabel("Name", { exact: true }).fill("Objects UDP");
+      await dialog.getByLabel("Provider Node").selectOption("node-front-radar");
+      await dialog.getByLabel("Provider IP").fill("10.99.0.20");
+      await dialog.getByRole("alert").filter({ hasText: /outside VLAN 10 subnet/i }).waitFor();
+
+      await dialog.getByLabel("Provider IP").fill("10.10.0.20");
+      await dialog.getByLabel("Consumer 1 Node").selectOption("node-ccu");
+      await dialog.getByLabel("Consumer 1 IP").fill("10.10.0.10");
+      await dialog.getByLabel("Consumer 1 Port").fill("5000");
+      await dialog.getByRole("button", { name: "Create", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+
+      // Verify Socket (UDP/TCP) tab displays the new SocketConnection and arction-cli check passes
+      await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
+      const table = page.getByRole("table", { name: "SocketConnections" });
+      await table.getByRole("row", { name: /Objects UDP/ }).waitFor();
+
+      const checkReport = JSON.parse(
+        execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
+      ) as { summary: { errors: number } };
+      expect(checkReport.summary.errors).toBe(0);
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

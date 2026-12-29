@@ -5,8 +5,9 @@ import { planRoute } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
-  SearchableEntityKind,
   PagesModelBundle,
+  SearchableEntityKind,
+  SocketEndpoint,
 } from "@arction/ui";
 import {
   Fields,
@@ -81,17 +82,17 @@ const deletable = new Set<SearchableEntityKind>([
   "InterfaceRoute",
 ]);
 
-function asValues(item: object, version?: number): Values {
+function asValues(item: object, version?: number, kind?: SearchableEntityKind): Values {
   const values: Values = {};
   function visit(obj: object, prefix: string) {
     for (const [key, value] of Object.entries(obj)) {
       if (value == null || key === "ports" || key === "partitions" || key === "source_span") continue;
       if (key === "mappings" || key === "data_elements") values[key] = packingDraft(value);
       else if (key === "slots" && Array.isArray(value)) values[key] = encodeSlots(value);
-      else if (key === "provider" && typeof value === "object" && "l4_port" in value) {
-        values[key] = encodeEndpoint(value as import("@arction/ui").SocketEndpoint);
-      } else if (key === "consumers" && Array.isArray(value) && value.every((v) => typeof v === "object" && v !== null && "l4_port" in v)) {
-        values[key] = encodeConsumers(value as import("@arction/ui").SocketEndpoint[]);
+      else if (kind === "SocketConnection" && key === "provider" && typeof value === "object") {
+        values[key] = encodeEndpoint(value as SocketEndpoint);
+      } else if (kind === "SocketConnection" && key === "consumers" && Array.isArray(value)) {
+        values[key] = encodeConsumers(value as SocketEndpoint[]);
       }
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
@@ -194,7 +195,11 @@ export function EntityAuthoringForm({
   const initial = useMemo(() => ({
     values: entity?.kind === "DataElement"
       ? { data_elements: packingDraft([entity.item]) }
-      : asValues(inherited ? { ...entity.item, network: null } : entity?.item ?? {}, model.schema_version),
+      : asValues(
+          inherited ? { ...entity.item, network: null } : entity?.item ?? {},
+          model.schema_version,
+          entity?.kind,
+        ),
     ports: entity?.kind === "Node" && "ports" in entity.item
       ? (entity.item.ports ?? []).map((p) => normalizePortValues(asValues(p)))
       : [],

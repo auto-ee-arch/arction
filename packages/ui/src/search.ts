@@ -75,6 +75,15 @@ export function matchesScope(
   return true;
 }
 
+export function resolveSocketDomain(
+  sc: { network?: string | null; pdus: string[] },
+  bundle: PagesModelBundle,
+): string | undefined {
+  const network = sc.network ? bundle.model.networks.find((n) => n.id === sc.network) : undefined;
+  const firstPdu = sc.pdus[0] ? bundle.model.pdus?.find((p) => p.id === sc.pdus[0]) : undefined;
+  return network?.domain ?? firstPdu?.domain ?? undefined;
+}
+
 export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
   const entries: IndexedEntity[] = [];
 
@@ -144,8 +153,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
   }
   for (const sc of bundle.model.socket_connections ?? []) {
     const network = sc.network ? bundle.model.networks.find(n => n.id === sc.network) : undefined;
-    const firstPdu = sc.pdus[0] ? bundle.model.pdus?.find(p => p.id === sc.pdus[0]) : undefined;
-    const domain = network?.domain ?? firstPdu?.domain ?? undefined;
+    const domain = resolveSocketDomain(sc, bundle);
     const endpoints = [sc.provider, ...sc.consumers];
     push(
       {

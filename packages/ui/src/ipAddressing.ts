@@ -4,13 +4,7 @@ export interface ParsedIpv4 {
   normalized: string;
 }
 
-export interface ParsedIpv6 {
-  version: 6;
-  value: bigint;
-  normalized: string;
-}
-
-export type ParsedIp = ParsedIpv4 | ParsedIpv6;
+export type ParsedIp = ParsedIpv4;
 
 export interface ParsedCidr {
   ip: ParsedIp;
@@ -30,57 +24,17 @@ export function parseIpv4(raw: string): ParsedIpv4 | null {
   return { version: 4, value, normalized: parts.map((p) => Number(p)).join(".") };
 }
 
-export function parseIpv6(raw: string): ParsedIpv6 | null {
-  if (!raw.includes(":") || raw.includes(":::") || /\s/.test(raw)) return null;
-  const halves = raw.split("::");
-  if (halves.length > 2) return null;
-  const parseSide = (side: string): number[] | null => {
-    if (!side) return [];
-    const groups = side.split(":");
-    const out: number[] = [];
-    for (const g of groups) {
-      if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return null;
-      out.push(parseInt(g, 16));
-    }
-    return out;
-  };
-  const left = parseSide(halves[0]);
-  const right = halves.length === 2 ? parseSide(halves[1]) : [];
-  if (!left || !right) return null;
-  let full: number[];
-  if (halves.length === 2) {
-    const missing = 8 - (left.length + right.length);
-    if (missing < 1) return null;
-    full = [...left, ...Array<number>(missing).fill(0), ...right];
-  } else {
-    if (left.length !== 8) return null;
-    full = left;
-  }
-  let value = 0n;
-  for (const group of full) {
-    value = (value << 16n) | BigInt(group);
-  }
-  return {
-    version: 6,
-    value,
-    normalized: full.map((g) => g.toString(16)).join(":"),
-  };
-}
-
 export function parseIp(raw: string): ParsedIp | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed !== raw) return null;
-  return parseIpv4(trimmed) ?? parseIpv6(trimmed);
+  return parseIpv4(trimmed);
 }
 
 export function isMulticastIp(raw: string): boolean {
   const ip = parseIp(raw.trim());
   if (!ip) return false;
-  if (ip.version === 4) {
-    const firstOctet = ip.value >>> 24;
-    return firstOctet >= 224 && firstOctet <= 239;
-  }
-  return (ip.value >> 120n) === 0xffn;
+  const firstOctet = ip.value >>> 24;
+  return firstOctet >= 224 && firstOctet <= 239;
 }
 
 export function parseCidr(raw: string): ParsedCidr | null {
@@ -94,8 +48,7 @@ export function parseCidr(raw: string): ParsedCidr | null {
   const ip = parseIp(ipStr);
   if (!ip) return null;
   const prefixLen = Number(prefixStr);
-  const max = ip.version === 4 ? 32 : 128;
-  if (!Number.isInteger(prefixLen) || prefixLen < 0 || prefixLen > max) return null;
+  if (!Number.isInteger(prefixLen) || prefixLen < 0 || prefixLen > 32) return null;
   return { ip, prefixLen };
 }
 
@@ -103,15 +56,7 @@ export function cidrContainsIp(cidrRaw: string, ipRaw: string): boolean | null {
   const cidr = parseCidr(cidrRaw.trim());
   const target = parseIp(ipRaw.trim());
   if (!cidr || !target) return null;
-  if (cidr.ip.version !== target.version) return false;
   if (cidr.prefixLen === 0) return true;
-  if (cidr.ip.version === 4 && target.version === 4) {
-    const mask = (0xffffffff << (32 - cidr.prefixLen)) >>> 0;
-    return ((cidr.ip.value & mask) >>> 0) === ((target.value & mask) >>> 0);
-  }
-  if (cidr.ip.version === 6 && target.version === 6) {
-    const shift = BigInt(128 - cidr.prefixLen);
-    return (cidr.ip.value >> shift) === (target.value >> shift);
-  }
-  return false;
+  const mask = (0xffffffff << (32 - cidr.prefixLen)) >>> 0;
+  return ((cidr.ip.value & mask) >>> 0) === ((target.value & mask) >>> 0);
 }

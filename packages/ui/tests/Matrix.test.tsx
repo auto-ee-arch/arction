@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { ArctionShell } from "../src/index";
+import { ArctionShell, parseCidr, parseIp } from "../src/index";
 import { createFixtureBundle } from "./fixtureModel";
 
 afterEach(cleanup);
@@ -275,9 +275,14 @@ it("renders the Socket (UDP/TCP) tab with dynamic, multicast, TCP metadata, filt
   };
 
   render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
-  fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+  // Clicking a SocketConnection Problem in Budget Dashboard auto-switches to the Socket (UDP/TCP) tab.
+  const problemBtn = within(screen.getByTestId("problems-section")).getByRole("button", {
+    name: /udp_fragmentation/i,
+  });
+  fireEvent.click(problemBtn);
+  expect(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }).getAttribute("aria-selected")).toBe("true");
 
-  const table = screen.getByRole("table", { name: "Socket Connections" });
+  const table = screen.getByRole("table", { name: "SocketConnections" });
   const headers = within(table)
     .getAllByRole("columnheader")
     .map((h) => h.textContent ?? "");
@@ -327,4 +332,9 @@ it("renders the Socket (UDP/TCP) tab with dynamic, multicast, TCP metadata, filt
   const yamlPane = screen.getByTestId("readonly-yaml-pane");
   expect(yamlPane.textContent).toContain("- id: sock-cam-mcast");
   expect(yamlPane.querySelector('[data-line="3"]')?.getAttribute("data-highlighted")).toBe("true");
+
+  // IPv4-only addressing helper parity with arction-core
+  expect(parseIp("10.10.0.10")?.normalized).toBe("10.10.0.10");
+  expect(parseIp("fd00::1")).toBeNull();
+  expect(parseCidr("fd00::/64")).toBeNull();
 });

@@ -1,3 +1,4 @@
+use super::packing::SignalPackingIndex;
 use super::{BandwidthDemand, BandwidthLoad};
 use crate::model::{Frame, FrameFields, IdFormat, LoadedProject, Network, SendType};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,19 +33,9 @@ fn can_bits(network: &Network, frame: &Frame, extended: bool, fd: bool, brs: boo
     (slow + fast) as f64
 }
 
-enum SignalPacking<'a> {
-    Opaque {
-        pdus: BTreeSet<&'a str>,
-    },
-    Structured {
-        total_bits: u64,
-        elements: Vec<(u64, BTreeSet<&'a str>)>,
-    },
-}
-
 #[derive(Default)]
 pub(super) struct Packing<'a> {
-    signals: BTreeMap<&'a str, SignalPacking<'a>>,
+    signals: SignalPackingIndex<'a>,
     costs: BTreeMap<(&'a str, &'a str), (&'a str, BandwidthDemand)>,
     all_frames: Vec<(&'a str, &'a str, BandwidthDemand)>,
 }
@@ -55,6 +46,7 @@ impl<'a> Packing<'a> {
         if project.frames.is_empty() {
             return result;
         }
+        result.signals = SignalPackingIndex::build(project);
         let signals = project.signal_index();
         let networks: BTreeMap<_, _> = project
             .networks
@@ -62,57 +54,17 @@ impl<'a> Packing<'a> {
             .map(|n| (&n.item.id, &n.item))
             .collect();
         let mut rates = BTreeMap::new();
-        let mut opaque_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
-        let mut element_pdus: BTreeMap<&'a str, BTreeSet<&'a str>> = BTreeMap::new();
         for p in &project.pdus {
             let mut avg_hz = 0f64;
             let mut peak_hz = 0f64;
             for m in &p.item.mappings {
                 if let Some(target) = signals.resolve(m) {
-                    if let Some(element) = target.element {
-                        element_pdus
-                            .entry(element.id.as_str())
-                            .or_default()
-                            .insert(p.item.id.as_str());
-                    } else {
-                        opaque_pdus
-                            .entry(target.signal.id.as_str())
-                            .or_default()
-                            .insert(p.item.id.as_str());
-                    }
                     let (sig_avg, sig_peak) = target.signal.pdu_rate_hz(p.item.length_bytes);
                     avg_hz = avg_hz.max(sig_avg);
                     peak_hz = peak_hz.max(sig_peak);
                 }
             }
             rates.insert(&p.item.id, (avg_hz, peak_hz));
-        }
-        for signal in &project.interfaces {
-            let s = &signal.item;
-            if !s.data_elements.is_empty() {
-                let total_bits: u64 = s.data_elements.iter().map(|e| e.length_bits).sum();
-                let elements = s
-                    .data_elements
-                    .iter()
-                    .map(|e| {
-                        (
-                            e.length_bits,
-                            element_pdus.remove(e.id.as_str()).unwrap_or_default(),
-                        )
-                    })
-                    .collect();
-                result.signals.insert(
-                    s.id.as_str(),
-                    SignalPacking::Structured {
-                        total_bits,
-                        elements,
-                    },
-                );
-            } else if let Some(pdus) = opaque_pdus.remove(s.id.as_str()) {
-                result
-                    .signals
-                    .insert(s.id.as_str(), SignalPacking::Opaque { pdus });
-            }
         }
         let mut lin_rates = BTreeMap::new();
         for table in &project.schedule_tables {
@@ -189,64 +141,14 @@ impl<'a> Packing<'a> {
         signal: &str,
         estimate: BandwidthDemand,
     ) {
-        let Some(packing) = self.signals.get(signal) else {
-            load.estimated = true;
-            load.add(signal, estimate);
-            return;
-        };
-        match packing {
-            SignalPacking::Opaque { pdus } => {
-                let mut framed = false;
-                for &pdu in pdus {
-                    if let Some(&(frame, demand)) = self.costs.get(&(network, pdu)) {
-                        framed = true;
-                        load.add_frame(frame, demand);
-                    }
-                }
-                if framed {
-                    load.interfaces.insert(signal.into());
-                } else {
-                    load.estimated = true;
-                    load.add(signal, estimate);
-                }
+        self.signals.charge(load, signal, estimate, |load, pdu| {
+            if let Some(&(frame, demand)) = self.costs.get(&(network, pdu)) {
+                load.add_frame(frame, demand);
+                true
+            } else {
+                false
             }
-            SignalPacking::Structured {
-                total_bits,
-                elements,
-            } => {
-                let mut unframed_bits = 0u64;
-                let mut any_framed = false;
-                for (bits, pdus) in elements {
-                    let mut element_framed = false;
-                    for &pdu in pdus {
-                        if let Some(&(frame, demand)) = self.costs.get(&(network, pdu)) {
-                            element_framed = true;
-                            any_framed = true;
-                            load.add_frame(frame, demand);
-                        }
-                    }
-                    if !element_framed {
-                        unframed_bits += *bits;
-                    }
-                }
-                if !any_framed {
-                    load.estimated = true;
-                    load.add(signal, estimate);
-                } else if unframed_bits > 0 && *total_bits > 0 {
-                    let fraction = unframed_bits as f64 / *total_bits as f64;
-                    load.estimated = true;
-                    load.add(
-                        signal,
-                        BandwidthDemand {
-                            avg_mbps: estimate.avg_mbps * fraction,
-                            peak_mbps: estimate.peak_mbps * fraction,
-                        },
-                    );
-                } else {
-                    load.interfaces.insert(signal.into());
-                }
-            }
-        }
+        });
     }
 
     pub fn charge_network_frames(&self, network_loads: &mut BTreeMap<String, BandwidthLoad>) {

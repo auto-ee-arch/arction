@@ -1,4 +1,5 @@
 mod frames;
+mod packing;
 mod sockets;
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
@@ -249,20 +250,24 @@ impl<'a> TopologyGraph<'a> {
         from_node: &'a str,
         to_node: &'a str,
         wires: &BTreeMap<&str, WireVlans>,
+        eth_links: &BTreeSet<&str>,
         vlan_id: Option<u16>,
     ) -> bool {
         if let Some(vid) = vlan_id {
             return !matches!(
-                self.shortest_path(from_node, to_node, |id| wires[id].permits(Some(vid)))
-                    .1,
+                self.shortest_path(from_node, to_node, |id| {
+                    eth_links.contains(id) && wires[id].permits(Some(vid))
+                })
+                .1,
                 PathResult::Unreachable
             );
         }
         let candidates: BTreeSet<Option<u16>> = std::iter::once(None)
             .chain(
                 wires
-                    .values()
-                    .filter_map(|w| w.allowed.as_ref())
+                    .iter()
+                    .filter(|(id, _)| eth_links.contains(*id))
+                    .filter_map(|(_, w)| w.allowed.as_ref())
                     .flatten()
                     .copied()
                     .map(Some),
@@ -270,8 +275,10 @@ impl<'a> TopologyGraph<'a> {
             .collect();
         candidates.into_iter().any(|vid| {
             !matches!(
-                self.shortest_path(from_node, to_node, |id| wires[id].permits(vid))
-                    .1,
+                self.shortest_path(from_node, to_node, |id| {
+                    eth_links.contains(id) && wires[id].permits(vid)
+                })
+                .1,
                 PathResult::Unreachable
             )
         })
@@ -800,10 +807,45 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         })
         .collect();
     let mut wires = BTreeMap::new();
+    let mut eth_links: BTreeSet<&str> = BTreeSet::new();
+    let port_tech: BTreeMap<(&String, &String), bool> = project
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.item.ports.iter().map(move |p| {
+                let is_eth = p.ethernet.is_some()
+                    || p.technology
+                        .as_deref()
+                        .is_some_and(crate::model::is_ethernet);
+                ((&node.item.id, &p.id), is_eth)
+            })
+        })
+        .collect();
     let bindings = project.port_networks();
     for (&id, link) in &links {
+        let eff_net = bindings.effective(link);
+        let is_eth_link = match eff_net {
+            Some(net_id) => networks.contains_key(net_id),
+            None => {
+                let from_eth = link
+                    .from_port
+                    .as_ref()
+                    .and_then(|p| port_tech.get(&(&link.from_node, p)).copied())
+                    .unwrap_or(false);
+                let to_eth = link
+                    .to_node
+                    .as_ref()
+                    .zip(link.to_port.as_ref())
+                    .and_then(|key| port_tech.get(&key).copied())
+                    .unwrap_or(false);
+                link.ethernet.is_some() || from_eth || to_eth
+            }
+        };
+        if is_eth_link {
+            eth_links.insert(id);
+        }
         let mut wire = WireVlans::default();
-        if let Some(net) = bindings.effective(link).and_then(|id| networks.get(id)) {
+        if let Some(net) = eff_net.and_then(|id| networks.get(id)) {
             if let Some(eth) = net.filter(|eth| !eth.vlans.is_empty()) {
                 wire.restrict(eth.vlans.iter().map(|v| v.id));
             } else {
@@ -1168,12 +1210,17 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             traversed_networks = nets;
             traversed_links = links;
         }
+        let socket_topo = sockets::SocketTopologyContext {
+            links: &links,
+            bindings: &bindings,
+            eth_links: &eth_links,
+        };
         let socket_plan = socket_packing.plan_interface(
             &iface.item.id,
+            vlan_id,
             &traversed_links,
             &traversed_networks,
-            &links,
-            &bindings,
+            &socket_topo,
         );
         for net_id in &traversed_networks {
             if let Some(load) = network_loads.get_mut(*net_id) {
@@ -1231,7 +1278,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             project,
             &subjects,
             &routes,
-            |from, to, vid| graph.has_vlan_path(from, to, &wires, vid),
+            |from, to, vid| graph.has_vlan_path(from, to, &wires, &eth_links, vid),
             &mut problems,
         );
     }

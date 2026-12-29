@@ -939,7 +939,7 @@ nodes:
           await page.getByRole("tab", { name: "Communication Matrix" }).click();
           await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
 
-          const table = page.getByRole("table", { name: "Socket Connections" });
+          const table = page.getByRole("table", { name: "SocketConnections" });
           await table.waitFor();
           const headers = await table.getByRole("columnheader").allTextContents();
           expect(headers.some((h) => /segment/i.test(h))).toBe(false);

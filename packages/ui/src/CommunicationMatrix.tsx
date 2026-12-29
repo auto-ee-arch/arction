@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import { isMulticastIp } from "./ipAddressing";
 import type { IndexedEntity } from "./search";
@@ -52,6 +52,28 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
   const ids = new Set(visible.map((e) => e.id));
   const [tab, setTab] = useState<MatrixTab>("can");
   const [network, setNetwork] = useState("");
+  useEffect(() => {
+    if (!selected) return;
+    const matchedSocket = model.socket_connections?.find((sc) => sc.id === selected);
+    if (matchedSocket) {
+      setTab("socket");
+      if (network && matchedSocket.network && matchedSocket.network !== network) {
+        setNetwork("");
+      }
+      return;
+    }
+    const matchedFrame = model.frames?.find((f) => f.id === selected);
+    if (matchedFrame) {
+      setTab("frame_id" in matchedFrame ? "lin" : "can");
+      if (network && matchedFrame.network !== network) setNetwork("");
+      return;
+    }
+    const matchedSchedule = model.schedule_tables?.find((st) => st.id === selected);
+    if (matchedSchedule) {
+      setTab("lin");
+      if (network && matchedSchedule.network !== network) setNetwork("");
+    }
+  }, [selected, model.socket_connections, model.frames, model.schedule_tables]);
   const lin = tab === "lin";
   const networks = model.networks.filter((n) =>
     tab === "socket" ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
@@ -299,7 +321,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
       <div className="arction-matrix-scroll">
         {tab === "socket" ? (
           <>
-            <table aria-label="Socket Connections">
+            <table aria-label="SocketConnections">
               <thead>
                 <tr>
                   {[

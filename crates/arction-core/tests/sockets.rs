@@ -322,6 +322,63 @@ socket_connections:
         "{:?}",
         report.problems
     );
+
+    // Positive check: same Node (node-ccu) may use distinct unicast IPs on VLAN 10 vs VLAN 20.
+    let multi_vlan_comm = format!(
+        r#"{BASE_PDUS}
+  - id: pdu-hmi
+    name: HMI Status
+    length_kind: fixed
+    length_bytes: 32
+    mappings:
+      - {{interface: if-hmi-status, start_bit: 0, byte_order: little_endian}}
+socket_connections:
+  - id: sock-v10
+    name: VLAN 10 Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
+  - id: sock-v20
+    name: VLAN 20 Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 20
+    pdus: [pdu-hmi]
+    provider: {{node: node-ccu, ip: 10.20.0.10, l4_port: dynamic}}
+    consumers:
+      - {{node: node-hmi, ip: 10.20.0.30, l4_port: 5002}}
+"#
+    );
+    let ok_dir = eth_project(2, "", DEFAULT_NETWORKS, &multi_vlan_comm);
+    let logical_path = ok_dir.path().join("logical/adas.yaml");
+    // Insert fn-hmi under functions and if-hmi-status under interfaces
+    let logical = fs::read_to_string(&logical_path)
+        .unwrap()
+        .replace(
+            "interfaces:\n",
+            "  - {id: fn-hmi, name: HMI Display, domain: domain-platform}\ninterfaces:\n",
+        )
+        + r#"  - id: if-hmi-status
+    name: HMI Status
+    kind: signal
+    domain: domain-platform
+    producer: fn-plan
+    consumers: [fn-hmi]
+    vlan_id: 20
+    payload_bytes: 32
+    rate_hz: 10.0
+"#;
+    fs::write(&logical_path, logical).unwrap();
+    let alloc_path = ok_dir.path().join("allocations/alloc.yaml");
+    let mut alloc = fs::read_to_string(&alloc_path).unwrap();
+    alloc.push_str("  - {id: alloc-hmi, function: fn-hmi, node: node-hmi, domain: domain-platform}\n");
+    fs::write(&alloc_path, alloc).unwrap();
+    let ok_report = check_project(ok_dir.path());
+    assert_eq!(ok_report.summary.errors, 0, "{:?}", ok_report.problems);
 }
 
 #[test]
@@ -806,4 +863,433 @@ socket_connections:
     let after_delete = fs::read_to_string(dir.path().join("communication/sockets.yaml")).unwrap();
     assert!(after_delete.contains("# Primary Ethernet socket"), "{after_delete}");
     assert!(!after_delete.contains("sock-radar-new"), "{after_delete}");
+}
+
+#[test]
+fn shared_network_ethernet_topology_and_non_ethernet_p2p_links_charge_accurately() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        r#"teams:
+  - {id: team-platform, name: Platform}
+domains:
+  - {id: domain-platform, name: Platform, default_owner: team-platform}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::write(
+        root.join("logical/adas.yaml"),
+        r#"functions:
+  - {id: fn-sensor, name: Sensor, domain: domain-platform}
+  - {id: fn-zone, name: Zone, domain: domain-platform}
+  - {id: fn-ccu, name: CCU, domain: domain-platform}
+interfaces:
+  - id: if-radar
+    name: Radar
+    kind: signal
+    domain: domain-platform
+    producer: fn-zone
+    consumers: [fn-ccu]
+    vlan_id: 10
+    payload_bytes: 100
+    rate_hz: 100.0
+  - id: if-serdes-bridge
+    name: SerDes Bridged
+    kind: signal
+    domain: domain-platform
+    producer: fn-sensor
+    consumers: [fn-ccu]
+    vlan_id: 10
+    payload_bytes: 100
+    rate_hz: 100.0
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::write(
+        root.join("physical/nodes/nodes.yaml"),
+        r#"nodes:
+  - id: node-sensor
+    name: Sensor
+    kind: sensor
+    domain: domain-platform
+    ports:
+      - {id: gmsl0, technology: gmsl2, max_bandwidth_mbps: 1000}
+  - id: node-zcu
+    name: ZCU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: gmsl0, technology: gmsl2, max_bandwidth_mbps: 1000}
+      - {id: eth0, technology: ethernet, ethernet: {vlan_network: net-eth-shared, pvid: 10}, max_bandwidth_mbps: 1000}
+  - id: node-ccu
+    name: CCU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, technology: ethernet, ethernet: {vlan_network: net-eth-shared, pvid: 10}, max_bandwidth_mbps: 1000}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::write(
+        root.join("physical/networks/eth.yaml"),
+        r#"networks:
+  - id: net-eth-shared
+    name: Shared Ethernet
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+links:
+  - {id: link-sensor-serdes, name: Sensor SerDes, from_node: node-sensor, from_port: gmsl0, to_node: node-zcu, to_port: gmsl0, max_bandwidth_mbps: 1000.0, domain: domain-platform}
+  - {id: link-zcu-eth, name: ZCU Eth, from_node: node-zcu, from_port: eth0, network: net-eth-shared, max_bandwidth_mbps: 1000.0, domain: domain-platform}
+  - {id: link-ccu-eth, name: CCU Eth, from_node: node-ccu, from_port: eth0, network: net-eth-shared, max_bandwidth_mbps: 1000.0, domain: domain-platform}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+    fs::write(
+        root.join("allocations/alloc.yaml"),
+        r#"function_allocations:
+  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-platform}
+  - {id: alloc-z, function: fn-zone, node: node-zcu, domain: domain-platform}
+  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("communication")).unwrap();
+    fs::write(
+        root.join("communication/sockets.yaml"),
+        r#"pdus:
+  - id: pdu-radar
+    name: Radar
+    length_kind: fixed
+    length_bytes: 100
+    mappings:
+      - {interface: if-radar, start_bit: 0, byte_order: little_endian}
+  - id: pdu-serdes
+    name: SerDes
+    length_kind: fixed
+    length_bytes: 100
+    mappings:
+      - {interface: if-serdes-bridge, start_bit: 0, byte_order: little_endian}
+socket_connections:
+  - id: sock-radar
+    name: Radar UDP
+    protocol: udp
+    network: net-eth-shared
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5001}
+  - id: sock-serdes-wrong-span
+    name: Bridged UDP
+    protocol: udp
+    network: net-eth-shared
+    vlan_id: 10
+    pdus: [pdu-serdes]
+    provider: {node: node-sensor, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5002}
+"#,
+    )
+    .unwrap();
+
+    let report = check_project(root);
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    // Shared-network Ethernet links and network must charge UDP overhead (0.12 Mbps each = 0.24 Mbps total),
+    // NOT v1 estimate (0.08 Mbps each).
+    let expected_eth = 0.12 + 0.12;
+    let net = &report.budgets.network.networks["net-eth-shared"];
+    assert!(
+        (net.avg_mbps - expected_eth).abs() < 1e-6,
+        "expected net-eth-shared avg {expected_eth}, got {}",
+        net.avg_mbps
+    );
+    for link_id in ["link-zcu-eth", "link-ccu-eth"] {
+        let link = &report.budgets.network.links[link_id];
+        assert!(
+            (link.avg_mbps - expected_eth).abs() < 1e-6,
+            "expected {link_id} avg {expected_eth}, got {}",
+            link.avg_mbps
+        );
+    }
+    // Non-Ethernet GMSL2 link must NOT be charged with Ethernet UDP wire overhead (0.12);
+    // it keeps its v1 estimate (100 * 8 * 100 / 1e6 = 0.08 Mbps).
+    let serdes = &report.budgets.network.links["link-sensor-serdes"];
+    assert!(
+        (serdes.avg_mbps - 0.08).abs() < 1e-6,
+        "expected link-sensor-serdes avg 0.08, got {}",
+        serdes.avg_mbps
+    );
+    assert!(
+        !report.problems.iter().any(|p| p.code == "partially_packed"),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn udp_multicast_ignores_non_ethernet_bus_paths_and_checks_provider_multicast() {
+    let nets_with_can = format!(
+        r#"{DEFAULT_NETWORKS}
+  - {{id: link-zcu-can, name: ZCU CAN, from_node: node-zcu, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-platform}}
+  - {{id: link-hmi-can, name: HMI CAN, from_node: node-hmi, network: net-can, max_bandwidth_mbps: 5.0, domain: domain-platform}}
+"#
+    )
+    .replace(
+        "links:\n",
+        "  - id: net-can\n    name: Body CAN\n    technology: can\n    topology: bus\n    max_bandwidth_mbps: 5.0\n    domain: domain-platform\nlinks:\n",
+    );
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-mcast-can-bypass
+    name: Blocked Multicast With CAN
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-hmi, ip: 239.10.0.1, l4_port: 5000}}
+  - id: sock-mcast-provider
+    name: Provider Multicast Blocked
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 239.10.0.2, l4_port: dynamic}}
+    consumers:
+      - {{node: node-hmi, ip: 10.10.0.50, l4_port: 5001}}
+"#
+    );
+    let report = check_project(eth_project(2, "", &nets_with_can, &comm).path());
+    for id in ["sock-mcast-can-bypass", "sock-mcast-provider"] {
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.code == "multicast_vlan_unreachable" && p.entity_id.as_deref() == Some(id)),
+            "expected multicast_vlan_unreachable on {id}, got {:?}",
+            report.problems
+        );
+    }
+}
+
+#[test]
+fn validates_inherited_vlan_ambiguous_or_mismatched_network_and_ipv4_only_scope() {
+    // 1. Omitting vlan_id on SocketConnection still inherits Interface vlan_id (10) for subnet & single-IP checks.
+    let inherited_vlan_comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-inherit-bad-subnet
+    name: Inherit Bad Subnet
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.99.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
+  - id: sock-explicit-v10
+    name: Explicit V10
+    protocol: tcp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-plan]
+    provider: {{node: node-ccu, ip: 10.10.0.11, l4_port: 30500}}
+    consumers:
+      - {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+"#
+    );
+    let r1 = check_project(eth_project(2, "", DEFAULT_NETWORKS, &inherited_vlan_comm).path());
+    assert!(
+        r1.problems.iter().any(|p| p.code == "ip_outside_vlan_subnet" && p.entity_id.as_deref() == Some("sock-inherit-bad-subnet")),
+        "expected ip_outside_vlan_subnet via inherited VLAN 10, got {:?}",
+        r1.problems
+    );
+    assert!(
+        r1.problems.iter().any(|p| p.code == "node_vlan_ip_conflict"),
+        "expected node_vlan_ip_conflict across inherited vs explicit VLAN 10, got {:?}",
+        r1.problems
+    );
+
+    // 2. Omitting network with unknown VLAN OR ambiguous VLAN across two Ethernet networks fails,
+    //    and explicit network not traversed by the Interface route fails.
+    let two_eth_nets = DEFAULT_NETWORKS.replace(
+        "links:\n",
+        r#"  - id: net-eth-aux
+    name: Aux Ethernet
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: AuxVlan10, subnet: 10.90.0.0/24}
+links:
+"#,
+    );
+    let net_cases = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-unknown-vlan
+    name: Unknown VLAN
+    protocol: udp
+    vlan_id: 99
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
+  - id: sock-ambig-net
+    name: Ambiguous Network
+    protocol: udp
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5002}}
+  - id: sock-wrong-net
+    name: Wrong Network
+    protocol: udp
+    network: net-eth-aux
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.90.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.90.0.10, l4_port: 5003}}
+"#
+    );
+    let r2 = check_project(eth_project(2, "", &two_eth_nets, &net_cases).path());
+    assert!(
+        r2.problems.iter().any(|p| p.code == "undeclared_vlan" && p.entity_id.as_deref() == Some("sock-unknown-vlan")),
+        "expected undeclared_vlan, got {:?}",
+        r2.problems
+    );
+    assert!(
+        r2.problems.iter().any(|p| p.code == "ambiguous_socket_network" && p.entity_id.as_deref() == Some("sock-ambig-net")),
+        "expected ambiguous_socket_network, got {:?}",
+        r2.problems
+    );
+    assert!(
+        r2.problems.iter().any(|p| p.code == "socket_network_not_on_route" && p.entity_id.as_deref() == Some("sock-wrong-net")),
+        "expected socket_network_not_on_route, got {:?}",
+        r2.problems
+    );
+
+    // 3. IPv6 subnets and endpoint IPs are rejected (IPv4-only scope).
+    let v6_nets = DEFAULT_NETWORKS.replace("10.10.0.0/24", "fd00::/64");
+    let r3 = check_project(eth_project(2, "", &v6_nets, BASE_PDUS).path());
+    assert!(
+        r3.problems.iter().any(|p| p.code == "invalid_protocol" && p.entity_id.as_deref() == Some("net-eth")),
+        "expected IPv6 subnet rejection, got {:?}",
+        r3.problems
+    );
+
+    let v6_comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-v6
+    name: IPv6 Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: "fd00::20", l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: "fd00::10", l4_port: 5001}}
+"#
+    );
+    let r4 = check_project(eth_project(2, "", DEFAULT_NETWORKS, &v6_comm).path());
+    assert!(
+        r4.problems.iter().any(|p| p.code == "invalid_ip_address" && p.entity_id.as_deref() == Some("sock-v6")),
+        "expected IPv6 endpoint rejection, got {:?}",
+        r4.problems
+    );
+}
+
+#[test]
+fn inferred_port_vlan_charges_8021q_l2_overhead() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-inferred-vlan
+    name: Inferred VLAN UDP
+    protocol: udp
+    network: net-eth
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    // Remove explicit vlan_id from if-radar-obj so route.vlan_id is inferred solely from port pvid: 10.
+    let logical_path = dir.path().join("logical/adas.yaml");
+    let logical = fs::read_to_string(&logical_path).unwrap().replacen(
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n    vlan_id: 10\n",
+        "  - id: if-radar-obj\n    name: Radar Objects\n    kind: signal\n    domain: domain-adas\n    producer: fn-zone\n    consumers: [fn-perc]\n",
+        1,
+    );
+    fs::write(&logical_path, logical).unwrap();
+
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
+    assert_eq!(report.budgets.network.routes["if-radar-obj"].vlan_id, Some(10));
+    // Expected on net-eth:
+    //   if-cam-video (unpacked): 320.0
+    //   if-plan-cmd (unpacked): 1460 * 8 * 100 / 1e6 = 1.168
+    //   if-radar-obj (packed, inferred VLAN 10 -> 22 B L2): (100 + 8 + 20 + 22) * 8 * 100 / 1e6 = 0.12
+    let expected = 320.0 + 1.168 + 0.12;
+    let actual = report.budgets.network.networks["net-eth"].avg_mbps;
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "expected 802.1Q tagged avg {expected}, got {actual}"
+    );
+}
+
+#[test]
+fn patching_ethernet_vlan_subnet_preserves_inline_vlan_comments_and_omits_empty_queues() {
+    let nets = r#"networks:
+  # Backbone comment
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - id: 10
+          name: ADAS # keep vlan comment
+        - id: 20
+          name: Cockpit # keep sibling vlan comment
+"#;
+    let dir = eth_project(2, "", nets, BASE_PDUS);
+    let patch = arction_core::FieldPatch::set(
+        ["ethernet"],
+        serde_json::json!({
+            "vlans": [
+                {"id": 10, "name": "ADAS", "subnet": "10.10.0.0/24"},
+                {"id": 20, "name": "Cockpit"}
+            ],
+            "queues": []
+        }),
+    )
+    .unwrap();
+    arction_core::patch_entity(dir.path(), "net-eth", &[patch]).unwrap();
+    let yaml = fs::read_to_string(dir.path().join("physical/networks/eth.yaml")).unwrap();
+    assert!(yaml.contains("# Backbone comment"), "{yaml}");
+    assert!(yaml.contains("# keep vlan comment"), "{yaml}");
+    assert!(yaml.contains("# keep sibling vlan comment"), "{yaml}");
+    assert!(yaml.contains("subnet: 10.10.0.0/24"), "{yaml}");
+    assert!(!yaml.contains("queues: []"), "{yaml}");
 }

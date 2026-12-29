@@ -28,6 +28,20 @@ export interface TopologyPathHighlight {
   ports: Map<string, Set<string>>;
 }
 
+export function addHighlightPort(
+  ports: Map<string, Set<string>>,
+  nodeId: string,
+  portId: string | null | undefined,
+): void {
+  if (!portId) return;
+  let members = ports.get(nodeId);
+  if (!members) {
+    members = new Set<string>();
+    ports.set(nodeId, members);
+  }
+  members.add(portId);
+}
+
 export type EthernetHighlight = TopologyPathHighlight;
 
 function membership(port: PortEthernet | undefined, vid: number) {
@@ -81,9 +95,7 @@ export function ethernetHighlight(
   ]));
   function markPort(node: string, port: string) {
     nodes.add(node);
-    const members = ports.get(node) ?? new Set<string>();
-    members.add(port);
-    ports.set(node, members);
+    addHighlightPort(ports, node, port);
   }
 
   for (const link of model.links) {

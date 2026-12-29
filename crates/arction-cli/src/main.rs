@@ -617,6 +617,48 @@ fn print_human_report(report: &CheckReport) {
             }
         }
     }
+
+    let reprog_budget = &report.budgets.reprogramming;
+    if !reprog_budget.nodes.is_empty() {
+        println!(
+            "Reprogramming Budget (efficiency {:.2}, warn > {:.1}%, error > {:.1}%):",
+            reprog_budget.efficiency, reprog_budget.warning_pct, reprog_budget.error_pct
+        );
+        for node in reprog_budget.nodes.values() {
+            let bn_part = match (
+                node.bottleneck_kind,
+                node.bottleneck_id.as_deref(),
+                node.bottleneck_mbps,
+            ) {
+                (Some(kind), Some(id), Some(cap)) => {
+                    let unit = arction_core::bandwidth::BandwidthUnit::for_capacity(Some(cap));
+                    format!(" via {} {} ({})", kind.display_name(), id, unit.measurement(cap))
+                }
+                _ => String::new(),
+            };
+            match (node.estimated_time_min, node.utilization_pct) {
+                (Some(est), Some(pct)) => {
+                    println!(
+                        "  Node {}: {:.2} / {:.2} min ({pct:.1}%, {:.2} MB){bn_part} [{}]",
+                        node.node_id,
+                        est,
+                        node.max_time_min,
+                        node.image_mb,
+                        status_str(node.status)
+                    );
+                }
+                _ => {
+                    println!(
+                        "  Node {}: n/a / {:.2} min ({:.2} MB){bn_part} [{}]",
+                        node.node_id,
+                        node.max_time_min,
+                        node.image_mb,
+                        status_str(node.status)
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn print_compute_dimension_line(indent: &str, dim: &str, util: &ComputeDimensionUtilization) {

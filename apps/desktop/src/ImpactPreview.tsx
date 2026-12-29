@@ -11,6 +11,8 @@ const metricLabels: Record<BudgetMetric, string> = {
   avg_utilization_pct: "Average (%)", peak_utilization_pct: "Peak (%)",
   power_w: "Power (W)", current_a: "Current (A)", max_power_w: "Limit (W)", max_current_a: "Limit (A)",
   demand: "Demand", capacity: "Capacity", utilization_pct: "Utilization (%)",
+  image_mb: "Image (MB)", max_time_min: "Max Time (min)", efficiency: "Efficiency",
+  bottleneck_mbps: "Bottleneck (Mbps)", estimated_time_min: "Est. Time (min)",
 };
 
 const metricDecimals: Record<BudgetMetric, number> = {
@@ -18,6 +20,8 @@ const metricDecimals: Record<BudgetMetric, number> = {
   avg_utilization_pct: 1, peak_utilization_pct: 1,
   power_w: 2, current_a: 3, max_power_w: 2, max_current_a: 3,
   demand: 2, capacity: 2, utilization_pct: 1,
+  image_mb: 2, max_time_min: 2, efficiency: 2,
+  bottleneck_mbps: 2, estimated_time_min: 2,
 };
 
 const percentageMetrics = new Set<BudgetMetric>([
@@ -39,14 +43,25 @@ function formatMetricDelta(field: BudgetMetric, delta: number): string {
   return ` (${sign}${formatted}${suffix})`;
 }
 
-type BudgetDelta = DiffReport["budgets"][keyof DiffReport["budgets"]][number];
+type BudgetDelta =
+  | DiffReport["budgets"]["network"][number]
+  | DiffReport["budgets"]["power"][number]
+  | DiffReport["budgets"]["compute"][number]
+  | (NonNullable<DiffReport["budgets"]["reprogramming"]>[number] & { kind: "reprogramming" });
 
 function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
-  const changes: BudgetDelta[] = [...budgets.network, ...budgets.power, ...budgets.compute];
+  const changes: BudgetDelta[] = [
+    ...budgets.network,
+    ...budgets.power,
+    ...budgets.compute,
+    ...(budgets.reprogramming ?? []).map((item) => ({ ...item, kind: "reprogramming" as const })),
+  ];
   return changes.map(budget => {
-    const resource = "node_id" in budget
-      ? [budget.node_id, budget.partition_id, budget.dimension].filter(Boolean).join(" / ")
-      : "mode" in budget ? `${budget.id} / ${budget.mode}` : budget.id;
+    const resource = budget.kind === "reprogramming"
+      ? budget.node_id
+      : "node_id" in budget
+        ? [budget.node_id, budget.partition_id, budget.dimension].filter(Boolean).join(" / ")
+        : "mode" in budget ? `${budget.id} / ${budget.mode}` : budget.id;
     const values: Partial<Measurements<BudgetMetric>> = budget;
     return (
       <article key={budget.kind + resource}>
@@ -58,7 +73,12 @@ function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
             if (before == null && after == null) return null;
             const delta = values[`delta_${field}`];
             const unit = field.endsWith("_mbps")
-              ? bandwidthUnit(values.after_max_bandwidth_mbps ?? values.before_max_bandwidth_mbps)
+              ? bandwidthUnit(
+                  values.after_max_bandwidth_mbps ??
+                    values.before_max_bandwidth_mbps ??
+                    values.after_bottleneck_mbps ??
+                    values.before_bottleneck_mbps,
+                )
               : null;
             const display = (v: number) => unit ? unit.number(v) : formatMetricNumber(field, v);
             return (
@@ -70,6 +90,11 @@ function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
               </span>
             );
           })}
+          {budget.kind === "reprogramming" && (budget.before_bottleneck_id || budget.after_bottleneck_id) && (
+            <span>
+              Bottleneck {budget.before_bottleneck_id ?? "—"} → {budget.after_bottleneck_id ?? "—"}
+            </span>
+          )}
           <span>Status {budget.before_status ?? "—"} → {budget.after_status ?? "—"}</span>
         </div>
         {"added_interfaces" in budget && budget.added_interfaces &&

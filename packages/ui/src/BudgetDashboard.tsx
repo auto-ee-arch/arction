@@ -1,17 +1,24 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import { bandwidthRow, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
+import {
+  bandwidthRow,
+  formatPct,
+  formatReprogrammingSummary,
+  resolvePowerModes,
+  statusBadgeClass,
+} from "./format";
 import {
   getProblemStatus,
   getNonModePowerProblemStatus,
   worstStatus,
 } from "./traceability";
-import type {
-  BandwidthUtilization,
-  CheckStatus,
-  PagesModelBundle,
-  PowerModeUtilization,
-  Problem,
+import {
+  supportsV2Packing,
+  type BandwidthUtilization,
+  type CheckStatus,
+  type PagesModelBundle,
+  type PowerModeUtilization,
+  type Problem,
 } from "./types";
 
 export interface BudgetDashboardProps {
@@ -19,6 +26,7 @@ export interface BudgetDashboardProps {
   view?: import("./index").ArctionViewId;
   onLocate?: (id: string, view?: import("./index").ArctionViewId) => void;
   renderProblemAction?: (problem: Problem) => ReactNode;
+  renderReprogrammingAction?: () => ReactNode;
   powerMode?: string;
   onPowerModeChange?: (mode: string) => void;
   problemsScrollRequest?: number;
@@ -53,6 +61,7 @@ function formatPowerMetric(modeUtil: PowerModeUtilization): string {
 
 export function BudgetDashboard({
   model, view = "communication", onLocate, renderProblemAction,
+  renderReprogrammingAction,
   powerMode,
   onPowerModeChange,
   problemsScrollRequest = 0,
@@ -106,7 +115,20 @@ export function BudgetDashboard({
     id: item.id, status: status(item), usage: item.peak_utilization_pct,
     metric: `${bandwidthRow(item.peak_mbps, item.max_bandwidth_mbps)} (${formatPct(item.peak_utilization_pct)})`,
   });
-  const {network, power, compute} = model.budgets;
+  const {network, power, compute, reprogramming} = model.budgets;
+  const reprogrammingNodes = reprogramming ? Object.values(reprogramming.nodes) : [];
+  const showReprogramming =
+    supportsV2Packing(model.schema_version) &&
+    Boolean(reprogramming) &&
+    (reprogrammingNodes.length > 0 ||
+      model.model.nodes.some((n) => Boolean(n.diagnostics)) ||
+      Boolean(renderReprogrammingAction));
+  const reprogrammingRows: Row[] = reprogrammingNodes.map((entry) => ({
+    id: entry.node_id,
+    status: worstStatus(entry.status, getProblemStatus(model, entry.node_id)),
+    usage: entry.utilization_pct,
+    metric: formatReprogrammingSummary(entry),
+  }));
   const taps = new Set(model.model.links.filter(l => l.network && !l.to_node).map(l => l.id));
   const access: Row[] = [];
   const backbone = Object.values(network.networks).map(bandwidth);
@@ -167,9 +189,36 @@ export function BudgetDashboard({
       <summary>Compute Budget</summary>
       <small>Warn &gt; {compute.warning_pct}% · Error &gt; {compute.error_pct}%</small>
       {list(processors, "allocation")}
-    </details>
+    </details>,
+    reprogramming: showReprogramming && reprogramming ? (
+      <details
+        key="reprogramming"
+        open={view === "communication" || view === "matrix"}
+        className="arction-budget-section"
+        data-testid="budget-reprogramming-section"
+      >
+        <summary>Reprogramming Budget</summary>
+        <div className="arction-reprog-meta">
+          <small>
+            Eff {reprogramming.efficiency} · Warn &gt; {reprogramming.warning_pct}% · Error &gt;{" "}
+            {reprogramming.error_pct}%
+          </small>
+          {renderReprogrammingAction?.()}
+        </div>
+        {reprogrammingRows.length === 0 ? (
+          <p className="arction-muted">No Nodes declare diagnostics.reprogramming yet.</p>
+        ) : (
+          list(reprogrammingRows, "communication")
+        )}
+      </details>
+    ) : null,
   };
-  const {network: netSection, power: powerSection, compute: computeSection} = sections;
+  const {
+    network: netSection,
+    power: powerSection,
+    compute: computeSection,
+    reprogramming: reprogSection,
+  } = sections;
 
   return (
     <section
@@ -248,9 +297,9 @@ export function BudgetDashboard({
             <option value="id">ID</option>
           </select>
         </label>
-        {view === "power" ? [powerSection, netSection, computeSection] :
-          view === "allocation" ? [computeSection, netSection, powerSection] :
-          [netSection, computeSection, powerSection]}
+        {view === "power" ? [powerSection, netSection, reprogSection, computeSection] :
+          view === "allocation" ? [computeSection, netSection, reprogSection, powerSection] :
+          [netSection, reprogSection, computeSection, powerSection]}
       </div>
     </section>
   );

@@ -226,11 +226,39 @@ pub struct ComputeBudgetDelta {
     pub state_change: BudgetStateChange,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ReprogrammingBudgetDelta {
+    pub node_id: String,
+    pub before_image_mb: Option<f64>,
+    pub after_image_mb: Option<f64>,
+    pub before_max_time_min: Option<f64>,
+    pub after_max_time_min: Option<f64>,
+    pub before_efficiency: Option<f64>,
+    pub after_efficiency: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_bottleneck_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_bottleneck_id: Option<String>,
+    pub before_bottleneck_mbps: Option<f64>,
+    pub after_bottleneck_mbps: Option<f64>,
+    pub before_estimated_time_min: Option<f64>,
+    pub after_estimated_time_min: Option<f64>,
+    pub delta_estimated_time_min: Option<f64>,
+    pub before_utilization_pct: Option<f64>,
+    pub after_utilization_pct: Option<f64>,
+    pub delta_utilization_pct: Option<f64>,
+    pub before_status: Option<CheckStatus>,
+    pub after_status: Option<CheckStatus>,
+    pub state_change: BudgetStateChange,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct BudgetDeltas {
     pub network: Vec<NetworkBudgetDelta>,
     pub power: Vec<PowerBudgetDelta>,
     pub compute: Vec<ComputeBudgetDelta>,
+    #[serde(default)]
+    pub reprogramming: Vec<ReprogrammingBudgetDelta>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -428,9 +456,13 @@ pub fn compute_diff(
         .iter()
         .map(|d| d.state_change)
         .chain(budgets.power.iter().map(|d| d.state_change))
-        .chain(budgets.compute.iter().map(|d| d.state_change));
+        .chain(budgets.compute.iter().map(|d| d.state_change))
+        .chain(budgets.reprogramming.iter().map(|d| d.state_change));
 
-    summary.budget_changes = budgets.network.len() + budgets.power.len() + budgets.compute.len();
+    summary.budget_changes = budgets.network.len()
+        + budgets.power.len()
+        + budgets.compute.len()
+        + budgets.reprogramming.len();
     for sc in state_changes {
         match sc {
             BudgetStateChange::IntroducedWarning => summary.introduced_warnings += 1,

@@ -14,7 +14,9 @@ use crate::model::{
     LogicalFunction, Network, Node, PowerChannel, PowerRail, SourceSpan, Team,
 };
 use crate::yaml_cst::extract_section_item_spans;
-use crate::yaml_edit::{append_section_item, apply_entity_field_edit, delete_section_item};
+use crate::yaml_edit::{
+    append_section_item, apply_document_field_edit, apply_entity_field_edit, delete_section_item,
+};
 use diff::{
     apply_diff_ops, apply_minimal_mapping_diff, collect_mapping_diff_ops, order_port_fields,
     plan_incremental_sequence_diff, prune_null_values,
@@ -717,4 +719,95 @@ pub fn update_entity_observed(
         file: located.file,
         span,
     })
+}
+
+pub fn patch_manifest_reprogramming_budget(
+    project_root: &Path,
+    config: &crate::model::ReprogrammingBudgetConfig,
+) -> Result<(), MutationError> {
+    patch_manifest_reprogramming_budget_observed(project_root, config, None)
+}
+
+pub fn patch_manifest_reprogramming_budget_observed(
+    project_root: &Path,
+    config: &crate::model::ReprogrammingBudgetConfig,
+    observer: Option<&dyn WriteObserver>,
+) -> Result<(), MutationError> {
+    let loaded = load_project(project_root);
+    let Some(project) = loaded.project else {
+        return Err(MutationError::ProjectLoadFailed(loaded.problems));
+    };
+    if !project.manifest.supports_v2_packing() {
+        return Err(MutationError::InvalidPatch {
+            message: "budget 'reprogramming' in arction.yaml requires schema_version: 2"
+                .to_string(),
+        });
+    }
+    if let Some(eff) = config.efficiency {
+        if !crate::model::ReprogrammingBudgetConfig::is_valid_efficiency(eff) {
+            return Err(MutationError::InvalidPatch {
+                message: format!(
+                    "budgets.reprogramming.efficiency must be in (0.0, 1.0] (got {eff})"
+                ),
+            });
+        }
+    }
+    let (warn, err) = config.thresholds();
+    if crate::budget_common::BudgetThresholds::valid(warn, err).is_none() {
+        return Err(MutationError::InvalidPatch {
+            message: format!(
+                "budgets.reprogramming has invalid thresholds (warning_pct={warn}, error_pct={err}); expected 0 <= warning_pct <= error_pct"
+            ),
+        });
+    }
+
+    let manifest_rel = "arction.yaml";
+    let manifest_path = project_root.join(manifest_rel);
+    let original = fs::read_to_string(&manifest_path).map_err(|err| {
+        MutationError::IoError(format!("failed to read '{manifest_rel}': {err}"))
+    })?;
+
+    let mut current = original.clone();
+    for (field, value) in [
+        ("efficiency", config.efficiency),
+        ("warning_pct", config.warning_pct),
+        ("error_pct", config.error_pct),
+    ] {
+        let path = vec![
+            "budgets".to_string(),
+            "reprogramming".to_string(),
+            field.to_string(),
+        ];
+        let yaml_val = match value {
+            Some(v) => Some(serde_yaml_ng::to_value(v).map_err(|e| {
+                MutationError::InvalidPatch {
+                    message: format!("failed to encode budgets.reprogramming.{field}: {e}"),
+                }
+            })?),
+            None => None,
+        };
+        current = apply_document_field_edit(&current, &path, yaml_val.as_ref()).map_err(|msg| {
+            MutationError::InvalidPatch {
+                message: format!("failed to patch budgets.reprogramming.{field}: {msg}"),
+            }
+        })?;
+    }
+
+    crate::loader::validate_manifest_yaml(&current).map_err(|problem| {
+        MutationError::SchemaValidationFailed {
+            file: manifest_rel.to_string(),
+            message: problem.message,
+        }
+    })?;
+
+    if current != original {
+        if let Some(observer) = observer {
+            observer.before_write(manifest_rel, current.as_bytes());
+        }
+        atomic_write_file(&manifest_path, current.as_bytes()).map_err(|err| {
+            MutationError::IoError(format!("failed to write '{manifest_rel}': {err}"))
+        })?;
+    }
+
+    Ok(())
 }

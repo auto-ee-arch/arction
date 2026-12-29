@@ -287,6 +287,36 @@ fn render_key_value_with_prefix(
     }
 }
 
+/// Apply a single path-based field set (`Some(value)`) or remove (`None`) inside a top-level YAML
+/// mapping document (such as `arction.yaml`) while preserving comments, whitespace, and key order.
+pub(crate) fn apply_document_field_edit(
+    src: &str,
+    path: &[String],
+    new_value: Option<&Value>,
+) -> Result<String, String> {
+    if path.is_empty() {
+        return Err("field path must not be empty".to_string());
+    }
+    let lines = split_lines(src);
+    if lines.is_empty() {
+        return Err("YAML document is empty".to_string());
+    }
+    let mut start_idx = 0;
+    while start_idx < lines.len()
+        && (is_blank_or_comment(lines[start_idx].content) || is_doc_marker(lines[start_idx].content))
+    {
+        start_idx += 1;
+    }
+    if start_idx >= lines.len() {
+        return Err("YAML document has no mapping entries".to_string());
+    }
+    let mut end_idx = lines.len() - 1;
+    while end_idx > start_idx && is_doc_end_marker(lines[end_idx].content) {
+        end_idx -= 1;
+    }
+    edit_mapping_range(src, start_idx, end_idx, path, new_value)
+}
+
 /// Apply a single path-based field set (`Some(value)`) or remove (`None`) inside a target entity
 /// located at `(section_key, item_index)` while preserving comments, whitespace, and key order.
 pub(crate) fn apply_entity_field_edit(

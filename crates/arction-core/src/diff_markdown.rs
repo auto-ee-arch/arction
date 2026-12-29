@@ -131,6 +131,7 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
     if report.budgets.network.is_empty()
         && report.budgets.power.is_empty()
         && report.budgets.compute.is_empty()
+        && report.budgets.reprogramming.is_empty()
     {
         writeln!(out, "No budget utilization changes detected.").unwrap();
     } else {
@@ -264,6 +265,79 @@ pub fn render_diff_markdown(report: &DiffReport) -> String {
                 )
                 .unwrap();
             }
+            writeln!(out).unwrap();
+        }
+
+        if !report.budgets.reprogramming.is_empty() {
+            writeln!(out, "#### Reprogramming Budgets").unwrap();
+            writeln!(out).unwrap();
+            writeln!(
+                out,
+                "| Node | Image (MB) | Est. Time (min) | Max Time (min) | Efficiency | Bottleneck | Util | Status |"
+            )
+            .unwrap();
+            writeln!(out, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |").unwrap();
+            for d in &report.budgets.reprogramming {
+                let image = format_metric_delta(d.before_image_mb, d.after_image_mb, None, 2, "", "");
+                let est = format_metric_delta(
+                    d.before_estimated_time_min,
+                    d.after_estimated_time_min,
+                    d.delta_estimated_time_min,
+                    2,
+                    "",
+                    "",
+                );
+                let max_t = format_metric_delta(
+                    d.before_max_time_min,
+                    d.after_max_time_min,
+                    None,
+                    2,
+                    "",
+                    "",
+                );
+                let eff = format_metric_delta(
+                    d.before_efficiency,
+                    d.after_efficiency,
+                    None,
+                    2,
+                    "",
+                    "",
+                );
+                let fmt_bn = |id: Option<&str>, mbps: Option<f64>| match (id, mbps) {
+                    (Some(id), Some(cap)) => {
+                        let unit = crate::bandwidth::BandwidthUnit::for_capacity(Some(cap));
+                        format!("`{}` ({})", escape_table_cell(id), unit.measurement(cap))
+                    }
+                    (Some(id), None) => format!("`{}`", escape_table_cell(id)),
+                    _ => "—".to_string(),
+                };
+                let bn = if d.before_bottleneck_id == d.after_bottleneck_id
+                    && d.before_bottleneck_mbps == d.after_bottleneck_mbps
+                {
+                    fmt_bn(d.after_bottleneck_id.as_deref(), d.after_bottleneck_mbps)
+                } else {
+                    format!(
+                        "{} → {}",
+                        fmt_bn(d.before_bottleneck_id.as_deref(), d.before_bottleneck_mbps),
+                        fmt_bn(d.after_bottleneck_id.as_deref(), d.after_bottleneck_mbps)
+                    )
+                };
+                let util = format_metric_delta(
+                    d.before_utilization_pct,
+                    d.after_utilization_pct,
+                    d.delta_utilization_pct,
+                    1,
+                    "%",
+                    "pp",
+                );
+                let status = format_state_change(d.before_status, d.after_status, d.state_change);
+                writeln!(
+                    out,
+                    "| `{}` | {image} | {est} | {max_t} | {eff} | {bn} | {util} | {status} |",
+                    escape_table_cell(&d.node_id)
+                )
+                .unwrap();
+            }
         }
     }
 
@@ -293,11 +367,7 @@ fn format_team_heading(team: &TeamRef) -> String {
 }
 
 fn status_label(status: CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Ok => "ok",
-        CheckStatus::Warning => "warning",
-        CheckStatus::Error => "error",
-    }
+    status.as_str()
 }
 
 fn format_field_change(fc: &FieldChange) -> String {

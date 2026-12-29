@@ -163,6 +163,39 @@ impl PowerBudgetConfig {
     }
 }
 
+pub const DEFAULT_REPROGRAMMING_EFFICIENCY: f64 = 0.5;
+pub const DEFAULT_REPROGRAMMING_WARNING_PCT: f64 = 80.0;
+pub const DEFAULT_REPROGRAMMING_ERROR_PCT: f64 = 100.0;
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReprogrammingBudgetConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efficiency: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_pct: Option<f64>,
+}
+
+impl ReprogrammingBudgetConfig {
+    pub fn is_valid_efficiency(eff: f64) -> bool {
+        eff.is_finite() && eff > 0.0 && eff <= 1.0
+    }
+
+    pub fn efficiency(&self) -> f64 {
+        self.efficiency.unwrap_or(DEFAULT_REPROGRAMMING_EFFICIENCY)
+    }
+
+    pub fn thresholds(&self) -> (f64, f64) {
+        (
+            self.warning_pct
+                .unwrap_or(DEFAULT_REPROGRAMMING_WARNING_PCT),
+            self.error_pct.unwrap_or(DEFAULT_REPROGRAMMING_ERROR_PCT),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetConfig {
@@ -172,6 +205,8 @@ pub struct BudgetConfig {
     pub power: PowerBudgetConfig,
     #[serde(default)]
     pub compute: ThresholdConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reprogramming: Option<ReprogrammingBudgetConfig>,
 }
 
 impl BudgetConfig {
@@ -185,6 +220,22 @@ impl BudgetConfig {
 
     pub fn compute_thresholds(&self) -> (f64, f64) {
         self.compute.resolve(80.0, 95.0)
+    }
+
+    pub fn reprogramming_efficiency(&self) -> f64 {
+        self.reprogramming
+            .as_ref()
+            .map_or(DEFAULT_REPROGRAMMING_EFFICIENCY, ReprogrammingBudgetConfig::efficiency)
+    }
+
+    pub fn reprogramming_thresholds(&self) -> (f64, f64) {
+        self.reprogramming.as_ref().map_or(
+            (
+                DEFAULT_REPROGRAMMING_WARNING_PCT,
+                DEFAULT_REPROGRAMMING_ERROR_PCT,
+            ),
+            ReprogrammingBudgetConfig::thresholds,
+        )
     }
 }
 
@@ -1046,6 +1097,14 @@ pub struct CommunicationPort {
     pub description: Option<String>,
 }
 
+impl CommunicationPort {
+    pub fn capacity_mbps(&self) -> Option<f64> {
+        self.max_bandwidth_mbps
+            .or_else(|| self.can_fd.as_ref().map(|fd| fd.data_bitrate_kbps / 1000.0))
+            .filter(|c| c.is_finite() && *c >= 0.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticRole {
@@ -1089,7 +1148,14 @@ pub struct UdsConfig {
     pub security_levels: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReprogrammingConfig {
+    pub image_mb: f64,
+    pub max_time_min: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeDiagnostics {
     pub role: DiagnosticRole,
@@ -1099,6 +1165,8 @@ pub struct NodeDiagnostics {
     pub cantp: Option<CanTpConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uds: Option<UdsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reprogramming: Option<ReprogrammingConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

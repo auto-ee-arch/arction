@@ -2,7 +2,8 @@ use crate::model::{
     is_ethernet, BusProtocol, DiagnosticRole, DiagnosticRoute, FrameFields, Link, LoadedProject,
     Network, Node, NodeKind, Sourced,
 };
-use crate::problems::{Problem, Severity};
+use crate::problems::{Problem, ReprogrammingBudgetReport, Severity};
+use crate::reprogramming_budget::evaluate_reprogramming_budget;
 use crate::topology::{ExplicitHopWalk, ShortestEdges, TopologyGraph, Vertex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +100,7 @@ pub struct DerivedDiagnosticCanRow {
 pub struct DiagnosticsEvaluation {
     pub routes: Vec<ResolvedDiagnosticRoute>,
     pub derived_can_rows: Vec<DerivedDiagnosticCanRow>,
+    pub reprogramming: ReprogrammingBudgetReport,
     pub problems: Vec<Problem>,
 }
 
@@ -597,6 +599,48 @@ fn validate_node_diagnostics<'a>(
             validate_string_catalog(&uds.sessions, "uds.sessions", node, problems);
             validate_string_catalog(&uds.security_levels, "uds.security_levels", node, problems);
         }
+
+        if let Some(reprog) = diag.reprogramming.as_ref() {
+            if diag.role == DiagnosticRole::Tester {
+                push_error(
+                    problems,
+                    &node.file,
+                    line,
+                    &node.item.id,
+                    "invalid_diagnostics_config",
+                    format!(
+                        "Diagnostic Tester Node '{}' cannot declare diagnostics.reprogramming",
+                        node.item.id
+                    ),
+                );
+            }
+            if !reprog.image_mb.is_finite() || reprog.image_mb <= 0.0 {
+                push_error(
+                    problems,
+                    &node.file,
+                    line,
+                    &node.item.id,
+                    "invalid_numeric_value",
+                    format!(
+                        "field 'diagnostics.reprogramming.image_mb' on '{}' must be a finite positive number (got {})",
+                        node.item.id, reprog.image_mb
+                    ),
+                );
+            }
+            if !reprog.max_time_min.is_finite() || reprog.max_time_min <= 0.0 {
+                push_error(
+                    problems,
+                    &node.file,
+                    line,
+                    &node.item.id,
+                    "invalid_numeric_value",
+                    format!(
+                        "field 'diagnostics.reprogramming.max_time_min' on '{}' must be a finite positive number (got {})",
+                        node.item.id, reprog.max_time_min
+                    ),
+                );
+            }
+        }
     }
 
     for (addr, holders) in doip_addresses {
@@ -1085,6 +1129,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         return DiagnosticsEvaluation {
             routes: Vec::new(),
             derived_can_rows: Vec::new(),
+            reprogramming: ReprogrammingBudgetReport::default(),
             problems,
         };
     }
@@ -1120,10 +1165,19 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         &networks_by_id,
         &mut problems,
     );
+    let reprogramming = evaluate_reprogramming_budget(
+        project,
+        &targets,
+        &routes,
+        &nodes_by_id,
+        &networks_by_id,
+        &mut problems,
+    );
 
     DiagnosticsEvaluation {
         routes,
         derived_can_rows,
+        reprogramming,
         problems,
     }
 }

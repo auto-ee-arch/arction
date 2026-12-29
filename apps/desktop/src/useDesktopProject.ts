@@ -16,6 +16,7 @@ import {
   type InitProjectRequest,
   type IpcFieldPatch,
   type PackOptions,
+  type ReprogrammingBudgetConfigInput,
 } from "./ipc";
 
 export interface UseDesktopProjectOptions {
@@ -305,6 +306,15 @@ export function useDesktopProject({
     [backend, applyUpdatedSnapshot],
   );
 
+  const handleUpdateReprogrammingBudgetConfig = useCallback(
+    async (config: ReprogrammingBudgetConfigInput) =>
+      runAuthoringAction(async () => {
+        const updated = await backend.updateReprogrammingBudgetConfig(config);
+        applyUpdatedSnapshot(updated);
+      }, "throw"),
+    [backend, applyUpdatedSnapshot, runAuthoringAction],
+  );
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
@@ -397,5 +407,6 @@ export function useDesktopProject({
     handleResetViewLayout,
     handleReadProjectFile,
     handleSaveProjectFile,
+    handleUpdateReprogrammingBudgetConfig,
   };
 }

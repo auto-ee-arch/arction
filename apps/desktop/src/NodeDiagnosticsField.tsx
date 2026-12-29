@@ -34,6 +34,8 @@ export function NodeDiagnosticsField({ value, busy, hints, onChange }: Props) {
   const udsServicesId = `${idPrefix}-diag-uds-services`;
   const udsSessionsId = `${idPrefix}-diag-uds-sessions`;
   const udsSecurityId = `${idPrefix}-diag-uds-security`;
+  const reprogImageId = `${idPrefix}-diag-reprog-image`;
+  const reprogMaxTimeId = `${idPrefix}-diag-reprog-max-time`;
 
   return (
     <fieldset className="arction-subitems" disabled={busy}>
@@ -62,7 +64,18 @@ export function NodeDiagnosticsField({ value, busy, hints, onChange }: Props) {
             <select
               id={roleId}
               value={draft.role}
-              onChange={(e) => update({ role: e.currentTarget.value as DiagnosticRole })}
+              onChange={(e) => {
+                const nextRole = e.currentTarget.value as DiagnosticRole;
+                if (nextRole === "tester") {
+                  update({
+                    role: nextRole,
+                    reprogrammingImageMb: "",
+                    reprogrammingMaxTimeMin: "",
+                  });
+                } else {
+                  update({ role: nextRole });
+                }
+              }}
             >
               {ROLES.map((r) => (
                 <option key={r} value={r}>
@@ -199,6 +212,50 @@ export function NodeDiagnosticsField({ value, busy, hints, onChange }: Props) {
               onChange={(e) => update({ udsSecurityLevels: e.currentTarget.value })}
             />
           </div>
+
+          {draft.role !== "tester" && (
+            <>
+              <div className="arction-authoring-field" data-yaml-key="image_mb">
+                <FieldHeader
+                  label="Reprogramming Image Size (MB)"
+                  yamlKey="image_mb"
+                  yamlPath="diagnostics.reprogramming.image_mb"
+                  htmlFor={reprogImageId}
+                />
+                <input
+                  id={reprogImageId}
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 512"
+                  value={draft.reprogrammingImageMb}
+                  onChange={(e) =>
+                    update({ reprogrammingImageMb: e.currentTarget.value })
+                  }
+                />
+              </div>
+
+              <div className="arction-authoring-field" data-yaml-key="max_time_min">
+                <FieldHeader
+                  label="Max Reprogramming Time (min)"
+                  yamlKey="max_time_min"
+                  yamlPath="diagnostics.reprogramming.max_time_min"
+                  htmlFor={reprogMaxTimeId}
+                />
+                <input
+                  id={reprogMaxTimeId}
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 10"
+                  value={draft.reprogrammingMaxTimeMin}
+                  onChange={(e) =>
+                    update({ reprogrammingMaxTimeMin: e.currentTarget.value })
+                  }
+                />
+              </div>
+            </>
+          )}
 
           {(hints.errors.length > 0 || hints.warnings.length > 0) && (
             <div

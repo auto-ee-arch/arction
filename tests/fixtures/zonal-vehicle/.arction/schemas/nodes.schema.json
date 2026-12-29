@@ -395,6 +395,25 @@
             },
             "type": "object"
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "tester"
+              }
+            },
+            "required": [
+              "role"
+            ],
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "reprogramming": false
+            },
+            "type": "object"
+          }
         }
       ],
       "description": "Optional schema v2 vehicle diagnostics capability block on a hardware Node.",
@@ -404,6 +423,9 @@
         },
         "doip": {
           "$ref": "#/definitions/DoIpConfig"
+        },
+        "reprogramming": {
+          "$ref": "#/definitions/ReprogrammingConfig"
         },
         "role": {
           "description": "Diagnostic role of this Node: tester (ecu only), gateway, edge, or node.",
@@ -463,6 +485,27 @@
           "type": "number"
         }
       },
+      "type": "object"
+    },
+    "ReprogrammingConfig": {
+      "additionalProperties": false,
+      "description": "Software reprogramming image size and maximum allowed reprogramming time for Reprogramming Budget analysis.",
+      "properties": {
+        "image_mb": {
+          "description": "Software image size to transfer in megabytes (MB).",
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        },
+        "max_time_min": {
+          "description": "Maximum allowed reprogramming time in minutes.",
+          "exclusiveMinimum": 0.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "image_mb",
+        "max_time_min"
+      ],
       "type": "object"
     },
     "SlugId": {

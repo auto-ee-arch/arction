@@ -228,6 +228,30 @@ fn manifest_schema() -> Value {
         }
     });
 
+    let reprogramming_budget_config = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Schema v2 Reprogramming Budget transfer efficiency and Warning/Error threshold percentages.",
+        "properties": {
+            "efficiency": {
+                "type": "number",
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "description": "Effective transfer efficiency factor in (0.0, 1.0] applied to nominal path bottleneck capacity (defaults to 0.5)."
+            },
+            "warning_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Reprogramming time utilization percentage above which a Warning problem is emitted (defaults to 80.0)."
+            },
+            "error_pct": {
+                "type": "number",
+                "minimum": 0.0,
+                "description": "Reprogramming time utilization percentage above which an Error problem is emitted (defaults to 100.0)."
+            }
+        }
+    });
+
     let mut rules_properties = serde_json::Map::new();
     for rule in CONFIGURABLE_RULES {
         rules_properties.insert(
@@ -297,11 +321,12 @@ fn manifest_schema() -> Value {
             "budgets": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "Configurable Warning and Error utilization thresholds for Network, Power, and Compute Budgets.",
+                "description": "Configurable Warning and Error utilization thresholds for Network, Power, Compute, and Reprogramming Budgets.",
                 "properties": {
                     "network": { "$ref": "#/definitions/ThresholdConfig" },
                     "power": { "$ref": "#/definitions/PowerBudgetConfig" },
-                    "compute": { "$ref": "#/definitions/ThresholdConfig" }
+                    "compute": { "$ref": "#/definitions/ThresholdConfig" },
+                    "reprogramming": { "$ref": "#/definitions/ReprogrammingBudgetConfig" }
                 }
             },
             "rules": {
@@ -315,7 +340,8 @@ fn manifest_schema() -> Value {
             "SlugId": slug_id_def(),
             "StringOrVec": string_or_vec,
             "ThresholdConfig": threshold_config,
-            "PowerBudgetConfig": power_budget_config
+            "PowerBudgetConfig": power_budget_config,
+            "ReprogrammingBudgetConfig": reprogramming_budget_config
         }
     })
 }
@@ -772,6 +798,24 @@ fn nodes_schema() -> Value {
                     "security_levels": diag_string_list("Supported UDS security access levels (e.g., level_1, programming).")
                 }
             },
+            "ReprogrammingConfig": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["image_mb", "max_time_min"],
+                "description": "Software reprogramming image size and maximum allowed reprogramming time for Reprogramming Budget analysis.",
+                "properties": {
+                    "image_mb": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Software image size to transfer in megabytes (MB)."
+                    },
+                    "max_time_min": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Maximum allowed reprogramming time in minutes."
+                    }
+                }
+            },
             "NodeDiagnostics": {
                 "type": "object",
                 "additionalProperties": false,
@@ -800,6 +844,21 @@ fn nodes_schema() -> Value {
                                 }
                             }
                         }
+                    },
+                    {
+                        "if": {
+                            "type": "object",
+                            "required": ["role"],
+                            "properties": {
+                                "role": { "const": "tester" }
+                            }
+                        },
+                        "then": {
+                            "type": "object",
+                            "properties": {
+                                "reprogramming": false
+                            }
+                        }
                     }
                 ],
                 "properties": {
@@ -816,6 +875,9 @@ fn nodes_schema() -> Value {
                     },
                     "uds": {
                         "$ref": "#/definitions/UdsConfig"
+                    },
+                    "reprogramming": {
+                        "$ref": "#/definitions/ReprogrammingConfig"
                     }
                 }
             },

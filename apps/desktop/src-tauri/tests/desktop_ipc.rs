@@ -3599,3 +3599,107 @@ fn v2_node_diagnostics_and_diagnostic_route_crud_preserves_comments() {
         .unwrap()
         .contains("# Keep allocation comment"));
 }
+
+#[test]
+fn v2_reprogramming_budget_node_and_manifest_ipc_preserves_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("arction.yaml"),
+        "# Manifest header comment\nschema_version: 2\nproject:\n  id: reprog-ipc\n  name: Reprog IPC\nbudgets:\n  # Keep network budget comment\n  network:\n    warning_pct: 70.0\n    error_pct: 85.0\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        "teams:\n  - {id: team-platform, name: Platform}\ndomains:\n  - {id: domain-platform, name: Platform, default_owner: team-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::write(
+        root.join("logical/empty.yaml"),
+        "functions: []\ninterfaces: []\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    let nodes_path = root.join("physical/nodes/nodes.yaml");
+    fs::write(
+        &nodes_path,
+        "# Keep nodes comment\nnodes:\n  - id: node-tester\n    name: OBD-II Tester\n    kind: ecu\n    domain: domain-platform\n    diagnostics:\n      role: tester\n      doip: {logical_address: 0x0E00}\n  - id: node-ccu\n    name: Central Compute Unit\n    kind: ecu\n    domain: domain-platform\n    diagnostics:\n      role: gateway\n      doip: {logical_address: 0x0100}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::write(
+        root.join("physical/networks/nets.yaml"),
+        "networks:\n  - {id: net-eth, name: Ethernet, technology: ethernet, topology: switched, max_bandwidth_mbps: 1000, domain: domain-platform}\nlinks:\n  - {id: link-tester-ccu, name: Tester Link, from_node: node-tester, to_node: node-ccu, network: net-eth, max_bandwidth_mbps: 100, domain: domain-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+    fs::write(
+        root.join("allocations/diag.yaml"),
+        "diagnostic_routes: []\n",
+    )
+    .unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": root})).unwrap();
+
+    // 1. Patch diagnostics.reprogramming onto node-ccu
+    let patched = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "node-ccu",
+            "patches": [{
+                "path": ["diagnostics", "reprogramming"],
+                "op": "set",
+                "value": { "image_mb": 1500.0, "max_time_min": 10.0 }
+            }]
+        }),
+    )
+    .unwrap();
+    assert!(
+        (patched["snapshot"]["bundle"]["budgets"]["reprogramming"]["nodes"]["node-ccu"]
+            ["estimated_time_min"]
+            .as_f64()
+            .unwrap()
+            - 4.0)
+            .abs()
+            < 1e-6
+    );
+    assert!(fs::read_to_string(&nodes_path)
+        .unwrap()
+        .contains("# Keep nodes comment"));
+
+    // 2. Update manifest budgets.reprogramming via dedicated IPC command
+    let updated_manifest = invoke_ipc(
+        &webview,
+        "update_reprogramming_budget_config",
+        json!({
+            "config": {
+                "efficiency": 0.8,
+                "warning_pct": 75.0,
+                "error_pct": 95.0
+            }
+        }),
+    )
+    .unwrap();
+    let reprog = &updated_manifest["bundle"]["budgets"]["reprogramming"];
+    assert_eq!(reprog["efficiency"].as_f64(), Some(0.8));
+    assert_eq!(reprog["warning_pct"].as_f64(), Some(75.0));
+    assert_eq!(reprog["error_pct"].as_f64(), Some(95.0));
+    // 1500 * 8 / (100 * 0.8) / 60 = 2.5 min
+    assert!(
+        (reprog["nodes"]["node-ccu"]["estimated_time_min"]
+            .as_f64()
+            .unwrap()
+            - 2.5)
+            .abs()
+            < 1e-6
+    );
+
+    let manifest_raw = fs::read_to_string(root.join("arction.yaml")).unwrap();
+    assert!(manifest_raw.contains("# Manifest header comment"));
+    assert!(manifest_raw.contains("# Keep network budget comment"));
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

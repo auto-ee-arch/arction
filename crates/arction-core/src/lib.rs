@@ -18,6 +18,7 @@ pub mod ownership;
 pub mod pack;
 pub mod pages_bundle;
 pub mod power_budget;
+pub mod reprogramming_budget;
 pub mod scaffold;
 pub mod schema;
 mod topology;
@@ -36,15 +37,16 @@ pub use diagnostics::{
 pub use problems::{
     BandwidthUtilization, BudgetReport, CheckReport, CheckStatus, CheckSummary,
     ComputeBudgetReport, ComputeDimensionUtilization, ComputeNodeUtilization,
-    ComputePartitionUtilization, Problem, EntityCounts, NetworkBudgetReport, PowerBudgetReport,
+    ComputePartitionUtilization, EntityCounts, NetworkBudgetReport, PowerBudgetReport,
     PowerChannelUtilization, PowerModeThresholds, PowerModeUtilization, PowerRailUtilization,
+    Problem, ReprogrammingBottleneckKind, ReprogrammingBudgetReport, ReprogrammingNodeBudget,
     ResolvedInterfaceRoute, RouteKind, Severity, UnpackedInterface,
 };
 pub use diff::{
     compute_diff, diff_directories, diff_revisions, BudgetDeltas, BudgetStateChange, ChangeKind,
     ComputeBudgetDelta, ComputeResourceKind, DiffError, DiffReport, DiffSide, DiffSummary,
     EntityDiff, EntityKind, EntityLayer, FieldChange, NetworkBudgetDelta, NetworkResourceKind,
-    PowerBudgetDelta, PowerResourceKind,
+    PowerBudgetDelta, PowerResourceKind, ReprogrammingBudgetDelta,
 };
 pub use diff_markdown::render_diff_markdown;
 pub use git_snapshot::GitCommandPolicy;
@@ -61,8 +63,10 @@ pub use loader::{
 };
 pub use model::{EntityLocation, SourceSpan};
 pub use mutation::{
-    atomic_write_file, create_entity, delete_entity, patch_entity, update_entity, DeleteOutcome,
-    EntityRecord, FieldPatch, MutationError, MutationOutcome, PatchOp,
+    atomic_write_file, create_entity, delete_entity, patch_entity,
+    patch_manifest_reprogramming_budget, patch_manifest_reprogramming_budget_observed,
+    update_entity, DeleteOutcome, EntityRecord, FieldPatch, MutationError, MutationOutcome,
+    PatchOp,
 };
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
 pub use pack::{

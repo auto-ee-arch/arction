@@ -82,6 +82,7 @@ export interface ArctionShellProps {
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   renderProblemAction?: (problem: Problem) => ReactNode;
+  renderReprogrammingAction?: () => ReactNode;
   onSaveNodeLayouts?: (
     view: ArctionViewId,
     updates: Record<string, NodeLayout>,
@@ -111,6 +112,7 @@ export function ArctionShell({
   renderViewToolbarActions,
   renderInspectorAuthoring,
   renderProblemAction,
+  renderReprogrammingAction,
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
@@ -136,6 +138,7 @@ export function ArctionShell({
   const [uncontrolledSelectedEntityId, setUncontrolledSelectedEntityId] =
     useState<string | null>(null);
   const [selectedPowerMode, setSelectedPowerMode] = useState<string | null>(null);
+  const [diagnosticOverlayActive, setDiagnosticOverlayActive] = useState(false);
   const [readonlyYamlOpen, setReadonlyYamlOpen] = useState(false);
   const [readonlyYamlJumpSeq, setReadonlyYamlJumpSeq] = useState(0);
 
@@ -435,7 +438,13 @@ export function ArctionShell({
         )}
 
         <section key={jump.seq} className="arction-canvas-area" aria-label="Architecture Diagram">
-          {activeView === "communication" && <CommunicationTopologyView {...flowProps} />}
+          {activeView === "communication" && (
+            <CommunicationTopologyView
+              {...flowProps}
+              diagnosticOverlayActive={diagnosticOverlayActive}
+              onDiagnosticOverlayChange={setDiagnosticOverlayActive}
+            />
+          )}
           {activeView === "logical" && <LogicalInterfacesView {...flowProps} />}
           {activeView === "power" && (
             <PowerTopologyView
@@ -518,6 +527,7 @@ export function ArctionShell({
               }}
               model={model}
               renderProblemAction={mode === "desktop" ? renderProblemAction : undefined}
+              renderReprogrammingAction={mode === "desktop" ? renderReprogrammingAction : undefined}
               powerMode={activePowerMode}
               onPowerModeChange={handlePowerModeChange}
               problemsScrollRequest={revealProblemsRequest}

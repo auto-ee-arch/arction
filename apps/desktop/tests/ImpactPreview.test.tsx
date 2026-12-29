@@ -345,4 +345,60 @@ describe("ImpactPreview", () => {
     expect(screen.getByText(/SignalMapping bit offset changed/)).toBeTruthy();
     expect(screen.getByText("Cockpit Team")).toBeTruthy();
   });
+
+  it("renders Reprogramming Budget deltas and status transitions", async () => {
+    const report = createSampleReport({
+      summary: {
+        added: 0,
+        modified: 1,
+        removed: 0,
+        budget_changes: 1,
+        introduced_errors: 0,
+        introduced_warnings: 1,
+        resolved_errors: 0,
+        resolved_warnings: 0,
+      },
+      budgets: {
+        network: [],
+        power: [],
+        compute: [],
+        reprogramming: [
+          {
+            node_id: "node-inverter",
+            before_image_mb: 15,
+            after_image_mb: 33.75,
+            before_max_time_min: 2,
+            after_max_time_min: 2,
+            before_efficiency: 0.5,
+            after_efficiency: 0.5,
+            before_bottleneck_id: "net-canfd",
+            after_bottleneck_id: "net-canfd",
+            before_bottleneck_mbps: 5,
+            after_bottleneck_mbps: 5,
+            before_estimated_time_min: 0.8,
+            after_estimated_time_min: 1.8,
+            delta_estimated_time_min: 1.0,
+            before_utilization_pct: 40,
+            after_utilization_pct: 90,
+            delta_utilization_pct: 50,
+            before_status: "ok",
+            after_status: "warning",
+            state_change: "introduced_warning",
+          },
+        ],
+      },
+    });
+    const backend = {
+      listGitRefs: vi.fn(async () => ["HEAD"]),
+      previewImpact: vi.fn(async () => report),
+    } as unknown as DesktopBackend;
+
+    render(<ImpactPreview backend={backend} refreshRevision={1} onClose={vi.fn()} />);
+
+    await screen.findByText("node-inverter");
+    expect(screen.getByText(/reprogramming · introduced warning/)).toBeTruthy();
+    expect(screen.getByText(/Est\. Time \(min\) 0\.8 → 1\.8 \(\+1\)/)).toBeTruthy();
+    expect(screen.getByText(/Utilization \(%\) 40 → 90 \(\+50pp\)/)).toBeTruthy();
+    expect(screen.getByText(/Status ok → warning/)).toBeTruthy();
+  });
 });

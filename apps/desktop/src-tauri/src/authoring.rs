@@ -548,6 +548,16 @@ pub fn write_project_yaml_file(
     }
 }
 
+pub fn update_reprogramming_budget_config(
+    project_root: &Path,
+    config: &arction_core::model::ReprogrammingBudgetConfig,
+    tracker: Option<&dyn WriteObserver>,
+) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+    arction_core::patch_manifest_reprogramming_budget_observed(project_root, config, tracker)
+        .map_err(map_mutation_error)?;
+    load_project_snapshot(project_root)
+}
+
 /// Check a draft in the context of all PDUs, without mutating the workspace.
 pub fn preview_pdu_layout(
     root: &Path,

@@ -1477,7 +1477,7 @@ it("applies dedicated communication-path highlighting for Frame, ScheduleTable, 
   // 1. Frame: highlights owning CAN-FD bus, actual traversed CAN-FD taps, and sender/receiver Nodes only
   const framePath = communicationPathHighlight(bundle, "frame-front-radar");
   expect(framePath).toBeDefined();
-  const frameGraph = applyCommunicationHighlights(laidOut, "", "frame-front-radar", null, framePath);
+  const frameGraph = applyCommunicationHighlights(laidOut, "", "frame-front-radar", null, framePath ? { kind: "path", highlight: framePath } : undefined);
   expect(frameGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
     "link-radar-canfd",
     "link-zcu-canfd",
@@ -1493,7 +1493,7 @@ it("applies dedicated communication-path highlighting for Frame, ScheduleTable, 
 
   // 2. ScheduleTable: highlights owning LIN bus, scheduled frame taps, and LIN endpoints only
   const schedPath = communicationPathHighlight(bundle, "schedule-latch");
-  const schedGraph = applyCommunicationHighlights(laidOut, "", "schedule-latch", null, schedPath);
+  const schedGraph = applyCommunicationHighlights(laidOut, "", "schedule-latch", null, schedPath ? { kind: "path", highlight: schedPath } : undefined);
   expect(schedGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
     "link-lin-latch",
     "link-lin-master",
@@ -1507,7 +1507,7 @@ it("applies dedicated communication-path highlighting for Frame, ScheduleTable, 
   // 3. SocketConnection: highlights traversed Ethernet links, switch, and provider/consumer Nodes;
   //    unrelated direct link between highlighted provider & consumer stays dimmed!
   const sockPath = communicationPathHighlight(bundle, "sock-front-telemetry");
-  const sockGraph = applyCommunicationHighlights(laidOut, "", "sock-front-telemetry", null, sockPath);
+  const sockGraph = applyCommunicationHighlights(laidOut, "", "sock-front-telemetry", null, sockPath ? { kind: "path", highlight: sockPath } : undefined);
   expect(sockGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
     "link-ccu-eth",
     "link-zcu-eth",
@@ -1523,7 +1523,7 @@ it("applies dedicated communication-path highlighting for Frame, ScheduleTable, 
 
   // 4. PDU (gateway across Frame + SocketConnection): highlights union of both carrying segments only
   const pduPath = communicationPathHighlight(bundle, "pdu-front-radar");
-  const pduGraph = applyCommunicationHighlights(laidOut, "", "pdu-front-radar", null, pduPath);
+  const pduGraph = applyCommunicationHighlights(laidOut, "", "pdu-front-radar", null, pduPath ? { kind: "path", highlight: pduPath } : undefined);
   expect(pduGraph.edges.filter(e => e.data?.isHighlighted).map(e => e.id).sort()).toEqual([
     "link-ccu-eth",
     "link-radar-canfd",

@@ -1419,4 +1419,154 @@ service_bindings:
     },
     60_000,
   );
+
+  it(
+    "renders Diagnostic Paths overlay and Reprogramming Budget dashboard in read-only Pages with zero outbound requests",
+    async () => {
+      const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pages-reprog-"));
+      try {
+        fs.cpSync(zonalVehicle, tmpProject, { recursive: true });
+        const manifestPath = path.join(tmpProject, "arction.yaml");
+        fs.writeFileSync(
+          manifestPath,
+          fs.readFileSync(manifestPath, "utf-8").replace(
+            "  compute:\n",
+            "  reprogramming:\n    efficiency: 0.5\n    warning_pct: 80.0\n    error_pct: 100.0\n  compute:\n",
+          ),
+        );
+        fs.writeFileSync(
+          path.join(tmpProject, "physical/nodes/diagnostics.yaml"),
+          `nodes:
+  - id: node-diag-tester
+    name: OBD-II DoIP Tester
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, name: ETH0, technology: ethernet, phy: 100BASE-TX, max_bandwidth_mbps: 100.0}
+    diagnostics:
+      role: tester
+      doip:
+        logical_address: 0x0E00
+        routing_activation: [default]
+`,
+        );
+        fs.appendFileSync(
+          path.join(tmpProject, "physical/networks/backbone.yaml"),
+          `  - id: link-diag-tester-backbone
+    name: Tester to Switch
+    from_node: node-diag-tester
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p5
+    max_bandwidth_mbps: 100.0
+    domain: domain-platform
+`,
+        );
+        const ccuPath = path.join(tmpProject, "physical/nodes/central-compute.yaml");
+        fs.writeFileSync(
+          ccuPath,
+          fs.readFileSync(ccuPath, "utf-8").replace(
+            "    description: Dual-fed fail-operational Central Compute Unit",
+            `    diagnostics:
+      role: gateway
+      doip:
+        logical_address: 0x0100
+        routing_activation: [default]
+      reprogramming:
+        image_mb: 1500.0
+        max_time_min: 10.0
+    description: Dual-fed fail-operational Central Compute Unit`,
+          ),
+        );
+        const zonesPath = path.join(tmpProject, "physical/nodes/zones.yaml");
+        fs.writeFileSync(
+          zonesPath,
+          fs.readFileSync(zonesPath, "utf-8").replace(
+            "    description: Dual-fed 48V Front Zone Controller",
+            `    diagnostics:
+      role: edge
+      doip:
+        logical_address: 0x0200
+        routing_activation: [default]
+    description: Dual-fed 48V Front Zone Controller`,
+          ),
+        );
+        const adasPath = path.join(tmpProject, "physical/nodes/adas-sensors.yaml");
+        fs.writeFileSync(
+          adasPath,
+          fs.readFileSync(adasPath, "utf-8").replace(
+            "    description: Front bumper long-range radar",
+            `    diagnostics:
+      role: node
+      cantp:
+        physical_request_id: 0x710
+        functional_request_id: 0x7DF
+        response_id: 0x718
+      reprogramming:
+        image_mb: 24.0
+        max_time_min: 1.5
+    description: Front bumper long-range radar`,
+          ),
+        );
+
+        await withServedPagesSite(
+          {
+            browser,
+            cliBin,
+            tmpPrefix: "arction-pages-reprog-site-",
+            sourceProjectDir: tmpProject,
+            layoutYaml: "view: communication\nnodes: {}\n",
+          },
+          async ({ page, compiled, outboundRequests, pageErrors }) => {
+            expect(compiled.summary.errors).toBe(0);
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+
+            // Reprogramming Budget section is strictly separate from Problems and shows warning target
+            const reprogSection = page.getByTestId("budget-reprogramming-section");
+            await reprogSection.waitFor({ state: "visible" });
+            const reprogText = await reprogSection.textContent();
+            expect(reprogText).toContain("Reprogramming Budget");
+            expect(reprogText).toContain("node-front-radar");
+            expect(reprogText).toContain("1.28 / 1.50 min");
+            expect(reprogText).toContain("net-canfd-front");
+            expect(reprogText).toContain("node-ccu");
+            expect(reprogText).toContain("4.00 / 10.00 min");
+            expect(reprogText).toContain("link-diag-tester-backbone");
+
+            // Toggle Diagnostic Paths overlay ON
+            const toggleBtn = page.getByTestId("toggle-diagnostic-paths-overlay");
+            await toggleBtn.waitFor({ state: "visible" });
+            expect(await toggleBtn.getAttribute("aria-pressed")).toBe("false");
+            await toggleBtn.click();
+            expect(await toggleBtn.getAttribute("aria-pressed")).toBe("true");
+
+            const testerNode = page.getByTestId("rf-node-node-diag-tester");
+            const radarNode = page.getByTestId("rf-node-node-front-radar");
+            const zcuFrontNode = page.getByTestId("rf-node-node-zcu-front");
+            await testerNode.waitFor({ state: "visible" });
+            expect(await testerNode.getAttribute("data-diag-role")).toBe("tester");
+            expect(await zcuFrontNode.getAttribute("data-diag-role")).toBe("edge");
+            expect(await radarNode.getAttribute("data-status")).toBe("warning");
+            expect(await radarNode.getAttribute("data-highlighted")).toBe("true");
+
+            // Click Reprogramming Budget row -> opens Inspector with matching status & reprogramming details
+            await reprogSection.locator('[data-entity-id="node-front-radar"] button').click();
+            const inspector = page.getByTestId("entity-inspector");
+            await inspector.waitFor({ state: "visible" });
+            const inspText = await inspector.textContent();
+            expect(inspText).toContain("Reprogramming Budget");
+            expect(inspText).toContain("1.28 / 1.50 min");
+            expect(inspText).toContain("net-canfd-front");
+
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+          },
+        );
+      } finally {
+        fs.rmSync(tmpProject, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });

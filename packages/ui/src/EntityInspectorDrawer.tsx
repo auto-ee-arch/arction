@@ -1,4 +1,10 @@
-import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import {
+  bandwidthRow,
+  formatBandwidthLimit,
+  formatPct,
+  formatReprogrammingSummary,
+  statusBadgeClass,
+} from "./format";
 import {
   formatCanHex,
   formatDdsQosSummary,
@@ -539,6 +545,19 @@ function resolveInspectedEntity(
             value: d.uds.security_levels.join(", "),
           });
         }
+        if (d.reprogramming) {
+          details.push({
+            label: "Reprogramming Target",
+            value: `${d.reprogramming.image_mb} MB · max ${d.reprogramming.max_time_min} min`,
+          });
+        }
+        const reprogBudget = bundle.budgets.reprogramming?.nodes[node.id];
+        if (reprogBudget) {
+          details.push({
+            label: "Reprogramming Budget",
+            value: formatReprogrammingSummary(reprogBudget, { includeEfficiency: true }),
+          });
+        }
         const diagRoutes = (bundle.resolved_diagnostic_routes ?? []).filter(
           (r) => r.target === node.id,
         );
@@ -553,6 +572,7 @@ function resolveInspectedEntity(
         }
       }
 
+      const reprogStatus = bundle.budgets.reprogramming?.nodes[node.id]?.status;
       return {
         id: node.id,
         name: node.name,
@@ -562,7 +582,7 @@ function resolveInspectedEntity(
         owner: resolveEntityOwner(node, bundle),
         sourceFile: node.source_file,
         description: node.description ?? undefined,
-        status: worstStatus(problemStatus, computeUtil?.status),
+        status: worstStatus(problemStatus, computeUtil?.status, reprogStatus),
         details,
         computeDimensions: computeUtil?.dimensions,
       };

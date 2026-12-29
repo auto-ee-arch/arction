@@ -32,6 +32,8 @@ pub const CONFIGURABLE_RULES: &[&str] = &[
     "compute_node_budget_exceeded",
     "compute_partition_budget_warning",
     "compute_partition_budget_exceeded",
+    "reprogramming_budget_warning",
+    "reprogramming_budget_exceeded",
 ];
 
 pub struct ValidationOutput {
@@ -137,13 +139,51 @@ fn validate_manifest(project: &LoadedProject, problems: &mut Vec<Problem>) {
         ("network", project.manifest.budgets.network_thresholds()),
         ("power", project.manifest.budgets.power_thresholds()),
         ("compute", project.manifest.budgets.compute_thresholds()),
+        (
+            "reprogramming",
+            project.manifest.budgets.reprogramming_thresholds(),
+        ),
     ] {
-        if !warn.is_finite() || !err.is_finite() || warn < 0.0 || err < 0.0 || warn > err {
+        if crate::budget_common::BudgetThresholds::valid(warn, err).is_none() {
             problems.push(Problem {
                 code: "invalid_budget_threshold".to_string(),
                 severity: Severity::Error,
                 message: format!(
                     "budget '{budget_name}' has invalid thresholds (warning_pct={warn}, error_pct={err}); expected finite values with 0 <= warning_pct <= error_pct"
+                ),
+                file: Some(MANIFEST_FILENAME.to_string()),
+                line: None,
+                entity_id: None,
+            });
+        }
+    }
+
+    if !project.manifest.supports_v2_packing() && project.manifest.budgets.reprogramming.is_some() {
+        problems.push(Problem {
+            code: "requires_schema_v2".to_string(),
+            severity: Severity::Error,
+            message: format!(
+                "budget 'reprogramming' in {MANIFEST_FILENAME} requires schema_version: 2"
+            ),
+            file: Some(MANIFEST_FILENAME.to_string()),
+            line: None,
+            entity_id: None,
+        });
+    }
+
+    if let Some(eff) = project
+        .manifest
+        .budgets
+        .reprogramming
+        .as_ref()
+        .and_then(|cfg| cfg.efficiency)
+    {
+        if !crate::model::ReprogrammingBudgetConfig::is_valid_efficiency(eff) {
+            problems.push(Problem {
+                code: "invalid_numeric_value".to_string(),
+                severity: Severity::Error,
+                message: format!(
+                    "field 'budgets.reprogramming.efficiency' in {MANIFEST_FILENAME} must be in (0.0, 1.0] (got {eff})"
                 ),
                 file: Some(MANIFEST_FILENAME.to_string()),
                 line: None,

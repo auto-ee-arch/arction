@@ -2,7 +2,7 @@
 
 An offline-first **Architecture-as-Code** IDE, CLI, and GitHub governance suite for automotive Electrical/Electronic (E/E) architectures.
 
-Arction models cross-team E/E architecture contracts in modular, diff-friendly YAML—covering logical functions and interfaces, physical communication and power topologies, allocations, and architecture-level **Budgets** (network bandwidth, multi-mode power distribution, and compute capacity)—without duplicating ECU-internal design tools.
+Arction models cross-team E/E architecture contracts in modular, diff-friendly YAML—covering logical functions and interfaces, physical communication and power topologies, allocations, and architecture-level **Budgets** (network bandwidth, multi-mode power distribution, compute capacity, and software reprogramming time)—without duplicating ECU-internal design tools.
 
 ## Highlights
 
@@ -256,9 +256,10 @@ diagnostic_routes:
     path: [link-diag-tester-backbone, link-zcu-front-backbone, link-zcu-front-canfd, link-inverter-canfd]
 ```
 
-- **Capability block & roles**: `Node.diagnostics` declares `role` (`tester` | `gateway` | `edge` | `node`), optional `doip` (`logical_address`, `routing_activation[]`), optional `cantp` (`physical_request_id`, `functional_request_id`, `response_id`), and optional `uds` (`services[]`, `sessions[]`, `security_levels[]`). A **Tester** must have `kind: ecu`.
+- **Capability block & roles**: `Node.diagnostics` declares `role` (`tester` | `gateway` | `edge` | `node`), optional `doip` (`logical_address`, `routing_activation[]`), optional `cantp` (`physical_request_id`, `functional_request_id`, `response_id`), optional `uds` (`services[]`, `sessions[]`, `security_levels[]`), and optional `reprogramming` (`image_mb`, `max_time_min`, disallowed on `tester` Nodes). A **Tester** must have `kind: ecu`.
 - **Routing & validation**: Shortest-path inference automatically routes from every `tester` **Node** to every non-`tester` **Node** with `diagnostics{}` unless overridden by an optional `DiagnosticRoute` in `allocations/` (inheriting its **Owner** from the target **Node**’s **Domain** when omitted). Validation emits `Error` **Problems** for duplicate DoIP `logical_address` across the project, derived UDS CAN-TP request/response IDs colliding with authored **Frame** IDs or peer CAN-TP IDs on the same **Network** (while allowing shared functional broadcast IDs such as `0x7DF`), unreachable diagnostic targets, ambiguous paths missing a `DiagnosticRoute`, and protocol-translation hops whose intermediate **Node** does not have **Diagnostic Role** `gateway` or `edge`. Diagnostic traffic is never charged to driving-state network bandwidth **Budgets**.
-- **Semantic diff, Impacted Teams, Matrix & Desktop authoring**: `arction-cli diff` and Desktop **Local Impact Preview** surface changes to `Node.diagnostics{}` and `DiagnosticRoutes` and report impacted Tester, downstream target, route, and CAN-bus **Teams**. Open **Communication Matrix → Diagnostics** (in Pages or Desktop) to inspect target **Nodes**, **Diagnostic Role**, DoIP logical addresses & routing activation, derived UDS CAN-TP rows, UDS capability summaries, and resolved Tester→target paths—filterable by **Network**, **Domain**, and **Team**, with row clicks jumping to the Inspector and YAML. In Desktop, edit `Node.diagnostics{}` directly inside the Node Inspector or click **+ Add DiagnosticRoute** in the Matrix toolbar for create/edit/delete forms with live DoIP logical-address and CAN-ID collision hints and comment-preserving YAML write-back.
+- **Reprogramming Budget & `Diagnostic Paths` overlay**: Configure project-level transfer `efficiency` (default `0.5`, in `(0, 1]`) and `warning_pct` / `error_pct` thresholds (default `80%` / `100%`) under `budgets.reprogramming` in `arction.yaml` (`schema_version: 2`, with configurable `reprogramming_budget_warning` and `reprogramming_budget_exceeded` rule severities). `arction-core` computes each target **Node**'s estimated reprogramming time as `image_mb × 8 ÷ (nominal path bottleneck capacity × efficiency)` (using nominal Link/Network capacity without subtracting driving-state load and with zero leakage into network bandwidth **Budgets**), reports `Reprogramming Budget` in `arction-cli check` (human & JSON), `build-pages` `model.json`, `arction-cli diff` / `pr-review.yml`, and Desktop **Local Impact Preview**, and displays a dedicated **Reprogramming Budget** section in the **Budget** Dashboard (strictly separate from **Problems**). On **Communication Topology** (both Desktop and Pages), toggle **Diagnostic Paths** to highlight Testers, `gateway`/`edge` translation **Nodes**, targets, and resolved/explicit `DiagnosticRoute` paths with click-to-trace focus and consistent status colors across canvas, Inspector, and dashboard.
+- **Semantic diff, Impacted Teams, Matrix & Desktop authoring**: `arction-cli diff` and Desktop **Local Impact Preview** surface changes to `Node.diagnostics{}` and `DiagnosticRoutes` alongside before → after **Reprogramming Budget** deltas and status transitions, and report impacted Tester, downstream target, route, and CAN-bus **Teams**. Open **Communication Matrix → Diagnostics** (in Pages or Desktop) to inspect target **Nodes**, **Diagnostic Role**, DoIP logical addresses & routing activation, derived UDS CAN-TP rows, UDS capability summaries, and resolved Tester→target paths—filterable by **Network**, **Domain**, and **Team**, with row clicks jumping to the Inspector and YAML. In Desktop, edit `Node.diagnostics{}` (including `reprogramming.image_mb` and `reprogramming.max_time_min`) inside the Node Inspector, click **Settings…** in the **Reprogramming Budget** dashboard section to edit `arction.yaml` reprogramming `efficiency`/thresholds, or click **+ Add DiagnosticRoute** in the Matrix toolbar—all with live validation hints and comment-preserving minimal-diff YAML write-back.
 
 ## Upgrading to 1.0.0
 
@@ -411,7 +412,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.4.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.5.0.tar.gz --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -504,9 +505,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.4.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.5.0
     with:
-      version: v2.4.0
+      version: v2.5.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -544,9 +545,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.4.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.5.0
     with:
-      version: v2.4.0
+      version: v2.5.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -559,7 +560,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.4.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.5.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)

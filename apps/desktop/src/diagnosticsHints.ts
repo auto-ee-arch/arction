@@ -23,6 +23,8 @@ export interface NodeDiagnosticsDraft {
   udsServices: string;
   udsSessions: string;
   udsSecurityLevels: string;
+  reprogrammingImageMb: string;
+  reprogrammingMaxTimeMin: string;
 }
 
 const MAX_DOIP_ADDR = 0xffff;
@@ -59,6 +61,8 @@ export function emptyNodeDiagnosticsDraft(): NodeDiagnosticsDraft {
     udsServices: "",
     udsSessions: "",
     udsSecurityLevels: "",
+    reprogrammingImageMb: "",
+    reprogrammingMaxTimeMin: "",
   };
 }
 
@@ -89,6 +93,10 @@ export function encodeNodeDiagnostics(
     udsServices: (diag.uds?.services ?? []).join(", "),
     udsSessions: (diag.uds?.sessions ?? []).join(", "),
     udsSecurityLevels: (diag.uds?.security_levels ?? []).join(", "),
+    reprogrammingImageMb:
+      diag.reprogramming?.image_mb != null ? String(diag.reprogramming.image_mb) : "",
+    reprogrammingMaxTimeMin:
+      diag.reprogramming?.max_time_min != null ? String(diag.reprogramming.max_time_min) : "",
   };
   return JSON.stringify(draft);
 }
@@ -203,6 +211,35 @@ function parseAndValidateDiagnosticsDraft(
       ...(sessions.length ? { sessions } : {}),
       ...(securityLevels.length ? { security_levels: securityLevels } : {}),
     };
+  }
+
+  const rawImage = draft.reprogrammingImageMb.trim();
+  const rawMaxTime = draft.reprogrammingMaxTimeMin.trim();
+  if (rawImage || rawMaxTime) {
+    if (draft.role === "tester") {
+      errors.push("Diagnostic Role 'tester' cannot declare diagnostics.reprogramming.");
+    } else if (!rawImage || !rawMaxTime) {
+      errors.push(
+        "Reprogramming requires both image_mb and max_time_min (positive numbers).",
+      );
+    } else {
+      const imageMb = Number(rawImage);
+      const maxTimeMin = Number(rawMaxTime);
+      if (!Number.isFinite(imageMb) || imageMb <= 0) {
+        errors.push("Reprogramming image_mb must be a finite positive number.");
+      }
+      if (!Number.isFinite(maxTimeMin) || maxTimeMin <= 0) {
+        errors.push("Reprogramming max_time_min must be a finite positive number.");
+      }
+      if (
+        Number.isFinite(imageMb) &&
+        imageMb > 0 &&
+        Number.isFinite(maxTimeMin) &&
+        maxTimeMin > 0
+      ) {
+        result.reprogramming = { image_mb: imageMb, max_time_min: maxTimeMin };
+      }
+    }
   }
 
   return {

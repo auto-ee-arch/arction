@@ -29,6 +29,7 @@ export function createMockDesktopBackend(
     resetViewLayout: vi.fn(),
     readProjectFile: vi.fn(),
     writeProjectFile: vi.fn(),
+    updateReprogrammingBudgetConfig: vi.fn(),
     ...overrides,
   };
 }

@@ -13,11 +13,31 @@ import {
   PortProtocolIcon,
   SwitchGlyph,
 } from "./CommunicationGlyphs";
+import type { DiagnosticNodeOverlay } from "./diagnosticOverlay";
 import type {
   CommunicationFlowNode,
   CommunicationNodeData,
   DisplayPort,
 } from "./types";
+
+function DiagnosticOverlayBadge({ overlay }: { overlay: DiagnosticNodeOverlay }) {
+  return (
+    <div className={`arction-diag-badge arction-diag-badge--${overlay.role}`}>
+      <span
+        className="arction-diag-badge__role"
+        title={overlay.isTranslation ? "Protocol translation hop" : undefined}
+      >
+        {overlay.role}
+        {overlay.isTranslation ? " · translate" : ""}
+      </span>
+      {overlay.reprogLabel && (
+        <span className={statusBadgeClass(overlay.status)}>
+          {overlay.reprogLabel}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function PortChip({
   port,
@@ -155,6 +175,12 @@ function buildNodeDataAttributes(
       : {}),
     ...(extra?.includeParentId ? { "data-parent-id": data.parentEntityId } : {}),
     ...(extra?.integratedHost ? { "data-integrated-host": "true" } : {}),
+    ...(data.diagnosticOverlay
+      ? {
+          "data-diag-role": data.diagnosticOverlay.role,
+          "data-diag-overlay-status": data.diagnosticOverlay.status,
+        }
+      : {}),
     "data-status": data.status,
     "data-highlighted": data.isHighlighted ? "true" : "false",
     "data-trace-role": data.traceRole,
@@ -224,6 +250,9 @@ function TopologyNodeFrame({
         {data.name}
       </div>
       <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
+      {data.diagnosticOverlay && (
+        <DiagnosticOverlayBadge overlay={data.diagnosticOverlay} />
+      )}
       {children}
     </div>
   );
@@ -399,6 +428,9 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
           {data.name}
         </div>
         <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
+        {data.diagnosticOverlay && (
+          <DiagnosticOverlayBadge overlay={data.diagnosticOverlay} />
+        )}
       </div>
 
       {externalSidePorts.length > 0 && (

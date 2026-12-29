@@ -407,7 +407,7 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
             scheduled.insert(&frame.id);
             starts.entry(&frame.id).or_default().push(start);
             if let Some(speed) = speed {
-                let min = frame.lin_bits() * 1.4 / (speed * 1000.);
+                let min = frame.min_lin_slot_ms(speed);
                 if !slot.delay_ms.is_finite() || slot.delay_ms + 1e-10 < min {
                     fail(
                         "lin_slot_too_short",

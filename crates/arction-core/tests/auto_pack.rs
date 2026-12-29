@@ -1410,6 +1410,84 @@ const SHARED_ETH: &str = "networks:
   - {id: net-test, name: Ethernet, technology: automotive_ethernet_10g, topology: switched, max_bandwidth_mbps: 10000, domain: domain-adas}";
 
 #[test]
+fn shared_ethernet_taps_are_one_ip_segment() {
+    let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert!(!plan.has_conflicts, "{:?}", plan.conflict_messages);
+    let draft: arction_core::model::CommunicationFile =
+        serde_yaml_ng::from_str(&plan.draft_yaml).unwrap();
+    assert_eq!(draft.socket_connections.len(), 1);
+    let socket = &draft.socket_connections[0];
+    assert_eq!(socket.network.as_deref(), Some("net-test"));
+    assert_eq!(socket.provider.node, "node-sensor");
+    assert_eq!(socket.consumers[0].node, "node-zcu");
+    assert!(plan.remaining_unpacked.is_empty());
+}
+
+#[test]
+fn shared_pdu_is_sent_and_charged_once_on_the_same_route() {
+    let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
+    write_file(dir.path(),"logical/second.yaml","interfaces:
+  - {id: if-second, name: Second, kind: signal, domain: domain-adas, producer: fn-sensor, consumers: [fn-zcu-a], payload_bytes: 16, rate_hz: 20}
+");
+    write_file(
+        dir.path(),
+        "communication/shared.yaml",
+        "pdus:
+  - id: pdu-shared
+    name: Shared
+    length_kind: fixed
+    length_bytes: 32
+    mappings:
+      - {interface: if-test, start_bit: 0, byte_order: little_endian}
+      - {interface: if-second, start_bit: 128, byte_order: little_endian}
+",
+    );
+    let applied = apply_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert_eq!(applied.created_entities.len(), 1);
+    assert_eq!(
+        applied.created_entities[0].kind,
+        EntityKind::SocketConnection
+    );
+    let report = check_project(dir.path());
+    // 78 bytes per untagged datagram, 20 datagrams per second.
+    assert!((report.budgets.network.networks["net-test"].avg_mbps - 0.01248).abs() < 1e-9);
+}
+
+const LIN: &str = "networks:
+  - {id: net-test, name: LIN, technology: lin, topology: bus, max_bandwidth_mbps: 0.0192, domain: domain-adas}";
+
+#[test]
+fn tight_but_feasible_lin_period_is_not_rounded_out_of_range() {
+    let dir = two_node_project(LIN, TAPS, 2, 210);
+    let outcome = apply_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert_eq!(outcome.status, CheckStatus::Ok);
+    let file: arction_core::model::CommunicationFile = serde_yaml_ng::from_str(
+        &fs::read_to_string(dir.path().join("communication/auto-pack.yaml")).unwrap(),
+    )
+    .unwrap();
+    let delay = file.schedule_tables[0].slots[0].delay_ms;
+    assert!((4.6666666666..=4.761904762).contains(&delay));
+}
+
+#[test]
+fn infeasible_lin_slot_is_rejected_before_schedule_creation() {
+    let dir = two_node_project(LIN, TAPS, 2, 250);
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert!(
+        plan.has_conflicts
+            && plan
+                .conflict_messages
+                .iter()
+                .any(|m| m.contains("lin_rate_violation"))
+    );
+    assert!(!plan
+        .entities
+        .iter()
+        .any(|e| e.kind == EntityKind::ScheduleTable));
+}
+
+#[test]
 fn no_subnet_fallback_exhaustion_is_a_conflict() {
     let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
     let mut nodes = String::from("nodes:\n");

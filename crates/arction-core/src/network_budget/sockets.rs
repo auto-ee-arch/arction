@@ -81,7 +81,7 @@ pub(super) struct SocketPacking<'a> {
     by_pdu: BTreeMap<&'a str, Vec<SocketPduCost<'a>>>,
 }
 
-pub(super) struct SocketTopologyContext<'a> {
+pub(crate) struct SocketTopologyContext<'a> {
     pub links: &'a BTreeMap<&'a str, &'a Link>,
     pub bindings: &'a PortNetworks<'a>,
     pub eth_links: &'a BTreeSet<&'a str>,
@@ -336,16 +336,24 @@ pub(super) struct InterfaceSocketPlan<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum SegVertex<'a> {
+pub(crate) enum SegVertex<'a> {
     Node(&'a str),
     Network(&'a str),
+}
+
+pub(crate) fn segment_vertices(link: &Link) -> Option<[SegVertex<'_>; 2]> {
+    let end = match link.to_node.as_deref() {
+        Some(to) => SegVertex::Node(to),
+        None => SegVertex::Network(link.network.as_deref()?),
+    };
+    Some([SegVertex::Node(&link.from_node), end])
 }
 
 /// Find all Ethernet links along `route_eth_links` covered by `sc` between its provider and
 /// consumers, excluding non-Ethernet links and links belonging to a different Ethernet Network
 /// when `sc.network` is specified.
 pub(crate) fn socket_covered_eth_links<'a>(
-    sc: &'a SocketConnection,
+    sc: &SocketConnection,
     traversed_networks: &BTreeSet<&str>,
     route_eth_links: &BTreeSet<&'a str>,
     links: &BTreeMap<&'a str, &'a Link>,
@@ -387,8 +395,8 @@ pub(crate) fn socket_covered_eth_links<'a>(
 /// `allowed_links`, supporting both point-to-point (`from_node -> to_node`) and shared-network
 /// (`from_node -> network`) links as well as parallel/redundant traversed paths.
 fn segment_links_between<'a>(
-    from_node: &'a str,
-    to_node: &'a str,
+    from_node: &str,
+    to_node: &str,
     allowed_links: &BTreeSet<&'a str>,
     links: &BTreeMap<&'a str, &'a Link>,
 ) -> Option<BTreeSet<&'a str>> {
@@ -400,12 +408,7 @@ fn segment_links_between<'a>(
         let Some(link) = links.get(link_id) else {
             continue;
         };
-        let u = SegVertex::Node(link.from_node.as_str());
-        let v = if let Some(to) = link.to_node.as_deref() {
-            SegVertex::Node(to)
-        } else if let Some(net) = link.network.as_deref() {
-            SegVertex::Network(net)
-        } else {
+        let Some([u, v]) = segment_vertices(link) else {
             continue;
         };
         if u == v {
@@ -452,8 +455,8 @@ fn segment_links_between<'a>(
     }
 
     // Collect edges in the remaining connected component containing both `start` and `target`.
-    let mut visited: BTreeSet<SegVertex<'a>> = BTreeSet::new();
-    let mut queue: VecDeque<SegVertex<'a>> = VecDeque::new();
+    let mut visited: BTreeSet<SegVertex<'_>> = BTreeSet::new();
+    let mut queue: VecDeque<SegVertex<'_>> = VecDeque::new();
     let mut component_links: BTreeSet<&'a str> = BTreeSet::new();
     visited.insert(start);
     queue.push_back(start);

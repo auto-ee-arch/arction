@@ -11,7 +11,9 @@ use crate::mutation::{
     atomic_write_file, default_target_file, validate_target_file_matches_layer,
     validate_target_file_path, EntityRecord, MutationError, WriteObserver,
 };
-use crate::network_budget::{classify_ethernet_links, socket_covered_eth_links};
+use crate::network_budget::{
+    classify_ethernet_links, segment_vertices, socket_covered_eth_links, SegVertex,
+};
 use crate::problems::{
     CheckStatus, Problem, ResolvedInterfaceRoute, RouteKind, Severity, UnpackedInterface,
 };
@@ -605,33 +607,23 @@ fn find_first_matching_node_on_route<'a>(
     if target_nodes.contains(start_node) {
         return Some(start_node);
     }
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-    enum V<'a> {
-        Node(&'a str),
-        Net(&'a str),
-    }
-    let mut adj: BTreeMap<V<'a>, BTreeSet<V<'a>>> = BTreeMap::new();
+    let mut adj: BTreeMap<SegVertex<'a>, BTreeSet<SegVertex<'a>>> = BTreeMap::new();
     for link_id in &route.traversed_links {
         let Some(link) = links_by_id.get(link_id.as_str()) else {
             continue;
         };
-        let u = V::Node(link.from_node.as_str());
-        let v = if let Some(to) = link.to_node.as_deref() {
-            V::Node(to)
-        } else if let Some(net) = link.network.as_deref() {
-            V::Net(net)
-        } else {
+        let Some([u, v]) = segment_vertices(link) else {
             continue;
         };
         adj.entry(u).or_default().insert(v);
         adj.entry(v).or_default().insert(u);
     }
-    let mut visited: BTreeSet<V<'a>> = BTreeSet::new();
-    let mut queue: VecDeque<V<'a>> = VecDeque::new();
-    visited.insert(V::Node(start_node));
-    queue.push_back(V::Node(start_node));
+    let mut visited: BTreeSet<SegVertex<'a>> = BTreeSet::new();
+    let mut queue: VecDeque<SegVertex<'a>> = VecDeque::new();
+    visited.insert(SegVertex::Node(start_node));
+    queue.push_back(SegVertex::Node(start_node));
     while let Some(curr) = queue.pop_front() {
-        if let V::Node(node_id) = curr {
+        if let SegVertex::Node(node_id) = curr {
             if target_nodes.contains(node_id) {
                 return Some(node_id);
             }
@@ -673,15 +665,11 @@ fn uncovered_eth_components<'a>(
     links_by_id: &BTreeMap<&'a str, &'a Link>,
     port_networks: &PortNetworks<'a>,
 ) -> Vec<(Option<&'a str>, BTreeSet<&'a str>)> {
-    let mut node_to_links: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+    let mut incident_links: BTreeMap<SegVertex<'a>, Vec<&'a str>> = BTreeMap::new();
     for &lid in uncovered_links {
-        if let Some(link) = links_by_id.get(lid) {
-            node_to_links
-                .entry(link.from_node.as_str())
-                .or_default()
-                .push(lid);
-            if let Some(to) = link.to_node.as_deref() {
-                node_to_links.entry(to).or_default().push(lid);
+        if let Some(vertices) = links_by_id.get(lid).and_then(|link| segment_vertices(link)) {
+            for vertex in vertices {
+                incident_links.entry(vertex).or_default().push(lid);
             }
         }
     }
@@ -711,10 +699,11 @@ fn uncovered_eth_components<'a>(
         queue.push_back(seed);
         while let Some(lid) = queue.pop_front() {
             if let Some(link) = links_by_id.get(lid) {
-                let endpoints =
-                    std::iter::once(link.from_node.as_str()).chain(link.to_node.as_deref());
-                for node in endpoints {
-                    if let Some(incident) = node_to_links.get(node) {
+                let Some(endpoints) = segment_vertices(link) else {
+                    continue;
+                };
+                for vertex in endpoints {
+                    if let Some(incident) = incident_links.get(&vertex) {
                         for &next_lid in incident {
                             if seen_links.contains(next_lid) {
                                 continue;
@@ -874,13 +863,13 @@ fn build_pack_plan(
     let eth_links = classify_ethernet_links(&project, &eth_networks, &links_by_id, &port_networks);
     let signals = project.signal_index();
 
-    let mut sockets_by_pdu: BTreeMap<&str, Vec<&SocketConnection>> = BTreeMap::new();
+    let mut sockets_by_pdu: BTreeMap<String, Vec<SocketConnection>> = BTreeMap::new();
     for sc in &project.socket_connections {
         for pdu_id in &sc.item.pdus {
             sockets_by_pdu
-                .entry(pdu_id.as_str())
+                .entry(pdu_id.clone())
                 .or_default()
-                .push(&sc.item);
+                .push(sc.item.clone());
         }
     }
 
@@ -1209,7 +1198,7 @@ fn build_pack_plan(
                                     .capacity_mbps()
                                     .filter(|v| v.is_finite() && *v > 0.0)
                                     .unwrap_or(0.0192);
-                                let min_delay = frame.lin_bits() * 1.4 / (speed_mbps * 1000.0);
+                                let min_delay = frame.min_lin_slot_ms(speed_mbps);
                                 let safe_min = (min_delay * 2.0).ceil() / 2.0;
                                 let (_, peak_hz) = iface.pdu_rate_hz(Some(pdu_len));
                                 let max_period_ms = if peak_hz > 0.0 {
@@ -1217,10 +1206,14 @@ fn build_pack_plan(
                                 } else {
                                     f64::INFINITY
                                 };
+                                if min_delay > max_period_ms {
+                                    conflict_messages.push(format!("[lin_rate_violation] Interface '{}' on '{}' needs a slot of at least {min_delay:.4} ms but its period is {max_period_ms:.4} ms", iface.id, net.id));
+                                    continue;
+                                }
                                 let preferred = safe_min.max(10.0);
                                 let delay_ms =
                                     if max_period_ms.is_finite() && preferred > max_period_ms {
-                                        safe_min
+                                        safe_min.min(max_period_ms)
                                     } else {
                                         preferred
                                     };
@@ -1422,6 +1415,10 @@ fn build_pack_plan(
                                     consumer_summary.join(", ")
                                 ),
                             });
+                            sockets_by_pdu
+                                .entry(pdu_id.clone())
+                                .or_default()
+                                .push(sc.clone());
                             records.push(EntityRecord::SocketConnection(sc));
                         }
                     }

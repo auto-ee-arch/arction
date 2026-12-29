@@ -20,7 +20,7 @@ use std::fmt;
 use std::path::PathBuf;
 use templates::{build_layers, default_domains, default_teams};
 
-pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.1.0";
+pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.2.0";
 
 fn default_true() -> bool {
     true

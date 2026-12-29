@@ -357,7 +357,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.3.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.4.0.tar.gz --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -450,9 +450,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.3.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.4.0
     with:
-      version: v2.3.0
+      version: v2.4.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -490,9 +490,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.3.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.4.0
     with:
-      version: v2.3.0
+      version: v2.4.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -505,7 +505,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.3.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.4.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)

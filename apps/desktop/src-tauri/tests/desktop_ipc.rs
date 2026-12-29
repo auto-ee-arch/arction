@@ -3116,8 +3116,24 @@ service_bindings:
     let expected_v1_to_v2 =
         serde_json::to_value(arction_core::diff_revisions(root, "HEAD", ".").unwrap()).unwrap();
     assert_eq!(v1_to_v2_preview, expected_v1_to_v2);
+    let added_entities = v1_to_v2_preview["entities"].as_array().unwrap();
+    for (kind, id) in [
+        ("pdu", "pdu-speed"),
+        ("frame", "frame-speed"),
+        ("service_binding", "sb-body"),
+    ] {
+        assert!(
+            added_entities.iter().any(|e| {
+                e["layer"] == "communication"
+                    && e["kind"] == kind
+                    && e["id"] == id
+                    && e["change"] == "added"
+            }),
+            "expected added communication entity ({kind}, {id}) in v1 -> v2 preview: {added_entities:#?}"
+        );
+    }
 
-    // 2. Commit v2 baseline, modify Frame can_id and ServiceBinding service_id, verify IPC parity & consumer impact
+    // 2. Commit v2 baseline, modify SignalMapping start_bit and ServiceBinding service_id, verify IPC parity & consumer impact
     run_git(root, &["add", "-A"]);
     run_git(root, &["commit", "-m", "v2 packed baseline"]);
     fs::write(

@@ -1,7 +1,7 @@
 use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, UnpackedInterface};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
-use crate::loader::{check_loaded_project, load_project_with_layout_error};
+use crate::loader::{check_loaded_project_with_unpacked, load_project_with_layout_error};
 use crate::model::{
     Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface, InterfaceRoute,
     Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
@@ -153,7 +153,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
 
     let layouts = project.layouts.clone();
-    let report = check_loaded_project(
+    let (report, unpacked_interfaces) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         String::new(),
@@ -202,11 +202,6 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
             }
         }
     }
-
-    let unpacked_interfaces = project
-        .manifest
-        .supports_v2_packing()
-        .then(|| crate::network_budget::compute_unpacked_interfaces(&project, &report.budgets.network.routes));
 
     Ok(PagesModelBundle {
         bundle_version: PAGES_BUNDLE_VERSION,

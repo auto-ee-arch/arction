@@ -263,65 +263,17 @@ fn diff_json_recursive(prefix: &str, before: &Value, after: &Value, out: &mut Ve
             }
         }
         (Value::Null, Value::Array(a_arr)) => {
-            if let Some(a_by_key) = (!a_arr.is_empty())
-                .then(|| index_by_key(prefix, a_arr))
-                .flatten()
-            {
-                for (key, av) in a_by_key {
-                    let elem_path = if prefix.is_empty() {
-                        format!("[{key}]")
-                    } else {
-                        format!("{prefix}[{key}]")
-                    };
-                    out.push(FieldChange {
-                        field: elem_path,
-                        before: Value::Null,
-                        after: prune_nulls(av),
-                    });
-                }
-            } else {
-                out.push(FieldChange {
-                    field: field_path(prefix),
-                    before: Value::Null,
-                    after: prune_nulls(after),
-                });
-            }
+            diff_array_against_null(prefix, a_arr, after, true, out);
         }
         (Value::Array(b_arr), Value::Null) => {
-            if let Some(b_by_key) = (!b_arr.is_empty())
-                .then(|| index_by_key(prefix, b_arr))
-                .flatten()
-            {
-                for (key, bv) in b_by_key {
-                    let elem_path = if prefix.is_empty() {
-                        format!("[{key}]")
-                    } else {
-                        format!("{prefix}[{key}]")
-                    };
-                    out.push(FieldChange {
-                        field: elem_path,
-                        before: prune_nulls(bv),
-                        after: Value::Null,
-                    });
-                }
-            } else {
-                out.push(FieldChange {
-                    field: field_path(prefix),
-                    before: prune_nulls(before),
-                    after: Value::Null,
-                });
-            }
+            diff_array_against_null(prefix, b_arr, before, false, out);
         }
         (Value::Array(b_arr), Value::Array(a_arr)) => {
             if let (Some(b_by_id), Some(a_by_id)) =
                 (index_by_key(prefix, b_arr), index_by_key(prefix, a_arr))
             {
                 for id in union_keys(Some(&b_by_id), Some(&a_by_id)) {
-                    let elem_path = if prefix.is_empty() {
-                        format!("[{id}]")
-                    } else {
-                        format!("{prefix}[{id}]")
-                    };
+                    let elem_path = indexed_path(prefix, id);
                     match (b_by_id.get(id), a_by_id.get(id)) {
                         (Some(bv), Some(av)) => diff_json_recursive(&elem_path, bv, av, out),
                         (Some(bv), None) => out.push(FieldChange {
@@ -384,41 +336,69 @@ fn diff_json_maps(
     }
 }
 
+fn indexed_path(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        format!("[{key}]")
+    } else {
+        format!("{prefix}[{key}]")
+    }
+}
+
+fn diff_array_against_null(
+    prefix: &str,
+    arr: &[Value],
+    raw: &Value,
+    is_added: bool,
+    out: &mut Vec<FieldChange>,
+) {
+    let push_entry = |field: String, val: &Value, out: &mut Vec<FieldChange>| {
+        let pruned = prune_nulls(val);
+        let (before, after) = if is_added {
+            (Value::Null, pruned)
+        } else {
+            (pruned, Value::Null)
+        };
+        out.push(FieldChange {
+            field,
+            before,
+            after,
+        });
+    };
+
+    if let Some(by_key) = (!arr.is_empty())
+        .then(|| index_by_key(prefix, arr))
+        .flatten()
+    {
+        for (key, val) in by_key {
+            push_entry(indexed_path(prefix, &key), val, out);
+        }
+    } else {
+        push_entry(field_path(prefix), raw, out);
+    }
+}
+
+fn non_empty_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
 fn array_item_key(prefix: &str, item: &Value) -> Option<String> {
     let obj = item.as_object()?;
-    if let Some(id) = obj.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(id) = non_empty_str(obj, "id") {
         return Some(id.to_string());
     }
     match prefix {
-        "mappings" => obj
-            .get("element")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                obj.get("interface")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-            })
+        "mappings" => non_empty_str(obj, "element")
+            .or_else(|| non_empty_str(obj, "interface"))
             .map(str::to_string),
-        "consumers" => obj
-            .get("node")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
-        "dds.topics" | "someip.fields" => obj
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
+        "consumers" => non_empty_str(obj, "node").map(str::to_string),
+        "dds.topics" | "someip.fields" => non_empty_str(obj, "name").map(str::to_string),
         "someip.methods" | "someip.events" | "someip.eventgroups" => obj
             .get("id")
             .and_then(Value::as_u64)
             .map(|id| format!("0x{id:04X}")),
-        _ if prefix.ends_with(".readers") => obj
-            .get("node")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
+        _ if prefix.ends_with(".readers") => non_empty_str(obj, "node").map(str::to_string),
         _ => None,
     }
 }

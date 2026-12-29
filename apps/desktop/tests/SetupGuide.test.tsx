@@ -546,7 +546,9 @@ it("shows v2 Communication Packing milestone under Modeling Completeness with In
   bundle.summary.errors = 0;
   bundle.summary.warnings = 0;
   bundle.problems = [];
-  // Add an intra-Node interface on node-ccu (must be excluded from unpacked list)
+  // Make fn-perception reside on node-front-radar so if-objects and if-radar-health are cross-Node,
+  // while if-intra-local (fn-planning -> fn-ccu-helper, both on node-ccu) is intra-Node.
+  bundle.model.function_allocations[0].node = "node-front-radar";
   bundle.model.functions.push({
     id: "fn-ccu-helper",
     name: "CCU Helper",
@@ -560,19 +562,32 @@ it("shows v2 Communication Packing milestone under Modeling Completeness with In
     domain: "domain-adas",
     source_file: "allocations/alloc.yaml",
   });
-  bundle.model.interfaces.push({
-    id: "if-intra-local",
-    name: "Intra Local Signal",
-    kind: "signal",
-    producer: "fn-perception",
-    consumers: ["fn-ccu-helper"],
-    payload_bytes: 8,
-    rate_hz: 10,
-    domain: "domain-adas",
-    source_file: "logical/adas.yaml",
-  });
+  bundle.model.interfaces.push(
+    {
+      id: "if-radar-health",
+      name: "Radar Health Signal",
+      kind: "signal",
+      producer: "fn-perception",
+      consumers: ["fn-planning"],
+      payload_bytes: 4,
+      rate_hz: 10,
+      domain: "domain-adas",
+      source_file: "logical/adas.yaml",
+    },
+    {
+      id: "if-intra-local",
+      name: "Intra Local Signal",
+      kind: "signal",
+      producer: "fn-planning",
+      consumers: ["fn-ccu-helper"],
+      payload_bytes: 8,
+      rate_hz: 10,
+      domain: "domain-adas",
+      source_file: "logical/adas.yaml",
+    },
+  );
   // Keep problems empty (simulating rules: { unpacked_interface: off }) while
-  // cross-Node interface `if-objects` remains unpacked in the model.
+  // cross-Node interface `if-objects` remains unpacked in the model (if-radar-health is packed).
   bundle.unpacked_interfaces = [
     {
       interface_id: "if-objects",
@@ -595,6 +610,8 @@ it("shows v2 Communication Packing milestone under Modeling Completeness with In
   );
   const packingStep = guide.getByTestId("setup-step-packing");
   expect(packingStep.textContent).toContain("Communication Packing");
+  // Denominator is 2 cross-Node Interfaces (if-objects + if-radar-health), proving if-intra-local is excluded
+  expect(packingStep.textContent).toContain("1 / 2 packed · 1 unpacked");
   expect(packingStep.textContent).not.toContain("✓");
   // Lists unpacked cross-Node Interface, never intra-Node Interface
   const ifaceJump = guide.getByRole("button", { name: /unpacked.*Detected Objects/i });

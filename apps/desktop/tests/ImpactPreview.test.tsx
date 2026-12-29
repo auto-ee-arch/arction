@@ -338,6 +338,10 @@ describe("ImpactPreview", () => {
     expect(screen.getByText(/Communication \/ SocketConnection · sock-radar/)).toBeTruthy();
     expect(screen.getByText(/Communication \/ ServiceBinding · sb-body/)).toBeTruthy();
     expect(screen.getByText("mappings[de-speed].start_bit")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Budget deltas" })).toBeTruthy();
+    expect(screen.getByText("net-canfd")).toBeTruthy();
+    expect(screen.getByText(/Average \(Mbps\) 1\.2 → 1\.5 \(\+0\.3\)/)).toBeTruthy();
+    expect(screen.getByText(/Average \(%\) 24 → 30 \(\+6pp\)/)).toBeTruthy();
     expect(screen.getByText(/SignalMapping bit offset changed/)).toBeTruthy();
     expect(screen.getByText("Cockpit Team")).toBeTruthy();
   });

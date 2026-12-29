@@ -1057,4 +1057,474 @@ fn impact_analysis_marks_consumer_teams_with_explicit_causal_reasons_for_communi
     }
 }
 
+#[test]
+fn socket_connection_cannot_bridge_across_can_bus_between_ethernet_segments() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 2\nproject:\n  id: eth-can-eth\n  name: Eth Can Eth\n",
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - {id: team-a, name: Team A, github_team: "@org/a"}
+domains:
+  - {id: dom-a, name: Dom A, default_owner: team-a}
+"#,
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        r#"
+functions:
+  - {id: fn-a, name: Fn A, domain: dom-a}
+  - {id: fn-b, name: Fn B, domain: dom-a}
+interfaces:
+  - id: if-bridged
+    name: Bridged Signal
+    kind: signal
+    domain: dom-a
+    producer: fn-a
+    consumers: [fn-b]
+    payload_bytes: 8
+    rate_hz: 50
+    vlan_id: 10
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-1, tagged_vlans: [10]}}
+  - id: node-gw1
+    name: GW 1
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-1, tagged_vlans: [10]}}
+  - id: node-gw2
+    name: GW 2
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-2, tagged_vlans: [10]}}
+  - id: node-b
+    name: Node B
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-2, tagged_vlans: [10]}}
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        r#"
+networks:
+  - id: net-eth-1
+    name: Eth 1
+    technology: ethernet
+    max_bandwidth_mbps: 1000
+    domain: dom-a
+    ethernet:
+      vlans: [{id: 10, name: V10, subnet: 10.10.0.0/24}]
+  - id: net-can
+    name: CAN Bridge
+    technology: can_fd
+    max_bandwidth_mbps: 5
+    domain: dom-a
+  - id: net-eth-2
+    name: Eth 2
+    technology: ethernet
+    max_bandwidth_mbps: 1000
+    domain: dom-a
+    ethernet:
+      vlans: [{id: 10, name: V10, subnet: 10.20.0.0/24}]
+links:
+  - {id: link-eth1, name: Eth1, from_node: node-a, from_port: eth0, to_node: node-gw1, to_port: eth0, max_bandwidth_mbps: 1000, domain: dom-a}
+  - {id: link-gw1-can, name: GW1 CAN, from_node: node-gw1, network: net-can, domain: dom-a}
+  - {id: link-gw2-can, name: GW2 CAN, from_node: node-gw2, network: net-can, domain: dom-a}
+  - {id: link-eth2, name: Eth2, from_node: node-gw2, from_port: eth0, to_node: node-b, to_port: eth0, max_bandwidth_mbps: 1000, domain: dom-a}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - {id: alloc-a, function: fn-a, node: node-a, domain: dom-a}
+  - {id: alloc-b, function: fn-b, node: node-b, domain: dom-a}
+"#,
+    );
+    write_file(
+        root,
+        "communication/comm.yaml",
+        r#"
+pdus:
+  - id: pdu-bridged
+    name: Bridged PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {interface: if-bridged, start_bit: 0, byte_order: little_endian}
+frames:
+  - id: frame-bridged-can
+    name: Bridged CAN Frame
+    network: net-can
+    pdu: pdu-bridged
+    length_bytes: 8
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-gw1
+socket_connections:
+  - id: sock-bridged
+    name: Invalid Cross-CAN Socket
+    protocol: udp
+    vlan_id: 10
+    pdus: [pdu-bridged]
+    provider: {node: node-a, ip: 10.10.0.10, l4_port: dynamic}
+    consumers:
+      - {node: node-b, ip: 10.20.0.10, l4_port: 5000}
+"#,
+    );
+
+    let report = check_project(root);
+    let unpacked = report
+        .problems
+        .iter()
+        .find(|p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-bridged"))
+        .expect("a single SocketConnection must not bridge across a CAN bus between Ethernet segments");
+    assert_eq!(unpacked.severity, Severity::Error);
+    assert!(unpacked.message.contains("link-eth1"), "{}", unpacked.message);
+    assert!(unpacked.message.contains("link-eth2"), "{}", unpacked.message);
+}
+
+#[test]
+fn socket_connection_anchored_on_non_ethernet_node_does_not_cover_ethernet_segment() {
+    let dir = TempDir::new().unwrap();
+    write_packing_fixture(dir.path(), 2, "", true);
+    write_full_v2_packing(dir.path());
+    // Replace sock-gateway-eth provider from node-zcu (Ethernet gateway) to node-sensor (CAN-only sensor)
+    let comm_path = dir.path().join("communication/packing.yaml");
+    let comm = fs::read_to_string(&comm_path)
+        .unwrap()
+        .replace(
+            "    provider:\n      node: node-zcu\n      ip: 10.10.0.20\n      l4_port: dynamic",
+            "    provider:\n      node: node-sensor\n      ip: 10.10.0.20\n      l4_port: dynamic",
+        );
+    fs::write(&comm_path, comm).unwrap();
+
+    let report = check_project(dir.path());
+    let unpacked = report
+        .problems
+        .iter()
+        .find(|p| {
+            p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-gateway-signal")
+        })
+        .expect("SocketConnection anchored on CAN-only node-sensor must not cover Ethernet link-zcu-ccu-eth");
+    assert_eq!(unpacked.severity, Severity::Error);
+    assert!(
+        unpacked.message.contains("link-zcu-ccu-eth"),
+        "expected uncovered link-zcu-ccu-eth in message: {}",
+        unpacked.message
+    );
+}
+
+#[test]
+fn socket_connection_scoped_to_one_ethernet_network_cannot_cover_foreign_ethernet_network() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "arction.yaml",
+        "schema_version: 2\nproject:\n  id: two-eth-nets\n  name: Two Eth Nets\n",
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - {id: team-a, name: Team A, github_team: "@org/a"}
+domains:
+  - {id: dom-a, name: Dom A, default_owner: team-a}
+"#,
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        r#"
+functions:
+  - {id: fn-a, name: Fn A, domain: dom-a}
+  - {id: fn-b, name: Fn B, domain: dom-a}
+interfaces:
+  - id: if-two-eth
+    name: Cross-Gateway Eth Signal
+    kind: signal
+    domain: dom-a
+    producer: fn-a
+    consumers: [fn-b]
+    payload_bytes: 8
+    rate_hz: 50
+    vlan_id: 10
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-a
+    name: Node A
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-1, tagged_vlans: [10]}}
+  - id: node-gw
+    name: IP Gateway
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-1, tagged_vlans: [10]}}
+      - {id: eth1, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-2, tagged_vlans: [10]}}
+  - id: node-b
+    name: Node B
+    kind: ecu
+    domain: dom-a
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth-2, tagged_vlans: [10]}}
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        r#"
+networks:
+  - id: net-eth-1
+    name: Eth 1
+    technology: ethernet
+    max_bandwidth_mbps: 1000
+    domain: dom-a
+    ethernet:
+      vlans: [{id: 10, name: V10, subnet: 10.10.0.0/24}]
+  - id: net-eth-2
+    name: Eth 2
+    technology: ethernet
+    max_bandwidth_mbps: 1000
+    domain: dom-a
+    ethernet:
+      vlans: [{id: 10, name: V10, subnet: 10.20.0.0/24}]
+links:
+  - {id: link-eth1, name: Eth1, from_node: node-a, from_port: eth0, to_node: node-gw, to_port: eth0, max_bandwidth_mbps: 1000, domain: dom-a}
+  - {id: link-eth2, name: Eth2, from_node: node-gw, from_port: eth1, to_node: node-b, to_port: eth0, max_bandwidth_mbps: 1000, domain: dom-a}
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - {id: alloc-a, function: fn-a, node: node-a, domain: dom-a}
+  - {id: alloc-b, function: fn-b, node: node-b, domain: dom-a}
+"#,
+    );
+    write_file(
+        root,
+        "communication/comm.yaml",
+        r#"
+pdus:
+  - id: pdu-two-eth
+    name: Two Eth PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {interface: if-two-eth, start_bit: 0, byte_order: little_endian}
+socket_connections:
+  - id: sock-eth1-only
+    name: Eth1 Scoped Socket
+    protocol: udp
+    network: net-eth-1
+    vlan_id: 10
+    pdus: [pdu-two-eth]
+    provider: {node: node-a, ip: 10.10.0.10, l4_port: dynamic}
+    consumers:
+      - {node: node-b, ip: 10.10.0.20, l4_port: 5000}
+"#,
+    );
+
+    let report = check_project(root);
+    let unpacked = report
+        .problems
+        .iter()
+        .find(|p| p.code == "unpacked_interface" && p.entity_id.as_deref() == Some("if-two-eth"))
+        .expect("SocketConnection declaring network: net-eth-1 must not cover link-eth2 on net-eth-2");
+    assert_eq!(unpacked.severity, Severity::Error);
+    assert!(
+        unpacked.message.contains("link-eth2"),
+        "expected uncovered link-eth2 in message: {}",
+        unpacked.message
+    );
+}
+
+#[test]
+fn impact_analysis_classifies_someip_member_properties_frame_id_and_schedule_table_slots_accurately() {
+    let make_pair = || {
+        let base_dir = TempDir::new().unwrap();
+        let head_dir = TempDir::new().unwrap();
+        for dir in [base_dir.path(), head_dir.path()] {
+            write_packing_fixture(dir, 2, "", true);
+            write_full_v2_packing(dir);
+            write_lin_and_dds_additions(dir, true);
+            // Add SOME/IP eventgroup with multicast_ip and method bandwidth so we can test non-ID edits
+            let p = dir.join("communication/packing.yaml");
+            let updated = fs::read_to_string(&p).unwrap().replace(
+                "        - id: 0x0001\n          name: GetState\n          kind: request_response",
+                "        - id: 0x0001\n          name: GetState\n          kind: request_response\n          avg_mbps: 0.5\n          peak_mbps: 1.0\n      events:\n        - id: 0x8001\n          name: DoorChanged\n          avg_mbps: 0.2\n          peak_mbps: 0.5\n      eventgroups:\n        - id: 0x0001\n          name: DoorEvents\n          events: [0x8001]\n          multicast_ip: 239.10.0.1\n          multicast_port: 30491",
+            );
+            fs::write(&p, updated).unwrap();
+        }
+        (base_dir, head_dir)
+    };
+
+    // 1. Editing SOME/IP eventgroup multicast_ip must report endpoint, NOT ID
+    {
+        let (base_dir, head_dir) = make_pair();
+        let p = head_dir.path().join("communication/packing.yaml");
+        fs::write(
+            &p,
+            fs::read_to_string(&p)
+                .unwrap()
+                .replace("multicast_ip: 239.10.0.1", "multicast_ip: 239.10.0.99"),
+        )
+        .unwrap();
+        let report = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+        let platform = report
+            .impacted_teams
+            .iter()
+            .find(|t| t.team.team_id == "team-platform")
+            .expect("team-platform impacted by multicast_ip change");
+        let reason = platform
+            .reasons
+            .iter()
+            .find(|r| r.via_entity_id == "sb-eth-service" && r.affected_entity_id == "fn-ccu-a")
+            .expect("reason for sb-eth-service -> fn-ccu-a");
+        assert!(
+            reason.reason.contains("endpoint changed"),
+            "expected 'endpoint changed', got: {}",
+            reason.reason
+        );
+        assert!(
+            !reason.reason.contains("whose ID"),
+            "multicast_ip edit must NOT be labeled as ID changed: {}",
+            reason.reason
+        );
+    }
+
+    // 2. Editing SOME/IP method avg_mbps must NOT be labeled as ID changed
+    {
+        let (base_dir, head_dir) = make_pair();
+        let p = head_dir.path().join("communication/packing.yaml");
+        fs::write(
+            &p,
+            fs::read_to_string(&p)
+                .unwrap()
+                .replace("avg_mbps: 0.5", "avg_mbps: 0.8"),
+        )
+        .unwrap();
+        let report = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+        let platform = report
+            .impacted_teams
+            .iter()
+            .find(|t| t.team.team_id == "team-platform")
+            .expect("team-platform impacted by method avg_mbps change");
+        let reason = platform
+            .reasons
+            .iter()
+            .find(|r| r.via_entity_id == "sb-eth-service" && r.affected_entity_id == "fn-ccu-a")
+            .expect("reason for sb-eth-service -> fn-ccu-a");
+        assert!(
+            !reason.reason.contains("whose ID"),
+            "method avg_mbps edit must NOT be labeled as ID changed: {}",
+            reason.reason
+        );
+        assert!(
+            reason.reason.contains("bandwidth changed"),
+            "expected 'bandwidth changed', got: {}",
+            reason.reason
+        );
+    }
+
+    // 3. Editing ScheduleTable slots must use glossary-compliant 'ScheduleTable slots' (never 'LIN schedule slots')
+    //    and editing LIN frame_id must format frame_id in hex
+    {
+        let (base_dir, head_dir) = make_pair();
+        // Give fn-lin-slave a different owner (team-adas) so team-adas is impacted as consumer
+        for dir in [base_dir.path(), head_dir.path()] {
+            let p = dir.join("logical/core.yaml");
+            fs::write(
+                &p,
+                fs::read_to_string(&p).unwrap().replace(
+                    "  - id: fn-lin-slave\n    name: LIN Actuator\n    domain: domain-body",
+                    "  - id: fn-lin-slave\n    name: LIN Actuator\n    domain: domain-adas",
+                ),
+            )
+            .unwrap();
+        }
+        let p = head_dir.path().join("communication/lin_and_dds.yaml");
+        fs::write(
+            &p,
+            fs::read_to_string(&p)
+                .unwrap()
+                .replace("delay_ms: 10", "delay_ms: 15")
+                .replace("frame_id: 16", "frame_id: 17"),
+        )
+        .unwrap();
+        let report = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+        let adas = report
+            .impacted_teams
+            .iter()
+            .find(|t| t.team.team_id == "team-adas")
+            .expect("team-adas impacted by LIN frame_id and ScheduleTable slot changes");
+        let sched_reason = adas
+            .reasons
+            .iter()
+            .find(|r| r.via_entity_id == "schedule-lin" && r.affected_entity_id == "fn-lin-slave")
+            .expect("ScheduleTable reason for fn-lin-slave");
+        assert!(
+            sched_reason.reason.contains("ScheduleTable slots changed"),
+            "expected 'ScheduleTable slots changed', got: {}",
+            sched_reason.reason
+        );
+        assert!(
+            !sched_reason.reason.contains("LIN schedule slots"),
+            "must not emit glossary-avoided 'LIN schedule slots': {}",
+            sched_reason.reason
+        );
+        let frame_reason = adas
+            .reasons
+            .iter()
+            .find(|r| r.via_entity_id == "frame-lin-cmd" && r.affected_entity_id == "fn-lin-slave")
+            .expect("LIN Frame reason for fn-lin-slave");
+        assert!(
+            frame_reason.reason.contains("Frame ID changed")
+                && frame_reason.reason.contains("0x10 (16) -> 0x11 (17)"),
+            "expected hex-formatted frame_id in reason: {}",
+            frame_reason.reason
+        );
+    }
+}
+
 

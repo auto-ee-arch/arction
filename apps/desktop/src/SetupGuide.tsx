@@ -98,129 +98,8 @@ function crossNodeInterfaces({ model }: PagesModelBundle) {
   });
 }
 
-function isBusTechnology(tech?: string | null): boolean {
-  const lower = (tech ?? "").trim().toLowerCase();
-  return lower === "can" || lower === "can_fd" || lower === "canfd" || lower === "can-fd" || lower === "lin";
-}
-
-function isEthTechnology(tech?: string | null): boolean {
-  const lower = (tech ?? "").trim().toLowerCase();
-  return lower.includes("ethernet") || lower === "eth";
-}
-
 export function unpackedCrossNodeInterfaces(bundle: PagesModelBundle): UnpackedInterface[] {
-  if (!supportsV2Packing(bundle.schema_version)) {
-    return [];
-  }
-  if (bundle.unpacked_interfaces !== undefined) {
-    return bundle.unpacked_interfaces;
-  }
-
-  const m = bundle.model;
-  const pdus = m.pdus ?? [];
-  const frames = m.frames ?? [];
-  const sockets = m.socket_connections ?? [];
-  const bindings = m.service_bindings ?? [];
-
-  const mappedElements = new Set<string>();
-  const pdusByInterface = new Map<string, Set<string>>();
-  const elementToInterface = new Map<string, string>();
-  for (const iface of m.interfaces) {
-    for (const de of iface.data_elements ?? []) {
-      elementToInterface.set(de.id, iface.id);
-    }
-  }
-  for (const pdu of pdus) {
-    for (const mapping of pdu.mappings) {
-      if (mapping.element) {
-        mappedElements.add(mapping.element);
-        const ownerIface = elementToInterface.get(mapping.element);
-        if (ownerIface) {
-          let set = pdusByInterface.get(ownerIface);
-          if (!set) {
-            set = new Set();
-            pdusByInterface.set(ownerIface, set);
-          }
-          set.add(pdu.id);
-        }
-      } else if (mapping.interface) {
-        let set = pdusByInterface.get(mapping.interface);
-        if (!set) {
-          set = new Set();
-          pdusByInterface.set(mapping.interface, set);
-        }
-        set.add(pdu.id);
-      }
-    }
-  }
-
-  const framedSegments = new Set(frames.map(f => `${f.pdu}:${f.network}`));
-  const boundServices = new Set(bindings.map(sb => sb.interface));
-  const busNetworks = new Set(
-    m.networks
-      .filter(n => (n.topology ?? "bus") === "bus" && isBusTechnology(n.technology))
-      .map(n => n.id),
-  );
-  const ethNetworks = new Set(
-    m.networks.filter(n => isEthTechnology(n.technology)).map(n => n.id),
-  );
-  const ethLinks = new Set(
-    m.links
-      .filter(l => (l.network ? ethNetworks.has(l.network) : Boolean(l.ethernet)))
-      .map(l => l.id),
-  );
-  const socketsByPdu = new Map<string, typeof sockets>();
-  for (const sc of sockets) {
-    for (const pduId of sc.pdus) {
-      const list = socketsByPdu.get(pduId) ?? [];
-      list.push(sc);
-      socketsByPdu.set(pduId, list);
-    }
-  }
-
-  const result: UnpackedInterface[] = [];
-  for (const iface of crossNodeInterfaces(bundle)) {
-    const reasons: string[] = [];
-    if (iface.kind === "service") {
-      if (!boundServices.has(iface.id)) {
-        reasons.push("missing ServiceBinding");
-      }
-    } else {
-      const elements = iface.data_elements ?? [];
-      const ifacePdus = pdusByInterface.get(iface.id) ?? new Set<string>();
-      if (elements.length > 0) {
-        const unmapped = elements.filter(de => !mappedElements.has(de.id)).map(de => de.id);
-        if (unmapped.length > 0) {
-          reasons.push(`unmapped DataElement(s): ${unmapped.join(", ")}`);
-        }
-      } else if (ifacePdus.size === 0) {
-        reasons.push("not mapped to any PDU");
-      }
-      const route = bundle.budgets.network.routes[iface.id];
-      if (route && route.kind !== "unrouted" && ifacePdus.size > 0) {
-        const hasEthSegment = route.traversed_links.some(id => ethLinks.has(id));
-        for (const pduId of ifacePdus) {
-          for (const netId of route.traversed_networks) {
-            if (busNetworks.has(netId) && !framedSegments.has(`${pduId}:${netId}`)) {
-              reasons.push(`PDU '${pduId}' is missing a Frame on bus Network '${netId}'`);
-            }
-          }
-          if (hasEthSegment) {
-            const pduSockets = (socketsByPdu.get(pduId) ?? []).filter(
-              sc => !sc.network || route.traversed_networks.includes(sc.network),
-            );
-            if (pduSockets.length === 0) {
-              reasons.push(`PDU '${pduId}' is missing a SocketConnection on Ethernet segment`);
-            }
-          }
-        }
-      }
-    }
-    if (reasons.length > 0) {
-      result.push({ interface_id: iface.id, name: iface.name, reasons });
-    }
-  }
-  return result;
+  return supportsV2Packing(bundle.schema_version) ? (bundle.unpacked_interfaces ?? []) : [];
 }
 
 export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
@@ -378,6 +257,7 @@ export function SetupGuide({
 }: SetupGuideProps) {
   const [collapsed, setCollapsed] = useState(false);
   const milestones = computeSetupMilestones(model);
+  const unpacked = unpackedCrossNodeInterfaces(model);
   const next = milestones.find(m => !m.done);
   const completedCount = milestones.filter((m) => m.done).length;
   const counts = <>
@@ -458,9 +338,9 @@ export function SetupGuide({
                     Unattached · {net.name} ↗
                   </button>
                 ))}
-                {step.id === "packing" && unpackedCrossNodeInterfaces(model).length > 0 && (
+                {step.id === "packing" && unpacked.length > 0 && (
                   <div className="arction-setup-guide__quick">
-                    {unpackedCrossNodeInterfaces(model).map(item => (
+                    {unpacked.map(item => (
                       <button
                         type="button"
                         className="arction-setup-guide__quick-btn"

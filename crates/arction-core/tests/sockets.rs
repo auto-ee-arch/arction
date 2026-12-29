@@ -1006,13 +1006,13 @@ socket_connections:
     provider: {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
     consumers:
       - {node: node-ccu, ip: 10.10.0.10, l4_port: 5001}
-  - id: sock-serdes-wrong-span
+  - id: sock-serdes-eth
     name: Bridged UDP
     protocol: udp
     network: net-eth-shared
     vlan_id: 10
     pdus: [pdu-serdes]
-    provider: {node: node-sensor, ip: 10.10.0.30, l4_port: dynamic}
+    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
     consumers:
       - {node: node-ccu, ip: 10.10.0.10, l4_port: 5002}
 "#,

@@ -1,6 +1,6 @@
-use super::sockets::segment_links_between;
+use super::sockets::{socket_covered_eth_links, SocketTopologyContext};
 use super::{BandwidthDemand, BandwidthLoad};
-use crate::model::{InterfaceKind, Link, LoadedProject, SocketConnection};
+use crate::model::{Interface, InterfaceKind, LoadedProject, SocketConnection};
 use crate::problems::{ResolvedInterfaceRoute, RouteKind, UnpackedInterface};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,119 +151,166 @@ impl<'a> SignalPackingIndex<'a> {
     }
 }
 
-pub(crate) fn compute_unpacked_interfaces(
-    project: &LoadedProject,
+struct PackingCompletenessIndex<'a> {
+    bus_networks: BTreeSet<&'a str>,
+    signal_packing: SignalPackingIndex<'a>,
+    mapped_elements: BTreeSet<&'a str>,
+    framed_segments: BTreeSet<(&'a str, &'a str)>,
+    bound_services: BTreeSet<&'a str>,
+    sockets_by_pdu: BTreeMap<&'a str, Vec<&'a SocketConnection>>,
+}
+
+impl<'a> PackingCompletenessIndex<'a> {
+    fn build(project: &'a LoadedProject) -> Self {
+        let bus_networks = project
+            .networks
+            .iter()
+            .filter(|n| n.item.bus_protocol().is_some())
+            .map(|n| n.item.id.as_str())
+            .collect();
+        let signals = project.signal_index();
+        let signal_packing = SignalPackingIndex::build(project);
+        let mut mapped_elements = BTreeSet::new();
+        for pdu in &project.pdus {
+            for m in &pdu.item.mappings {
+                if let Some(target) = signals.resolve(m) {
+                    if let Some(elem) = target.element {
+                        mapped_elements.insert(elem.id.as_str());
+                    }
+                }
+            }
+        }
+        let framed_segments = project
+            .frames
+            .iter()
+            .map(|f| (f.item.pdu.as_str(), f.item.network.as_str()))
+            .collect();
+        let bound_services = project
+            .service_bindings
+            .iter()
+            .map(|sb| sb.item.interface.as_str())
+            .collect();
+        let mut sockets_by_pdu: BTreeMap<&'a str, Vec<&'a SocketConnection>> = BTreeMap::new();
+        for sc in &project.socket_connections {
+            for pdu_id in &sc.item.pdus {
+                sockets_by_pdu
+                    .entry(pdu_id.as_str())
+                    .or_default()
+                    .push(&sc.item);
+            }
+        }
+
+        Self {
+            bus_networks,
+            signal_packing,
+            mapped_elements,
+            framed_segments,
+            bound_services,
+            sockets_by_pdu,
+        }
+    }
+
+    fn check_service_packing(&self, iface: &Interface) -> Vec<String> {
+        if self.bound_services.contains(iface.id.as_str()) {
+            Vec::new()
+        } else {
+            vec!["missing ServiceBinding".to_string()]
+        }
+    }
+
+    fn check_signal_packing(
+        &self,
+        iface: &Interface,
+        routes: &BTreeMap<String, ResolvedInterfaceRoute>,
+        topo: &SocketTopologyContext<'a>,
+    ) -> Vec<String> {
+        let mut reasons = Vec::new();
+        let pdu_ids = self.signal_packing.pdu_ids(&iface.id);
+
+        if !iface.data_elements.is_empty() {
+            let unmapped: Vec<&str> = iface
+                .data_elements
+                .iter()
+                .filter(|e| !self.mapped_elements.contains(e.id.as_str()))
+                .map(|e| e.id.as_str())
+                .collect();
+            if !unmapped.is_empty() {
+                reasons.push(format!("unmapped DataElement(s): {}", unmapped.join(", ")));
+            }
+        } else if pdu_ids.is_empty() {
+            reasons.push("not mapped to any PDU".to_string());
+        }
+
+        if pdu_ids.is_empty() {
+            return reasons;
+        }
+        let Some(route) = routes
+            .get(&iface.id)
+            .filter(|r| r.kind != RouteKind::Unrouted)
+        else {
+            return reasons;
+        };
+
+        let traversed_net_set: BTreeSet<&str> =
+            route.traversed_networks.iter().map(String::as_str).collect();
+        let route_eth_links: BTreeSet<&'a str> = route
+            .traversed_links
+            .iter()
+            .filter_map(|id| topo.eth_links.get(id.as_str()).copied())
+            .collect();
+
+        for pdu_id in &pdu_ids {
+            for net_id in &route.traversed_networks {
+                if self.bus_networks.contains(net_id.as_str())
+                    && !self.framed_segments.contains(&(pdu_id, net_id.as_str()))
+                {
+                    reasons.push(format!(
+                        "PDU '{pdu_id}' is missing a Frame on bus Network '{net_id}'"
+                    ));
+                }
+            }
+
+            if !route_eth_links.is_empty() {
+                let mut covered_eth_links: BTreeSet<&'a str> = BTreeSet::new();
+                if let Some(sockets) = self.sockets_by_pdu.get(pdu_id) {
+                    for sc in sockets {
+                        covered_eth_links.extend(socket_covered_eth_links(
+                            sc,
+                            &traversed_net_set,
+                            &route_eth_links,
+                            topo.links,
+                            topo.bindings,
+                        ));
+                    }
+                }
+                let uncovered: Vec<&str> = route_eth_links
+                    .difference(&covered_eth_links)
+                    .copied()
+                    .collect();
+                if !uncovered.is_empty() {
+                    reasons.push(format!(
+                        "PDU '{pdu_id}' is missing a SocketConnection on Ethernet segment ({})",
+                        uncovered.join(", ")
+                    ));
+                }
+            }
+        }
+
+        reasons
+    }
+}
+
+pub(super) fn compute_unpacked_interfaces<'a>(
+    project: &'a LoadedProject,
     routes: &BTreeMap<String, ResolvedInterfaceRoute>,
+    fn_to_node: &BTreeMap<&'a str, &'a str>,
+    topo: &SocketTopologyContext<'a>,
 ) -> Vec<UnpackedInterface> {
     if !project.manifest.supports_v2_packing() {
         return Vec::new();
     }
 
-    let function_ids: BTreeSet<&str> = project
-        .functions
-        .iter()
-        .map(|s| s.item.id.as_str())
-        .collect();
-    let node_ids: BTreeSet<&str> = project.nodes.iter().map(|s| s.item.id.as_str()).collect();
-    let mut fn_to_node: BTreeMap<&str, &str> = BTreeMap::new();
-    for s in &project.function_allocations {
-        let alloc = &s.item;
-        if function_ids.contains(alloc.function.as_str()) && node_ids.contains(alloc.node.as_str())
-        {
-            fn_to_node
-                .entry(alloc.function.as_str())
-                .or_insert(alloc.node.as_str());
-        }
-    }
-
-    let bus_networks: BTreeSet<&str> = project
-        .networks
-        .iter()
-        .filter(|n| n.item.bus_protocol().is_some())
-        .map(|n| n.item.id.as_str())
-        .collect();
-    let eth_networks: BTreeSet<&str> = project
-        .networks
-        .iter()
-        .filter(|n| n.item.is_ethernet())
-        .map(|n| n.item.id.as_str())
-        .collect();
-    let links: BTreeMap<&str, &Link> = project
-        .links
-        .iter()
-        .map(|l| (l.item.id.as_str(), &l.item))
-        .collect();
-    let port_tech: BTreeMap<(&str, &str), bool> = project
-        .nodes
-        .iter()
-        .flat_map(|node| {
-            node.item.ports.iter().map(move |p| {
-                let is_eth = p.ethernet.is_some()
-                    || p.technology
-                        .as_deref()
-                        .is_some_and(crate::model::is_ethernet);
-                ((node.item.id.as_str(), p.id.as_str()), is_eth)
-            })
-        })
-        .collect();
-    let bindings = project.port_networks();
-    let mut eth_links: BTreeSet<&str> = BTreeSet::new();
-    for (&id, link) in &links {
-        let is_eth_link = match bindings.effective(link) {
-            Some(net_id) => eth_networks.contains(net_id),
-            None => {
-                let from_eth = link
-                    .from_port
-                    .as_deref()
-                    .and_then(|p| port_tech.get(&(link.from_node.as_str(), p)).copied())
-                    .unwrap_or(false);
-                let to_eth = link
-                    .to_node
-                    .as_deref()
-                    .zip(link.to_port.as_deref())
-                    .and_then(|key| port_tech.get(&key).copied())
-                    .unwrap_or(false);
-                link.ethernet.is_some() || from_eth || to_eth
-            }
-        };
-        if is_eth_link {
-            eth_links.insert(id);
-        }
-    }
-
-    let signals = project.signal_index();
-    let signal_packing = SignalPackingIndex::build(project);
-    let mut mapped_elements: BTreeSet<&str> = BTreeSet::new();
-    for pdu in &project.pdus {
-        for m in &pdu.item.mappings {
-            if let Some(target) = signals.resolve(m) {
-                if let Some(elem) = target.element {
-                    mapped_elements.insert(elem.id.as_str());
-                }
-            }
-        }
-    }
-
-    let framed_segments: BTreeSet<(&str, &str)> = project
-        .frames
-        .iter()
-        .map(|f| (f.item.pdu.as_str(), f.item.network.as_str()))
-        .collect();
-    let bound_services: BTreeSet<&str> = project
-        .service_bindings
-        .iter()
-        .map(|sb| sb.item.interface.as_str())
-        .collect();
-    let mut sockets_by_pdu: BTreeMap<&str, Vec<&SocketConnection>> = BTreeMap::new();
-    for sc in &project.socket_connections {
-        for pdu_id in &sc.item.pdus {
-            sockets_by_pdu
-                .entry(pdu_id.as_str())
-                .or_default()
-                .push(&sc.item);
-        }
-    }
-
+    let index = PackingCompletenessIndex::build(project);
     let mut result = Vec::new();
     let mut seen_interfaces: BTreeSet<&str> = BTreeSet::new();
 
@@ -283,96 +330,10 @@ pub(crate) fn compute_unpacked_interfaces(
             continue;
         }
 
-        let mut reasons = Vec::new();
-        match iface.kind {
-            InterfaceKind::Service => {
-                if !bound_services.contains(iface.id.as_str()) {
-                    reasons.push("missing ServiceBinding".to_string());
-                }
-            }
-            InterfaceKind::Signal => {
-                if !iface.data_elements.is_empty() {
-                    let unmapped: Vec<&str> = iface
-                        .data_elements
-                        .iter()
-                        .filter(|e| !mapped_elements.contains(e.id.as_str()))
-                        .map(|e| e.id.as_str())
-                        .collect();
-                    if !unmapped.is_empty() {
-                        reasons.push(format!("unmapped DataElement(s): {}", unmapped.join(", ")));
-                    }
-                } else if signal_packing.pdu_ids(&iface.id).is_empty() {
-                    reasons.push("not mapped to any PDU".to_string());
-                }
-
-                let pdu_ids = signal_packing.pdu_ids(&iface.id);
-                if !pdu_ids.is_empty() {
-                    if let Some(route) = routes.get(&iface.id).filter(|r| r.kind != RouteKind::Unrouted)
-                    {
-                        let traversed_link_set: BTreeSet<&str> =
-                            route.traversed_links.iter().map(String::as_str).collect();
-                        let traversed_net_set: BTreeSet<&str> =
-                            route.traversed_networks.iter().map(String::as_str).collect();
-                        let route_eth_links: BTreeSet<&str> = traversed_link_set
-                            .iter()
-                            .copied()
-                            .filter(|id| eth_links.contains(id))
-                            .collect();
-
-                        for pdu_id in &pdu_ids {
-                            for net_id in &route.traversed_networks {
-                                if bus_networks.contains(net_id.as_str())
-                                    && !framed_segments.contains(&(pdu_id, net_id.as_str()))
-                                {
-                                    reasons.push(format!(
-                                        "PDU '{pdu_id}' is missing a Frame on bus Network '{net_id}'"
-                                    ));
-                                }
-                            }
-
-                            if !route_eth_links.is_empty() {
-                                let mut covered_eth_links: BTreeSet<&str> = BTreeSet::new();
-                                if let Some(sockets) = sockets_by_pdu.get(pdu_id) {
-                                    for sc in sockets {
-                                        if sc
-                                            .network
-                                            .as_deref()
-                                            .is_some_and(|n| !traversed_net_set.contains(n))
-                                        {
-                                            continue;
-                                        }
-                                        for consumer in &sc.consumers {
-                                            if let Some(path_links) = segment_links_between(
-                                                sc.provider.node.as_str(),
-                                                consumer.node.as_str(),
-                                                &traversed_link_set,
-                                                &links,
-                                            ) {
-                                                covered_eth_links.extend(
-                                                    path_links
-                                                        .into_iter()
-                                                        .filter(|id| eth_links.contains(id)),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                                let uncovered: Vec<&str> = route_eth_links
-                                    .difference(&covered_eth_links)
-                                    .copied()
-                                    .collect();
-                                if !uncovered.is_empty() {
-                                    reasons.push(format!(
-                                        "PDU '{pdu_id}' is missing a SocketConnection on Ethernet segment ({})",
-                                        uncovered.join(", ")
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let reasons = match iface.kind {
+            InterfaceKind::Service => index.check_service_packing(iface),
+            InterfaceKind::Signal => index.check_signal_packing(iface, routes, topo),
+        };
 
         if !reasons.is_empty() {
             result.push(UnpackedInterface {

@@ -418,7 +418,7 @@ where
                 }
             }
             EntityKind::Pdu => {
-                let clause = format_communication_clause(entity, "PDU", "carried by");
+                let clause = format_communication_clause(entity, "carried by");
                 if let Some(ifaces) = ctx.pdu_interfaces.get(entity.id.as_str()) {
                     for iface_id in ifaces {
                         notify_interface_and_functions(
@@ -433,9 +433,8 @@ where
                 }
             }
             EntityKind::Frame => {
-                let clause = format_communication_clause(entity, "Frame", "carried by");
+                let clause = format_communication_clause(entity, "carried by");
                 if let Some(pdus) = ctx.frame_pdus.get(entity.id.as_str()) {
-                    let mut seen_ifaces = BTreeSet::new();
                     for pdu_id in pdus {
                         record(
                             ctx.owner_of(pdu_id),
@@ -446,74 +445,40 @@ where
                                 reason: format!("PDU '{pdu_id}' {clause}"),
                             },
                         );
-                        if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
-                            for iface_id in ifaces {
-                                if seen_ifaces.insert(iface_id.as_str()) {
-                                    notify_interface_and_functions(
-                                        ctx,
-                                        iface_id,
-                                        &entity.id,
-                                        ImpactCategory::Communication,
-                                        &clause,
-                                        record,
-                                    );
-                                }
-                            }
-                        }
                     }
+                    notify_interfaces_for_pdus(
+                        ctx,
+                        pdus.iter().map(String::as_str),
+                        &entity.id,
+                        &clause,
+                        record,
+                    );
                 }
             }
             EntityKind::ScheduleTable => {
-                let clause = format_communication_clause(entity, "ScheduleTable", "scheduled by");
+                let clause = format_communication_clause(entity, "scheduled by");
                 if let Some(frames) = ctx.schedule_frames.get(entity.id.as_str()) {
-                    let mut seen_ifaces = BTreeSet::new();
-                    for frame_id in frames {
-                        if let Some(pdus) = ctx.frame_pdus.get(frame_id.as_str()) {
-                            for pdu_id in pdus {
-                                if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
-                                    for iface_id in ifaces {
-                                        if seen_ifaces.insert(iface_id.as_str()) {
-                                            notify_interface_and_functions(
-                                                ctx,
-                                                iface_id,
-                                                &entity.id,
-                                                ImpactCategory::Communication,
-                                                &clause,
-                                                record,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let pdu_ids = frames
+                        .iter()
+                        .filter_map(|frame_id| ctx.frame_pdus.get(frame_id.as_str()))
+                        .flat_map(|pdus| pdus.iter().map(String::as_str));
+                    notify_interfaces_for_pdus(ctx, pdu_ids, &entity.id, &clause, record);
                 }
             }
             EntityKind::SocketConnection => {
-                let clause =
-                    format_communication_clause(entity, "SocketConnection", "carried by");
+                let clause = format_communication_clause(entity, "carried by");
                 if let Some(pdus) = ctx.socket_pdus.get(entity.id.as_str()) {
-                    let mut seen_ifaces = BTreeSet::new();
-                    for pdu_id in pdus {
-                        if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id.as_str()) {
-                            for iface_id in ifaces {
-                                if seen_ifaces.insert(iface_id.as_str()) {
-                                    notify_interface_and_functions(
-                                        ctx,
-                                        iface_id,
-                                        &entity.id,
-                                        ImpactCategory::Communication,
-                                        &clause,
-                                        record,
-                                    );
-                                }
-                            }
-                        }
-                    }
+                    notify_interfaces_for_pdus(
+                        ctx,
+                        pdus.iter().map(String::as_str),
+                        &entity.id,
+                        &clause,
+                        record,
+                    );
                 }
             }
             EntityKind::ServiceBinding => {
-                let clause = format_communication_clause(entity, "ServiceBinding", "bound by");
+                let clause = format_communication_clause(entity, "bound by");
                 if let Some(ifaces) = ctx.service_binding_interfaces.get(entity.id.as_str()) {
                     for iface_id in ifaces {
                         notify_interface_and_functions(
@@ -532,88 +497,148 @@ where
     }
 }
 
-fn format_communication_clause(entity: &EntityDiff, kind_label: &str, relation: &str) -> String {
+fn notify_interfaces_for_pdus<'a, F>(
+    ctx: &ImpactContext,
+    pdu_ids: impl IntoIterator<Item = &'a str>,
+    via_entity_id: &str,
+    clause: &str,
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    let mut seen_ifaces = BTreeSet::new();
+    for pdu_id in pdu_ids {
+        if let Some(ifaces) = ctx.pdu_interfaces.get(pdu_id) {
+            for iface_id in ifaces {
+                if seen_ifaces.insert(iface_id.as_str()) {
+                    notify_interface_and_functions(
+                        ctx,
+                        iface_id,
+                        via_entity_id,
+                        ImpactCategory::Communication,
+                        clause,
+                        record,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn classify_communication_aspect(kind: EntityKind, field: &str) -> Option<&'static str> {
+    match kind {
+        EntityKind::Pdu => {
+            if field.starts_with("mappings") && field.ends_with(".start_bit") {
+                Some("SignalMapping bit offset")
+            } else if field.starts_with("mappings") && field.ends_with(".byte_order") {
+                Some("SignalMapping byte order")
+            } else if field.starts_with("mappings") {
+                Some("SignalMapping")
+            } else if matches!(field, "length_bytes" | "max_length_bytes" | "length_kind")
+                || field.starts_with("e2e")
+                || field.starts_with("secoc")
+            {
+                Some("PDU layout")
+            } else {
+                None
+            }
+        }
+        EntityKind::Frame => {
+            if matches!(field, "can_id" | "frame_id" | "id_format") {
+                Some("Frame ID")
+            } else if matches!(field, "cycle_ms" | "send_type") {
+                Some("Frame timing")
+            } else {
+                Some("Frame configuration")
+            }
+        }
+        EntityKind::ScheduleTable => {
+            if field == "slots" || field.starts_with("slots") {
+                Some("ScheduleTable slots")
+            } else {
+                None
+            }
+        }
+        EntityKind::SocketConnection => {
+            if field == "vlan_id" {
+                Some("VLAN")
+            } else if field.starts_with("provider") || field.starts_with("consumers") {
+                Some("endpoint")
+            } else if field == "protocol"
+                || field == "priority"
+                || field == "network"
+                || field.starts_with("tcp")
+            {
+                Some("transport")
+            } else if field == "pdus" {
+                Some("carried PDUs")
+            } else {
+                None
+            }
+        }
+        EntityKind::ServiceBinding => {
+            let someip_member_tail = field
+                .strip_prefix("someip.methods")
+                .or_else(|| field.strip_prefix("someip.events"))
+                .or_else(|| field.strip_prefix("someip.fields"))
+                .or_else(|| field.strip_prefix("someip.eventgroups"));
+            if matches!(
+                field,
+                "someip.service_id" | "someip.instance_id" | "dds.domain_id"
+            ) || field.ends_with(".id")
+                || field.ends_with(".method_id")
+                || field.ends_with(".event_id")
+                || field.ends_with(".eventgroup_id")
+                || field.ends_with(".events")
+                || someip_member_tail.is_some_and(|rest| !rest.contains('.'))
+            {
+                Some("ID")
+            } else if matches!(field, "someip.major_version" | "someip.minor_version")
+                || field.ends_with(".major_version")
+                || field.ends_with(".minor_version")
+            {
+                Some("version")
+            } else if field.contains(".qos.")
+                || field.ends_with(".qos")
+                || field.contains(".readers")
+            {
+                Some("QoS")
+            } else if field.starts_with("provider")
+                || field.starts_with("consumers")
+                || field.ends_with(".multicast_ip")
+                || field.ends_with(".multicast_port")
+                || field.ends_with(".l4_port")
+            {
+                Some("endpoint")
+            } else if field.ends_with(".avg_mbps") || field.ends_with(".peak_mbps") {
+                Some("bandwidth")
+            } else if someip_member_tail.is_some() {
+                Some("member configuration")
+            } else if field == "vlan_id" {
+                Some("VLAN")
+            } else if field.starts_with("dds.topics") {
+                Some("DDS topic")
+            } else {
+                Some("configuration")
+            }
+        }
+        _ => None,
+    }
+}
+
+fn format_communication_clause(entity: &EntityDiff, relation: &str) -> String {
+    let kind_label = entity.kind.display_name();
     let verb = entity.change.as_str();
     if entity.change != ChangeKind::Modified || entity.field_changes.is_empty() {
         return format!("is {relation} {verb} {kind_label} '{}'", entity.id);
     }
 
     let mut aspects: Vec<&'static str> = Vec::new();
-    let mut push_aspect = |label: &'static str| {
-        if !aspects.contains(&label) {
-            aspects.push(label);
-        }
-    };
-
     for fc in &entity.field_changes {
-        let f = fc.field.as_str();
-        match entity.kind {
-            EntityKind::Pdu => {
-                if f.starts_with("mappings") && f.ends_with(".start_bit") {
-                    push_aspect("SignalMapping bit offset");
-                } else if f.starts_with("mappings") && f.ends_with(".byte_order") {
-                    push_aspect("SignalMapping byte order");
-                } else if f.starts_with("mappings") {
-                    push_aspect("SignalMapping");
-                } else if matches!(f, "length_bytes" | "max_length_bytes" | "length_kind")
-                    || f.starts_with("e2e")
-                    || f.starts_with("secoc")
-                {
-                    push_aspect("PDU layout");
-                }
+        if let Some(label) = classify_communication_aspect(entity.kind, fc.field.as_str()) {
+            if !aspects.contains(&label) {
+                aspects.push(label);
             }
-            EntityKind::Frame => {
-                if matches!(f, "can_id" | "frame_id" | "id_format") {
-                    push_aspect("Frame ID");
-                } else if matches!(f, "cycle_ms" | "send_type") {
-                    push_aspect("Frame timing");
-                } else {
-                    push_aspect("Frame configuration");
-                }
-            }
-            EntityKind::ScheduleTable => {
-                if f == "slots" || f.starts_with("slots") {
-                    push_aspect("LIN schedule slots");
-                }
-            }
-            EntityKind::SocketConnection => {
-                if f == "vlan_id" {
-                    push_aspect("VLAN");
-                } else if f.starts_with("provider") || f.starts_with("consumers") {
-                    push_aspect("endpoint");
-                } else if f == "protocol" || f == "priority" || f == "network" || f.starts_with("tcp") {
-                    push_aspect("transport");
-                } else if f == "pdus" {
-                    push_aspect("PDU assignment");
-                }
-            }
-            EntityKind::ServiceBinding => {
-                if matches!(
-                    f,
-                    "someip.service_id" | "someip.instance_id" | "dds.domain_id"
-                ) || f.starts_with("someip.methods")
-                    || f.starts_with("someip.events")
-                    || f.starts_with("someip.fields")
-                    || f.starts_with("someip.eventgroups")
-                {
-                    push_aspect("ID");
-                } else if matches!(f, "someip.major_version" | "someip.minor_version")
-                    || f.ends_with(".major_version")
-                {
-                    push_aspect("version");
-                } else if f.contains(".qos.") || f.ends_with(".qos") || f.contains(".readers") {
-                    push_aspect("QoS");
-                } else if f.starts_with("dds.topics") {
-                    push_aspect("DDS topic");
-                } else if f == "vlan_id" {
-                    push_aspect("VLAN");
-                } else if f.starts_with("provider") || f.starts_with("consumers") {
-                    push_aspect("endpoint");
-                } else {
-                    push_aspect("configuration");
-                }
-            }
-            _ => {}
         }
     }
 
@@ -656,7 +681,10 @@ fn format_impact_value(field: &str, v: &serde_json::Value) -> String {
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => {
             if let Some(u) = n.as_u64() {
-                if field == "can_id" || field == "someip.service_id" || field == "someip.instance_id" {
+                if matches!(
+                    field,
+                    "can_id" | "frame_id" | "someip.service_id" | "someip.instance_id"
+                ) {
                     return format!("0x{u:X} ({u})");
                 }
             }

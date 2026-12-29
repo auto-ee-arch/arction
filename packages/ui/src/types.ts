@@ -595,6 +595,33 @@ export type EntityKind =
   | "function_allocation"
   | "interface_route";
 
+export const ENTITY_LAYER_LABELS: Record<EntityLayer, string> = {
+  governance: "Governance",
+  logical: "Logical",
+  communication: "Communication",
+  physical: "Physical",
+  allocation: "Allocation",
+};
+
+export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
+  team: "Team",
+  domain: "Domain",
+  logical_function: "LogicalFunction",
+  interface: "Interface",
+  pdu: "PDU",
+  frame: "Frame",
+  schedule_table: "ScheduleTable",
+  socket_connection: "SocketConnection",
+  service_binding: "ServiceBinding",
+  node: "Node",
+  network: "Network",
+  link: "Link",
+  power_rail: "PowerRail",
+  power_channel: "PowerChannel",
+  function_allocation: "FunctionAllocation",
+  interface_route: "InterfaceRoute",
+};
+
 export interface TraceabilityEntry {
   entity_id: string;
   kind: EntityKind;

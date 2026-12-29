@@ -254,32 +254,27 @@ impl<'a> SocketPacking<'a> {
         if pdu_ids.is_empty() {
             return plan;
         }
+        let route_eth_links: BTreeSet<&'a str> = traversed_links
+            .iter()
+            .copied()
+            .filter(|id| topo.eth_links.contains(id))
+            .collect();
+        if route_eth_links.is_empty() {
+            return plan;
+        }
 
         for pdu_id in pdu_ids {
             let Some(entries) = self.by_pdu.get(pdu_id) else {
                 continue;
             };
             for entry in entries {
-                if let Some(net_id) = entry.socket.network.as_deref() {
-                    if !traversed_networks.contains(net_id) {
-                        continue;
-                    }
-                }
-                let mut seg_links: BTreeSet<&'a str> = BTreeSet::new();
-                for consumer in &entry.socket.consumers {
-                    if let Some(path_links) = segment_links_between(
-                        entry.socket.provider.node.as_str(),
-                        consumer.node.as_str(),
-                        traversed_links,
-                        topo.links,
-                    ) {
-                        seg_links.extend(
-                            path_links
-                                .into_iter()
-                                .filter(|id| topo.eth_links.contains(id)),
-                        );
-                    }
-                }
+                let seg_links = socket_covered_eth_links(
+                    entry.socket,
+                    traversed_networks,
+                    &route_eth_links,
+                    topo.links,
+                    topo.bindings,
+                );
                 if seg_links.is_empty() {
                     continue;
                 }
@@ -346,10 +341,52 @@ enum SegVertex<'a> {
     Network(&'a str),
 }
 
+/// Find all Ethernet links along `route_eth_links` covered by `sc` between its provider and
+/// consumers, excluding non-Ethernet links and links belonging to a different Ethernet Network
+/// when `sc.network` is specified.
+pub(super) fn socket_covered_eth_links<'a>(
+    sc: &'a SocketConnection,
+    traversed_networks: &BTreeSet<&str>,
+    route_eth_links: &BTreeSet<&'a str>,
+    links: &BTreeMap<&'a str, &'a Link>,
+    bindings: &PortNetworks<'a>,
+) -> BTreeSet<&'a str> {
+    if let Some(net_id) = sc.network.as_deref() {
+        if !traversed_networks.contains(net_id) {
+            return BTreeSet::new();
+        }
+    }
+    let allowed_eth_links: BTreeSet<&'a str> = match sc.network.as_deref() {
+        Some(net_id) => route_eth_links
+            .iter()
+            .copied()
+            .filter(|link_id| {
+                links
+                    .get(link_id)
+                    .and_then(|link| bindings.effective(link))
+                    .is_none_or(|eff| eff == net_id)
+            })
+            .collect(),
+        None => route_eth_links.clone(),
+    };
+    let mut covered = BTreeSet::new();
+    for consumer in &sc.consumers {
+        if let Some(path_links) = segment_links_between(
+            sc.provider.node.as_str(),
+            consumer.node.as_str(),
+            &allowed_eth_links,
+            links,
+        ) {
+            covered.extend(path_links);
+        }
+    }
+    covered
+}
+
 /// Find all traversed links lying on paths connecting `from_node` to `to_node` within
 /// `allowed_links`, supporting both point-to-point (`from_node -> to_node`) and shared-network
 /// (`from_node -> network`) links as well as parallel/redundant traversed paths.
-pub(super) fn segment_links_between<'a>(
+fn segment_links_between<'a>(
     from_node: &'a str,
     to_node: &'a str,
     allowed_links: &BTreeSet<&'a str>,

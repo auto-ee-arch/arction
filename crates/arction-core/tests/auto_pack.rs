@@ -195,7 +195,10 @@ fn suggest_pack_rejects_v1_projects() {
     let dir = TempDir::new().unwrap();
     write_can_fixture(dir.path(), 1);
     let err = suggest_pack(dir.path(), &PackOptions::default()).unwrap_err();
-    assert!(matches!(err, PackError::RequiresSchemaV2 { schema_version: 1 }));
+    assert!(matches!(
+        err,
+        PackError::RequiresSchemaV2 { schema_version: 1 }
+    ));
 }
 
 #[test]
@@ -217,8 +220,17 @@ fn suggest_pack_skips_packed_and_intra_orders_by_period_and_assigns_next_free_ca
 
     // Must order by ascending period: if-fast (10 ms) before if-slow (100 ms), skipping if-already-packed and if-intra.
     assert_eq!(plan.ordered_interface_ids, vec!["if-fast", "if-slow"]);
-    assert!(!plan.has_conflicts, "conflicts: {:?}", plan.conflict_messages);
-    assert_eq!(plan.preview_status, CheckStatus::Ok, "problems: {:?}", plan.preview_problems);
+    assert!(
+        !plan.has_conflicts,
+        "conflicts: {:?}",
+        plan.conflict_messages
+    );
+    assert_eq!(
+        plan.preview_status,
+        CheckStatus::Ok,
+        "problems: {:?}",
+        plan.preview_problems
+    );
     assert!(plan.remaining_unpacked.is_empty());
 
     // Suggest must NOT mutate disk.
@@ -262,7 +274,9 @@ fn suggest_pack_skips_packed_and_intra_orders_by_period_and_assigns_next_free_ca
 
     let slow_frame = &draft.frames[1];
     match &slow_frame.fields {
-        arction_core::model::FrameFields::Can { can_id, cycle_ms, .. } => {
+        arction_core::model::FrameFields::Can {
+            can_id, cycle_ms, ..
+        } => {
             assert_eq!(*can_id, 0x102);
             assert_eq!(*cycle_ms, Some(100.0));
         }
@@ -278,8 +292,16 @@ fn suggest_pack_skips_packed_and_intra_orders_by_period_and_assigns_next_free_ca
     assert!(applied.remaining_unpacked.is_empty());
 
     let after = check_project(dir.path());
-    assert_eq!(after.status, CheckStatus::Ok, "problems: {:?}", after.problems);
-    assert!(after.problems.iter().all(|p| p.code != "unpacked_interface"));
+    assert_eq!(
+        after.status,
+        CheckStatus::Ok,
+        "problems: {:?}",
+        after.problems
+    );
+    assert!(after
+        .problems
+        .iter()
+        .all(|p| p.code != "unpacked_interface"));
 }
 
 #[test]
@@ -460,7 +482,11 @@ schedule_tables:
         plan.ordered_interface_ids,
         vec!["if-latch-status", "if-gateway-latch"]
     );
-    assert!(!plan.has_conflicts, "conflicts: {:?}", plan.conflict_messages);
+    assert!(
+        !plan.has_conflicts,
+        "conflicts: {:?}",
+        plan.conflict_messages
+    );
     assert_eq!(
         plan.preview_status,
         CheckStatus::Ok,
@@ -496,7 +522,12 @@ schedule_tables:
     let applied = apply_pack(dir.path(), &PackOptions::default()).unwrap();
     assert!(applied.remaining_unpacked.is_empty());
     let after = check_project(dir.path());
-    assert_eq!(after.status, CheckStatus::Ok, "problems: {:?}", after.problems);
+    assert_eq!(
+        after.status,
+        CheckStatus::Ok,
+        "problems: {:?}",
+        after.problems
+    );
 }
 
 fn write_ethernet_gateway_fixture(root: &Path) {
@@ -738,8 +769,15 @@ fn suggest_pack_generates_udp_socket_connections_reusing_node_vlan_ips_and_varia
     write_ethernet_gateway_fixture(dir.path());
 
     let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
-    assert_eq!(plan.ordered_interface_ids, vec!["if-gw-radar", "if-cam-media"]);
-    assert!(!plan.has_conflicts, "conflicts: {:?}", plan.conflict_messages);
+    assert_eq!(
+        plan.ordered_interface_ids,
+        vec!["if-gw-radar", "if-cam-media"]
+    );
+    assert!(
+        !plan.has_conflicts,
+        "conflicts: {:?}",
+        plan.conflict_messages
+    );
     assert_eq!(
         plan.preview_status,
         CheckStatus::Ok,
@@ -756,12 +794,18 @@ fn suggest_pack_generates_udp_socket_connections_reusing_node_vlan_ips_and_varia
 
     // Gateway radar: PDU fixed 32B, CAN-FD frame + UDP socket from node-zcu (reusing 10.10.0.20) to node-ccu (reusing 10.10.0.10:5001)
     let radar_sock = &draft.socket_connections[0];
-    assert_eq!(radar_sock.protocol, arction_core::model::SocketProtocol::Udp);
+    assert_eq!(
+        radar_sock.protocol,
+        arction_core::model::SocketProtocol::Udp
+    );
     assert_eq!(radar_sock.network.as_deref(), Some("net-eth"));
     assert_eq!(radar_sock.vlan_id, Some(10));
     assert_eq!(radar_sock.provider.node, "node-zcu");
     assert_eq!(radar_sock.provider.ip, "10.10.0.20");
-    assert_eq!(radar_sock.provider.l4_port, arction_core::model::L4Port::Dynamic);
+    assert_eq!(
+        radar_sock.provider.l4_port,
+        arction_core::model::L4Port::Dynamic
+    );
     assert_eq!(radar_sock.consumers.len(), 1);
     assert_eq!(radar_sock.consumers[0].node, "node-ccu");
     assert_eq!(radar_sock.consumers[0].ip, "10.10.0.10");
@@ -772,7 +816,10 @@ fn suggest_pack_generates_udp_socket_connections_reusing_node_vlan_ips_and_varia
 
     // Camera media stream: variable-length PDU + UDP socket from node-camera (fresh IP in 10.10.0.0/24) to node-ccu (10.10.0.10:5002)
     let cam_pdu = &draft.pdus[1];
-    assert_eq!(cam_pdu.length_kind, arction_core::model::LengthKind::Variable);
+    assert_eq!(
+        cam_pdu.length_kind,
+        arction_core::model::LengthKind::Variable
+    );
     assert!(cam_pdu.max_length_bytes.is_some());
     let cam_sock = &draft.socket_connections[1];
     assert_eq!(cam_sock.provider.node, "node-camera");
@@ -788,7 +835,12 @@ fn suggest_pack_generates_udp_socket_connections_reusing_node_vlan_ips_and_varia
     let applied = apply_pack(dir.path(), &PackOptions::default()).unwrap();
     assert!(applied.remaining_unpacked.is_empty());
     let after = check_project(dir.path());
-    assert_eq!(after.status, CheckStatus::Ok, "problems: {:?}", after.problems);
+    assert_eq!(
+        after.status,
+        CheckStatus::Ok,
+        "problems: {:?}",
+        after.problems
+    );
 }
 
 #[test]
@@ -930,8 +982,15 @@ service_bindings:
         },
     )
     .unwrap();
-    assert_eq!(plan.ordered_interface_ids, vec!["if-svc-fast", "if-svc-slow"]);
-    assert!(!plan.has_conflicts, "conflicts: {:?}", plan.conflict_messages);
+    assert_eq!(
+        plan.ordered_interface_ids,
+        vec!["if-svc-fast", "if-svc-slow"]
+    );
+    assert!(
+        !plan.has_conflicts,
+        "conflicts: {:?}",
+        plan.conflict_messages
+    );
     assert_eq!(
         plan.preview_status,
         CheckStatus::Ok,
@@ -946,19 +1005,31 @@ service_bindings:
 
     let fast_sb = &draft.service_bindings[0];
     assert_eq!(fast_sb.interface, "if-svc-fast");
-    assert_eq!(fast_sb.protocol, arction_core::model::ServiceProtocol::Someip);
+    assert_eq!(
+        fast_sb.protocol,
+        arction_core::model::ServiceProtocol::Someip
+    );
     assert_eq!(fast_sb.provider.node, "node-ccu");
     assert_eq!(fast_sb.provider.ip, "10.10.0.10");
-    assert_eq!(fast_sb.provider.l4_port, arction_core::model::L4Port::Fixed(30511));
+    assert_eq!(
+        fast_sb.provider.l4_port,
+        arction_core::model::L4Port::Fixed(30511)
+    );
     assert_eq!(fast_sb.consumers[0].node, "node-zcu");
     assert_eq!(fast_sb.consumers[0].ip, "10.10.0.20");
-    assert_eq!(fast_sb.consumers[0].l4_port, arction_core::model::L4Port::Dynamic);
+    assert_eq!(
+        fast_sb.consumers[0].l4_port,
+        arction_core::model::L4Port::Dynamic
+    );
     assert_eq!(fast_sb.someip.as_ref().unwrap().service_id, 0x1002);
     assert_eq!(fast_sb.someip.as_ref().unwrap().instance_id, 1);
 
     let slow_sb = &draft.service_bindings[1];
     assert_eq!(slow_sb.interface, "if-svc-slow");
-    assert_eq!(slow_sb.provider.l4_port, arction_core::model::L4Port::Fixed(30512));
+    assert_eq!(
+        slow_sb.provider.l4_port,
+        arction_core::model::L4Port::Fixed(30512)
+    );
     assert_eq!(slow_sb.someip.as_ref().unwrap().service_id, 0x1003);
     assert_eq!(slow_sb.someip.as_ref().unwrap().instance_id, 1);
 
@@ -977,96 +1048,20 @@ service_bindings:
     assert!(updated_yaml.contains("# keep inline comment"));
 
     let after = check_project(dir.path());
-    assert_eq!(after.status, CheckStatus::Ok, "problems: {:?}", after.problems);
+    assert_eq!(
+        after.status,
+        CheckStatus::Ok,
+        "problems: {:?}",
+        after.problems
+    );
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name == ".git" {
-            continue;
-        }
-        let src_path = entry.path();
-        let dst_path = dst.join(name);
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir_recursive(&src_path, &dst_path);
-        } else {
-            fs::copy(&src_path, &dst_path).unwrap();
-        }
-    }
-}
+#[path = "../../../tests/auto_pack_fixture.rs"]
+mod fixture;
 
 #[test]
 fn suggest_and_apply_pack_against_temp_copy_of_ee_arch_example3() {
-    let example3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ee-arch-example3");
-    if !example3.join("arction.yaml").exists() {
-        return;
-    }
-    let dir = TempDir::new().unwrap();
-    copy_dir_recursive(&example3, dir.path());
-
-    // Add 4 newly unpacked cross-Node Interfaces (CAN-FD, LIN, UDP, Service) + 1 intra-Node Signal.
-    write_file(
-        dir.path(),
-        "logical/unpacked-drafts.yaml",
-        r#"
-interfaces:
-  - id: if-draft-canfd
-    name: Draft CAN-FD Wheel Speed
-    kind: signal
-    domain: domain-adas
-    producer: fn-front-radar-acq
-    consumers: [fn-front-zone-io]
-    payload_bytes: 6
-    rate_hz: 100
-    data_elements:
-      - id: de-draft-fl
-        name: Wheel Speed FL
-        type: uint
-        length_bits: 16
-      - id: de-draft-fr
-        name: Wheel Speed FR
-        type: uint
-        length_bits: 16
-  - id: if-draft-lin
-    name: Draft LIN Latch Diagnostics
-    kind: signal
-    domain: domain-body
-    producer: fn-latch-drive
-    consumers: [fn-rear-access-ctrl]
-    payload_bytes: 2
-    rate_hz: 20
-  - id: if-draft-udp
-    name: Draft Camera Metadata UDP
-    kind: signal
-    domain: domain-adas
-    producer: fn-camera-capture
-    consumers: [fn-perception]
-    payload_bytes: 32
-    rate_hz: 50
-    vlan_id: 10
-  - id: if-draft-service
-    name: Draft Cockpit Audio Service
-    kind: service
-    domain: domain-cockpit
-    producer: fn-cluster-hmi
-    consumers: [fn-display-render]
-    avg_mbps: 4.0
-    peak_mbps: 8.0
-    vlan_id: 20
-  - id: if-draft-intra-ccu
-    name: Draft Intra CCU Signal
-    kind: signal
-    domain: domain-adas
-    producer: fn-perception
-    consumers: [fn-sensor-fusion]
-    payload_bytes: 16
-    rate_hz: 100
-"#,
-    );
-
+    let dir = fixture::auto_pack_project();
     let before = check_project(dir.path());
     let before_unpacked: Vec<_> = before
         .problems
@@ -1080,27 +1075,30 @@ interfaces:
     // Period order: CAN-FD 10ms, UDP 20ms, LIN 50ms, Service (∞); intra-node excluded.
     assert_eq!(
         plan.ordered_interface_ids,
-        vec![
-            "if-draft-canfd",
-            "if-draft-udp",
-            "if-draft-lin",
-            "if-draft-service"
-        ]
+        vec!["if-e2e-canfd", "if-e2e-udp", "if-e2e-lin", "if-e2e-service"]
     );
-    assert!(!plan.has_conflicts, "conflicts: {:?}", plan.conflict_messages);
+    assert!(
+        !plan.has_conflicts,
+        "conflicts: {:?}",
+        plan.conflict_messages
+    );
     assert!(plan.remaining_unpacked.is_empty());
     let preview_errors: Vec<_> = plan
         .preview_problems
         .iter()
         .filter(|p| p.severity == arction_core::Severity::Error)
         .collect();
-    assert!(preview_errors.is_empty(), "preview errors: {preview_errors:?}");
+    assert!(
+        preview_errors.is_empty(),
+        "preview errors: {preview_errors:?}"
+    );
 
     let applied = apply_pack(dir.path(), &PackOptions::default()).unwrap();
     assert!(applied.remaining_unpacked.is_empty());
     let after = check_project(dir.path());
     assert_eq!(
-        after.summary.errors, 0,
+        after.summary.errors,
+        0,
         "errors after apply: {:?}",
         after
             .problems
@@ -1108,7 +1106,10 @@ interfaces:
             .filter(|p| p.severity == arction_core::Severity::Error)
             .collect::<Vec<_>>()
     );
-    assert!(after.problems.iter().all(|p| p.code != "unpacked_interface"));
+    assert!(after
+        .problems
+        .iter()
+        .all(|p| p.code != "unpacked_interface"));
 
     // Running suggest_pack a second time is a no-op (idempotent).
     let second = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
@@ -1296,7 +1297,7 @@ fn independent_ethernet_link_can_be_previewed_again_after_apply() {
 #[test]
 fn preview_reports_new_budget_errors_on_existing_networks() {
     let dir = TempDir::new().unwrap();
-    copy_dir_recursive(
+    fixture::copy_dir_recursive(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/zonal-vehicle"),
         dir.path(),
     );

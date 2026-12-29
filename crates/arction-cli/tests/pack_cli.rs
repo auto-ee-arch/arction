@@ -16,92 +16,12 @@ fn write_file(root: &Path, rel: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name == ".git" {
-            continue;
-        }
-        let src_path = entry.path();
-        let dst_path = dst.join(name);
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir_recursive(&src_path, &dst_path);
-        } else {
-            fs::copy(&src_path, &dst_path).unwrap();
-        }
-    }
-}
+#[path = "../../../tests/auto_pack_fixture.rs"]
+mod fixture;
 
 #[test]
 fn cli_pack_suggest_against_temp_copy_of_ee_arch_example3_previews_without_mutating_then_applies() {
-    let example3 = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ee-arch-example3");
-    if !example3.join("arction.yaml").exists() {
-        return;
-    }
-    let dir = TempDir::new().unwrap();
-    copy_dir_recursive(&example3, dir.path());
-
-    write_file(
-        dir.path(),
-        "logical/unpacked-cli.yaml",
-        r#"
-interfaces:
-  - id: if-cli-canfd
-    name: CLI Draft CAN-FD Signal
-    kind: signal
-    domain: domain-adas
-    producer: fn-front-radar-acq
-    consumers: [fn-front-zone-io]
-    payload_bytes: 6
-    rate_hz: 100
-    data_elements:
-      - id: de-cli-ax
-        name: Accel X
-        type: int
-        length_bits: 16
-      - id: de-cli-ay
-        name: Accel Y
-        type: int
-        length_bits: 16
-  - id: if-cli-lin
-    name: CLI Draft LIN Signal
-    kind: signal
-    domain: domain-body
-    producer: fn-latch-drive
-    consumers: [fn-rear-access-ctrl]
-    payload_bytes: 2
-    rate_hz: 20
-  - id: if-cli-udp
-    name: CLI Draft UDP Signal
-    kind: signal
-    domain: domain-adas
-    producer: fn-camera-capture
-    consumers: [fn-perception]
-    payload_bytes: 32
-    rate_hz: 50
-    vlan_id: 10
-  - id: if-cli-service
-    name: CLI Draft Cockpit Service
-    kind: service
-    domain: domain-cockpit
-    producer: fn-cluster-hmi
-    consumers: [fn-display-render]
-    avg_mbps: 3.0
-    peak_mbps: 6.0
-    vlan_id: 20
-  - id: if-cli-intra
-    name: CLI Draft Intra CCU Signal
-    kind: signal
-    domain: domain-adas
-    producer: fn-perception
-    consumers: [fn-sensor-fusion]
-    payload_bytes: 8
-    rate_hz: 50
-"#,
-    );
-
+    let dir = fixture::auto_pack_project();
     // 1. Default YAML preview must exit 0, print valid draft YAML, and NOT mutate disk.
     let yaml_out = arction_cli()
         .args(["pack", dir.path().to_str().unwrap(), "--suggest"])
@@ -144,7 +64,7 @@ interfaces:
     let plan: Value = serde_json::from_slice(&json_out.stdout).unwrap();
     assert_eq!(
         plan["ordered_interface_ids"],
-        serde_json::json!(["if-cli-canfd", "if-cli-udp", "if-cli-lin", "if-cli-service"])
+        serde_json::json!(["if-e2e-canfd", "if-e2e-udp", "if-e2e-lin", "if-e2e-service"])
     );
     assert_eq!(plan["has_conflicts"], false);
     assert_eq!(plan["remaining_unpacked"].as_array().unwrap().len(), 0);

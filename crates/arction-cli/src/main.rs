@@ -259,55 +259,26 @@ fn run_pack(
         target_file,
     };
 
-    if apply {
-        return match apply_pack(path, &options) {
-            Ok(outcome) => match format {
-                PackOutputFormat::Json => match serde_json::to_string_pretty(&outcome) {
-                    Ok(json) => {
-                        println!("{json}");
-                        ExitCode::SUCCESS
+    let result = if apply {
+        apply_pack(path, &options).map(|outcome| {
+            print_pack_output(format, || serde_json::to_string_pretty(&outcome), || {
+                if outcome.written_files.is_empty() {
+                    println!("# No unpacked cross-Node Interfaces found.");
+                } else {
+                    println!(
+                        "Applied Auto-pack ({} entities across {} file(s)):",
+                        outcome.created_entities.len(),
+                        outcome.written_files.len()
+                    );
+                    for file in &outcome.written_files {
+                        println!("  {file}");
                     }
-                    Err(err) => {
-                        eprintln!("ERROR: failed to serialize pack outcome: {err}");
-                        ExitCode::from(1)
-                    }
-                },
-                PackOutputFormat::Yaml => {
-                    if outcome.written_files.is_empty() {
-                        println!("# No unpacked cross-Node Interfaces found.");
-                    } else {
-                        println!(
-                            "Applied Auto-pack ({} entities across {} file(s)):",
-                            outcome.created_entities.len(),
-                            outcome.written_files.len()
-                        );
-                        for file in &outcome.written_files {
-                            println!("  {file}");
-                        }
-                    }
-                    ExitCode::SUCCESS
                 }
-            },
-            Err(err) => {
-                eprintln!("ERROR: {err}");
-                ExitCode::from(1)
-            }
-        };
-    }
-
-    match suggest_pack(path, &options) {
-        Ok(plan) => match format {
-            PackOutputFormat::Json => match serde_json::to_string_pretty(&plan) {
-                Ok(json) => {
-                    println!("{json}");
-                    ExitCode::SUCCESS
-                }
-                Err(err) => {
-                    eprintln!("ERROR: failed to serialize pack plan: {err}");
-                    ExitCode::from(1)
-                }
-            },
-            PackOutputFormat::Yaml => {
+            })
+        })
+    } else {
+        suggest_pack(path, &options).map(|plan| {
+            print_pack_output(format, || serde_json::to_string_pretty(&plan), || {
                 for msg in &plan.conflict_messages {
                     eprintln!("WARNING: {msg}");
                 }
@@ -316,12 +287,32 @@ fn run_pack(
                 } else {
                     print!("{}", plan.draft_yaml);
                 }
-                ExitCode::SUCCESS
-            }
-        },
+            })
+        })
+    };
+    result.unwrap_or_else(|err| {
+        eprintln!("ERROR: {err}");
+        ExitCode::FAILURE
+    })
+}
+
+fn print_pack_output(
+    format: PackOutputFormat,
+    json: impl FnOnce() -> serde_json::Result<String>,
+    yaml: impl FnOnce(),
+) -> ExitCode {
+    if matches!(format, PackOutputFormat::Yaml) {
+        yaml();
+        return ExitCode::SUCCESS;
+    }
+    match json() {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
         Err(err) => {
-            eprintln!("ERROR: {err}");
-            ExitCode::from(1)
+            eprintln!("ERROR: failed to serialize pack output: {err}");
+            ExitCode::FAILURE
         }
     }
 }

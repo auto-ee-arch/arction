@@ -23,6 +23,6 @@ Overlay [auto-pack-overrides](auto-pack-overrides) on a disposable copy of
 [zonal-vehicle](zonal-vehicle). The replacement YAML files are from
 `ee-arch-example3` revision `a204797` under the [Apache License 2.0](zonal-vehicle/LICENSE).
 The additional `logical/e2e-unpacked.yaml` supplies CAN-FD, LIN, UDP, Service
-and intra-Node examples.
+and intra-Node examples. Core, CLI and Desktop always test this same input.
 Set `ARCTION_EXAMPLE3_DIR` to run a second Desktop E2E case against a temporary
 copy of a local checkout with the same additional Interfaces.

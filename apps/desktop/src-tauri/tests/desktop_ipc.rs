@@ -3473,3 +3473,129 @@ function_allocations:
     let on_disk = fs::read_to_string(root.join("communication/existing.yaml")).unwrap();
     assert!(on_disk.contains("# Edited outside Desktop"));
 }
+
+
+#[test]
+fn v2_node_diagnostics_and_diagnostic_route_crud_preserves_comments() {
+    let tmp = create_temp_project(false);
+    let root = tmp.path();
+    fs::write(root.join("arction.yaml"), "schema_version: 2\n").unwrap();
+    let nodes_path = root.join("physical/nodes/compute.yaml");
+    let orig_nodes = fs::read_to_string(&nodes_path).unwrap();
+    fs::write(&nodes_path, format!("# Keep node comment\n{orig_nodes}")).unwrap();
+    let alloc_path = root.join("allocations/compute.yaml");
+    let orig_alloc = fs::read_to_string(&alloc_path).unwrap();
+    fs::write(&alloc_path, format!("# Keep allocation comment\n{orig_alloc}")).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": root})).unwrap();
+
+    // 1) Create a Tester ECU Node with diagnostics{}.
+    let created_tester = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "node",
+            "data": {
+                "id": "node-diag-tester",
+                "name": "OBD-II DoIP Tester",
+                "kind": "ecu",
+                "domain": "domain-platform",
+                "diagnostics": {
+                    "role": "tester",
+                    "doip": { "logical_address": 0x0E00, "routing_activation": ["default"] },
+                    "uds": { "services": ["0x10", "0x22", "0x3E"], "sessions": ["default", "extended"] }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert!(created_tester["snapshot"]["bundle"]["model"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n["id"] == "node-diag-tester" && n["diagnostics"]["role"] == "tester"));
+
+    // Attach Tester to net-eth-backbone so it can reach node-ccu.
+    invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "link",
+            "data": {
+                "id": "link-tester-eth",
+                "name": "Tester Eth Tap",
+                "from_node": "node-diag-tester",
+                "network": "net-eth-backbone",
+                "domain": "domain-platform"
+            }
+        }),
+    )
+    .unwrap();
+
+    // 2) Patch diagnostics{} onto existing node-ccu and verify resolved_diagnostic_routes updates.
+    let patched_ccu = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "node-ccu",
+            "patches": [{
+                "path": ["diagnostics"],
+                "op": "set",
+                "value": {
+                    "role": "gateway",
+                    "doip": { "logical_address": 0x0100, "routing_activation": ["default"] },
+                    "uds": { "services": ["0x10", "0x22", "0x3E"], "sessions": ["default", "extended"] }
+                }
+            }]
+        }),
+    )
+    .unwrap();
+    assert!(patched_ccu["snapshot"]["bundle"]["resolved_diagnostic_routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["tester"] == "node-diag-tester" && r["target"] == "node-ccu"));
+    assert!(fs::read_to_string(&nodes_path)
+        .unwrap()
+        .contains("# Keep node comment"));
+
+    // 3) Create, patch, and delete an explicit DiagnosticRoute via IPC with comment preservation.
+    let created_route = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "diagnostic_route",
+            "data": {
+                "id": "droute-ccu",
+                "tester": "node-diag-tester",
+                "target": "node-ccu",
+                "path": ["net-eth-backbone"]
+            }
+        }),
+    )
+    .unwrap();
+    assert!(created_route["snapshot"]["bundle"]["model"]["diagnostic_routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == "droute-ccu"));
+    assert!(created_route["snapshot"]["bundle"]["resolved_diagnostic_routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["route_id"] == "droute-ccu" && r["kind"] == "explicit"));
+    assert!(fs::read_to_string(&alloc_path)
+        .unwrap()
+        .contains("# Keep allocation comment"));
+
+    let deleted_route =
+        invoke_ipc(&webview, "delete_entity", json!({"entityId": "droute-ccu"})).unwrap();
+    assert_eq!(
+        deleted_route["snapshot"]["bundle"]["model"]["diagnostic_routes"],
+        json!([])
+    );
+    assert!(fs::read_to_string(&alloc_path)
+        .unwrap()
+        .contains("# Keep allocation comment"));
+}

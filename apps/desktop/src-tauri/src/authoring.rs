@@ -8,8 +8,8 @@ use arction_core::layout::{
 };
 use arction_core::loader::validate_manifest_yaml;
 use arction_core::model::{
-    ComputePartition, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LogicalFunction, Network, Node, Pdu, PowerChannel, PowerRail, Team,
+    ComputePartition, DiagnosticRoute, Domain, EntityKind, FunctionAllocation, Interface,
+    InterfaceRoute, Link, LogicalFunction, Network, Node, Pdu, PowerChannel, PowerRail, Team,
 };
 use arction_core::mutation::{
     atomic_write_file, create_entity_observed, default_target_file, delete_entity_observed,
@@ -395,6 +395,9 @@ fn deserialize_entity_record(
         )),
         EntityKind::InterfaceRoute => Ok(EntityRecord::InterfaceRoute(
             serde_json::from_value::<InterfaceRoute>(data).map_err(map_err)?,
+        )),
+        EntityKind::DiagnosticRoute => Ok(EntityRecord::DiagnosticRoute(
+            serde_json::from_value::<DiagnosticRoute>(data).map_err(map_err)?,
         )),
     }
 }

@@ -1,8 +1,34 @@
 {
-  "$id": "https://arction.dev/schemas/v1/nodes.schema.json",
+  "$id": "https://arction.dev/schemas/v2/nodes.schema.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "CanTpConfig": {
+      "additionalProperties": false,
+      "description": "CAN-TP (ISO 15765-2) diagnostic request and response CAN identifiers.",
+      "minProperties": 1,
+      "properties": {
+        "functional_request_id": {
+          "description": "Optional functional broadcast UDS request CAN identifier (e.g., 0x7DF).",
+          "maximum": 536870911,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "physical_request_id": {
+          "description": "Physical UDS request CAN identifier (11-bit or 29-bit).",
+          "maximum": 536870911,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "response_id": {
+          "description": "Physical UDS response CAN identifier (11-bit or 29-bit).",
+          "maximum": 536870911,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "CommunicationPort": {
       "additionalProperties": false,
       "dependencies": {
@@ -187,8 +213,65 @@
       },
       "type": "object"
     },
+    "DoIpConfig": {
+      "additionalProperties": false,
+      "description": "DoIP (ISO 13400) diagnostic addressing and routing activation capability.",
+      "properties": {
+        "logical_address": {
+          "description": "Globally unique 16-bit DoIP logical address (e.g., 0x0E00 for Tester, 0x0100 for Gateway).",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routing_activation": {
+          "description": "Supported DoIP routing activation types (e.g., default, wwh_obd, central_security).",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "logical_address"
+      ],
+      "type": "object"
+    },
     "Node": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "diagnostics": {
+                "properties": {
+                  "role": {
+                    "const": "tester"
+                  }
+                },
+                "required": [
+                  "role"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "diagnostics"
+            ],
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "ecu"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ],
       "properties": {
         "compute_capacity": {
           "$ref": "#/definitions/ComputeResources",
@@ -197,6 +280,10 @@
         "description": {
           "description": "Optional hardware description.",
           "type": "string"
+        },
+        "diagnostics": {
+          "$ref": "#/definitions/NodeDiagnostics",
+          "description": "Optional vehicle diagnostics capability catalog (DoIP, CAN-TP, UDS; schema_version: 2)."
         },
         "domain": {
           "$ref": "#/definitions/SlugId",
@@ -267,6 +354,76 @@
       ],
       "type": "object"
     },
+    "NodeDiagnostics": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "cantp": {
+                "type": "object"
+              },
+              "role": {
+                "not": {
+                  "const": "tester"
+                }
+              }
+            },
+            "required": [
+              "role",
+              "cantp"
+            ],
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "cantp": {
+                "properties": {
+                  "physical_request_id": {
+                    "type": "integer"
+                  },
+                  "response_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "physical_request_id",
+                  "response_id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ],
+      "description": "Optional schema v2 vehicle diagnostics capability block on a hardware Node.",
+      "properties": {
+        "cantp": {
+          "$ref": "#/definitions/CanTpConfig"
+        },
+        "doip": {
+          "$ref": "#/definitions/DoIpConfig"
+        },
+        "role": {
+          "description": "Diagnostic role of this Node: tester (ecu only), gateway, edge, or node.",
+          "enum": [
+            "tester",
+            "gateway",
+            "edge",
+            "node"
+          ],
+          "type": "string"
+        },
+        "uds": {
+          "$ref": "#/definitions/UdsConfig"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
     "PowerDraw": {
       "additionalProperties": false,
       "description": "Electrical consumption for a single PowerMode (specify either power_w or current_a, not both).",
@@ -312,9 +469,46 @@
       "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
       "pattern": "^[a-z0-9][a-z0-9_-]*$",
       "type": "string"
+    },
+    "UdsConfig": {
+      "additionalProperties": false,
+      "description": "Architecture-level UDS capability catalog (no ECU-internal DID/DTC/Routine data).",
+      "properties": {
+        "security_levels": {
+          "description": "Supported UDS security access levels (e.g., level_1, programming).",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "services": {
+          "description": "Supported UDS service identifiers or names (e.g., '0x10', '0x22', '0x27', '0x3E').",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "sessions": {
+          "description": "Supported UDS diagnostic sessions (e.g., default, extended, programming).",
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
     }
   },
-  "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, and per-PowerMode power draw.",
+  "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, per-PowerMode power draw, and optional vehicle diagnostics capability.",
   "properties": {
     "nodes": {
       "description": "Hardware Nodes in the vehicle E/E topology.",

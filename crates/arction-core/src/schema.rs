@@ -1,4 +1,4 @@
-use crate::model::{InterfaceKind, NetworkTopology, NodeKind, RuleSeverity};
+use crate::model::{DiagnosticRole, InterfaceKind, NetworkTopology, NodeKind, RuleSeverity};
 use crate::validator::CONFIGURABLE_RULES;
 use serde_json::{json, Value};
 use std::fs;
@@ -594,11 +594,24 @@ fn logical_schema() -> Value {
 }
 
 fn nodes_schema() -> Value {
+    let diag_string_list = |description: &str| {
+        json!({
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": NON_EMPTY_TEXT_PATTERN
+            },
+            "description": description
+        })
+    };
+
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
-        "$id": "https://arction.dev/schemas/v1/nodes.schema.json",
+        "$id": "https://arction.dev/schemas/v2/nodes.schema.json",
         "title": "Arction Physical Nodes (physical/nodes/*.yaml)",
-        "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, and per-PowerMode power draw.",
+        "description": "Physical hardware Nodes, optional ComputePartitions, compute capacity, per-PowerMode power draw, and optional vehicle diagnostics capability.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -708,10 +721,131 @@ fn nodes_schema() -> Value {
                     }
                 }
             },
+            "DoIpConfig": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["logical_address"],
+                "description": "DoIP (ISO 13400) diagnostic addressing and routing activation capability.",
+                "properties": {
+                    "logical_address": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 65535,
+                        "description": "Globally unique 16-bit DoIP logical address (e.g., 0x0E00 for Tester, 0x0100 for Gateway)."
+                    },
+                    "routing_activation": diag_string_list("Supported DoIP routing activation types (e.g., default, wwh_obd, central_security).")
+                }
+            },
+            "CanTpConfig": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "description": "CAN-TP (ISO 15765-2) diagnostic request and response CAN identifiers.",
+                "properties": {
+                    "physical_request_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 536870911,
+                        "description": "Physical UDS request CAN identifier (11-bit or 29-bit)."
+                    },
+                    "functional_request_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 536870911,
+                        "description": "Optional functional broadcast UDS request CAN identifier (e.g., 0x7DF)."
+                    },
+                    "response_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 536870911,
+                        "description": "Physical UDS response CAN identifier (11-bit or 29-bit)."
+                    }
+                }
+            },
+            "UdsConfig": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Architecture-level UDS capability catalog (no ECU-internal DID/DTC/Routine data).",
+                "properties": {
+                    "services": diag_string_list("Supported UDS service identifiers or names (e.g., '0x10', '0x22', '0x27', '0x3E')."),
+                    "sessions": diag_string_list("Supported UDS diagnostic sessions (e.g., default, extended, programming)."),
+                    "security_levels": diag_string_list("Supported UDS security access levels (e.g., level_1, programming).")
+                }
+            },
+            "NodeDiagnostics": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role"],
+                "description": "Optional schema v2 vehicle diagnostics capability block on a hardware Node.",
+                "allOf": [
+                    {
+                        "if": {
+                            "type": "object",
+                            "required": ["role", "cantp"],
+                            "properties": {
+                                "role": { "not": { "const": "tester" } },
+                                "cantp": { "type": "object" }
+                            }
+                        },
+                        "then": {
+                            "type": "object",
+                            "properties": {
+                                "cantp": {
+                                    "type": "object",
+                                    "required": ["physical_request_id", "response_id"],
+                                    "properties": {
+                                        "physical_request_id": { "type": "integer" },
+                                        "response_id": { "type": "integer" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ],
+                "properties": {
+                    "role": {
+                        "type": "string",
+                        "enum": DiagnosticRole::VARIANTS,
+                        "description": "Diagnostic role of this Node: tester (ecu only), gateway, edge, or node."
+                    },
+                    "doip": {
+                        "$ref": "#/definitions/DoIpConfig"
+                    },
+                    "cantp": {
+                        "$ref": "#/definitions/CanTpConfig"
+                    },
+                    "uds": {
+                        "$ref": "#/definitions/UdsConfig"
+                    }
+                }
+            },
             "Node": {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["id", "name", "kind"],
+                "allOf": [
+                    {
+                        "if": {
+                            "type": "object",
+                            "required": ["diagnostics"],
+                            "properties": {
+                                "diagnostics": {
+                                    "type": "object",
+                                    "required": ["role"],
+                                    "properties": {
+                                        "role": { "const": "tester" }
+                                    }
+                                }
+                            }
+                        },
+                        "then": {
+                            "type": "object",
+                            "properties": {
+                                "kind": { "const": "ecu" }
+                            }
+                        }
+                    }
+                ],
                 "properties": {
                     "id": { "$ref": "#/definitions/SlugId" },
                     "name": {
@@ -761,6 +895,10 @@ fn nodes_schema() -> Value {
                         "type": "array",
                         "items": { "$ref": "#/definitions/CommunicationPort" },
                         "description": "Optional declared communication ports on this Node (including spare/unconnected ports)."
+                    },
+                    "diagnostics": {
+                        "$ref": "#/definitions/NodeDiagnostics",
+                        "description": "Optional vehicle diagnostics capability catalog (DoIP, CAN-TP, UDS; schema_version: 2)."
                     },
                     "description": {
                         "type": "string",
@@ -1406,9 +1544,9 @@ fn power_schema() -> Value {
 fn allocations_schema() -> Value {
     json!({
         "$schema": JSON_SCHEMA_DRAFT_07,
-        "$id": "https://arction.dev/schemas/v1/allocations.schema.json",
+        "$id": "https://arction.dev/schemas/v2/allocations.schema.json",
         "title": "Arction Allocations (allocations/*.yaml)",
-        "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
+        "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions, explicit Interface routes, and optional DiagnosticRoutes.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -1421,6 +1559,11 @@ fn allocations_schema() -> Value {
                 "type": "array",
                 "description": "Explicit single-hop or multi-hop Network/Link paths overriding shortest-path inference for Interfaces.",
                 "items": { "$ref": "#/definitions/InterfaceRoute" }
+            },
+            "diagnostic_routes": {
+                "type": "array",
+                "description": "Optional explicit single-hop or multi-hop Network/Link paths from a diagnostic Tester Node to a target Node (schema_version: 2).",
+                "items": { "$ref": "#/definitions/DiagnosticRoute" }
             }
         },
         "definitions": {
@@ -1476,6 +1619,36 @@ fn allocations_schema() -> Value {
                     "owner": {
                         "$ref": "#/definitions/SlugId",
                         "description": "Optional explicit Owner Team ID overriding the Domain default_owner."
+                    }
+                }
+            },
+            "DiagnosticRoute": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "tester", "target", "path"],
+                "properties": {
+                    "id": { "$ref": "#/definitions/SlugId" },
+                    "tester": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Diagnostic Tester Node ID (must be an 'ecu' Node with diagnostics.role 'tester')."
+                    },
+                    "target": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Target Node ID declaring a non-tester diagnostics block."
+                    },
+                    "path": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": { "$ref": "#/definitions/SlugId" },
+                        "description": "Ordered non-empty sequence of Network and/or Link IDs traversed from Tester to target Node."
+                    },
+                    "domain": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional Domain ID overriding the target Node's Domain for Owner inheritance."
+                    },
+                    "owner": {
+                        "$ref": "#/definitions/SlugId",
+                        "description": "Optional explicit Owner Team ID overriding the inherited Domain default_owner."
                     }
                 }
             }

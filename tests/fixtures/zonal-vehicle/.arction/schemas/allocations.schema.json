@@ -1,8 +1,47 @@
 {
-  "$id": "https://arction.dev/schemas/v1/allocations.schema.json",
+  "$id": "https://arction.dev/schemas/v2/allocations.schema.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "DiagnosticRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional Domain ID overriding the target Node's Domain for Owner inheritance."
+        },
+        "id": {
+          "$ref": "#/definitions/SlugId"
+        },
+        "owner": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Optional explicit Owner Team ID overriding the inherited Domain default_owner."
+        },
+        "path": {
+          "description": "Ordered non-empty sequence of Network and/or Link IDs traversed from Tester to target Node.",
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Target Node ID declaring a non-tester diagnostics block."
+        },
+        "tester": {
+          "$ref": "#/definitions/SlugId",
+          "description": "Diagnostic Tester Node ID (must be an 'ecu' Node with diagnostics.role 'tester')."
+        }
+      },
+      "required": [
+        "id",
+        "tester",
+        "target",
+        "path"
+      ],
+      "type": "object"
+    },
     "FunctionAllocation": {
       "additionalProperties": false,
       "properties": {
@@ -77,8 +116,15 @@
       "type": "string"
     }
   },
-  "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions and explicit Interface routes.",
+  "description": "Single-source-of-truth Allocations allocating LogicalFunctions to Nodes/ComputePartitions, explicit Interface routes, and optional DiagnosticRoutes.",
   "properties": {
+    "diagnostic_routes": {
+      "description": "Optional explicit single-hop or multi-hop Network/Link paths from a diagnostic Tester Node to a target Node (schema_version: 2).",
+      "items": {
+        "$ref": "#/definitions/DiagnosticRoute"
+      },
+      "type": "array"
+    },
     "function_allocations": {
       "description": "Allocations placing LogicalFunctions onto physical Nodes or ComputePartitions.",
       "items": {

@@ -1,4 +1,5 @@
 use crate::compute_budget::evaluate_compute_budget;
+use crate::diagnostics::{evaluate_diagnostics, DiagnosticsEvaluation};
 use crate::problems::{
     BudgetReport, CheckReport, EntityCounts, Problem, Severity, UnpackedInterface,
 };
@@ -177,6 +178,7 @@ fn load_project_inner(
         power_channels: Vec::new(),
         function_allocations: Vec::new(),
         interface_routes: Vec::new(),
+        diagnostic_routes: Vec::new(),
         layouts: BTreeMap::new(),
         partition_spans: BTreeMap::new(),
         node_partition_spans: Vec::new(),
@@ -379,6 +381,12 @@ fn load_project_inner(
             &spans.sections,
             "interface_routes",
         ));
+        project.diagnostic_routes.extend(wrap_sourced(
+            file.diagnostic_routes,
+            &rel,
+            &spans.sections,
+            "diagnostic_routes",
+        ));
     }
 
     let mut layout_error = None;
@@ -441,7 +449,11 @@ pub(crate) fn check_loaded_project_with_unpacked(
     schema_version: u32,
     root_display: String,
     mut problems: Vec<Problem>,
-) -> (CheckReport, Option<Vec<UnpackedInterface>>) {
+) -> (
+    CheckReport,
+    Option<Vec<UnpackedInterface>>,
+    DiagnosticsEvaluation,
+) {
     let validation = validate_project(project);
     problems.extend(validation.problems);
 
@@ -453,6 +465,9 @@ pub(crate) fn check_loaded_project_with_unpacked(
 
     let compute_budget = evaluate_compute_budget(project);
     problems.extend(compute_budget.problems);
+
+    let mut diagnostics = evaluate_diagnostics(project);
+    problems.extend(std::mem::take(&mut diagnostics.problems));
 
     let counts = EntityCounts {
         teams: project.teams.len(),
@@ -480,7 +495,7 @@ pub(crate) fn check_loaded_project_with_unpacked(
         },
         problems,
     );
-    (report, network_budget.unpacked_interfaces)
+    (report, network_budget.unpacked_interfaces, diagnostics)
 }
 
 fn is_unsafe_relative_glob(pattern: &str) -> bool {

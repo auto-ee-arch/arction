@@ -5,6 +5,7 @@ const kinds = {
   frames: "Frame", schedule_tables: "ScheduleTable", socket_connections: "SocketConnection", service_bindings: "ServiceBinding",
   nodes: "Node", networks: "Network", links: "Link", power_rails: "PowerRail",
   power_channels: "PowerChannel", function_allocations: "FunctionAllocation", interface_routes: "InterfaceRoute",
+  diagnostic_routes: "DiagnosticRoute",
 } as const satisfies Record<keyof BundleModel, SearchableEntityKind>;
 
 export function allEntityLists(bundle: PagesModelBundle) {

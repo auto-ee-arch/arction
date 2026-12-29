@@ -119,6 +119,12 @@ pub(super) fn diff_entities(base: CheckedProject<'_>, head: CheckedProject<'_>) 
         snapshot_resolved(&head.interface_routes, head_owners, |r| (&r.id, None)),
         &mut diffs,
     );
+    diff_slice(
+        EntityKind::DiagnosticRoute,
+        snapshot_resolved(&base.diagnostic_routes, base_owners, |r| (&r.id, None)),
+        snapshot_resolved(&head.diagnostic_routes, head_owners, |r| (&r.id, None)),
+        &mut diffs,
+    );
 
     diffs.sort_by(|a, b| {
         (a.layer, a.kind, a.id.as_str(), a.change).cmp(&(b.layer, b.kind, b.id.as_str(), b.change))

@@ -6,12 +6,14 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
   DdsConfig,
+  NodeDiagnostics,
   PagesModelBundle,
   SearchableEntityKind,
   ServiceEndpoint,
   SocketEndpoint,
   SomeIpConfig,
 } from "@arction/ui";
+import { encodeNodeDiagnostics } from "./diagnosticsHints";
 import {
   Fields,
   assertExclusivePowerDraw,
@@ -90,6 +92,7 @@ const deletable = new Set<SearchableEntityKind>([
   "PowerChannel",
   "FunctionAllocation",
   "InterfaceRoute",
+  "DiagnosticRoute",
 ]);
 
 function asValues(item: object, version?: number, kind?: SearchableEntityKind): Values {
@@ -111,6 +114,8 @@ function asValues(item: object, version?: number, kind?: SearchableEntityKind): 
         values[key] = encodeSomeIpConfig(value as SomeIpConfig);
       } else if (kind === "ServiceBinding" && key === "dds" && typeof value === "object") {
         values[key] = encodeDdsConfig(value as DdsConfig);
+      } else if (kind === "Node" && key === "diagnostics" && typeof value === "object") {
+        values[key] = encodeNodeDiagnostics(value as NodeDiagnostics);
       }
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");

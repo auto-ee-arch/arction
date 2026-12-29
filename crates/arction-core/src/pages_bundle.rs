@@ -1,11 +1,12 @@
+use crate::diagnostics::{DerivedDiagnosticCanRow, ResolvedDiagnosticRoute};
 use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, UnpackedInterface};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
 use crate::loader::{check_loaded_project_with_unpacked, load_project_with_layout_error};
 use crate::model::{
-    Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface, InterfaceRoute,
-    Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
-    SourceSpan, Sourced, Team,
+    DiagnosticRoute, Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface,
+    InterfaceRoute, Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail,
+    ProjectMetadata, SourceSpan, Sourced, Team,
 };
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,8 @@ pub struct BundleModel {
     pub power_channels: Vec<BundleOwnedEntity<PowerChannel>>,
     pub function_allocations: Vec<BundleOwnedEntity<FunctionAllocation>>,
     pub interface_routes: Vec<BundleOwnedEntity<InterfaceRoute>>,
+    #[serde(default)]
+    pub diagnostic_routes: Vec<BundleOwnedEntity<DiagnosticRoute>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -141,6 +144,10 @@ pub struct PagesModelBundle {
     pub source_files: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpacked_interfaces: Option<Vec<UnpackedInterface>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resolved_diagnostic_routes: Vec<ResolvedDiagnosticRoute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived_diagnostic_can_rows: Vec<DerivedDiagnosticCanRow>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -153,7 +160,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
 
     let layouts = project.layouts.clone();
-    let (report, unpacked_interfaces) = check_loaded_project_with_unpacked(
+    let (report, unpacked_interfaces, diagnostics_eval) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         String::new(),
@@ -220,6 +227,8 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         data_element_spans,
         source_files,
         unpacked_interfaces,
+        resolved_diagnostic_routes: diagnostics_eval.routes,
+        derived_diagnostic_can_rows: diagnostics_eval.derived_can_rows,
         layouts,
     })
 }
@@ -791,6 +800,11 @@ fn build_bundle_model(
             |a| &a.id,
         ),
         interface_routes: build_owned_list(&project.interface_routes, resolved_owners, |r| &r.id),
+        diagnostic_routes: build_owned_list(
+            &project.diagnostic_routes,
+            resolved_owners,
+            |r| &r.id,
+        ),
     }
 }
 
@@ -917,6 +931,9 @@ fn build_traceability_index(
     }
     for s in &project.interface_routes {
         tb.register(&s.item.id, EntityKind::InterfaceRoute);
+    }
+    for s in &project.diagnostic_routes {
+        tb.register(&s.item.id, EntityKind::DiagnosticRoute);
     }
 
     // Bottom-up communication carrier dependencies (ADR 0016):
@@ -1117,6 +1134,16 @@ fn build_traceability_index(
     for s in &project.interface_routes {
         let route = &s.item;
         tb.add_related(&route.id, &route.interface);
+        for hop in &route.path {
+            tb.add_related(&route.id, hop);
+        }
+    }
+
+    // Explicit DiagnosticRoute relations (undirected so ADR 0016 remains acyclic)
+    for s in &project.diagnostic_routes {
+        let route = &s.item;
+        tb.add_related(&route.id, &route.tester);
+        tb.add_related(&route.id, &route.target);
         for hop in &route.path {
             tb.add_related(&route.id, hop);
         }

@@ -21,6 +21,7 @@ export * from "./busProtocol";
 export * from "./ipAddressing";
 export * from "./vlan";
 export * from "./format";
+export { formatCanHex, formatHexId } from "./communication/serviceFormat";
 export * from "./search";
 export * from "./traceability";
 export * from "./EdgeTooltip";

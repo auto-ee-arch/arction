@@ -52,6 +52,7 @@ function addScopedFieldMatches(
     ["SocketConnections", "SocketConnection", m.socket_connections ?? []],
     ["ServiceBindings", "ServiceBinding", m.service_bindings ?? []],
     ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
+    ["DiagnosticRoutes", "DiagnosticRoute", m.diagnostic_routes ?? []],
   ];
   for (const [label, singular, list] of lists) {
     addGroup(
@@ -113,6 +114,14 @@ export function collectDeleteImpact(
           )
           .map((a) => a.id),
       );
+      addGroup(
+        groups,
+        "DiagnosticRoutes",
+        "DiagnosticRoute",
+        (m.diagnostic_routes ?? [])
+          .filter((r) => r.tester === entityId || r.target === entityId)
+          .map((r) => r.id),
+      );
       break;
     }
 
@@ -131,6 +140,14 @@ export function collectDeleteImpact(
           .filter((r) => r.path.includes(entityId))
           .map((r) => r.id),
       );
+      addGroup(
+        groups,
+        "DiagnosticRoutes",
+        "DiagnosticRoute",
+        (m.diagnostic_routes ?? [])
+          .filter((r) => r.path.includes(entityId))
+          .map((r) => r.id),
+      );
       break;
     }
 
@@ -140,6 +157,14 @@ export function collectDeleteImpact(
         "InterfaceRoutes",
         "InterfaceRoute",
         m.interface_routes
+          .filter((r) => r.path.includes(entityId))
+          .map((r) => r.id),
+      );
+      addGroup(
+        groups,
+        "DiagnosticRoutes",
+        "DiagnosticRoute",
+        (m.diagnostic_routes ?? [])
           .filter((r) => r.path.includes(entityId))
           .map((r) => r.id),
       );

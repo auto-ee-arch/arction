@@ -29,6 +29,7 @@ export function resolveReadonlySourceTarget(
     m.power_channels,
     m.function_allocations,
     m.interface_routes,
+    m.diagnostic_routes ?? [],
   ];
   for (const list of lists) {
     const found = list.find((item) => item.id === entityId);

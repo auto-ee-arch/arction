@@ -169,7 +169,9 @@ fn extract_layer_file_section_ids(
                 parsed.power_channels.into_iter().map(|v| v.id).collect(),
             );
         }
-        EntityKind::FunctionAllocation | EntityKind::InterfaceRoute => {
+        EntityKind::FunctionAllocation
+        | EntityKind::InterfaceRoute
+        | EntityKind::DiagnosticRoute => {
             let parsed = serde_yaml_ng::from_str::<Option<AllocationsFile>>(yaml)
                 .map_err(err_map)?
                 .unwrap_or_default();
@@ -184,6 +186,10 @@ fn extract_layer_file_section_ids(
             sections.insert(
                 "interface_routes",
                 parsed.interface_routes.into_iter().map(|v| v.id).collect(),
+            );
+            sections.insert(
+                "diagnostic_routes",
+                parsed.diagnostic_routes.into_iter().map(|v| v.id).collect(),
             );
         }
     }
@@ -369,6 +375,13 @@ pub(super) fn find_entity_by_kind_and_id(
             entity_id,
             |v| &v.id,
             EntityRecord::InterfaceRoute,
+        ),
+        EntityKind::DiagnosticRoute => find_in_slice(
+            &project.diagnostic_routes,
+            kind,
+            entity_id,
+            |v| &v.id,
+            EntityRecord::DiagnosticRoute,
         ),
     };
 

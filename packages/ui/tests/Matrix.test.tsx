@@ -627,3 +627,363 @@ it("renders SOME/IP and DDS Matrix tabs with filters, QoS/version Problem badges
   expect(yamlPane.textContent).toContain("- id: sb-body-dds");
   expect(yamlPane.querySelector('[data-line="20"]')?.getAttribute("data-highlighted")).toBe("true");
 });
+
+it("renders the Diagnostics tab with DoIP, CAN-TP derived rows, UDS summary, resolved paths, filters, and Inspector/YAML jump", () => {
+  const bundle = vehicle();
+  const m = bundle.model;
+  m.nodes.push(
+    {
+      id: "node-tester",
+      name: "OBD-II DoIP Tester",
+      kind: "ecu",
+      domain: "domain-platform",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "tester",
+        doip: { logical_address: 0x0e00, routing_activation: ["default", "central_security"] },
+        uds: { services: ["0x10", "0x22", "0x3E"], sessions: ["default", "extended"] },
+      },
+      source_file: "physical/nodes/diagnostics.yaml",
+      source_span: { start_line: 2, end_line: 12 },
+      resolved_owner: "team-platform",
+    },
+    {
+      id: "node-radar-diag",
+      name: "Front Radar ECU",
+      kind: "sensor",
+      domain: "domain-adas",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "node",
+        cantp: {
+          physical_request_id: 0x710,
+          functional_request_id: 0x7df,
+          response_id: 0x718,
+        },
+        uds: {
+          services: ["0x10", "0x22", "0x2E", "0x3E"],
+          sessions: ["default", "extended"],
+          security_levels: ["level_1"],
+        },
+      },
+      source_file: "physical/nodes/adas.yaml",
+      source_span: { start_line: 4, end_line: 18 },
+      resolved_owner: "team-adas",
+    },
+  );
+  const ccu = m.nodes.find((n) => n.id === "node-ccu")!;
+  ccu.diagnostics = {
+    role: "gateway",
+    doip: { logical_address: 0x0100, routing_activation: ["default"] },
+    uds: {
+      services: ["0x10", "0x11", "0x22", "0x27"],
+      sessions: ["default", "extended", "programming"],
+      security_levels: ["level_1", "programming"],
+    },
+  };
+  m.diagnostic_routes = [
+    {
+      id: "droute-radar",
+      tester: "node-tester",
+      target: "node-radar-diag",
+      path: ["link-ccu-eth", "net-canfd-front"],
+      source_file: "allocations/diag.yaml",
+      source_span: { start_line: 2, end_line: 7 },
+      resolved_owner: "team-adas",
+    },
+  ];
+  bundle.resolved_diagnostic_routes = [
+    {
+      tester: "node-tester",
+      target: "node-ccu",
+      kind: "inferred",
+      traversed_nodes: ["node-tester", "node-ccu"],
+      traversed_networks: ["net-eth-backbone"],
+      traversed_links: ["link-ccu-eth"],
+      translation_nodes: [],
+    },
+    {
+      tester: "node-tester",
+      target: "node-radar-diag",
+      kind: "explicit",
+      route_id: "droute-radar",
+      traversed_nodes: ["node-tester", "node-ccu", "node-radar-diag"],
+      traversed_networks: ["net-eth-backbone", "net-canfd-front"],
+      traversed_links: ["link-ccu-eth", "link-radar-can"],
+      translation_nodes: ["node-ccu"],
+    },
+  ];
+  bundle.derived_diagnostic_can_rows = [
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "physical_request", can_id: 0x710 },
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "functional_request", can_id: 0x7df },
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "response", can_id: 0x718 },
+  ];
+  bundle.source_files = {
+    "physical/nodes/adas.yaml": Array.from({ length: 20 }, (_, i) =>
+      i + 1 === 4 ? "  - id: node-radar-diag" : `# line ${i + 1}`,
+    ).join("\n"),
+    "allocations/diag.yaml": Array.from({ length: 10 }, (_, i) =>
+      i + 1 === 2 ? "  - id: droute-radar" : `# line ${i + 1}`,
+    ).join("\n"),
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  expect(screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-selected")).toBe("true");
+
+  const nodesTable = screen.getByRole("table", { name: "Diagnostic Nodes" });
+  const ccuRow = within(nodesTable).getByRole("row", { name: /Central Compute Unit/ });
+  expect(ccuRow.textContent).toContain("gateway");
+  expect(ccuRow.textContent).toContain("0x0100");
+  expect(ccuRow.textContent).toContain("default");
+  expect(ccuRow.textContent).toContain("node-tester → node-ccu");
+
+  const radarRow = within(nodesTable).getByRole("row", { name: /Front Radar ECU/ });
+  expect(radarRow.textContent).toContain("0x710");
+  expect(radarRow.textContent).toContain("0x7DF");
+  expect(radarRow.textContent).toContain("0x718");
+  expect(radarRow.textContent).toContain("0x2E");
+  expect(radarRow.textContent).toContain("level_1");
+  expect(radarRow.textContent).toContain("droute-radar");
+
+  const canTable = screen.getByRole("table", { name: "Derived UDS CAN-TP Rows" });
+  expect(within(canTable).getByRole("row", { name: /0x710/ }).textContent).toContain("net-canfd-front");
+  expect(within(canTable).getByRole("row", { name: /0x7DF/ }).textContent).toContain("Functional Request");
+  expect(within(canTable).getByRole("row", { name: /0x718/ }).textContent).toContain("Response");
+
+  // Network filter narrows down to CAN-FD bus
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-canfd-front" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "" } });
+
+  // Domain & Team filters hide non-matching targets
+  fireEvent.change(screen.getByLabelText("Domain Filter"), { target: { value: "domain-adas" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Domain Filter"), { target: { value: "" } });
+
+  fireEvent.change(screen.getByLabelText("Team Filter"), { target: { value: "team-adas" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Team Filter"), { target: { value: "" } });
+
+  // Row click jumps to Inspector and highlighted read-only YAML
+  fireEvent.click(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ }));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("0x710");
+  expect(screen.getByTestId("readonly-yaml-pane").textContent).toContain("- id: node-radar-diag");
+  expect(within(screen.getByTestId("entity-inspector")).queryByRole("button", { name: /edit|delete/i })).toBeNull();
+
+  // Clicking explicit DiagnosticRoute button jumps to DiagnosticRoute in Inspector & YAML
+  fireEvent.click(within(nodesTable).getByRole("button", { name: /droute-radar/ }));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("DiagnosticRoute");
+  expect(screen.getByTestId("readonly-yaml-pane").textContent).toContain("- id: droute-radar");
+});
+
+it("clears incompatible Network filter on diagnostic selection, surfaces route override owners/broken routes, and scopes status pills accurately", () => {
+  const bundle = vehicle();
+  const m = bundle.model;
+  m.networks.push({
+    ...source,
+    id: "net-canfd-rear",
+    name: "Rear CAN-FD Bus",
+    technology: "can_fd",
+    topology: "bus",
+    max_bandwidth_mbps: 5,
+    domain: "domain-platform",
+  });
+  m.nodes.push(
+    {
+      id: "node-tester",
+      name: "OBD-II DoIP Tester",
+      kind: "ecu",
+      domain: "domain-platform",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "tester",
+        doip: { logical_address: 0x0e00, routing_activation: ["default"] },
+      },
+      source_file: "physical/nodes/diagnostics.yaml",
+      resolved_owner: "team-platform",
+    },
+    {
+      id: "node-radar-diag",
+      name: "Front Radar ECU",
+      kind: "sensor",
+      domain: "domain-adas",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "node",
+        cantp: {
+          physical_request_id: 0x710,
+          response_id: 0x718,
+        },
+      },
+      source_file: "physical/nodes/adas.yaml",
+      resolved_owner: "team-adas",
+    },
+    {
+      id: "node-low-id",
+      name: "Low CAN ID ECU",
+      kind: "ecu",
+      domain: "domain-adas",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "node",
+        cantp: {
+          physical_request_id: 0x71,
+          response_id: 0x79,
+        },
+      },
+      source_file: "physical/nodes/adas.yaml",
+      resolved_owner: "team-adas",
+    },
+  );
+  const ccu = m.nodes.find((n) => n.id === "node-ccu")!;
+  ccu.diagnostics = {
+    role: "gateway",
+    doip: { logical_address: 0x0100, routing_activation: ["default"] },
+  };
+  // Explicit DiagnosticRoute owned by team-platform (override) targeting team-adas node-radar-diag,
+  // plus a broken duplicate/dangling DiagnosticRoute omitted from resolved_diagnostic_routes.
+  m.diagnostic_routes = [
+    {
+      id: "droute-radar-override",
+      tester: "node-tester",
+      target: "node-radar-diag",
+      path: ["link-ccu-eth", "net-canfd-front"],
+      owner: "team-platform",
+      source_file: "allocations/diag.yaml",
+      resolved_owner: "team-platform",
+    },
+    {
+      id: "droute-broken-dup",
+      tester: "node-tester",
+      target: "node-radar-diag",
+      path: ["link-missing"],
+      owner: "team-platform",
+      source_file: "allocations/diag.yaml",
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.resolved_diagnostic_routes = [
+    {
+      tester: "node-tester",
+      target: "node-ccu",
+      kind: "inferred",
+      traversed_nodes: ["node-tester", "node-ccu"],
+      traversed_networks: ["net-eth-backbone"],
+      traversed_links: ["link-ccu-eth"],
+      translation_nodes: [],
+    },
+    {
+      tester: "node-tester",
+      target: "node-radar-diag",
+      kind: "explicit",
+      route_id: "droute-radar-override",
+      traversed_nodes: ["node-tester", "node-ccu", "node-radar-diag"],
+      traversed_networks: ["net-eth-backbone", "net-canfd-front"],
+      traversed_links: ["link-ccu-eth", "link-radar-can"],
+      translation_nodes: ["node-ccu"],
+    },
+  ];
+  bundle.derived_diagnostic_can_rows = [
+    // node-low-id has 0x71 on both net-canfd-front and net-canfd-rear;
+    // collision exists ONLY for 0x710 on net-canfd-front and for 0x71 on net-canfd-front (NOT net-canfd-rear).
+    { node_id: "node-low-id", network_id: "net-canfd-front", kind: "physical_request", can_id: 0x71 },
+    { node_id: "node-low-id", network_id: "net-canfd-rear", kind: "physical_request", can_id: 0x71 },
+    { node_id: "node-low-id", network_id: "net-canfd-front", kind: "response", can_id: 0x79 },
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "physical_request", can_id: 0x710 },
+  ];
+  bundle.problems.push(
+    // Gateway-level DoIP collision on node-ccu must NOT leak onto downstream target node-radar-diag
+    {
+      code: "duplicate_doip_logical_address",
+      severity: "error",
+      message: "Node 'node-ccu' duplicates DoIP logical_address 0x0100",
+      entity_id: "node-ccu",
+    },
+    // Non-"diagnostic" code Problem on explicit DiagnosticRoute must NOT be dropped
+    {
+      code: "dangling_reference",
+      severity: "error",
+      message: "DiagnosticRoute 'droute-broken-dup' references unknown Link 'link-missing'",
+      entity_id: "droute-broken-dup",
+    },
+    // Collision on 0x710 on net-canfd-front on node-low-id (hypothetical message test for substring trap 0x71 vs 0x710)
+    {
+      code: "diagnostic_can_id_collision",
+      severity: "error",
+      message: "Node 'node-low-id' derived UDS CAN-TP response_id (0x710) on Network 'net-canfd-front' collides with authored Frame 'f-710'",
+      entity_id: "node-low-id",
+    },
+    // Collision on 0x79 on net-canfd-front (must flag ONLY net-canfd-front 0x79, not net-canfd-rear 0x71)
+    {
+      code: "diagnostic_can_id_collision",
+      severity: "error",
+      message: "Node 'node-low-id' derived UDS CAN-TP response_id (0x79) on Network 'net-canfd-front' collides with authored Frame 'f-79'",
+      entity_id: "node-low-id",
+    },
+  );
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+
+  // 1) Selecting a diagnostic Node while an incompatible Network filter is active clears the Network filter
+  const netFilter = screen.getByLabelText("Matrix Network") as HTMLSelectElement;
+  fireEvent.change(netFilter, { target: { value: "net-canfd-rear" } });
+  expect(netFilter.value).toBe("net-canfd-rear");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("Central Compute Unit"));
+  expect(netFilter.value).toBe("");
+  expect(
+    within(screen.getByRole("table", { name: "Diagnostic Nodes" })).getByRole("row", {
+      name: /Central Compute Unit/,
+    }),
+  ).toBeTruthy();
+
+  // Also verify selecting a DiagnosticRoute clears an incompatible Network filter
+  fireEvent.change(netFilter, { target: { value: "net-canfd-rear" } });
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("droute-radar-override"));
+  expect(netFilter.value).toBe("");
+
+  // 2) Gateway duplicate_doip_logical_address must NOT leak onto downstream CAN-TP target node-radar-diag;
+  //    explicit DiagnosticRoute dangling_reference MUST be displayed (not dropped)
+  const nodesTable = screen.getByRole("table", { name: "Diagnostic Nodes" });
+  const radarRow = within(nodesTable).getByRole("row", { name: /Front Radar ECU/ });
+  expect(radarRow.textContent).not.toContain("duplicate_doip_logical_address");
+  expect(radarRow.textContent).toContain("droute-broken-dup");
+  expect(radarRow.textContent).toContain("dangling_reference");
+
+  // 3) Filtering by explicit DiagnosticRoute override owner (team-platform) keeps target node-radar-diag & route visible
+  const teamFilter = screen.getByLabelText("Team Filter");
+  fireEvent.change(teamFilter, { target: { value: "team-platform" } });
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ }).textContent).toContain(
+    "droute-radar-override",
+  );
+  fireEvent.change(teamFilter, { target: { value: "" } });
+
+  // 4) Derived CAN-TP row 0x71 must NOT inherit collision for 0x710, and collision on net-canfd-front
+  //    must NOT flag net-canfd-rear
+  const canTable = screen.getByRole("table", { name: "Derived UDS CAN-TP Rows" });
+  const canRows = within(canTable).getAllByRole("row");
+  const lowFront71 = canRows.find(
+    (r) => r.textContent?.includes("0x71") && !r.textContent?.includes("0x710") && r.textContent?.includes("net-canfd-front"),
+  )!;
+  expect(lowFront71.textContent).toContain("OK");
+  expect(lowFront71.textContent).not.toContain("diagnostic_can_id_collision");
+
+  const lowRear71 = canRows.find(
+    (r) => r.textContent?.includes("0x71") && !r.textContent?.includes("0x710") && r.textContent?.includes("net-canfd-rear"),
+  )!;
+  expect(lowRear71.textContent).toContain("OK");
+
+  const lowFront79 = canRows.find(
+    (r) => r.textContent?.includes("0x79") && r.textContent?.includes("net-canfd-front"),
+  )!;
+  expect(lowFront79.textContent).toContain("diagnostic_can_id_collision");
+});

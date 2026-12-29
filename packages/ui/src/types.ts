@@ -338,6 +338,32 @@ export interface CommunicationPort {
   description?: string | null;
 }
 
+export type DiagnosticRole = "tester" | "gateway" | "edge" | "node";
+
+export interface DoIpConfig {
+  logical_address: number;
+  routing_activation?: string[];
+}
+
+export interface CanTpConfig {
+  physical_request_id?: number | null;
+  functional_request_id?: number | null;
+  response_id?: number | null;
+}
+
+export interface UdsConfig {
+  services?: string[];
+  sessions?: string[];
+  security_levels?: string[];
+}
+
+export interface NodeDiagnostics {
+  role: DiagnosticRole;
+  doip?: DoIpConfig | null;
+  cantp?: CanTpConfig | null;
+  uds?: UdsConfig | null;
+}
+
 export interface NodeEntity extends OwnedBundleFields {
   id: string;
   name: string;
@@ -348,6 +374,7 @@ export interface NodeEntity extends OwnedBundleFields {
   compute_capacity?: ComputeResources | null;
   partitions: ComputePartition[];
   ports?: CommunicationPort[];
+  diagnostics?: NodeDiagnostics | null;
   description?: string | null;
 }
 
@@ -446,6 +473,35 @@ export interface InterfaceRoute extends OwnedBundleFields {
   path: string[];
 }
 
+export interface DiagnosticRoute extends OwnedBundleFields {
+  id: string;
+  tester: string;
+  target: string;
+  path: string[];
+}
+
+export type DiagnosticRouteKind = "inferred" | "explicit" | "unrouted";
+
+export interface ResolvedDiagnosticRoute {
+  tester: string;
+  target: string;
+  kind: DiagnosticRouteKind;
+  route_id?: string | null;
+  traversed_nodes: string[];
+  traversed_networks: string[];
+  traversed_links: string[];
+  translation_nodes?: string[];
+}
+
+export type DiagnosticCanIdKind = "physical_request" | "functional_request" | "response";
+
+export interface DerivedDiagnosticCanRow {
+  node_id: string;
+  network_id: string;
+  kind: DiagnosticCanIdKind;
+  can_id: number;
+}
+
 export interface BundleModel {
   teams: Team[];
   domains: Domain[];
@@ -463,6 +519,7 @@ export interface BundleModel {
   power_channels: PowerChannelEntity[];
   function_allocations: FunctionAllocation[];
   interface_routes: InterfaceRoute[];
+  diagnostic_routes?: DiagnosticRoute[];
 }
 
 export interface ResolvedInterfaceRoute {
@@ -593,7 +650,8 @@ export type EntityKind =
   | "power_rail"
   | "power_channel"
   | "function_allocation"
-  | "interface_route";
+  | "interface_route"
+  | "diagnostic_route";
 
 export const ENTITY_LAYER_LABELS: Record<EntityLayer, string> = {
   governance: "Governance",
@@ -620,6 +678,7 @@ export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
   power_channel: "PowerChannel",
   function_allocation: "FunctionAllocation",
   interface_route: "InterfaceRoute",
+  diagnostic_route: "DiagnosticRoute",
 };
 
 export interface TraceabilityEntry {
@@ -655,6 +714,8 @@ export interface PagesModelBundle {
   partition_spans?: Record<string, SourceSpan>;
   source_files?: Record<string, string>;
   unpacked_interfaces?: UnpackedInterface[];
+  resolved_diagnostic_routes?: ResolvedDiagnosticRoute[];
+  derived_diagnostic_can_rows?: DerivedDiagnosticCanRow[];
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

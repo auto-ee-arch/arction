@@ -9,6 +9,11 @@ import {
   formatMemberBandwidth,
 } from "./communication/serviceFormat";
 import {
+  DiagnosticsMatrixTab,
+  diagnosticNodeMatchesNetwork,
+  diagnosticRouteMatchesNetwork,
+} from "./communication/DiagnosticsMatrixTab";
+import {
   isEthernetNetwork,
   type DdsTopic,
   type Frame,
@@ -28,7 +33,7 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds";
+type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds" | "diagnostics";
 
 const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "can", label: "CAN/CAN-FD" },
@@ -36,6 +41,7 @@ const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "socket", label: "Socket (UDP/TCP)" },
   { id: "someip", label: "SOME/IP" },
   { id: "dds", label: "DDS" },
+  { id: "diagnostics", label: "Diagnostics" },
 ];
 
 function ProblemPills({ problems }: { problems: Problem[] }) {
@@ -173,6 +179,40 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     if (matchedSchedule) {
       setTab("lin");
       setNetwork((prev) => (prev && matchedSchedule.network !== prev ? "" : prev));
+      return;
+    }
+    const matchedDiagRoute = model.diagnostic_routes?.find((dr) => dr.id === selected);
+    if (matchedDiagRoute) {
+      setTab("diagnostics");
+      setNetwork((prev) =>
+        prev &&
+        !diagnosticRouteMatchesNetwork(
+          matchedDiagRoute,
+          prev,
+          bundle.resolved_diagnostic_routes ?? [],
+          model.links,
+        )
+          ? ""
+          : prev,
+      );
+      return;
+    }
+    const matchedDiagNode = model.nodes.find((n) => n.id === selected && n.diagnostics);
+    if (matchedDiagNode) {
+      setTab("diagnostics");
+      setNetwork((prev) =>
+        prev &&
+        !diagnosticNodeMatchesNetwork(
+          matchedDiagNode,
+          prev,
+          bundle.resolved_diagnostic_routes ?? [],
+          model.diagnostic_routes ?? [],
+          bundle.derived_diagnostic_can_rows ?? [],
+          model.links,
+        )
+          ? ""
+          : prev,
+      );
     }
   }, [
     selected,
@@ -180,15 +220,23 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     model.socket_connections,
     model.frames,
     model.schedule_tables,
+    model.diagnostic_routes,
+    model.nodes,
+    model.links,
     model.pdus,
     model.interfaces,
     bundle.budgets.network.routes,
+    bundle.resolved_diagnostic_routes,
+    bundle.derived_diagnostic_can_rows,
   ]);
   const lin = tab === "lin";
   const ethernetTab = tab === "socket" || tab === "someip" || tab === "dds";
-  const networks = model.networks.filter((n) =>
-    ethernetTab ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
-  );
+  const diagnosticsTab = tab === "diagnostics";
+  const networks = diagnosticsTab
+    ? model.networks
+    : model.networks.filter((n) =>
+        ethernetTab ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
+      );
   const active = networks.some((n) => n.id === network) ? network : "";
   const matches = (item: { id: string; network: string }) =>
     ids.has(item.id) && (!active || item.network === active);
@@ -606,7 +654,16 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
         </select>
       </div>
       <div className="arction-matrix-scroll">
-        {tab === "someip" ? (
+        {tab === "diagnostics" ? (
+          <DiagnosticsMatrixTab
+            bundle={bundle}
+            visibleIds={ids}
+            activeNetwork={active}
+            selected={selected}
+            problemsByEntity={problemsByEntity}
+            onSelect={onSelect}
+          />
+        ) : tab === "someip" ? (
           <>
             <table aria-label="SOME/IP ServiceBindings">
               <thead>

@@ -132,6 +132,7 @@ fn build_minimal_layers(
                 }),
                 partitions: Vec::new(),
                 ports: Vec::new(),
+                diagnostics: None,
                 description: Some("Primary vehicle central compute Node".to_string()),
             },
             Node {
@@ -151,6 +152,7 @@ fn build_minimal_layers(
                 }),
                 partitions: Vec::new(),
                 ports: Vec::new(),
+                diagnostics: None,
                 description: Some("Front zonal gateway and I/O controller Node".to_string()),
             },
         ]
@@ -204,6 +206,7 @@ fn build_minimal_layers(
         allocations: AllocationsFile {
             function_allocations,
             interface_routes: Vec::new(),
+            diagnostic_routes: Vec::new(),
         },
     }
 }

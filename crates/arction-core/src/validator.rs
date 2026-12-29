@@ -1172,6 +1172,15 @@ fn validate_ids(project: &LoadedProject, problems: &mut Vec<Problem>) {
         &mut seen,
         problems,
     );
+    if project.manifest.supports_v2_packing() {
+        register_slice_ids(
+            &project.diagnostic_routes,
+            "DiagnosticRoute",
+            |v| &v.id,
+            &mut seen,
+            problems,
+        );
+    }
 }
 
 fn push_dangling(
@@ -1720,6 +1729,39 @@ fn validate_references(
                     "Network or Link",
                     hop,
                 );
+            }
+        }
+    }
+
+    if project.manifest.supports_v2_packing() {
+        for s in &project.diagnostic_routes {
+            let site = ProblemSite::from_sourced(s);
+            check_owner_and_domain_refs(
+                problems,
+                &team_ids,
+                &domain_ids,
+                site,
+                &s.item.id,
+                s.item.owner.as_deref(),
+                s.item.domain.as_deref(),
+            );
+            if !node_ids.contains(s.item.tester.as_str()) {
+                push_dangling(problems, site, &s.item.id, "tester", "Node", &s.item.tester);
+            }
+            if !node_ids.contains(s.item.target.as_str()) {
+                push_dangling(problems, site, &s.item.id, "target", "Node", &s.item.target);
+            }
+            for hop in &s.item.path {
+                if !network_ids.contains(hop.as_str()) && !link_ids.contains(hop.as_str()) {
+                    push_dangling(
+                        problems,
+                        site,
+                        &s.item.id,
+                        "path",
+                        "Network or Link",
+                        hop,
+                    );
+                }
             }
         }
     }

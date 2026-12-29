@@ -1,6 +1,6 @@
 use crate::model::{
-    FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject, LogicalFunction, Network,
-    Node, PowerChannel, PowerRail, Sourced, Team,
+    DiagnosticRoute, FunctionAllocation, Interface, InterfaceRoute, Link, LoadedProject,
+    LogicalFunction, Network, Node, PowerChannel, PowerRail, Sourced, Team,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -40,6 +40,7 @@ impl_owned_entity!(
     PowerChannel,
     FunctionAllocation,
     InterfaceRoute,
+    DiagnosticRoute,
 );
 
 #[derive(Debug, Clone, Copy)]
@@ -180,6 +181,28 @@ impl LoadedProject {
         visit_slice(&self.power_channels, &mut f);
         visit_slice(&self.function_allocations, &mut f);
         visit_slice(&self.interface_routes, &mut f);
+        if self.manifest.supports_v2_packing() {
+            let node_domains: BTreeMap<&str, Option<&str>> = self
+                .nodes
+                .iter()
+                .map(|n| (n.item.id.as_str(), n.item.domain.as_deref()))
+                .collect();
+            for s in &self.diagnostic_routes {
+                let target_domain = node_domains
+                    .get(s.item.target.as_str())
+                    .copied()
+                    .flatten();
+                f(
+                    OwnedEntityRef {
+                        id: &s.item.id,
+                        file: &s.file,
+                        owner: s.item.owner.as_deref(),
+                        domain: s.item.domain.as_deref().or(target_domain),
+                    },
+                    s.span.map(|sp| sp.start_line),
+                );
+            }
+        }
     }
 }
 

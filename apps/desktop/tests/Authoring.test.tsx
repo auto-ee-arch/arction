@@ -2496,9 +2496,18 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
           { path: ["protocol"], op: "set", value: "dds" },
           { path: ["someip"], op: "remove" },
           expect.objectContaining({ path: ["dds"], op: "set" }),
+          {
+            path: ["consumers"],
+            op: "set",
+            value: [{ node: "node-front-radar", ip: "10.20.0.20", l4_port: "dynamic", l4_protocol: "udp" }],
+          },
         ]),
       );
     });
+    const emittedPatches = patchEntityFields.mock.calls[0][1] as Array<{ op: string; path: string[] }>;
+    const firstRemoveIdx = emittedPatches.findIndex((p) => p.op === "remove");
+    const lastSetIdx = emittedPatches.reduce((acc, p, idx) => (p.op === "set" ? idx : acc), -1);
+    expect(firstRemoveIdx).toBeGreaterThan(lastSetIdx);
     await screen.findByText("Saved minimal YAML diff.");
 
     const inspector = screen.getByTestId("entity-inspector");
@@ -2506,6 +2515,238 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.click(within(inspector).getByRole("button", { name: /confirm delete/i }));
     await waitFor(() => {
       expect(deleteEntity).toHaveBeenCalledWith("sb-existing-someip");
+    });
+  });
+
+  it("preserves omitted DDS history/depth for minimal-diff write-back and exposes Reader QoS history/depth/latency_budget controls", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    const eth = bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    eth.ethernet = { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }], queues: [] };
+    bundle.model.interfaces.push({
+      id: "if-svc-body",
+      name: "Body State Service",
+      kind: "service",
+      producer: "fn-planning",
+      consumers: ["fn-perception"],
+      domain: "domain-adas",
+      vlan_id: 10,
+      avg_mbps: 2.5,
+      peak_mbps: 5.0,
+      source_file: "logical/adas.yaml",
+    });
+    bundle.model.service_bindings = [
+      {
+        id: "sb-body-dds",
+        name: "Body State DDS",
+        interface: "if-svc-body",
+        protocol: "dds",
+        network: "net-eth-backbone",
+        vlan_id: 10,
+        provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: 7400, l4_protocol: "udp" },
+        consumers: [{ node: "node-front-radar", ip: "10.10.0.20", l4_port: "dynamic", l4_protocol: "udp" }],
+        dds: {
+          domain_id: 0,
+          topics: [
+            {
+              name: "Vehicle/BodyState",
+              type_name: "BodyStateMsg",
+              qos: { reliability: "reliable", durability: "transient_local", deadline_ms: 100 },
+              readers: [
+                { node: "node-front-radar", qos: { reliability: "reliable", durability: "transient_local", deadline_ms: 100 } },
+              ],
+            },
+          ],
+        },
+        source_file: "communication/services.yaml",
+      },
+    ];
+    const { backend, patchEntityFields } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("tab", { name: "DDS" }));
+    fireEvent.click(screen.getByRole("row", { name: /Body State DDS/ }));
+
+    const editForm = within(await screen.findByTestId("entity-authoring-form"));
+    // Reader QoS exposes History, Depth, and Latency Budget controls
+    expect(editForm.getByLabelText("Topic 1 Reader 1 History")).toBeTruthy();
+    expect(editForm.getByLabelText("Topic 1 Reader 1 Depth")).toBeTruthy();
+    expect(editForm.getByLabelText("Topic 1 Reader 1 Latency Budget (ms)")).toBeTruthy();
+
+    // Editing only DDS Domain ID must NOT inject history/depth into existing writer or reader QoS
+    fireEvent.change(editForm.getByLabelText("DDS Domain ID"), { target: { value: "5" } });
+    fireEvent.click(editForm.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith(
+        "sb-body-dds",
+        [
+          {
+            path: ["dds"],
+            op: "set",
+            value: {
+              domain_id: 5,
+              topics: [
+                {
+                  name: "Vehicle/BodyState",
+                  type_name: "BodyStateMsg",
+                  qos: { reliability: "reliable", durability: "transient_local", deadline_ms: 100 },
+                  readers: [
+                    { node: "node-front-radar", qos: { reliability: "reliable", durability: "transient_local", deadline_ms: 100 } },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      );
+    });
+  });
+
+  it("authors SOME/IP fields, method.kind, SD timing, validates multicast/peak<avg/eventgroup constraints, and resolves inherited Socket VLAN conflicts", async () => {
+    const bundle = createAuthoringFixtureBundle();
+    bundle.schema_version = 2;
+    const eth = bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    eth.ethernet = { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }], queues: [] };
+    bundle.model.interfaces[0].vlan_id = 10;
+    bundle.model.pdus = [
+      {
+        id: "pdu-obj",
+        name: "Objects PDU",
+        length_kind: "fixed",
+        length_bytes: 16,
+        mappings: [{ interface: "if-objects", start_bit: 0, byte_order: "little_endian" }],
+        source_file: "communication/pdus.yaml",
+      },
+    ];
+    // Existing SocketConnection omits explicit `vlan_id` and inherits VLAN 10 from `if-objects` via `pdu-obj`
+    bundle.model.socket_connections = [
+      {
+        id: "sock-inherited",
+        name: "Inherited VLAN Socket",
+        protocol: "udp",
+        network: "net-eth-backbone",
+        pdus: ["pdu-obj"],
+        provider: { node: "node-ccu", ip: "10.10.0.50", l4_port: 5000 },
+        consumers: [{ node: "node-front-radar", ip: "10.10.0.60", l4_port: "dynamic" }],
+        source_file: "communication/sockets.yaml",
+      },
+    ];
+    bundle.model.interfaces.push({
+      id: "if-svc-display",
+      name: "Display Video Service",
+      kind: "service",
+      producer: "fn-perception",
+      consumers: ["fn-planning"],
+      domain: "domain-adas",
+      vlan_id: 10,
+      avg_mbps: 10,
+      peak_mbps: 20,
+      source_file: "logical/adas.yaml",
+    });
+
+    const { backend, createEntity } = createAuthoringBackend(bundle);
+    render(<App backend={backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add ServiceBinding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /create servicebinding/i }));
+
+    fireEvent.change(dialog.getByLabelText(/^Name/i), { target: { value: "Display SOME/IP Full" } });
+    fireEvent.change(dialog.getByLabelText("Provider Node"), { target: { value: "node-ccu" } });
+    // Conflicts with sock-inherited (which uses 10.10.0.50 on inherited VLAN 10)
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.10.0.99" } });
+    fireEvent.change(dialog.getByLabelText("Provider Port"), { target: { value: "30510" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 Node"), { target: { value: "node-front-radar" } });
+    fireEvent.change(dialog.getByLabelText("Consumer 1 IP"), { target: { value: "10.10.0.60" } });
+
+    // Author SD timing, Method kind, Field, and trigger live validation errors
+    fireEvent.change(dialog.getByLabelText("SD Multicast IP"), { target: { value: "10.10.0.1" } });
+    fireEvent.change(dialog.getByLabelText("SD Initial Delay (ms)"), { target: { value: "100" } });
+    fireEvent.change(dialog.getByLabelText("SD Cyclic Offer (ms)"), { target: { value: "1000" } });
+
+    fireEvent.click(dialog.getByRole("button", { name: /\+ add method/i }));
+    fireEvent.change(dialog.getByLabelText("Method 1 Name"), { target: { value: "SetLayout" } });
+    fireEvent.change(dialog.getByLabelText("Method 1 Kind"), { target: { value: "fire_and_forget" } });
+    fireEvent.change(dialog.getByLabelText("Method 1 Avg Mbps"), { target: { value: "15" } });
+    fireEvent.change(dialog.getByLabelText("Method 1 Peak Mbps"), { target: { value: "10" } });
+
+    fireEvent.click(dialog.getByRole("button", { name: /\+ add field/i }));
+    fireEvent.change(dialog.getByLabelText("Field 1 Name"), { target: { value: "Brightness" } });
+    fireEvent.change(dialog.getByLabelText("Field 1 Getter ID"), { target: { value: "0x0002" } });
+    fireEvent.change(dialog.getByLabelText("Field 1 Setter ID"), { target: { value: "0x0003" } });
+    fireEvent.change(dialog.getByLabelText("Field 1 Notifier ID"), { target: { value: "0x8002" } });
+    fireEvent.change(dialog.getByLabelText("Field 1 Avg Mbps"), { target: { value: "5" } });
+    fireEvent.change(dialog.getByLabelText("Field 1 Peak Mbps"), { target: { value: "10" } });
+
+    fireEvent.click(dialog.getByRole("button", { name: /\+ add eventgroup/i }));
+    fireEvent.change(dialog.getByLabelText("Group 1 Name"), { target: { value: "BrightnessGroup" } });
+    fireEvent.change(dialog.getByLabelText("Group 1 Events"), { target: { value: "0x8002, 0x8002" } });
+    fireEvent.change(dialog.getByLabelText("Group 1 Port"), { target: { value: "30511" } });
+
+    const alerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(alerts).toContain("already uses IP 10.10.0.50 in this VLAN (sock-inherited)");
+    expect(alerts).toContain("SD multicast_ip");
+    expect(alerts).toContain("peak_mbps (10) is less than avg_mbps (15)");
+    expect(alerts).toContain("multicast_port requires multicast_ip");
+    expect(alerts).toContain("lists event 0x8002 more than once");
+
+    // Fix all errors and submit
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.10.0.50" } });
+    fireEvent.change(dialog.getByLabelText("SD Multicast IP"), { target: { value: "224.244.224.245" } });
+    fireEvent.change(dialog.getByLabelText("Method 1 Avg Mbps"), { target: { value: "5" } });
+    fireEvent.change(dialog.getByLabelText("Method 1 Peak Mbps"), { target: { value: "10" } });
+    fireEvent.change(dialog.getByLabelText("Group 1 Events"), { target: { value: "0x8002" } });
+    fireEvent.change(dialog.getByLabelText("Group 1 Multicast IP"), { target: { value: "239.10.0.1" } });
+
+    fireEvent.click(dialog.getByRole("button", { name: /^create$/i }));
+
+    await waitFor(() => {
+      expect(createEntity).toHaveBeenCalledWith(
+        "service_binding",
+        expect.objectContaining({
+          name: "Display SOME/IP Full",
+          protocol: "someip",
+          someip: expect.objectContaining({
+            sd: expect.objectContaining({
+              multicast_ip: "224.244.224.245",
+              initial_delay_ms: 100,
+              cyclic_offer_ms: 1000,
+            }),
+            methods: [
+              expect.objectContaining({
+                id: 1,
+                name: "SetLayout",
+                kind: "fire_and_forget",
+                avg_mbps: 5,
+                peak_mbps: 10,
+              }),
+            ],
+            fields: [
+              expect.objectContaining({
+                name: "Brightness",
+                getter_id: 2,
+                setter_id: 3,
+                notifier_id: 0x8002,
+                avg_mbps: 5,
+                peak_mbps: 10,
+              }),
+            ],
+            eventgroups: [
+              expect.objectContaining({
+                id: 1,
+                name: "BrightnessGroup",
+                events: [0x8002],
+                multicast_ip: "239.10.0.1",
+                multicast_port: 30511,
+              }),
+            ],
+          }),
+        }),
+      );
     });
   });
 });

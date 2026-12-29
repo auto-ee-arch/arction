@@ -127,6 +127,76 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
       expect(communication({socket_connections: [{...sockUdp, tcp: {role: "server"}}]})).toBe(false);
       expect(communication({socket_connections: [{...sockTcp, tcp: {overhead_factor: 0.9}}]})).toBe(false);
       expect(communication({socket_connections: [{...sockUdp, pdus: []}]})).toBe(false);
+
+      const sbSomeip = {
+        id: "sb-display",
+        name: "Display SOME/IP",
+        interface: "if-display",
+        protocol: "someip",
+        network: "net-eth",
+        vlan_id: 20,
+        provider: { node: "node-a", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp", major_version: 1 },
+        consumers: [{ node: "node-b", ip: "10.20.0.20", l4_port: "dynamic", l4_protocol: "udp", major_version: 1 }],
+        someip: {
+          service_id: 0x1001,
+          instance_id: 1,
+          major_version: 1,
+          minor_version: 0,
+          transport: "udp",
+          methods: [{ id: 0x0001, name: "SetLayout" }],
+          events: [{ id: 0x8001, name: "FrameReady" }],
+          eventgroups: [{ id: 1, name: "DisplayEvents", events: [0x8001] }],
+        },
+      };
+      const sbDds = {
+        id: "sb-body",
+        name: "Body DDS",
+        interface: "if-body",
+        protocol: "dds",
+        network: "net-eth",
+        vlan_id: 10,
+        provider: { node: "node-a", ip: "10.10.0.10", l4_port: 7400, l4_protocol: "udp" },
+        consumers: [{ node: "node-b", ip: "10.10.0.20", l4_port: "dynamic", l4_protocol: "udp" }],
+        dds: {
+          domain_id: 0,
+          topics: [
+            {
+              name: "Vehicle/BodyState",
+              type_name: "BodyStateMsg",
+              // Omitting `history` while setting `depth` is valid under Draft-07 & Rust validator
+              qos: { reliability: "reliable", durability: "volatile", depth: 10 },
+            },
+          ],
+        },
+      };
+      expect(communication({ service_bindings: [sbSomeip, sbDds] })).toBe(true);
+      // `keep_all` + `depth` must still be rejected
+      expect(
+        communication({
+          service_bindings: [
+            {
+              ...sbDds,
+              dds: {
+                domain_id: 0,
+                topics: [{ name: "T", type_name: "M", qos: { reliability: "reliable", durability: "volatile", history: "keep_all", depth: 5 } }],
+              },
+            },
+          ],
+        }),
+      ).toBe(false);
+      // DDS endpoints must not declare `major_version`
+      expect(
+        communication({
+          service_bindings: [{ ...sbDds, provider: { ...sbDds.provider, major_version: 1 } }],
+        }),
+      ).toBe(false);
+      expect(
+        communication({
+          service_bindings: [{ ...sbDds, consumers: [{ ...sbDds.consumers[0], major_version: 1 }] }],
+        }),
+      ).toBe(false);
+      // No `socket` protocol variant on ServiceBinding
+      expect(communication({ service_bindings: [{ ...sbSomeip, protocol: "socket" }] })).toBe(false);
       expect(
         validators["networks.schema.json"]({
           networks: [{ id: "net-eth", name: "Eth", technology: "ethernet", ethernet: { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }] } }],

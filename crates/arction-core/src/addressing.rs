@@ -159,6 +159,35 @@ pub fn socket_connection_subjects<'a>(project: &'a LoadedProject) -> Vec<Address
         .collect()
 }
 
+const SOMEIP_SD_DEFAULT_PORT: u16 = 30490;
+/// Fallback fixed UDP port for multicast eventgroups that omit an explicit `multicast_port`,
+/// so VLAN multicast reachability checks still run without tripping `invalid_l4_port` (port 0).
+const MULTICAST_FALLBACK_PORT: u16 = 1;
+
+fn push_multicast_consumers<'a>(
+    endpoints: &mut Vec<AddressingEndpoint<'a>>,
+    consumers: &'a [crate::model::ServiceEndpoint],
+    multicast_ip: Option<&'a str>,
+    port: u16,
+) {
+    let Some(mcast_ip) = multicast_ip else {
+        return;
+    };
+    if !parse_ip(mcast_ip).is_ok_and(|ip| ip.is_multicast()) {
+        return;
+    }
+    for consumer in consumers {
+        endpoints.push(AddressingEndpoint {
+            node: consumer.node.as_str(),
+            ip: mcast_ip,
+            l4_port: L4Port::Fixed(port),
+            protocol: SocketProtocol::Udp,
+            is_provider: false,
+            is_server_or_listen: true,
+        });
+    }
+}
+
 pub fn service_binding_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
     let iface_by_id: BTreeMap<&str, &crate::model::Interface> = project
         .interfaces
@@ -196,41 +225,28 @@ pub fn service_binding_subjects<'a>(project: &'a LoadedProject) -> Vec<Addressin
 
             if let Some(someip) = &sb.someip {
                 for eg in &someip.eventgroups {
-                    if let Some(mcast_ip) = eg.multicast_ip.as_deref() {
-                        if parse_ip(mcast_ip).is_ok_and(|ip| ip.is_multicast()) {
-                            let port = eg.multicast_port.filter(|&p| p > 0).unwrap_or(1);
-                            for consumer in &sb.consumers {
-                                endpoints.push(AddressingEndpoint {
-                                    node: consumer.node.as_str(),
-                                    ip: mcast_ip,
-                                    l4_port: L4Port::Fixed(port),
-                                    protocol: SocketProtocol::Udp,
-                                    is_provider: false,
-                                    is_server_or_listen: true,
-                                });
-                            }
-                        }
-                    }
+                    let port = eg
+                        .multicast_port
+                        .filter(|&p| p > 0)
+                        .unwrap_or(MULTICAST_FALLBACK_PORT);
+                    push_multicast_consumers(
+                        &mut endpoints,
+                        &sb.consumers,
+                        eg.multicast_ip.as_deref(),
+                        port,
+                    );
                 }
-                if let Some(sd_mcast) = someip.sd.as_ref().and_then(|sd| sd.multicast_ip.as_deref()) {
-                    if parse_ip(sd_mcast).is_ok_and(|ip| ip.is_multicast()) {
-                        let port = someip
-                            .sd
-                            .as_ref()
-                            .and_then(|sd| sd.port)
-                            .filter(|&p| p > 0)
-                            .unwrap_or(30490);
-                        for consumer in &sb.consumers {
-                            endpoints.push(AddressingEndpoint {
-                                node: consumer.node.as_str(),
-                                ip: sd_mcast,
-                                l4_port: L4Port::Fixed(port),
-                                protocol: SocketProtocol::Udp,
-                                is_provider: false,
-                                is_server_or_listen: true,
-                            });
-                        }
-                    }
+                if let Some(sd) = &someip.sd {
+                    let port = sd
+                        .port
+                        .filter(|&p| p > 0)
+                        .unwrap_or(SOMEIP_SD_DEFAULT_PORT);
+                    push_multicast_consumers(
+                        &mut endpoints,
+                        &sb.consumers,
+                        sd.multicast_ip.as_deref(),
+                        port,
+                    );
                 }
             }
 
@@ -367,8 +383,9 @@ pub fn validate_static(
             }
         };
 
+        let mut reported_dangling_nodes: BTreeSet<&str> = BTreeSet::new();
         for ep in &subject.endpoints {
-            if !node_ids.contains(ep.node) {
+            if !node_ids.contains(ep.node) && reported_dangling_nodes.insert(ep.node) {
                 push_error(
                     problems,
                     subject,
@@ -688,13 +705,16 @@ pub(crate) fn validate_routes(
 
         let mcast_network = subject.network.or(static_net);
         let mut checked_mcast_targets: BTreeSet<&str> = BTreeSet::new();
+        let mut reported_off_route: BTreeSet<(&str, &str)> = BTreeSet::new();
         for ep in &subject.endpoints {
             if !node_ids.contains(ep.node) {
                 continue;
             }
             for &iface_id in &subject.interface_ids {
                 if let Some(route_nodes) = route_nodes_by_iface.get(iface_id) {
-                    if !route_nodes.contains(ep.node) {
+                    if !route_nodes.contains(ep.node)
+                        && reported_off_route.insert((iface_id, ep.node))
+                    {
                         push_error(
                             problems,
                             subject,

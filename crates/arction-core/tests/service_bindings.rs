@@ -711,3 +711,198 @@ service_bindings:
     assert!(after_delete.contains("# Existing SOME/IP comment"));
     assert!(!after_delete.contains("sb-body-dds"));
 }
+
+#[test]
+fn schema_dds_qos_keep_all_requires_history_and_dds_forbids_major_version() {
+    let comm_schema = generate_schemas()
+        .into_iter()
+        .find(|s| s.filename == "communication.schema.json")
+        .expect("communication.schema.json")
+        .schema;
+
+    // DdsQos `if` must include `"required": ["history"]` so omitting `history` while setting `depth` is valid.
+    let qos_if = &comm_schema["definitions"]["DdsQos"]["allOf"][0]["if"];
+    let req = qos_if["required"]
+        .as_array()
+        .expect("DdsQos keep_all `if` branch must declare required: [\"history\"]");
+    assert!(
+        req.iter().any(|v| v.as_str() == Some("history")),
+        "DdsQos keep_all `if` must require history: {qos_if}"
+    );
+
+    // ServiceBinding protocol == dds `then` branch must forbid major_version on provider and consumers.
+    let sb_all_of = comm_schema["definitions"]["ServiceBinding"]["allOf"]
+        .as_array()
+        .expect("ServiceBinding allOf");
+    let dds_branch = sb_all_of
+        .iter()
+        .find(|rule| rule["if"]["properties"]["protocol"]["const"].as_str() == Some("dds"))
+        .expect("DDS protocol allOf branch");
+    assert_eq!(
+        dds_branch["then"]["properties"]["provider"]["properties"]["major_version"],
+        serde_json::Value::Bool(false),
+        "DDS branch must forbid provider.major_version: {dds_branch}"
+    );
+    assert_eq!(
+        dds_branch["then"]["properties"]["consumers"]["items"]["properties"]["major_version"],
+        serde_json::Value::Bool(false),
+        "DDS branch must forbid consumers[*].major_version: {dds_branch}"
+    );
+}
+
+#[test]
+fn does_not_duplicate_protocol_conflict_or_multicast_endpoint_errors() {
+    // 1) Declaring both `someip` and `dds` emits exactly one `conflicting_service_binding_protocol`
+    let both_blocks = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-mixed
+    name: Mixed Blocks
+    interface: if-display-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+    dds:
+      domain_id: 0
+      topics: [{name: T, type_name: M, qos: {reliability: reliable, durability: volatile}}]
+"#,
+    );
+    let report = check_project(both_blocks.path());
+    let conflict_count = report
+        .problems
+        .iter()
+        .filter(|p| p.code == "conflicting_service_binding_protocol")
+        .count();
+    assert_eq!(
+        conflict_count, 1,
+        "expected exactly 1 conflicting_service_binding_protocol, got {conflict_count}: {:#?}",
+        report.problems
+    );
+
+    // 2) Multicast eventgroup + multicast SD must not duplicate `dangling_reference` or `endpoint_not_on_route`
+    let mcast_dups = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-mcast-errors
+    name: Multicast Errors
+    interface: if-display-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-ghost, ip: 10.20.0.41, l4_port: dynamic, l4_protocol: udp}
+      - {node: node-zcu-f, ip: 10.20.0.42, l4_port: dynamic, l4_protocol: udp}
+    someip:
+      service_id: 0x1002
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      sd: {multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3}
+      events:
+        - {id: 0x8001, name: Ev1}
+        - {id: 0x8002, name: Ev2}
+      eventgroups:
+        - {id: 1, name: Eg1, events: [0x8001], multicast_ip: 239.20.0.1, multicast_port: 30511}
+        - {id: 2, name: Eg2, events: [0x8002], multicast_ip: 239.20.0.2, multicast_port: 30512}
+"#,
+    );
+    let mcast_report = check_project(mcast_dups.path());
+    let dangling_count = mcast_report
+        .problems
+        .iter()
+        .filter(|p| p.code == "dangling_reference" && p.message.contains("node-ghost"))
+        .count();
+    let off_route_count = mcast_report
+        .problems
+        .iter()
+        .filter(|p| p.code == "endpoint_not_on_route" && p.message.contains("node-zcu-f"))
+        .count();
+    assert_eq!(
+        dangling_count, 1,
+        "expected exactly 1 dangling_reference for node-ghost, got {dangling_count}: {:#?}",
+        mcast_report.problems
+    );
+    assert_eq!(
+        off_route_count, 1,
+        "expected exactly 1 endpoint_not_on_route for node-zcu-f, got {off_route_count}: {:#?}",
+        mcast_report.problems
+    );
+}
+
+#[test]
+fn peak_only_service_interface_bandwidth_and_inherited_vlan_traceability() {
+    // 1) Peak-only Service Interface has avg_mbps = 0.0 (matching network_budget::compute_avg_peak)
+    let dir = service_project(
+        2,
+        r#"service_bindings:
+  - id: sb-peak-only
+    name: Peak Only Service
+    interface: if-peak-only
+    protocol: dds
+    provider: {node: node-zcu-f, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/PeakOnly
+          type_name: PeakOnlyMsg
+          qos: {reliability: reliable, durability: volatile}
+          avg_mbps: 0.0
+          peak_mbps: 15.0
+"#,
+    );
+    let logical_path = dir.path().join("logical/services.yaml");
+    let mut logical = fs::read_to_string(&logical_path).unwrap();
+    logical.push_str(
+        r#"  - id: if-peak-only
+    name: Peak Only Service Interface
+    kind: service
+    domain: domain-body
+    producer: fn-front-body
+    consumers: [fn-hmi]
+    vlan_id: 10
+    peak_mbps: 15.0
+"#,
+    );
+    fs::write(&logical_path, logical).unwrap();
+
+    let report = check_project(dir.path());
+    assert_eq!(report.summary.errors, 0, "problems: {:#?}", report.problems);
+
+    // 2) When ServiceBinding omits explicit `network` and `vlan_id` and its Interface is unrouted,
+    // pages_bundle traceability still resolves carrier Ethernet Network from Interface.vlan_id.
+    fs::write(
+        dir.path().join("physical/networks/eth.yaml"),
+        r#"networks:
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 10000
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+links: []
+"#,
+    )
+    .unwrap();
+    let bundle = build_pages_bundle(dir.path()).expect("bundle");
+    let sb_trace = &bundle.traceability["sb-peak-only"];
+    assert!(
+        sb_trace.upstream.contains(&"net-eth".to_string()),
+        "expected net-eth in upstream traceability via inherited Interface.vlan_id: {sb_trace:#?}"
+    );
+}

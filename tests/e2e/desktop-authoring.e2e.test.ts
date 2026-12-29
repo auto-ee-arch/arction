@@ -1804,6 +1804,59 @@ frames:
       const table = page.getByRole("table", { name: "SocketConnections" });
       await table.getByRole("row", { name: /Objects UDP/ }).waitFor();
 
+      // 3) Author SOME/IP ServiceBinding with a Field, then switch to DDS and verify major_version cleanup
+      const logicalPath = path.join(tmpRepo, "logical/adas.yaml");
+      fs.appendFileSync(
+        logicalPath,
+        [
+          "  - id: if-display-svc",
+          "    name: Display Video Service",
+          "    kind: service",
+          "    domain: domain-adas",
+          "    producer: fn-perception",
+          "    consumers: [fn-planning]",
+          "    vlan_id: 10",
+          "    avg_mbps: 10.0",
+          "    peak_mbps: 20.0",
+          "",
+        ].join("\n"),
+      );
+      await page.getByLabel("Project actions").selectOption("reload");
+      await page.getByRole("button", { name: "+ Add ServiceBinding" }).click();
+      const sbDialog = page.getByRole("dialog", { name: "Create ServiceBinding" });
+      await sbDialog.getByLabel("ID", { exact: true }).fill("sb-display-svc");
+      await sbDialog.getByLabel("Name", { exact: true }).fill("Display Service SOME/IP");
+      await sbDialog.getByLabel("Service Interface").selectOption("if-display-svc");
+      await sbDialog.getByLabel("Provider Node").selectOption("node-front-radar");
+      await sbDialog.getByLabel("Provider IP").fill("10.10.0.20");
+      await sbDialog.getByLabel("Provider Port").fill("30510");
+      await sbDialog.getByLabel("Consumer 1 Node").selectOption("node-ccu");
+      await sbDialog.getByLabel("Consumer 1 IP").fill("10.10.0.10");
+      await sbDialog.getByLabel("Consumer 1 Major Ver").fill("1");
+      await sbDialog.getByRole("button", { name: "+ Add Field" }).click();
+      await sbDialog.getByLabel("Field 1 Name").fill("Backlight");
+      await sbDialog.getByLabel("Field 1 Getter ID").fill("0x0001");
+      await sbDialog.getByLabel("Field 1 Notifier ID").fill("0x8001");
+      await sbDialog.getByLabel("Field 1 Avg Mbps").fill("10");
+      await sbDialog.getByLabel("Field 1 Peak Mbps").fill("20");
+      await sbDialog.getByRole("button", { name: "Create", exact: true }).click();
+      await sbDialog.waitFor({ state: "detached" });
+
+      await page.getByRole("tab", { name: "SOME/IP" }).click();
+      const someipTable = page.getByRole("table", { name: "SOME/IP ServiceBindings" });
+      const sbRow = someipTable.getByRole("row", { name: /Display Service SOME\/IP/ });
+      await sbRow.waitFor();
+      await sbRow.click();
+
+      // Switch existing SOME/IP binding (with consumer major_version: 1) to DDS -> must clean up major_version
+      const sbEdit = page.getByTestId("entity-authoring-form");
+      await sbEdit.getByLabel("Middleware Protocol").selectOption("dds");
+      await sbEdit.getByRole("button", { name: "+ Add DDS Topic" }).click();
+      await sbEdit.getByLabel("Topic 1 Name").fill("Vehicle/Display");
+      await sbEdit.getByLabel("Topic 1 Type").fill("DisplayMsg");
+      await sbEdit.getByRole("button", { name: "Save Changes" }).click();
+      await sbEdit.getByText("Saved minimal YAML diff.").waitFor();
+
       const checkReport = JSON.parse(
         execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
       ) as { summary: { errors: number } };

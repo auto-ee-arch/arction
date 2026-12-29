@@ -320,8 +320,8 @@ export function EntityComposerModal({
         />
         <form className="arction-authoring-form" onSubmit={submit} noValidate>
           <Fields fields={[{ key: "id", label: "ID", yamlKey: "id", path: ["id"], type: "text", required: true }, ...fields]}
-            busy={busy} model={model} values={values} onChange={(key, value) => {
-              let next = changeValue(values, key, value, model);
+            busy={busy} model={model} kind={entityMeta.kind} values={values} onChange={(key, value) => {
+              let next = changeValue(values, key, value, model, entityMeta.kind);
               if (key === "technology") next.topology = "";
               if (seed.kind === "link") {
                 if (key === "id" && !nameManuallyEdited) {

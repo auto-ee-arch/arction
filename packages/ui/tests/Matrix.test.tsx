@@ -587,6 +587,14 @@ it("renders SOME/IP and DDS Matrix tabs with filters, QoS/version Problem badges
   expect(someipText).toContain("239.20.0.1:30511");
   expect(someipText).toContain("someip_major_version_mismatch");
 
+  // Method row must NOT display Eventgroups; only matching Event/Field rows do
+  const methodRow = within(someipTable).getByRole("row", { name: /SetLayout/ });
+  expect(methodRow.textContent).not.toContain("DisplayEvents");
+  expect(methodRow.textContent).not.toContain("239.20.0.1:30511");
+  const eventRow = within(someipTable).getByRole("row", { name: /FrameReady/ });
+  expect(eventRow.textContent).toContain("DisplayEvents");
+  expect(eventRow.textContent).toContain("239.20.0.1:30511");
+
   // Network filter narrows SOME/IP table
   const netFilter = screen.getByLabelText("Matrix Network");
   fireEvent.change(netFilter, { target: { value: "net-eth-aux" } });

@@ -156,12 +156,13 @@ function buildPatches(
   if (kind === "SocketConnection" && values.protocol !== "tcp" && initial.protocol === "tcp") {
     patches.push({ path: ["tcp"], op: "remove" });
   }
+  const protocolSwitchRemoves: IpcFieldPatch[] = [];
   if (kind === "ServiceBinding" && values.protocol !== initial.protocol) {
     if (values.protocol === "dds" && initial.someip) {
-      patches.push({ path: ["someip"], op: "remove" });
+      protocolSwitchRemoves.push({ path: ["someip"], op: "remove" });
     }
     if (values.protocol === "someip" && initial.dds) {
-      patches.push({ path: ["dds"], op: "remove" });
+      protocolSwitchRemoves.push({ path: ["dds"], op: "remove" });
     }
   }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {
@@ -206,7 +207,7 @@ function buildPatches(
       fieldSets.push({ path, op: "set", value });
     }
   }
-  patches.push(...fieldSets, ...fieldRemoves, ...modeRemoves);
+  patches.push(...fieldSets, ...fieldRemoves, ...protocolSwitchRemoves, ...modeRemoves);
   return patches;
 }
 
@@ -236,10 +237,10 @@ export function EntityAuthoringForm({
   const [draft, setDraft] = useState(initial.values);
   const values = useMemo(() => {
     if (entity?.kind === "PowerChannel") {
-      return changeValue(draft, "source", draft.source, model);
+      return changeValue(draft, "source", draft.source, model, entity.kind);
     }
     if (entity?.kind === "FunctionAllocation" && !draft.partition) {
-      return changeValue(draft, "node", draft.node, model);
+      return changeValue(draft, "node", draft.node, model, entity.kind);
     }
     return draft;
   }, [draft, entity, model]);
@@ -555,9 +556,9 @@ export function EntityAuthoringForm({
             </div>
           </div>
         )}
-        <Fields fields={fields} values={values} busy={busy} model={model} onChange={(key, value) => {
+        <Fields fields={fields} values={values} busy={busy} model={model} kind={entity.kind} onChange={(key, value) => {
           pendingOwnSaveRef.current = "none";
-          setDraft(changeValue(values, key, value, model));
+          setDraft(changeValue(values, key, value, model, entity.kind));
           clearMessages();
         }} />
         {group && (

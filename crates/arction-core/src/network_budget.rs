@@ -1662,6 +1662,17 @@ fn compute_interface_demand(
     }
 }
 
+pub(crate) fn service_interface_bandwidth(iface: &Interface) -> Option<(f64, f64)> {
+    if let Some(bw) = iface.bandwidth_mbps {
+        if !bw.is_finite() || bw < 0.0 {
+            return None;
+        }
+        return Some((bw, bw));
+    }
+    let demand = compute_avg_peak(iface)?;
+    Some((demand.avg_mbps, demand.peak_mbps))
+}
+
 fn compute_avg_peak(iface: &Interface) -> Option<BandwidthDemand> {
     match (iface.avg_mbps, iface.peak_mbps) {
         (Some(avg), Some(peak)) => {

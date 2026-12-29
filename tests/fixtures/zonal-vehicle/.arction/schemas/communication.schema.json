@@ -177,7 +177,10 @@
               "history": {
                 "const": "keep_all"
               }
-            }
+            },
+            "required": [
+              "history"
+            ]
           },
           "then": {
             "properties": {
@@ -510,7 +513,22 @@
           },
           "then": {
             "properties": {
+              "consumers": {
+                "items": {
+                  "properties": {
+                    "major_version": false
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dds": true,
+              "provider": {
+                "properties": {
+                  "major_version": false
+                },
+                "type": "object"
+              },
               "someip": false
             },
             "required": [

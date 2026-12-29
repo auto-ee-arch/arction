@@ -391,3 +391,48 @@ it("separates direct (1-hop) from transitive traceability entries in Entity Insp
   fireEvent.click(within(upTransitive).getByRole("button", { name: /rail-12v/i }));
   expect(within(inspector).queryByTestId("inspector-upstream-transitive")).toBeNull();
 });
+
+it("displays ServiceBinding name on traceability chips in Entity Inspector", async () => {
+  const model = createTraceableBundle();
+  model.schema_version = 2;
+  model.model.service_bindings = [
+    {
+      id: "sb-display-someip",
+      name: "Display Composition SOME/IP",
+      interface: "if-objects",
+      protocol: "someip",
+      network: "net-eth-backbone",
+      vlan_id: 20,
+      provider: { node: "node-ccu", ip: "10.20.0.10", l4_port: 30510, l4_protocol: "udp" },
+      consumers: [{ node: "node-front-radar", ip: "10.20.0.20", l4_port: "dynamic", l4_protocol: "udp" }],
+      someip: { service_id: 0x1001, instance_id: 1, major_version: 1, minor_version: 0, transport: "udp" },
+      source_file: "communication/services.yaml",
+      source_span: { start_line: 1, end_line: 10 },
+      resolved_owner: "team-adas",
+    },
+  ];
+  model.traceability["net-eth-backbone"] = {
+    entity_id: "net-eth-backbone",
+    kind: "network",
+    layer: "physical",
+    upstream: [],
+    downstream: ["sb-display-someip"],
+    related: ["sb-display-someip"],
+  };
+  model.traceability["sb-display-someip"] = {
+    entity_id: "sb-display-someip",
+    kind: "service_binding",
+    layer: "physical",
+    upstream: ["net-eth-backbone"],
+    downstream: ["if-objects"],
+    related: ["node-ccu", "node-front-radar"],
+  };
+
+  render(<ArctionShell mode="readonly" model={model} />);
+  await screen.findByTestId("rf-node-net-canfd-front");
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("net-eth-backbone"));
+
+  const inspector = screen.getByTestId("entity-inspector");
+  const downDirect = within(inspector).getByTestId("inspector-downstream-direct");
+  expect(within(downDirect).getByText("Display Composition SOME/IP")).toBeTruthy();
+});

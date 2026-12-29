@@ -1,4 +1,5 @@
 import { ScheduleSlots, parseSlots } from "./ScheduleSlots";
+import type { AddressingLiveHints } from "./addressingHints";
 import {
   SocketConsumersField,
   SocketProviderField,
@@ -6,7 +7,6 @@ import {
   parseSocketConsumers,
   parseSocketEndpoint,
   socketPortPermissions,
-  type SocketLiveHints,
 } from "./SocketEndpoints";
 import {
   DdsConfigField,
@@ -20,6 +20,8 @@ import {
   parseServiceConsumers,
   parseServiceEndpoint,
   parseSomeIpConfig,
+  stripConsumersDraftMajorVersion,
+  stripEndpointDraftMajorVersion,
 } from "./ServiceBindingFields";
 import {
   DataElementFields,
@@ -61,7 +63,7 @@ export interface Field {
   scope?: "network" | "port" | "link";
   networkId?: string;
   error?: string;
-  socketHints?: SocketLiveHints;
+  liveHints?: AddressingLiveHints;
   editor?:
     | "slots"
     | "data_elements"
@@ -459,7 +461,7 @@ export function fieldsFor(
           editor: "socket_provider",
           required: true,
           error: liveHints.errors[0],
-          socketHints: liveHints,
+          liveHints,
         }),
         field("consumers", "text", { editor: "socket_consumers", required: true }),
         ...(values.protocol === "tcp"
@@ -504,7 +506,7 @@ export function fieldsFor(
           editor: "service_provider",
           required: true,
           error: liveHints.errors[0],
-          socketHints: liveHints,
+          liveHints,
         }),
         field("consumers", "text", { editor: "service_consumers", required: true }),
         ...(values.protocol === "dds"
@@ -585,21 +587,40 @@ export function fieldsFor(
   return creating ? result : preserveDanglingSelectOptions(result, values, initialValues);
 }
 
-export function changeValue(values: Values, key: string, value: string, model: PagesModelBundle): Values {
+export function changeValue(
+  values: Values,
+  key: string,
+  value: string,
+  model: PagesModelBundle,
+  kind?: SearchableEntityKind,
+): Values {
   const next = { ...values, [key]: value };
+  const isSocketOrService =
+    kind === "SocketConnection" ||
+    kind === "ServiceBinding" ||
+    (!kind && "protocol" in values);
+  const isServiceBinding =
+    kind === "ServiceBinding" || (!kind && "protocol" in values && "interface" in values);
+  const isFrame = kind === "Frame" || (!kind && "pdu" in values);
+  const isInterfaceRoute = kind === "InterfaceRoute" || (!kind && "path" in values);
+
   if (key === "pdu") next.length_bytes = String(model.model.pdus?.find(p => p.id === value)?.length_bytes ?? "");
   if (key === "fd" && value === "false") next.brs = "false";
-  if (key === "network" && "protocol" in values && next.vlan_id) {
+  if (key === "network" && isSocketOrService && next.vlan_id) {
     const vlans = model.model.networks.find(n => n.id === value)?.ethernet?.vlans;
     if (vlans && vlans.length > 0 && !vlans.some(v => String(v.id) === next.vlan_id)) {
       next.vlan_id = "";
     }
   }
-  if (key === "protocol" && "interface" in values) {
-    if (value === "dds" && !next.dds) next.dds = encodeDdsConfig(null);
+  if (key === "protocol" && isServiceBinding) {
+    if (value === "dds") {
+      if (!next.dds) next.dds = encodeDdsConfig(null);
+      if (next.provider) next.provider = stripEndpointDraftMajorVersion(next.provider);
+      if (next.consumers) next.consumers = stripConsumersDraftMajorVersion(next.consumers);
+    }
     if (value === "someip" && !next.someip) next.someip = encodeSomeIpConfig(null);
   }
-  if (key === "network" && "pdu" in values) {
+  if (key === "network" && isFrame) {
     const tech = model.model.networks.find(n => n.id === value)?.technology;
     next.publisher ??= next.transmitter;
     next.transmitter ??= next.publisher;
@@ -618,11 +639,11 @@ export function changeValue(values: Values, key: string, value: string, model: P
   }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
   if (key === "interface" || key === "target") {
-    if ("path" in values) {
+    if (isInterfaceRoute) {
       Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
     }
   }
-  if (key === "interface" && !("protocol" in values)) next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
+  if (key === "interface" && !isServiceBinding) next.domain = model.model.interfaces.find(iface => iface.id === value)?.domain ?? "";
   if (key === "kind" && value !== "switch") next.parent_node = "";
   return next;
 }
@@ -858,8 +879,9 @@ export function FieldHeader({
   );
 }
 
-export function Fields({ fields, values, busy, model, nodeId, onChange }: {
+export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: {
   nodeId?: string;
+  kind?: SearchableEntityKind;
   fields: Field[];
   values: Values;
   busy: boolean;
@@ -867,7 +889,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, socketHints }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, liveHints }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -881,7 +903,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
       const frames = model.model.frames?.filter(f => "frame_id" in f && f.network === values.network) ?? [];
       return <ScheduleSlots key={key} value={value} busy={busy} frames={frames} onChange={raw => onChange(key, raw)} />;
     }
-    if (editor === "socket_provider" && model && socketHints) {
+    if (editor === "socket_provider" && model && liveHints) {
       const { providerDynamic } = socketPortPermissions(values.protocol ?? "udp", values["tcp.role"]);
       return (
         <SocketProviderField
@@ -890,7 +912,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
           nodes={model.model.nodes}
           allowDynamic={providerDynamic}
           busy={busy}
-          hints={socketHints}
+          hints={liveHints}
           onChange={(raw) => onChange(key, raw)}
         />
       );
@@ -908,7 +930,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
         />
       );
     }
-    if (editor === "service_provider" && model && socketHints) {
+    if (editor === "service_provider" && model && liveHints) {
       return (
         <ServiceProviderField
           key={key}
@@ -916,7 +938,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
           nodes={model.model.nodes}
           isSomeip={values.protocol !== "dds"}
           busy={busy}
-          hints={socketHints}
+          hints={liveHints}
           onChange={(raw) => onChange(key, raw)}
         />
       );
@@ -1012,7 +1034,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
           <select id={controlId} required={required} disabled={busy}
             aria-describedby={hintId}
             value={value} onChange={e => onChange(key, e.currentTarget.value)}>
-            {key === "interface" && !("protocol" in values) && model ? [...new Set(options.map(opt => endpoints(model.model, opt.value).group))]
+            {key === "interface" && kind === "InterfaceRoute" && model ? [...new Set(options.map(opt => endpoints(model.model, opt.value).group))]
               .map(group => <optgroup key={group} label={routeLabels[group]}>
                 {options.filter(opt => endpoints(model.model, opt.value).group === group).map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
               </optgroup>) : options.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}

@@ -4,8 +4,12 @@ import { isMulticastIp } from "./ipAddressing";
 import { formatVlanWithSubnet } from "./vlan";
 import type { IndexedEntity } from "./search";
 import {
+  formatDdsQosSummary,
+  formatHexId,
+  formatMemberBandwidth,
+} from "./communication/serviceFormat";
+import {
   isEthernetNetwork,
-  type DdsQos,
   type DdsTopic,
   type Frame,
   type PagesModelBundle,
@@ -33,43 +37,6 @@ const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "someip", label: "SOME/IP" },
   { id: "dds", label: "DDS" },
 ];
-
-function hexId(id: number) {
-  return "0x" + id.toString(16).toUpperCase().padStart(4, "0");
-}
-
-function formatQosSummary(qos: DdsQos): string {
-  const parts = [
-    qos.reliability,
-    qos.durability,
-    qos.history ? `${qos.history}${qos.depth != null ? `(${qos.depth})` : ""}` : null,
-    qos.deadline_ms != null ? `deadline ${qos.deadline_ms} ms` : null,
-    qos.latency_budget_ms != null ? `budget ${qos.latency_budget_ms} ms` : null,
-  ].filter(Boolean);
-  return parts.join(" · ");
-}
-
-function ServiceEndpointCell({ ep }: { ep: ServiceEndpoint }) {
-  const dynamic = ep.l4_port === "dynamic";
-  const multicast = isMulticastIp(ep.ip);
-  return (
-    <div className="arction-socket-ep">
-      <span>
-        {ep.node}
-        {ep.major_version != null && (
-          <span className="arction-matrix-pill">v{ep.major_version}</span>
-        )}
-      </span>
-      <small>
-        <span className="arction-mono">
-          {ep.ip}:{ep.l4_port} ({ep.l4_protocol.toUpperCase()})
-        </span>
-        {dynamic && <span className="arction-matrix-pill arction-matrix-pill--dyn">dynamic</span>}
-        {multicast && <span className="arction-matrix-pill arction-matrix-pill--mcast">multicast</span>}
-      </small>
-    </div>
-  );
-}
 
 function ProblemPills({ problems }: { problems: Problem[] }) {
   if (!problems.length) {
@@ -104,15 +71,22 @@ function dlc(bytes: number) {
   return [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64].indexOf(bytes);
 }
 
-function EndpointCell({ ep }: { ep: SocketEndpoint }) {
+function EndpointCell({ ep }: { ep: SocketEndpoint | ServiceEndpoint }) {
   const dynamic = ep.l4_port === "dynamic";
   const multicast = isMulticastIp(ep.ip);
+  const serviceEp = "l4_protocol" in ep ? ep : null;
   return (
     <div className="arction-socket-ep">
-      <span>{ep.node}</span>
+      <span>
+        {ep.node}
+        {serviceEp?.major_version != null && (
+          <span className="arction-matrix-pill">v{serviceEp.major_version}</span>
+        )}
+      </span>
       <small>
         <span className="arction-mono">
           {ep.ip}:{ep.l4_port}
+          {serviceEp ? ` (${serviceEp.l4_protocol.toUpperCase()})` : ""}
         </span>
         {dynamic && <span className="arction-matrix-pill arction-matrix-pill--dyn">dynamic</span>}
         {multicast && <span className="arction-matrix-pill arction-matrix-pill--mcast">multicast</span>}
@@ -434,28 +408,28 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     type MemberEntry = { label: string; detail: string; eventIds: number[] };
     const members: MemberEntry[] = [];
     for (const m of s?.methods ?? []) {
-      const bw = m.avg_mbps != null || m.peak_mbps != null ? ` · ${m.avg_mbps ?? 0}/${m.peak_mbps ?? 0} Mbps` : "";
+      const bw = formatMemberBandwidth(m.avg_mbps, m.peak_mbps);
       members.push({
-        label: `Method ${hexId(m.id)} · ${m.name}`,
+        label: `Method ${formatHexId(m.id)} · ${m.name}`,
         detail: `${m.kind ?? "request_response"}${bw}`,
         eventIds: [],
       });
     }
     for (const ev of s?.events ?? []) {
-      const bw = ev.avg_mbps != null || ev.peak_mbps != null ? ` · ${ev.avg_mbps ?? 0}/${ev.peak_mbps ?? 0} Mbps` : "";
+      const bw = formatMemberBandwidth(ev.avg_mbps, ev.peak_mbps);
       members.push({
-        label: `Event ${hexId(ev.id)} · ${ev.name}`,
+        label: `Event ${formatHexId(ev.id)} · ${ev.name}`,
         detail: `event${bw}`,
         eventIds: [ev.id],
       });
     }
     for (const f of s?.fields ?? []) {
       const idsText = [
-        f.getter_id != null ? `get ${hexId(f.getter_id)}` : null,
-        f.setter_id != null ? `set ${hexId(f.setter_id)}` : null,
-        f.notifier_id != null ? `notify ${hexId(f.notifier_id)}` : null,
+        f.getter_id != null ? `get ${formatHexId(f.getter_id)}` : null,
+        f.setter_id != null ? `set ${formatHexId(f.setter_id)}` : null,
+        f.notifier_id != null ? `notify ${formatHexId(f.notifier_id)}` : null,
       ].filter(Boolean).join(", ");
-      const bw = f.avg_mbps != null || f.peak_mbps != null ? ` · ${f.avg_mbps ?? 0}/${f.peak_mbps ?? 0} Mbps` : "";
+      const bw = formatMemberBandwidth(f.avg_mbps, f.peak_mbps);
       members.push({
         label: `Field · ${f.name}`,
         detail: `${idsText}${bw}`,
@@ -466,7 +440,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
 
     return rows.map((member, index) => {
       const matchingGroups = (s?.eventgroups ?? []).filter((eg) =>
-        member.eventIds.length ? member.eventIds.some((id) => eg.events.includes(id)) : index === 0,
+        member.eventIds.length ? member.eventIds.some((id) => eg.events.includes(id)) : !members.length,
       );
       return (
         <tr
@@ -488,7 +462,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
           </td>
           <td>
             <span className="arction-mono">
-              {s ? `${hexId(s.service_id)} / ${hexId(s.instance_id)}` : "—"}
+              {s ? `${formatHexId(s.service_id)} / ${formatHexId(s.instance_id)}` : "—"}
             </span>
             {s && (
               <small>
@@ -505,11 +479,11 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
             </small>
           </td>
           <td>
-            <ServiceEndpointCell ep={sb.provider} />
+            <EndpointCell ep={sb.provider} />
           </td>
           <td>
             {sb.consumers.map((ep, i) => (
-              <ServiceEndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
+              <EndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
             ))}
           </td>
           <td>
@@ -520,7 +494,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
             {matchingGroups.length
               ? matchingGroups.map((eg) => (
                   <div key={eg.id}>
-                    {hexId(eg.id)} · {eg.name}
+                    {formatHexId(eg.id)} · {eg.name}
                     {eg.multicast_ip && (
                       <small className="arction-mono">
                         {eg.multicast_ip}
@@ -544,10 +518,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     const vlan = sb.vlan_id != null ? net?.ethernet?.vlans.find((v) => v.id === sb.vlan_id) : undefined;
     const iface = signals.get(sb.interface);
     const sbProblems = problemsByEntity.get(sb.id) ?? [];
-    const bw =
-      topic && (topic.avg_mbps != null || topic.peak_mbps != null)
-        ? ` · ${topic.avg_mbps ?? 0}/${topic.peak_mbps ?? 0} Mbps`
-        : "";
+    const bw = topic ? formatMemberBandwidth(topic.avg_mbps, topic.peak_mbps) : "";
     return (
       <tr
         key={`${sb.id}:dds:${topic?.name ?? index}`}
@@ -582,20 +553,20 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
           </small>
         </td>
         <td>
-          <ServiceEndpointCell ep={sb.provider} />
+          <EndpointCell ep={sb.provider} />
         </td>
         <td>
           {sb.consumers.map((ep, i) => (
-            <ServiceEndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
+            <EndpointCell key={`${ep.node}:${ep.ip}:${ep.l4_port}:${i}`} ep={ep} />
           ))}
         </td>
-        <td>{topic ? formatQosSummary(topic.qos) : "—"}</td>
+        <td>{topic ? formatDdsQosSummary(topic.qos) : "—"}</td>
         <td>
           {topic?.readers?.length
             ? topic.readers.map((r, i) => (
                 <div key={`${r.node}:${i}`}>
                   <strong>{r.node}</strong>
-                  <small>{formatQosSummary(r.qos)}</small>
+                  <small>{formatDdsQosSummary(r.qos)}</small>
                 </div>
               ))
             : "—"}

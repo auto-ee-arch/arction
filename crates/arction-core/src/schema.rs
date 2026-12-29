@@ -1036,7 +1036,7 @@ fn dds_qos_def() -> Value {
         "type":"object","additionalProperties":false,
         "required":["reliability","durability"],
         "allOf":[
-            {"if":{"properties":{"history":{"const":"keep_all"}}},"then":{"properties":{"depth":false}}}
+            {"if":{"required":["history"],"properties":{"history":{"const":"keep_all"}}},"then":{"properties":{"depth":false}}}
         ],
         "properties":{
             "reliability":{"type":"string","enum":crate::model::DdsReliability::VARIANTS},
@@ -1106,7 +1106,18 @@ fn service_binding_def() -> Value {
         },
         "allOf":[
             {"if":{"properties":{"protocol":{"const":"someip"}}},"then":{"properties":{"someip":true,"dds":false},"required":["someip"]}},
-            {"if":{"properties":{"protocol":{"const":"dds"}}},"then":{"properties":{"dds":true,"someip":false},"required":["dds"]}}
+            {
+                "if":{"properties":{"protocol":{"const":"dds"}}},
+                "then":{
+                    "properties":{
+                        "dds":true,
+                        "someip":false,
+                        "provider":{"type":"object","properties":{"major_version":false}},
+                        "consumers":{"type":"array","items":{"type":"object","properties":{"major_version":false}}}
+                    },
+                    "required":["dds"]
+                }
+            }
         ]
     })
 }

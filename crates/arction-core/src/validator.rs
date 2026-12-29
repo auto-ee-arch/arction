@@ -1,4 +1,5 @@
 mod communication;
+mod service_binding;
 use crate::codeowners::is_valid_github_team;
 use crate::problems::{Problem, Severity};
 use crate::model::{

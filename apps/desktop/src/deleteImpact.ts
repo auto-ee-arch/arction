@@ -50,6 +50,7 @@ function addScopedFieldMatches(
     ["Allocations", "Allocation", m.function_allocations],
     ["PDUs", "PDU", m.pdus ?? []],
     ["SocketConnections", "SocketConnection", m.socket_connections ?? []],
+    ["ServiceBindings", "ServiceBinding", m.service_bindings ?? []],
     ["InterfaceRoutes", "InterfaceRoute", m.interface_routes],
   ];
   for (const [label, singular, list] of lists) {
@@ -236,6 +237,14 @@ export function collectDeleteImpact(
       return sc.provider.node === entityId || sc.consumers.some((c) => c.node === entityId);
     });
     addGroup(groups, "SocketConnections", "SocketConnection", sockets.map((sc) => sc.id));
+  }
+  if (kind === "Network" || kind === "Interface" || kind === "Node") {
+    const bindings = (m.service_bindings ?? []).filter((sb) => {
+      if (kind === "Network") return sb.network === entityId;
+      if (kind === "Interface") return sb.interface === entityId;
+      return sb.provider.node === entityId || sb.consumers.some((c) => c.node === entityId);
+    });
+    addGroup(groups, "ServiceBindings", "ServiceBinding", bindings.map((sb) => sb.id));
   }
 
   const totalReferences = groups.reduce((acc, g) => acc + g.ids.length, 0);

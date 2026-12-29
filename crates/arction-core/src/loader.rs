@@ -50,6 +50,12 @@ fn is_v2_communication_declaration(section: &str, entity: &serde_yaml_ng::Value)
                 || map.contains_key("provider")
                 || map.contains_key("consumers")
         }
+        "service_bindings" => {
+            map.contains_key("interface")
+                || map.contains_key("protocol")
+                || map.contains_key("someip")
+                || map.contains_key("dds")
+        }
         _ => false,
     }
 }
@@ -152,6 +158,7 @@ fn load_project_inner(
         frames: Vec::new(),
         schedule_tables: Vec::new(),
         socket_connections: Vec::new(),
+        service_bindings: Vec::new(),
         nodes: Vec::new(),
         networks: Vec::new(),
         links: Vec::new(),
@@ -237,6 +244,12 @@ fn load_project_inner(
                 &spans.sections,
                 "socket_connections",
             ));
+            project.service_bindings.extend(wrap_sourced(
+                file.service_bindings,
+                &rel,
+                &spans.sections,
+                "service_bindings",
+            ));
         }
     } else {
         // v1 may use communication/ for an unrelated layer. Only actual v2
@@ -246,7 +259,13 @@ fn load_project_inner(
             &manifest.paths.communication,
             &mut Vec::new(),
         ) {
-            for section in ["pdus", "frames", "schedule_tables", "socket_connections"] {
+            for section in [
+                "pdus",
+                "frames",
+                "schedule_tables",
+                "socket_connections",
+                "service_bindings",
+            ] {
                 for (i, entity) in file
                     .get(section)
                     .and_then(|v| v.as_sequence())

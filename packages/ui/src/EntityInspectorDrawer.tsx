@@ -1,6 +1,12 @@
 import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
+import {
+  formatDdsQosSummary,
+  formatHexId,
+  formatMemberBandwidth,
+  formatServiceEndpointText,
+} from "./communication/serviceFormat";
 import { boundNetwork, formatVlanWithSubnet, vlanLabel } from "./vlan";
-import { resolveEntityOwner, resolveSocketDomain } from "./search";
+import { resolveEntityOwner, resolveServiceBindingDomain, resolveSocketDomain } from "./search";
 import {
   getProblemStatus,
   getNonModePowerProblemStatus,
@@ -55,7 +61,8 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (pdu) return pdu.name;
   const carrier = bundle.model.frames?.find(f => f.id === id)
     ?? bundle.model.schedule_tables?.find(t => t.id === id)
-    ?? bundle.model.socket_connections?.find(s => s.id === id);
+    ?? bundle.model.socket_connections?.find(s => s.id === id)
+    ?? bundle.model.service_bindings?.find(sb => sb.id === id);
   if (carrier) return carrier.name;
   for (const signal of bundle.model.interfaces) {
     const element = signal.data_elements?.find(e => e.id === id);
@@ -161,6 +168,117 @@ function resolveInspectedEntity(
     };
   }
 
+  const serviceBinding = bundle.model.service_bindings?.find((s) => s.id === entityId);
+  if (serviceBinding) {
+    const net = serviceBinding.network
+      ? bundle.model.networks.find((n) => n.id === serviceBinding.network)
+      : undefined;
+    const vlan =
+      serviceBinding.vlan_id != null
+        ? net?.ethernet?.vlans.find((v) => v.id === serviceBinding.vlan_id)
+        : undefined;
+    const details: InspectedEntityInfo["details"] = [
+      { label: "Protocol", value: serviceBinding.protocol === "someip" ? "SOME/IP" : "DDS" },
+      { label: "Service Interface", value: serviceBinding.interface },
+    ];
+    if (serviceBinding.network) details.push({ label: "Network", value: serviceBinding.network });
+    if (serviceBinding.vlan_id != null) {
+      details.push({
+        label: "VLAN",
+        value: formatVlanWithSubnet(vlan, serviceBinding.vlan_id),
+      });
+    }
+    if (serviceBinding.priority != null) {
+      details.push({ label: "Priority (PCP)", value: String(serviceBinding.priority) });
+    }
+    details.push({
+      label: "Provider",
+      value: formatServiceEndpointText(serviceBinding.provider),
+    });
+    serviceBinding.consumers.forEach((ep, i) => {
+      details.push({
+        label: serviceBinding.consumers.length === 1 ? "Consumer" : `Consumer ${i + 1}`,
+        value: formatServiceEndpointText(ep),
+      });
+    });
+    if (serviceBinding.someip) {
+      const s = serviceBinding.someip;
+      details.push(
+        {
+          label: "Service / Instance ID",
+          value: `${formatHexId(s.service_id)} / ${formatHexId(s.instance_id)}`,
+        },
+        { label: "Version", value: `${s.major_version}.${s.minor_version}` },
+        { label: "Transport", value: s.transport.toUpperCase() },
+      );
+      if (s.sd) {
+        const sdParts = [
+          s.sd.multicast_ip && s.sd.port ? `${s.sd.multicast_ip}:${s.sd.port}` : s.sd.multicast_ip,
+          s.sd.ttl_s != null ? `TTL ${s.sd.ttl_s}s` : null,
+          s.sd.cyclic_offer_ms != null ? `offer ${s.sd.cyclic_offer_ms} ms` : null,
+        ].filter(Boolean);
+        if (sdParts.length) details.push({ label: "SOME/IP-SD", value: sdParts.join(" · ") });
+      }
+      (s.methods ?? []).forEach((m) => {
+        const bw = formatMemberBandwidth(m.avg_mbps, m.peak_mbps);
+        details.push({
+          label: `Method ${formatHexId(m.id)}`,
+          value: `${m.name}${m.kind ? ` (${m.kind})` : ""}${bw}`,
+        });
+      });
+      (s.events ?? []).forEach((ev) => {
+        const bw = formatMemberBandwidth(ev.avg_mbps, ev.peak_mbps);
+        details.push({
+          label: `Event ${formatHexId(ev.id)}`,
+          value: `${ev.name}${bw}`,
+        });
+      });
+      (s.fields ?? []).forEach((f) => {
+        const ids = [
+          f.getter_id != null ? `get ${formatHexId(f.getter_id)}` : null,
+          f.setter_id != null ? `set ${formatHexId(f.setter_id)}` : null,
+          f.notifier_id != null ? `notify ${formatHexId(f.notifier_id)}` : null,
+        ].filter(Boolean).join(", ");
+        const bw = formatMemberBandwidth(f.avg_mbps, f.peak_mbps);
+        details.push({ label: `Field ${f.name}`, value: `${ids}${bw}` });
+      });
+      (s.eventgroups ?? []).forEach((eg) => {
+        const evList = eg.events.map((id) => formatHexId(id)).join(", ");
+        const mcast = eg.multicast_ip
+          ? ` · mcast ${eg.multicast_ip}${eg.multicast_port ? `:${eg.multicast_port}` : ""}`
+          : "";
+        details.push({
+          label: `Eventgroup ${formatHexId(eg.id)}`,
+          value: `${eg.name} [${evList}]${mcast}`,
+        });
+      });
+    }
+    if (serviceBinding.dds) {
+      details.push({ label: "DDS Domain ID", value: String(serviceBinding.dds.domain_id) });
+      serviceBinding.dds.topics.forEach((t) => {
+        const qos = formatDdsQosSummary(t.qos);
+        const bw = formatMemberBandwidth(t.avg_mbps, t.peak_mbps);
+        details.push({
+          label: `Topic ${t.name}`,
+          value: `${t.type_name} · ${qos}${bw}`,
+        });
+        (t.readers ?? []).forEach((r) => {
+          details.push({ label: `Reader ${r.node}`, value: formatDdsQosSummary(r.qos) });
+        });
+      });
+    }
+    return {
+      id: serviceBinding.id,
+      name: serviceBinding.name,
+      kindLabel: "ServiceBinding",
+      layer: "communication",
+      domain: resolveServiceBindingDomain(serviceBinding, bundle),
+      owner: resolveEntityOwner(serviceBinding, bundle),
+      sourceFile: sourceLocation(serviceBinding.source_file, serviceBinding.source_span),
+      status: problemStatus,
+      details,
+    };
+  }
   const socket = bundle.model.socket_connections?.find(s => s.id === entityId);
   if (socket) {
     const net = socket.network ? bundle.model.networks.find(n => n.id === socket.network) : undefined;

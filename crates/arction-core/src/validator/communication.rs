@@ -2,7 +2,7 @@ use super::{LoadedProject, Problem, ProblemSite, Severity};
 use crate::model::{FrameFields, IdFormat, InterfaceKind, LengthKind, SendType};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) -> Problem {
+pub(super) fn error(site: ProblemSite, id: &str, code: &str, message: impl Into<String>) -> Problem {
     Problem {
         code: code.into(),
         message: message.into(),
@@ -30,6 +30,9 @@ pub(super) fn validate(project: &LoadedProject, problems: &mut Vec<Problem>) {
     validate_frames(project, problems);
     validate_schedules(project, problems);
     validate_socket_connections(project, problems);
+    super::service_binding::validate_service_bindings(project, problems);
+    let subjects = crate::addressing::all_addressing_subjects(project);
+    crate::addressing::validate_static(project, &subjects, problems);
     let signals = project.signal_index();
     let mut mapped = std::collections::BTreeSet::new();
     for p in &project.pdus {
@@ -501,61 +504,32 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
             );
         }
 
-        if let Some(vid) = sc.vlan_id {
-            if !(1..=4094).contains(&vid) {
-                fail("invalid_protocol", format!("vlan_id {vid} must be in 1..4094"));
-            }
-        }
-        if let Some(pcp) = sc.priority {
-            if pcp > 7 {
-                fail("invalid_protocol", format!("priority {pcp} must be in 0..7"));
-            }
-        }
-
-        if let Some(net_id) = sc.network.as_deref() {
-            match networks.get(net_id) {
-                None => fail("dangling_reference", format!("unknown Network '{net_id}'")),
-                Some(net) if !net.is_ethernet() => fail(
-                    "invalid_socket_network",
-                    format!("Network '{net_id}' must be an Ethernet Network"),
-                ),
-                Some(net) => {
-                    if let Some(pcp) = sc.priority {
-                        let mut iface_vlans = BTreeSet::new();
-                        for pdu_id in &sc.pdus {
-                            if let Some(pdu) = pdus.get(pdu_id.as_str()) {
-                                for signal in signals.pdu_interfaces(pdu) {
-                                    if let Some(vid) = signal.vlan_id {
-                                        iface_vlans.insert(vid);
-                                    }
-                                }
-                            }
-                        }
-                        let effective_vlan = sc.vlan_id.or_else(|| {
-                            if iface_vlans.len() == 1 {
-                                iface_vlans.iter().next().copied()
-                            } else {
-                                None
-                            }
-                        });
-                        if let Some(eth) = &net.ethernet {
-                            if !eth.queues.is_empty()
-                                && !eth.queues.iter().any(|q| {
-                                    q.id == pcp && q.vlan_id.is_none_or(|v| effective_vlan == Some(v))
-                                })
-                            {
-                                fail(
-                                    "undeclared_queue",
-                                    format!(
-                                        "no matching queue for priority {pcp} on Ethernet Network '{net_id}'"
-                                    ),
-                                );
-                            }
-                        }
+        let mut iface_vlans = BTreeSet::new();
+        for pdu_id in &sc.pdus {
+            if let Some(pdu) = pdus.get(pdu_id.as_str()) {
+                for signal in signals.pdu_interfaces(pdu) {
+                    if let Some(vid) = signal.vlan_id {
+                        iface_vlans.insert(vid);
                     }
                 }
             }
         }
+        let effective_vlan = sc.vlan_id.or_else(|| {
+            if iface_vlans.len() == 1 {
+                iface_vlans.iter().next().copied()
+            } else {
+                None
+            }
+        });
+        validate_ethernet_carrier_attrs(
+            &networks,
+            sc.network.as_deref(),
+            sc.vlan_id,
+            effective_vlan,
+            sc.priority,
+            "invalid_socket_network",
+            &mut fail,
+        );
 
         if let Some(tcp) = &sc.tcp {
             if sc.protocol != crate::model::SocketProtocol::Tcp {
@@ -574,7 +548,53 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
             }
         }
     }
-
-    let subjects = crate::addressing::socket_connection_subjects(project);
-    crate::addressing::validate_static(project, &subjects, problems);
 }
+
+pub(super) fn validate_ethernet_carrier_attrs(
+    networks: &BTreeMap<&str, &crate::model::Network>,
+    network_id: Option<&str>,
+    explicit_vlan_id: Option<u16>,
+    effective_vlan_id: Option<u16>,
+    priority: Option<u8>,
+    non_ethernet_code: &str,
+    fail: &mut impl FnMut(&str, String),
+) {
+    if let Some(vid) = explicit_vlan_id {
+        if !(1..=4094).contains(&vid) {
+            fail("invalid_protocol", format!("vlan_id {vid} must be in 1..4094"));
+        }
+    }
+    if let Some(pcp) = priority {
+        if pcp > 7 {
+            fail("invalid_protocol", format!("priority {pcp} must be in 0..7"));
+        }
+    }
+    if let Some(net_id) = network_id {
+        match networks.get(net_id) {
+            None => fail("dangling_reference", format!("unknown Network '{net_id}'")),
+            Some(net) if !net.is_ethernet() => fail(
+                non_ethernet_code,
+                format!("Network '{net_id}' must be an Ethernet Network"),
+            ),
+            Some(net) => {
+                if let Some(pcp) = priority {
+                    if let Some(eth) = &net.ethernet {
+                        if !eth.queues.is_empty()
+                            && !eth.queues.iter().any(|q| {
+                                q.id == pcp && q.vlan_id.is_none_or(|v| effective_vlan_id == Some(v))
+                            })
+                        {
+                            fail(
+                                "undeclared_queue",
+                                format!(
+                                    "no matching queue for priority {pcp} on Ethernet Network '{net_id}'"
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

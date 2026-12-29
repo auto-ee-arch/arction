@@ -158,6 +158,116 @@ export interface SocketConnection extends OwnedBundleFields {
   tcp?: TcpConfig | null;
 }
 
+export type ServiceProtocol = "someip" | "dds";
+export type SomeIpTransport = "udp" | "tcp" | "both";
+export type SomeIpMethodKind = "request_response" | "fire_and_forget";
+export type DdsReliability = "best_effort" | "reliable";
+export type DdsDurability = "volatile" | "transient_local" | "transient" | "persistent";
+export type DdsHistory = "keep_last" | "keep_all";
+
+export interface ServiceEndpoint {
+  node: string;
+  ip: string;
+  l4_port: L4Port;
+  l4_protocol: SocketProtocol;
+  major_version?: number | null;
+}
+
+export interface SomeIpSdConfig {
+  multicast_ip?: string | null;
+  port?: number | null;
+  ttl_s?: number | null;
+  initial_delay_ms?: number | null;
+  cyclic_offer_ms?: number | null;
+}
+
+export interface SomeIpMethod {
+  id: number;
+  name: string;
+  kind?: SomeIpMethodKind | null;
+  avg_mbps?: number | null;
+  peak_mbps?: number | null;
+}
+
+export interface SomeIpEvent {
+  id: number;
+  name: string;
+  avg_mbps?: number | null;
+  peak_mbps?: number | null;
+}
+
+export interface SomeIpField {
+  name: string;
+  getter_id?: number | null;
+  setter_id?: number | null;
+  notifier_id?: number | null;
+  avg_mbps?: number | null;
+  peak_mbps?: number | null;
+}
+
+export interface SomeIpEventgroup {
+  id: number;
+  name: string;
+  events: number[];
+  multicast_ip?: string | null;
+  multicast_port?: number | null;
+}
+
+export interface SomeIpConfig {
+  service_id: number;
+  instance_id: number;
+  major_version: number;
+  minor_version: number;
+  transport: SomeIpTransport;
+  sd?: SomeIpSdConfig | null;
+  methods?: SomeIpMethod[];
+  events?: SomeIpEvent[];
+  fields?: SomeIpField[];
+  eventgroups?: SomeIpEventgroup[];
+}
+
+export interface DdsQos {
+  reliability: DdsReliability;
+  durability: DdsDurability;
+  history?: DdsHistory | null;
+  depth?: number | null;
+  deadline_ms?: number | null;
+  latency_budget_ms?: number | null;
+}
+
+export interface DdsReaderQos {
+  node: string;
+  qos: DdsQos;
+}
+
+export interface DdsTopic {
+  name: string;
+  type_name: string;
+  qos: DdsQos;
+  readers?: DdsReaderQos[];
+  avg_mbps?: number | null;
+  peak_mbps?: number | null;
+}
+
+export interface DdsConfig {
+  domain_id: number;
+  topics: DdsTopic[];
+}
+
+export interface ServiceBinding extends OwnedBundleFields {
+  id: string;
+  name: string;
+  interface: string;
+  protocol: ServiceProtocol;
+  network?: string | null;
+  vlan_id?: number | null;
+  priority?: number | null;
+  provider: ServiceEndpoint;
+  consumers: ServiceEndpoint[];
+  someip?: SomeIpConfig | null;
+  dds?: DdsConfig | null;
+}
+
 export interface Pdu extends OwnedBundleFields {
   id: string;
   name: string;
@@ -345,6 +455,7 @@ export interface BundleModel {
   frames?: Frame[];
   schedule_tables?: ScheduleTable[];
   socket_connections?: SocketConnection[];
+  service_bindings?: ServiceBinding[];
   nodes: NodeEntity[];
   networks: NetworkEntity[];
   links: LinkEntity[];
@@ -475,6 +586,7 @@ export type EntityKind =
   | "frame"
   | "schedule_table"
   | "socket_connection"
+  | "service_binding"
   | "node"
   | "network"
   | "link"

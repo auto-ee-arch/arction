@@ -151,6 +151,60 @@ socket_connections:
 - **UDP & TCP load accounting**: Fixed-length UDP PDUs are charged as `PDU length + 8 B UDP + 20 B IP + Ethernet/VLAN L2 header` (18 B untagged, 22 B with 802.1Q VLAN tag, 64 B minimum frame), adding IPv4 fragment overhead above the 1500 B MTU and emitting a configurable `udp_fragmentation` Warning (`rules: {udp_fragmentation: error|warning|off}`). Fixed-length TCP PDUs use an overhead estimate based on `ceil(len / 1460)` MSS segments plus 1 pure ACK per 2 segments, overridable via `tcp.overhead_factor` (`>= 1.0`), without storing or exporting segment counts. Variable-length streams (`length_kind: variable`) use their Interface’s explicit `avg_mbps`/`peak_mbps` without double-counting. Every traversed Ethernet Network and Link is charged once per `(SocketConnection, PDU)`.
 - **Communication Matrix & Desktop authoring**: Open **Communication Matrix → Socket (UDP/TCP)** to browse UDP/TCP sockets with Network, Domain, and Team filters, `dynamic` port and `multicast` badges, TCP role/connection metadata, and click-through to the Inspector and YAML source. In Desktop, edit VLAN `subnet` CIDRs on Ethernet Networks and use **+ Add SocketConnection** for create/edit/delete forms with live IP/subnet/port conflict hints and comment-preserving YAML write-back.
 
+### ServiceBindings (SOME/IP & DDS)
+
+Complete the middleware layer for cross-Node **Service** Interfaces by declaring `service_bindings` in `communication/*.yaml`. Each cross-Node Service Interface takes strictly one `ServiceBinding` typed as `someip` or `dds` (never both, and never `socket` — continuous media streams remain Signals carried in PDUs). A `ServiceBinding` inherits its **Owner** from the producer LogicalFunction’s **Domain** (overridable via explicit `owner`).
+
+```yaml
+# In communication/services.yaml
+service_bindings:
+  - id: sb-display-video-someip
+    name: Composited Cockpit Display SOME/IP
+    interface: if-display-video
+    protocol: someip
+    network: net-eth-backbone
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-ivi-display, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp, major_version: 1}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      sd: {multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3}
+      methods: [{id: 0x0001, name: SetDisplayLayout, kind: request_response, avg_mbps: 1.0, peak_mbps: 2.0}]
+      events: [{id: 0x8001, name: CompositedFrameStream, avg_mbps: 278.0, peak_mbps: 416.0}]
+      fields: [{name: BacklightLevel, getter_id: 0x0002, setter_id: 0x0003, notifier_id: 0x8002, avg_mbps: 1.0, peak_mbps: 2.0}]
+      eventgroups: [{id: 1, name: DisplayVideoEvents, events: [0x8001, 0x8002], multicast_ip: 239.20.0.1, multicast_port: 30511}]
+  - id: sb-vehicle-body-state-dds
+    name: Vehicle Body & Comfort State DDS
+    interface: if-vehicle-body-state
+    protocol: dds
+    network: net-eth-backbone
+    vlan_id: 10
+    provider: {node: node-zcu-front, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+      - {node: node-zcu-rear, ip: 10.10.0.21, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/DoorAndLockState
+          type_name: DoorLockStateMsg
+          qos: {reliability: reliable, durability: transient_local, history: keep_last, depth: 10, deadline_ms: 50, latency_budget_ms: 10}
+          readers:
+            - {node: node-ccu, qos: {reliability: reliable, durability: transient_local, history: keep_last, depth: 5, deadline_ms: 100}}
+          avg_mbps: 2.5
+          peak_mbps: 5.0
+```
+
+- **SOME/IP validation**: Enforces global `(service_id, instance_id)` uniqueness, method IDs `< 0x8000` (including field getters/setters), event IDs `≥ 0x8000` (including field notifiers), unique member and eventgroup IDs within a service, valid eventgroup event references, provider/consumer `major_version` equality, transport consistency (`udp`, `tcp`, or `both`), and SD/eventgroup multicast reachability.
+- **DDS validation**: Enforces `domain_id` in `0..=232`, valid History/Depth/Deadline QoS fields, and OMG DDS Request-vs-Offered (RxO) compatibility between DataWriter (`qos`) and each DataReader (`readers[]`) for `reliability`, `durability`, and `deadline_ms`.
+- **Shared addressing & bandwidth sum**: Reuses the shared IP/subnet/multicast/dynamic-port/provider-uniqueness/route-membership validator jointly with `SocketConnections` (including SOME/IP eventgroup multicast), verifies that optional per-member `avg_mbps`/`peak_mbps` values sum to the parent Interface’s bandwidth, and marks bound Services as packed in Ethernet Network budgets without double-counting.
+- **Communication Matrix & Desktop authoring**: Open **Communication Matrix → SOME/IP** or **DDS** to browse services, members, eventgroups, and QoS compatibility with Network, Domain, and Team filters, Problem indicators, and click-through to Inspector, Topology path highlighting, and YAML source. In Desktop, use **+ Add ServiceBinding** for create/edit/delete forms with live ID/version/QoS/endpoint conflict hints and minimal-diff YAML write-back.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.
@@ -297,7 +351,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.2.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.3.0.tar.gz --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -319,7 +373,7 @@ Desktop and Pages list validation errors and warnings under **Problems**. Both `
 
 `apps/pages` bundles `@arction/ui` into an offline-safe, zero-CDN static web application (`base: "./"`) that loads `./model.json` and renders in strict read-only mode (no editing, drag-mutating, or save controls):
 
-- **Communication Matrix** displays CAN, CAN-FD and LIN Frames, their mapped Signals, LIN ScheduleTables, and Ethernet `SocketConnections` (`Socket (UDP/TCP)` tab with `dynamic` port, `multicast`, and TCP metadata).
+- **Communication Matrix** displays CAN, CAN-FD and LIN Frames, their mapped Signals, LIN ScheduleTables, Ethernet `SocketConnections` (`Socket (UDP/TCP)` tab with `dynamic` port, `multicast`, and TCP metadata), and SOME/IP & DDS `ServiceBindings` (`SOME/IP` and `DDS` tabs with QoS/version Problem indicators).
 - **Four interactive diagrams (React Flow + ELKjs)**: Seamless tab switching across **Logical Interfaces** (`LogicalFunctions` and `Signal`/`Service` `Interfaces` with routed budget status), **Communication Topology** (`Nodes`, shared buses and `Links` with Ethernet Network and VLAN highlighting, live bandwidth utilization, integrated switches, `CommunicationPort` PHY/speed badges, and horizontal shared-bus rails), **Power Topology** (cascading `PowerRail → PowerChannel → Node` hierarchies with a synchronized **PowerMode** selector including `sleep` dark current and dual-fed **N-1 Redundant** indicators), and **Allocation & Load** (`Nodes` rendered as containers nesting `ComputePartitions`, integrated switches, and allocated `LogicalFunctions` with multi-dimensional CPU/RAM/Flash/NPU utilization bars). Logical Interfaces, Power Topology, and Allocation & Load apply deterministic ELKjs auto-layout, while Communication Topology applies a deterministic hub-and-bus schematic layout; all four diagrams overlay optional `.arction/views/<view>.layout.yaml` coordinates.
 - **Budget Utilization Heatmaps & Traceability Highlighting**: All four diagrams reflect `ok`/`warning`/`error` status colors and badges consistent with `model.json` **Problems**. Clicking any element on the canvas or in the Explorer switches the right panel from **Budget** to the read-only **Inspector** (metadata, budgets, **Problems**, and clickable dependency chips) and highlights its transitive upstream dependency and downstream impact chain across all four diagrams.
 - **Global Search & Domain/Team Filtering**: Instant search across all Logical, Physical, and Allocation entities alongside **Domain** and **Team** filters that narrow both the element explorer and active diagram view.
@@ -390,9 +444,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.2.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.3.0
     with:
-      version: v2.2.0
+      version: v2.3.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -430,9 +484,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.2.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.3.0
     with:
-      version: v2.2.0
+      version: v2.3.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -445,7 +499,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.2.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.3.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)

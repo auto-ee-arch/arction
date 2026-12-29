@@ -6,6 +6,7 @@ import {
   type PagesModelBundle,
   type Pdu,
   type ScheduleTable,
+  type ServiceBinding,
   type SocketConnection,
 } from "../types";
 import { vlanLinkSets, type TopologyPathHighlight } from "../vlan";
@@ -173,11 +174,14 @@ export function communicationPathHighlight(
   const socket = !frame && !scheduleTable
     ? model.socket_connections?.find((s) => s.id === entityId)
     : undefined;
-  const pdu = !frame && !scheduleTable && !socket
+  const serviceBinding = !frame && !scheduleTable && !socket
+    ? model.service_bindings?.find((s) => s.id === entityId)
+    : undefined;
+  const pdu = !frame && !scheduleTable && !socket && !serviceBinding
     ? model.pdus?.find((p) => p.id === entityId)
     : undefined;
 
-  if (!frame && !scheduleTable && !socket && !pdu) {
+  if (!frame && !scheduleTable && !socket && !serviceBinding && !pdu) {
     return undefined;
   }
 
@@ -332,62 +336,62 @@ export function communicationPathHighlight(
     }
   };
 
-  const projectSocket = (sc: SocketConnection) => {
-    addCanvasNetwork(sc.network);
-    nodes.add(sc.provider.node);
-    for (const consumer of sc.consumers) {
-      nodes.add(consumer.node);
+  const projectEthernetBinding = (
+    networkId: string | null | undefined,
+    vlanId: number | null | undefined,
+    providerNode: string,
+    consumerNodes: string[],
+    ifaceIds: Iterable<string>,
+  ) => {
+    addCanvasNetwork(networkId);
+    nodes.add(providerNode);
+    for (const cNode of consumerNodes) {
+      nodes.add(cNode);
     }
 
-    const ifaceIds = new Set<string>();
-    for (const pduId of sc.pdus) {
-      for (const ifaceId of resolvePduInterfaceIds(pduById.get(pduId))) {
-        ifaceIds.add(ifaceId);
-      }
-    }
-
-    const allowedVlanLinks = sc.vlan_id != null
-      ? vlanLinkSets(model, sc.vlan_id).reduce((acc, set) => {
+    const allowedVlanLinks = vlanId != null
+      ? vlanLinkSets(model, vlanId).reduce((acc, set) => {
           set.forEach((id) => acc.add(id));
           return acc;
         }, new Set<string>())
       : null;
 
-    const linkMatchesSocket = (link: LinkEntity): boolean => {
+    const linkMatches = (link: LinkEntity): boolean => {
       if (!isEthernetLink(link)) return false;
       const effNet = effectiveLinkNetwork(link, portNetworkByNodePort);
-      if (sc.network && effNet !== sc.network) {
+      if (networkId && effNet !== networkId) {
         return false;
       }
       return true;
     };
 
     const fallbackCandidates = model.links.filter((link) => {
-      if (!linkMatchesSocket(link)) return false;
+      if (!linkMatches(link)) return false;
       if (allowedVlanLinks && !allowedVlanLinks.has(link.id)) {
         return false;
       }
       return true;
     });
 
-    for (const consumer of sc.consumers) {
-      if (consumer.node === sc.provider.node) continue;
+    const ifaceList = Array.from(ifaceIds);
+    for (const consumerNode of consumerNodes) {
+      if (consumerNode === providerNode) continue;
       let foundRouteSegment = false;
-      for (const ifaceId of ifaceIds) {
+      for (const ifaceId of ifaceList) {
         const route = bundle.budgets.network.routes[ifaceId];
         if (!route?.traversed_links.length) continue;
-        if (sc.network && !route.traversed_networks.includes(sc.network)) continue;
+        if (networkId && !route.traversed_networks.includes(networkId)) continue;
         const routeEthLinks = new Set<string>();
         for (const linkId of route.traversed_links) {
           const link = linkById.get(linkId);
-          if (link && linkMatchesSocket(link)) {
+          if (link && linkMatches(link)) {
             routeEthLinks.add(linkId);
           }
         }
         if (routeEthLinks.size === 0) continue;
         const seg = segmentLinksBetween(
-          sc.provider.node,
-          consumer.node,
+          providerNode,
+          consumerNode,
           routeEthLinks,
           linkById,
         );
@@ -400,7 +404,7 @@ export function communicationPathHighlight(
         }
       }
       if (!foundRouteSegment) {
-        const fallback = shortestPathLinks(sc.provider.node, consumer.node, fallbackCandidates);
+        const fallback = shortestPathLinks(providerNode, consumerNode, fallbackCandidates);
         if (fallback) {
           for (const linkId of fallback) {
             const link = linkById.get(linkId);
@@ -409,6 +413,33 @@ export function communicationPathHighlight(
         }
       }
     }
+  };
+
+  const projectSocket = (sc: SocketConnection) => {
+    const ifaceIds = new Set<string>();
+    for (const pduId of sc.pdus) {
+      for (const ifaceId of resolvePduInterfaceIds(pduById.get(pduId))) {
+        ifaceIds.add(ifaceId);
+      }
+    }
+    projectEthernetBinding(
+      sc.network,
+      sc.vlan_id,
+      sc.provider.node,
+      sc.consumers.map((c) => c.node),
+      ifaceIds,
+    );
+  };
+
+  const projectServiceBinding = (sb: ServiceBinding) => {
+    const iface = ifaceById.get(sb.interface);
+    projectEthernetBinding(
+      sb.network,
+      sb.vlan_id ?? iface?.vlan_id,
+      sb.provider.node,
+      sb.consumers.map((c) => c.node),
+      [sb.interface],
+    );
   };
 
   const projectPdu = (targetPdu: Pdu) => {
@@ -439,6 +470,7 @@ export function communicationPathHighlight(
   if (frame) projectFrame(frame);
   else if (scheduleTable) projectScheduleTable(scheduleTable);
   else if (socket) projectSocket(socket);
+  else if (serviceBinding) projectServiceBinding(serviceBinding);
   else if (pdu) projectPdu(pdu);
 
   return { nodes, links, ports };

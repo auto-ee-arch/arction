@@ -507,7 +507,7 @@ export function ArctionShell({
               onLocate={(id, target) => {
                 const kind = entityIndex.find(e => e.id === id)?.kind;
                 setActiveView(target ?? (kind === "PowerChannel" || kind === "PowerRail" ? "power" :
-                  kind === "Frame" || kind === "ScheduleTable" || kind === "SocketConnection" ? "matrix" :
+                  kind === "Frame" || kind === "ScheduleTable" || kind === "SocketConnection" || kind === "ServiceBinding" ? "matrix" :
                   kind === "ComputePartition" || kind === "FunctionAllocation" || kind === "InterfaceRoute" ? "allocation" :
                   kind === "LogicalFunction" || kind === "Interface" || kind === "DataElement" || kind === "Domain" ? "logical" : "communication"));
                 locateOnCanvas(id);
@@ -564,7 +564,8 @@ export function ArctionShell({
             <>
               {(model.model.frames ?? []).length} Frames ·{" "}
               {(model.model.schedule_tables ?? []).length} ScheduleTables ·{" "}
-              {(model.model.socket_connections ?? []).length} SocketConnections
+              {(model.model.socket_connections ?? []).length} SocketConnections ·{" "}
+              {(model.model.service_bindings ?? []).length} ServiceBindings
             </>
           )}
         </span>

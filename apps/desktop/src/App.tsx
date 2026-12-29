@@ -32,7 +32,7 @@ import { YamlSourcePane } from "./YamlSourcePane";
 
 function isCreateActionAvailable(action: { kind: EntityDraftKind }, schemaVersion?: number): boolean {
   return (
-    !["pdu", "frame", "schedule_table", "socket_connection"].includes(action.kind) ||
+    !["pdu", "frame", "schedule_table", "socket_connection", "service_binding"].includes(action.kind) ||
     supportsV2Packing(schemaVersion)
   );
 }

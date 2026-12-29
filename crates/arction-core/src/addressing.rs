@@ -159,6 +159,117 @@ pub fn socket_connection_subjects<'a>(project: &'a LoadedProject) -> Vec<Address
         .collect()
 }
 
+const SOMEIP_SD_DEFAULT_PORT: u16 = 30490;
+/// Fallback fixed UDP port for multicast eventgroups that omit an explicit `multicast_port`,
+/// so VLAN multicast reachability checks still run without tripping `invalid_l4_port` (port 0).
+const MULTICAST_FALLBACK_PORT: u16 = 1;
+
+fn push_multicast_consumers<'a>(
+    endpoints: &mut Vec<AddressingEndpoint<'a>>,
+    consumers: &'a [crate::model::ServiceEndpoint],
+    multicast_ip: Option<&'a str>,
+    port: u16,
+) {
+    let Some(mcast_ip) = multicast_ip else {
+        return;
+    };
+    if !parse_ip(mcast_ip).is_ok_and(|ip| ip.is_multicast()) {
+        return;
+    }
+    for consumer in consumers {
+        endpoints.push(AddressingEndpoint {
+            node: consumer.node.as_str(),
+            ip: mcast_ip,
+            l4_port: L4Port::Fixed(port),
+            protocol: SocketProtocol::Udp,
+            is_provider: false,
+            is_server_or_listen: true,
+        });
+    }
+}
+
+pub fn service_binding_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
+    let iface_by_id: BTreeMap<&str, &crate::model::Interface> = project
+        .interfaces
+        .iter()
+        .map(|i| (i.item.id.as_str(), &i.item))
+        .collect();
+
+    project
+        .service_bindings
+        .iter()
+        .map(|sourced| {
+            let sb = &sourced.item;
+            let iface = iface_by_id.get(sb.interface.as_str()).copied();
+            let effective_vlan = sb.vlan_id.or_else(|| iface.and_then(|i| i.vlan_id));
+
+            let mut endpoints = Vec::with_capacity(1 + sb.consumers.len());
+            endpoints.push(AddressingEndpoint {
+                node: sb.provider.node.as_str(),
+                ip: sb.provider.ip.as_str(),
+                l4_port: sb.provider.l4_port,
+                protocol: sb.provider.l4_protocol,
+                is_provider: true,
+                is_server_or_listen: true,
+            });
+            for consumer in &sb.consumers {
+                endpoints.push(AddressingEndpoint {
+                    node: consumer.node.as_str(),
+                    ip: consumer.ip.as_str(),
+                    l4_port: consumer.l4_port,
+                    protocol: consumer.l4_protocol,
+                    is_provider: false,
+                    is_server_or_listen: false,
+                });
+            }
+
+            if let Some(someip) = &sb.someip {
+                for eg in &someip.eventgroups {
+                    let port = eg
+                        .multicast_port
+                        .filter(|&p| p > 0)
+                        .unwrap_or(MULTICAST_FALLBACK_PORT);
+                    push_multicast_consumers(
+                        &mut endpoints,
+                        &sb.consumers,
+                        eg.multicast_ip.as_deref(),
+                        port,
+                    );
+                }
+                if let Some(sd) = &someip.sd {
+                    let port = sd
+                        .port
+                        .filter(|&p| p > 0)
+                        .unwrap_or(SOMEIP_SD_DEFAULT_PORT);
+                    push_multicast_consumers(
+                        &mut endpoints,
+                        &sb.consumers,
+                        sd.multicast_ip.as_deref(),
+                        port,
+                    );
+                }
+            }
+
+            AddressingSubject {
+                entity_kind: "ServiceBinding",
+                entity_id: sb.id.as_str(),
+                file: sourced.file.as_str(),
+                line: sourced.span.map(|sp| sp.start_line),
+                network: sb.network.as_deref(),
+                vlan_id: effective_vlan,
+                interface_ids: iface.map(|i| vec![i.id.as_str()]).unwrap_or_default(),
+                endpoints,
+            }
+        })
+        .collect()
+}
+
+pub fn all_addressing_subjects<'a>(project: &'a LoadedProject) -> Vec<AddressingSubject<'a>> {
+    let mut subjects = socket_connection_subjects(project);
+    subjects.extend(service_binding_subjects(project));
+    subjects
+}
+
 fn push_error(
     problems: &mut Vec<Problem>,
     subject: &AddressingSubject<'_>,
@@ -272,8 +383,9 @@ pub fn validate_static(
             }
         };
 
+        let mut reported_dangling_nodes: BTreeSet<&str> = BTreeSet::new();
         for ep in &subject.endpoints {
-            if !node_ids.contains(ep.node) {
+            if !node_ids.contains(ep.node) && reported_dangling_nodes.insert(ep.node) {
                 push_error(
                     problems,
                     subject,
@@ -593,13 +705,16 @@ pub(crate) fn validate_routes(
 
         let mcast_network = subject.network.or(static_net);
         let mut checked_mcast_targets: BTreeSet<&str> = BTreeSet::new();
+        let mut reported_off_route: BTreeSet<(&str, &str)> = BTreeSet::new();
         for ep in &subject.endpoints {
             if !node_ids.contains(ep.node) {
                 continue;
             }
             for &iface_id in &subject.interface_ids {
                 if let Some(route_nodes) = route_nodes_by_iface.get(iface_id) {
-                    if !route_nodes.contains(ep.node) {
+                    if !route_nodes.contains(ep.node)
+                        && reported_off_route.insert((iface_id, ep.node))
+                    {
                         push_error(
                             problems,
                             subject,

@@ -27,6 +27,7 @@ const LAYER_SPECS: LayerSpec[] = [
       { kind: "Frame", label: "Frames" },
       { kind: "ScheduleTable", label: "ScheduleTables" },
       { kind: "SocketConnection", label: "SocketConnections" },
+      { kind: "ServiceBinding", label: "ServiceBindings" },
     ],
   },
   {

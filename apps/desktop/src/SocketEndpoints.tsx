@@ -1,12 +1,19 @@
 import {
-  cidrContainsIp,
-  isMulticastIp,
-  parseCidr,
   parseIp,
   type NodeEntity,
   type PagesModelBundle,
   type SocketEndpoint,
 } from "@arction/ui";
+import {
+  checkEndpointAddressing,
+  collectAddressingIndex,
+  resolveEffectiveSocketVlan,
+  resolveVlanNetwork,
+  type AddressingLiveHints,
+} from "./addressingHints";
+
+export type SocketLiveHints = AddressingLiveHints;
+export { resolveEffectiveSocketVlan };
 
 export interface SocketEndpointDraft {
   node: string;
@@ -128,28 +135,6 @@ export function socketPortPermissions(protocol: string, tcpRole?: string): {
   return { providerDynamic: false, consumerDynamic: true };
 }
 
-export interface SocketLiveHints {
-  errors: string[];
-  notes: string[];
-}
-
-function resolveVlanNetwork(
-  bundle: PagesModelBundle,
-  networkId: string | undefined,
-  vlanId: number | undefined,
-) {
-  if (networkId) {
-    return bundle.model.networks.find((n) => n.id === networkId);
-  }
-  if (vlanId != null) {
-    const matches = bundle.model.networks.filter((n) =>
-      n.ethernet?.vlans.some((v) => v.id === vlanId),
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  }
-  return undefined;
-}
-
 function parseDraftPduIds(raw: string | undefined): string[] {
   if (!raw?.trim()) return [];
   return raw
@@ -158,35 +143,11 @@ function parseDraftPduIds(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function resolveEffectiveSocketVlan(
-  bundle: PagesModelBundle,
-  explicitVlan: number | undefined,
-  pduIds: string[],
-): number | undefined {
-  if (explicitVlan != null) return explicitVlan;
-  const pduById = new Map((bundle.model.pdus ?? []).map((p) => [p.id, p]));
-  const ifaceById = new Map(bundle.model.interfaces.map((i) => [i.id, i]));
-  const elementToIface = new Map(
-    bundle.model.interfaces.flatMap((i) => (i.data_elements ?? []).map((de) => [de.id, i] as const)),
-  );
-  const vlans = new Set<number>();
-  for (const pduId of pduIds) {
-    const pdu = pduById.get(pduId);
-    for (const m of pdu?.mappings ?? []) {
-      const iface = m.element ? elementToIface.get(m.element) : m.interface ? ifaceById.get(m.interface) : undefined;
-      if (iface?.vlan_id != null) {
-        vlans.add(iface.vlan_id);
-      }
-    }
-  }
-  return vlans.size === 1 ? [...vlans][0] : undefined;
-}
-
 export function computeSocketLiveHints(
   bundle: PagesModelBundle,
   values: Record<string, string>,
   creating: boolean,
-): SocketLiveHints {
+): AddressingLiveHints {
   const errors: string[] = [];
   const notes: string[] = [];
   const protocol = values.protocol === "tcp" ? "tcp" : "udp";
@@ -206,101 +167,20 @@ export function computeSocketLiveHints(
 
   const provider = parseDraftEndpoint(values.provider ?? "");
   const consumers = parseDraftConsumers(values.consumers ?? "[]");
-
-  const existingNodeIps = new Map<string, { ip: string; entity: string }>();
-  const existingProviders = new Map<string, string>();
-  for (const sc of bundle.model.socket_connections ?? []) {
-    if (!creating && sc.id === values.id) continue;
-    const scVlan = resolveEffectiveSocketVlan(bundle, sc.vlan_id ?? undefined, sc.pdus);
-    const scNet = resolveVlanNetwork(bundle, sc.network ?? undefined, scVlan)?.id ?? sc.network ?? undefined;
-    for (const ep of [sc.provider, ...sc.consumers]) {
-      const parsed = parseIp(ep.ip);
-      if (parsed && !isMulticastIp(ep.ip)) {
-        const key = `${ep.node}|${scNet ?? ""}|${scVlan ?? ""}`;
-        if (!existingNodeIps.has(key)) {
-          existingNodeIps.set(key, { ip: parsed.normalized, entity: sc.id });
-        }
-      }
-    }
-    if (typeof sc.provider.l4_port === "number") {
-      const parsed = parseIp(sc.provider.ip);
-      if (parsed) {
-        existingProviders.set(
-          `${parsed.normalized}|${sc.provider.l4_port}|${sc.protocol}`,
-          sc.id,
-        );
-      }
-    }
-  }
-
-  const draftNodeIps = new Map<string, string>();
-  const checkEndpoint = (
-    ep: SocketEndpointDraft,
-    label: string,
-    isProvider: boolean,
-    allowDynamic: boolean,
-  ) => {
-    const ipText = ep.ip.trim();
-    const portText = ep.l4_port.trim();
-    if (portText === "dynamic" && !allowDynamic) {
-      errors.push(`${label} is a server/listen endpoint and requires a fixed L4 port.`);
-    }
-    if (!ipText) return;
-    const parsedIp = parseIp(ipText);
-    if (!parsedIp) {
-      errors.push(`${label} IP '${ipText}' is not a valid IP address.`);
-      return;
-    }
-    const multicast = isMulticastIp(ipText);
-    if (multicast) {
-      if (protocol === "tcp") {
-        errors.push(`${label} multicast IP '${ipText}' is forbidden on TCP (UDP only).`);
-      } else {
-        notes.push(`${label} uses UDP multicast (${ipText}) — requires VLAN reachability.`);
-      }
-    } else {
-      if (subnet && parseCidr(subnet)) {
-        const inside = cidrContainsIp(subnet, ipText);
-        if (inside === false) {
-          errors.push(
-            `${label} IP '${ipText}' is outside VLAN ${vlanId} subnet ${subnet}.`,
-          );
-        }
-      }
-      if (ep.node) {
-        const key = `${ep.node}|${resolvedNetId ?? ""}|${vlanId ?? ""}`;
-        const existing = existingNodeIps.get(key);
-        if (existing && existing.ip !== parsedIp.normalized) {
-          errors.push(
-            `Node '${ep.node}' already uses IP ${existing.ip} in this VLAN (${existing.entity}).`,
-          );
-        } else {
-          const prev = draftNodeIps.get(key);
-          if (prev && prev !== parsedIp.normalized) {
-            errors.push(
-              `Node '${ep.node}' cannot declare multiple unicast IPs (${prev} and ${parsedIp.normalized}) in the same VLAN.`,
-            );
-          } else {
-            draftNodeIps.set(key, parsedIp.normalized);
-          }
-        }
-      }
-    }
-
-    if (isProvider && portText && portText !== "dynamic" && /^\d+$/.test(portText)) {
-      const tupleKey = `${parsedIp.normalized}|${Number(portText)}|${protocol}`;
-      const owner = existingProviders.get(tupleKey);
-      if (owner) {
-        errors.push(
-          `Provider (${ipText}, ${portText}, ${protocol}) conflicts with ${owner}.`,
-        );
-      }
-    }
+  const index = collectAddressingIndex(bundle, creating ? undefined : values.id);
+  const ctx = {
+    index,
+    draftNodeIps: new Map<string, string>(),
+    resolvedNetId,
+    vlanId,
+    subnet,
+    errors,
+    notes,
   };
 
-  checkEndpoint(provider, "Provider", true, providerDynamic);
+  checkEndpointAddressing(ctx, { ...provider, l4_protocol: protocol }, "Provider", true, providerDynamic);
   consumers.forEach((c, i) =>
-    checkEndpoint(c, `Consumer ${i + 1}`, false, consumerDynamic),
+    checkEndpointAddressing(ctx, { ...c, l4_protocol: protocol }, `Consumer ${i + 1}`, false, consumerDynamic),
   );
 
   return { errors, notes };

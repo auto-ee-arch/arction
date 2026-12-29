@@ -146,6 +146,32 @@ impl LoadedProject {
                     s.span.map(|sp| sp.start_line),
                 );
             }
+            let fn_domains: BTreeMap<&str, Option<&str>> = self
+                .functions
+                .iter()
+                .map(|func| (func.item.id.as_str(), func.item.domain.as_deref()))
+                .collect();
+            let iface_producers: BTreeMap<&str, Option<&str>> = self
+                .interfaces
+                .iter()
+                .map(|iface| (iface.item.id.as_str(), iface.item.producer_id()))
+                .collect();
+            for s in &self.service_bindings {
+                let producer_domain = iface_producers
+                    .get(s.item.interface.as_str())
+                    .copied()
+                    .flatten()
+                    .and_then(|producer| fn_domains.get(producer).copied().flatten());
+                f(
+                    OwnedEntityRef {
+                        id: &s.item.id,
+                        file: &s.file,
+                        owner: s.item.owner.as_deref(),
+                        domain: producer_domain,
+                    },
+                    s.span.map(|sp| sp.start_line),
+                );
+            }
         }
         visit_slice(&self.nodes, &mut f);
         visit_slice(&self.networks, &mut f);

@@ -5,9 +5,12 @@ import { planRoute } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
+  DdsConfig,
   PagesModelBundle,
   SearchableEntityKind,
+  ServiceEndpoint,
   SocketEndpoint,
+  SomeIpConfig,
 } from "@arction/ui";
 import {
   Fields,
@@ -27,6 +30,12 @@ import { DeleteConfirmationDialog } from "./DeleteConfirmationDialog";
 import { collectDeleteImpact } from "./deleteImpact";
 import { encodeSlots, parseSlotRows } from "./ScheduleSlots";
 import { encodeConsumers, encodeEndpoint } from "./SocketEndpoints";
+import {
+  encodeDdsConfig,
+  encodeServiceConsumers,
+  encodeServiceEndpoint,
+  encodeSomeIpConfig,
+} from "./ServiceBindingFields";
 import { findEntity } from "./entitySources";
 import type { IpcFieldPatch } from "./ipc";
 import { ManagePartitionsModal } from "./ManagePartitionsModal";
@@ -73,6 +82,7 @@ const deletable = new Set<SearchableEntityKind>([
   "Frame",
   "ScheduleTable",
   "SocketConnection",
+  "ServiceBinding",
   "Node",
   "Network",
   "Link",
@@ -93,6 +103,14 @@ function asValues(item: object, version?: number, kind?: SearchableEntityKind): 
         values[key] = encodeEndpoint(value as SocketEndpoint);
       } else if (kind === "SocketConnection" && key === "consumers" && Array.isArray(value)) {
         values[key] = encodeConsumers(value as SocketEndpoint[]);
+      } else if (kind === "ServiceBinding" && key === "provider" && typeof value === "object") {
+        values[key] = encodeServiceEndpoint(value as ServiceEndpoint);
+      } else if (kind === "ServiceBinding" && key === "consumers" && Array.isArray(value)) {
+        values[key] = encodeServiceConsumers(value as ServiceEndpoint[]);
+      } else if (kind === "ServiceBinding" && key === "someip" && typeof value === "object") {
+        values[key] = encodeSomeIpConfig(value as SomeIpConfig);
+      } else if (kind === "ServiceBinding" && key === "dds" && typeof value === "object") {
+        values[key] = encodeDdsConfig(value as DdsConfig);
       }
       else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
@@ -138,6 +156,15 @@ function buildPatches(
   if (kind === "SocketConnection" && values.protocol !== "tcp" && initial.protocol === "tcp") {
     patches.push({ path: ["tcp"], op: "remove" });
   }
+  const protocolSwitchRemoves: IpcFieldPatch[] = [];
+  if (kind === "ServiceBinding" && values.protocol !== initial.protocol) {
+    if (values.protocol === "dds" && initial.someip) {
+      protocolSwitchRemoves.push({ path: ["someip"], op: "remove" });
+    }
+    if (values.protocol === "someip" && initial.dds) {
+      protocolSwitchRemoves.push({ path: ["dds"], op: "remove" });
+    }
+  }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {
     const previous = initial.length_kind === "fixed" ? "length_bytes" : "max_length_bytes";
     if (initial[previous]) patches.push({path:[previous], op:"remove"});
@@ -180,7 +207,7 @@ function buildPatches(
       fieldSets.push({ path, op: "set", value });
     }
   }
-  patches.push(...fieldSets, ...fieldRemoves, ...modeRemoves);
+  patches.push(...fieldSets, ...fieldRemoves, ...protocolSwitchRemoves, ...modeRemoves);
   return patches;
 }
 
@@ -210,10 +237,10 @@ export function EntityAuthoringForm({
   const [draft, setDraft] = useState(initial.values);
   const values = useMemo(() => {
     if (entity?.kind === "PowerChannel") {
-      return changeValue(draft, "source", draft.source, model);
+      return changeValue(draft, "source", draft.source, model, entity.kind);
     }
     if (entity?.kind === "FunctionAllocation" && !draft.partition) {
-      return changeValue(draft, "node", draft.node, model);
+      return changeValue(draft, "node", draft.node, model, entity.kind);
     }
     return draft;
   }, [draft, entity, model]);
@@ -529,9 +556,9 @@ export function EntityAuthoringForm({
             </div>
           </div>
         )}
-        <Fields fields={fields} values={values} busy={busy} model={model} onChange={(key, value) => {
+        <Fields fields={fields} values={values} busy={busy} model={model} kind={entity.kind} onChange={(key, value) => {
           pendingOwnSaveRef.current = "none";
-          setDraft(changeValue(values, key, value, model));
+          setDraft(changeValue(values, key, value, model, entity.kind));
           clearMessages();
         }} />
         {group && (

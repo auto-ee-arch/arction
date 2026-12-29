@@ -11,6 +11,12 @@ import {
 } from "@arction/ui";
 import { encodeConsumers, encodeEndpoint } from "./SocketEndpoints";
 import {
+  encodeDdsConfig,
+  encodeServiceConsumers,
+  encodeServiceEndpoint,
+  encodeSomeIpConfig,
+} from "./ServiceBindingFields";
+import {
   buildEntityPayload,
   changeValue,
   collectRelevantModes,
@@ -37,6 +43,7 @@ const creatableEntities = {
   frame: { prefix: "frame", kind: "Frame", label: "Frame" },
   schedule_table: { prefix: "schedule", kind: "ScheduleTable", label: "ScheduleTable" },
   socket_connection: { prefix: "sock", kind: "SocketConnection", label: "SocketConnection" },
+  service_binding: { prefix: "sb", kind: "ServiceBinding", label: "ServiceBinding" },
   interface: { prefix: "if", kind: "Interface", label: "Interface" },
   link: { prefix: "link", kind: "Link", label: "Link" },
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
@@ -151,6 +158,35 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         pdus: pdu?.id ?? "",
         provider: encodeEndpoint({ node: providerNode, ip: "", l4_port: "dynamic" }),
         consumers: encodeConsumers([{ node: consumerNode, ip: "", l4_port: 5000 }]),
+      };
+    }
+    case "service_binding": {
+      const eth = m.networks.find(isEthernetNetwork);
+      const vlan = eth?.ethernet?.vlans[0]?.id;
+      const boundIfaces = new Set((m.service_bindings ?? []).map((sb) => sb.interface));
+      const serviceIface =
+        m.interfaces.find((i) => i.kind === "service" && !boundIfaces.has(i.id)) ??
+        m.interfaces.find((i) => i.kind === "service");
+      const providerNode = m.nodes[0]?.id ?? "";
+      const consumerNode = m.nodes.find((n) => n.id !== providerNode)?.id ?? providerNode;
+      return {
+        id,
+        name: "",
+        interface: serviceIface?.id ?? "",
+        protocol: "someip",
+        network: eth?.id ?? "",
+        vlan_id: serviceIface?.vlan_id != null ? String(serviceIface.vlan_id) : vlan != null ? String(vlan) : "",
+        provider: encodeServiceEndpoint({
+          node: providerNode,
+          ip: "",
+          l4_port: 30510,
+          l4_protocol: "udp",
+        }),
+        consumers: encodeServiceConsumers([
+          { node: consumerNode, ip: "", l4_port: "dynamic", l4_protocol: "udp" },
+        ]),
+        someip: encodeSomeIpConfig(null),
+        dds: encodeDdsConfig(null),
       };
     }
     case "frame": {
@@ -284,8 +320,8 @@ export function EntityComposerModal({
         />
         <form className="arction-authoring-form" onSubmit={submit} noValidate>
           <Fields fields={[{ key: "id", label: "ID", yamlKey: "id", path: ["id"], type: "text", required: true }, ...fields]}
-            busy={busy} model={model} values={values} onChange={(key, value) => {
-              let next = changeValue(values, key, value, model);
+            busy={busy} model={model} kind={entityMeta.kind} values={values} onChange={(key, value) => {
+              let next = changeValue(values, key, value, model, entityMeta.kind);
               if (key === "technology") next.topology = "";
               if (seed.kind === "link") {
                 if (key === "id" && !nameManuallyEdited) {

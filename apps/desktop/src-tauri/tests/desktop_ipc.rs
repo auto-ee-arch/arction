@@ -2821,3 +2821,101 @@ fn socket_connection_and_vlan_subnet_crud_preserves_comments_and_refreshes_bundl
         json!([])
     );
 }
+
+
+#[test]
+fn service_binding_someip_and_dds_crud_preserves_comments_and_refreshes_bundle() {
+    let tmp = create_temp_project(false);
+    fs::write(tmp.path().join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        tmp.path().join("physical/networks/eth.yaml"),
+        r#"networks:
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+"#,
+    )
+    .unwrap();
+    let (_app, webview) = build_test_app(None);
+    invoke_ipc(&webview, "open_project", json!({"path": tmp.path()})).unwrap();
+
+    // Create SOME/IP ServiceBinding over IPC
+    let created = invoke_ipc(
+        &webview,
+        "create_entity",
+        json!({
+            "kind": "service_binding",
+            "data": {
+                "id": "sb-svc-someip",
+                "name": "Service SOME/IP",
+                "interface": "if-svc",
+                "protocol": "someip",
+                "network": "net-eth",
+                "vlan_id": 10,
+                "provider": {"node": "node-a", "ip": "10.10.0.10", "l4_port": 30510, "l4_protocol": "udp"},
+                "consumers": [{"node": "node-b", "ip": "10.10.0.20", "l4_port": "dynamic", "l4_protocol": "udp", "major_version": 1}],
+                "someip": {
+                    "service_id": 4097,
+                    "instance_id": 1,
+                    "major_version": 1,
+                    "minor_version": 0,
+                    "transport": "udp",
+                    "methods": [{"id": 1, "name": "Ping"}],
+                    "events": [{"id": 32769, "name": "Changed"}],
+                    "eventgroups": [{"id": 1, "name": "Group1", "events": [32769]}]
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        created["snapshot"]["bundle"]["model"]["service_bindings"][0]["id"],
+        "sb-svc-someip"
+    );
+
+    let sb_file = tmp
+        .path()
+        .join(created["outcome"]["file"].as_str().unwrap());
+    let commented = fs::read_to_string(&sb_file)
+        .unwrap()
+        .replace("name: Service SOME/IP", "name: Service SOME/IP # keep comment");
+    fs::write(&sb_file, &commented).unwrap();
+
+    let updated = invoke_ipc(
+        &webview,
+        "patch_entity_fields",
+        json!({
+            "entityId": "sb-svc-someip",
+            "patches": [{
+                "path": ["priority"],
+                "op": "set",
+                "value": 5
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        updated["snapshot"]["bundle"]["model"]["service_bindings"][0]["priority"],
+        5
+    );
+    let after_patch = fs::read_to_string(&sb_file).unwrap();
+    assert!(after_patch.contains("# keep comment"), "{after_patch}");
+    assert!(after_patch.contains("priority: 5"), "{after_patch}");
+
+    let deleted = invoke_ipc(
+        &webview,
+        "delete_entity",
+        json!({"entityId": "sb-svc-someip"}),
+    )
+    .unwrap();
+    assert_eq!(
+        deleted["snapshot"]["bundle"]["model"]["service_bindings"],
+        json!([])
+    );
+}

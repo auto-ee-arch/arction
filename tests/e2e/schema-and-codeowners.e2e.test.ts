@@ -336,6 +336,54 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(false);
 
+      // Non-tester Node declaring cantp must include both physical_request_id and response_id,
+      // while a tester Node may declare a single CAN-TP ID (e.g., functional_request_id).
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-cantp-missing-resp",
+              name: "Missing Resp",
+              kind: "ecu",
+              diagnostics: {
+                role: "node",
+                cantp: { physical_request_id: 0x710 },
+              },
+            },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-cantp-missing-phys",
+              name: "Missing Phys",
+              kind: "ecu",
+              diagnostics: {
+                role: "edge",
+                cantp: { response_id: 0x718 },
+              },
+            },
+          ],
+        }),
+      ).toBe(false);
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-cantp-tester",
+              name: "CAN Tester",
+              kind: "ecu",
+              diagnostics: {
+                role: "tester",
+                cantp: { functional_request_id: 0x7df },
+              },
+            },
+          ],
+        }),
+      ).toBe(true);
+
       // Out-of-scope reprogramming and ECU-internal DID/DTC fields must be rejected
       expect(
         validators["nodes.schema.json"]({

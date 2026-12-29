@@ -20,6 +20,7 @@ pub mod pages_bundle;
 pub mod power_budget;
 pub mod scaffold;
 pub mod schema;
+mod topology;
 pub mod validator;
 mod yaml_cst;
 mod yaml_edit;

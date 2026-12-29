@@ -1,6 +1,4 @@
-use crate::diagnostics::{
-    evaluate_diagnostics, DerivedDiagnosticCanRow, ResolvedDiagnosticRoute,
-};
+use crate::diagnostics::{DerivedDiagnosticCanRow, ResolvedDiagnosticRoute};
 use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, UnpackedInterface};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
@@ -162,7 +160,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
 
     let layouts = project.layouts.clone();
-    let (report, unpacked_interfaces) = check_loaded_project_with_unpacked(
+    let (report, unpacked_interfaces, diagnostics_eval) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         String::new(),
@@ -191,7 +189,6 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         }
     }
     let traceability = build_traceability_index(&project, &model.links, &report.budgets);
-    let diagnostics_eval = evaluate_diagnostics(&project);
 
     let mut data_element_spans = BTreeMap::new();
     for element in project

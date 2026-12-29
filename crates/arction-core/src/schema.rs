@@ -777,6 +777,31 @@ fn nodes_schema() -> Value {
                 "additionalProperties": false,
                 "required": ["role"],
                 "description": "Optional schema v2 vehicle diagnostics capability block on a hardware Node.",
+                "allOf": [
+                    {
+                        "if": {
+                            "type": "object",
+                            "required": ["role", "cantp"],
+                            "properties": {
+                                "role": { "not": { "const": "tester" } },
+                                "cantp": { "type": "object" }
+                            }
+                        },
+                        "then": {
+                            "type": "object",
+                            "properties": {
+                                "cantp": {
+                                    "type": "object",
+                                    "required": ["physical_request_id", "response_id"],
+                                    "properties": {
+                                        "physical_request_id": { "type": "integer" },
+                                        "response_id": { "type": "integer" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ],
                 "properties": {
                     "role": {
                         "type": "string",

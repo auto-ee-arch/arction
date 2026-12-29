@@ -78,7 +78,7 @@ fn build_pack_plan(
     }
 
     let target_file = resolve_target_file(&project, options.target_file.as_deref())?;
-    let (baseline, unpacked) = check_loaded_project_with_unpacked(
+    let (baseline, unpacked, _) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         project_root.display().to_string(),
@@ -161,7 +161,7 @@ fn build_pack_plan(
         }
     }
 
-    let (preview_report, remaining_opt) = check_loaded_project_with_unpacked(
+    let (preview_report, remaining_opt, _) = check_loaded_project_with_unpacked(
         &preview_project,
         loaded.schema_version,
         project_root.to_string_lossy().to_string(),
@@ -264,7 +264,7 @@ pub fn apply_pack_guarded(
     let Some(project) = loaded.project else {
         return Err(PackError::ProjectLoadFailed(loaded.problems));
     };
-    let (report, remaining) = check_loaded_project_with_unpacked(
+    let (report, remaining, _) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         project_root.to_string_lossy().to_string(),

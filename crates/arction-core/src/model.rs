@@ -936,6 +936,16 @@ pub enum NodeKind {
 
 impl NodeKind {
     pub const VARIANTS: [&'static str; 5] = ["ecu", "switch", "sensor", "actuator", "pdu"];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ecu => "ecu",
+            Self::Switch => "switch",
+            Self::Sensor => "sensor",
+            Self::Actuator => "actuator",
+            Self::Pdu => "pdu",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1193,6 +1203,17 @@ pub enum BusProtocol {
     Lin,
 }
 
+impl BusProtocol {
+    pub fn from_technology(tech: &str) -> Option<Self> {
+        match tech.trim().to_ascii_lowercase().as_str() {
+            "can" => Some(Self::Can),
+            "can_fd" | "canfd" | "can-fd" => Some(Self::CanFd),
+            "lin" => Some(Self::Lin),
+            _ => None,
+        }
+    }
+}
+
 impl Network {
     pub fn is_ethernet(&self) -> bool {
         self.technology.as_deref().is_some_and(is_ethernet)
@@ -1202,19 +1223,9 @@ impl Network {
         if self.resolved_topology() != NetworkTopology::Bus {
             return None;
         }
-        match self
-            .technology
+        self.technology
             .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "can" => Some(BusProtocol::Can),
-            "can_fd" | "canfd" | "can-fd" => Some(BusProtocol::CanFd),
-            "lin" => Some(BusProtocol::Lin),
-            _ => None,
-        }
+            .and_then(BusProtocol::from_technology)
     }
 
     pub fn supports_can_frame(&self, fd: bool) -> bool {

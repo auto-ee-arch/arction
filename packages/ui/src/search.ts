@@ -1,3 +1,4 @@
+import { formatCanHex, formatHexId } from "./communication/serviceFormat";
 import type { CheckStatus, EntityLayer, OwnedBundleFields, PagesModelBundle } from "./types";
 
 export type SearchableEntityKind =
@@ -242,16 +243,16 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
     const diagTokens: Array<string | null | undefined> = diag
       ? [
           diag.role,
-          diag.doip ? `0x${diag.doip.logical_address.toString(16).padStart(4, "0")}` : undefined,
+          diag.doip ? formatHexId(diag.doip.logical_address) : undefined,
           ...(diag.doip?.routing_activation ?? []),
           diag.cantp?.physical_request_id != null
-            ? `0x${diag.cantp.physical_request_id.toString(16)}`
+            ? formatCanHex(diag.cantp.physical_request_id)
             : undefined,
           diag.cantp?.functional_request_id != null
-            ? `0x${diag.cantp.functional_request_id.toString(16)}`
+            ? formatCanHex(diag.cantp.functional_request_id)
             : undefined,
           diag.cantp?.response_id != null
-            ? `0x${diag.cantp.response_id.toString(16)}`
+            ? formatCanHex(diag.cantp.response_id)
             : undefined,
           ...(diag.uds?.services ?? []),
           ...(diag.uds?.sessions ?? []),

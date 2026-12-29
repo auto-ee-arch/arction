@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PagesModelBundle } from "@arction/ui";
 import { createFixtureBundle } from "../../../packages/ui/tests/fixtureModel";
 import { App } from "../src/App";
+import { NodeDiagnosticsField } from "../src/NodeDiagnosticsField";
+import { encodeNodeDiagnostics } from "../src/diagnosticsHints";
 import type { DesktopProjectSnapshot } from "../src/ipc";
 import { createMockDesktopBackend } from "./mockBackend";
 
@@ -253,7 +255,17 @@ describe("Desktop Diagnostics Authoring", () => {
     fireEvent.change(within(dialog).getByLabelText(/Target Node/i), {
       target: { value: "node-ccu" },
     });
-    fireEvent.click(within(dialog).getByLabelText(/net-eth-backbone/i));
+    // Add two hops in reverse order, then reorder hop 2 up to verify ordered path builder
+    const hopSelect = within(dialog).getByLabelText(/Add path hop/i);
+    const addHopBtn = within(dialog).getByRole("button", { name: /\+ Add Hop/i });
+    fireEvent.change(hopSelect, { target: { value: "net-canfd-front" } });
+    fireEvent.click(addHopBtn);
+    fireEvent.change(hopSelect, { target: { value: "net-eth-backbone" } });
+    fireEvent.click(addHopBtn);
+
+    const hopList = within(dialog).getByRole("list", { name: /Ordered route hops/i });
+    expect(within(hopList).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(within(hopList).getByRole("button", { name: /Move hop 2 up/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^Create$/i }));
 
     await waitFor(() =>
@@ -262,8 +274,90 @@ describe("Desktop Diagnostics Authoring", () => {
         expect.objectContaining({
           tester: "node-tester",
           target: "node-ccu",
-          path: ["net-eth-backbone"],
+          path: ["net-eth-backbone", "net-canfd-front"],
         }),
+      ),
+    );
+  });
+
+  it("scopes NodeDiagnosticsField DOM IDs uniquely across concurrent instances and renders YAML key badges", () => {
+    const encoded = encodeNodeDiagnostics({
+      role: "gateway",
+      doip: { logical_address: 0x0100, routing_activation: ["default"] },
+      cantp: { physical_request_id: 0x710, response_id: 0x718 },
+      uds: { services: ["0x10"], sessions: ["default"], security_levels: ["level_1"] },
+    });
+    const { container } = render(
+      <div>
+        <NodeDiagnosticsField
+          value={encoded}
+          hints={{ errors: [], warnings: [] }}
+          onChange={vi.fn()}
+        />
+        <NodeDiagnosticsField
+          value={encoded}
+          hints={{ errors: [], warnings: [] }}
+          onChange={vi.fn()}
+        />
+      </div>,
+    );
+
+    const controls = Array.from(
+      container.querySelectorAll<HTMLElement>("input[id], select[id]"),
+    );
+    expect(controls.length).toBeGreaterThanOrEqual(18);
+    const ids = controls.map((el) => el.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    // YAML key badges are rendered alongside human labels
+    const yamlKeys = Array.from(
+      container.querySelectorAll(".arction-authoring-field__yaml-key"),
+    ).map((el) => el.textContent);
+    expect(yamlKeys).toContain("logical_address");
+    expect(yamlKeys).toContain("physical_request_id");
+    expect(yamlKeys).toContain("response_id");
+  });
+
+  it("treats cross-bus CAN-ID overlaps as non-blocking warnings when editing an existing Node with no attached CAN bus", async () => {
+    const bundle = createV2DiagnosticsBundle();
+    const backend = makeBackend(bundle);
+    render(<App backend={backend} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("search-results")).toBeTruthy(),
+    );
+    // node-ccu is connected only to Ethernet (not attached to net-canfd-front where frame-radar-200 uses 0x200).
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByRole("button", {
+        name: /Central Compute Unit/i,
+      }),
+    );
+
+    const inspector = await screen.findByTestId("entity-inspector");
+    fireEvent.change(within(inspector).getByLabelText(/Physical Request ID/i), {
+      target: { value: "0x200" },
+    });
+    fireEvent.change(within(inspector).getByLabelText(/Response ID/i), {
+      target: { value: "0x708" },
+    });
+
+    // Fallback hint appears, but Save Changes must remain enabled (non-blocking warning, matching arction-core).
+    expect(within(inspector).getByTestId("diagnostics-live-hints").textContent).toContain(
+      "frame-radar-200",
+    );
+    const saveBtn = within(inspector).getByRole("button", { name: /^Save Changes$/i });
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() =>
+      expect(backend.patchEntityFields).toHaveBeenCalledWith(
+        "node-ccu",
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["diagnostics"],
+            op: "set",
+          }),
+        ]),
       ),
     );
   });

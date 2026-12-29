@@ -4,6 +4,10 @@ export function formatHexId(id: number): string {
   return "0x" + id.toString(16).toUpperCase().padStart(4, "0");
 }
 
+export function formatCanHex(id: number): string {
+  return "0x" + id.toString(16).toUpperCase();
+}
+
 export function formatDdsQosSummary(qos: DdsQos): string {
   const parts = [
     qos.reliability,

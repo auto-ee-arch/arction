@@ -1,5 +1,6 @@
 import { bandwidthRow, formatBandwidthLimit, formatPct, statusBadgeClass } from "./format";
 import {
+  formatCanHex,
   formatDdsQosSummary,
   formatHexId,
   formatMemberBandwidth,
@@ -513,13 +514,13 @@ function resolveInspectedEntity(
         if (d.cantp) {
           const canParts = [
             d.cantp.physical_request_id != null
-              ? `phys 0x${d.cantp.physical_request_id.toString(16).toUpperCase()}`
+              ? `phys ${formatCanHex(d.cantp.physical_request_id)}`
               : null,
             d.cantp.functional_request_id != null
-              ? `func 0x${d.cantp.functional_request_id.toString(16).toUpperCase()}`
+              ? `func ${formatCanHex(d.cantp.functional_request_id)}`
               : null,
             d.cantp.response_id != null
-              ? `resp 0x${d.cantp.response_id.toString(16).toUpperCase()}`
+              ? `resp ${formatCanHex(d.cantp.response_id)}`
               : null,
           ].filter(Boolean);
           if (canParts.length) {

@@ -365,6 +365,15 @@ where
                         );
                     }
                 }
+                if let Some(routes) = ctx.diag_network_routes.get(entity.id.as_str()) {
+                    notify_diagnostic_routes_on_transport(
+                        ctx,
+                        routes,
+                        &entity.id,
+                        &format!("{verb} Network '{}'", entity.id),
+                        record,
+                    );
+                }
             }
             EntityKind::Link => {
                 if let Some(ifaces) = ctx.link_interfaces.get(entity.id.as_str()) {
@@ -378,6 +387,15 @@ where
                             record,
                         );
                     }
+                }
+                if let Some(routes) = ctx.diag_link_routes.get(entity.id.as_str()) {
+                    notify_diagnostic_routes_on_transport(
+                        ctx,
+                        routes,
+                        &entity.id,
+                        &format!("{verb} Link '{}'", entity.id),
+                        record,
+                    );
                 }
             }
             EntityKind::PowerChannel => {
@@ -612,8 +630,70 @@ where
                         );
                     }
                 }
+                if let Some(nodes) = ctx.diag_route_traversed_nodes.get(entity.id.as_str()) {
+                    for node_id in nodes {
+                        record(
+                            ctx.owner_of(node_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: node_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Intermediate Node '{node_id}' is traversed by {verb} DiagnosticRoute '{}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
             }
             EntityKind::Team | EntityKind::Domain => {}
+        }
+    }
+}
+
+fn notify_diagnostic_routes_on_transport<F>(
+    ctx: &ImpactContext,
+    routes: &BTreeSet<(String, String, Option<String>)>,
+    via_entity_id: &str,
+    transport_desc: &str,
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    for (tester_id, target_id, route_id) in routes {
+        record(
+            ctx.owner_of(target_id),
+            ImpactReason {
+                category: ImpactCategory::Communication,
+                affected_entity_id: target_id.clone(),
+                via_entity_id: via_entity_id.to_string(),
+                reason: format!(
+                    "Diagnostic target Node '{target_id}' path from Tester '{tester_id}' traverses {transport_desc}"
+                ),
+            },
+        );
+        record(
+            ctx.owner_of(tester_id),
+            ImpactReason {
+                category: ImpactCategory::Communication,
+                affected_entity_id: tester_id.clone(),
+                via_entity_id: via_entity_id.to_string(),
+                reason: format!(
+                    "Tester Node '{tester_id}' diagnostic path to '{target_id}' traverses {transport_desc}"
+                ),
+            },
+        );
+        if let Some(rid) = route_id {
+            record(
+                ctx.owner_of(rid),
+                ImpactReason {
+                    category: ImpactCategory::Allocation,
+                    affected_entity_id: rid.clone(),
+                    via_entity_id: via_entity_id.to_string(),
+                    reason: format!("DiagnosticRoute '{rid}' traverses {transport_desc}"),
+                },
+            );
         }
     }
 }
@@ -1409,6 +1489,9 @@ struct ImpactContext {
     diag_node_routes: BTreeMap<String, BTreeSet<String>>,
     diag_route_endpoints: BTreeMap<String, BTreeSet<(String, String)>>,
     diag_route_hops: BTreeMap<String, BTreeSet<String>>,
+    diag_link_routes: BTreeMap<String, BTreeSet<(String, String, Option<String>)>>,
+    diag_network_routes: BTreeMap<String, BTreeSet<(String, String, Option<String>)>>,
+    diag_route_traversed_nodes: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl ImpactContext {
@@ -1445,6 +1528,9 @@ impl ImpactContext {
             diag_node_routes: BTreeMap::new(),
             diag_route_endpoints: BTreeMap::new(),
             diag_route_hops: BTreeMap::new(),
+            diag_link_routes: BTreeMap::new(),
+            diag_network_routes: BTreeMap::new(),
+            diag_route_traversed_nodes: BTreeMap::new(),
         };
 
         for (id, owner) in &base.check.resolved_owners {
@@ -1545,6 +1631,23 @@ impl ImpactContext {
 
         let diag_eval = crate::diagnostics::evaluate_diagnostics(project);
         for route in &diag_eval.routes {
+            let route_key = (
+                route.tester.clone(),
+                route.target.clone(),
+                route.route_id.clone(),
+            );
+            for link_id in &route.traversed_links {
+                self.diag_link_routes
+                    .entry(link_id.clone())
+                    .or_default()
+                    .insert(route_key.clone());
+            }
+            for net_id in &route.traversed_networks {
+                self.diag_network_routes
+                    .entry(net_id.clone())
+                    .or_default()
+                    .insert(route_key.clone());
+            }
             for node_id in &route.traversed_nodes {
                 if node_id != &route.tester {
                     self.diag_node_testers
@@ -1557,6 +1660,14 @@ impl ImpactContext {
                         .entry(node_id.clone())
                         .or_default()
                         .insert(route.target.clone());
+                }
+                if node_id != &route.tester && node_id != &route.target {
+                    if let Some(route_id) = &route.route_id {
+                        self.diag_route_traversed_nodes
+                            .entry(route_id.clone())
+                            .or_default()
+                            .insert(node_id.clone());
+                    }
                 }
             }
         }

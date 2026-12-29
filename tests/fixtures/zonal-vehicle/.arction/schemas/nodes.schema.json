@@ -356,6 +356,47 @@
     },
     "NodeDiagnostics": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "cantp": {
+                "type": "object"
+              },
+              "role": {
+                "not": {
+                  "const": "tester"
+                }
+              }
+            },
+            "required": [
+              "role",
+              "cantp"
+            ],
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "cantp": {
+                "properties": {
+                  "physical_request_id": {
+                    "type": "integer"
+                  },
+                  "response_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "physical_request_id",
+                  "response_id"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ],
       "description": "Optional schema v2 vehicle diagnostics capability block on a hardware Node.",
       "properties": {
         "cantp": {

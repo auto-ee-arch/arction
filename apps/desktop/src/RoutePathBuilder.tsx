@@ -15,18 +15,21 @@ export interface RoutePathBuilderProps {
   onChange: (nextValue: string) => void;
 }
 
-export function RoutePathBuilder({
-  model, draft, onTarget,
-  label = "Route Path (ordered Networks / Links)",
-  yamlKey = "path",
-  value,
-  busy = false,
-  required = true,
-  onChange,
-}: RoutePathBuilderProps) {
-  const plan = planRoute(model.model, draft);
-  const blocked = busy || plan.group !== "cross" || plan.duplicate;
-  const hops = useMemo(() => parseList(value), [value]);
+interface OrderedHopsEditorProps {
+  model: PagesModelBundle;
+  hops: string[];
+  candidates: Set<string>;
+  blocked: boolean;
+  onEmit: (nextHops: string[]) => void;
+}
+
+function OrderedHopsEditor({
+  model,
+  hops,
+  candidates,
+  blocked,
+  onEmit,
+}: OrderedHopsEditorProps) {
   const [selectedHop, setSelectedHop] = useState("");
 
   const linksById = useMemo(
@@ -38,14 +41,10 @@ export function RoutePathBuilder({
     [model.model.networks],
   );
 
-  const emit = (nextHops: string[]) => {
-    onChange(nextHops.join(", "));
-  };
-
   const handleAddHop = () => {
     const trimmed = selectedHop.trim();
-    if (!plan.candidates.has(trimmed)) return;
-    emit([...hops, trimmed]);
+    if (!candidates.has(trimmed)) return;
+    onEmit([...hops, trimmed]);
     setSelectedHop("");
   };
 
@@ -55,38 +54,15 @@ export function RoutePathBuilder({
     const next = [...hops];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved);
-    emit(next);
+    onEmit(next);
   };
 
   const handleRemove = (index: number) => {
-    emit(hops.filter((_, i) => i !== index));
+    onEmit(hops.filter((_, i) => i !== index));
   };
 
   return (
-    <div className="arction-route-builder" data-yaml-key={yamlKey}>
-      <FieldHeader label={label} yamlKey={yamlKey} required={required} />
-
-      <p>Producer · {plan.producer.label}</p>
-      {plan.consumers.map((c,i) => <p key={i}>Consumer · {c.label}</p>)}
-      {plan.group === "local" ?
-        <p>Intra-node communication has zero external hops and needs no InterfaceRoute.</p> :
-        plan.group === "unallocated" ? <p>Allocate producer and consumers before routing.</p> :
-        <>
-          {plan.targets.length > 1 && <label>Target consumer Node
-            <select value={plan.target} onChange={e => onTarget(e.target.value)} disabled={busy}>
-              {plan.targets.map(t => <option key={t} value={t} disabled={plan.covered.has(t)}>{t}</option>)}
-            </select></label>}
-          {plan.paths.length > 1 && <label>Equal shortest paths
-            <select value={plan.paths.findIndex(p => p.join(", ") === hops.join(", "))}
-              disabled={busy} onChange={e => emit(plan.paths[Number(e.target.value)])}>
-              <option value="-1" disabled>Custom path</option>
-              {plan.paths.map((path,i) => <option key={i} value={i}>{path.join(" → ")}</option>)}
-            </select></label>}
-          {plan.allConsumers && plan.targets.length > 1 && <p>This bus route covers all remote consumers.</p>}
-          {plan.duplicate ? <p role="alert">This consumer is already routed. Edit its existing route.</p> :
-          plan.vlanBlocked ? <p role="alert">No VLAN-compatible path to {plan.target} with the current hops. Check port tags and allowed VLANs.</p> :
-          !plan.valid && <p role="alert">{plan.paths.length ? "Path must reach" : "No reachable path to"} {plan.target}.</p>}
-        </>}
+    <>
       {hops.length === 0 ? (
         <div className="arction-muted arction-route-builder__empty">
           No hops selected. Add Links and/or Networks in traversal order below.
@@ -104,7 +80,7 @@ export function RoutePathBuilder({
               : network
                 ? "Network"
                 : "custom / missing";
-            const label = link
+            const itemLabel = link
               ? `${link.name} (${link.id})`
               : network
                 ? `${network.name} (${network.id})`
@@ -117,9 +93,9 @@ export function RoutePathBuilder({
                 <span className="arction-route-builder__num">{idx + 1}.</span>
                 <span
                   className="arction-route-builder__label arction-mono"
-                  title={label}
+                  title={itemLabel}
                 >
-                  {label}
+                  {itemLabel}
                 </span>
                 <span className="arction-route-builder__badge">{badge}</span>
                 <div className="arction-route-builder__actions">
@@ -161,46 +137,193 @@ export function RoutePathBuilder({
         <select
           aria-label="Add path hop"
           className="arction-desktop-select"
-          disabled={blocked || !plan.candidates.size}
-          value={plan.candidates.has(selectedHop) ? selectedHop : ""}
+          disabled={blocked || !candidates.size}
+          value={candidates.has(selectedHop) ? selectedHop : ""}
           onChange={(e) => setSelectedHop(e.target.value)}
         >
           <option value="">Select Link or Network…</option>
           {model.model.links.length > 0 && (
             <optgroup label="Links">
-              {model.model.links.filter(l => plan.candidates.has(l.id)).map((link) => {
-                const endpoint = link.to_node
-                  ? `${link.from_node} → ${link.to_node}`
-                  : link.network
-                    ? `${link.from_node} → ${link.network}`
-                    : link.from_node;
-                return (
-                  <option key={link.id} value={link.id}>
-                    {link.name} ({link.id}) [{endpoint}]
-                  </option>
-                );
-              })}
+              {model.model.links
+                .filter((l) => candidates.has(l.id))
+                .map((link) => {
+                  const endpoint = link.to_node
+                    ? `${link.from_node} → ${link.to_node}`
+                    : link.network
+                      ? `${link.from_node} → ${link.network}`
+                      : link.from_node;
+                  return (
+                    <option key={link.id} value={link.id}>
+                      {link.name} ({link.id}) [{endpoint}]
+                    </option>
+                  );
+                })}
             </optgroup>
           )}
           {model.model.networks.length > 0 && (
             <optgroup label="Networks">
-              {model.model.networks.filter(n => plan.candidates.has(n.id)).map((net) => (
-                <option key={net.id} value={net.id}>
-                  {net.name} ({net.id})
-                </option>
-              ))}
+              {model.model.networks
+                .filter((n) => candidates.has(n.id))
+                .map((net) => (
+                  <option key={net.id} value={net.id}>
+                    {net.name} ({net.id})
+                  </option>
+                ))}
             </optgroup>
           )}
         </select>
         <button
           type="button"
           className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-          disabled={blocked || !plan.candidates.has(selectedHop)}
+          disabled={blocked || !candidates.has(selectedHop)}
           onClick={handleAddHop}
         >
           + Add Hop
         </button>
       </div>
+    </>
+  );
+}
+
+export function RoutePathBuilder({
+  model,
+  draft,
+  onTarget,
+  label = "Route Path (ordered Networks / Links)",
+  yamlKey = "path",
+  value,
+  busy = false,
+  required = true,
+  onChange,
+}: RoutePathBuilderProps) {
+  const plan = planRoute(model.model, draft);
+  const blocked = busy || plan.group !== "cross" || plan.duplicate;
+  const hops = useMemo(() => parseList(value), [value]);
+  const emit = (nextHops: string[]) => onChange(nextHops.join(", "));
+
+  return (
+    <div className="arction-route-builder" data-yaml-key={yamlKey}>
+      <FieldHeader label={label} yamlKey={yamlKey} required={required} />
+
+      <p>Producer · {plan.producer.label}</p>
+      {plan.consumers.map((c, i) => (
+        <p key={i}>Consumer · {c.label}</p>
+      ))}
+      {plan.group === "local" ? (
+        <p>Intra-node communication has zero external hops and needs no InterfaceRoute.</p>
+      ) : plan.group === "unallocated" ? (
+        <p>Allocate producer and consumers before routing.</p>
+      ) : (
+        <>
+          {plan.targets.length > 1 && (
+            <label>
+              Target consumer Node
+              <select
+                value={plan.target}
+                onChange={(e) => onTarget(e.target.value)}
+                disabled={busy}
+              >
+                {plan.targets.map((t) => (
+                  <option key={t} value={t} disabled={plan.covered.has(t)}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {plan.paths.length > 1 && (
+            <label>
+              Equal shortest paths
+              <select
+                value={plan.paths.findIndex((p) => p.join(", ") === hops.join(", "))}
+                disabled={busy}
+                onChange={(e) => emit(plan.paths[Number(e.target.value)])}
+              >
+                <option value="-1" disabled>
+                  Custom path
+                </option>
+                {plan.paths.map((path, i) => (
+                  <option key={i} value={i}>
+                    {path.join(" → ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {plan.allConsumers && plan.targets.length > 1 && (
+            <p>This bus route covers all remote consumers.</p>
+          )}
+          {plan.duplicate ? (
+            <p role="alert">This consumer is already routed. Edit its existing route.</p>
+          ) : plan.vlanBlocked ? (
+            <p role="alert">
+              No VLAN-compatible path to {plan.target} with the current hops. Check port tags and
+              allowed VLANs.
+            </p>
+          ) : (
+            !plan.valid && (
+              <p role="alert">
+                {plan.paths.length ? "Path must reach" : "No reachable path to"} {plan.target}.
+              </p>
+            )
+          )}
+        </>
+      )}
+
+      <OrderedHopsEditor
+        model={model}
+        hops={hops}
+        candidates={plan.candidates}
+        blocked={blocked}
+        onEmit={emit}
+      />
+    </div>
+  );
+}
+
+export interface DiagnosticRoutePathBuilderProps {
+  model: PagesModelBundle;
+  label?: string;
+  yamlKey?: string;
+  hint?: string;
+  value: string;
+  busy?: boolean;
+  required?: boolean;
+  onChange: (nextValue: string) => void;
+}
+
+export function DiagnosticRoutePathBuilder({
+  model,
+  label = "Path (ordered Networks / Links)",
+  yamlKey = "path",
+  hint,
+  value,
+  busy = false,
+  required = true,
+  onChange,
+}: DiagnosticRoutePathBuilderProps) {
+  const hops = useMemo(() => parseList(value), [value]);
+  const candidates = useMemo(
+    () =>
+      new Set<string>([
+        ...model.model.links.map((l) => l.id),
+        ...model.model.networks.map((n) => n.id),
+      ]),
+    [model.model.links, model.model.networks],
+  );
+  const emit = (nextHops: string[]) => onChange(nextHops.join(", "));
+
+  return (
+    <div className="arction-route-builder" data-yaml-key={yamlKey}>
+      <FieldHeader label={label} yamlKey={yamlKey} required={required} />
+      <OrderedHopsEditor
+        model={model}
+        hops={hops}
+        candidates={candidates}
+        blocked={busy}
+        onEmit={emit}
+      />
+      {hint && <small className="arction-muted">{hint}</small>}
     </div>
   );
 }

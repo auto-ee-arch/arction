@@ -3,9 +3,9 @@ use crate::model::{
     Network, Node, NodeKind, Sourced,
 };
 use crate::problems::{Problem, Severity};
+use crate::topology::{ExplicitHopWalk, ShortestEdges, TopologyGraph, Vertex};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_CAN_ID: u32 = 0x1FFF_FFFF;
 
@@ -29,6 +29,44 @@ pub struct ResolvedDiagnosticRoute {
     pub traversed_links: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub translation_nodes: Vec<String>,
+}
+
+impl ResolvedDiagnosticRoute {
+    fn from_ordered(
+        tester: &str,
+        target: &str,
+        kind: DiagnosticRouteKind,
+        route_id: Option<String>,
+        ordered: OrderedPath<'_>,
+    ) -> Self {
+        Self {
+            tester: tester.to_string(),
+            target: target.to_string(),
+            kind,
+            route_id,
+            traversed_nodes: ordered.nodes.into_iter().map(str::to_string).collect(),
+            traversed_networks: ordered.networks.into_iter().map(str::to_string).collect(),
+            traversed_links: ordered.links.into_iter().map(str::to_string).collect(),
+            translation_nodes: ordered
+                .translations
+                .into_iter()
+                .map(|(n, _, _)| n.to_string())
+                .collect(),
+        }
+    }
+
+    fn unrouted(tester: &str, target: &str, route_id: Option<String>) -> Self {
+        Self {
+            tester: tester.to_string(),
+            target: target.to_string(),
+            kind: DiagnosticRouteKind::Unrouted,
+            route_id,
+            traversed_nodes: Vec::new(),
+            traversed_networks: Vec::new(),
+            traversed_links: Vec::new(),
+            translation_nodes: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -64,60 +102,31 @@ pub struct DiagnosticsEvaluation {
     pub problems: Vec<Problem>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum TransportMedium {
     Ethernet,
     Can,
     CanFd,
     Lin,
-    Other,
+    Other(String),
 }
 
 impl TransportMedium {
-    fn label(self) -> &'static str {
+    fn from_bus_protocol(proto: BusProtocol) -> Self {
+        match proto {
+            BusProtocol::Can => Self::Can,
+            BusProtocol::CanFd => Self::CanFd,
+            BusProtocol::Lin => Self::Lin,
+        }
+    }
+
+    fn label(&self) -> &str {
         match self {
             Self::Ethernet => "Ethernet/DoIP",
             Self::Can => "CAN/CAN-TP",
             Self::CanFd => "CAN-FD/CAN-TP",
             Self::Lin => "LIN",
-            Self::Other => "Other",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Vertex<'a> {
-    Node(&'a str),
-    Network(&'a str),
-}
-
-impl std::fmt::Display for Vertex<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Node(id) => write!(f, "Node '{id}'"),
-            Self::Network(id) => write!(f, "Network '{id}'"),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct DiagEdge<'a> {
-    link_id: &'a str,
-    network_id: Option<&'a str>,
-    from: Vertex<'a>,
-    to: Vertex<'a>,
-    weight: usize,
-    medium: TransportMedium,
-}
-
-impl<'a> DiagEdge<'a> {
-    fn other(&self, v: Vertex<'a>) -> Option<Vertex<'a>> {
-        if self.from == v {
-            Some(self.to)
-        } else if self.to == v {
-            Some(self.from)
-        } else {
-            None
+            Self::Other(tech) => tech.as_str(),
         }
     }
 }
@@ -143,41 +152,31 @@ enum ExplicitDiagOutcome<'a> {
 }
 
 struct DiagTopology<'a> {
-    network_ids: BTreeSet<&'a str>,
-    link_ids: BTreeSet<&'a str>,
-    edges: Vec<DiagEdge<'a>>,
-    adj: BTreeMap<Vertex<'a>, Vec<usize>>,
-    edge_by_link: BTreeMap<&'a str, usize>,
+    graph: TopologyGraph<'a>,
+    edge_media: Vec<Option<TransportMedium>>,
 }
 
-fn classify_tech(tech: &str) -> TransportMedium {
+fn classify_tech(tech: &str) -> Option<TransportMedium> {
     let lower = tech.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
     if is_ethernet(&lower) {
-        TransportMedium::Ethernet
-    } else if matches!(lower.as_str(), "can_fd" | "canfd" | "can-fd") {
-        TransportMedium::CanFd
-    } else if lower == "can" {
-        TransportMedium::Can
-    } else if lower == "lin" {
-        TransportMedium::Lin
+        Some(TransportMedium::Ethernet)
+    } else if let Some(proto) = BusProtocol::from_technology(&lower) {
+        Some(TransportMedium::from_bus_protocol(proto))
     } else {
-        TransportMedium::Other
+        Some(TransportMedium::Other(lower))
     }
 }
 
-fn classify_network(net: &Network) -> TransportMedium {
+fn classify_network(net: &Network) -> Option<TransportMedium> {
     if net.is_ethernet() {
-        return TransportMedium::Ethernet;
+        return Some(TransportMedium::Ethernet);
     }
     match net.bus_protocol() {
-        Some(BusProtocol::Can) => TransportMedium::Can,
-        Some(BusProtocol::CanFd) => TransportMedium::CanFd,
-        Some(BusProtocol::Lin) => TransportMedium::Lin,
-        None => net
-            .technology
-            .as_deref()
-            .map(classify_tech)
-            .unwrap_or(TransportMedium::Other),
+        Some(proto) => Some(TransportMedium::from_bus_protocol(proto)),
+        None => net.technology.as_deref().and_then(classify_tech),
     }
 }
 
@@ -185,7 +184,7 @@ fn classify_link(
     link: &Link,
     net_opt: Option<&Network>,
     nodes_by_id: &BTreeMap<&str, &Sourced<Node>>,
-) -> TransportMedium {
+) -> Option<TransportMedium> {
     if let Some(net) = net_opt {
         return classify_network(net);
     }
@@ -199,14 +198,18 @@ fn classify_link(
             .and_then(|p| p.technology.as_deref())
     };
     if let Some(tech) = port_tech(&link.from_node, link.from_port.as_deref()) {
-        return classify_tech(tech);
+        if let Some(med) = classify_tech(tech) {
+            return Some(med);
+        }
     }
     if let Some(to_node) = link.to_node.as_deref() {
         if let Some(tech) = port_tech(to_node, link.to_port.as_deref()) {
-            return classify_tech(tech);
+            if let Some(med) = classify_tech(tech) {
+                return Some(med);
+            }
         }
     }
-    TransportMedium::Other
+    None
 }
 
 impl<'a> DiagTopology<'a> {
@@ -215,81 +218,31 @@ impl<'a> DiagTopology<'a> {
         nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
         networks_by_id: &BTreeMap<&'a str, &'a Sourced<Network>>,
     ) -> Self {
-        let network_ids: BTreeSet<&str> = networks_by_id.keys().copied().collect();
-        let link_ids: BTreeSet<&str> = project.links.iter().map(|s| s.item.id.as_str()).collect();
-        let port_networks = project.port_networks();
-
-        let mut edges = Vec::new();
-        let mut adj: BTreeMap<Vertex<'a>, Vec<usize>> = BTreeMap::new();
-        let mut edge_by_link: BTreeMap<&'a str, usize> = BTreeMap::new();
-
-        for s in &project.links {
-            let link = &s.item;
-            if edge_by_link.contains_key(link.id.as_str()) {
-                continue;
-            }
-            if !nodes_by_id.contains_key(link.from_node.as_str()) {
-                continue;
-            }
-            let edge = if let Some(to_node) = link.to_node.as_deref() {
-                if !nodes_by_id.contains_key(to_node) || to_node == link.from_node.as_str() {
-                    continue;
-                }
-                let net_opt = port_networks
-                    .effective(link)
-                    .filter(|n| network_ids.contains(*n));
-                let net_ref = net_opt.and_then(|id| networks_by_id.get(id).map(|s| &s.item));
-                DiagEdge {
-                    link_id: link.id.as_str(),
-                    network_id: net_opt,
-                    from: Vertex::Node(link.from_node.as_str()),
-                    to: Vertex::Node(to_node),
-                    weight: 2,
-                    medium: classify_link(link, net_ref, nodes_by_id),
-                }
-            } else if let Some(net) = link.network.as_deref() {
-                let Some(net_sourced) = networks_by_id.get(net) else {
-                    continue;
-                };
-                DiagEdge {
-                    link_id: link.id.as_str(),
-                    network_id: Some(net),
-                    from: Vertex::Node(link.from_node.as_str()),
-                    to: Vertex::Network(net),
-                    weight: 1,
-                    medium: classify_network(&net_sourced.item),
-                }
-            } else {
-                continue;
-            };
-
-            let idx = edges.len();
-            adj.entry(edge.from).or_default().push(idx);
-            adj.entry(edge.to).or_default().push(idx);
-            edge_by_link.insert(edge.link_id, idx);
-            edges.push(edge);
-        }
-
-        Self {
-            network_ids,
-            link_ids,
-            edges,
-            adj,
-            edge_by_link,
-        }
-    }
-
-    fn attachment_links(&self, node_id: &'a str, network_id: &'a str) -> Vec<usize> {
-        let Some(indices) = self.adj.get(&Vertex::Node(node_id)) else {
-            return Vec::new();
-        };
-        indices
+        let graph = TopologyGraph::build(project);
+        let links_by_id: BTreeMap<&str, &Link> = project
+            .links
             .iter()
-            .copied()
-            .filter(|&idx| {
-                self.edges[idx].other(Vertex::Node(node_id)) == Some(Vertex::Network(network_id))
+            .map(|s| (s.item.id.as_str(), &s.item))
+            .collect();
+
+        let edge_media = graph
+            .edges
+            .iter()
+            .map(|edge| {
+                let net_id = edge.network_id.or(match (edge.from, edge.to) {
+                    (Vertex::Network(net), _) | (_, Vertex::Network(net)) => Some(net),
+                    _ => None,
+                });
+                let net_ref = net_id.and_then(|id| networks_by_id.get(id).map(|s| &s.item));
+                if let Some(link) = links_by_id.get(edge.link_id) {
+                    classify_link(link, net_ref, nodes_by_id)
+                } else {
+                    net_ref.and_then(classify_network)
+                }
             })
-            .collect()
+            .collect();
+
+        Self { graph, edge_media }
     }
 
     fn build_ordered_path(&self, start_node: &'a str, edge_indices: &[usize]) -> OrderedPath<'a> {
@@ -303,11 +256,14 @@ impl<'a> DiagTopology<'a> {
         let mut prev_medium_at_node: Option<TransportMedium> = None;
 
         for &idx in edge_indices {
-            let edge = &self.edges[idx];
+            let edge = &self.graph.edges[idx];
+            let edge_medium = self.edge_media[idx].as_ref();
             if let Vertex::Node(node_id) = cur {
-                if let Some(in_medium) = prev_medium_at_node {
-                    if in_medium != edge.medium {
-                        translations.push((node_id, in_medium, edge.medium));
+                if let (Some(in_medium), Some(out_medium)) =
+                    (prev_medium_at_node.as_ref(), edge_medium)
+                {
+                    if in_medium != out_medium {
+                        translations.push((node_id, in_medium.clone(), out_medium.clone()));
                     }
                 }
             }
@@ -323,13 +279,17 @@ impl<'a> DiagTopology<'a> {
             match next {
                 Vertex::Node(node_id) => {
                     nodes.push(node_id);
-                    prev_medium_at_node = Some(edge.medium);
+                    if let Some(med) = edge_medium {
+                        prev_medium_at_node = Some(med.clone());
+                    }
                 }
                 Vertex::Network(net_id) => {
                     if seen_nets.insert(net_id) {
                         networks.push(net_id);
                     }
-                    prev_medium_at_node = None;
+                    if let Some(med) = edge_medium {
+                        prev_medium_at_node = Some(med.clone());
+                    }
                 }
             }
             cur = next;
@@ -344,72 +304,12 @@ impl<'a> DiagTopology<'a> {
     }
 
     fn shortest_path(&self, from_node: &'a str, to_node: &'a str) -> ShortestDiagPath<'a> {
-        let start = Vertex::Node(from_node);
-        let goal = Vertex::Node(to_node);
-
-        let mut dist: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
-        let mut path_count: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
-        let mut parent: BTreeMap<Vertex<'a>, (Vertex<'a>, usize)> = BTreeMap::new();
-        let mut heap: BinaryHeap<Reverse<(usize, Vertex<'a>)>> = BinaryHeap::new();
-
-        dist.insert(start, 0);
-        path_count.insert(start, 1);
-        heap.push(Reverse((0, start)));
-
-        while let Some(Reverse((d, u))) = heap.pop() {
-            if dist.get(&u).copied().unwrap_or(usize::MAX) != d {
-                continue;
+        match self.graph.shortest_path_edges(from_node, to_node, |_| true).1 {
+            ShortestEdges::Unreachable => ShortestDiagPath::Unreachable,
+            ShortestEdges::Ambiguous => ShortestDiagPath::Ambiguous,
+            ShortestEdges::Unique(edges) => {
+                ShortestDiagPath::Unique(self.build_ordered_path(from_node, &edges))
             }
-            if let Some(&goal_dist) = dist.get(&goal) {
-                if d >= goal_dist {
-                    continue;
-                }
-            }
-            let count_u = path_count[&u];
-            if let Some(edge_indices) = self.adj.get(&u) {
-                for &edge_idx in edge_indices {
-                    let edge = &self.edges[edge_idx];
-                    let Some(v) = edge.other(u) else {
-                        continue;
-                    };
-                    let next_d = d + edge.weight;
-                    match dist.get(&v) {
-                        None => {
-                            dist.insert(v, next_d);
-                            path_count.insert(v, count_u);
-                            parent.insert(v, (u, edge_idx));
-                            heap.push(Reverse((next_d, v)));
-                        }
-                        Some(&existing_d) if next_d < existing_d => {
-                            dist.insert(v, next_d);
-                            path_count.insert(v, count_u);
-                            parent.insert(v, (u, edge_idx));
-                            heap.push(Reverse((next_d, v)));
-                        }
-                        Some(&existing_d) if existing_d == next_d => {
-                            let entry = path_count.entry(v).or_insert(0);
-                            *entry = (*entry + count_u).min(2);
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-        }
-
-        match path_count.get(&goal).copied().unwrap_or(0) {
-            0 => ShortestDiagPath::Unreachable,
-            1 => {
-                let mut rev_edges = Vec::new();
-                let mut cur = goal;
-                while cur != start {
-                    let (prev, edge_idx) = parent[&cur];
-                    rev_edges.push(edge_idx);
-                    cur = prev;
-                }
-                rev_edges.reverse();
-                ShortestDiagPath::Unique(self.build_ordered_path(from_node, &rev_edges))
-            }
-            _ => ShortestDiagPath::Ambiguous,
         }
     }
 
@@ -426,83 +326,20 @@ impl<'a> DiagTopology<'a> {
             ));
         }
 
-        for hop in &route.path {
-            if !self.network_ids.contains(hop.as_str()) && !self.link_ids.contains(hop.as_str()) {
-                return ExplicitDiagOutcome::SkippedDangling;
-            }
-        }
-
-        let mut current = Vertex::Node(tester_node);
-        let mut last_edge_network: Option<&'a str> = None;
-        let mut used_links: BTreeSet<&'a str> = BTreeSet::new();
-        let mut ordered_edges: Vec<usize> = Vec::new();
-
-        for hop in &route.path {
-            let hop_str = hop.as_str();
-            if let Some(&link_id) = self.link_ids.get(hop_str) {
-                let Some(&edge_idx) = self.edge_by_link.get(link_id) else {
-                    return ExplicitDiagOutcome::SkippedDangling;
-                };
-                if !used_links.insert(link_id) {
-                    return ExplicitDiagOutcome::Invalid(format!(
-                        "explicit DiagnosticRoute '{}' repeats Link '{}' along its path",
-                        route.id, link_id
-                    ));
-                }
-                let edge = &self.edges[edge_idx];
-                let Some(next) = edge.other(current) else {
-                    return ExplicitDiagOutcome::Invalid(format!(
-                        "hop Link '{}' in DiagnosticRoute '{}' is not connected to {}",
-                        link_id, route.id, current
-                    ));
-                };
-                ordered_edges.push(edge_idx);
-                last_edge_network = edge.network_id;
-                current = next;
-            } else if let Some(&net_id) = self.network_ids.get(hop_str) {
-                match current {
-                    Vertex::Network(cur_net) if cur_net == net_id => {}
-                    Vertex::Node(_) if last_edge_network == Some(net_id) => {
-                        last_edge_network = None;
-                    }
-                    Vertex::Node(cur_node) => {
-                        let attach = self.attachment_links(cur_node, net_id);
-                        match attach.as_slice() {
-                            [edge_idx] => {
-                                let edge = &self.edges[*edge_idx];
-                                if !used_links.insert(edge.link_id) {
-                                    return ExplicitDiagOutcome::Invalid(format!(
-                                        "explicit DiagnosticRoute '{}' repeats Link '{}' along its path",
-                                        route.id, edge.link_id
-                                    ));
-                                }
-                                ordered_edges.push(*edge_idx);
-                                last_edge_network = None;
-                                current = Vertex::Network(net_id);
-                            }
-                            [] => {
-                                return ExplicitDiagOutcome::Invalid(format!(
-                                    "hop Network '{}' in DiagnosticRoute '{}' is not directly connected to Node '{}'",
-                                    net_id, route.id, cur_node
-                                ));
-                            }
-                            _ => {
-                                return ExplicitDiagOutcome::Invalid(format!(
-                                    "Node '{}' has multiple parallel Links to Network '{}'; specify the Link explicitly in DiagnosticRoute '{}'",
-                                    cur_node, net_id, route.id
-                                ));
-                            }
-                        }
-                    }
-                    Vertex::Network(cur_net) => {
-                        return ExplicitDiagOutcome::Invalid(format!(
-                            "hop Network '{}' in DiagnosticRoute '{}' is not directly connected to Network '{}' without gateway Links",
-                            net_id, route.id, cur_net
-                        ));
-                    }
-                }
-            }
-        }
+        let (current, mut ordered_edges, mut used_links, mut visited_vertices) = match self
+            .graph
+            .walk_explicit_hops("DiagnosticRoute", &route.id, tester_node, &route.path, true)
+        {
+            ExplicitHopWalk::Reached {
+                end,
+                ordered_edges,
+                used_links,
+                visited_vertices,
+                ..
+            } => (end, ordered_edges, used_links, visited_vertices),
+            ExplicitHopWalk::Invalid(msg) => return ExplicitDiagOutcome::Invalid(msg),
+            ExplicitHopWalk::SkippedDangling => return ExplicitDiagOutcome::SkippedDangling,
+        };
 
         match current {
             Vertex::Node(end_node) if end_node == target_node => {
@@ -513,30 +350,29 @@ impl<'a> DiagTopology<'a> {
                 route.id, end_node, target_node
             )),
             Vertex::Network(net_id) => {
-                let attach = self.attachment_links(target_node, net_id);
-                match attach.as_slice() {
-                    [edge_idx] => {
-                        let edge = &self.edges[*edge_idx];
-                        if !used_links.insert(edge.link_id) {
-                            return ExplicitDiagOutcome::Invalid(format!(
-                                "explicit DiagnosticRoute '{}' repeats Link '{}' along its path",
-                                route.id, edge.link_id
-                            ));
-                        }
-                        ordered_edges.push(*edge_idx);
-                        ExplicitDiagOutcome::Valid(
-                            self.build_ordered_path(tester_node, &ordered_edges),
-                        )
-                    }
-                    [] => ExplicitDiagOutcome::Invalid(format!(
+                let edge_idx = match self.graph.resolve_unique_attachment(
+                    "DiagnosticRoute",
+                    &route.id,
+                    target_node,
+                    net_id,
+                    &mut used_links,
+                    format!(
                         "DiagnosticRoute '{}' ends at Network '{}' which is not connected to target Node '{}'",
                         route.id, net_id, target_node
-                    )),
-                    _ => ExplicitDiagOutcome::Invalid(format!(
-                        "target Node '{}' has multiple parallel Links to Network '{}'; specify the Link explicitly in DiagnosticRoute '{}'",
-                        target_node, net_id, route.id
-                    )),
+                    ),
+                ) {
+                    Ok(idx) => idx,
+                    Err(msg) => return ExplicitDiagOutcome::Invalid(msg),
+                };
+                let next = Vertex::Node(target_node);
+                if !visited_vertices.insert(next) {
+                    return ExplicitDiagOutcome::Invalid(format!(
+                        "explicit DiagnosticRoute '{}' revisits {} along a cyclic path",
+                        route.id, next
+                    ));
                 }
+                ordered_edges.push(edge_idx);
+                ExplicitDiagOutcome::Valid(self.build_ordered_path(tester_node, &ordered_edges))
             }
         }
     }
@@ -597,60 +433,48 @@ fn validate_string_catalog(
     }
 }
 
-pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
-    let mut problems = Vec::new();
-
-    if !project.manifest.supports_v2_packing() {
-        for node in &project.nodes {
-            if node.item.diagnostics.is_some() {
-                push_error(
-                    &mut problems,
-                    &node.file,
-                    node.span.map(|s| s.start_line),
-                    &node.item.id,
-                    "requires_schema_v2",
-                    format!(
-                        "Node '{}' diagnostics block requires schema_version: 2",
-                        node.item.id
-                    ),
-                );
-            }
-        }
-        for route in &project.diagnostic_routes {
+fn check_v2_gate(project: &LoadedProject, problems: &mut Vec<Problem>) -> bool {
+    if project.manifest.supports_v2_packing() {
+        return true;
+    }
+    for node in &project.nodes {
+        if node.item.diagnostics.is_some() {
             push_error(
-                &mut problems,
-                &route.file,
-                route.span.map(|s| s.start_line),
-                &route.item.id,
+                problems,
+                &node.file,
+                node.span.map(|s| s.start_line),
+                &node.item.id,
                 "requires_schema_v2",
                 format!(
-                    "DiagnosticRoute '{}' requires schema_version: 2",
-                    route.item.id
+                    "Node '{}' diagnostics block requires schema_version: 2",
+                    node.item.id
                 ),
             );
         }
-        return DiagnosticsEvaluation {
-            routes: Vec::new(),
-            derived_can_rows: Vec::new(),
-            problems,
-        };
     }
+    for route in &project.diagnostic_routes {
+        push_error(
+            problems,
+            &route.file,
+            route.span.map(|s| s.start_line),
+            &route.item.id,
+            "requires_schema_v2",
+            format!(
+                "DiagnosticRoute '{}' requires schema_version: 2",
+                route.item.id
+            ),
+        );
+    }
+    false
+}
 
-    let nodes_by_id: BTreeMap<&str, &Sourced<Node>> = project
-        .nodes
-        .iter()
-        .map(|s| (s.item.id.as_str(), s))
-        .collect();
-    let networks_by_id: BTreeMap<&str, &Sourced<Network>> = project
-        .networks
-        .iter()
-        .map(|s| (s.item.id.as_str(), s))
-        .collect();
-
-    // 1. Validate per-Node diagnostics config and DoIP logical address global uniqueness.
-    let mut doip_addresses: BTreeMap<u16, Vec<&Sourced<Node>>> = BTreeMap::new();
-    let mut testers: Vec<&Sourced<Node>> = Vec::new();
-    let mut targets: Vec<&Sourced<Node>> = Vec::new();
+fn validate_node_diagnostics<'a>(
+    project: &'a LoadedProject,
+    problems: &mut Vec<Problem>,
+) -> (Vec<&'a Sourced<Node>>, Vec<&'a Sourced<Node>>) {
+    let mut doip_addresses: BTreeMap<u16, Vec<&'a Sourced<Node>>> = BTreeMap::new();
+    let mut testers: Vec<&'a Sourced<Node>> = Vec::new();
+    let mut targets: Vec<&'a Sourced<Node>> = Vec::new();
 
     for node in &project.nodes {
         let Some(diag) = node.item.diagnostics.as_ref() else {
@@ -661,14 +485,15 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         if diag.role == DiagnosticRole::Tester {
             if node.item.kind != NodeKind::Ecu {
                 push_error(
-                    &mut problems,
+                    problems,
                     &node.file,
                     line,
                     &node.item.id,
                     "invalid_diagnostics_config",
                     format!(
-                        "Diagnostic Tester Node '{}' must have kind 'ecu' (got '{:?}')",
-                        node.item.id, node.item.kind
+                        "Diagnostic Tester Node '{}' must have kind 'ecu' (got '{}')",
+                        node.item.id,
+                        node.item.kind.as_str()
                     ),
                 );
             } else {
@@ -687,7 +512,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                 &doip.routing_activation,
                 "doip.routing_activation",
                 node,
-                &mut problems,
+                problems,
             );
         }
 
@@ -707,7 +532,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
 
             if present.is_empty() {
                 push_error(
-                    &mut problems,
+                    problems,
                     &node.file,
                     line,
                     &node.item.id,
@@ -721,7 +546,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                 && (cantp.physical_request_id.is_none() || cantp.response_id.is_none())
             {
                 push_error(
-                    &mut problems,
+                    problems,
                     &node.file,
                     line,
                     &node.item.id,
@@ -737,7 +562,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             for (kind, id) in present {
                 if id > MAX_CAN_ID {
                     push_error(
-                        &mut problems,
+                        problems,
                         &node.file,
                         line,
                         &node.item.id,
@@ -751,7 +576,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                 }
                 if let Some(prev_kind) = seen_local.insert(id, kind) {
                     push_error(
-                        &mut problems,
+                        problems,
                         &node.file,
                         line,
                         &node.item.id,
@@ -768,14 +593,9 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         }
 
         if let Some(uds) = diag.uds.as_ref() {
-            validate_string_catalog(&uds.services, "uds.services", node, &mut problems);
-            validate_string_catalog(&uds.sessions, "uds.sessions", node, &mut problems);
-            validate_string_catalog(
-                &uds.security_levels,
-                "uds.security_levels",
-                node,
-                &mut problems,
-            );
+            validate_string_catalog(&uds.services, "uds.services", node, problems);
+            validate_string_catalog(&uds.sessions, "uds.sessions", node, problems);
+            validate_string_catalog(&uds.security_levels, "uds.security_levels", node, problems);
         }
     }
 
@@ -784,7 +604,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             let first_id = &holders[0].item.id;
             for dup in &holders[1..] {
                 push_error(
-                    &mut problems,
+                    problems,
                     &dup.file,
                     dup.span.map(|s| s.start_line),
                     &dup.item.id,
@@ -798,8 +618,17 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         }
     }
 
-    // 2. Validate DiagnosticRoute declarations and index by (tester, target).
-    let mut explicit_by_pair: BTreeMap<(&str, &str), Vec<&Sourced<DiagnosticRoute>>> =
+    testers.sort_by(|a, b| a.item.id.cmp(&b.item.id));
+    targets.sort_by(|a, b| a.item.id.cmp(&b.item.id));
+    (testers, targets)
+}
+
+fn index_explicit_routes<'a>(
+    project: &'a LoadedProject,
+    nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
+    problems: &mut Vec<Problem>,
+) -> BTreeMap<(&'a str, &'a str), Vec<&'a Sourced<DiagnosticRoute>>> {
+    let mut explicit_by_pair: BTreeMap<(&'a str, &'a str), Vec<&'a Sourced<DiagnosticRoute>>> =
         BTreeMap::new();
     for route in &project.diagnostic_routes {
         let r = &route.item;
@@ -809,7 +638,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         if r.tester == r.target {
             endpoints_ok = false;
             push_error(
-                &mut problems,
+                problems,
                 &route.file,
                 line,
                 &r.id,
@@ -830,7 +659,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             if !is_tester {
                 endpoints_ok = false;
                 push_error(
-                    &mut problems,
+                    problems,
                     &route.file,
                     line,
                     &r.id,
@@ -853,7 +682,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             if !is_target {
                 endpoints_ok = false;
                 push_error(
-                    &mut problems,
+                    problems,
                     &route.file,
                     line,
                     &r.id,
@@ -881,7 +710,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             let first_id = &group[0].item.id;
             for dup in &group[1..] {
                 push_error(
-                    &mut problems,
+                    problems,
                     &dup.file,
                     dup.span.map(|s| s.start_line),
                     &dup.item.id,
@@ -895,121 +724,99 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         }
     }
 
-    // 3. Resolve Tester -> target diagnostic paths and check protocol-translation hops.
-    let topology = DiagTopology::build(project, &nodes_by_id, &networks_by_id);
+    explicit_by_pair
+}
+
+fn check_translations<'a>(
+    tester_id: &'a str,
+    target_id: &'a str,
+    ordered: &OrderedPath<'a>,
+    nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
+    reported_translation_errors: &mut BTreeSet<(&'a str, &'a str, &'a str)>,
+    problems: &mut Vec<Problem>,
+) {
+    for (hop_node_id, in_med, out_med) in &ordered.translations {
+        let hop_node_id = *hop_node_id;
+        let Some(hop_node) = nodes_by_id.get(hop_node_id) else {
+            continue;
+        };
+        let ok_role = hop_node
+            .item
+            .diagnostics
+            .as_ref()
+            .is_some_and(|d| matches!(d.role, DiagnosticRole::Gateway | DiagnosticRole::Edge));
+        if !ok_role && reported_translation_errors.insert((tester_id, target_id, hop_node_id)) {
+            push_error(
+                problems,
+                &hop_node.file,
+                hop_node.span.map(|s| s.start_line),
+                hop_node_id,
+                "invalid_diagnostic_translation_hop",
+                format!(
+                    "Diagnostic path from Tester '{tester_id}' to target Node '{target_id}' performs protocol translation ({} -> {}) at Node '{hop_node_id}', which does not have Diagnostic Role 'gateway' or 'edge'",
+                    in_med.label(),
+                    out_med.label()
+                ),
+            );
+        }
+    }
+}
+
+fn resolve_diagnostic_routes<'a>(
+    project: &'a LoadedProject,
+    testers: &[&'a Sourced<Node>],
+    targets: &[&'a Sourced<Node>],
+    explicit_by_pair: &BTreeMap<(&'a str, &'a str), Vec<&'a Sourced<DiagnosticRoute>>>,
+    nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
+    networks_by_id: &BTreeMap<&'a str, &'a Sourced<Network>>,
+    problems: &mut Vec<Problem>,
+) -> Vec<ResolvedDiagnosticRoute> {
+    let topology = DiagTopology::build(project, nodes_by_id, networks_by_id);
     let mut resolved_routes = Vec::new();
     let mut reported_translation_errors: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
 
-    fn check_translations<'a>(
-        tester_id: &'a str,
-        target_id: &'a str,
-        ordered: &OrderedPath<'a>,
-        nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
-        reported_translation_errors: &mut BTreeSet<(&'a str, &'a str, &'a str)>,
-        problems: &mut Vec<Problem>,
-    ) {
-        for &(hop_node_id, in_med, out_med) in &ordered.translations {
-            let Some(hop_node) = nodes_by_id.get(hop_node_id) else {
-                continue;
-            };
-            let ok_role = hop_node.item.diagnostics.as_ref().is_some_and(|d| {
-                matches!(d.role, DiagnosticRole::Gateway | DiagnosticRole::Edge)
-            });
-            if !ok_role && reported_translation_errors.insert((tester_id, target_id, hop_node_id)) {
-                push_error(
-                    problems,
-                    &hop_node.file,
-                    hop_node.span.map(|s| s.start_line),
-                    hop_node_id,
-                    "invalid_diagnostic_translation_hop",
-                    format!(
-                        "Diagnostic path from Tester '{tester_id}' to target Node '{target_id}' performs protocol translation ({} -> {}) at Node '{hop_node_id}', which does not have Diagnostic Role 'gateway' or 'edge'",
-                        in_med.label(),
-                        out_med.label()
-                    ),
-                );
-            }
-        }
-    }
-
-    // Sort testers and targets by ID for deterministic output.
-    testers.sort_by(|a, b| a.item.id.cmp(&b.item.id));
-    targets.sort_by(|a, b| a.item.id.cmp(&b.item.id));
-
-    for tester in &testers {
+    for tester in testers {
         let tester_id = tester.item.id.as_str();
-        for target in &targets {
+        for target in targets {
             let target_id = target.item.id.as_str();
             if let Some(explicit_list) = explicit_by_pair.get(&(tester_id, target_id)) {
                 let first = explicit_list[0];
+                let route_id = Some(first.item.id.clone());
                 match topology.validate_explicit_route(&first.item, tester_id, target_id) {
                     ExplicitDiagOutcome::Valid(ordered) => {
                         check_translations(
                             tester_id,
                             target_id,
                             &ordered,
-                            &nodes_by_id,
+                            nodes_by_id,
                             &mut reported_translation_errors,
-                            &mut problems,
+                            problems,
                         );
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Explicit,
-                            route_id: Some(first.item.id.clone()),
-                            traversed_nodes: ordered
-                                .nodes
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            traversed_networks: ordered
-                                .networks
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            traversed_links: ordered
-                                .links
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            translation_nodes: ordered
-                                .translations
-                                .into_iter()
-                                .map(|(n, _, _)| n.to_string())
-                                .collect(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::from_ordered(
+                            tester_id,
+                            target_id,
+                            DiagnosticRouteKind::Explicit,
+                            route_id,
+                            ordered,
+                        ));
                     }
                     ExplicitDiagOutcome::Invalid(msg) => {
                         push_error(
-                            &mut problems,
+                            problems,
                             &first.file,
                             first.span.map(|s| s.start_line),
                             &first.item.id,
                             "invalid_diagnostic_route",
                             msg,
                         );
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Unrouted,
-                            route_id: Some(first.item.id.clone()),
-                            traversed_nodes: Vec::new(),
-                            traversed_networks: Vec::new(),
-                            traversed_links: Vec::new(),
-                            translation_nodes: Vec::new(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::unrouted(
+                            tester_id, target_id, route_id,
+                        ));
                     }
                     ExplicitDiagOutcome::SkippedDangling => {
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Unrouted,
-                            route_id: Some(first.item.id.clone()),
-                            traversed_nodes: Vec::new(),
-                            traversed_networks: Vec::new(),
-                            traversed_links: Vec::new(),
-                            translation_nodes: Vec::new(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::unrouted(
+                            tester_id, target_id, route_id,
+                        ));
                     }
                 }
             } else {
@@ -1019,40 +826,21 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                             tester_id,
                             target_id,
                             &ordered,
-                            &nodes_by_id,
+                            nodes_by_id,
                             &mut reported_translation_errors,
-                            &mut problems,
+                            problems,
                         );
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Inferred,
-                            route_id: None,
-                            traversed_nodes: ordered
-                                .nodes
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            traversed_networks: ordered
-                                .networks
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            traversed_links: ordered
-                                .links
-                                .into_iter()
-                                .map(str::to_string)
-                                .collect(),
-                            translation_nodes: ordered
-                                .translations
-                                .into_iter()
-                                .map(|(n, _, _)| n.to_string())
-                                .collect(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::from_ordered(
+                            tester_id,
+                            target_id,
+                            DiagnosticRouteKind::Inferred,
+                            None,
+                            ordered,
+                        ));
                     }
                     ShortestDiagPath::Ambiguous => {
                         push_error(
-                            &mut problems,
+                            problems,
                             &target.file,
                             target.span.map(|s| s.start_line),
                             target_id,
@@ -1061,20 +849,13 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                                 "Diagnostic path from Tester '{tester_id}' to target Node '{target_id}' has multiple equal shortest paths; declare an explicit DiagnosticRoute in allocations/"
                             ),
                         );
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Unrouted,
-                            route_id: None,
-                            traversed_nodes: Vec::new(),
-                            traversed_networks: Vec::new(),
-                            traversed_links: Vec::new(),
-                            translation_nodes: Vec::new(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::unrouted(
+                            tester_id, target_id, None,
+                        ));
                     }
                     ShortestDiagPath::Unreachable => {
                         push_error(
-                            &mut problems,
+                            problems,
                             &target.file,
                             target.span.map(|s| s.start_line),
                             target_id,
@@ -1083,23 +864,27 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                                 "Diagnostic target Node '{target_id}' is unreachable from Tester '{tester_id}'"
                             ),
                         );
-                        resolved_routes.push(ResolvedDiagnosticRoute {
-                            tester: tester_id.to_string(),
-                            target: target_id.to_string(),
-                            kind: DiagnosticRouteKind::Unrouted,
-                            route_id: None,
-                            traversed_nodes: Vec::new(),
-                            traversed_networks: Vec::new(),
-                            traversed_links: Vec::new(),
-                            translation_nodes: Vec::new(),
-                        });
+                        resolved_routes.push(ResolvedDiagnosticRoute::unrouted(
+                            tester_id, target_id, None,
+                        ));
                     }
                 }
             }
         }
     }
 
-    // 4. Derive UDS CAN-TP rows and validate CAN-ID collisions against authored Frames and peer CAN-TP IDs.
+    resolved_routes
+}
+
+fn derive_and_validate_cantp_rows<'a>(
+    project: &'a LoadedProject,
+    testers: &[&'a Sourced<Node>],
+    targets: &[&'a Sourced<Node>],
+    resolved_routes: &[ResolvedDiagnosticRoute],
+    nodes_by_id: &BTreeMap<&'a str, &'a Sourced<Node>>,
+    networks_by_id: &BTreeMap<&'a str, &'a Sourced<Network>>,
+    problems: &mut Vec<Problem>,
+) -> Vec<DerivedDiagnosticCanRow> {
     let mut node_attached_can_nets: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for s in &project.links {
         let link = &s.item;
@@ -1126,16 +911,20 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         }
     }
 
-    let mut routed_can_nets_by_target: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for route in &resolved_routes {
+    let mut routed_can_nets_by_node: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for route in resolved_routes {
         for net_id in &route.traversed_networks {
             if let Some(net) = networks_by_id.get(net_id.as_str()) {
                 if matches!(
                     net.item.bus_protocol(),
                     Some(BusProtocol::Can | BusProtocol::CanFd)
                 ) {
-                    routed_can_nets_by_target
+                    routed_can_nets_by_node
                         .entry(route.target.as_str())
+                        .or_default()
+                        .insert(net.item.id.as_str());
+                    routed_can_nets_by_node
+                        .entry(route.tester.as_str())
                         .or_default()
                         .insert(net.item.id.as_str());
                 }
@@ -1144,8 +933,8 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
     }
 
     let mut derived_can_rows = Vec::new();
-    for target in &targets {
-        let Some(cantp) = target
+    for diag_node in testers.iter().chain(targets.iter()) {
+        let Some(cantp) = diag_node
             .item
             .diagnostics
             .as_ref()
@@ -1153,13 +942,12 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         else {
             continue;
         };
-        let target_id = target.item.id.as_str();
+        let node_id = diag_node.item.id.as_str();
         let attached = node_attached_can_nets
-            .get(target_id)
+            .get(node_id)
             .cloned()
             .unwrap_or_default();
-        let routed = routed_can_nets_by_target.get(target_id);
-        let active_nets: BTreeSet<&str> = match routed {
+        let active_nets: BTreeSet<&str> = match routed_can_nets_by_node.get(node_id) {
             Some(r) => {
                 let inter: BTreeSet<&str> = attached.intersection(r).copied().collect();
                 if inter.is_empty() {
@@ -1182,7 +970,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
             ] {
                 if let Some(can_id) = id_opt.filter(|&id| id <= MAX_CAN_ID) {
                     derived_can_rows.push(DerivedDiagnosticCanRow {
-                        node_id: target_id.to_string(),
+                        node_id: node_id.to_string(),
                         network_id: net_id.to_string(),
                         kind,
                         can_id,
@@ -1223,7 +1011,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         if let Some(frames) = frame_ids_by_net_can.get(&(row.network_id.as_str(), row.can_id)) {
             if let Some(node) = nodes_by_id.get(row.node_id.as_str()) {
                 push_error(
-                    &mut problems,
+                    problems,
                     &node.file,
                     node.span.map(|s| s.start_line),
                     &row.node_id,
@@ -1251,18 +1039,15 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
     }
 
     for ((net_id, can_id), group) in rows_by_net_can {
-        if group.len() <= 1 {
-            continue;
-        }
-        let all_functional = group
-            .iter()
-            .all(|r| r.kind == DiagnosticCanIdKind::FunctionalRequest);
-        if all_functional {
+        if group.len() <= 1
+            || group
+                .iter()
+                .all(|r| r.kind == DiagnosticCanIdKind::FunctionalRequest)
+        {
             continue;
         }
         let distinct_nodes: BTreeSet<&str> = group.iter().map(|r| r.node_id.as_str()).collect();
         if distinct_nodes.len() <= 1 {
-            // Intra-node collision was already reported above.
             continue;
         }
         for row in &group {
@@ -1273,7 +1058,7 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
                 .collect();
             if let Some(node) = nodes_by_id.get(row.node_id.as_str()) {
                 push_error(
-                    &mut problems,
+                    problems,
                     &node.file,
                     node.span.map(|s| s.start_line),
                     &row.node_id,
@@ -1291,8 +1076,53 @@ pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
         }
     }
 
+    derived_can_rows
+}
+
+pub fn evaluate_diagnostics(project: &LoadedProject) -> DiagnosticsEvaluation {
+    let mut problems = Vec::new();
+    if !check_v2_gate(project, &mut problems) {
+        return DiagnosticsEvaluation {
+            routes: Vec::new(),
+            derived_can_rows: Vec::new(),
+            problems,
+        };
+    }
+
+    let nodes_by_id: BTreeMap<&str, &Sourced<Node>> = project
+        .nodes
+        .iter()
+        .map(|s| (s.item.id.as_str(), s))
+        .collect();
+    let networks_by_id: BTreeMap<&str, &Sourced<Network>> = project
+        .networks
+        .iter()
+        .map(|s| (s.item.id.as_str(), s))
+        .collect();
+
+    let (testers, targets) = validate_node_diagnostics(project, &mut problems);
+    let explicit_by_pair = index_explicit_routes(project, &nodes_by_id, &mut problems);
+    let routes = resolve_diagnostic_routes(
+        project,
+        &testers,
+        &targets,
+        &explicit_by_pair,
+        &nodes_by_id,
+        &networks_by_id,
+        &mut problems,
+    );
+    let derived_can_rows = derive_and_validate_cantp_rows(
+        project,
+        &testers,
+        &targets,
+        &routes,
+        &nodes_by_id,
+        &networks_by_id,
+        &mut problems,
+    );
+
     DiagnosticsEvaluation {
-        routes: resolved_routes,
+        routes,
         derived_can_rows,
         problems,
     }

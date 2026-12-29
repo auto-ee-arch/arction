@@ -289,8 +289,10 @@ fn reports_duplicate_doip_logical_address_and_non_ecu_tester() {
     assert_eq!(report.status, CheckStatus::Error);
     assert!(
         report.problems.iter().any(|p| p.code == "invalid_diagnostics_config"
-            && p.entity_id.as_deref() == Some("node-tester")),
-        "expected non-ecu tester error, got {:?}",
+            && p.entity_id.as_deref() == Some("node-tester")
+            && p.message.contains("'sensor'")
+            && !p.message.contains("'Sensor'")),
+        "expected non-ecu tester error with canonical lowercase 'sensor', got {:?}",
         report.problems
     );
     assert!(
@@ -815,4 +817,555 @@ fn comment_preserving_mutations_support_node_diagnostics_and_diagnostic_routes()
     assert!(alloc_after_delete.contains("# Allocations comment"));
     assert!(!alloc_after_delete.contains("droute-radar"));
     assert_eq!(check_project(dir.path()).status, CheckStatus::Ok);
+}
+
+#[test]
+fn p2p_link_without_network_or_port_technology_through_l2_switch_is_not_a_translation_error() {
+    let dir = tempdir().unwrap();
+    let nodes = r#"nodes:
+  - id: node-tester
+    name: OBD-II Tester
+    kind: ecu
+    domain: domain-diag
+    diagnostics:
+      role: tester
+      doip: {logical_address: 0x0E00}
+  - id: node-l2-switch
+    name: L2 Switch
+    kind: switch
+    domain: domain-platform
+  - id: node-target
+    name: DoIP Target ECU
+    kind: ecu
+    domain: domain-adas
+    ports: [{id: eth0, technology: ethernet, max_bandwidth_mbps: 1000}]
+    diagnostics:
+      role: node
+      doip: {logical_address: 0x0300}
+"#;
+    let networks = r#"networks:
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000
+    domain: domain-platform
+links:
+  - {id: link-tester-sw, name: Unspecified P2P Link, from_node: node-tester, to_node: node-l2-switch, domain: domain-diag}
+  - {id: link-sw-target, name: Switch to Target, from_node: node-l2-switch, to_node: node-target, to_port: eth0, network: net-eth, max_bandwidth_mbps: 1000, domain: domain-platform}
+"#;
+    write_base_project(
+        dir.path(),
+        2,
+        nodes,
+        networks,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+
+    let report = check_project(dir.path());
+    assert_eq!(
+        report.status,
+        CheckStatus::Ok,
+        "unspecified p2p Link through L2 switch must not emit invalid_diagnostic_translation_hop, got {:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn flexray_to_ethernet_translation_requires_gateway_or_edge_role() {
+    let dir = tempdir().unwrap();
+    let make_nodes = |bridge_role: &str| {
+        format!(
+            r#"nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-diag
+    ports: [{{id: eth0, technology: ethernet, max_bandwidth_mbps: 100}}]
+    diagnostics:
+      role: tester
+      doip: {{logical_address: 0x0E00}}
+  - id: node-bridge
+    name: Bridge ECU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {{id: eth0, technology: ethernet, max_bandwidth_mbps: 100}}
+      - {{id: fr0, technology: flexray, max_bandwidth_mbps: 10}}
+    diagnostics:
+      role: {bridge_role}
+      doip: {{logical_address: 0x0200}}
+  - id: node-fr-target
+    name: FlexRay Target
+    kind: ecu
+    domain: domain-adas
+    ports: [{{id: fr0, technology: flexray, max_bandwidth_mbps: 10}}]
+    diagnostics:
+      role: node
+      uds: {{services: ["0x10", "0x22"]}}
+"#
+        )
+    };
+    let networks = r#"networks:
+  - id: net-eth
+    name: Eth
+    technology: ethernet
+    topology: switched
+    max_bandwidth_mbps: 1000
+    domain: domain-platform
+  - id: net-fr
+    name: FlexRay Bus
+    technology: flexray
+    topology: bus
+    max_bandwidth_mbps: 10
+    domain: domain-platform
+links:
+  - {id: link-t-b, name: T to B, from_node: node-tester, from_port: eth0, to_node: node-bridge, to_port: eth0, network: net-eth, max_bandwidth_mbps: 100, domain: domain-platform}
+  - {id: link-b-fr, name: B FR, from_node: node-bridge, from_port: fr0, network: net-fr, domain: domain-platform}
+  - {id: link-tgt-fr, name: Target FR, from_node: node-fr-target, from_port: fr0, network: net-fr, domain: domain-adas}
+"#;
+    write_base_project(
+        dir.path(),
+        2,
+        &make_nodes("node"),
+        networks,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+    let bad = check_project(dir.path());
+    assert_eq!(bad.status, CheckStatus::Error);
+    assert!(
+        bad.problems.iter().any(|p| p.code == "invalid_diagnostic_translation_hop"
+            && p.entity_id.as_deref() == Some("node-bridge")),
+        "expected invalid_diagnostic_translation_hop for FlexRay->Ethernet on role=node, got {:?}",
+        bad.problems
+    );
+
+    // Changing bridge to role: gateway must pass cleanly.
+    write_base_project(
+        dir.path(),
+        2,
+        &make_nodes("gateway"),
+        networks,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+    let ok = check_project(dir.path());
+    assert_eq!(
+        ok.status,
+        CheckStatus::Ok,
+        "expected FlexRay->Ethernet through gateway to pass, got {:?}",
+        ok.problems
+    );
+
+    // Distinct non-Eth/CAN/LIN protocols (e.g., FlexRay -> MOST) must also trigger translation error on role=node.
+    let distinct_other_nodes = r#"nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-diag
+    ports: [{id: fr0, technology: flexray, max_bandwidth_mbps: 10}]
+    diagnostics:
+      role: tester
+  - id: node-bridge
+    name: Bridge ECU
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: fr0, technology: flexray, max_bandwidth_mbps: 10}
+      - {id: m0, technology: most, max_bandwidth_mbps: 150}
+    diagnostics:
+      role: node
+  - id: node-most-target
+    name: MOST Target
+    kind: ecu
+    domain: domain-adas
+    ports: [{id: m0, technology: most, max_bandwidth_mbps: 150}]
+    diagnostics:
+      role: node
+      uds: {services: ["0x10"]}
+"#;
+    let distinct_other_nets = r#"networks:
+  - {id: net-fr, name: FlexRay, technology: flexray, topology: bus, max_bandwidth_mbps: 10, domain: domain-platform}
+  - {id: net-most, name: MOST, technology: most, topology: bus, max_bandwidth_mbps: 150, domain: domain-platform}
+links:
+  - {id: link-t-fr, name: T FR, from_node: node-tester, from_port: fr0, network: net-fr, domain: domain-diag}
+  - {id: link-b-fr, name: B FR, from_node: node-bridge, from_port: fr0, network: net-fr, domain: domain-platform}
+  - {id: link-b-most, name: B MOST, from_node: node-bridge, from_port: m0, network: net-most, domain: domain-platform}
+  - {id: link-tgt-most, name: Tgt MOST, from_node: node-most-target, from_port: m0, network: net-most, domain: domain-adas}
+"#;
+    write_base_project(
+        dir.path(),
+        2,
+        distinct_other_nodes,
+        distinct_other_nets,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+    let distinct_bad = check_project(dir.path());
+    assert_eq!(distinct_bad.status, CheckStatus::Error);
+    assert!(
+        distinct_bad.problems.iter().any(|p| p.code == "invalid_diagnostic_translation_hop"
+            && p.entity_id.as_deref() == Some("node-bridge")
+            && p.message.contains("flexray")
+            && p.message.contains("most")),
+        "expected distinct flexray->most translation error, got {:?}",
+        distinct_bad.problems
+    );
+}
+
+#[test]
+fn cyclic_explicit_diagnostic_route_revisiting_node_is_rejected() {
+    let dir = tempdir().unwrap();
+    let nodes = r#"nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-diag
+    diagnostics:
+      role: tester
+      doip: {logical_address: 0x0E00}
+  - id: node-a
+    name: Switch A
+    kind: switch
+    domain: domain-platform
+  - id: node-b
+    name: Switch B
+    kind: switch
+    domain: domain-platform
+  - id: node-target
+    name: Target ECU
+    kind: ecu
+    domain: domain-adas
+    diagnostics:
+      role: node
+      doip: {logical_address: 0x0300}
+"#;
+    let networks = r#"networks:
+  - {id: net-eth, name: Eth, technology: ethernet, topology: switched, max_bandwidth_mbps: 1000, domain: domain-platform}
+links:
+  - {id: link-t-a, name: T to A, from_node: node-tester, to_node: node-a, network: net-eth, max_bandwidth_mbps: 1000, domain: domain-diag}
+  - {id: link-a-b-1, name: A to B 1, from_node: node-a, to_node: node-b, network: net-eth, max_bandwidth_mbps: 1000, domain: domain-platform}
+  - {id: link-b-a-2, name: B to A 2, from_node: node-b, to_node: node-a, network: net-eth, max_bandwidth_mbps: 1000, domain: domain-platform}
+  - {id: link-a-tgt, name: A to Target, from_node: node-a, to_node: node-target, network: net-eth, max_bandwidth_mbps: 1000, domain: domain-adas}
+"#;
+    let alloc = r#"function_allocations: []
+interface_routes: []
+diagnostic_routes:
+  - id: droute-cyclic
+    tester: node-tester
+    target: node-target
+    path: [link-t-a, link-a-b-1, link-b-a-2, link-a-tgt]
+"#;
+    write_base_project(dir.path(), 2, nodes, networks, "pdus: []\nframes: []\n", alloc);
+
+    let report = check_project(dir.path());
+    assert_eq!(report.status, CheckStatus::Error);
+    assert!(
+        report.problems.iter().any(|p| p.code == "invalid_diagnostic_route"
+            && p.entity_id.as_deref() == Some("droute-cyclic")),
+        "expected invalid_diagnostic_route on cyclic explicit route, got {:?}",
+        report.problems
+    );
+
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+    let resolved = bundle
+        .resolved_diagnostic_routes
+        .iter()
+        .find(|r| r.route_id.as_deref() == Some("droute-cyclic"))
+        .expect("resolved cyclic route entry");
+    assert_eq!(resolved.kind, DiagnosticRouteKind::Unrouted);
+}
+
+#[test]
+fn can_attached_tester_with_cantp_ids_derives_rows_and_detects_collisions() {
+    let dir = tempdir().unwrap();
+    let nodes = r#"nodes:
+  - id: node-can-tester
+    name: OBD-II CAN Tester
+    kind: ecu
+    domain: domain-diag
+    ports: [{id: can0, technology: can_fd, max_bandwidth_mbps: 5}]
+    diagnostics:
+      role: tester
+      cantp:
+        physical_request_id: 0x100
+        functional_request_id: 0x7DF
+  - id: node-ecu
+    name: Powertrain ECU
+    kind: ecu
+    domain: domain-powertrain
+    ports: [{id: can0, technology: can_fd, max_bandwidth_mbps: 5}]
+    diagnostics:
+      role: node
+      cantp:
+        physical_request_id: 0x710
+        functional_request_id: 0x7DF
+        response_id: 0x718
+"#;
+    let networks = r#"networks:
+  - id: net-can
+    name: CAN Bus
+    technology: can_fd
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}
+    topology: bus
+    max_bandwidth_mbps: 5
+    domain: domain-platform
+links:
+  - {id: link-tester-can, name: Tester CAN, from_node: node-can-tester, from_port: can0, network: net-can, domain: domain-diag}
+  - {id: link-ecu-can, name: ECU CAN, from_node: node-ecu, from_port: can0, network: net-can, domain: domain-powertrain}
+"#;
+    let comm = r#"pdus:
+  - id: pdu-pt
+    name: PT PDU
+    domain: domain-powertrain
+    length_kind: fixed
+    length_bytes: 8
+    mappings: []
+frames:
+  - id: frame-pt-100
+    name: PT Status
+    network: net-can
+    pdu: pdu-pt
+    length_bytes: 8
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-ecu
+"#;
+    write_base_project(
+        dir.path(),
+        2,
+        nodes,
+        networks,
+        comm,
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+
+    let report = check_project(dir.path());
+    assert_eq!(report.status, CheckStatus::Error);
+    assert!(
+        report.problems.iter().any(|p| {
+            p.code == "diagnostic_can_id_collision"
+                && p.entity_id.as_deref() == Some("node-can-tester")
+                && p.message.contains("0x100")
+                && p.message.contains("frame-pt-100")
+        }),
+        "expected diagnostic_can_id_collision for CAN-attached tester, got {:?}",
+        report.problems
+    );
+
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+    assert!(
+        bundle.derived_diagnostic_can_rows.iter().any(|r| {
+            r.node_id == "node-can-tester"
+                && r.network_id == "net-can"
+                && r.can_id == 0x100
+        }),
+        "expected derived CAN-TP row for node-can-tester, got {:?}",
+        bundle.derived_diagnostic_can_rows
+    );
+}
+
+#[test]
+fn impact_propagates_link_and_network_changes_and_route_intermediate_gateways() {
+    let base_dir = tempdir().unwrap();
+    let head_dir = tempdir().unwrap();
+
+    let alloc_with_route = r#"function_allocations: []
+interface_routes: []
+diagnostic_routes:
+  - id: droute-radar
+    tester: node-tester
+    target: node-radar
+    owner: team-diag
+    path: [link-tester-sw, link-zcu-sw, link-zcu-can, link-radar-can]
+"#;
+
+    // 1) Modifying a diagnostics-only Link (link-tester-sw, owned by team-diag) must impact target ECU teams
+    //    (team-adas, team-powertrain, team-platform) and deleting it must also impact them.
+    write_base_project(
+        base_dir.path(),
+        2,
+        VALID_NODES,
+        VALID_NETWORKS,
+        "pdus: []\nframes: []\n",
+        alloc_with_route,
+    );
+    let modified_link_nets = VALID_NETWORKS.replace(
+        "link-tester-sw, name: Tester Link, from_node: node-tester, from_port: eth0, to_node: node-sw, to_port: p0, network: net-eth, max_bandwidth_mbps: 100",
+        "link-tester-sw, name: Tester Link, from_node: node-tester, from_port: eth0, to_node: node-sw, to_port: p0, network: net-eth, max_bandwidth_mbps: 1000",
+    );
+    write_base_project(
+        head_dir.path(),
+        2,
+        VALID_NODES,
+        &modified_link_nets,
+        "pdus: []\nframes: []\n",
+        alloc_with_route,
+    );
+    let link_mod_diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    assert!(
+        link_mod_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-adas"),
+        "expected team-adas (node-radar) impacted by modifying link-tester-sw, got {:?}",
+        link_mod_diff.impacted_teams
+    );
+    assert!(
+        link_mod_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-powertrain"),
+        "expected team-powertrain (node-inverter) impacted by modifying link-tester-sw, got {:?}",
+        link_mod_diff.impacted_teams
+    );
+
+    // Deleting link-tester-sw must also impact target teams and explicit route owner
+    let deleted_link_nets: String = VALID_NETWORKS
+        .lines()
+        .filter(|line| !line.contains("link-tester-sw"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_base_project(
+        head_dir.path(),
+        2,
+        VALID_NODES,
+        &deleted_link_nets,
+        "pdus: []\nframes: []\n",
+        alloc_with_route,
+    );
+    let link_del_diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    assert!(
+        link_del_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-adas"),
+        "expected team-adas impacted by deleting link-tester-sw, got {:?}",
+        link_del_diff.impacted_teams
+    );
+
+    // 2) Modifying a Network traversed by diagnostic paths (net-canfd-front, owned by team-platform)
+    //    must surface diagnostic target teams (team-adas, team-powertrain) and tester team (team-diag).
+    let modified_net = VALID_NETWORKS.replace(
+        "id: net-canfd-front\n    name: Front CAN-FD Bus",
+        "id: net-canfd-front\n    name: Front CAN-FD Bus Rev2",
+    );
+    write_base_project(
+        head_dir.path(),
+        2,
+        VALID_NODES,
+        &modified_net,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+    write_base_project(
+        base_dir.path(),
+        2,
+        VALID_NODES,
+        VALID_NETWORKS,
+        "pdus: []\nframes: []\n",
+        "function_allocations: []\ninterface_routes: []\n",
+    );
+    let net_diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    assert!(
+        net_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-adas"),
+        "expected team-adas impacted by modifying net-canfd-front, got {:?}",
+        net_diff.impacted_teams
+    );
+    assert!(
+        net_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-diag"),
+        "expected team-diag impacted by modifying net-canfd-front, got {:?}",
+        net_diff.impacted_teams
+    );
+
+    // 3) Modifying an explicit DiagnosticRoute must notify an intermediate gateway Node's owning team
+    //    even when the gateway Node is owned by a different team than the traversed links.
+    let gw_owned_nodes = r#"nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-diag
+    ports: [{id: eth0, technology: ethernet, max_bandwidth_mbps: 100}]
+    diagnostics:
+      role: tester
+      doip: {logical_address: 0x0E00}
+  - id: node-gw
+    name: Powertrain-Owned Gateway
+    kind: ecu
+    domain: domain-powertrain
+    ports:
+      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 100}
+      - {id: can0, technology: can_fd, max_bandwidth_mbps: 5}
+    diagnostics:
+      role: gateway
+      doip: {logical_address: 0x0100}
+  - id: node-radar
+    name: Radar
+    kind: sensor
+    domain: domain-adas
+    ports: [{id: can0, technology: can_fd, max_bandwidth_mbps: 5}]
+    diagnostics:
+      role: node
+      cantp: {physical_request_id: 0x710, response_id: 0x718}
+"#;
+    let gw_owned_nets = r#"networks:
+  - {id: net-eth, name: Eth, technology: ethernet, topology: switched, max_bandwidth_mbps: 1000, domain: domain-platform}
+  - {id: net-can, name: CAN, technology: can_fd, can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}, topology: bus, max_bandwidth_mbps: 5, domain: domain-platform}
+links:
+  - {id: link-t-gw, name: T GW, from_node: node-tester, from_port: eth0, to_node: node-gw, to_port: eth0, network: net-eth, max_bandwidth_mbps: 100, domain: domain-platform}
+  - {id: link-gw-can, name: GW CAN, from_node: node-gw, from_port: can0, network: net-can, domain: domain-platform}
+  - {id: link-r-can, name: Radar CAN, from_node: node-radar, from_port: can0, network: net-can, domain: domain-adas}
+"#;
+    write_base_project(
+        base_dir.path(),
+        2,
+        gw_owned_nodes,
+        gw_owned_nets,
+        "pdus: []\nframes: []\n",
+        r#"function_allocations: []
+interface_routes: []
+diagnostic_routes:
+  - id: droute-radar
+    tester: node-tester
+    target: node-radar
+    path: [link-t-gw, link-gw-can, link-r-can]
+"#,
+    );
+    write_base_project(
+        head_dir.path(),
+        2,
+        gw_owned_nodes,
+        gw_owned_nets,
+        "pdus: []\nframes: []\n",
+        r#"function_allocations: []
+interface_routes: []
+diagnostic_routes:
+  - id: droute-radar
+    tester: node-tester
+    target: node-radar
+    path: [link-t-gw, net-can]
+"#,
+    );
+    let route_diff = diff_directories(base_dir.path(), head_dir.path()).unwrap();
+    assert!(
+        route_diff
+            .impacted_teams
+            .iter()
+            .any(|t| t.team.team_id == "team-powertrain"),
+        "expected intermediate gateway owner team-powertrain to be impacted by DiagnosticRoute change, got {:?}",
+        route_diff.impacted_teams
+    );
 }

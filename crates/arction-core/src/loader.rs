@@ -1,5 +1,5 @@
 use crate::compute_budget::evaluate_compute_budget;
-use crate::diagnostics::evaluate_diagnostics;
+use crate::diagnostics::{evaluate_diagnostics, DiagnosticsEvaluation};
 use crate::problems::{
     BudgetReport, CheckReport, EntityCounts, Problem, Severity, UnpackedInterface,
 };
@@ -449,7 +449,11 @@ pub(crate) fn check_loaded_project_with_unpacked(
     schema_version: u32,
     root_display: String,
     mut problems: Vec<Problem>,
-) -> (CheckReport, Option<Vec<UnpackedInterface>>) {
+) -> (
+    CheckReport,
+    Option<Vec<UnpackedInterface>>,
+    DiagnosticsEvaluation,
+) {
     let validation = validate_project(project);
     problems.extend(validation.problems);
 
@@ -462,8 +466,8 @@ pub(crate) fn check_loaded_project_with_unpacked(
     let compute_budget = evaluate_compute_budget(project);
     problems.extend(compute_budget.problems);
 
-    let diagnostics = evaluate_diagnostics(project);
-    problems.extend(diagnostics.problems);
+    let mut diagnostics = evaluate_diagnostics(project);
+    problems.extend(std::mem::take(&mut diagnostics.problems));
 
     let counts = EntityCounts {
         teams: project.teams.len(),
@@ -491,7 +495,7 @@ pub(crate) fn check_loaded_project_with_unpacked(
         },
         problems,
     );
-    (report, network_budget.unpacked_interfaces)
+    (report, network_budget.unpacked_interfaces, diagnostics)
 }
 
 fn is_unsafe_relative_glob(pattern: &str) -> bool {

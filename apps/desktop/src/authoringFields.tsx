@@ -56,7 +56,7 @@ import {
 } from "./communicationCatalog";
 import { linkNetwork, portOccupancy, withLinkBandwidth } from "./linkPorts";
 import { defaultPartitionId } from "./partitionHelpers";
-import { RoutePathBuilder } from "./RoutePathBuilder";
+import { DiagnosticRoutePathBuilder, RoutePathBuilder } from "./RoutePathBuilder";
 
 export type Values = Record<string, string> & { bandwidthMode?: "auto" | "manual" };
 type Option = SelectOption;
@@ -78,6 +78,7 @@ export interface Field {
     | "mappings"
     | "protocol"
     | "route_path"
+    | "diagnostic_route_path"
     | "signal_mode"
     | "socket_provider"
     | "socket_consumers"
@@ -613,7 +614,6 @@ export function fieldsFor(
       const targetNodes = m.nodes.filter(
         (n) => n.diagnostics != null && n.diagnostics.role !== "tester",
       );
-      const hopOptions = [...options(m.networks), ...options(m.links)];
       const routeHints = computeDiagnosticRouteLiveHints(bundle, values, creating);
       result = [
         select("tester", options(testerNodes.length ? testerNodes : m.nodes), true, "Tester Node"),
@@ -622,8 +622,8 @@ export function fieldsFor(
           error: routeHints.errors[0],
         },
         field("path", "list", {
-          label: "Path (Networks / Links)",
-          options: hopOptions,
+          editor: "diagnostic_route_path",
+          label: "Path (ordered Networks / Links)",
           required: true,
           hint: "Ordered Network and/or Link IDs from Tester to target Node.",
         }),
@@ -651,7 +651,8 @@ export function changeValue(
   const isServiceBinding =
     kind === "ServiceBinding" || (!kind && "protocol" in values && "interface" in values);
   const isFrame = kind === "Frame" || (!kind && "pdu" in values);
-  const isInterfaceRoute = kind === "InterfaceRoute" || (!kind && "path" in values);
+  const isInterfaceRoute =
+    kind === "InterfaceRoute" || (!kind && "path" in values && "interface" in values);
 
   if (key === "pdu") next.length_bytes = String(model.model.pdus?.find(p => p.id === value)?.length_bytes ?? "");
   if (key === "fd" && value === "false") next.brs = "false";
@@ -1066,6 +1067,21 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
           onTarget={id => onChange("target", id)}
           label={label}
           yamlKey={resolvedYamlKey}
+          value={value}
+          busy={busy}
+          required={required}
+          onChange={(next) => onChange(key, next)}
+        />
+      );
+    }
+    if (editor === "diagnostic_route_path" && model) {
+      return (
+        <DiagnosticRoutePathBuilder
+          key={key}
+          model={model}
+          label={label}
+          yamlKey={resolvedYamlKey}
+          hint={hint}
           value={value}
           busy={busy}
           required={required}

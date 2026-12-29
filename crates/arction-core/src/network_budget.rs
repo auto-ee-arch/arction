@@ -14,8 +14,8 @@ use crate::model::{
     EthernetQueue, Interface, InterfaceKind, InterfaceRoute, Link, LoadedProject, PortNetworks,
     Sourced,
 };
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use crate::topology::{ExplicitHopWalk, ShortestEdges, TopologyGraph, Vertex};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy)]
 struct BandwidthDemand {
@@ -106,160 +106,11 @@ struct ResourceSpec<'a> {
     max_bandwidth_mbps: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Vertex<'a> {
-    Node(&'a str),
-    Network(&'a str),
-}
+struct BudgetTopology<'a>(TopologyGraph<'a>);
 
-impl std::fmt::Display for Vertex<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Vertex::Node(id) => write!(f, "Node '{id}'"),
-            Vertex::Network(id) => write!(f, "Network '{id}'"),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct GraphEdge<'a> {
-    link_id: &'a str,
-    network_id: Option<&'a str>,
-    from: Vertex<'a>,
-    to: Vertex<'a>,
-    /// Logical half-hop weight: 1 for Node<->Network attachment (so Node->Net->Node = 2),
-    /// 2 for direct Node<->Node point-to-point Link (so 1 p2p hop == 1 shared-Network hop).
-    weight: usize,
-}
-
-impl<'a> GraphEdge<'a> {
-    fn other(&self, v: Vertex<'a>) -> Option<Vertex<'a>> {
-        if self.from == v {
-            Some(self.to)
-        } else if self.to == v {
-            Some(self.from)
-        } else {
-            None
-        }
-    }
-}
-
-struct TopologyGraph<'a> {
-    node_ids: BTreeSet<&'a str>,
-    network_ids: BTreeSet<&'a str>,
-    link_ids: BTreeSet<&'a str>,
-    edges: Vec<GraphEdge<'a>>,
-    adj: BTreeMap<Vertex<'a>, Vec<usize>>,
-    edge_by_link: BTreeMap<&'a str, usize>,
-}
-
-impl<'a> TopologyGraph<'a> {
+impl<'a> BudgetTopology<'a> {
     fn build(project: &'a LoadedProject) -> Self {
-        let node_ids: BTreeSet<&str> = project.nodes.iter().map(|s| s.item.id.as_str()).collect();
-        let network_ids: BTreeSet<&str> = project
-            .networks
-            .iter()
-            .map(|s| s.item.id.as_str())
-            .collect();
-        let link_ids: BTreeSet<&str> = project.links.iter().map(|s| s.item.id.as_str()).collect();
-
-        let port_networks = project.port_networks();
-        let mut edges = Vec::new();
-        let mut adj: BTreeMap<Vertex<'a>, Vec<usize>> = BTreeMap::new();
-        let mut edge_by_link: BTreeMap<&'a str, usize> = BTreeMap::new();
-
-        for s in &project.links {
-            let link = &s.item;
-            if edge_by_link.contains_key(link.id.as_str()) {
-                continue;
-            }
-            if !node_ids.contains(link.from_node.as_str()) {
-                continue;
-            }
-            let edge = if let Some(to_node) = link.to_node.as_deref() {
-                if !node_ids.contains(to_node) || to_node == link.from_node.as_str() {
-                    continue;
-                }
-                let net_opt = port_networks
-                    .effective(link)
-                    .filter(|n| network_ids.contains(*n));
-                GraphEdge {
-                    link_id: link.id.as_str(),
-                    network_id: net_opt,
-                    from: Vertex::Node(link.from_node.as_str()),
-                    to: Vertex::Node(to_node),
-                    weight: 2,
-                }
-            } else if let Some(net) = link.network.as_deref() {
-                if !network_ids.contains(net) {
-                    continue;
-                }
-                GraphEdge {
-                    link_id: link.id.as_str(),
-                    network_id: None,
-                    from: Vertex::Node(link.from_node.as_str()),
-                    to: Vertex::Network(net),
-                    weight: 1,
-                }
-            } else {
-                continue;
-            };
-
-            let idx = edges.len();
-            adj.entry(edge.from).or_default().push(idx);
-            adj.entry(edge.to).or_default().push(idx);
-            edge_by_link.insert(edge.link_id, idx);
-            edges.push(edge);
-        }
-
-        Self {
-            node_ids,
-            network_ids,
-            link_ids,
-            edges,
-            adj,
-            edge_by_link,
-        }
-    }
-
-    fn attachment_links(&self, node_id: &'a str, network_id: &'a str) -> Vec<usize> {
-        let Some(indices) = self.adj.get(&Vertex::Node(node_id)) else {
-            return Vec::new();
-        };
-        indices
-            .iter()
-            .copied()
-            .filter(|&idx| {
-                self.edges[idx].other(Vertex::Node(node_id)) == Some(Vertex::Network(network_id))
-            })
-            .collect()
-    }
-
-    fn resolve_unique_attachment(
-        &self,
-        route_id: &str,
-        node_id: &'a str,
-        network_id: &'a str,
-        used_links: &mut BTreeSet<&'a str>,
-        not_connected_msg: String,
-    ) -> Result<(), String> {
-        let attach = self.attachment_links(node_id, network_id);
-        match attach.as_slice() {
-            [edge_idx] => {
-                let edge = &self.edges[*edge_idx];
-                if !used_links.insert(edge.link_id) {
-                    return Err(format!(
-                        "explicit InterfaceRoute '{route_id}' repeats Link '{}' along its path",
-                        edge.link_id
-                    ));
-                }
-                Ok(())
-            }
-            [] => Err(not_connected_msg),
-            _ => Err(format!(
-                "Node '{node_id}' has multiple parallel Links to Network '{network_id}'; specify the Link explicitly in InterfaceRoute '{route_id}'"
-            )),
-        }
+        Self(TopologyGraph::build(project))
     }
 
     fn has_vlan_path(
@@ -311,87 +162,30 @@ impl<'a> TopologyGraph<'a> {
         to_node: &'a str,
         permits: impl Fn(&str) -> bool,
     ) -> (usize, PathResult<'a>) {
-        let start = Vertex::Node(from_node);
-        let goal = Vertex::Node(to_node);
-
-        let mut dist: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
-        let mut path_count: BTreeMap<Vertex<'a>, usize> = BTreeMap::new();
-        let mut parent: BTreeMap<Vertex<'a>, (Vertex<'a>, usize)> = BTreeMap::new();
-        let mut heap: BinaryHeap<Reverse<(usize, Vertex<'a>)>> = BinaryHeap::new();
-
-        dist.insert(start, 0);
-        path_count.insert(start, 1);
-        heap.push(Reverse((0, start)));
-
-        while let Some(Reverse((d, u))) = heap.pop() {
-            if dist.get(&u).copied().unwrap_or(usize::MAX) != d {
-                continue;
-            }
-            if let Some(&goal_dist) = dist.get(&goal) {
-                if d >= goal_dist {
-                    continue;
-                }
-            }
-            let count_u = path_count[&u];
-            if let Some(edge_indices) = self.adj.get(&u) {
-                for &edge_idx in edge_indices {
-                    let edge = &self.edges[edge_idx];
-                    if !permits(edge.link_id) {
-                        continue;
-                    }
-                    let Some(v) = edge.other(u) else {
-                        continue;
-                    };
-                    let next_d = d + edge.weight;
-                    match dist.get(&v) {
-                        None => {
-                            dist.insert(v, next_d);
-                            path_count.insert(v, count_u);
-                            parent.insert(v, (u, edge_idx));
-                            heap.push(Reverse((next_d, v)));
-                        }
-                        Some(&existing_d) if next_d < existing_d => {
-                            dist.insert(v, next_d);
-                            path_count.insert(v, count_u);
-                            parent.insert(v, (u, edge_idx));
-                            heap.push(Reverse((next_d, v)));
-                        }
-                        Some(&existing_d) if existing_d == next_d => {
-                            let entry = path_count.entry(v).or_insert(0);
-                            *entry = (*entry + count_u).min(2);
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-        }
-
-        let path = match path_count.get(&goal).copied().unwrap_or(0) {
-            0 => PathResult::Unreachable,
-            1 => {
+        let (dist, edges_res) = self.0.shortest_path_edges(from_node, to_node, permits);
+        let path = match edges_res {
+            ShortestEdges::Unreachable => PathResult::Unreachable,
+            ShortestEdges::Ambiguous => PathResult::Ambiguous,
+            ShortestEdges::Unique(edge_indices) => {
                 let mut networks = BTreeSet::new();
                 let mut links = BTreeSet::new();
-                let mut cur = goal;
-                while cur != start {
-                    let (prev, edge_idx) = parent[&cur];
-                    let edge = &self.edges[edge_idx];
+                for edge_idx in edge_indices {
+                    let edge = &self.0.edges[edge_idx];
                     links.insert(edge.link_id);
                     if let Some(net) = edge.network_id {
                         networks.insert(net);
                     }
-                    if let Vertex::Network(net) = cur {
+                    if let Vertex::Network(net) = edge.from {
                         networks.insert(net);
                     }
-                    if let Vertex::Network(net) = prev {
+                    if let Vertex::Network(net) = edge.to {
                         networks.insert(net);
                     }
-                    cur = prev;
                 }
                 PathResult::Unique { networks, links }
             }
-            _ => PathResult::Ambiguous,
         };
-        (dist.get(&goal).copied().unwrap_or_default(), path)
+        (dist, path)
     }
 
     // One VID must work for all consumers, including the paths pinned by the user.
@@ -493,82 +287,20 @@ impl<'a> TopologyGraph<'a> {
             ));
         }
 
-        for hop in &route.path {
-            if !self.network_ids.contains(hop.as_str()) && !self.link_ids.contains(hop.as_str()) {
-                return ExplicitRouteOutcome::SkippedDangling;
-            }
-        }
-
-        let mut current = Vertex::Node(producer_node);
-        let mut last_edge_network: Option<&'a str> = None;
-        let mut used_networks: BTreeSet<&'a str> = BTreeSet::new();
-        let mut used_links: BTreeSet<&'a str> = BTreeSet::new();
-        let mut saw_any_link = false;
-
-        for hop in &route.path {
-            let hop_str = hop.as_str();
-            if let Some(&link_id) = self.link_ids.get(hop_str) {
-                saw_any_link = true;
-                let Some(&edge_idx) = self.edge_by_link.get(link_id) else {
-                    return ExplicitRouteOutcome::SkippedDangling;
-                };
-                if !used_links.insert(link_id) {
-                    return ExplicitRouteOutcome::Invalid(format!(
-                        "explicit InterfaceRoute '{}' repeats Link '{}' along its path",
-                        route.id, link_id
-                    ));
-                }
-                let edge = &self.edges[edge_idx];
-                let Some(next) = edge.other(current) else {
-                    return ExplicitRouteOutcome::Invalid(format!(
-                        "hop Link '{}' in InterfaceRoute '{}' is not connected to {}",
-                        link_id, route.id, current
-                    ));
-                };
-                if let Some(net) = edge.network_id {
-                    used_networks.insert(net);
-                }
-                if let Vertex::Network(net) = next {
-                    used_networks.insert(net);
-                }
-                last_edge_network = edge.network_id;
-                current = next;
-            } else if let Some(&net_id) = self.network_ids.get(hop_str) {
-                match current {
-                    Vertex::Network(cur_net) if cur_net == net_id => {
-                        used_networks.insert(net_id);
-                    }
-                    Vertex::Node(_) if last_edge_network == Some(net_id) => {
-                        // Confirms the Network declared on the immediately preceding p2p Link.
-                        used_networks.insert(net_id);
-                        last_edge_network = None;
-                    }
-                    Vertex::Node(cur_node) => {
-                        if let Err(msg) = self.resolve_unique_attachment(
-                            &route.id,
-                            cur_node,
-                            net_id,
-                            &mut used_links,
-                            format!(
-                                "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Node '{}'",
-                                net_id, route.id, cur_node
-                            ),
-                        ) {
-                            return ExplicitRouteOutcome::Invalid(msg);
-                        }
-                        used_networks.insert(net_id);
-                        last_edge_network = None;
-                        current = Vertex::Network(net_id);
-                    }
-                    Vertex::Network(cur_net) => {
-                        return ExplicitRouteOutcome::Invalid(format!(
-                            "hop Network '{}' in InterfaceRoute '{}' is not directly connected to Network '{}' without gateway Links",
-                            net_id, route.id, cur_net
-                        ));
-                    }
-                }
-            }
-        }
+        let (current, mut used_links, used_networks, saw_any_link) = match self
+            .0
+            .walk_explicit_hops("InterfaceRoute", &route.id, producer_node, &route.path, false)
+        {
+            ExplicitHopWalk::Reached {
+                end,
+                used_links,
+                used_networks,
+                saw_any_link,
+                ..
+            } => (end, used_links, used_networks, saw_any_link),
+            ExplicitHopWalk::Invalid(msg) => return ExplicitRouteOutcome::Invalid(msg),
+            ExplicitHopWalk::SkippedDangling => return ExplicitRouteOutcome::SkippedDangling,
+        };
 
         let dest_nodes = match current {
             Vertex::Node(node_id) => {
@@ -583,7 +315,8 @@ impl<'a> TopologyGraph<'a> {
             Vertex::Network(net_id) if !saw_any_link => {
                 let mut targets = Vec::with_capacity(remote_consumer_nodes.len());
                 for &target_node in remote_consumer_nodes {
-                    if let Err(msg) = self.resolve_unique_attachment(
+                    if let Err(msg) = self.0.resolve_unique_attachment(
+                        "InterfaceRoute",
                         &route.id,
                         target_node,
                         net_id,
@@ -873,7 +606,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let mut problems = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
-    let graph = TopologyGraph::build(project);
+    let graph = BudgetTopology::build(project);
     let eth_networks: BTreeMap<_, _> = project
         .networks
         .iter()
@@ -940,7 +673,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         }
         wires.insert(id, wire);
     }
-    let fn_to_node = build_fn_to_node(project, &graph.node_ids);
+    let fn_to_node = build_fn_to_node(project, &graph.0.node_ids);
 
     let mut routes_by_interface: BTreeMap<&str, Vec<&Sourced<InterfaceRoute>>> = BTreeMap::new();
     for route in &project.interface_routes {

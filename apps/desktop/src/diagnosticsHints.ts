@@ -1,4 +1,6 @@
 import {
+  formatCanHex,
+  formatHexId,
   isCanBusNetwork,
   type DiagnosticRole,
   type NodeDiagnostics,
@@ -25,14 +27,6 @@ export interface NodeDiagnosticsDraft {
 
 const MAX_DOIP_ADDR = 0xffff;
 const MAX_CAN_ID = 0x1fffffff;
-
-export function formatHexU16(val: number): string {
-  return `0x${val.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
-export function formatHexCan(val: number): string {
-  return `0x${val.toString(16).toUpperCase()}`;
-}
 
 export function parseDiagnosticInt(raw: string): number | null {
   const trimmed = raw.trim();
@@ -77,20 +71,20 @@ export function encodeNodeDiagnostics(
     role: diag.role,
     doipLogicalAddress:
       diag.doip?.logical_address != null
-        ? formatHexU16(diag.doip.logical_address)
+        ? formatHexId(diag.doip.logical_address)
         : "",
     doipRoutingActivation: (diag.doip?.routing_activation ?? []).join(", "),
     cantpPhysicalRequestId:
       diag.cantp?.physical_request_id != null
-        ? formatHexCan(diag.cantp.physical_request_id)
+        ? formatCanHex(diag.cantp.physical_request_id)
         : "",
     cantpFunctionalRequestId:
       diag.cantp?.functional_request_id != null
-        ? formatHexCan(diag.cantp.functional_request_id)
+        ? formatCanHex(diag.cantp.functional_request_id)
         : "",
     cantpResponseId:
       diag.cantp?.response_id != null
-        ? formatHexCan(diag.cantp.response_id)
+        ? formatCanHex(diag.cantp.response_id)
         : "",
     udsServices: (diag.uds?.services ?? []).join(", "),
     udsSessions: (diag.uds?.sessions ?? []).join(", "),
@@ -114,9 +108,27 @@ export function decodeNodeDiagnosticsDraft(raw?: string): NodeDiagnosticsDraft {
   }
 }
 
-export function parseNodeDiagnostics(raw: string): NodeDiagnostics | undefined {
-  const draft = decodeNodeDiagnosticsDraft(raw);
-  if (!draft.enabled) return undefined;
+interface ParsedCanTpEntry {
+  kind: "physical_request" | "functional_request" | "response";
+  label: string;
+  yamlKey: string;
+  id: number | null;
+}
+
+interface ParsedDiagnosticsDraft {
+  value?: NodeDiagnostics;
+  doipAddr: number | null;
+  cantpEntries: ParsedCanTpEntry[];
+  errors: string[];
+}
+
+function parseAndValidateDiagnosticsDraft(
+  draft: NodeDiagnosticsDraft,
+): ParsedDiagnosticsDraft {
+  const errors: string[] = [];
+  if (!draft.enabled) {
+    return { value: undefined, doipAddr: null, cantpEntries: [], errors };
+  }
 
   const result: NodeDiagnostics = { role: draft.role };
 
@@ -124,40 +136,62 @@ export function parseNodeDiagnostics(raw: string): NodeDiagnostics | undefined {
   const routingAct = splitCsv(draft.doipRoutingActivation);
   if (doipAddr !== null) {
     if (Number.isNaN(doipAddr) || doipAddr < 0 || doipAddr > MAX_DOIP_ADDR) {
-      throw new Error(
+      errors.push(
         "DoIP logical_address must be a valid 16-bit integer (0x0000..0xFFFF).",
       );
+    } else {
+      result.doip = {
+        logical_address: doipAddr,
+        ...(routingAct.length ? { routing_activation: routingAct } : {}),
+      };
     }
-    result.doip = {
-      logical_address: doipAddr,
-      ...(routingAct.length ? { routing_activation: routingAct } : {}),
-    };
-  } else if (routingAct.length) {
-    throw new Error(
-      "DoIP routing_activation requires a DoIP logical_address.",
-    );
+  } else if (routingAct.length > 0) {
+    errors.push("DoIP routing_activation requires a DoIP logical_address.");
   }
 
   const phys = parseDiagnosticInt(draft.cantpPhysicalRequestId);
   const func = parseDiagnosticInt(draft.cantpFunctionalRequestId);
   const resp = parseDiagnosticInt(draft.cantpResponseId);
-  if (phys !== null || func !== null || resp !== null) {
-    for (const [label, v] of [
-      ["physical_request_id", phys],
-      ["functional_request_id", func],
-      ["response_id", resp],
-    ] as const) {
-      if (v !== null && (Number.isNaN(v) || v < 0 || v > MAX_CAN_ID)) {
-        throw new Error(
-          `CAN-TP ${label} must be a valid 29-bit CAN ID (0x0..0x1FFFFFFF).`,
+  const cantpEntries: ParsedCanTpEntry[] = [
+    { kind: "physical_request", label: "Physical Request ID", yamlKey: "physical_request_id", id: phys },
+    { kind: "functional_request", label: "Functional Request ID", yamlKey: "functional_request_id", id: func },
+    { kind: "response", label: "Response ID", yamlKey: "response_id", id: resp },
+  ];
+
+  const hasAnyCantp = phys !== null || func !== null || resp !== null;
+  if (hasAnyCantp) {
+    if (draft.role !== "tester" && (phys === null || resp === null)) {
+      errors.push(
+        "CAN-TP requires both Physical Request ID and Response ID on non-tester Nodes.",
+      );
+    }
+    const localSeen = new Map<number, string>();
+    let anyInvalidCanId = false;
+    for (const entry of cantpEntries) {
+      if (entry.id === null) continue;
+      if (Number.isNaN(entry.id) || entry.id < 0 || entry.id > MAX_CAN_ID) {
+        anyInvalidCanId = true;
+        errors.push(
+          `CAN-TP ${entry.yamlKey} must be a valid 29-bit CAN ID (0x0..0x1FFFFFFF).`,
         );
+        continue;
+      }
+      const prev = localSeen.get(entry.id);
+      if (prev) {
+        errors.push(
+          `${entry.label} (${formatCanHex(entry.id)}) duplicates ${prev} on this Node.`,
+        );
+      } else {
+        localSeen.set(entry.id, entry.label);
       }
     }
-    result.cantp = {
-      ...(phys !== null ? { physical_request_id: phys } : {}),
-      ...(func !== null ? { functional_request_id: func } : {}),
-      ...(resp !== null ? { response_id: resp } : {}),
-    };
+    if (!anyInvalidCanId) {
+      result.cantp = {
+        ...(phys !== null ? { physical_request_id: phys } : {}),
+        ...(func !== null ? { functional_request_id: func } : {}),
+        ...(resp !== null ? { response_id: resp } : {}),
+      };
+    }
   }
 
   const services = splitCsv(draft.udsServices);
@@ -171,7 +205,25 @@ export function parseNodeDiagnostics(raw: string): NodeDiagnostics | undefined {
     };
   }
 
-  return result;
+  return {
+    value: result,
+    doipAddr:
+      doipAddr !== null && !Number.isNaN(doipAddr) && doipAddr >= 0 && doipAddr <= MAX_DOIP_ADDR
+        ? doipAddr
+        : null,
+    cantpEntries,
+    errors,
+  };
+}
+
+export function parseNodeDiagnostics(raw: string): NodeDiagnostics | undefined {
+  const draft = decodeNodeDiagnosticsDraft(raw);
+  if (!draft.enabled) return undefined;
+  const parsed = parseAndValidateDiagnosticsDraft(draft);
+  if (parsed.errors.length > 0) {
+    throw new Error(parsed.errors[0]);
+  }
+  return parsed.value;
 }
 
 export function computeNodeDiagnosticsLiveHints(
@@ -179,67 +231,34 @@ export function computeNodeDiagnosticsLiveHints(
   values: Record<string, string>,
   creating: boolean,
 ): DiagnosticsLiveHints {
-  const errors: string[] = [];
   const warnings: string[] = [];
   const draft = decodeNodeDiagnosticsDraft(values.diagnostics);
-  if (!draft.enabled) return { errors, warnings };
+  if (!draft.enabled) return { errors: [], warnings };
 
   const nodeId = creating ? "" : (values.id ?? "");
+  const parsed = parseAndValidateDiagnosticsDraft(draft);
+  const errors = [...parsed.errors];
 
   if (draft.role === "tester" && values.kind && values.kind !== "ecu") {
     errors.push("Diagnostic Role 'tester' requires Node kind 'ecu'.");
   }
 
-  // DoIP logical_address checks
-  const doipAddr = parseDiagnosticInt(draft.doipLogicalAddress);
-  const routingAct = splitCsv(draft.doipRoutingActivation);
-  if (doipAddr !== null) {
-    if (Number.isNaN(doipAddr) || doipAddr < 0 || doipAddr > MAX_DOIP_ADDR) {
-      errors.push("DoIP logical_address must be a valid 16-bit hex or decimal integer (0x0000..0xFFFF).");
-    } else {
-      const dup = bundle.model.nodes.find(
-        (n) => n.id !== nodeId && n.diagnostics?.doip?.logical_address === doipAddr,
+  if (parsed.doipAddr !== null) {
+    const dup = bundle.model.nodes.find(
+      (n) => n.id !== nodeId && n.diagnostics?.doip?.logical_address === parsed.doipAddr,
+    );
+    if (dup) {
+      errors.push(
+        `DoIP logical_address ${formatHexId(parsed.doipAddr)} collides with Node '${dup.id}'.`,
       );
-      if (dup) {
-        errors.push(
-          `DoIP logical_address ${formatHexU16(doipAddr)} collides with Node '${dup.id}'.`,
-        );
-      }
     }
-  } else if (routingAct.length > 0) {
-    errors.push("DoIP routing_activation requires a DoIP logical_address.");
   }
 
-  // CAN-TP ID checks
-  const phys = parseDiagnosticInt(draft.cantpPhysicalRequestId);
-  const func = parseDiagnosticInt(draft.cantpFunctionalRequestId);
-  const resp = parseDiagnosticInt(draft.cantpResponseId);
-  const hasAnyCantp = phys !== null || func !== null || resp !== null;
-  if (hasAnyCantp) {
-    if (draft.role !== "tester" && (phys === null || resp === null)) {
-      errors.push("CAN-TP requires both Physical Request ID and Response ID on non-tester Nodes.");
-    }
-    const entries: Array<{ kind: "physical_request" | "functional_request" | "response"; label: string; id: number | null }> = [
-      { kind: "physical_request", label: "Physical Request ID", id: phys },
-      { kind: "functional_request", label: "Functional Request ID", id: func },
-      { kind: "response", label: "Response ID", id: resp },
-    ];
-    const localSeen = new Map<number, string>();
-    for (const entry of entries) {
-      if (entry.id === null) continue;
-      if (Number.isNaN(entry.id) || entry.id < 0 || entry.id > MAX_CAN_ID) {
-        errors.push(`${entry.label} must be a valid CAN ID (0x0..0x1FFFFFFF).`);
-        continue;
-      }
-      const prev = localSeen.get(entry.id);
-      if (prev) {
-        errors.push(`${entry.label} (${formatHexCan(entry.id)}) duplicates ${prev} on this Node.`);
-      } else {
-        localSeen.set(entry.id, entry.label);
-      }
-    }
-
-    // Determine attached CAN/CAN-FD networks for this node (when editing an existing node).
+  const validCantpEntries = parsed.cantpEntries.filter(
+    (entry): entry is ParsedCanTpEntry & { id: number } =>
+      entry.id !== null && !Number.isNaN(entry.id) && entry.id >= 0 && entry.id <= MAX_CAN_ID,
+  );
+  if (validCantpEntries.length > 0) {
     const canNetIds = new Set(
       bundle.model.networks.filter(isCanBusNetwork).map((n) => n.id),
     );
@@ -257,19 +276,16 @@ export function computeNodeDiagnosticsLiveHints(
     }
 
     const checkNets = attachedCanNets.size > 0 ? attachedCanNets : canNetIds;
-    const isFallbackScope = attachedCanNets.size === 0 && !nodeId;
+    const isFallbackScope = attachedCanNets.size === 0;
 
-    for (const entry of entries) {
-      if (entry.id === null || Number.isNaN(entry.id) || entry.id < 0 || entry.id > MAX_CAN_ID) {
-        continue;
-      }
+    for (const entry of validCantpEntries) {
       for (const frame of bundle.model.frames ?? []) {
         if (
           "can_id" in frame &&
           frame.can_id === entry.id &&
           checkNets.has(frame.network)
         ) {
-          const msg = `CAN-TP ${entry.label} (${formatHexCan(entry.id)}) collides with Frame '${frame.id}' on Network '${frame.network}'.`;
+          const msg = `CAN-TP ${entry.label} (${formatCanHex(entry.id)}) collides with Frame '${frame.id}' on Network '${frame.network}'.`;
           if (isFallbackScope) warnings.push(msg);
           else errors.push(msg);
         }
@@ -281,7 +297,7 @@ export function computeNodeDiagnosticsLiveHints(
         if (entry.kind === "functional_request" && row.kind === "functional_request") {
           continue;
         }
-        const msg = `CAN-TP ${entry.label} (${formatHexCan(entry.id)}) collides with Node '${row.node_id}' on Network '${row.network_id}'.`;
+        const msg = `CAN-TP ${entry.label} (${formatCanHex(entry.id)}) collides with Node '${row.node_id}' on Network '${row.network_id}'.`;
         if (isFallbackScope) warnings.push(msg);
         else errors.push(msg);
       }

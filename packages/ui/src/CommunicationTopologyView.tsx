@@ -7,6 +7,7 @@ import { NetworkFilterBar } from "./communication/NetworkFilterBar";
 import {
   applyCommunicationHighlights,
   buildCommunicationGraph,
+  communicationPathHighlight,
   layoutCommunicationGraph,
   type CommunicationFlowEdge,
   type CommunicationFlowNode,
@@ -17,7 +18,7 @@ import type { FlowActions } from "./flowInteraction";
 import { formatPct } from "./format";
 import { OrthogonalElkEdge } from "./OrthogonalEdge";
 import type { FilterCriteria } from "./search";
-import type { TraceabilityChain } from "./traceability";
+import { computeTraceabilityChain, type TraceabilityChain } from "./traceability";
 import { layoutTopology, useUnconnectedNodes } from "./unconnectedNodes";
 import { ethernetHighlight, vlanLabel } from "./vlan";
 import { isEthernetNetwork, resolveNetworkTopology, type PagesModelBundle, type ViewLayout } from "./types";
@@ -120,9 +121,21 @@ export function CommunicationTopologyView({
   useEffect(() => setSelectedVid(undefined), [ethernet?.id]);
   const vlans = ethernet?.ethernet?.vlans ?? [];
   const vid = vlans.find(v => v.id === selectedVid)?.id;
-  const highlight = useMemo(
+  const ethernetPath = useMemo(
     () => ethernet && ethernetHighlight(model.model, ethernet, vid),
     [model, ethernet, vid],
+  );
+  const commPath = useMemo(
+    () => (!ethernet ? communicationPathHighlight(model, selectedEntityId) : undefined),
+    [model, ethernet, selectedEntityId],
+  );
+  const highlight = ethernetPath ?? commPath;
+  const commTraceChain = useMemo(
+    () =>
+      !highlight && traceChain
+        ? computeTraceabilityChain(model, traceChain.selectedId, { excludePower: true })
+        : null,
+    [model, highlight, traceChain],
   );
 
   const activeSelectedNetworkIds = useMemo(() => {
@@ -153,7 +166,14 @@ export function CommunicationTopologyView({
   );
   const dense = availableNetworks.filter(n => n.topology === "bus").length >= 6;
   const [folds, setFolds] = useState<Record<string,boolean>>({});
+  const commUnfoldedBusKey = dense && commPath
+    ? availableNetworks
+        .filter(n => n.topology === "bus" && commPath.nodes.has(n.id))
+        .map(n => n.id)
+        .join(",")
+    : "";
   const graphInput = useMemo(() => {
+    const unfoldedByCommPath = commUnfoldedBusKey ? new Set(commUnfoldedBusKey.split(",")) : null;
     const graph = buildCommunicationGraph(model, scope, activeSelectedNetworkIds, visibility);
     const hidden = new Set<string>();
     const byNode = new Map<string, Set<string>>();
@@ -174,7 +194,14 @@ export function CommunicationTopologyView({
     for (const bus of graph.nodes.filter(n => n.type === "busNetworkNode")) {
       const links = model.model.links.filter(l => l.network === bus.id && !l.to_node);
       const attached = new Set(links.map(l => l.from_node));
-      const reveal = initialFocus && (bus.id === initialFocus || attached.has(initialFocus) || links.some(l => l.id === initialFocus));
+      const reveal =
+        Boolean(unfoldedByCommPath?.has(bus.id)) ||
+        Boolean(
+          initialFocus &&
+            (bus.id === initialFocus ||
+              attached.has(initialFocus) ||
+              links.some(l => l.id === initialFocus)),
+        );
       const collapsed = folds[bus.id] ?? (dense && !reveal && !activeSelectedNetworkIds.length);
       bus.data.branch = {count: attached.size, collapsed,
         toggle: () => setFolds(prev => ({...prev,[bus.id]: !collapsed}))};
@@ -184,7 +211,7 @@ export function CommunicationTopologyView({
     }
     return {nodes:graph.nodes.filter(n => !hidden.has(n.id)),
       edges:graph.edges.filter(e => !hidden.has(e.source) && !hidden.has(e.target))};
-  }, [model, scope, activeSelectedNetworkIds, dense, folds, initialFocus, visibility]);
+  }, [model, scope, activeSelectedNetworkIds, dense, folds, initialFocus, visibility, commUnfoldedBusKey]);
 
   const layoutOverride = model.layouts.communication ?? null;
   const runLayout = useCallback(
@@ -216,7 +243,7 @@ export function CommunicationTopologyView({
       layoutState,
       filter.query,
       selectedEntityId,
-      traceChain,
+      commTraceChain,
       highlight,
     );
     const nodes = decorateNodes(
@@ -229,17 +256,17 @@ export function CommunicationTopologyView({
     layoutState,
     filter.query,
     selectedEntityId,
-    traceChain,
+    commTraceChain,
     highlight,
     readonly,
     decorateNodes,
     decorateEdgesForDrag,
   ]);
 
-  const members = highlight && displayedGraph.nodes.filter(n => n.data.isHighlighted);
+  const members = ethernetPath && displayedGraph.nodes.filter(n => n.data.isHighlighted);
   const portCount = members?.reduce((count, n) =>
     count + (n.data.ports?.filter(p => p.highlighted).length ?? 0), 0);
-  const linkCount = highlight && displayedGraph.edges.filter(e => e.data?.isHighlighted).length;
+  const linkCount = ethernetPath && displayedGraph.edges.filter(e => e.data?.isHighlighted).length;
 
   return (
     <FlowCanvas

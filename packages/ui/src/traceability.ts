@@ -93,34 +93,62 @@ function addSetEdge(map: Map<string, Set<string>>, from: string, to: string) {
   set.add(to);
 }
 
-function buildAdjacencyMaps(bundle: PagesModelBundle): AdjacencyMaps {
+export interface TraceabilityOptions {
+  excludePower?: boolean;
+}
+
+const POWER_ENTITY_KINDS = new Set(["power_rail", "power_channel"]);
+
+function collectPowerEntityIds(bundle: PagesModelBundle): Set<string> {
+  const ids = new Set<string>();
+  for (const rail of bundle.model.power_rails) {
+    ids.add(rail.id);
+  }
+  for (const ch of bundle.model.power_channels) {
+    ids.add(ch.id);
+  }
+  for (const [id, entry] of Object.entries(bundle.traceability)) {
+    if (POWER_ENTITY_KINDS.has(entry.kind)) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+function buildAdjacencyMaps(
+  bundle: PagesModelBundle,
+  excludedIds?: Set<string>,
+): AdjacencyMaps {
   const upstream = new Map<string, Set<string>>();
   const downstream = new Map<string, Set<string>>();
   const related = new Map<string, Set<string>>();
+  const isExcluded = (id: string) => Boolean(excludedIds?.has(id));
 
   for (const [entityId, entry] of Object.entries(bundle.traceability)) {
+    if (isExcluded(entityId)) continue;
     for (const up of entry.upstream) {
-      addSetEdge(upstream, entityId, up);
+      if (!isExcluded(up)) addSetEdge(upstream, entityId, up);
     }
     for (const down of entry.downstream) {
-      addSetEdge(downstream, entityId, down);
+      if (!isExcluded(down)) addSetEdge(downstream, entityId, down);
     }
     for (const rel of entry.related) {
-      addSetEdge(related, entityId, rel);
+      if (!isExcluded(rel)) addSetEdge(related, entityId, rel);
     }
   }
 
+  // Bottom-up communication dependencies (ADR 0016): PDU -> DataElement -> Interface
   for (const signal of bundle.model.interfaces) {
     for (const element of signal.data_elements ?? []) {
-      addSetEdge(upstream, element.id, signal.id);
-      addSetEdge(downstream, signal.id, element.id);
+      addSetEdge(upstream, signal.id, element.id);
+      addSetEdge(downstream, element.id, signal.id);
     }
   }
   for (const pdu of bundle.model.pdus ?? []) {
     for (const { element } of pdu.mappings) {
       if (!element) continue;
-      addSetEdge(upstream, pdu.id, element);
-      addSetEdge(downstream, element, pdu.id);
+      addSetEdge(upstream, element, pdu.id);
+      addSetEdge(downstream, pdu.id, element);
     }
   }
 
@@ -178,12 +206,21 @@ function collectTransitive(
 export function computeTraceabilityChain(
   bundle: PagesModelBundle,
   selectedEntityId: string | null | undefined,
+  options?: TraceabilityOptions,
 ): TraceabilityChain | null {
   if (!selectedEntityId) {
     return null;
   }
 
-  const maps = buildAdjacencyMaps(bundle);
+  let excludedIds: Set<string> | undefined;
+  if (options?.excludePower) {
+    const powerIds = collectPowerEntityIds(bundle);
+    if (!powerIds.has(selectedEntityId)) {
+      excludedIds = powerIds;
+    }
+  }
+
+  const maps = buildAdjacencyMaps(bundle, excludedIds);
   const directUpSet = maps.upstream.get(selectedEntityId) ?? new Set<string>();
   const directDownSet = maps.downstream.get(selectedEntityId) ?? new Set<string>();
   const directRelSet = maps.related.get(selectedEntityId) ?? new Set<string>();

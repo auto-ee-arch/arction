@@ -223,8 +223,12 @@ socket_connections:
     assert_eq!(doc["model"]["networks"][0]["ethernet"]["vlans"][0]["subnet"], "10.10.0.0/24");
     assert_eq!(doc["model"]["socket_connections"].as_array().unwrap().len(), 3);
     assert!(!serde_json::to_string(&doc["model"]["socket_connections"]).unwrap().contains("segment"));
-    assert!(bundle.traceability["pdu-cam"].downstream.contains(&"sock-cam-udp".to_string()));
-    assert!(bundle.traceability["sock-cam-udp"].downstream.contains(&"net-eth".to_string()));
+    assert!(bundle.traceability["net-eth"].downstream.contains(&"sock-cam-udp".to_string()));
+    assert!(bundle.traceability["sock-cam-udp"].upstream.contains(&"net-eth".to_string()));
+    assert!(bundle.traceability["sock-cam-udp"].downstream.contains(&"pdu-cam".to_string()));
+    assert!(bundle.traceability["pdu-cam"].upstream.contains(&"sock-cam-udp".to_string()));
+    assert!(bundle.traceability["pdu-cam"].downstream.contains(&"if-cam-video".to_string()));
+    assert!(bundle.traceability["if-cam-video"].upstream.contains(&"pdu-cam".to_string()));
 
     // Schemas include subnet, SocketConnection, and udp_fragmentation rule.
     let schemas = generate_schemas();
@@ -1292,4 +1296,184 @@ fn patching_ethernet_vlan_subnet_preserves_inline_vlan_comments_and_omits_empty_
     assert!(yaml.contains("# keep sibling vlan comment"), "{yaml}");
     assert!(yaml.contains("subnet: 10.10.0.0/24"), "{yaml}");
     assert!(!yaml.contains("queues: []"), "{yaml}");
+}
+
+fn collect_transitive(
+    traceability: &std::collections::BTreeMap<String, arction_core::TraceabilityEntry>,
+    start: &str,
+    upstream: bool,
+) -> std::collections::BTreeSet<String> {
+    let mut visited = std::collections::BTreeSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(start.to_string());
+    while let Some(curr) = queue.pop_front() {
+        let Some(entry) = traceability.get(&curr) else {
+            continue;
+        };
+        let neighbors = if upstream {
+            &entry.upstream
+        } else {
+            &entry.downstream
+        };
+        for next in neighbors {
+            if next != start && visited.insert(next.clone()) {
+                queue.push_back(next.clone());
+            }
+        }
+    }
+    visited
+}
+
+fn assert_no_cross_layer_cycles(
+    traceability: &std::collections::BTreeMap<String, arction_core::TraceabilityEntry>,
+) {
+    use arction_core::model::{EntityKind, EntityLayer};
+    let layer_rank = |layer: EntityLayer| match layer {
+        EntityLayer::Physical => 0,
+        EntityLayer::Communication => 1,
+        EntityLayer::Logical => 2,
+        EntityLayer::Governance | EntityLayer::Allocation => 3,
+    };
+    for (id, entry) in traceability {
+        let from_rank = layer_rank(entry.layer);
+        for target_id in &entry.downstream {
+            let target = &traceability[target_id];
+            let to_rank = layer_rank(target.layer);
+            assert!(
+                from_rank <= to_rank,
+                "cross-layer backward directed edge {id} ({:?}) -> {target_id} ({:?})",
+                entry.layer,
+                target.layer
+            );
+        }
+        if matches!(
+            entry.kind,
+            EntityKind::Pdu
+                | EntityKind::Frame
+                | EntityKind::ScheduleTable
+                | EntityKind::SocketConnection
+        ) {
+            let up = collect_transitive(traceability, id, true);
+            let down = collect_transitive(traceability, id, false);
+            let overlap: Vec<_> = up.intersection(&down).cloned().collect();
+            assert!(
+                overlap.is_empty(),
+                "communication entity '{id}' participates in cycle: {overlap:?}"
+            );
+            assert!(
+                up.iter()
+                    .all(|u| traceability[u].layer != EntityLayer::Logical),
+                "communication entity '{id}' has logical entity in upstream: {up:?}"
+            );
+            assert!(
+                down.iter()
+                    .all(|d| traceability[d].layer != EntityLayer::Physical),
+                "communication entity '{id}' reaches physical carrier downstream: {down:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn traceability_unifies_bottom_up_communication_dependencies_with_zero_cross_layer_cycles() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-cam-udp
+    name: Camera Stream UDP
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.30, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}
+  - id: sock-radar-udp
+    name: Radar UDP
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+
+    assert_no_cross_layer_cycles(&bundle.traceability);
+
+    // Selecting sock-cam-udp traces up to net-eth only and down to pdu-cam -> if-cam-video -> fn-perc.
+    let sock_up = collect_transitive(&bundle.traceability, "sock-cam-udp", true);
+    let sock_down = collect_transitive(&bundle.traceability, "sock-cam-udp", false);
+    assert_eq!(
+        sock_up.into_iter().collect::<Vec<_>>(),
+        vec!["net-eth".to_string()]
+    );
+    assert!(sock_down.contains("pdu-cam"));
+    assert!(sock_down.contains("if-cam-video"));
+    assert!(sock_down.contains("fn-perc"));
+    assert!(!sock_down.contains("sock-radar-udp"));
+    assert!(!sock_down.contains("net-eth"));
+
+    // Verify real-world multi-bus + LIN schedule + Ethernet reference project ee-arch-example3 when present.
+    let example3 = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../ee-arch-example3");
+    if example3.join("arction.yaml").exists() {
+        let ex_bundle = build_pages_bundle(&example3).unwrap();
+        assert_no_cross_layer_cycles(&ex_bundle.traceability);
+
+        // LIN ScheduleTable -> LIN Frames -> PDUs -> Interfaces -> Consumer LogicalFunctions
+        let sched_up = collect_transitive(&ex_bundle.traceability, "schedule-latch", true);
+        let sched_down = collect_transitive(&ex_bundle.traceability, "schedule-latch", false);
+        assert_eq!(
+            sched_up.into_iter().collect::<Vec<_>>(),
+            vec!["net-lin-latch".to_string()]
+        );
+        assert!(sched_down.contains("frame-lin-request"));
+        assert!(sched_down.contains("frame-lin-feedback"));
+        assert!(sched_down.contains("pdu-latch-request"));
+        assert!(sched_down.contains("if-latch-request"));
+        assert!(sched_down.contains("fn-latch-drive"));
+        assert!(!sched_down.contains("net-canfd-rear"));
+        assert!(!sched_down.contains("net-eth-backbone"));
+
+        // CAN-FD Frame stays scoped to its owning CAN-FD bus upstream and its PDU/Interface downstream
+        let frame_up = collect_transitive(&ex_bundle.traceability, "frame-front-radar", true);
+        let frame_down = collect_transitive(&ex_bundle.traceability, "frame-front-radar", false);
+        assert_eq!(
+            frame_up.into_iter().collect::<Vec<_>>(),
+            vec!["net-canfd-front".to_string()]
+        );
+        assert!(frame_down.contains("pdu-front-radar"));
+        assert!(frame_down.contains("if-front-radar-tracks"));
+        assert!(!frame_down.contains("net-canfd-rear"));
+        assert!(!frame_down.contains("net-eth-backbone"));
+        assert!(ex_bundle.traceability["frame-front-radar"]
+            .related
+            .contains(&"node-front-radar".to_string()));
+
+        // Gateway PDU traces upstream to both its carrying bus Frame and its Ethernet SocketConnection
+        let pdu_up = collect_transitive(&ex_bundle.traceability, "pdu-front-radar", true);
+        assert!(pdu_up.contains("frame-front-radar"));
+        assert!(pdu_up.contains("net-canfd-front"));
+        assert!(pdu_up.contains("sock-front-zonal-telemetry"));
+        assert!(pdu_up.contains("net-eth-backbone"));
+        assert!(!pdu_up.contains("net-canfd-rear"));
+        assert!(!pdu_up.contains("net-lin-latch"));
+
+        // Ethernet SocketConnection stays scoped to net-eth-backbone upstream and its own PDUs downstream
+        let sc_up = collect_transitive(&ex_bundle.traceability, "sock-camera-video", true);
+        let sc_down = collect_transitive(&ex_bundle.traceability, "sock-camera-video", false);
+        assert_eq!(
+            sc_up.into_iter().collect::<Vec<_>>(),
+            vec!["net-eth-backbone".to_string()]
+        );
+        assert!(sc_down.contains("pdu-camera-video"));
+        assert!(sc_down.contains("if-front-camera-stream"));
+        assert!(sc_down.contains("fn-perception"));
+        assert!(!sc_down.contains("sock-motion-control-tcp"));
+        assert!(!sc_down.contains("net-canfd-front"));
+    }
 }

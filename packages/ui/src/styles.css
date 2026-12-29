@@ -832,6 +832,28 @@ body,
   font-size: 12px;
 }
 
+.arction-trace-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arction-trace-group__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--arction-muted);
+}
+
+.arction-trace-transitive {
+  margin-top: 8px;
+}
+
+.arction-trace-transitive > summary {
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+}
+
 .arction-trace-chips {
   display: flex;
   flex-wrap: wrap;

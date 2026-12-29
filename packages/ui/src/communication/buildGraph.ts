@@ -8,7 +8,6 @@ import {
 } from "../search";
 import {
   getProblemStatus,
-  getEdgeTraceRole,
   getEntityTraceRole,
   isActiveTraceRole,
   traceStrokeColor,
@@ -1090,7 +1089,7 @@ export function applyCommunicationHighlights(
     const linkKind: CommunicationLinkKind = data?.linkKind ?? "switched_p2p";
     const traceRole = ethernet
       ? ethernet.links.has(edge.id) ? "related" : "dimmed"
-      : getEdgeTraceRole(edge.id, edge.source, edge.target, traceChain);
+      : getEntityTraceRole(edge.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
       [

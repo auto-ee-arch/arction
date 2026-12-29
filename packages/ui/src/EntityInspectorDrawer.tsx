@@ -598,8 +598,22 @@ export function EntityInspectorDrawer({
   }
 
   const problems = model.problems.filter((d) => d.entity_id === entityId);
-  const upstreamIds = traceChain ? Array.from(traceChain.upstream).sort() : [];
-  const downstreamIds = traceChain ? Array.from(traceChain.downstream).sort() : [];
+  const directUpstreamIds = traceChain ? traceChain.directUpstream : [];
+  const directUpstreamSet = new Set(directUpstreamIds);
+  const transitiveUpstreamIds = traceChain
+    ? Array.from(traceChain.upstream)
+        .filter((id) => !directUpstreamSet.has(id))
+        .sort()
+    : [];
+  const upstreamTotal = directUpstreamIds.length + transitiveUpstreamIds.length;
+  const directDownstreamIds = traceChain ? traceChain.directDownstream : [];
+  const directDownstreamSet = new Set(directDownstreamIds);
+  const transitiveDownstreamIds = traceChain
+    ? Array.from(traceChain.downstream)
+        .filter((id) => !directDownstreamSet.has(id))
+        .sort()
+    : [];
+  const downstreamTotal = directDownstreamIds.length + transitiveDownstreamIds.length;
   const relatedIds = traceChain ? traceChain.directRelated : [];
   const ownerTeam = info.owner
     ? model.model.teams.find((t) => t.id === info.owner)
@@ -734,44 +748,104 @@ export function EntityInspectorDrawer({
         )}
 
         <div className="arction-inspector__section" data-testid="inspector-upstream">
-          <h4>Upstream Dependencies ({upstreamIds.length})</h4>
-          {upstreamIds.length === 0 ? (
+          <h4>Upstream Dependencies ({upstreamTotal})</h4>
+          {upstreamTotal === 0 ? (
             <p className="arction-muted arction-inspector__empty">No upstream dependencies.</p>
           ) : (
-            <div className="arction-trace-chips">
-              {upstreamIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="arction-trace-chip arction-trace-chip--upstream"
-                  onClick={() => onSelectEntity(id)}
+            <>
+              <div className="arction-trace-group" data-testid="inspector-upstream-direct">
+                <div className="arction-trace-group__label">
+                  Direct ({directUpstreamIds.length})
+                </div>
+                <div className="arction-trace-chips">
+                  {directUpstreamIds.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="arction-trace-chip arction-trace-chip--upstream"
+                      onClick={() => onSelectEntity(id)}
+                    >
+                      <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                      <span className="arction-mono arction-trace-chip__id">{id}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {transitiveUpstreamIds.length > 0 && (
+                <details
+                  className="arction-trace-transitive"
+                  data-testid="inspector-upstream-transitive"
                 >
-                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
-                  <span className="arction-mono arction-trace-chip__id">{id}</span>
-                </button>
-              ))}
-            </div>
+                  <summary className="arction-trace-group__label">
+                    Transitive ({transitiveUpstreamIds.length})
+                  </summary>
+                  <div className="arction-trace-chips">
+                    {transitiveUpstreamIds.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="arction-trace-chip arction-trace-chip--upstream"
+                        onClick={() => onSelectEntity(id)}
+                      >
+                        <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                        <span className="arction-mono arction-trace-chip__id">{id}</span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
           )}
         </div>
 
         <div className="arction-inspector__section" data-testid="inspector-downstream">
-          <h4>Downstream Impact ({downstreamIds.length})</h4>
-          {downstreamIds.length === 0 ? (
+          <h4>Downstream Impact ({downstreamTotal})</h4>
+          {downstreamTotal === 0 ? (
             <p className="arction-muted arction-inspector__empty">No downstream impact.</p>
           ) : (
-            <div className="arction-trace-chips">
-              {downstreamIds.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="arction-trace-chip arction-trace-chip--downstream"
-                  onClick={() => onSelectEntity(id)}
+            <>
+              <div className="arction-trace-group" data-testid="inspector-downstream-direct">
+                <div className="arction-trace-group__label">
+                  Direct ({directDownstreamIds.length})
+                </div>
+                <div className="arction-trace-chips">
+                  {directDownstreamIds.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="arction-trace-chip arction-trace-chip--downstream"
+                      onClick={() => onSelectEntity(id)}
+                    >
+                      <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                      <span className="arction-mono arction-trace-chip__id">{id}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {transitiveDownstreamIds.length > 0 && (
+                <details
+                  className="arction-trace-transitive"
+                  data-testid="inspector-downstream-transitive"
                 >
-                  <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
-                  <span className="arction-mono arction-trace-chip__id">{id}</span>
-                </button>
-              ))}
-            </div>
+                  <summary className="arction-trace-group__label">
+                    Transitive ({transitiveDownstreamIds.length})
+                  </summary>
+                  <div className="arction-trace-chips">
+                    {transitiveDownstreamIds.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="arction-trace-chip arction-trace-chip--downstream"
+                        onClick={() => onSelectEntity(id)}
+                      >
+                        <span className="arction-trace-chip__name">{findEntityLabel(model, id)}</span>
+                        <span className="arction-mono arction-trace-chip__id">{id}</span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
           )}
         </div>
 

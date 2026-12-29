@@ -3,8 +3,8 @@ use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
 use crate::loader::{check_loaded_project, load_project_with_layout_error};
 use crate::model::{
-    Domain, EntityKind, EntityLayer, FunctionAllocation, Interface, InterfaceRoute, Link,
-    LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
+    Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface, InterfaceRoute,
+    Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
     SourceSpan, Sourced, Team,
 };
 use flate2::read::GzDecoder;
@@ -909,33 +909,41 @@ fn build_traceability_index(
         tb.register(&s.item.id, EntityKind::InterfaceRoute);
     }
 
+    // Bottom-up communication carrier dependencies (ADR 0016):
+    // Network -> ScheduleTable -> Frame / SocketConnection -> PDU -> Interface
     let signals = project.signal_index();
     for pdu in &project.pdus {
         tb.register(&pdu.item.id, EntityKind::Pdu);
         for mapping in &pdu.item.mappings {
             if let Some(target) = signals.resolve(mapping) {
-                tb.add_directed(&target.signal.id, &pdu.item.id);
+                tb.add_directed(&pdu.item.id, &target.signal.id);
             }
         }
     }
     for f in &project.frames {
         tb.register(&f.item.id, EntityKind::Frame);
-        tb.add_directed(&f.item.pdu, &f.item.id);
-        tb.add_directed(&f.item.id, &f.item.network);
+        tb.add_directed(&f.item.network, &f.item.id);
+        tb.add_directed(&f.item.id, &f.item.pdu);
+        let sender = match &f.item.fields {
+            FrameFields::Can { transmitter, .. } => transmitter.as_str(),
+            FrameFields::Lin { publisher, .. } => publisher.as_str(),
+        };
+        tb.add_related(&f.item.id, sender);
     }
     for t in &project.schedule_tables {
         tb.register(&t.item.id, EntityKind::ScheduleTable);
+        tb.add_directed(&t.item.network, &t.item.id);
         for slot in &t.item.slots {
-            tb.add_directed(&slot.frame, &t.item.id);
+            tb.add_directed(&t.item.id, &slot.frame);
         }
     }
     for sc in &project.socket_connections {
         tb.register(&sc.item.id, EntityKind::SocketConnection);
-        for pdu_id in &sc.item.pdus {
-            tb.add_directed(pdu_id, &sc.item.id);
-        }
         if let Some(net_id) = sc.item.network.as_deref() {
-            tb.add_directed(&sc.item.id, net_id);
+            tb.add_directed(net_id, &sc.item.id);
+        }
+        for pdu_id in &sc.item.pdus {
+            tb.add_directed(&sc.item.id, pdu_id);
         }
         tb.add_related(&sc.item.id, &sc.item.provider.node);
         for consumer in &sc.item.consumers {

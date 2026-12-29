@@ -52,6 +52,14 @@ const creatableEntities = {
 } as const;
 
 export type EntityDraftKind = keyof typeof creatableEntities;
+
+const wideComposerKinds = new Set<EntityDraftKind>([
+  "service_binding",
+  "socket_connection",
+  "pdu",
+  "frame",
+  "schedule_table",
+]);
 export type RelationDraftKind =
   | "interface"
   | "link"
@@ -302,7 +310,11 @@ export function EntityComposerModal({
   return (
     <div className="arction-modal-backdrop" role="presentation">
       <div
-        className="arction-modal arction-composer-modal"
+        className={
+          wideComposerKinds.has(seed.kind)
+            ? "arction-modal arction-composer-modal arction-composer-modal--wide"
+            : "arction-modal arction-composer-modal"
+        }
         role="dialog"
         aria-modal="true"
         aria-label={title}

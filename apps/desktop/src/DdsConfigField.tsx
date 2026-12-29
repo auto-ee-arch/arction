@@ -27,14 +27,16 @@ export function DdsConfigField({
   const updateTopic = (idx: number, patch: Partial<DdsTopicDraft>) =>
     save({ ...draft, topics: draft.topics.map((t, i) => (i === idx ? { ...t, ...patch } : t)) });
   return (
-    <fieldset className="arction-subitems" disabled={busy}>
+    <fieldset className="arction-subitems arction-service-config" disabled={busy}>
       <legend>DDS Configuration</legend>
-      <label>
-        DDS Domain ID
-        <input type="number" min="0" max="232" value={draft.domain_id} onChange={(e) => save({ ...draft, domain_id: e.target.value })} />
-      </label>
+      <div className="arction-socket-ep-row">
+        <label>
+          DDS Domain ID
+          <input type="number" min="0" max="232" value={draft.domain_id} onChange={(e) => save({ ...draft, domain_id: e.target.value })} />
+        </label>
+      </div>
       {draft.topics.map((topic, ti) => (
-        <fieldset key={ti} className="arction-subitems">
+        <fieldset key={ti} className="arction-subitems arction-service-config">
           <legend>Topic {ti + 1}</legend>
           <div className="arction-socket-ep-row">
             <label>

@@ -1,5 +1,6 @@
 mod communication;
 mod service_binding;
+mod tsn;
 use crate::codeowners::is_valid_github_team;
 use crate::problems::{Problem, Severity};
 use crate::model::{
@@ -48,6 +49,7 @@ pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
     validate_ids(project, &mut problems);
     validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
+    tsn::validate(project, &networks, &mut problems);
     validate_numeric_fields(project, &networks, &mut problems);
     validate_references(project, &networks, &mut problems);
     let resolved_owners = resolve_and_validate_owners(project, &mut problems);

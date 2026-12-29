@@ -244,6 +244,25 @@
           "minimum": 0.0,
           "type": "number"
         },
+        "tsn_stream": {
+          "additionalProperties": false,
+          "properties": {
+            "stream_id": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "traffic_class": {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "stream_id",
+            "traffic_class"
+          ],
+          "type": "object"
+        },
         "vlan_id": {
           "maximum": 4094,
           "minimum": 1,

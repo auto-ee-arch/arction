@@ -547,6 +547,8 @@ fn logical_schema() -> Value {
                 ],
                 "properties": {
                     "data_elements":{"type":"array","items":{"$ref":"#/definitions/DataElement"}},
+                    "tsn_stream": {"type":"object","additionalProperties":false,"required":["stream_id","traffic_class"],
+                        "properties":{"stream_id":{"type":"string","pattern":NON_EMPTY_TEXT_PATTERN},"traffic_class":pcp_def()}},
                     "max_latency_ms": {"type":"number","exclusiveMinimum":0},
                     "priority": pcp_def(),
                     "vlan_id": vlan_id_def(),
@@ -1668,6 +1670,8 @@ fn allocations_schema() -> Value {
                         "$ref": "#/definitions/SlugId",
                         "description": "Interface ID whose communication path is explicitly routed."
                     },
+                    "redundant_paths":{"type":"array","items":{"type":"array","minItems":1,"items":{"$ref":"#/definitions/SlugId"}}},
+                    "shared_points":{"type":"array","items":{"$ref":"#/definitions/SlugId"}},
                     "path": {
                         "type": "array",
                         "minItems": 1,
@@ -1761,6 +1765,8 @@ fn ethernet_def(scope: EthernetScope) -> Value {
     });
     match scope {
         EthernetScope::Network => {
+            props["gptp"] = json!({"type":"object","additionalProperties":false,"required":["domain","grandmaster_node"],
+                "properties":{"domain":{"type":"integer","minimum":0,"maximum":255},"grandmaster_node":{"$ref":"#/definitions/SlugId"}}});
             props["vlans"] = json!({"type":"array","items":{
                 "type":"object","additionalProperties":false,"required":["id"],
                 "properties":{
@@ -1777,6 +1783,17 @@ fn ethernet_def(scope: EthernetScope) -> Value {
         }
         EthernetScope::Port => {
             props["vlan_network"] = json!({"$ref":"#/definitions/SlugId"});
+            props["gptp_role"] = json!({"enum":["master","slave","passive"]});
+            let time = json!({"type":"integer","minimum":0,"maximum":u32::MAX});
+            props["tsn"] = json!({"type":"object","additionalProperties":false,"properties":{
+                "qbv":{"type":"object","additionalProperties":false,"required":["cycle_us","gates"],"properties":{
+                    "cycle_us":{"type":"integer","minimum":1,"maximum":u32::MAX},
+                    "gates":{"type":"array","minItems":1,"items":{"type":"object","additionalProperties":false,
+                        "required":["queue","open_us","close_us"],"properties":{"queue":pcp_def(),"open_us":time,"close_us":time}}}
+                }},
+                "cbs":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["queue","idle_slope_pct"],
+                    "properties":{"queue":pcp_def(),"idle_slope_pct":{"type":"number","minimum":0,"maximum":100}}}}
+            }});
             props["pvid"] = vlan_id_def();
             props["tagged_vlans"] = vid_list;
         }

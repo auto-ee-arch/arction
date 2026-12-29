@@ -1,3 +1,4 @@
+import { TsnPortFields } from "./TsnPortFields";
 import { portCatalog } from "./linkPorts";
 import {
   isMulticastIp,
@@ -11,7 +12,7 @@ import {
 } from "@arction/ui";
 
 type Row = { id: string | number; name?: string; subnet?: string | null; vlan_id?: string | number | null };
-type EthernetDraft = Omit<PortEthernet & LinkEthernet, "queues"> & { vlans?: Row[]; queues?: Row[] };
+type EthernetDraft = Pick<Ethernet,"gptp"> & Omit<PortEthernet & LinkEthernet, "queues"> & { vlans?: Row[]; queues?: Row[] };
 type Scope = "network" | "port" | "link";
 type CanDraft = Partial<Record<keyof CanFd, string | number>>;
 
@@ -70,6 +71,8 @@ export function parseProtocol(key: string, raw: string, scope: Scope = "network"
   if (scope === "port") {
     const {vlan_network, pvid, tagged_vlans} = eth;
     return {
+      ...(eth.tsn && {tsn:eth.tsn}),
+      ...(eth.gptp_role && {gptp_role:eth.gptp_role}),
       ...(vlan_network && {vlan_network}),
       ...(pvid != null && {pvid}),
       ...(tagged_vlans?.length && {tagged_vlans}),
@@ -79,7 +82,8 @@ export function parseProtocol(key: string, raw: string, scope: Scope = "network"
   if (queues.some(q => q.vlan_id != null && !vlans.some(v => v.id === q.vlan_id))) {
     throw new Error("Select a declared VLAN for the queue.");
   }
-  return {vlans, queues};
+  if (eth.gptp && !eth.gptp.grandmaster_node) throw new Error("Select the grandmaster Node.");
+  return {vlans, queues, ...(eth.gptp && {gptp:eth.gptp})};
 }
 
 export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, portId, networkId, scope = "network"}: {
@@ -99,7 +103,7 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
   const options = scope === "network" ? eth.vlans : network?.ethernet?.vlans;
   function updateEthernet(next: EthernetDraft) {
     onChange(next.vlans?.length || next.queues?.length || next.pvid || next.tagged_vlans?.length ||
-      next.allowed_vlans || next.vlan_network ? JSON.stringify(next) : "");
+      next.tsn || next.gptp_role || next.gptp || next.allowed_vlans || next.vlan_network ? JSON.stringify(next) : "");
   }
 
   function missingReferences() {
@@ -153,6 +157,7 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
   function membership() {
     const changeCatalog = (vlan_network?: string) => updateEthernet({
       vlan_network,
+      tsn:eth.tsn, gptp_role:eth.gptp_role,
       queues: eth.queues?.map(q => ({...q, vlan_id:undefined})),
     });
     const tagged = eth.tagged_vlans ?? [];
@@ -246,6 +251,21 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
       {bitrate("data_bitrate_kbps","Data bitrate (kbps)")}
     </> : <>
       {scope === "port" ? membership() : scope === "link" ? linkPermissions() : list("vlans","VLAN")}
+      {scope === "network" && supportsV2Packing(model?.schema_version) && <>
+        <label>Grandmaster Node
+          <select value={eth.gptp?.grandmaster_node ?? ""} onChange={e => updateEthernet({...eth,
+            gptp:e.target.value ? {domain:eth.gptp?.domain ?? 0, grandmaster_node:e.target.value} : undefined})}>
+            <option value="">No gPTP Domain</option>
+            {model?.model.nodes.map(n => <option key={n.id} value={n.id}>{n.name} · {n.id}</option>)}
+          </select>
+        </label>
+        {eth.gptp && <label>gPTP Domain
+          <input type="number" min={0} max={255} required value={eth.gptp.domain}
+            onChange={e => updateEthernet({...eth, gptp:{...eth.gptp!,domain:Number(e.target.value)}})} />
+        </label>}
+      </>}
+      {scope === "port" && supportsV2Packing(model?.schema_version) &&
+        <TsnPortFields id={portId ?? ""} ethernet={eth} onChange={patch => updateEthernet({...eth,...patch})} />}
       {missingReferences()}
       {list("queues","Queue")}
     </>}

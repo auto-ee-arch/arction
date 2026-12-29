@@ -1,3 +1,4 @@
+import { tsnOverlay } from "./communication/tsnOverlay";
 import { assignPortOffsets } from "./communication/ports";
 import { bandwidthRow, bandwidthUnit } from "./format";
 import { ConnectionMode, type EdgeTypes } from "@xyflow/react";
@@ -123,6 +124,8 @@ export function CommunicationTopologyView({
     [isDiagOverlayControlled, onDiagnosticOverlayChange],
   );
 
+  const tsn = useMemo(() => tsnOverlay(model), [model]);
+  const [showTsn, setShowTsn] = useState(false);
   const hasDiagnostics = useMemo(() => hasDiagnosticOverlayData(model), [model]);
   const ethernet = model.model.networks.find(n => n.id === selectedEntityId && isEthernetNetwork(n));
   const effectiveDiagOverlay = hasDiagnostics && diagnosticOverlayActive && !ethernet;
@@ -284,13 +287,14 @@ export function CommunicationTopologyView({
   });
 
   const displayedGraph = useMemo(() => {
-    const highlighted = applyCommunicationHighlights(
+    const base = applyCommunicationHighlights(
       layoutState,
       filter.query,
       selectedEntityId,
       commTraceChain,
       communicationHighlight,
     );
+    const highlighted = showTsn && tsn ? tsn.decorate(base) : base;
     const nodes = decorateNodes(
       highlighted.nodes,
       (node) => !readonly && !node.parentId,
@@ -299,6 +303,7 @@ export function CommunicationTopologyView({
     return { nodes, edges };
   }, [
     layoutState,
+    showTsn, tsn,
     filter.query,
     selectedEntityId,
     commTraceChain,
@@ -340,6 +345,9 @@ export function CommunicationTopologyView({
           onToggleNetwork={toggleNetworkFilter}
         >
           {toggle}
+          {tsn && <button type="button" className={`arction-filter-chip${showTsn ? " arction-filter-chip--active" : ""}`}
+            aria-pressed={showTsn} onClick={() => setShowTsn(!showTsn)}>TSN</button>}
+          {showTsn && tsn?.legend}
           {hasDiagnostics && (
             <button
               type="button"

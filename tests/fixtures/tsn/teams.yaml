@@ -1,0 +1,2 @@
+teams: [{id: team-a, name: A}]
+domains: [{id: domain-a, name: A, default_owner: team-a}]

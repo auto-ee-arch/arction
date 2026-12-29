@@ -854,6 +854,16 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                 if !dup {
                                     traversed_networks.extend(networks);
                                     traversed_links.extend(links);
+                                    for path in &route.item.redundant_paths {
+                                        if let ExplicitHopWalk::Reached {
+                                            used_links, used_networks, ..
+                                        } = graph.0.walk_explicit_hops(
+                                            "InterfaceRoute", &route.item.id, p_node, path, true,
+                                        ) {
+                                            traversed_links.extend(used_links);
+                                            traversed_networks.extend(used_networks);
+                                        }
+                                    }
                                     saw_explicit = true;
                                 }
                             }

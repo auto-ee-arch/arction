@@ -1624,6 +1624,8 @@
 .arction-protocol :is(input, select) { min-width: 0; width: 100%; }
 .arction-protocol-row { display: flex; align-items: center; gap: 6px; }
 .arction-protocol-row label { flex: 1; }
+.arction-protocol label.arction-tsn-toggle { display: flex; align-items: center; gap: 6px; }
+.arction-protocol .arction-tsn-toggle input { width: auto; }
 
 .arction-vlan-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
 .arction-vlan-list label { display: flex; align-items: center; margin: 0; cursor: pointer; }

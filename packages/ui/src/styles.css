@@ -1991,3 +1991,25 @@ select option {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.arction-tsn-label {
+  background: #d3f5ef;
+  color: #075957;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font: 600 10px/1.35 var(--font-mono, monospace);
+  white-space: nowrap;
+}
+.arction-tsn-legend {
+  order: 1;
+  width: 100%;
+  white-space: normal;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  padding: 4px 0;
+}
+.arction-network-filter-bar:has(.arction-tsn-legend) {
+  max-height: 128px;
+}

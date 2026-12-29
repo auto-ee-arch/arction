@@ -134,6 +134,32 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await browser?.close();
   });
 
+  it("toggles the read-only TSN overlay with gPTP, shaping and distinct FRER members", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-", layoutYaml: "view: communication\nnodes: {}\n",
+    }, async ({page, outboundRequests, pageErrors}) => {
+      page.setDefaultTimeout(4000);
+      const toggle = page.getByRole("button", {name: "TSN", exact: true});
+      expect(await toggle.count()).toBe(1);
+      expect(await toggle.getAttribute("aria-pressed")).toBe("false");
+      await toggle.click();
+      const sender = page.getByTestId("rf-node-node-a");
+      for (const text of ["GM · 1", "master", "Qbv", "Qav"]) expect(await sender.textContent()).toContain(text);
+      expect(await page.getByTestId("rf-node-node-b").textContent()).toContain("slave");
+      const legend = page.getByTestId("tsn-legend");
+      for (const text of ["gPTP", "FRER", "video", "node-a", "node-b"]) expect(await legend.textContent()).toContain(text);
+      const dash = (id:string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => getComputedStyle(el).strokeDasharray);
+      expect(await dash("link-a")).not.toBe(await dash("link-c"));
+      await toggle.click();
+      expect(await legend.count()).toBe(0);
+      expect(await sender.textContent()).not.toContain("Qbv");
+      expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
+      expect(outboundRequests).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
   it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: zonalVehicle, tmpPrefix: "arction-pdu-",

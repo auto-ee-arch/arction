@@ -282,6 +282,7 @@ export interface Pdu extends OwnedBundleFields {
 export interface InterfaceEntity extends OwnedBundleFields {
   data_elements?: DataElement[];
   max_latency_ms?: number;
+  tsn_stream?: { stream_id: string; traffic_class: number };
   vlan_id?: number;
   priority?: number;
   id: string;
@@ -317,10 +318,16 @@ export interface CanFd {
   data_bitrate_kbps: number;
 }
 export interface Ethernet {
+  gptp?: { domain: number; grandmaster_node: string };
   vlans: { id: number; name?: string; subnet?: string | null }[];
   queues: { id: number; name?: string; vlan_id?: number | null }[];
 }
 export interface PortEthernet {
+  gptp_role?: "master" | "slave" | "passive";
+  tsn?: {
+    qbv?: { cycle_us: number; gates: { queue: number; open_us: number; close_us: number }[] };
+    cbs?: { queue: number; idle_slope_pct: number }[];
+  };
   vlan_network?: string;
   pvid?: number;
   tagged_vlans?: number[];
@@ -474,6 +481,8 @@ export interface FunctionAllocation extends OwnedBundleFields {
 }
 
 export interface InterfaceRoute extends OwnedBundleFields {
+  redundant_paths?: string[][];
+  shared_points?: string[];
   id: string;
   interface: string;
   path: string[];

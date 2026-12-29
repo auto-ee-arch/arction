@@ -33,6 +33,7 @@ export type CommunicationLinkKind = "bus_tap" | "switched_p2p" | "direct_p2p";
 export type PortProtocolKind = "ethernet" | "can" | "lin" | "other";
 
 export interface DisplayPort {
+  tsnLabel?: string;
   id: string;
   label: string;
   technology?: string;
@@ -57,6 +58,7 @@ export interface BusTapAnchor {
 }
 
 export interface CommunicationNodeData extends Record<string, unknown> {
+  tsnBadge?: string;
   entityId: string;
   name: string;
   role: "node" | "network";

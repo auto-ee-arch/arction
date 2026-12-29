@@ -111,9 +111,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   async function withLayoutProject(
     test: (page: Page, repo: string) => Promise<void>,
     prepare?: (repo: string) => void,
+    source = zonalVehicle,
   ) {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-layout-"));
-    fs.cpSync(zonalVehicle, repo, { recursive: true });
+    fs.cpSync(source, repo, { recursive: true });
     prepare?.(repo);
     commitBaseline(repo);
     const bridge = startIpcBridge();
@@ -137,6 +138,64 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     await page.getByRole("button", { name: "Bit Layout…" }).click();
     return page.getByRole("dialog", { name: "Bit Layout" });
   }
+
+  it("edits TSN constraints through Desktop IPC without rewriting unrelated YAML", async () => {
+    await withLayoutProject(async (page, repo) => {
+      const select = (id: string) => page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();
+      const form = page.getByTestId("entity-authoring-form");
+      const save = async () => {
+        await form.getByRole("button", { name: "Save Changes" }).click();
+        await form.getByText("Saved minimal YAML diff.").waitFor();
+      };
+      const read = (file: string) => fs.readFileSync(path.join(repo, file), "utf8");
+      await select("net-a");
+      expect(await form.getByLabel("Grandmaster Node").count()).toBe(1);
+      await form.getByLabel("gPTP Domain", {exact:true}).fill("3");
+      await save();
+      const network = read("physical/networks/a.yaml");
+      expect(network).toContain("domain: 3");
+      expect(network).toContain("# backbone clock");
+      await select("route-a");
+      const add = form.getByRole("button",{name:"Add Redundant Path"});
+      expect(await add.count()).toBe(1);
+      await add.click();
+      const replica = form.getByRole("group",{name:"Redundant Path 2"});
+      await replica.getByLabel("Add path hop").selectOption("link-c");
+      await replica.getByText("+ Add Hop").click();
+      await form.getByRole("checkbox",{name:/node-a/}).check();
+      await save();
+      const problems = page.getByTestId("problems-section");
+      await page.getByRole("button",{name:"Close inspector"}).click();
+      await problems.getByText("undeclared_shared_node").click();
+      await page.getByRole("button",{name:"View in YAML"}).click();
+      await page.getByTestId("yaml-source-pane").getByText(/id: route-a/).first().waitFor();
+      await form.getByRole("checkbox",{name:/node-b/}).check();
+      await save();
+      await problems.getByText("undeclared_shared_node").waitFor({state:"detached"});
+      expect(read("allocations/a.yaml")).toContain("path: [link-a, link-b] # primary");
+      await select("if-a");
+      expect(await form.getByLabel("TSN Stream ID").count()).toBe(1);
+      await form.getByLabel("TSN Stream ID").fill("video-new");
+      await form.getByLabel("Traffic class").selectOption("5");
+      await save();
+      expect(read("logical/a.yaml")).toContain("stream_id: video-new");
+      expect(read("logical/a.yaml")).toContain("traffic_class: 5");
+      await select("node-a");
+      await page.getByRole("button",{name:/Manage Ports/}).click();
+      expect(await page.getByLabel("a gPTP role", {exact:true}).count()).toBe(1);
+      await page.getByLabel("a Qbv cycle (µs)").fill("2000");
+      await page.getByLabel("a Gate 1 close (µs)").fill("190");
+      await page.getByLabel("a CBS 1 idle slope (%)").fill("8");
+      await page.getByRole("button",{name:"Save Ports"}).click();
+      await page.getByRole("dialog",{name:/Manage Communication Ports/}).waitFor({state:"detached"});
+      const nodes = read("physical/nodes/a.yaml");
+      for (const part of ["cycle_us: 2000", "close_us: 190", "idle_slope_pct: 8", "# preserve port membership"]) expect(nodes).toContain(part);
+      execFileSync(cliBin, ["check",repo]);
+    }, repo => {
+      const file = path.join(repo, "allocations/a.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file,"utf8").split("    redundant_paths:")[0]);
+    }, path.join(workspaceRoot, "tests/fixtures/tsn"));
+  }, 60000);
 
   it("matrix authoring detects CAN conflicts, refreshes the budget and jumps to editable YAML", async () => {
     await withLayoutProject(async page => {

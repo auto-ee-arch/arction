@@ -1,0 +1,14 @@
+functions:
+  - {id: fn-a, name: A, domain: domain-a}
+  - {id: fn-b, name: B, domain: domain-a}
+interfaces:
+  - id: if-a
+    name: Video
+    kind: signal
+    domain: domain-a
+    producer: fn-a
+    consumers: [fn-b]
+    payload_bytes: 100
+    rate_hz: 100
+    max_latency_ms: 3
+    tsn_stream: {stream_id: video, traffic_class: 6}

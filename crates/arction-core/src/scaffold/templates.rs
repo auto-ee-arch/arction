@@ -443,6 +443,7 @@ fn build_starter_logical_and_allocations(
     };
 
     let interfaces = vec![Interface {
+            tsn_stream: None,
         data_elements: Vec::new(),
         max_latency_ms: None,
         priority: None,

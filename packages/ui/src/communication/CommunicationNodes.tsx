@@ -81,7 +81,7 @@ function PortChip({
       )}
       <PortProtocolIcon kind={port.protocolKind} />
       <span className="arction-port-chip__label arction-mono">{port.label}</span>
-      {port.phy && (
+      {port.tsnLabel ? <strong className="arction-tsn-label">{port.tsnLabel}</strong> : port.phy && (
         <span className="arction-port-chip__phy arction-mono">{port.phy}</span>
       )}
       {showRightHandle && (
@@ -244,6 +244,7 @@ function TopologyNodeFrame({
           {icon}
           <span>{data.subtitle}</span>
         </span>
+        {data.tsnBadge && <strong className="arction-tsn-label">{data.tsnBadge}</strong>}
         <span className={statusBadgeClass(data.status)}>{data.status}</span>
       </div>
       <div className="arction-rf-node__title" title={data.name}>
@@ -422,6 +423,7 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
             <ChipGlyph />
             <span>{data.subtitle}</span>
           </span>
+          {data.tsnBadge && <strong className="arction-tsn-label">{data.tsnBadge}</strong>}
           <span className={statusBadgeClass(data.status)}>{data.status}</span>
         </div>
         <div className="arction-rf-node__title arction-ellipsis" title={data.name}>

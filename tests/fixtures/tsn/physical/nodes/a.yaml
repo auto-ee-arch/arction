@@ -1,0 +1,35 @@
+nodes:
+  - id: node-a
+    name: Sender
+    domain: domain-a
+    kind: ecu
+    ports:
+      - id: a
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet:
+          vlan_network: net-a # preserve port membership
+          gptp_role: master
+          tsn:
+            qbv: {cycle_us: 1000, gates: [{queue: 6, open_us: 0, close_us: 200}, {queue: 5, open_us: 200, close_us: 500}]}
+            cbs: [{queue: 2, idle_slope_pct: 10}]
+      - {id: c, technology: ethernet}
+  - id: node-s
+    name: Switch
+    domain: domain-a
+    kind: switch
+    ports:
+      - {id: x, technology: ethernet, ethernet: {gptp_role: slave}}
+      - id: y
+        technology: ethernet
+        ethernet:
+          vlan_network: net-a # preserve port membership
+          gptp_role: master
+          tsn: {qbv: {cycle_us: 500, gates: [{queue: 6, open_us: 0, close_us: 200}]}}
+  - id: node-b
+    name: Receiver
+    domain: domain-a
+    kind: ecu
+    ports:
+      - {id: b, technology: ethernet, ethernet: {gptp_role: slave}}
+      - {id: d, technology: ethernet}

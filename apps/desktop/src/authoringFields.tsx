@@ -56,7 +56,7 @@ import {
 } from "./communicationCatalog";
 import { linkNetwork, portOccupancy, withLinkBandwidth } from "./linkPorts";
 import { defaultPartitionId } from "./partitionHelpers";
-import { DiagnosticRoutePathBuilder, RoutePathBuilder } from "./RoutePathBuilder";
+import { DiagnosticRoutePathBuilder, RedundantPaths, RoutePathBuilder } from "./RoutePathBuilder";
 
 export type Values = Record<string, string> & { bandwidthMode?: "auto" | "manual" };
 type Option = SelectOption;
@@ -77,6 +77,8 @@ export interface Field {
     | "data_elements"
     | "mappings"
     | "protocol"
+    | "tsn_stream"
+    | "redundant_paths"
     | "route_path"
     | "diagnostic_route_path"
     | "signal_mode"
@@ -586,6 +588,7 @@ export function fieldsFor(
         ...interfaceRates(values, v2),
         ...(values.kind === "signal" && v2 ?
           [field("data_elements", "text", {editor:"data_elements"})] : []),
+        ...(v2 ? [field("tsn_stream","text",{editor:"tsn_stream"})] : []),
         field("max_latency_ms", "number", { positive:true, label:"Maximum latency (ms)", hint:"Declarative constraint only · no timing simulation" }),
         field("vlan_id","integer",{ positive:true, max:4094, label:"VLAN ID" }),
         field("priority","integer",{ max:7, label:"Priority (PCP)" }),
@@ -607,6 +610,10 @@ export function fieldsFor(
           editor: "route_path",
           required: true,
         }),
+        ...(supportsV2Packing(bundle.schema_version) ? [
+          field("redundant_paths","text",{editor:"redundant_paths"}),
+          field("shared_points","list",{label:"Shared points",options:options([...m.nodes,...m.links])}),
+        ] : []),
         ...ownership];
       break;
     case "DiagnosticRoute": {
@@ -688,6 +695,7 @@ export function changeValue(
     return withLinkBandwidth(model, next, values);
   }
   if (key === "function") next.domain = model.model.functions.find(fn => fn.id === value)?.domain ?? "";
+  if (key === "redundant_paths" && !value) next.shared_points = "";
   if (key === "interface" || key === "target") {
     if (isInterfaceRoute) {
       Object.assign(next, prefillRoute(model.model, next.interface, key === "target" ? value : "", next.id));
@@ -718,6 +726,16 @@ export function parseField(field: Field, raw = "") {
   if (field.editor === "data_elements") return parseDataElements(text);
   if (field.editor === "slots") return parseSlots(text);
   if (field.editor === "mappings") return parseSignalMappings(text);
+  if (field.editor === "redundant_paths") {
+    const paths:string[][] = JSON.parse(text);
+    if (paths.some(path => !path.length)) throw new Error("Add hops to each Redundant Path.");
+    return paths;
+  }
+  if (field.editor === "tsn_stream") {
+    const stream = JSON.parse(text);
+    if (!stream.stream_id.trim()) throw new Error("Enter a TSN Stream ID.");
+    return {...stream, stream_id:stream.stream_id.trim()};
+  }
   if (field.editor === "protocol") return parseProtocol(field.key, text, field.scope);
   if (field.editor === "socket_provider") return text;
   if (field.editor === "socket_consumers") return text;
@@ -1058,6 +1076,25 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
     }
     if (editor === "protocol") return <ProtocolFields key={key} protocol={key} value={value} scope={scope} networkId={networkId} model={model} nodeId={nodeId} portId={values.id}
       busy={busy} onChange={next => onChange(key, next)} />;
+    if (editor === "tsn_stream") {
+      const stream = JSON.parse(value || '{"stream_id":"","traffic_class":0}');
+      return <fieldset key={key} className="arction-subitems" disabled={busy}>
+        <legend>TSN Stream</legend>
+        <label>TSN Stream ID
+          <input value={stream.stream_id} placeholder="Leave empty to disable"
+            onChange={e => onChange(key, e.target.value ? JSON.stringify({...stream,stream_id:e.target.value}) : "")} />
+        </label>
+        {value && <label>Traffic class
+          <select value={stream.traffic_class} onChange={e => onChange(key,
+            JSON.stringify({...stream,traffic_class:Number(e.target.value)}))}>
+            {[0,1,2,3,4,5,6,7].map(n => <option key={n}>{n}</option>)}
+          </select>
+        </label>}
+      </fieldset>;
+    }
+    if (editor === "redundant_paths" && model) {
+      return <RedundantPaths key={key} model={model} value={value} busy={busy} onChange={next => onChange(key,next)} />;
+    }
     if (editor === "route_path" && model) {
       return (
         <RoutePathBuilder

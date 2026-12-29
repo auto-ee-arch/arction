@@ -925,6 +925,8 @@ pub struct CommunicationFile {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Interface {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tsn_stream: Option<TsnStream>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_elements: Vec<DataElement>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1041,7 +1043,62 @@ pub struct EthernetQueue {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct Gptp {
+    pub domain: u8,
+    pub grandmaster_node: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GptpRole {
+    Master,
+    Slave,
+    Passive,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortTsn {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qbv: Option<Qbv>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cbs: Vec<Cbs>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Qbv {
+    pub cycle_us: u32,
+    pub gates: Vec<Gate>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    pub queue: u8,
+    pub open_us: u32,
+    pub close_us: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cbs {
+    pub queue: u8,
+    pub idle_slope_pct: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TsnStream {
+    pub stream_id: String,
+    pub traffic_class: u8,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ethernet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gptp: Option<Gptp>,
     #[serde(default)]
     pub vlans: Vec<Vlan>,
     #[serde(default)]
@@ -1051,6 +1108,10 @@ pub struct Ethernet {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortEthernet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tsn: Option<PortTsn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gptp_role: Option<GptpRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vlan_network: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1437,6 +1498,10 @@ pub struct FunctionAllocation {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceRoute {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redundant_paths: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_points: Vec<String>,
     pub id: String,
     pub interface: String,
     #[serde(default)]

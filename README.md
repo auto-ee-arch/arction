@@ -261,6 +261,43 @@ diagnostic_routes:
 - **Reprogramming Budget & `Diagnostic Paths` overlay**: Configure project-level transfer `efficiency` (default `0.5`, in `(0, 1]`) and `warning_pct` / `error_pct` thresholds (default `80%` / `100%`) under `budgets.reprogramming` in `arction.yaml` (`schema_version: 2`, with configurable `reprogramming_budget_warning` and `reprogramming_budget_exceeded` rule severities). `arction-core` computes each target **Node**'s estimated reprogramming time as `image_mb × 8 ÷ (nominal path bottleneck capacity × efficiency)` (using nominal Link/Network capacity without subtracting driving-state load and with zero leakage into network bandwidth **Budgets**), reports `Reprogramming Budget` in `arction-cli check` (human & JSON), `build-pages` `model.json`, `arction-cli diff` / `pr-review.yml`, and Desktop **Local Impact Preview**, and displays a dedicated **Reprogramming Budget** section in the **Budget** Dashboard (strictly separate from **Problems**). On **Communication Topology** (both Desktop and Pages), toggle **Diagnostic Paths** to highlight Testers, `gateway`/`edge` translation **Nodes**, targets, and resolved/explicit `DiagnosticRoute` paths with click-to-trace focus and consistent status colors across canvas, Inspector, and dashboard.
 - **Semantic diff, Impacted Teams, Matrix & Desktop authoring**: `arction-cli diff` and Desktop **Local Impact Preview** surface changes to `Node.diagnostics{}` and `DiagnosticRoutes` alongside before → after **Reprogramming Budget** deltas and status transitions, and report impacted Tester, downstream target, route, and CAN-bus **Teams**. Open **Communication Matrix → Diagnostics** (in Pages or Desktop) to inspect target **Nodes**, **Diagnostic Role**, DoIP logical addresses & routing activation, derived UDS CAN-TP rows, UDS capability summaries, and resolved Tester→target paths—filterable by **Network**, **Domain**, and **Team**, with row clicks jumping to the Inspector and YAML. In Desktop, edit `Node.diagnostics{}` (including `reprogramming.image_mb` and `reprogramming.max_time_min`) inside the Node Inspector, click **Settings…** in the **Reprogramming Budget** dashboard section to edit `arction.yaml` reprogramming `efficiency`/thresholds, or click **+ Add DiagnosticRoute** in the Matrix toolbar—all with live validation hints and comment-preserving minimal-diff YAML write-back.
 
+### Time-Sensitive Networking (schema v2)
+
+Open **Communication Topology → TSN** in Desktop or Pages to see gPTP domains, grandmasters (GM), port roles and Qbv/Qav indicators. Solid and dashed lines distinguish FRER members. Shared links are orange. The legend flags undeclared shared points. In Desktop, select a Problem and choose **View in YAML** to inspect its source.
+
+The [small TSN project](tests/fixtures/tsn) is a complete example. Use the same fields in Desktop or YAML.
+
+| Desktop editor | Declaration |
+| --- | --- |
+| Ethernet Network | Select a **Grandmaster Node** and a gPTP domain number (0–255) under `ethernet.gptp`. |
+| Node → Manage Ports | Set `ethernet.gptp_role` on attached ports. Grandmaster ports use `master`. A peer can be `slave` or `passive`. Edit gates and credit reservations under `ethernet.tsn`. |
+| Interface | Enter a **TSN Stream ID** and traffic class (0–7) under `tsn_stream`. Clear the ID to remove the stream. |
+| InterfaceRoute | Keep the primary `path`, add ordered replica paths in `redundant_paths`, then list the shared Node and Link IDs in `shared_points`, including common endpoints. |
+
+For example, the following Ethernet port participates in a gPTP domain and shapes two traffic classes.
+
+```yaml
+id: eth0
+technology: ethernet
+max_bandwidth_mbps: 1000
+ethernet:
+  vlan_network: net-a
+  gptp_role: master
+  tsn:
+    qbv:
+      cycle_us: 1000
+      gates:
+        - {queue: 6, open_us: 0, close_us: 200}
+        - {queue: 2, open_us: 200, close_us: 500}
+    cbs:
+      - {queue: 2, idle_slope_pct: 10}
+```
+
+- **Qbv** windows are half-open intervals within a positive cycle. Adjacent windows can touch. For each path, matching egress cycles must divide the longest matching cycle and, when `rate_hz` is available, the stream period.
+- **Qav** reserves a percentage of the port rate per queue. The sum must fit both 100% and the bound Link capacity. A 10% reservation on this port consumes 100 Mbps. Missing port rates fall back to Link capacity.
+- **Latency** is checked independently for each member against `max_latency_ms`. The estimate adds one matching Qbv cycle per egress and, where payload size and positive Link capacity are known, `8 × payload_bytes / capacity_mbps` microseconds per Link. These static checks do not synthesize schedules or guarantee a response time under load.
+- **802.1CB FRER** members must connect the same producer and consumer over acyclic Ethernet paths. The Network Budget counts the stream on each traversed Link, once per distinct resource. Run `arction-cli check tests/fixtures/tsn` to validate the example.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

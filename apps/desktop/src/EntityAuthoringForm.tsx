@@ -117,7 +117,7 @@ function asValues(item: object, version?: number, kind?: SearchableEntityKind): 
       } else if (kind === "Node" && key === "diagnostics" && typeof value === "object") {
         values[key] = encodeNodeDiagnostics(value as NodeDiagnostics);
       }
-      else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
+      else if (key === "redundant_paths" || key === "tsn_stream" || key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
       else values[prefix + key] = String(value);

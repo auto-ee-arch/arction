@@ -327,3 +327,47 @@ export function DiagnosticRoutePathBuilder({
     </div>
   );
 }
+
+export function RedundantPaths({
+  model,
+  value,
+  busy,
+  onChange,
+}: Pick<RoutePathBuilderProps, "model" | "value" | "busy" | "onChange">) {
+  const paths: string[][] = JSON.parse(value || "[]");
+  const candidates = new Set([...model.model.links, ...model.model.networks].map((hop) => hop.id));
+  const emit = (next: string[][]) => onChange(next.length ? JSON.stringify(next) : "");
+  return (
+    <section className="arction-route-builder" data-yaml-key="redundant_paths">
+      <strong>802.1CB FRER</strong>
+      <p>The primary path is member 1. Declare all shared Nodes and Links, including endpoints.</p>
+      {paths.map((hops, i) => (
+        <fieldset key={i} className="arction-subitems" disabled={busy}>
+          <legend>Redundant Path {i + 2}</legend>
+          <OrderedHopsEditor
+            model={model}
+            hops={hops}
+            candidates={candidates}
+            blocked={!!busy}
+            onEmit={(next) => emit(paths.map((path, j) => (i === j ? next : path)))}
+          />
+          <button
+            type="button"
+            className="arction-desktop-btn arction-desktop-btn--secondary"
+            onClick={() => emit(paths.filter((_, j) => i !== j))}
+          >
+            Remove Redundant Path
+          </button>
+        </fieldset>
+      ))}
+      <button
+        type="button"
+        className="arction-desktop-btn arction-desktop-btn--secondary"
+        disabled={busy}
+        onClick={() => emit([...paths, []])}
+      >
+        Add Redundant Path
+      </button>
+    </section>
+  );
+}

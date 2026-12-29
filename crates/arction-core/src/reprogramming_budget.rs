@@ -11,7 +11,7 @@ use crate::problems::{
 };
 use std::collections::BTreeMap;
 
-fn link_nominal_capacity_mbps(
+pub(crate) fn link_nominal_capacity_mbps(
     link: &Link,
     nodes_by_id: &BTreeMap<&str, &Sourced<Node>>,
 ) -> Option<f64> {

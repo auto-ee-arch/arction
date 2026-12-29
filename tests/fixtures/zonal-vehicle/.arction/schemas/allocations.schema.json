@@ -101,6 +101,22 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "redundant_paths": {
+          "items": {
+            "items": {
+              "$ref": "#/definitions/SlugId"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "shared_points": {
+          "items": {
+            "$ref": "#/definitions/SlugId"
+          },
+          "type": "array"
         }
       },
       "required": [

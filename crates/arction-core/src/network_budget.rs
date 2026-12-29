@@ -251,12 +251,16 @@ impl<'a> TopologyGraph<'a> {
         to_node: &'a str,
         wires: &BTreeMap<&str, WireVlans>,
         eth_links: &BTreeSet<&str>,
-        vlan_id: Option<u16>,
+        link_network: impl Fn(&str) -> Option<&'a str>,
+        (network, vlan_id): (Option<&str>, Option<u16>),
     ) -> bool {
+        let on_network = |id: &str| {
+            eth_links.contains(id) && network.is_none_or(|net| link_network(id) == Some(net))
+        };
         if let Some(vid) = vlan_id {
             return !matches!(
                 self.shortest_path(from_node, to_node, |id| {
-                    eth_links.contains(id) && wires[id].permits(Some(vid))
+                    on_network(id) && wires[id].permits(Some(vid))
                 })
                 .1,
                 PathResult::Unreachable
@@ -266,7 +270,7 @@ impl<'a> TopologyGraph<'a> {
             .chain(
                 wires
                     .iter()
-                    .filter(|(id, _)| eth_links.contains(*id))
+                    .filter(|(id, _)| on_network(id))
                     .filter_map(|(_, w)| w.allowed.as_ref())
                     .flatten()
                     .copied()
@@ -276,7 +280,7 @@ impl<'a> TopologyGraph<'a> {
         candidates.into_iter().any(|vid| {
             !matches!(
                 self.shortest_path(from_node, to_node, |id| {
-                    eth_links.contains(id) && wires[id].permits(vid)
+                    on_network(id) && wires[id].permits(vid)
                 })
                 .1,
                 PathResult::Unreachable
@@ -784,7 +788,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
 
     let graph = TopologyGraph::build(project);
-    let networks: BTreeMap<_, _> = project
+    let eth_networks: BTreeMap<_, _> = project
         .networks
         .iter()
         .map(|n| &n.item)
@@ -825,7 +829,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     for (&id, link) in &links {
         let eff_net = bindings.effective(link);
         let is_eth_link = match eff_net {
-            Some(net_id) => networks.contains_key(net_id),
+            Some(net_id) => eth_networks.contains_key(net_id),
             None => {
                 let from_eth = link
                     .from_port
@@ -845,7 +849,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             eth_links.insert(id);
         }
         let mut wire = WireVlans::default();
-        if let Some(net) = eff_net.and_then(|id| networks.get(id)) {
+        if let Some(net) = eff_net.and_then(|id| eth_networks.get(id)) {
             if let Some(eth) = net.filter(|eth| !eth.vlans.is_empty()) {
                 wire.restrict(eth.vlans.iter().map(|v| v.id));
             } else {
@@ -1153,7 +1157,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
         let vlan_id = resolve_vlan(iface, &wires, &traversed_links, &mut problems);
         for net_id in &traversed_networks {
-            if let Some(eth) = networks.get(net_id) {
+            if let Some(eth) = eth_networks.get(net_id) {
                 check_ethernet(
                     iface,
                     vlan_id,
@@ -1224,7 +1228,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         );
         for net_id in &traversed_networks {
             if let Some(load) = network_loads.get_mut(*net_id) {
-                if networks.contains_key(net_id) {
+                if eth_networks.contains_key(net_id) {
                     socket_packing.charge_resource(
                         load,
                         net_id,
@@ -1240,7 +1244,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         for link_id in &traversed_links {
             if let Some(load) = link_loads.get_mut(*link_id) {
                 match bindings.effective(links[link_id]) {
-                    Some(net) if !networks.contains_key(net) => {
+                    Some(net) if !eth_networks.contains_key(net) => {
                         packing.charge(load, net, &iface.item.id, demand);
                     }
                     _ => {
@@ -1278,7 +1282,16 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             project,
             &subjects,
             &routes,
-            |from, to, vid| graph.has_vlan_path(from, to, &wires, &eth_links, vid),
+            |from, to, net, vid| {
+                graph.has_vlan_path(
+                    from,
+                    to,
+                    &wires,
+                    &eth_links,
+                    |link_id| links.get(link_id).and_then(|l| bindings.effective(l)),
+                    (net, vid),
+                )
+            },
             &mut problems,
         );
     }

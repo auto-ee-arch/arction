@@ -1,6 +1,5 @@
 import {
   isEthernetNetwork,
-  resolveNetworkTopology,
   type Frame,
   type LinkEntity,
   type NetworkEntity,
@@ -9,7 +8,38 @@ import {
   type ScheduleTable,
   type SocketConnection,
 } from "../types";
-import { vlanLinkSets, type EthernetHighlight } from "../vlan";
+import { vlanLinkSets, type TopologyPathHighlight } from "../vlan";
+
+type LinkAdjacency = Map<string, Array<{ nbr: string; linkId: string }>>;
+
+function buildLinkAdjacency(links: Iterable<LinkEntity>): LinkAdjacency {
+  const adj: LinkAdjacency = new Map();
+  const addEdge = (u: string, v: string, linkId: string) => {
+    if (u === v) return;
+    let uList = adj.get(u);
+    if (!uList) {
+      uList = [];
+      adj.set(u, uList);
+    }
+    uList.push({ nbr: v, linkId });
+    let vList = adj.get(v);
+    if (!vList) {
+      vList = [];
+      adj.set(v, vList);
+    }
+    vList.push({ nbr: u, linkId });
+  };
+  for (const link of links) {
+    const u = `node:${link.from_node}`;
+    const v = link.to_node
+      ? `node:${link.to_node}`
+      : link.network
+        ? `net:${link.network}`
+        : null;
+    if (v) addEdge(u, v, link.id);
+  }
+  return adj;
+}
 
 function effectiveLinkNetwork(
   link: LinkEntity,
@@ -35,35 +65,12 @@ function segmentLinksBetween(
 ): Set<string> | null {
   if (fromNode === toNode) return new Set<string>();
 
-  const adj = new Map<string, Array<{ nbr: string; linkId: string }>>();
-  const addEdge = (u: string, v: string, linkId: string) => {
-    if (u === v) return;
-    let uList = adj.get(u);
-    if (!uList) {
-      uList = [];
-      adj.set(u, uList);
-    }
-    uList.push({ nbr: v, linkId });
-    let vList = adj.get(v);
-    if (!vList) {
-      vList = [];
-      adj.set(v, vList);
-    }
-    vList.push({ nbr: u, linkId });
-  };
-
+  const candidateLinks: LinkEntity[] = [];
   for (const linkId of allowedLinkIds) {
     const link = linkById.get(linkId);
-    if (!link) continue;
-    const u = `node:${link.from_node}`;
-    const v = link.to_node
-      ? `node:${link.to_node}`
-      : link.network
-        ? `net:${link.network}`
-        : null;
-    if (!v) continue;
-    addEdge(u, v, linkId);
+    if (link) candidateLinks.push(link);
   }
+  const adj = buildLinkAdjacency(candidateLinks);
 
   const start = `node:${fromNode}`;
   const target = `node:${toNode}`;
@@ -120,25 +127,7 @@ function shortestPathLinks(
   candidateLinks: LinkEntity[],
 ): Set<string> | null {
   if (fromNode === toNode) return new Set<string>();
-  const adj = new Map<string, Array<{ nbr: string; linkId: string }>>();
-  const addEdge = (u: string, v: string, linkId: string) => {
-    if (u === v) return;
-    const uList = adj.get(u) ?? [];
-    uList.push({ nbr: v, linkId });
-    adj.set(u, uList);
-    const vList = adj.get(v) ?? [];
-    vList.push({ nbr: u, linkId });
-    adj.set(v, vList);
-  };
-  for (const link of candidateLinks) {
-    const u = `node:${link.from_node}`;
-    const v = link.to_node
-      ? `node:${link.to_node}`
-      : link.network
-        ? `net:${link.network}`
-        : null;
-    if (v) addEdge(u, v, link.id);
-  }
+  const adj = buildLinkAdjacency(candidateLinks);
   const start = `node:${fromNode}`;
   const target = `node:${toNode}`;
   if (!adj.has(start) || !adj.has(target)) return null;
@@ -176,7 +165,7 @@ function shortestPathLinks(
 export function communicationPathHighlight(
   bundle: PagesModelBundle,
   entityId: string | null | undefined,
-): EthernetHighlight | undefined {
+): TopologyPathHighlight | undefined {
   if (!entityId) return undefined;
   const model = bundle.model;
   const frame = model.frames?.find((f) => f.id === entityId);
@@ -202,13 +191,35 @@ export function communicationPathHighlight(
   const frameById = new Map<string, Frame>((model.frames ?? []).map((f) => [f.id, f]));
 
   const portNetworkByNodePort = new Map<string, string>();
+  const portIsEthByNodePort = new Map<string, boolean>();
   for (const node of model.nodes) {
     for (const port of node.ports ?? []) {
+      const key = `${node.id}:${port.id}`;
       if (port.ethernet?.vlan_network) {
-        portNetworkByNodePort.set(`${node.id}:${port.id}`, port.ethernet.vlan_network);
+        portNetworkByNodePort.set(key, port.ethernet.vlan_network);
       }
+      const tech = port.technology?.toLowerCase() ?? "";
+      portIsEthByNodePort.set(
+        key,
+        port.ethernet != null || tech === "ethernet" || tech.includes("ethernet"),
+      );
     }
   }
+
+  const isEthernetLink = (link: LinkEntity): boolean => {
+    const effNet = effectiveLinkNetwork(link, portNetworkByNodePort);
+    if (effNet) {
+      const net = netById.get(effNet);
+      return net ? isEthernetNetwork(net) : false;
+    }
+    const fromEth = link.from_port
+      ? portIsEthByNodePort.get(`${link.from_node}:${link.from_port}`) ?? false
+      : false;
+    const toEth = link.to_node && link.to_port
+      ? portIsEthByNodePort.get(`${link.to_node}:${link.to_port}`) ?? false
+      : false;
+    return link.ethernet != null || fromEth || toEth;
+  };
 
   const elementToInterface = new Map<string, string>();
   for (const iface of model.interfaces) {
@@ -342,15 +353,17 @@ export function communicationPathHighlight(
         }, new Set<string>())
       : null;
 
-    const fallbackCandidates = model.links.filter((link) => {
+    const linkMatchesSocket = (link: LinkEntity): boolean => {
+      if (!isEthernetLink(link)) return false;
       const effNet = effectiveLinkNetwork(link, portNetworkByNodePort);
-      const net = effNet ? netById.get(effNet) : undefined;
-      if (net && resolveNetworkTopology(net) === "bus" && !isEthernetNetwork(net)) {
+      if (sc.network && effNet !== sc.network) {
         return false;
       }
-      if (sc.network && effNet && effNet !== sc.network) {
-        return false;
-      }
+      return true;
+    };
+
+    const fallbackCandidates = model.links.filter((link) => {
+      if (!linkMatchesSocket(link)) return false;
       if (allowedVlanLinks && !allowedVlanLinks.has(link.id)) {
         return false;
       }
@@ -363,10 +376,19 @@ export function communicationPathHighlight(
       for (const ifaceId of ifaceIds) {
         const route = bundle.budgets.network.routes[ifaceId];
         if (!route?.traversed_links.length) continue;
+        if (sc.network && !route.traversed_networks.includes(sc.network)) continue;
+        const routeEthLinks = new Set<string>();
+        for (const linkId of route.traversed_links) {
+          const link = linkById.get(linkId);
+          if (link && linkMatchesSocket(link)) {
+            routeEthLinks.add(linkId);
+          }
+        }
+        if (routeEthLinks.size === 0) continue;
         const seg = segmentLinksBetween(
           sc.provider.node,
           consumer.node,
-          new Set(route.traversed_links),
+          routeEthLinks,
           linkById,
         );
         if (seg && seg.size > 0) {

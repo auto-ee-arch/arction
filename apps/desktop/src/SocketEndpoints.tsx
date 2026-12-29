@@ -150,6 +150,38 @@ function resolveVlanNetwork(
   return undefined;
 }
 
+function parseDraftPduIds(raw: string | undefined): string[] {
+  if (!raw?.trim()) return [];
+  return raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
+function resolveEffectiveSocketVlan(
+  bundle: PagesModelBundle,
+  explicitVlan: number | undefined,
+  pduIds: string[],
+): number | undefined {
+  if (explicitVlan != null) return explicitVlan;
+  const pduById = new Map((bundle.model.pdus ?? []).map((p) => [p.id, p]));
+  const ifaceById = new Map(bundle.model.interfaces.map((i) => [i.id, i]));
+  const elementToIface = new Map(
+    bundle.model.interfaces.flatMap((i) => (i.data_elements ?? []).map((de) => [de.id, i] as const)),
+  );
+  const vlans = new Set<number>();
+  for (const pduId of pduIds) {
+    const pdu = pduById.get(pduId);
+    for (const m of pdu?.mappings ?? []) {
+      const iface = m.element ? elementToIface.get(m.element) : m.interface ? ifaceById.get(m.interface) : undefined;
+      if (iface?.vlan_id != null) {
+        vlans.add(iface.vlan_id);
+      }
+    }
+  }
+  return vlans.size === 1 ? [...vlans][0] : undefined;
+}
+
 export function computeSocketLiveHints(
   bundle: PagesModelBundle,
   values: Record<string, string>,
@@ -162,7 +194,8 @@ export function computeSocketLiveHints(
     protocol,
     values["tcp.role"],
   );
-  const vlanId = values.vlan_id?.trim() ? Number(values.vlan_id) : undefined;
+  const explicitVlanId = values.vlan_id?.trim() ? Number(values.vlan_id) : undefined;
+  const vlanId = resolveEffectiveSocketVlan(bundle, explicitVlanId, parseDraftPduIds(values.pdus));
   const networkId = values.network?.trim() || undefined;
   const net = resolveVlanNetwork(bundle, networkId, vlanId);
   const subnet =
@@ -178,7 +211,7 @@ export function computeSocketLiveHints(
   const existingProviders = new Map<string, string>();
   for (const sc of bundle.model.socket_connections ?? []) {
     if (!creating && sc.id === values.id) continue;
-    const scVlan = sc.vlan_id ?? undefined;
+    const scVlan = resolveEffectiveSocketVlan(bundle, sc.vlan_id ?? undefined, sc.pdus);
     const scNet = resolveVlanNetwork(bundle, sc.network ?? undefined, scVlan)?.id ?? sc.network ?? undefined;
     for (const ep of [sc.provider, ...sc.consumers]) {
       const parsed = parseIp(ep.ip);

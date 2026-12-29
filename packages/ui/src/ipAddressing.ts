@@ -1,19 +1,18 @@
 export interface ParsedIpv4 {
-  version: 4;
   value: number;
   normalized: string;
 }
 
-export type ParsedIp = ParsedIpv4;
-
 export interface ParsedCidr {
-  ip: ParsedIp;
+  ip: ParsedIpv4;
   prefixLen: number;
 }
 
-export function parseIpv4(raw: string): ParsedIpv4 | null {
-  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) return null;
-  const parts = raw.split(".");
+export function parseIp(raw: string): ParsedIpv4 | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed !== raw) return null;
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) return null;
+  const parts = trimmed.split(".");
   let value = 0;
   for (const part of parts) {
     if (part.length > 1 && part.startsWith("0")) return null;
@@ -21,13 +20,7 @@ export function parseIpv4(raw: string): ParsedIpv4 | null {
     if (!Number.isInteger(n) || n < 0 || n > 255) return null;
     value = ((value << 8) | n) >>> 0;
   }
-  return { version: 4, value, normalized: parts.map((p) => Number(p)).join(".") };
-}
-
-export function parseIp(raw: string): ParsedIp | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed !== raw) return null;
-  return parseIpv4(trimmed);
+  return { value, normalized: parts.map((p) => Number(p)).join(".") };
 }
 
 export function isMulticastIp(raw: string): boolean {

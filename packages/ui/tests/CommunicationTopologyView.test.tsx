@@ -1592,3 +1592,33 @@ it("applies dedicated communication-path highlighting for Frame, ScheduleTable, 
   expect(screen.getByTestId("rf-node-node-pdu-primary").dataset.traceRole).toBe("dimmed");
   expect(screen.getByTestId("rf-node-net-canfd-front").dataset.traceRole).toBe("upstream");
 });
+
+it("keeps non-Ethernet bus segments and unattached p2p links dimmed when highlighting a SocketConnection", () => {
+  const bundle = multiSegmentCommVehicle();
+  // Route carries both CAN-FD links and Ethernet links, plus an extra CAN-FD link connecting node-ccu to net-canfd-front
+  // so segmentLinksBetween would otherwise find a CAN-FD path between node-zcu-front and node-ccu!
+  bundle.model.links.push({
+    id: "link-ccu-canfd",
+    name: "CCU CAN-FD Tap",
+    from_node: "node-ccu",
+    network: "net-canfd-front",
+    max_bandwidth_mbps: 5,
+    domain: "domain-adas",
+    source_file: "physical/networks.yaml",
+    source_span: { start_line: 35, end_line: 38 },
+  });
+  bundle.budgets.network.routes["if-front-radar-tracks"].traversed_links.push("link-ccu-canfd");
+
+  const sockPath = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect(sockPath).toBeTruthy();
+  expect(Array.from(sockPath!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+  expect(sockPath!.nodes.has("net-canfd-front")).toBe(false);
+
+  // Fallback (unrouted) case: SocketConnection declares network: net-eth-backbone;
+  // an unrelated direct p2p link with no network (link-extra-zcu-ccu) MUST NOT be highlighted.
+  delete bundle.budgets.network.routes["if-front-radar-tracks"];
+  const fallbackPath = communicationPathHighlight(bundle, "sock-front-telemetry");
+  expect(fallbackPath).toBeTruthy();
+  expect(fallbackPath!.links.has("link-extra-zcu-ccu")).toBe(false);
+  expect(Array.from(fallbackPath!.links).sort()).toEqual(["link-ccu-eth", "link-zcu-eth"]);
+});

@@ -19,6 +19,7 @@ import { ProtocolFields, parseProtocol } from "./ProtocolFields";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
+  formatVlanWithSubnet,
   isEthernetNetwork,
   isFrameBusNetwork,
   isLinBusNetwork,
@@ -425,7 +426,7 @@ export function fieldsFor(
         : undefined;
       const vlanChoices = selectedNet?.ethernet?.vlans.map((v) => ({
         value: String(v.id),
-        label: `VLAN ${v.id}${v.name ? ` · ${v.name}` : ""}${v.subnet ? ` (${v.subnet})` : ""}`,
+        label: formatVlanWithSubnet(v, v.id),
       }));
       const liveHints = computeSocketLiveHints(bundle, values, creating);
       result = [
@@ -433,7 +434,7 @@ export function fieldsFor(
         select("protocol", choices("udp", "tcp"), true, "Protocol"),
         select("network", options(ethNetworks), false, "Ethernet Network", "(optional)"),
         vlanChoices && vlanChoices.length > 0
-          ? { ...select("vlan_id", vlanChoices, false, "VLAN", "(none)"), type: "select" as const }
+          ? select("vlan_id", vlanChoices, false, "VLAN", "(none)")
           : field("vlan_id", "integer", { positive: true, max: 4094, label: "VLAN ID" }),
         field("priority", "integer", { max: 7, label: "Priority (PCP)" }),
         field("pdus", "list", { required: true, options: options(m.pdus ?? []), label: "PDUs" }),
@@ -449,14 +450,13 @@ export function fieldsFor(
               select("tcp.role", choices("server", "client"), false, "TCP Role", "(default: server)"),
               select("tcp.connection", choices("persistent", "per_request"), false, "TCP Connection", "(none)"),
               field("tcp.overhead_factor", "number", {
-                path: ["tcp", "overhead_factor"],
                 label: "TCP Overhead Factor",
                 yamlKey: "overhead_factor",
                 hint: "Optional multiplier (>= 1.0) overriding the default MSS + delayed-ACK overhead estimate.",
               }),
             ].map((f) => ({
               ...f,
-              path: f.key.startsWith("tcp.") ? f.key.split(".") : f.path,
+              path: f.key.split("."),
             }))
           : []),
         select("owner", options(m.teams), false, "Owner", "(inherit network / PDU domain)"),
@@ -816,9 +816,8 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
       const frames = model.model.frames?.filter(f => "frame_id" in f && f.network === values.network) ?? [];
       return <ScheduleSlots key={key} value={value} busy={busy} frames={frames} onChange={raw => onChange(key, raw)} />;
     }
-    if (editor === "socket_provider" && model) {
+    if (editor === "socket_provider" && model && socketHints) {
       const { providerDynamic } = socketPortPermissions(values.protocol ?? "udp", values["tcp.role"]);
-      const hints = socketHints ?? computeSocketLiveHints(model, values, !model.model.socket_connections?.some((s) => s.id === values.id));
       return (
         <SocketProviderField
           key={key}
@@ -826,7 +825,7 @@ export function Fields({ fields, values, busy, model, nodeId, onChange }: {
           nodes={model.model.nodes}
           allowDynamic={providerDynamic}
           busy={busy}
-          hints={hints}
+          hints={socketHints}
           onChange={(raw) => onChange(key, raw)}
         />
       );

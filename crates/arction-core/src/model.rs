@@ -1299,6 +1299,15 @@ impl<'a> SignalIndex<'a> {
         }
     }
 
+    pub(crate) fn pdu_interfaces<'b>(
+        &'b self,
+        pdu: &'b Pdu,
+    ) -> impl Iterator<Item = &'a Interface> + 'b {
+        pdu.mappings
+            .iter()
+            .filter_map(|mapping| self.resolve(mapping).map(|target| target.signal))
+    }
+
     pub(crate) fn pdu_domain(&self, pdu: &'a Pdu) -> Option<&'a str> {
         if let Some(domain) = pdu.domain.as_deref() {
             return Some(domain);

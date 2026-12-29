@@ -136,9 +136,7 @@ function buildPatches(
     }
   }
   if (kind === "SocketConnection" && values.protocol !== "tcp" && initial.protocol === "tcp") {
-    if (initial["tcp.role"] || initial["tcp.connection"] || initial["tcp.overhead_factor"]) {
-      patches.push({ path: ["tcp"], op: "remove" });
-    }
+    patches.push({ path: ["tcp"], op: "remove" });
   }
   if (kind === "PDU" && values.length_kind !== initial.length_kind) {
     const previous = initial.length_kind === "fixed" ? "length_bytes" : "max_length_bytes";

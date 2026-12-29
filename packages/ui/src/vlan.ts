@@ -13,11 +13,22 @@ export function vlanLabel(network: NetworkEntity | undefined, vid: number) {
   return name ? `${vid} · ${name}` : String(vid);
 }
 
-export interface EthernetHighlight {
+export function formatVlanWithSubnet(
+  vlan: { id: number; name?: string | null; subnet?: string | null } | undefined,
+  vid: number,
+): string {
+  const name = vlan?.name ? ` · ${vlan.name}` : "";
+  const subnet = vlan?.subnet ? ` (${vlan.subnet})` : "";
+  return `VLAN ${vid}${name}${subnet}`;
+}
+
+export interface TopologyPathHighlight {
   nodes: Set<string>;
   links: Set<string>;
   ports: Map<string, Set<string>>;
 }
+
+export type EthernetHighlight = TopologyPathHighlight;
 
 function membership(port: PortEthernet | undefined, vid: number) {
   if (port?.pvid === vid) return "untagged";
@@ -38,10 +49,11 @@ export function vlanLinkSets(model: PagesModelBundle["model"], declared?: number
   const ports = new Map(model.nodes.map(n => [n.id, new Map(n.ports?.map(p => [p.id, p.ethernet]))]));
   const candidates = new Set<number | undefined>([declared]);
   const wires = model.links.map(link => {
-    const catalog = catalogs.get(link.network ?? "");
-    const allowed = link.ethernet?.allowed_vlans;
     const from = ports.get(link.from_node)?.get(link.from_port ?? "");
     const to = ports.get(link.to_node ?? "")?.get(link.to_port ?? "");
+    const effNet = link.network ?? from?.vlan_network ?? to?.vlan_network ?? "";
+    const catalog = catalogs.get(effNet);
+    const allowed = link.ethernet?.allowed_vlans;
     const members = [from, to].flatMap(p => [...(p?.tagged_vlans ?? []), ...(p?.pvid ? [p.pvid] : [])]);
     if (declared == null) {
       for (const id of allowed ?? (catalog?.size ? catalog : members)) candidates.add(id);

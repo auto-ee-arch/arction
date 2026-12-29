@@ -2,6 +2,7 @@ import { portCatalog } from "./linkPorts";
 import {
   isMulticastIp,
   parseCidr,
+  supportsV2Packing,
   type CanFd,
   type Ethernet,
   type PagesModelBundle,
@@ -222,8 +223,10 @@ export function ProtocolFields({protocol, value, busy, onChange, model, nodeId, 
           <label>{title} {key === "vlans" ? "ID" : "PCP"}<input type="number" value={row.id}
             onChange={e => change({id:e.target.value})} /></label>
           <label>{title} Name<input value={row.name ?? ""} onChange={e => change({name:e.target.value})}/></label>
-          {key === "vlans" && <label>{title} Subnet (CIDR)<input placeholder="10.10.0.0/24" value={row.subnet ?? ""}
-            onChange={e => change({subnet:e.target.value})} /></label>}
+          {key === "vlans" && (supportsV2Packing(model?.schema_version) || Boolean(row.subnet)) && (
+            <label>{title} Subnet (CIDR)<input placeholder="10.10.0.0/24" value={row.subnet ?? ""}
+              onChange={e => change({subnet:e.target.value})} /></label>
+          )}
           {key === "queues" && <label>{title} VLAN<select value={row.vlan_id ?? ""}
             onChange={e => change({vlan_id:e.target.value})}>
             <option value="">Any</option>

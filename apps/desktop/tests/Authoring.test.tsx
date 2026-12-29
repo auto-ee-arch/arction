@@ -2264,4 +2264,100 @@ describe("Desktop Bidirectional Authoring: Inspector Forms & Relations", () => {
     fireEvent.change(netSelect, { target: { value: "net-eth-aux" } });
     expect((dialog.getByLabelText(/^VLAN/i) as HTMLSelectElement).value).toBe("");
   });
+
+  it("gates VLAN subnet input on schema_version 2, infers Interface VLAN in live socket hints, and removes empty tcp block on protocol switch", async () => {
+    // 1. schema_version: 1 hides VLAN Subnet (CIDR) input on Ethernet Network forms
+    const v1Bundle = createAuthoringFixtureBundle();
+    v1Bundle.schema_version = 1;
+    const v1Eth = v1Bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    v1Eth.ethernet = { vlans: [{ id: 10, name: "ADAS" }], queues: [] };
+    const { backend: v1Backend } = createAuthoringBackend(v1Bundle);
+    const v1Render = render(<App backend={v1Backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByText("net-eth-backbone", {
+        selector: ".arction-mono",
+      }),
+    );
+    const v1NetForm = within(await screen.findByTestId("entity-authoring-form"));
+    expect(v1NetForm.queryByLabelText(/VLAN 1 Subnet/i)).toBeNull();
+    v1Render.unmount();
+
+    // 2. schema_version: 2 live hints infer unique Interface vlan_id when socket omits vlan_id,
+    //    and switching protocol from tcp (with empty tcp: {}) to udp removes ["tcp"]
+    const v2Bundle = createAuthoringFixtureBundle();
+    v2Bundle.schema_version = 2;
+    const v2Eth = v2Bundle.model.networks.find((n) => n.id === "net-eth-backbone")!;
+    v2Eth.ethernet = {
+      vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }],
+      queues: [],
+    };
+    v2Bundle.model.interfaces.push({
+      id: "if-vlan10-sig",
+      name: "VLAN 10 Signal",
+      kind: "signal",
+      producer: "fn-perception",
+      consumers: ["fn-planning"],
+      domain: "domain-adas",
+      vlan_id: 10,
+      payload_bytes: 16,
+      rate_hz: 10,
+      source_file: "logical/adas.yaml",
+    });
+    v2Bundle.model.pdus = [
+      {
+        id: "pdu-vlan10",
+        name: "Camera PDU",
+        length_kind: "fixed",
+        length_bytes: 16,
+        mappings: [{ interface: "if-vlan10-sig", start_bit: 0, byte_order: "little_endian" }],
+        source_file: "communication/adas.yaml",
+      },
+    ];
+    v2Bundle.model.socket_connections = [
+      {
+        id: "sock-empty-tcp",
+        name: "Empty TCP Options",
+        protocol: "tcp",
+        network: "net-eth-backbone",
+        pdus: ["pdu-vlan10"],
+        provider: { node: "node-ccu", ip: "10.10.0.10", l4_port: 30500 },
+        consumers: [{ node: "node-front-radar", ip: "10.10.0.20", l4_port: "dynamic" }],
+        tcp: {},
+        source_file: "communication/sockets.yaml",
+      },
+    ];
+    const { backend: v2Backend, patchEntityFields } = createAuthoringBackend(v2Bundle);
+    render(<App backend={v2Backend} />);
+    await screen.findByRole("heading", { name: "Demo Zonal Vehicle E/E" });
+
+    // Live hint check: omit vlan_id on new socket carrying pdu-vlan10 -> still detects VLAN 10 subnet & IP conflict
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add SocketConnection" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /create socketconnection/i }));
+    fireEvent.change(dialog.getByLabelText(/^VLAN/i), { target: { value: "" } });
+    fireEvent.change(dialog.getByLabelText("Provider Node"), { target: { value: "node-ccu" } });
+    fireEvent.change(dialog.getByLabelText("Provider IP"), { target: { value: "10.99.0.10" } });
+    const alerts = dialog.getAllByRole("alert").map((el) => el.textContent ?? "").join("\n");
+    expect(alerts).toContain("outside VLAN 10 subnet");
+    expect(alerts).toContain("already uses IP 10.10.0.10");
+    fireEvent.click(dialog.getByRole("button", { name: /^cancel$/i }));
+
+    // Edit sock-empty-tcp: switch protocol from tcp (with tcp: {}) to udp -> must emit remove ["tcp"]
+    fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+    fireEvent.click(screen.getByRole("row", { name: /Empty TCP Options/ }));
+    const sockForm = within(await screen.findByTestId("entity-authoring-form"));
+    fireEvent.change(sockForm.getByLabelText(/^protocol/i), { target: { value: "udp" } });
+    fireEvent.change(sockForm.getByLabelText("Consumer 1 Port"), { target: { value: "5000" } });
+    fireEvent.click(sockForm.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => {
+      expect(patchEntityFields).toHaveBeenCalledWith(
+        "sock-empty-tcp",
+        expect.arrayContaining([
+          { path: ["protocol"], op: "set", value: "udp" },
+          { path: ["tcp"], op: "remove" },
+        ]),
+      );
+    });
+  });
 });

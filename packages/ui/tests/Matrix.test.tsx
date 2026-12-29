@@ -338,3 +338,87 @@ it("renders the Socket (UDP/TCP) tab with dynamic, multicast, TCP metadata, filt
   expect(parseIp("fd00::1")).toBeNull();
   expect(parseCidr("fd00::/64")).toBeNull();
 });
+
+it("clears a stale Matrix Network filter when selecting a SocketConnection that omits network", () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  bundle.model.networks.push(
+    {
+      id: "net-eth-1",
+      name: "Eth 1",
+      technology: "automotive_ethernet_1000",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-platform",
+      ethernet: { vlans: [{ id: 10, name: "ADAS", subnet: "10.10.0.0/24" }], queues: [] },
+      source_file: "physical/networks.yaml",
+      source_span: { start_line: 1, end_line: 4 },
+    },
+    {
+      id: "net-eth-2",
+      name: "Eth 2",
+      technology: "automotive_ethernet_1000",
+      topology: "switched",
+      max_bandwidth_mbps: 1000,
+      domain: "domain-adas",
+      ethernet: { vlans: [{ id: 20, name: "Control", subnet: "10.20.0.0/24" }], queues: [] },
+      source_file: "physical/networks.yaml",
+      source_span: { start_line: 5, end_line: 8 },
+    },
+  );
+  bundle.model.pdus = [
+    {
+      id: "pdu-cam",
+      name: "Cam PDU",
+      length_kind: "fixed",
+      length_bytes: 100,
+      mappings: [{ interface: "if-radar-objects", start_bit: 0, byte_order: "little_endian" }],
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 1, end_line: 2 },
+    },
+  ];
+  bundle.budgets.network.routes["if-radar-objects"] = {
+    interface_id: "if-radar-objects",
+    avg_mbps: 1,
+    peak_mbps: 1,
+    kind: "inferred",
+    traversed_networks: ["net-eth-1"],
+    traversed_links: [],
+  };
+  bundle.model.socket_connections = [
+    {
+      id: "sock-no-net",
+      name: "Omitted Network UDP",
+      protocol: "udp",
+      vlan_id: 10,
+      pdus: ["pdu-cam"],
+      provider: { node: "node-zcu-front", ip: "10.10.0.20", l4_port: "dynamic" },
+      consumers: [{ node: "node-ccu", ip: "10.10.0.10", l4_port: 5000 }],
+      source_file: "communication/sockets.yaml",
+      source_span: { start_line: 3, end_line: 10 },
+      resolved_owner: "team-platform",
+    },
+  ];
+  bundle.problems.push({
+    code: "udp_fragmentation",
+    severity: "warning",
+    message: "SocketConnection 'sock-no-net' fragments",
+    entity_id: "sock-no-net",
+    file: "communication/sockets.yaml",
+    line: 3,
+  });
+  bundle.summary.warnings += 1;
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Socket (UDP/TCP)" }));
+  const table = screen.getByRole("table", { name: "SocketConnections" });
+  expect(within(table).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-eth-2" } });
+  expect(within(table).queryByRole("row", { name: /Omitted Network UDP/ })).toBeNull();
+
+  // Selecting sock-no-net in ElementExplorer keeps CommunicationMatrix mounted and MUST clear the stale net-eth-2 filter
+  fireEvent.click(within(screen.getByTestId("search-results")).getByText("Omitted Network UDP"));
+  expect((screen.getByLabelText("Matrix Network") as HTMLSelectElement).value).toBe("");
+  expect(within(screen.getByRole("table", { name: "SocketConnections" })).getByRole("row", { name: /Omitted Network UDP/ })).toBeTruthy();
+});

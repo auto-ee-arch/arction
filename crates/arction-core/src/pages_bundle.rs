@@ -937,10 +937,58 @@ fn build_traceability_index(
             tb.add_directed(&t.item.id, &slot.frame);
         }
     }
+    let eth_nets: BTreeSet<&str> = project
+        .networks
+        .iter()
+        .filter(|n| n.item.is_ethernet())
+        .map(|n| n.item.id.as_str())
+        .collect();
+    let pdu_by_id: BTreeMap<&str, &crate::model::Pdu> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
     for sc in &project.socket_connections {
         tb.register(&sc.item.id, EntityKind::SocketConnection);
         if let Some(net_id) = sc.item.network.as_deref() {
             tb.add_directed(net_id, &sc.item.id);
+        } else {
+            let mut carrier_nets = BTreeSet::new();
+            for pdu_id in &sc.item.pdus {
+                if let Some(pdu) = pdu_by_id.get(pdu_id.as_str()) {
+                    for signal in signals.pdu_interfaces(pdu) {
+                        if let Some(route) = budgets.network.routes.get(&signal.id) {
+                            for net_id in &route.traversed_networks {
+                                if eth_nets.contains(net_id.as_str()) {
+                                    carrier_nets.insert(net_id.as_str());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if carrier_nets.is_empty() {
+                if let Some(vid) = sc.item.vlan_id {
+                    let matches: Vec<&str> = project
+                        .networks
+                        .iter()
+                        .filter(|n| {
+                            n.item.is_ethernet()
+                                && n.item
+                                    .ethernet
+                                    .as_ref()
+                                    .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid))
+                        })
+                        .map(|n| n.item.id.as_str())
+                        .collect();
+                    if matches.len() == 1 {
+                        carrier_nets.insert(matches[0]);
+                    }
+                }
+            }
+            for net_id in carrier_nets {
+                tb.add_directed(net_id, &sc.item.id);
+            }
         }
         for pdu_id in &sc.item.pdus {
             tb.add_directed(&sc.item.id, pdu_id);

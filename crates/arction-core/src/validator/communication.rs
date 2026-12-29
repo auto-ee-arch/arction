@@ -451,7 +451,12 @@ fn validate_schedules(project: &LoadedProject, problems: &mut Vec<Problem>) {
 }
 
 fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Problem>) {
-    let pdus: BTreeSet<&str> = project.pdus.iter().map(|p| p.item.id.as_str()).collect();
+    let pdus: BTreeMap<&str, &crate::model::Pdu> = project
+        .pdus
+        .iter()
+        .map(|p| (p.item.id.as_str(), &p.item))
+        .collect();
+    let signals = project.signal_index();
     let networks: BTreeMap<&str, &crate::model::Network> = project
         .networks
         .iter()
@@ -478,7 +483,7 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
         }
         let mut seen_pdus = BTreeSet::new();
         for pdu_id in &sc.pdus {
-            if !pdus.contains(pdu_id.as_str()) {
+            if !pdus.contains_key(pdu_id.as_str()) {
                 fail("dangling_reference", format!("unknown PDU '{pdu_id}'"));
             }
             if !seen_pdus.insert(pdu_id.as_str()) {
@@ -515,23 +520,28 @@ fn validate_socket_connections(project: &LoadedProject, problems: &mut Vec<Probl
                     format!("Network '{net_id}' must be an Ethernet Network"),
                 ),
                 Some(net) => {
-                    if let Some(vid) = sc.vlan_id {
-                        let declared = net
-                            .ethernet
-                            .as_ref()
-                            .is_some_and(|eth| eth.vlans.iter().any(|v| v.id == vid));
-                        if !declared {
-                            fail(
-                                "undeclared_vlan",
-                                format!("VLAN {vid} is not declared on Ethernet Network '{net_id}'"),
-                            );
-                        }
-                    }
                     if let Some(pcp) = sc.priority {
+                        let mut iface_vlans = BTreeSet::new();
+                        for pdu_id in &sc.pdus {
+                            if let Some(pdu) = pdus.get(pdu_id.as_str()) {
+                                for signal in signals.pdu_interfaces(pdu) {
+                                    if let Some(vid) = signal.vlan_id {
+                                        iface_vlans.insert(vid);
+                                    }
+                                }
+                            }
+                        }
+                        let effective_vlan = sc.vlan_id.or_else(|| {
+                            if iface_vlans.len() == 1 {
+                                iface_vlans.iter().next().copied()
+                            } else {
+                                None
+                            }
+                        });
                         if let Some(eth) = &net.ethernet {
                             if !eth.queues.is_empty()
                                 && !eth.queues.iter().any(|q| {
-                                    q.id == pcp && q.vlan_id.is_none_or(|v| sc.vlan_id == Some(v))
+                                    q.id == pcp && q.vlan_id.is_none_or(|v| effective_vlan == Some(v))
                                 })
                             {
                                 fail(

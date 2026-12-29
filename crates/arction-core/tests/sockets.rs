@@ -239,8 +239,11 @@ socket_connections:
     let manifest_schema = &schemas.iter().find(|s| s.filename == "arction.schema.json").unwrap().schema;
     assert!(manifest_schema["properties"]["rules"]["properties"]["udp_fragmentation"].is_object());
 
-    // v1 rejects v2 socket_connections with requires_schema_v2
-    let v1_dir = eth_project(1, "", DEFAULT_NETWORKS, &comm);
+    // v1 rejects v2 socket_connections with requires_schema_v2 and rejects ethernet.vlans[].subnet with requires_schema_v2
+    let v1_networks = DEFAULT_NETWORKS
+        .replace(", subnet: 10.10.0.0/24", "")
+        .replace(", subnet: 10.20.0.0/24", "");
+    let v1_dir = eth_project(1, "", &v1_networks, &comm);
     let v1_report = check_project(v1_dir.path());
     assert!(
         v1_report.problems.iter().any(|p| p.code == "requires_schema_v2" && p.entity_id.as_deref() == Some("sock-cam-udp")),
@@ -248,8 +251,17 @@ socket_connections:
         v1_report.problems
     );
 
+    // v1 rejects ethernet.vlans[].subnet with requires_schema_v2
+    let v1_subnet_dir = eth_project(1, "", DEFAULT_NETWORKS, "");
+    let v1_subnet_report = check_project(v1_subnet_dir.path());
+    assert!(
+        v1_subnet_report.problems.iter().any(|p| p.code == "requires_schema_v2" && p.entity_id.as_deref() == Some("net-eth")),
+        "expected requires_schema_v2 for vlan subnet on schema_version: 1, got {:?}",
+        v1_subnet_report.problems
+    );
+
     // v1 ignores unrelated socket_connections entries
-    let v1_unrelated = eth_project(1, "", DEFAULT_NETWORKS, "socket_connections:\n  - note: freeform\n");
+    let v1_unrelated = eth_project(1, "", &v1_networks, "socket_connections:\n  - note: freeform\n");
     let v1_unrelated_report = check_project(v1_unrelated.path());
     assert!(
         !v1_unrelated_report.problems.iter().any(|p| p.code == "requires_schema_v2"),
@@ -260,7 +272,7 @@ socket_connections:
 
 #[test]
 fn rejects_invalid_vlan_subnet_cidr_and_unicast_ip_outside_subnet() {
-    for bad_subnet in ["not-a-cidr", "10.10.0.0/33", "224.0.0.0/4"] {
+    for bad_subnet in ["not-a-cidr", "10.10.0.0/33", "10.10.0.0/+24", "224.0.0.0/4"] {
         let nets = DEFAULT_NETWORKS.replace("10.10.0.0/24", bad_subnet);
         let dir = eth_project(2, "", &nets, BASE_PDUS);
         let report = check_project(dir.path());
@@ -1476,4 +1488,283 @@ socket_connections:
         assert!(!sc_down.contains("sock-motion-control-tcp"));
         assert!(!sc_down.contains("net-canfd-front"));
     }
+}
+
+#[test]
+fn port_inferred_vlan_enforces_subnet_and_single_node_ip() {
+    // Ports on eth_project infer VLAN 10 on net-eth (subnet 10.10.0.0/24).
+    // Remove vlan_id from if-radar-obj so neither Interface nor SocketConnection declares vlan_id.
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-explicit-vlan
+    name: Explicit VLAN 10
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.30, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}
+  - id: sock-port-inferred
+    name: Port Inferred VLAN 10
+    protocol: udp
+    pdus: [pdu-radar]
+    provider: {{node: node-zcu, ip: 10.99.0.20, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.99, l4_port: 5001}}
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let logical_path = dir.path().join("logical/adas.yaml");
+    let logical = fs::read_to_string(&logical_path).unwrap();
+    // Remove `vlan_id: 10` from if-radar-obj (leaving if-cam-video with vlan_id: 10)
+    let updated = logical.replace(
+        "    producer: fn-zone\n    consumers: [fn-perc]\n    vlan_id: 10\n",
+        "    producer: fn-zone\n    consumers: [fn-perc]\n",
+    );
+    assert_ne!(logical, updated);
+    fs::write(&logical_path, updated).unwrap();
+
+    let report = check_project(dir.path());
+    assert!(
+        report.problems.iter().any(|p| p.code == "ip_outside_vlan_subnet" && p.entity_id.as_deref() == Some("sock-port-inferred")),
+        "expected ip_outside_vlan_subnet on port-inferred VLAN 10, got {:?}",
+        report.problems
+    );
+    assert!(
+        report.problems.iter().any(|p| p.code == "node_vlan_ip_conflict" && p.entity_id.as_deref() == Some("sock-port-inferred")),
+        "expected node_vlan_ip_conflict between explicit and port-inferred VLAN 10 sockets, got {:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn multicast_vlan_reachability_respects_declared_ethernet_network() {
+    // Two Ethernet Networks reuse VLAN 10:
+    // - net-eth-a blocks VLAN 10 between node-cam and node-ccu (allowed_vlans: [20])
+    // - net-eth-b allows VLAN 10 between node-cam and node-ccu
+    // A UDP multicast SocketConnection declared on net-eth-a MUST report multicast_vlan_unreachable.
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("arction.yaml"), "schema_version: 2\n").unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        r#"teams:
+  - {id: team-adas, name: ADAS}
+domains:
+  - {id: domain-adas, name: ADAS, default_owner: team-adas}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::write(
+        root.join("logical/adas.yaml"),
+        r#"functions:
+  - {id: fn-cam, name: Cam, domain: domain-adas}
+  - {id: fn-ccu, name: CCU, domain: domain-adas}
+interfaces:
+  - id: if-stream
+    name: Stream
+    kind: signal
+    domain: domain-adas
+    producer: fn-cam
+    consumers: [fn-ccu]
+    vlan_id: 10
+    payload_bytes: 100
+    rate_hz: 10
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::write(
+        root.join("physical/nodes/nodes.yaml"),
+        r#"nodes:
+  - id: node-cam
+    name: Cam
+    kind: sensor
+    domain: domain-adas
+    ports:
+      - {id: eth_a, technology: ethernet, max_bandwidth_mbps: 1000}
+      - {id: eth_b, technology: ethernet, max_bandwidth_mbps: 1000}
+  - id: node-ccu
+    name: CCU
+    kind: ecu
+    domain: domain-adas
+    ports:
+      - {id: eth_a, technology: ethernet, max_bandwidth_mbps: 1000}
+      - {id: eth_b, technology: ethernet, max_bandwidth_mbps: 1000}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::write(
+        root.join("physical/networks/eth.yaml"),
+        r#"networks:
+  - id: net-eth-a
+    name: Eth A
+    technology: ethernet
+    domain: domain-adas
+    max_bandwidth_mbps: 1000
+    ethernet:
+      vlans:
+        - {id: 10, name: Shared10A, subnet: 10.10.0.0/24}
+        - {id: 20, name: Other20, subnet: 10.20.0.0/24}
+  - id: net-eth-b
+    name: Eth B
+    technology: ethernet
+    domain: domain-adas
+    max_bandwidth_mbps: 1000
+    ethernet:
+      vlans:
+        - {id: 10, name: Shared10B, subnet: 10.11.0.0/24}
+links:
+  - id: link-a
+    name: Link A
+    from_node: node-cam
+    from_port: eth_a
+    to_node: node-ccu
+    to_port: eth_a
+    network: net-eth-a
+    max_bandwidth_mbps: 1000
+    ethernet: {allowed_vlans: [20]}
+  - id: link-b
+    name: Link B
+    from_node: node-cam
+    from_port: eth_b
+    to_node: node-ccu
+    to_port: eth_b
+    network: net-eth-b
+    max_bandwidth_mbps: 1000
+    ethernet: {allowed_vlans: [10]}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+    fs::write(
+        root.join("allocations/allocations.yaml"),
+        r#"function_allocations:
+  - {id: alloc-cam, function: fn-cam, node: node-cam, domain: domain-adas}
+  - {id: alloc-ccu, function: fn-ccu, node: node-ccu, domain: domain-adas}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("communication")).unwrap();
+    fs::write(
+        root.join("communication/sockets.yaml"),
+        r#"pdus:
+  - id: pdu-stream
+    name: Stream PDU
+    length_kind: fixed
+    length_bytes: 100
+    mappings:
+      - {interface: if-stream, start_bit: 0, byte_order: little_endian}
+socket_connections:
+  - id: sock-mcast-a
+    name: Multicast on A
+    protocol: udp
+    network: net-eth-a
+    vlan_id: 10
+    pdus: [pdu-stream]
+    provider: {node: node-cam, ip: 10.10.0.10, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 239.10.0.1, l4_port: 5000}
+"#,
+    )
+    .unwrap();
+
+    let report = check_project(root);
+    assert!(
+        !report.problems.iter().any(|p| p.code == "yaml_parse_error" || p.code == "dangling_reference"),
+        "fixture must load cleanly, got {:?}",
+        report.problems
+    );
+    assert!(
+        report.problems.iter().any(|p| p.code == "multicast_vlan_unreachable" && p.entity_id.as_deref() == Some("sock-mcast-a")),
+        "expected multicast_vlan_unreachable on net-eth-a despite VLAN 10 path on net-eth-b, got {:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn socket_connection_omitting_network_still_traces_upstream_to_ethernet_network() {
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-no-net
+    name: Omitted Network Socket
+    protocol: udp
+    vlan_id: 10
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.30, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let bundle = build_pages_bundle(dir.path()).unwrap();
+
+    assert!(
+        bundle.traceability["sock-no-net"]
+            .upstream
+            .contains(&"net-eth".to_string()),
+        "expected net-eth upstream of sock-no-net, got {:?}",
+        bundle.traceability["sock-no-net"]
+    );
+    assert!(
+        bundle.traceability["net-eth"]
+            .downstream
+            .contains(&"sock-no-net".to_string()),
+        "expected sock-no-net downstream of net-eth, got {:?}",
+        bundle.traceability["net-eth"]
+    );
+}
+
+#[test]
+fn inherited_interface_vlan_matches_vlan_scoped_queue_and_addressing_catches_undeclared_vlan() {
+    // DEFAULT_NETWORKS defines queue {id: 6, name: Camera, vlan_id: 10} on net-eth.
+    // if-cam-video has vlan_id: 10. A SocketConnection on net-eth with priority: 6 that omits vlan_id
+    // inherits VLAN 10 from if-cam-video and MUST NOT emit undeclared_queue.
+    let comm = format!(
+        r#"{BASE_PDUS}
+socket_connections:
+  - id: sock-inherit-queue
+    name: Inherited VLAN Queue
+    protocol: udp
+    network: net-eth
+    priority: 6
+    pdus: [pdu-cam]
+    provider: {{node: node-cam, ip: 10.10.0.30, l4_port: dynamic}}
+    consumers:
+      - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5000}}
+"#
+    );
+    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let report = check_project(dir.path());
+    assert!(
+        !report.problems.iter().any(|p| p.code == "undeclared_queue"),
+        "expected inherited VLAN 10 to satisfy VLAN-scoped queue 6, got {:?}",
+        report.problems
+    );
+
+    // Direct call to reusable addressing::validate_static with explicit network + undeclared VLAN
+    // must itself report undeclared_vlan (so ServiceBinding in issue 06 gets it for free).
+    let project = arction_core::load_project(dir.path()).project.unwrap();
+    let subject = arction_core::addressing::AddressingSubject {
+        entity_kind: "ServiceBinding",
+        entity_id: "sb-bad-vlan",
+        file: "communication/services.yaml",
+        line: Some(10),
+        network: Some("net-eth"),
+        vlan_id: Some(999),
+        interface_ids: vec!["if-cam-video"],
+        endpoints: vec![],
+    };
+    let mut problems = Vec::new();
+    arction_core::addressing::validate_static(&project, &[subject], &mut problems);
+    assert!(
+        problems.iter().any(|p| p.code == "undeclared_vlan" && p.entity_id.as_deref() == Some("sb-bad-vlan")),
+        "expected addressing::validate_static to flag undeclared_vlan on explicit network, got {:?}",
+        problems
+    );
 }

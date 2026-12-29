@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { isCanBusNetwork, isLinBusNetwork } from "./busProtocol";
 import { isMulticastIp } from "./ipAddressing";
+import { formatVlanWithSubnet } from "./vlan";
 import type { IndexedEntity } from "./search";
 import {
   isEthernetNetwork,
@@ -47,42 +48,32 @@ function EndpointCell({ ep }: { ep: SocketEndpoint }) {
   );
 }
 
+function socketMatchesNetworkId(
+  sc: SocketConnection,
+  netId: string,
+  pdus: Map<string, NonNullable<PagesModelBundle["model"]["pdus"]>[number]>,
+  elements: Map<string, { s: PagesModelBundle["model"]["interfaces"][number]; e: NonNullable<PagesModelBundle["model"]["interfaces"][number]["data_elements"]>[number] }>,
+  routes: PagesModelBundle["budgets"]["network"]["routes"],
+): boolean {
+  if (!netId) return true;
+  if (sc.network) return sc.network === netId;
+  for (const pduId of sc.pdus) {
+    const pdu = pdus.get(pduId);
+    for (const m of pdu?.mappings ?? []) {
+      const sigId = m.element ? elements.get(m.element)?.s.id : m.interface;
+      if (sigId && routes[sigId]?.traversed_networks.includes(netId)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Props) {
   const model = bundle.model;
   const ids = new Set(visible.map((e) => e.id));
   const [tab, setTab] = useState<MatrixTab>("can");
   const [network, setNetwork] = useState("");
-  useEffect(() => {
-    if (!selected) return;
-    const matchedSocket = model.socket_connections?.find((sc) => sc.id === selected);
-    if (matchedSocket) {
-      setTab("socket");
-      if (network && matchedSocket.network && matchedSocket.network !== network) {
-        setNetwork("");
-      }
-      return;
-    }
-    const matchedFrame = model.frames?.find((f) => f.id === selected);
-    if (matchedFrame) {
-      setTab("frame_id" in matchedFrame ? "lin" : "can");
-      if (network && matchedFrame.network !== network) setNetwork("");
-      return;
-    }
-    const matchedSchedule = model.schedule_tables?.find((st) => st.id === selected);
-    if (matchedSchedule) {
-      setTab("lin");
-      if (network && matchedSchedule.network !== network) setNetwork("");
-    }
-  }, [selected, model.socket_connections, model.frames, model.schedule_tables]);
-  const lin = tab === "lin";
-  const networks = model.networks.filter((n) =>
-    tab === "socket" ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
-  );
-  const active = networks.some((n) => n.id === network) ? network : "";
-  const matches = (item: { id: string; network: string }) =>
-    ids.has(item.id) && (!active || item.network === active);
-  const frames = (model.frames ?? []).filter((f) => matches(f) && lin === ("frame_id" in f));
-  const schedules = (model.schedule_tables ?? []).filter(matches);
   const pdus = new Map(model.pdus?.map((p) => [p.id, p]));
   const signals = new Map(model.interfaces.map((s) => [s.id, s]));
   const elements = new Map(
@@ -92,22 +83,54 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
   const hosts = new Map(model.function_allocations.map((a) => [a.function, a.node]));
   const networksById = new Map(model.networks.map((n) => [n.id, n]));
 
-  const socketMatchesNetwork = (sc: SocketConnection): boolean => {
-    if (!active) return true;
-    if (sc.network) return sc.network === active;
-    for (const pduId of sc.pdus) {
-      const pdu = pdus.get(pduId);
-      for (const m of pdu?.mappings ?? []) {
-        const sigId = m.element ? elements.get(m.element)?.s.id : m.interface;
-        if (sigId && bundle.budgets.network.routes[sigId]?.traversed_networks.includes(active)) {
-          return true;
-        }
-      }
+  useEffect(() => {
+    if (!selected) return;
+    const matchedSocket = model.socket_connections?.find((sc) => sc.id === selected);
+    if (matchedSocket) {
+      const pduMap = new Map(model.pdus?.map((p) => [p.id, p]));
+      const elemMap = new Map(
+        model.interfaces.flatMap((s) => (s.data_elements ?? []).map((e) => [e.id, { s, e }] as const)),
+      );
+      setTab("socket");
+      setNetwork((prev) =>
+        prev && !socketMatchesNetworkId(matchedSocket, prev, pduMap, elemMap, bundle.budgets.network.routes)
+          ? ""
+          : prev,
+      );
+      return;
     }
-    return false;
-  };
+    const matchedFrame = model.frames?.find((f) => f.id === selected);
+    if (matchedFrame) {
+      setTab("frame_id" in matchedFrame ? "lin" : "can");
+      setNetwork((prev) => (prev && matchedFrame.network !== prev ? "" : prev));
+      return;
+    }
+    const matchedSchedule = model.schedule_tables?.find((st) => st.id === selected);
+    if (matchedSchedule) {
+      setTab("lin");
+      setNetwork((prev) => (prev && matchedSchedule.network !== prev ? "" : prev));
+    }
+  }, [
+    selected,
+    model.socket_connections,
+    model.frames,
+    model.schedule_tables,
+    model.pdus,
+    model.interfaces,
+    bundle.budgets.network.routes,
+  ]);
+  const lin = tab === "lin";
+  const networks = model.networks.filter((n) =>
+    tab === "socket" ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
+  );
+  const active = networks.some((n) => n.id === network) ? network : "";
+  const matches = (item: { id: string; network: string }) =>
+    ids.has(item.id) && (!active || item.network === active);
+  const frames = (model.frames ?? []).filter((f) => matches(f) && lin === ("frame_id" in f));
+  const schedules = (model.schedule_tables ?? []).filter(matches);
+
   const sockets = (model.socket_connections ?? []).filter(
-    (sc) => ids.has(sc.id) && socketMatchesNetwork(sc),
+    (sc) => ids.has(sc.id) && socketMatchesNetworkId(sc, active, pdus, elements, bundle.budgets.network.routes),
   );
 
   function row(frame: Frame, mapping?: SignalMapping, index = 0) {
@@ -250,7 +273,7 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
           {sc.network ?? "—"}
           <small>
             {sc.vlan_id != null
-              ? `VLAN ${sc.vlan_id}${vlan?.subnet ? ` · ${vlan.subnet}` : ""}`
+              ? formatVlanWithSubnet(vlan, sc.vlan_id)
               : "Untagged"}
             {sc.priority != null && ` · PCP ${sc.priority}`}
           </small>

@@ -583,6 +583,20 @@ fn validate_numeric_fields(
                 } else if v.name.as_deref().is_some_and(|s| s.trim().is_empty()) {
                     format!("VLAN {} name cannot be blank", v.id)
                 } else if let Some(raw_subnet) = v.subnet.as_deref() {
+                    if !project.manifest.supports_v2_packing() {
+                        problems.push(Problem {
+                            code: "requires_schema_v2".into(),
+                            severity: Severity::Error,
+                            message: format!(
+                                "Network '{}' VLAN {} 'subnet' requires schema_version: 2 in arction.yaml",
+                                n.id, v.id
+                            ),
+                            file: Some(site.file.into()),
+                            line: site.line,
+                            entity_id: Some(n.id.clone()),
+                        });
+                        continue;
+                    }
                     match crate::addressing::IpCidr::parse(raw_subnet) {
                         Err(err) => format!("VLAN {}: {err}", v.id),
                         Ok(cidr) if cidr.is_multicast() => format!(

@@ -223,6 +223,81 @@ where
                         );
                     }
                 }
+                if node_change_affects_diagnostics(entity) {
+                    let aspect = format_diagnostics_aspect(entity);
+                    if let Some(testers) = ctx.diag_node_testers.get(entity.id.as_str()) {
+                        for tester_id in testers {
+                            if tester_id == &entity.id {
+                                continue;
+                            }
+                            record(
+                                ctx.owner_of(tester_id),
+                                ImpactReason {
+                                    category: ImpactCategory::Communication,
+                                    affected_entity_id: tester_id.clone(),
+                                    via_entity_id: entity.id.clone(),
+                                    reason: format!(
+                                        "Tester Node '{tester_id}' diagnoses {verb} Node '{}' ({aspect})",
+                                        entity.id
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                    if let Some(targets) = ctx.diag_node_downstream_targets.get(entity.id.as_str()) {
+                        for target_id in targets {
+                            if target_id == &entity.id {
+                                continue;
+                            }
+                            record(
+                                ctx.owner_of(target_id),
+                                ImpactReason {
+                                    category: ImpactCategory::Communication,
+                                    affected_entity_id: target_id.clone(),
+                                    via_entity_id: entity.id.clone(),
+                                    reason: format!(
+                                        "Diagnostic target Node '{target_id}' is routed via {verb} Node '{}' ({aspect})",
+                                        entity.id
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                    if let Some(routes) = ctx.diag_node_routes.get(entity.id.as_str()) {
+                        for route_id in routes {
+                            record(
+                                ctx.owner_of(route_id),
+                                ImpactReason {
+                                    category: ImpactCategory::Allocation,
+                                    affected_entity_id: route_id.clone(),
+                                    via_entity_id: entity.id.clone(),
+                                    reason: format!(
+                                        "DiagnosticRoute '{route_id}' references {verb} Node '{}' ({aspect})",
+                                        entity.id
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                    if node_change_affects_cantp(entity) {
+                        if let Some(nets) = ctx.diag_node_can_networks.get(entity.id.as_str()) {
+                            for net_id in nets {
+                                record(
+                                    ctx.owner_of(net_id),
+                                    ImpactReason {
+                                        category: ImpactCategory::Communication,
+                                        affected_entity_id: net_id.clone(),
+                                        via_entity_id: entity.id.clone(),
+                                        reason: format!(
+                                            "Network '{net_id}' carries derived UDS CAN-TP IDs for {verb} Node '{}' ({aspect})",
+                                            entity.id
+                                        ),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
                 if node_change_affects_links(entity) {
                     if let Some(links) = ctx.node_attached_links.get(entity.id.as_str()) {
                         for link_id in links {
@@ -488,6 +563,52 @@ where
                             ImpactCategory::Communication,
                             &clause,
                             record,
+                        );
+                    }
+                }
+            }
+            EntityKind::DiagnosticRoute => {
+                if let Some(endpoints) = ctx.diag_route_endpoints.get(entity.id.as_str()) {
+                    for (tester_id, target_id) in endpoints {
+                        record(
+                            ctx.owner_of(tester_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: tester_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Tester Node '{tester_id}' has {verb} DiagnosticRoute '{}' to target Node '{target_id}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                        record(
+                            ctx.owner_of(target_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: target_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Diagnostic target Node '{target_id}' has {verb} DiagnosticRoute '{}' from Tester Node '{tester_id}'",
+                                    entity.id
+                                ),
+                            },
+                        );
+                    }
+                }
+                if let Some(hops) = ctx.diag_route_hops.get(entity.id.as_str()) {
+                    for hop_id in hops {
+                        record(
+                            ctx.owner_of(hop_id),
+                            ImpactReason {
+                                category: ImpactCategory::Allocation,
+                                affected_entity_id: hop_id.clone(),
+                                via_entity_id: entity.id.clone(),
+                                reason: format!(
+                                    "Element '{hop_id}' is traversed by {verb} DiagnosticRoute '{}'",
+                                    entity.id
+                                ),
+                            },
                         );
                     }
                 }
@@ -1282,6 +1403,12 @@ struct ImpactContext {
     node_downstream_channels: BTreeMap<String, BTreeSet<String>>,
     alloc_targets: BTreeMap<String, BTreeSet<(String, String)>>,
     route_interfaces: BTreeMap<String, BTreeSet<String>>,
+    diag_node_testers: BTreeMap<String, BTreeSet<String>>,
+    diag_node_downstream_targets: BTreeMap<String, BTreeSet<String>>,
+    diag_node_can_networks: BTreeMap<String, BTreeSet<String>>,
+    diag_node_routes: BTreeMap<String, BTreeSet<String>>,
+    diag_route_endpoints: BTreeMap<String, BTreeSet<(String, String)>>,
+    diag_route_hops: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl ImpactContext {
@@ -1312,6 +1439,12 @@ impl ImpactContext {
             node_downstream_channels: BTreeMap::new(),
             alloc_targets: BTreeMap::new(),
             route_interfaces: BTreeMap::new(),
+            diag_node_testers: BTreeMap::new(),
+            diag_node_downstream_targets: BTreeMap::new(),
+            diag_node_can_networks: BTreeMap::new(),
+            diag_node_routes: BTreeMap::new(),
+            diag_route_endpoints: BTreeMap::new(),
+            diag_route_hops: BTreeMap::new(),
         };
 
         for (id, owner) in &base.check.resolved_owners {
@@ -1389,6 +1522,49 @@ impl ImpactContext {
                 .entry(s.item.id.clone())
                 .or_default()
                 .insert(s.item.interface.clone());
+        }
+
+        for s in &project.diagnostic_routes {
+            self.diag_route_endpoints
+                .entry(s.item.id.clone())
+                .or_default()
+                .insert((s.item.tester.clone(), s.item.target.clone()));
+            self.diag_node_routes
+                .entry(s.item.tester.clone())
+                .or_default()
+                .insert(s.item.id.clone());
+            self.diag_node_routes
+                .entry(s.item.target.clone())
+                .or_default()
+                .insert(s.item.id.clone());
+            let hop_entry = self.diag_route_hops.entry(s.item.id.clone()).or_default();
+            for hop in &s.item.path {
+                hop_entry.insert(hop.clone());
+            }
+        }
+
+        let diag_eval = crate::diagnostics::evaluate_diagnostics(project);
+        for route in &diag_eval.routes {
+            for node_id in &route.traversed_nodes {
+                if node_id != &route.tester {
+                    self.diag_node_testers
+                        .entry(node_id.clone())
+                        .or_default()
+                        .insert(route.tester.clone());
+                }
+                if node_id != &route.target {
+                    self.diag_node_downstream_targets
+                        .entry(node_id.clone())
+                        .or_default()
+                        .insert(route.target.clone());
+                }
+            }
+        }
+        for row in &diag_eval.derived_can_rows {
+            self.diag_node_can_networks
+                .entry(row.node_id.clone())
+                .or_default()
+                .insert(row.network_id.clone());
         }
 
         let signals = project.signal_index();
@@ -1575,4 +1751,53 @@ fn collect_downstream_power(
 
     let channel_ids = visited_channels.into_iter().map(str::to_string).collect();
     (visited_nodes, channel_ids)
+}
+
+fn node_change_affects_diagnostics(entity: &EntityDiff) -> bool {
+    if entity.change != ChangeKind::Modified {
+        return true;
+    }
+    entity
+        .field_changes
+        .iter()
+        .any(|fc| fc.field == "diagnostics" || fc.field.starts_with("diagnostics."))
+}
+
+fn node_change_affects_cantp(entity: &EntityDiff) -> bool {
+    if entity.change != ChangeKind::Modified {
+        return true;
+    }
+    entity.field_changes.iter().any(|fc| {
+        fc.field == "diagnostics"
+            || fc.field == "diagnostics.cantp"
+            || fc.field.starts_with("diagnostics.cantp.")
+    })
+}
+
+fn format_diagnostics_aspect(entity: &EntityDiff) -> String {
+    if entity.change != ChangeKind::Modified {
+        return "diagnostics configuration".to_string();
+    }
+    let mut aspects = BTreeSet::new();
+    for fc in &entity.field_changes {
+        let f = fc.field.as_str();
+        if f == "diagnostics.role" {
+            aspects.insert("Diagnostic Role");
+        } else if f.starts_with("diagnostics.doip.logical_address") {
+            aspects.insert("DoIP logical_address");
+        } else if f.starts_with("diagnostics.doip") {
+            aspects.insert("DoIP configuration");
+        } else if f.starts_with("diagnostics.cantp") {
+            aspects.insert("CAN-TP IDs");
+        } else if f.starts_with("diagnostics.uds") {
+            aspects.insert("UDS capability catalog");
+        } else if f == "diagnostics" {
+            aspects.insert("diagnostics block");
+        }
+    }
+    if aspects.is_empty() {
+        "diagnostics configuration".to_string()
+    } else {
+        aspects.into_iter().collect::<Vec<_>>().join(", ")
+    }
 }

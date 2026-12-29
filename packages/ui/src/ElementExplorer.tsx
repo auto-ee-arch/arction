@@ -47,6 +47,7 @@ const LAYER_SPECS: LayerSpec[] = [
     kinds: [
       { kind: "FunctionAllocation", label: "FunctionAllocations" },
       { kind: "InterfaceRoute", label: "InterfaceRoutes" },
+      { kind: "DiagnosticRoute", label: "DiagnosticRoutes" },
     ],
   },
   {

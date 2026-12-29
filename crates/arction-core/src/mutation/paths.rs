@@ -120,7 +120,9 @@ fn layer_patterns_for_kind(project: &LoadedProject, kind: EntityKind) -> &String
         EntityKind::Node => &paths.nodes,
         EntityKind::Network | EntityKind::Link => &paths.networks,
         EntityKind::PowerRail | EntityKind::PowerChannel => &paths.power,
-        EntityKind::FunctionAllocation | EntityKind::InterfaceRoute => &paths.allocations,
+        EntityKind::FunctionAllocation
+        | EntityKind::InterfaceRoute
+        | EntityKind::DiagnosticRoute => &paths.allocations,
     }
 }
 

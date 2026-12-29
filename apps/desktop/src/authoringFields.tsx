@@ -31,6 +31,13 @@ import {
   parseSignalMappings,
 } from "./PackingFields";
 import { ProtocolFields, parseProtocol } from "./ProtocolFields";
+import { NodeDiagnosticsField } from "./NodeDiagnosticsField";
+import {
+  computeDiagnosticRouteLiveHints,
+  computeNodeDiagnosticsLiveHints,
+  parseNodeDiagnostics,
+  type DiagnosticsLiveHints,
+} from "./diagnosticsHints";
 import { endpoints, prefillRoute, routeLabels } from "./routePlanner";
 import { useId, useState } from "react";
 import {
@@ -64,6 +71,7 @@ export interface Field {
   networkId?: string;
   error?: string;
   liveHints?: AddressingLiveHints;
+  diagHints?: DiagnosticsLiveHints;
   editor?:
     | "slots"
     | "data_elements"
@@ -76,7 +84,8 @@ export interface Field {
     | "service_provider"
     | "service_consumers"
     | "someip_config"
-    | "dds_config";
+    | "dds_config"
+    | "node_diagnostics";
   single?: boolean;
   hint?: string;
   required?: boolean;
@@ -374,15 +383,31 @@ export function fieldsFor(
     case "ComputePartition":
       result = [name, ...compute("compute_capacity"), description];
       break;
-    case "Node":
+    case "Node": {
+      const v2 = supportsV2Packing(bundle.schema_version);
+      const diagHints = v2
+        ? computeNodeDiagnosticsLiveHints(bundle, values, creating)
+        : { errors: [], warnings: [] };
       result = [
         name, select("kind", choices(...NODE_KIND_OPTIONS), true),
         ...(values.kind === "switch" ? [select("parent_node", options(m.nodes.filter(n =>
           n.id !== values.id && n.kind !== "switch" && !n.parent_node)))] : []),
         ...ownership, quantity("voltage_v"),
-        ...compute("compute_capacity"), description,
+        ...compute("compute_capacity"),
+        ...(v2
+          ? [
+              field("diagnostics", "text", {
+                editor: "node_diagnostics",
+                label: "Vehicle Diagnostics",
+                error: diagHints.errors[0],
+                diagHints,
+              }),
+            ]
+          : []),
+        description,
       ];
       break;
+    }
     case "Network": {
       const currentTech = (values.technology ?? "").trim();
       const techOptions: Option[] =
@@ -583,6 +608,30 @@ export function fieldsFor(
         }),
         ...ownership];
       break;
+    case "DiagnosticRoute": {
+      const testerNodes = m.nodes.filter((n) => n.diagnostics?.role === "tester");
+      const targetNodes = m.nodes.filter(
+        (n) => n.diagnostics != null && n.diagnostics.role !== "tester",
+      );
+      const hopOptions = [...options(m.networks), ...options(m.links)];
+      const routeHints = computeDiagnosticRouteLiveHints(bundle, values, creating);
+      result = [
+        select("tester", options(testerNodes.length ? testerNodes : m.nodes), true, "Tester Node"),
+        {
+          ...select("target", options(targetNodes.length ? targetNodes : m.nodes), true, "Target Node"),
+          error: routeHints.errors[0],
+        },
+        field("path", "list", {
+          label: "Path (Networks / Links)",
+          options: hopOptions,
+          required: true,
+          hint: "Ordered Network and/or Link IDs from Tester to target Node.",
+        }),
+        select("domain", options(m.domains), false, "Domain", "(inherit target Node domain)"),
+        select("owner", options(m.teams), false, "Owner", "(inherit domain default_owner)"),
+      ];
+      break;
+    }
   }
   return creating ? result : preserveDanglingSelectOptions(result, values, initialValues);
 }
@@ -675,6 +724,7 @@ export function parseField(field: Field, raw = "") {
   if (field.editor === "service_consumers") return text;
   if (field.editor === "someip_config") return parseSomeIpConfig(text);
   if (field.editor === "dds_config") return parseDdsConfig(text);
+  if (field.editor === "node_diagnostics") return parseNodeDiagnostics(text);
   if (field.type === "list") {
     const items = parseList(text);
     if (!items.length && field.required) throw new Error(`${display} requires at least one item.`);
@@ -889,7 +939,7 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
   onChange: (key: string, value: string) => void;
 }) {
   const idPrefix = useId();
-  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, liveHints }) => {
+  return fields.map(({ key, path, label, yamlKey, type, editor, single, scope, networkId, options, required, hint, error, liveHints, diagHints }) => {
     const value = values[key] ?? "";
     const resolvedYamlKey = yamlKey ?? path[path.length - 1];
     const yamlPath = path.join(".");
@@ -972,6 +1022,17 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
           value={value}
           nodes={model.model.nodes}
           busy={busy}
+          onChange={(raw) => onChange(key, raw)}
+        />
+      );
+    }
+    if (editor === "node_diagnostics") {
+      return (
+        <NodeDiagnosticsField
+          key={key}
+          value={value}
+          busy={busy}
+          hints={diagHints ?? { errors: [], warnings: [] }}
           onChange={(raw) => onChange(key, raw)}
         />
       );

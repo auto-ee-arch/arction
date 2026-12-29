@@ -1082,6 +1082,7 @@ fn create_and_delete_entities_across_layers_preserve_comments_minimal_diff_and_l
             compute_capacity: None,
             partitions: Vec::new(),
             ports: Vec::new(),
+            diagnostics: None,
             description: None,
         }),
     )

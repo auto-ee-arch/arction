@@ -290,6 +290,95 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(false);
 
+      // Node.diagnostics and DiagnosticRoute Draft-07 rules (Issue 09 scope)
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-tester",
+              name: "OBD-II Tester",
+              kind: "ecu",
+              diagnostics: {
+                role: "tester",
+                doip: { logical_address: 0x0e00, routing_activation: ["default"] },
+                uds: { services: ["0x10", "0x22"], sessions: ["default", "extended"] },
+              },
+            },
+            {
+              id: "node-radar",
+              name: "Radar",
+              kind: "sensor",
+              diagnostics: {
+                role: "node",
+                cantp: {
+                  physical_request_id: 0x710,
+                  functional_request_id: 0x7df,
+                  response_id: 0x718,
+                },
+                uds: { security_levels: ["level_1"] },
+              },
+            },
+          ],
+        }),
+      ).toBe(true);
+
+      // Non-ecu tester must be rejected by nodes.schema.json
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-bad-tester",
+              name: "Bad Sensor Tester",
+              kind: "sensor",
+              diagnostics: { role: "tester" },
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      // Out-of-scope reprogramming and ECU-internal DID/DTC fields must be rejected
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-reprog",
+              name: "Reprog",
+              kind: "ecu",
+              diagnostics: {
+                role: "node",
+                reprogramming: { image_mb: 10, max_time_min: 5 },
+              },
+            },
+          ],
+        }),
+      ).toBe(false);
+
+      expect(
+        validators["allocations.schema.json"]({
+          diagnostic_routes: [
+            {
+              id: "droute-radar",
+              tester: "node-tester",
+              target: "node-radar",
+              path: ["link-a", "net-can"],
+            },
+          ],
+        }),
+      ).toBe(true);
+
+      expect(
+        validators["allocations.schema.json"]({
+          diagnostic_routes: [
+            {
+              id: "droute-empty",
+              tester: "node-tester",
+              target: "node-radar",
+              path: [],
+            },
+          ],
+        }),
+      ).toBe(false);
+
       expect(
         validators["teams.schema.json"]({
           teams: [{ id: "team-ws", name: "WS", github_team: "@org/has space" }],

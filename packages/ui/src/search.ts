@@ -18,7 +18,8 @@ export type SearchableEntityKind =
   | "PowerRail"
   | "PowerChannel"
   | "FunctionAllocation"
-  | "InterfaceRoute";
+  | "InterfaceRoute"
+  | "DiagnosticRoute";
 
 export interface IndexedEntity {
   id: string;
@@ -237,6 +238,26 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
       p.phy,
       p.technology,
     ]);
+    const diag = node.diagnostics;
+    const diagTokens: Array<string | null | undefined> = diag
+      ? [
+          diag.role,
+          diag.doip ? `0x${diag.doip.logical_address.toString(16).padStart(4, "0")}` : undefined,
+          ...(diag.doip?.routing_activation ?? []),
+          diag.cantp?.physical_request_id != null
+            ? `0x${diag.cantp.physical_request_id.toString(16)}`
+            : undefined,
+          diag.cantp?.functional_request_id != null
+            ? `0x${diag.cantp.functional_request_id.toString(16)}`
+            : undefined,
+          diag.cantp?.response_id != null
+            ? `0x${diag.cantp.response_id.toString(16)}`
+            : undefined,
+          ...(diag.uds?.services ?? []),
+          ...(diag.uds?.sessions ?? []),
+          ...(diag.uds?.security_levels ?? []),
+        ]
+      : [];
     push(
       {
         id: node.id,
@@ -249,7 +270,7 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
         status: computeNode?.status,
         parentId: node.parent_node ?? undefined,
       },
-      [node.kind, node.parent_node, ...portTokens],
+      [node.kind, node.parent_node, ...portTokens, ...diagTokens],
     );
     for (const part of node.partitions) {
       const partUtil = computeNode?.partitions[part.id];
@@ -349,6 +370,21 @@ export function buildEntityIndex(bundle: PagesModelBundle): IndexedEntity[] {
         owner: resolveEntityOwner(route, bundle),
       },
       [route.interface, ...route.path],
+    );
+  }
+
+  for (const droute of bundle.model.diagnostic_routes ?? []) {
+    const targetNode = bundle.model.nodes.find((n) => n.id === droute.target);
+    push(
+      {
+        id: droute.id,
+        name: `${droute.tester} -> ${droute.target}`,
+        kind: "DiagnosticRoute",
+        layer: "allocation",
+        domain: droute.domain ?? targetNode?.domain ?? undefined,
+        owner: resolveEntityOwner(droute, bundle),
+      },
+      [droute.tester, droute.target, ...droute.path],
     );
   }
 

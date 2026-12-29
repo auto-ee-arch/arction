@@ -1272,4 +1272,151 @@ service_bindings:
       fs.rmSync(tmpProject, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it(
+    "renders Diagnostics Matrix tab in read-only Pages with DoIP, CAN-TP derived rows, resolved paths, filters, and YAML jump",
+    async () => {
+      const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pages-diag-"));
+      try {
+        fs.cpSync(zonalVehicle, tmpProject, { recursive: true });
+        fs.writeFileSync(
+          path.join(tmpProject, "physical/nodes/diagnostics.yaml"),
+          `nodes:
+  - id: node-diag-tester
+    name: OBD-II DoIP Tester
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, name: ETH0, technology: ethernet, phy: 100BASE-TX, max_bandwidth_mbps: 100.0}
+    diagnostics:
+      role: tester
+      doip:
+        logical_address: 0x0E00
+        routing_activation: [default, central_security]
+      uds:
+        services: ["0x10", "0x22", "0x3E"]
+        sessions: [default, extended]
+`,
+        );
+        const backbonePath = path.join(tmpProject, "physical/networks/backbone.yaml");
+        fs.appendFileSync(
+          backbonePath,
+          `  - id: link-diag-tester-backbone
+    name: Tester to Switch
+    from_node: node-diag-tester
+    from_port: eth0
+    to_node: node-eth-switch
+    to_port: p5
+    max_bandwidth_mbps: 100.0
+    domain: domain-platform
+`,
+        );
+        const ccuPath = path.join(tmpProject, "physical/nodes/central-compute.yaml");
+        fs.writeFileSync(
+          ccuPath,
+          fs.readFileSync(ccuPath, "utf-8").replace(
+            "    description: Dual-fed fail-operational Central Compute Unit",
+            `    diagnostics:
+      role: gateway
+      doip:
+        logical_address: 0x0100
+        routing_activation: [default, central_security]
+      uds:
+        services: ["0x10", "0x11", "0x22", "0x27", "0x3E"]
+        sessions: [default, extended, programming]
+        security_levels: [level_1, programming]
+    description: Dual-fed fail-operational Central Compute Unit`,
+          ),
+        );
+        const zonesPath = path.join(tmpProject, "physical/nodes/zones.yaml");
+        fs.writeFileSync(
+          zonesPath,
+          fs.readFileSync(zonesPath, "utf-8").replace(
+            "    description: Dual-fed 48V Front Zone Controller",
+            `    diagnostics:
+      role: edge
+      doip:
+        logical_address: 0x0200
+        routing_activation: [default]
+      uds:
+        services: ["0x10", "0x22", "0x3E"]
+        sessions: [default, extended]
+    description: Dual-fed 48V Front Zone Controller`,
+          ),
+        );
+        const adasPath = path.join(tmpProject, "physical/nodes/adas-sensors.yaml");
+        fs.writeFileSync(
+          adasPath,
+          fs.readFileSync(adasPath, "utf-8").replace(
+            "    description: Front bumper long-range radar",
+            `    diagnostics:
+      role: node
+      cantp:
+        physical_request_id: 0x710
+        functional_request_id: 0x7DF
+        response_id: 0x718
+      uds:
+        services: ["0x10", "0x22", "0x2E", "0x3E"]
+        sessions: [default, extended]
+        security_levels: [level_1]
+    description: Front bumper long-range radar`,
+          ),
+        );
+        fs.writeFileSync(
+          path.join(tmpProject, "allocations/diagnostics.yaml"),
+          `diagnostic_routes:
+  - id: droute-front-radar
+    tester: node-diag-tester
+    target: node-front-radar
+    path: [link-diag-tester-backbone, link-zcu-front-backbone, link-zcu-front-canfd, link-front-radar-canfd]
+`,
+        );
+
+        await withServedPagesSite(
+          {
+            browser,
+            cliBin,
+            tmpPrefix: "arction-pages-diag-site-",
+            sourceProjectDir: tmpProject,
+            layoutYaml: "view: communication\nnodes: {}\n",
+          },
+          async ({ page, compiled, outboundRequests, pageErrors }) => {
+            expect(compiled.summary.errors).toBe(0);
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+
+            await page.getByRole("tab", { name: "Communication Matrix" }).click();
+            await page.getByRole("tab", { name: "Diagnostics" }).click();
+
+            const nodesTable = page.getByRole("table", { name: "Diagnostic Nodes" });
+            expect(await nodesTable.textContent()).toContain("0x0100");
+            expect(await nodesTable.textContent()).toContain("0x0200");
+            expect(await nodesTable.textContent()).toContain("0x710");
+            expect(await nodesTable.textContent()).toContain("droute-front-radar");
+
+            const canTable = page.getByRole("table", { name: "Derived UDS CAN-TP Rows" });
+            expect(await canTable.textContent()).toContain("0x710");
+            expect(await canTable.textContent()).toContain("0x7DF");
+            expect(await canTable.textContent()).toContain("0x718");
+
+            // Click row -> opens Inspector and read-only YAML pane with zero edit buttons
+            await nodesTable.getByRole("row", { name: /Front 77 GHz Long-Range Radar/ }).click();
+            expect(await page.getByTestId("entity-inspector").textContent()).toContain("0x710");
+            expect(await page.getByTestId("readonly-yaml-pane").textContent()).toContain(
+              "node-front-radar",
+            );
+            expect(
+              await page.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+            ).toBe(0);
+
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+          },
+        );
+      } finally {
+        fs.rmSync(tmpProject, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });

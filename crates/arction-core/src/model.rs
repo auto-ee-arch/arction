@@ -1036,6 +1036,61 @@ pub struct CommunicationPort {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticRole {
+    Tester,
+    Gateway,
+    Edge,
+    Node,
+}
+
+impl DiagnosticRole {
+    pub const VARIANTS: [&'static str; 4] = ["tester", "gateway", "edge", "node"];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoIpConfig {
+    pub logical_address: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_activation: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanTpConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_request_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub functional_request_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UdsConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_levels: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeDiagnostics {
+    pub role: DiagnosticRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doip: Option<DoIpConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cantp: Option<CanTpConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uds: Option<UdsConfig>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
@@ -1058,6 +1113,8 @@ pub struct Node {
     pub partitions: Vec<ComputePartition>,
     #[serde(default)]
     pub ports: Vec<CommunicationPort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<NodeDiagnostics>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -1311,6 +1368,20 @@ pub struct InterfaceRoute {
     pub owner: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticRoute {
+    pub id: String,
+    pub tester: String,
+    pub target: String,
+    #[serde(default)]
+    pub path: Vec<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllocationsFile {
@@ -1318,6 +1389,8 @@ pub struct AllocationsFile {
     pub function_allocations: Vec<FunctionAllocation>,
     #[serde(default)]
     pub interface_routes: Vec<InterfaceRoute>,
+    #[serde(default)]
+    pub diagnostic_routes: Vec<DiagnosticRoute>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -1361,10 +1434,11 @@ pub enum EntityKind {
     PowerChannel,
     FunctionAllocation,
     InterfaceRoute,
+    DiagnosticRoute,
 }
 
 impl EntityKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Team,
         Self::Domain,
         Self::LogicalFunction,
@@ -1381,6 +1455,7 @@ impl EntityKind {
         Self::PowerChannel,
         Self::FunctionAllocation,
         Self::InterfaceRoute,
+        Self::DiagnosticRoute,
     ];
 
     pub fn layer(self) -> EntityLayer {
@@ -1395,7 +1470,9 @@ impl EntityKind {
             Self::Node | Self::Network | Self::Link | Self::PowerRail | Self::PowerChannel => {
                 EntityLayer::Physical
             }
-            Self::FunctionAllocation | Self::InterfaceRoute => EntityLayer::Allocation,
+            Self::FunctionAllocation | Self::InterfaceRoute | Self::DiagnosticRoute => {
+                EntityLayer::Allocation
+            }
         }
     }
 
@@ -1417,6 +1494,7 @@ impl EntityKind {
             Self::PowerChannel => "PowerChannel",
             Self::FunctionAllocation => "FunctionAllocation",
             Self::InterfaceRoute => "InterfaceRoute",
+            Self::DiagnosticRoute => "DiagnosticRoute",
         }
     }
 
@@ -1438,6 +1516,7 @@ impl EntityKind {
             Self::PowerChannel => "power_channels",
             Self::FunctionAllocation => "function_allocations",
             Self::InterfaceRoute => "interface_routes",
+            Self::DiagnosticRoute => "diagnostic_routes",
         }
     }
 }
@@ -1483,6 +1562,7 @@ pub struct LoadedProject {
     pub power_channels: Vec<Sourced<PowerChannel>>,
     pub function_allocations: Vec<Sourced<FunctionAllocation>>,
     pub interface_routes: Vec<Sourced<InterfaceRoute>>,
+    pub diagnostic_routes: Vec<Sourced<DiagnosticRoute>>,
     pub layouts: BTreeMap<String, ViewLayout>,
     pub partition_spans: BTreeMap<String, SourceSpan>,
     pub node_partition_spans: Vec<Vec<Option<SourceSpan>>>,
@@ -1696,6 +1776,7 @@ impl LoadedProject {
         extend_ids(&self.power_channels, |v| &v.id, &mut ids);
         extend_ids(&self.function_allocations, |v| &v.id, &mut ids);
         extend_ids(&self.interface_routes, |v| &v.id, &mut ids);
+        extend_ids(&self.diagnostic_routes, |v| &v.id, &mut ids);
         ids
     }
 
@@ -1775,6 +1856,12 @@ impl LoadedProject {
         collect(
             &self.interface_routes,
             EntityKind::InterfaceRoute,
+            |r| &r.id,
+            &mut map,
+        );
+        collect(
+            &self.diagnostic_routes,
+            EntityKind::DiagnosticRoute,
             |r| &r.id,
             &mut map,
         );

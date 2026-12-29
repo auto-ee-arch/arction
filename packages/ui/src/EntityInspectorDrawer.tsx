@@ -85,6 +85,8 @@ function findEntityLabel(bundle: PagesModelBundle, id: string): string {
   if (alloc) return alloc.id;
   const route = bundle.model.interface_routes.find((item) => item.id === id);
   if (route) return route.id;
+  const droute = bundle.model.diagnostic_routes?.find((item) => item.id === id);
+  if (droute) return droute.id;
   return id;
 }
 
@@ -496,6 +498,59 @@ function resolveInspectedEntity(
           value: node.partitions.map((p) => p.id).join(", "),
         });
       }
+      if (node.diagnostics) {
+        const d = node.diagnostics;
+        details.push({ label: "Diagnostic Role", value: d.role });
+        if (d.doip) {
+          const act = d.doip.routing_activation?.length
+            ? ` · activation: ${d.doip.routing_activation.join(", ")}`
+            : "";
+          details.push({
+            label: "DoIP",
+            value: `${formatHexId(d.doip.logical_address)}${act}`,
+          });
+        }
+        if (d.cantp) {
+          const canParts = [
+            d.cantp.physical_request_id != null
+              ? `phys 0x${d.cantp.physical_request_id.toString(16).toUpperCase()}`
+              : null,
+            d.cantp.functional_request_id != null
+              ? `func 0x${d.cantp.functional_request_id.toString(16).toUpperCase()}`
+              : null,
+            d.cantp.response_id != null
+              ? `resp 0x${d.cantp.response_id.toString(16).toUpperCase()}`
+              : null,
+          ].filter(Boolean);
+          if (canParts.length) {
+            details.push({ label: "CAN-TP", value: canParts.join(" · ") });
+          }
+        }
+        if (d.uds?.services?.length) {
+          details.push({ label: "UDS Services", value: d.uds.services.join(", ") });
+        }
+        if (d.uds?.sessions?.length) {
+          details.push({ label: "UDS Sessions", value: d.uds.sessions.join(", ") });
+        }
+        if (d.uds?.security_levels?.length) {
+          details.push({
+            label: "UDS Security Levels",
+            value: d.uds.security_levels.join(", "),
+          });
+        }
+        const diagRoutes = (bundle.resolved_diagnostic_routes ?? []).filter(
+          (r) => r.target === node.id,
+        );
+        for (const dr of diagRoutes) {
+          const pathText = dr.traversed_nodes.length
+            ? dr.traversed_nodes.join(" → ")
+            : `${dr.tester} → ${dr.target} (unrouted)`;
+          details.push({
+            label: dr.route_id ? `Diagnostic Path (${dr.route_id})` : "Diagnostic Path",
+            value: `${pathText} [${dr.kind}]`,
+          });
+        }
+      }
 
       return {
         id: node.id,
@@ -693,6 +748,26 @@ function resolveInspectedEntity(
       details: [
         { label: "Interface", value: route.interface },
         { label: "Explicit Path", value: route.path.join(" -> ") },
+      ],
+    };
+  }
+
+  const droute = bundle.model.diagnostic_routes?.find((item) => item.id === entityId);
+  if (droute) {
+    const targetNode = bundle.model.nodes.find((n) => n.id === droute.target);
+    return {
+      id: droute.id,
+      name: `${droute.tester} → ${droute.target}`,
+      kindLabel: "DiagnosticRoute",
+      layer: "allocation",
+      domain: droute.domain ?? targetNode?.domain ?? undefined,
+      owner: resolveEntityOwner(droute, bundle),
+      sourceFile: sourceLocation(droute.source_file, droute.source_span),
+      status: problemStatus,
+      details: [
+        { label: "Tester", value: droute.tester },
+        { label: "Target Node", value: droute.target },
+        { label: "Explicit Path", value: droute.path.join(" -> ") },
       ],
     };
   }

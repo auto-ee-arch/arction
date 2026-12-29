@@ -3,6 +3,7 @@ pub mod bandwidth;
 mod budget_common;
 pub mod codeowners;
 pub mod compute_budget;
+pub mod diagnostics;
 pub mod problems;
 pub mod diff;
 pub mod diff_markdown;
@@ -26,6 +27,10 @@ mod yaml_edit;
 pub use codeowners::{
     generate_codeowners, generate_codeowners_for_project, sync_codeowners, CodeownersError,
     CodeownersOutput, CodeownersRule, SyncCodeownersOutcome, DEFAULT_CODEOWNERS_REL_PATH,
+};
+pub use diagnostics::{
+    evaluate_diagnostics, DerivedDiagnosticCanRow, DiagnosticCanIdKind, DiagnosticRouteKind,
+    DiagnosticsEvaluation, ResolvedDiagnosticRoute,
 };
 pub use problems::{
     BandwidthUtilization, BudgetReport, CheckReport, CheckStatus, CheckSummary,

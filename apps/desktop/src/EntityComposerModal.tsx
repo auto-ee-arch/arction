@@ -49,6 +49,7 @@ const creatableEntities = {
   power_channel: { prefix: "ch", kind: "PowerChannel", label: "PowerChannel" },
   function_allocation: { prefix: "alloc", kind: "FunctionAllocation", label: "Allocation" },
   interface_route: { prefix: "route", kind: "InterfaceRoute", label: "InterfaceRoute" },
+  diagnostic_route: { prefix: "droute", kind: "DiagnosticRoute", label: "DiagnosticRoute" },
 } as const;
 
 export type EntityDraftKind = keyof typeof creatableEntities;
@@ -237,6 +238,36 @@ function initialValues(bundle: PagesModelBundle, seed: EntityDraftSeed): Values 
         interface: iface?.id ?? "",
         ...prefillRoute(m, iface?.id ?? ""),
         domain: iface?.domain ?? domain,
+      };
+    }
+    case "diagnostic_route": {
+      const tester =
+        m.nodes.find((n) => n.id === sourceId) ??
+        m.nodes.find((n) => n.diagnostics?.role === "tester") ??
+        m.nodes[0];
+      const diagTarget =
+        m.nodes.find((n) => n.id === targetId) ??
+        m.nodes.find(
+          (n) =>
+            n.id !== tester?.id &&
+            n.diagnostics != null &&
+            n.diagnostics.role !== "tester",
+        ) ??
+        m.nodes.find((n) => n.id !== tester?.id);
+      const targetSuffix = diagTarget
+        ? diagTarget.id
+            .toLowerCase()
+            .replace(/^node-/, "")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+        : null;
+      return {
+        id: nextUniqueEntityId("droute", targetSuffix, existingIds),
+        tester: tester?.id ?? "",
+        target: diagTarget?.id ?? "",
+        path: "",
+        domain: "",
+        owner: "",
       };
     }
   }

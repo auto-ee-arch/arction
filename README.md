@@ -225,6 +225,41 @@ To lower the authoring friction of default-`Error` `unpacked_interface`, `arctio
 - An unresolved route, an exhausted address pool, an infeasible LIN slot, a new validation error (including a Network or Link budget error), or a selected Interface that would remain unpacked blocks the entire write. The CLI exits with a nonzero status on a blocked `--apply`. Review `--suggest --format json` for `conflict_messages`, `preview_problems` and `remaining_unpacked`.
 - For a scoped `--interface` draft, unchanged errors elsewhere can still appear in the overall preview status. They do not prevent applying the selected fix.
 
+### Vehicle Diagnostics (`Node.diagnostics{}`, `DiagnosticRoute`, and `Diagnostics` Matrix Tab)
+
+Schema v2 models architecture-level vehicle diagnostics (DoIP, CAN-TP, and UDS capability catalogs) directly on hardware **Nodes** without adding a separate access-point entity, keeping `NodeKind` strictly at its five hardware device kinds and omitting ECU-internal DID/DTC/Routine data:
+
+```yaml
+# In physical/nodes/diagnostics.yaml (Tester is an ordinary ecu Node with role: tester)
+nodes:
+  - id: node-diag-tester
+    name: OBD-II / DoIP Diagnostic Tester
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - {id: eth0, name: ETH0, technology: ethernet, phy: 100BASE-TX, max_bandwidth_mbps: 100.0}
+    diagnostics:
+      role: tester
+      doip:
+        logical_address: 0x0E00
+        routing_activation: [default, central_security]
+      uds:
+        services: ["0x10", "0x11", "0x22", "0x27", "0x3E"]
+        sessions: [default, extended, programming]
+        security_levels: [level_1, programming]
+---
+# In allocations/diagnostics.yaml (optional explicit path when shortest path is ambiguous)
+diagnostic_routes:
+  - id: droute-inverter-ecu
+    tester: node-diag-tester
+    target: node-inverter-ecu
+    path: [link-diag-tester-backbone, link-zcu-front-backbone, link-zcu-front-canfd, link-inverter-canfd]
+```
+
+- **Capability block & roles**: `Node.diagnostics` declares `role` (`tester` | `gateway` | `edge` | `node`), optional `doip` (`logical_address`, `routing_activation[]`), optional `cantp` (`physical_request_id`, `functional_request_id`, `response_id`), and optional `uds` (`services[]`, `sessions[]`, `security_levels[]`). A **Tester** must have `kind: ecu`.
+- **Routing & validation**: Shortest-path inference automatically routes from every `tester` **Node** to every non-`tester` **Node** with `diagnostics{}` unless overridden by an optional `DiagnosticRoute` in `allocations/` (inheriting its **Owner** from the target **Node**’s **Domain** when omitted). Validation emits `Error` **Problems** for duplicate DoIP `logical_address` across the project, derived UDS CAN-TP request/response IDs colliding with authored **Frame** IDs or peer CAN-TP IDs on the same **Network** (while allowing shared functional broadcast IDs such as `0x7DF`), unreachable diagnostic targets, ambiguous paths missing a `DiagnosticRoute`, and protocol-translation hops whose intermediate **Node** does not have **Diagnostic Role** `gateway` or `edge`. Diagnostic traffic is never charged to driving-state network bandwidth **Budgets**.
+- **Semantic diff, Impacted Teams, Matrix & Desktop authoring**: `arction-cli diff` and Desktop **Local Impact Preview** surface changes to `Node.diagnostics{}` and `DiagnosticRoutes` and report impacted Tester, downstream target, route, and CAN-bus **Teams**. Open **Communication Matrix → Diagnostics** (in Pages or Desktop) to inspect target **Nodes**, **Diagnostic Role**, DoIP logical addresses & routing activation, derived UDS CAN-TP rows, UDS capability summaries, and resolved Tester→target paths—filterable by **Network**, **Domain**, and **Team**, with row clicks jumping to the Inspector and YAML. In Desktop, edit `Node.diagnostics{}` directly inside the Node Inspector or click **+ Add DiagnosticRoute** in the Matrix toolbar for create/edit/delete forms with live DoIP logical-address and CAN-ID collision hints and comment-preserving YAML write-back.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.

@@ -307,6 +307,7 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
             }),
             partitions: Vec::new(),
             ports: Vec::new(),
+            diagnostics: None,
             description: None,
         }]),
         networks: Some(vec![Network {
@@ -413,6 +414,7 @@ fn minimal_template_prunes_and_rebinds_starter_relations_when_physical_entities_
                 description: None,
             }],
             ports: Vec::new(),
+            diagnostics: None,
             description: None,
         }]),
         networks: Some(Vec::new()),
@@ -895,6 +897,7 @@ fn minimal_clamps_starter_demand_against_both_partition_and_node_capacity_and_pi
                 description: None,
             }],
             ports: Vec::new(),
+            diagnostics: None,
             description: None,
         }]),
         power_rails: Some(vec![
@@ -1041,6 +1044,7 @@ fn rendered_entity_yaml_omits_nested_structs_whose_fields_are_all_none() {
             compute_capacity: Some(ComputeResources::default()),
             partitions: Vec::new(),
             ports: Vec::new(),
+            diagnostics: None,
             description: None,
         }]),
         ..InitProjectRequest::default()

@@ -10,8 +10,8 @@ pub(crate) use verify::check_no_forbidden_visual_keys_in_value;
 use crate::problems::Problem;
 use crate::loader::load_project;
 use crate::model::{
-    Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link, LogicalFunction,
-    Network, Node, PowerChannel, PowerRail, SourceSpan, Team,
+    DiagnosticRoute, Domain, EntityKind, FunctionAllocation, Interface, InterfaceRoute, Link,
+    LogicalFunction, Network, Node, PowerChannel, PowerRail, SourceSpan, Team,
 };
 use crate::yaml_cst::extract_section_item_spans;
 use crate::yaml_edit::{append_section_item, apply_entity_field_edit, delete_section_item};
@@ -48,6 +48,7 @@ pub enum EntityRecord {
     PowerChannel(PowerChannel),
     FunctionAllocation(FunctionAllocation),
     InterfaceRoute(InterfaceRoute),
+    DiagnosticRoute(DiagnosticRoute),
 }
 
 impl EntityRecord {
@@ -69,6 +70,7 @@ impl EntityRecord {
             Self::PowerChannel(v) => &v.id,
             Self::FunctionAllocation(v) => &v.id,
             Self::InterfaceRoute(v) => &v.id,
+            Self::DiagnosticRoute(v) => &v.id,
         }
     }
 
@@ -90,6 +92,7 @@ impl EntityRecord {
             Self::PowerChannel(_) => EntityKind::PowerChannel,
             Self::FunctionAllocation(_) => EntityKind::FunctionAllocation,
             Self::InterfaceRoute(_) => EntityKind::InterfaceRoute,
+            Self::DiagnosticRoute(_) => EntityKind::DiagnosticRoute,
         }
     }
 
@@ -115,6 +118,7 @@ impl EntityRecord {
             Self::PowerChannel(v) => serde_yaml_ng::to_value(v),
             Self::FunctionAllocation(v) => serde_yaml_ng::to_value(v),
             Self::InterfaceRoute(v) => serde_yaml_ng::to_value(v),
+            Self::DiagnosticRoute(v) => serde_yaml_ng::to_value(v),
         }
         .map_err(|err| MutationError::InvalidPatch {
             message: format!("failed to serialize entity '{}': {err}", self.id()),

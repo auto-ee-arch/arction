@@ -11,9 +11,13 @@ import {
 import {
   isEthernetNetwork,
   type DdsTopic,
+  type DerivedDiagnosticCanRow,
+  type DiagnosticCanIdKind,
   type Frame,
+  type NodeEntity,
   type PagesModelBundle,
   type Problem,
+  type ResolvedDiagnosticRoute,
   type ServiceBinding,
   type ServiceEndpoint,
   type SignalMapping,
@@ -28,7 +32,7 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds";
+type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds" | "diagnostics";
 
 const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "can", label: "CAN/CAN-FD" },
@@ -36,7 +40,41 @@ const MATRIX_TABS: Array<{ id: MatrixTab; label: string }> = [
   { id: "socket", label: "Socket (UDP/TCP)" },
   { id: "someip", label: "SOME/IP" },
   { id: "dds", label: "DDS" },
+  { id: "diagnostics", label: "Diagnostics" },
 ];
+
+const DIAG_CAN_KIND_LABELS: Record<DiagnosticCanIdKind, string> = {
+  physical_request: "Physical Request",
+  functional_request: "Functional Request",
+  response: "Response",
+};
+
+function formatCanHex(id: number): string {
+  return `0x${id.toString(16).toUpperCase()}`;
+}
+
+function diagnosticNodeMatchesNetwork(
+  node: NodeEntity,
+  netId: string,
+  routes: ResolvedDiagnosticRoute[],
+  canRows: DerivedDiagnosticCanRow[],
+  links: PagesModelBundle["model"]["links"],
+): boolean {
+  if (!netId) return true;
+  if (canRows.some((r) => r.node_id === node.id && r.network_id === netId)) return true;
+  if (
+    routes.some(
+      (r) =>
+        (r.target === node.id || r.tester === node.id) &&
+        r.traversed_networks.includes(netId),
+    )
+  ) {
+    return true;
+  }
+  return links.some(
+    (l) => l.network === netId && (l.from_node === node.id || l.to_node === node.id),
+  );
+}
 
 function ProblemPills({ problems }: { problems: Problem[] }) {
   if (!problems.length) {
@@ -173,6 +211,16 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     if (matchedSchedule) {
       setTab("lin");
       setNetwork((prev) => (prev && matchedSchedule.network !== prev ? "" : prev));
+      return;
+    }
+    const matchedDiagRoute = model.diagnostic_routes?.find((dr) => dr.id === selected);
+    if (matchedDiagRoute) {
+      setTab("diagnostics");
+      return;
+    }
+    const matchedDiagNode = model.nodes.find((n) => n.id === selected && n.diagnostics);
+    if (matchedDiagNode) {
+      setTab("diagnostics");
     }
   }, [
     selected,
@@ -180,15 +228,20 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     model.socket_connections,
     model.frames,
     model.schedule_tables,
+    model.diagnostic_routes,
+    model.nodes,
     model.pdus,
     model.interfaces,
     bundle.budgets.network.routes,
   ]);
   const lin = tab === "lin";
   const ethernetTab = tab === "socket" || tab === "someip" || tab === "dds";
-  const networks = model.networks.filter((n) =>
-    ethernetTab ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
-  );
+  const diagnosticsTab = tab === "diagnostics";
+  const networks = diagnosticsTab
+    ? model.networks
+    : model.networks.filter((n) =>
+        ethernetTab ? isEthernetNetwork(n) : lin ? isLinBusNetwork(n) : isCanBusNetwork(n),
+      );
   const active = networks.some((n) => n.id === network) ? network : "";
   const matches = (item: { id: string; network: string }) =>
     ids.has(item.id) && (!active || item.network === active);
@@ -210,6 +263,18 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
       ids.has(sb.id) &&
       serviceMatchesNetworkId(sb, active, bundle.budgets.network.routes),
   );
+  const resolvedDiagRoutes = bundle.resolved_diagnostic_routes ?? [];
+  const derivedDiagCanRows = bundle.derived_diagnostic_can_rows ?? [];
+  const diagnosticNodes = model.nodes.filter(
+    (n) =>
+      n.diagnostics &&
+      ids.has(n.id) &&
+      diagnosticNodeMatchesNetwork(n, active, resolvedDiagRoutes, derivedDiagCanRows, model.links),
+  );
+  const visibleDiagCanRows = derivedDiagCanRows.filter(
+    (r) => ids.has(r.node_id) && (!active || r.network_id === active),
+  );
+  const nodesById = new Map(model.nodes.map((n) => [n.id, n]));
 
   function row(frame: Frame, mapping?: SignalMapping, index = 0) {
     const target = mapping?.element ? elements.get(mapping.element) : undefined;
@@ -578,6 +643,131 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
     );
   }
 
+  function diagnosticNodeRow(node: NodeEntity) {
+    const diag = node.diagnostics!;
+    const nodeRoutes = resolvedDiagRoutes.filter((r) => r.target === node.id);
+    const testerTargets = resolvedDiagRoutes.filter((r) => r.tester === node.id);
+    const relatedIds = new Set<string>([node.id]);
+    for (const r of nodeRoutes) {
+      if (r.route_id) relatedIds.add(r.route_id);
+      for (const hop of r.translation_nodes ?? []) relatedIds.add(hop);
+    }
+    const diagProblems = bundle.problems.filter(
+      (p) =>
+        p.entity_id != null &&
+        relatedIds.has(p.entity_id) &&
+        (p.code.includes("diagnostic") || p.code.includes("doip")),
+    );
+    const cantpParts = diag.cantp
+      ? [
+          diag.cantp.physical_request_id != null
+            ? `Phys ${formatCanHex(diag.cantp.physical_request_id)}`
+            : null,
+          diag.cantp.functional_request_id != null
+            ? `Func ${formatCanHex(diag.cantp.functional_request_id)}`
+            : null,
+          diag.cantp.response_id != null
+            ? `Resp ${formatCanHex(diag.cantp.response_id)}`
+            : null,
+        ].filter((v): v is string => v != null)
+      : [];
+    const udsSummary = [
+      diag.uds?.services?.length ? `Services: ${diag.uds.services.join(", ")}` : null,
+      diag.uds?.sessions?.length ? `Sessions: ${diag.uds.sessions.join(", ")}` : null,
+      diag.uds?.security_levels?.length
+        ? `Security: ${diag.uds.security_levels.join(", ")}`
+        : null,
+    ].filter((v): v is string => v != null);
+
+    return (
+      <tr
+        key={node.id}
+        aria-selected={selected === node.id}
+        onClick={() => onSelect(node.id)}
+      >
+        <td>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(node.id);
+            }}
+          >
+            {node.name}
+          </button>
+          <small>{node.id}</small>
+        </td>
+        <td>
+          <span className="arction-matrix-pill">{diag.role}</span>
+        </td>
+        <td>
+          {diag.doip ? (
+            <>
+              <span className="arction-mono">{formatHexId(diag.doip.logical_address)}</span>
+              {diag.doip.routing_activation?.length ? (
+                <small>{diag.doip.routing_activation.join(", ")}</small>
+              ) : null}
+            </>
+          ) : (
+            "—"
+          )}
+        </td>
+        <td>
+          {cantpParts.length ? (
+            <span className="arction-mono">{cantpParts.join(" · ")}</span>
+          ) : (
+            "—"
+          )}
+        </td>
+        <td>
+          {udsSummary.length ? (
+            udsSummary.map((line, idx) => <div key={idx}>{line}</div>)
+          ) : (
+            "—"
+          )}
+        </td>
+        <td>
+          {diag.role === "tester" ? (
+            <span>Initiator ({testerTargets.length} targets)</span>
+          ) : nodeRoutes.length ? (
+            nodeRoutes.map((r, idx) => (
+              <div key={`${r.tester}:${r.target}:${idx}`}>
+                <span>
+                  {r.traversed_nodes.length
+                    ? r.traversed_nodes.join(" → ")
+                    : `${r.tester} → ${r.target}`}
+                </span>{" "}
+                <span className="arction-matrix-pill">{r.kind}</span>
+                {r.route_id && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelect(r.route_id!);
+                      }}
+                    >
+                      {r.route_id}
+                    </button>
+                  </>
+                )}
+                {(r.translation_nodes?.length ?? 0) > 0 && (
+                  <small>translation: {r.translation_nodes!.join(", ")}</small>
+                )}
+              </div>
+            ))
+          ) : (
+            "—"
+          )}
+        </td>
+        <td>
+          <ProblemPills problems={diagProblems} />
+        </td>
+      </tr>
+    );
+  }
+
   return (
     <div className="arction-matrix">
       <div className="arction-subbar" role="tablist" aria-label="Matrix protocol">
@@ -606,7 +796,78 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
         </select>
       </div>
       <div className="arction-matrix-scroll">
-        {tab === "someip" ? (
+        {tab === "diagnostics" ? (
+          <>
+            <table aria-label="Diagnostic Nodes">
+              <thead>
+                <tr>
+                  {[
+                    "Node",
+                    "Diagnostic Role",
+                    "DoIP Address / Activation",
+                    "CAN-TP IDs",
+                    "UDS Capabilities",
+                    "Resolved Tester → Target Paths",
+                    "Status",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>{diagnosticNodes.map((n) => diagnosticNodeRow(n))}</tbody>
+            </table>
+            {!diagnosticNodes.length && <p>No matching diagnostic Nodes.</p>}
+            <table aria-label="Derived UDS CAN-TP Rows">
+              <thead>
+                <tr>
+                  {["CAN ID", "Kind", "Network", "Target Node", "Status"].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleDiagCanRows.map((r, i) => {
+                  const targetNode = nodesById.get(r.node_id);
+                  const hexId = formatCanHex(r.can_id);
+                  const rowProblems = (problemsByEntity.get(r.node_id) ?? []).filter(
+                    (p) =>
+                      p.code === "diagnostic_can_id_collision" &&
+                      p.message.includes(hexId),
+                  );
+                  return (
+                    <tr
+                      key={`${r.network_id}:${r.node_id}:${r.kind}:${r.can_id}:${i}`}
+                      aria-selected={selected === r.node_id}
+                      onClick={() => onSelect(r.node_id)}
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelect(r.node_id);
+                          }}
+                        >
+                          {hexId}
+                        </button>
+                      </td>
+                      <td>{DIAG_CAN_KIND_LABELS[r.kind]}</td>
+                      <td>{r.network_id}</td>
+                      <td>
+                        {targetNode?.name ?? r.node_id}
+                        <small>{r.node_id}</small>
+                      </td>
+                      <td>
+                        <ProblemPills problems={rowProblems} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {!visibleDiagCanRows.length && <p>No derived UDS CAN-TP rows.</p>}
+          </>
+        ) : tab === "someip" ? (
           <>
             <table aria-label="SOME/IP ServiceBindings">
               <thead>

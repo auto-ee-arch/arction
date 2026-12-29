@@ -627,3 +627,157 @@ it("renders SOME/IP and DDS Matrix tabs with filters, QoS/version Problem badges
   expect(yamlPane.textContent).toContain("- id: sb-body-dds");
   expect(yamlPane.querySelector('[data-line="20"]')?.getAttribute("data-highlighted")).toBe("true");
 });
+
+it("renders the Diagnostics tab with DoIP, CAN-TP derived rows, UDS summary, resolved paths, filters, and Inspector/YAML jump", () => {
+  const bundle = vehicle();
+  const m = bundle.model;
+  m.nodes.push(
+    {
+      id: "node-tester",
+      name: "OBD-II DoIP Tester",
+      kind: "ecu",
+      domain: "domain-platform",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "tester",
+        doip: { logical_address: 0x0e00, routing_activation: ["default", "central_security"] },
+        uds: { services: ["0x10", "0x22", "0x3E"], sessions: ["default", "extended"] },
+      },
+      source_file: "physical/nodes/diagnostics.yaml",
+      source_span: { start_line: 2, end_line: 12 },
+      resolved_owner: "team-platform",
+    },
+    {
+      id: "node-radar-diag",
+      name: "Front Radar ECU",
+      kind: "sensor",
+      domain: "domain-adas",
+      power_draw: {},
+      partitions: [],
+      diagnostics: {
+        role: "node",
+        cantp: {
+          physical_request_id: 0x710,
+          functional_request_id: 0x7df,
+          response_id: 0x718,
+        },
+        uds: {
+          services: ["0x10", "0x22", "0x2E", "0x3E"],
+          sessions: ["default", "extended"],
+          security_levels: ["level_1"],
+        },
+      },
+      source_file: "physical/nodes/adas.yaml",
+      source_span: { start_line: 4, end_line: 18 },
+      resolved_owner: "team-adas",
+    },
+  );
+  const ccu = m.nodes.find((n) => n.id === "node-ccu")!;
+  ccu.diagnostics = {
+    role: "gateway",
+    doip: { logical_address: 0x0100, routing_activation: ["default"] },
+    uds: {
+      services: ["0x10", "0x11", "0x22", "0x27"],
+      sessions: ["default", "extended", "programming"],
+      security_levels: ["level_1", "programming"],
+    },
+  };
+  m.diagnostic_routes = [
+    {
+      id: "droute-radar",
+      tester: "node-tester",
+      target: "node-radar-diag",
+      path: ["link-ccu-eth", "net-canfd-front"],
+      source_file: "allocations/diag.yaml",
+      source_span: { start_line: 2, end_line: 7 },
+      resolved_owner: "team-adas",
+    },
+  ];
+  bundle.resolved_diagnostic_routes = [
+    {
+      tester: "node-tester",
+      target: "node-ccu",
+      kind: "inferred",
+      traversed_nodes: ["node-tester", "node-ccu"],
+      traversed_networks: ["net-eth-backbone"],
+      traversed_links: ["link-ccu-eth"],
+      translation_nodes: [],
+    },
+    {
+      tester: "node-tester",
+      target: "node-radar-diag",
+      kind: "explicit",
+      route_id: "droute-radar",
+      traversed_nodes: ["node-tester", "node-ccu", "node-radar-diag"],
+      traversed_networks: ["net-eth-backbone", "net-canfd-front"],
+      traversed_links: ["link-ccu-eth", "link-radar-can"],
+      translation_nodes: ["node-ccu"],
+    },
+  ];
+  bundle.derived_diagnostic_can_rows = [
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "physical_request", can_id: 0x710 },
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "functional_request", can_id: 0x7df },
+    { node_id: "node-radar-diag", network_id: "net-canfd-front", kind: "response", can_id: 0x718 },
+  ];
+  bundle.source_files = {
+    "physical/nodes/adas.yaml": Array.from({ length: 20 }, (_, i) =>
+      i + 1 === 4 ? "  - id: node-radar-diag" : `# line ${i + 1}`,
+    ).join("\n"),
+    "allocations/diag.yaml": Array.from({ length: 10 }, (_, i) =>
+      i + 1 === 2 ? "  - id: droute-radar" : `# line ${i + 1}`,
+    ).join("\n"),
+  };
+
+  render(<ArctionShell mode="readonly" model={bundle} initialView="matrix" />);
+  fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" }));
+  expect(screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-selected")).toBe("true");
+
+  const nodesTable = screen.getByRole("table", { name: "Diagnostic Nodes" });
+  const ccuRow = within(nodesTable).getByRole("row", { name: /Central Compute Unit/ });
+  expect(ccuRow.textContent).toContain("gateway");
+  expect(ccuRow.textContent).toContain("0x0100");
+  expect(ccuRow.textContent).toContain("default");
+  expect(ccuRow.textContent).toContain("node-tester → node-ccu");
+
+  const radarRow = within(nodesTable).getByRole("row", { name: /Front Radar ECU/ });
+  expect(radarRow.textContent).toContain("0x710");
+  expect(radarRow.textContent).toContain("0x7DF");
+  expect(radarRow.textContent).toContain("0x718");
+  expect(radarRow.textContent).toContain("0x2E");
+  expect(radarRow.textContent).toContain("level_1");
+  expect(radarRow.textContent).toContain("droute-radar");
+
+  const canTable = screen.getByRole("table", { name: "Derived UDS CAN-TP Rows" });
+  expect(within(canTable).getByRole("row", { name: /0x710/ }).textContent).toContain("net-canfd-front");
+  expect(within(canTable).getByRole("row", { name: /0x7DF/ }).textContent).toContain("Functional Request");
+  expect(within(canTable).getByRole("row", { name: /0x718/ }).textContent).toContain("Response");
+
+  // Network filter narrows down to CAN-FD bus
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "net-canfd-front" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Matrix Network"), { target: { value: "" } });
+
+  // Domain & Team filters hide non-matching targets
+  fireEvent.change(screen.getByLabelText("Domain Filter"), { target: { value: "domain-adas" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Domain Filter"), { target: { value: "" } });
+
+  fireEvent.change(screen.getByLabelText("Team Filter"), { target: { value: "team-adas" } });
+  expect(within(nodesTable).queryByRole("row", { name: /Central Compute Unit/ })).toBeNull();
+  expect(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Team Filter"), { target: { value: "" } });
+
+  // Row click jumps to Inspector and highlighted read-only YAML
+  fireEvent.click(within(nodesTable).getByRole("row", { name: /Front Radar ECU/ }));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("0x710");
+  expect(screen.getByTestId("readonly-yaml-pane").textContent).toContain("- id: node-radar-diag");
+  expect(within(screen.getByTestId("entity-inspector")).queryByRole("button", { name: /edit|delete/i })).toBeNull();
+
+  // Clicking explicit DiagnosticRoute button jumps to DiagnosticRoute in Inspector & YAML
+  fireEvent.click(within(nodesTable).getByRole("button", { name: /droute-radar/ }));
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("DiagnosticRoute");
+  expect(screen.getByTestId("readonly-yaml-pane").textContent).toContain("- id: droute-radar");
+});

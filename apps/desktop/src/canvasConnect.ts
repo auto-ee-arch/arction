@@ -29,6 +29,7 @@ export const createActionsByView: Record<
     { label: "+ Add ScheduleTable", kind: "schedule_table" },
     { label: "+ Add SocketConnection", kind: "socket_connection" },
     { label: "+ Add ServiceBinding", kind: "service_binding" },
+    { label: "+ Add DiagnosticRoute", kind: "diagnostic_route" },
   ],
   logical: [
     { label: "+ Add LogicalFunction", kind: "logical_function" },

@@ -1,0 +1,109 @@
+frames:
+  - id: frame-front-radar
+    name: Front Radar
+    network: net-canfd-front
+    pdu: pdu-front-radar
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 4
+    transmitter: node-front-radar
+  - id: frame-rear-radar
+    name: Rear Radar
+    network: net-canfd-rear
+    pdu: pdu-rear-radar
+    can_id: 0x101
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 0.666667
+    transmitter: node-rear-radar
+  - id: frame-headlamps
+    name: Headlamps
+    network: net-canfd-front
+    pdu: pdu-headlamps
+    can_id: 0x102
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 1
+    transmitter: node-zcu-front
+  - id: frame-inverter-status
+    name: Inverter Status
+    network: net-canfd-front
+    pdu: pdu-inverter-status
+    can_id: 0x103
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 0.769231
+    transmitter: node-inverter-ecu
+  - id: frame-motion-request
+    name: Motion Request
+    network: net-canfd-front
+    pdu: pdu-motion-request
+    can_id: 0x104
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 48
+    send_type: cyclic
+    cycle_ms: 1
+    transmitter: node-zcu-front
+  - id: frame-power-limit
+    name: Power Limit
+    network: net-canfd-front
+    pdu: pdu-power-limit
+    can_id: 0x105
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 8
+    send_type: cyclic
+    cycle_ms: 1.25
+    transmitter: node-zcu-front
+  - id: frame-battery
+    name: Battery
+    network: net-canfd-rear
+    pdu: pdu-battery
+    can_id: 0x106
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 64
+    send_type: cyclic
+    cycle_ms: 1.25
+    transmitter: node-bms-ecu
+  - id: frame-rear-access
+    name: Rear Access
+    network: net-canfd-rear
+    pdu: pdu-rear-access
+    can_id: 0x107
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 32
+    send_type: cyclic
+    cycle_ms: 2
+    transmitter: node-zcu-rear
+  - id: frame-latch-request
+    name: Latch Request
+    network: net-canfd-rear
+    pdu: pdu-latch-request
+    can_id: 0x108
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 2
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-zcu-rear

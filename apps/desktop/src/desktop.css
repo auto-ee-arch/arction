@@ -1843,3 +1843,153 @@
   justify-content: flex-start;
 }
 .arction-view-bar__right { margin-left: auto; }
+
+/* Auto-pack Assistant */
+.arction-setup-guide__quick-btn--accent {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--arction-accent);
+  font-weight: 600;
+}
+
+.arction-problem__actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 6px 4px;
+}
+
+.arction-problem-action {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.arction-autopack-modal {
+  max-width: 860px;
+}
+
+.arction-autopack-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.arction-autopack-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--arction-border);
+  border-radius: 8px;
+  background: var(--arction-surface);
+}
+
+.arction-autopack-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+}
+
+.arction-autopack-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.arction-autopack-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.arction-autopack-target-row input {
+  flex: 1;
+  min-width: 220px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-bg);
+  color: var(--arction-text);
+  font-family: var(--arction-font-mono);
+  font-size: 12px;
+}
+
+.arction-autopack-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-surface);
+  font-size: 12px;
+}
+
+.arction-autopack-conflicts {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.1);
+  font-size: 12px;
+}
+
+.arction-autopack-conflicts ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+
+.arction-autopack-table-wrap {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--arction-border);
+  border-radius: 8px;
+}
+
+.arction-autopack-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.arction-autopack-table th,
+.arction-autopack-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--arction-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.arction-autopack-table th {
+  position: sticky;
+  top: 0;
+  background: var(--arction-surface);
+  font-weight: 600;
+}
+
+.arction-autopack-yaml {
+  border: 1px solid var(--arction-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--arction-surface);
+  font-size: 12px;
+}
+
+.arction-autopack-yaml summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.arction-autopack-yaml pre {
+  margin: 8px 0 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--arction-bg);
+  font-size: 11px;
+  line-height: 1.45;
+}

@@ -1,0 +1,20 @@
+networks:
+  - id: net-lin-latch
+    name: Tailgate LIN
+    technology: lin
+    topology: bus
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+links:
+  - id: link-lin-master
+    name: Tailgate LIN Master
+    from_node: node-rear-body-module
+    from_port: lin0
+    network: net-lin-latch
+    domain: domain-body
+  - id: link-lin-latch
+    name: Latch LIN Tap
+    from_node: node-latch
+    from_port: lin0
+    network: net-lin-latch
+    domain: domain-body

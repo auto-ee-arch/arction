@@ -3,6 +3,7 @@ mod paths;
 mod verify;
 
 pub use paths::{default_target_file, validate_project_yaml_content, validate_project_yaml_path};
+pub(crate) use paths::{validate_target_file_matches_layer, validate_target_file_path};
 pub(crate) use diff::prune_empty_defaults;
 pub(crate) use verify::check_no_forbidden_visual_keys_in_value;
 
@@ -18,7 +19,6 @@ use diff::{
     apply_diff_ops, apply_minimal_mapping_diff, collect_mapping_diff_ops, order_port_fields,
     plan_incremental_sequence_diff, prune_null_values,
 };
-use paths::{validate_target_file_matches_layer, validate_target_file_path};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::fmt;
@@ -287,7 +287,7 @@ pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     atomic_write_checked(target, bytes, || Ok(()))
 }
 
-fn atomic_write_checked(
+pub(crate) fn atomic_write_checked(
     target: &Path,
     bytes: &[u8],
     check: impl FnOnce() -> std::io::Result<()>,

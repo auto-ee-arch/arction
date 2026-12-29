@@ -63,17 +63,24 @@ fn is_v2_communication_declaration(section: &str, entity: &serde_yaml_ng::Value)
 }
 
 pub fn load_project(project_root: &Path) -> LoadResult {
-    load_project_inner(project_root, true).0
+    load_project_inner(project_root, true, &mut |_, _| {}).0
 }
 
 pub fn load_semantic_project(project_root: &Path) -> LoadResult {
-    load_project_inner(project_root, false).0
+    load_semantic_project_observed(project_root, &mut |_, _| {})
+}
+
+pub(crate) fn load_semantic_project_observed(
+    project_root: &Path,
+    observe: &mut dyn FnMut(&str, &str),
+) -> LoadResult {
+    load_project_inner(project_root, false, observe).0
 }
 
 pub(crate) fn load_project_with_layout_error(
     project_root: &Path,
 ) -> (LoadResult, Option<LayoutError>) {
-    load_project_inner(project_root, true)
+    load_project_inner(project_root, true, &mut |_, _| {})
 }
 
 fn parse_and_validate_manifest(content: &str) -> Result<Manifest, (u32, Box<Problem>)> {
@@ -109,6 +116,7 @@ pub fn validate_manifest_yaml(content: &str) -> Result<Manifest, Problem> {
 fn load_project_inner(
     project_root: &Path,
     include_layouts: bool,
+    observe: &mut dyn FnMut(&str, &str),
 ) -> (LoadResult, Option<LayoutError>) {
     let manifest_path = project_root.join(MANIFEST_FILENAME);
     let mut problems = Vec::new();
@@ -135,6 +143,7 @@ fn load_project_inner(
         }
     };
 
+    observe(MANIFEST_FILENAME, &manifest_content);
     let manifest = match parse_and_validate_manifest(&manifest_content) {
         Ok(m) => m,
         Err((schema_version, problem)) => {
@@ -192,7 +201,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<TeamsFile>(project_root, &manifest.paths.teams, &mut problems)
+        load_layer_files::<TeamsFile>(project_root, observe, &manifest.paths.teams, &mut problems)
     {
         project
             .teams
@@ -203,7 +212,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<LogicalFile>(project_root, &manifest.paths.logical, &mut problems)
+        load_layer_files::<LogicalFile>(project_root, observe, &manifest.paths.logical, &mut problems)
     {
         project
             .functions
@@ -225,6 +234,7 @@ fn load_project_inner(
     if manifest.supports_v2_packing() {
         for (rel, file, spans) in load_layer_files::<crate::model::CommunicationFile>(
             project_root,
+            observe,
             &manifest.paths.communication,
             &mut problems,
         ) {
@@ -258,6 +268,7 @@ fn load_project_inner(
         // declarations opt into the version error, never a v2 parse failure.
         for (rel, file, spans) in load_layer_files::<serde_yaml_ng::Value>(
             project_root,
+            observe,
             &manifest.paths.communication,
             &mut Vec::new(),
         ) {
@@ -299,7 +310,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<NodesFile>(project_root, &manifest.paths.nodes, &mut problems)
+        load_layer_files::<NodesFile>(project_root, observe, &manifest.paths.nodes, &mut problems)
     {
         let nodes = wrap_sourced(file.nodes, &rel, &spans.sections, "nodes");
         for (node_idx, node) in nodes.iter().enumerate() {
@@ -323,7 +334,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<NetworksFile>(project_root, &manifest.paths.networks, &mut problems)
+        load_layer_files::<NetworksFile>(project_root, observe, &manifest.paths.networks, &mut problems)
     {
         project
             .networks
@@ -334,7 +345,7 @@ fn load_project_inner(
     }
 
     for (rel, file, spans) in
-        load_layer_files::<PowerFile>(project_root, &manifest.paths.power, &mut problems)
+        load_layer_files::<PowerFile>(project_root, observe, &manifest.paths.power, &mut problems)
     {
         project.power_rails.extend(wrap_sourced(
             file.power_rails,
@@ -352,6 +363,7 @@ fn load_project_inner(
 
     for (rel, file, spans) in load_layer_files::<AllocationsFile>(
         project_root,
+        observe,
         &manifest.paths.allocations,
         &mut problems,
     ) {
@@ -504,6 +516,7 @@ struct FileSpans {
 
 fn load_layer_files<T: DeserializeOwned + Default>(
     project_root: &Path,
+    observe: &mut dyn FnMut(&str, &str),
     patterns: &StringOrVec,
     problems: &mut Vec<Problem>,
 ) -> Vec<(String, T, FileSpans)> {
@@ -572,11 +585,12 @@ fn load_layer_files<T: DeserializeOwned + Default>(
         let rel = normalize_rel_path(&normalized_root, &path);
         match fs::read_to_string(&path) {
             Ok(content) => {
+                observe(&rel, &content);
                 if content.trim().is_empty() {
                     parsed_files.push((rel, T::default(), FileSpans::default()));
                     continue;
                 }
-                match serde_yaml_ng::from_str::<Option<T>>(&content) {
+                match serde_yaml_ng::from_str::<Option<T>>(content.trim_start_matches('\u{feff}')) {
                     Ok(parsed) => {
                         let sections = extract_section_item_spans(&content);
                         let partitions = sections

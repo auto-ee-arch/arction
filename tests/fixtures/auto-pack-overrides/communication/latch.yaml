@@ -1,0 +1,43 @@
+pdus:
+  - id: pdu-latch-request
+    name: Latch Request
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - element: de-latch-target
+        start_bit: 0
+        byte_order: little_endian
+  - id: pdu-latch-feedback
+    name: Latch Feedback
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - interface: if-latch-feedback
+        start_bit: 0
+        byte_order: little_endian
+
+frames:
+  - id: frame-lin-request
+    name: Latch Request
+    network: net-lin-latch
+    pdu: pdu-latch-request
+    frame_id: 16
+    length_bytes: 2
+    publisher: node-rear-body-module
+  - id: frame-lin-feedback
+    name: Latch Feedback
+    network: net-lin-latch
+    pdu: pdu-latch-feedback
+    frame_id: 17
+    length_bytes: 2
+    publisher: node-latch
+
+schedule_tables:
+  - id: schedule-latch
+    name: Latch Control Loop
+    network: net-lin-latch
+    slots:
+      - frame: frame-lin-request
+        delay_ms: 10 # Let the servo apply the command before polling feedback
+      - frame: frame-lin-feedback
+        delay_ms: 10

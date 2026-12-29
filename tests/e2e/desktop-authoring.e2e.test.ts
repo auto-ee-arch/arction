@@ -1946,4 +1946,129 @@ frames:
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  const overrides = path.join(workspaceRoot, "tests/fixtures/auto-pack-overrides");
+  const examples = [{ source: "pinned fixture", externalDir: "" }];
+  if (process.env.ARCTION_EXAMPLE3_DIR) {
+    examples.push({ source: "external checkout", externalDir: process.env.ARCTION_EXAMPLE3_DIR });
+  }
+  it.each(examples)("verifies CLI pack --suggest and Desktop Auto-pack against ee-arch-example3 ($source)", async ({ externalDir }) => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-autopack-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      if (externalDir) {
+        fs.cpSync(externalDir, tmpRepo, {
+          recursive: true,
+          filter: (src) => path.basename(src) !== ".git",
+        });
+        fs.copyFileSync(path.join(overrides, "logical/e2e-unpacked.yaml"), path.join(tmpRepo, "logical/e2e-unpacked.yaml"));
+      } else {
+        copyDirRecursive(zonalVehicle, tmpRepo);
+        copyDirRecursive(overrides, tmpRepo);
+      }
+      // Pre-seed communication/auto-pack.yaml with a comment to prove comment-preserving atomic write.
+      writeProjectFile(
+        tmpRepo,
+        "communication/auto-pack.yaml",
+        "# Preserved header comment for Auto-pack\npdus: []\n",
+      );
+      commitBaseline(tmpRepo);
+
+      // 1) Verify CLI pack --suggest previews without mutating disk.
+      const cliDraft = execFileSync(cliBin, ["pack", tmpRepo, "--suggest"], {
+        encoding: "utf-8",
+      });
+      const preview = JSON.parse(
+        execFileSync(cliBin, ["pack", tmpRepo, "--suggest", "--format", "json"], { encoding: "utf-8" }),
+      ) as { conflict_messages: string[] };
+      expect(preview.conflict_messages).toEqual([]);
+      expect(cliDraft).toContain("pdu-e2e-canfd");
+      expect(cliDraft).toContain("frame-e2e-lin");
+      expect(cliDraft).toContain("sock-e2e-udp");
+      expect(cliDraft).toContain("sb-e2e-service-someip");
+      expect(cliDraft).not.toContain("if-e2e-intra");
+      expect(fs.readFileSync(path.join(tmpRepo, "communication/auto-pack.yaml"), "utf-8")).toBe(
+        "# Preserved header comment for Auto-pack\npdus: []\n",
+      );
+
+      // 2) Open temp project in offline Desktop and verify all 3 Auto-pack triggers + live updates.
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByTestId("problems-section").waitFor();
+
+      // Trigger A: unpacked_interface Problem button opens scoped preview without mutating disk.
+      await page.getByTestId("problem-auto-pack-if-e2e-canfd").click();
+      const scopedDialog = page.getByRole("dialog", { name: "Auto-pack Assistant" });
+      await scopedDialog.getByRole("cell", { name: "pdu-e2e-canfd", exact: true }).waitFor();
+      await scopedDialog.getByRole("cell", { name: "frame-e2e-canfd", exact: true }).waitFor();
+      await scopedDialog.getByText("No conflicts").waitFor();
+      await scopedDialog.getByRole("button", { name: "Cancel" }).click();
+      await scopedDialog.waitFor({ state: "detached" });
+
+      // Trigger B: Setup Guide "Communication Packing" milestone shows Auto-pack…
+      await page.getByRole("button", { name: "Setup Guide" }).click();
+      const guide = page.getByTestId("setup-guide");
+      await guide.getByTestId("setup-guide-auto-pack-btn").waitFor();
+
+      // Trigger C: Communication Matrix toolbar Auto-pack… previews ALL unpacked interfaces and applies atomically.
+      await page.getByRole("tab", { name: "Communication Matrix" }).click();
+      await page.getByTestId("matrix-auto-pack-btn").click();
+      const modal = page.getByRole("dialog", { name: "Auto-pack Assistant" });
+      await modal.getByRole("cell", { name: "pdu-e2e-canfd", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "frame-e2e-lin", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "sock-e2e-udp", exact: true }).waitFor();
+      await modal.getByRole("cell", { name: "sb-e2e-service-someip", exact: true }).waitFor();
+      await modal.getByText("No conflicts").waitFor();
+      await modal.getByTestId("auto-pack-confirm-btn").click();
+      await modal.waitFor({ state: "detached" });
+
+      // Verify live updates: unpacked_interface Problems cleared, Setup Guide milestone complete, Matrix populated!
+      await page.waitForFunction(
+        () =>
+          !document
+            .querySelector('[data-testid="problems-section"]')
+            ?.textContent?.includes("unpacked_interface"),
+      );
+      expect(await guide.getByTestId("setup-step-packing").textContent()).toContain("✓");
+
+      // Check populated Communication Matrix tabs (CAN/CAN-FD, LIN, Socket, SOME/IP)
+      await page.getByRole("tab", { name: "CAN/CAN-FD" }).click();
+      await page.getByText("E2E CAN-FD Wheel Speed").first().waitFor();
+      await page.getByRole("tab", { name: "LIN" }).click();
+      await page.getByText("E2E LIN Latch Status").first().waitFor();
+      await page.getByRole("tab", { name: "Socket (UDP/TCP)" }).click();
+      await page.getByText("E2E Camera Telemetry UDP").first().waitFor();
+      await page.getByRole("tab", { name: "SOME/IP" }).click();
+      await page.getByText("E2E Cockpit Audio Service SOME/IP").first().waitFor();
+
+      // Verify comment-preserving write on disk and 0 CLI errors on real ee-arch-example3 temp copy.
+      const writtenYaml = fs.readFileSync(
+        path.join(tmpRepo, "communication/auto-pack.yaml"),
+        "utf-8",
+      );
+      expect(writtenYaml).toContain("# Preserved header comment for Auto-pack");
+      expect(writtenYaml).toContain("pdu-e2e-canfd");
+      expect(writtenYaml).toContain("sb-e2e-service-someip");
+
+      const checkAfter = JSON.parse(
+        execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
+      ) as { summary: { errors: number } };
+      expect(checkAfter.summary.errors).toBe(0);
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
 });

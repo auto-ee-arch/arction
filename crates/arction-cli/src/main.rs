@@ -1,9 +1,9 @@
 use arction_core::{
-    assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
-    export_schemas_to_dir, init_project, render_diff_markdown, sync_codeowners, write_pages_bundle,
-    BandwidthUtilization, CheckReport, CheckStatus, CompanionFilesConfig,
-    ComputeDimensionUtilization, InitProjectRequest, InitTemplate, PowerModeUtilization,
-    SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
+    apply_pack, assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
+    export_schemas_to_dir, init_project, render_diff_markdown, suggest_pack, sync_codeowners,
+    write_pages_bundle, BandwidthUtilization, CheckReport, CheckStatus, CompanionFilesConfig,
+    ComputeDimensionUtilization, InitProjectRequest, InitTemplate, PackOptions,
+    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -121,6 +121,32 @@ enum Commands {
         #[arg(short, long, default_value = "model.json")]
         out: PathBuf,
     },
+    /// Generate or apply deterministic draft Packing for unpacked cross-Node Interfaces (schema v2)
+    Pack {
+        /// Path to the Architecture Project root directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Suggest a deterministic draft YAML patch without mutating the project unless --apply is also set
+        #[arg(long)]
+        suggest: bool,
+
+        /// Apply the suggested Packing atomically with comment-preserving YAML writes
+        #[arg(long)]
+        apply: bool,
+
+        /// Output format (yaml prints the draft patch; json prints the structured plan and file preview)
+        #[arg(long, value_enum, default_value_t = PackOutputFormat::Yaml)]
+        format: PackOutputFormat,
+
+        /// Optional Interface ID(s) to pack (repeatable; defaults to all unpacked cross-Node Interfaces)
+        #[arg(long = "interface")]
+        interfaces: Vec<String>,
+
+        /// Optional target communication YAML file relative to the Architecture Project root
+        #[arg(long)]
+        target_file: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -147,6 +173,12 @@ enum OutputFormat {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum DiffOutputFormat {
     Markdown,
+    Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PackOutputFormat {
+    Yaml,
     Json,
 }
 
@@ -196,6 +228,92 @@ fn main() -> ExitCode {
             ui_bundle,
             out,
         } => run_build_pages(&path, ui_bundle.as_deref(), &out),
+        Commands::Pack {
+            path,
+            suggest,
+            apply,
+            format,
+            interfaces,
+            target_file,
+        } => run_pack(&path, suggest, apply, format, interfaces, target_file),
+    }
+}
+
+fn run_pack(
+    path: &Path,
+    suggest: bool,
+    apply: bool,
+    format: PackOutputFormat,
+    interfaces: Vec<String>,
+    target_file: Option<String>,
+) -> ExitCode {
+    if !suggest && !apply {
+        eprintln!(
+            "ERROR: specify --suggest to preview a draft Packing patch (add --apply to write files)"
+        );
+        return ExitCode::from(2);
+    }
+
+    let options = PackOptions {
+        interface_ids: (!interfaces.is_empty()).then_some(interfaces),
+        target_file,
+    };
+
+    let result = if apply {
+        apply_pack(path, &options).map(|outcome| {
+            print_pack_output(format, || serde_json::to_string_pretty(&outcome), || {
+                if outcome.written_files.is_empty() {
+                    println!("# No unpacked cross-Node Interfaces found.");
+                } else {
+                    println!(
+                        "Applied Auto-pack ({} entities across {} file(s)):",
+                        outcome.created_entities.len(),
+                        outcome.written_files.len()
+                    );
+                    for file in &outcome.written_files {
+                        println!("  {file}");
+                    }
+                }
+            })
+        })
+    } else {
+        suggest_pack(path, &options).map(|plan| {
+            print_pack_output(format, || serde_json::to_string_pretty(&plan), || {
+                for msg in &plan.conflict_messages {
+                    eprintln!("WARNING: {msg}");
+                }
+                if plan.draft_yaml.is_empty() && !plan.has_conflicts {
+                    println!("# No unpacked cross-Node Interfaces found.");
+                } else {
+                    print!("{}", plan.draft_yaml);
+                }
+            })
+        })
+    };
+    result.unwrap_or_else(|err| {
+        eprintln!("ERROR: {err}");
+        ExitCode::FAILURE
+    })
+}
+
+fn print_pack_output(
+    format: PackOutputFormat,
+    json: impl FnOnce() -> serde_json::Result<String>,
+    yaml: impl FnOnce(),
+) -> ExitCode {
+    if matches!(format, PackOutputFormat::Yaml) {
+        yaml();
+        return ExitCode::SUCCESS;
+    }
+    match json() {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("ERROR: failed to serialize pack output: {err}");
+            ExitCode::FAILURE
+        }
     }
 }
 

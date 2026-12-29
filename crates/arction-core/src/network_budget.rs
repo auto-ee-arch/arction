@@ -1,6 +1,8 @@
 mod frames;
 mod packing;
 mod sockets;
+pub(crate) use packing::PackingCompletenessIndex;
+pub(crate) use sockets::{segment_vertices, SegVertex, SocketTopologyContext};
 use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
@@ -822,7 +824,7 @@ fn build_fn_to_node<'a>(
     fn_to_node
 }
 
-fn classify_ethernet_links<'a, V>(
+pub(crate) fn classify_ethernet_links<'a, V>(
     project: &'a LoadedProject,
     eth_networks: &BTreeMap<&'a str, V>,
     links: &BTreeMap<&'a str, &'a Link>,

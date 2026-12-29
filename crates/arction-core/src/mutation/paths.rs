@@ -4,7 +4,7 @@ use crate::mutation::MutationError;
 use serde_yaml_ng::Value;
 use std::path::{Component, Path};
 
-pub(super) fn validate_target_file_path(target_file: &str) -> Result<String, MutationError> {
+pub(crate) fn validate_target_file_path(target_file: &str) -> Result<String, MutationError> {
     let rel = validate_project_yaml_path(target_file)?;
     if rel == ".arction" || rel.starts_with(".arction/") {
         return Err(MutationError::InvalidTargetPath {
@@ -124,7 +124,7 @@ fn layer_patterns_for_kind(project: &LoadedProject, kind: EntityKind) -> &String
     }
 }
 
-pub(super) fn validate_target_file_matches_layer(
+pub(crate) fn validate_target_file_matches_layer(
     project: &LoadedProject,
     kind: EntityKind,
     rel_file: &str,

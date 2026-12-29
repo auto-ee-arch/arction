@@ -14,6 +14,7 @@ pub mod model;
 pub mod mutation;
 pub mod network_budget;
 pub mod ownership;
+pub mod pack;
 pub mod pages_bundle;
 pub mod power_budget;
 pub mod scaffold;
@@ -58,6 +59,10 @@ pub use mutation::{
     EntityRecord, FieldPatch, MutationError, MutationOutcome, PatchOp,
 };
 pub use ownership::{OwnedEntity, OwnedEntityRef, OwnerResolutionIssue, OwnerResolver, UnresolvedOwner};
+pub use pack::{
+    apply_pack, apply_pack_observed, apply_pack_guarded, suggest_pack, PackApplyOutcome, PackError, PackFilePatch,
+    PackOptions, PackPlan, PlannedPackEntity, SkippedPackInterface, DEFAULT_AUTOPACK_FILE,
+};
 pub use pages_bundle::{
     assemble_pages_site, build_pages_bundle, resolve_model_json_path, write_pages_bundle,
     BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, PagesModelBundle,

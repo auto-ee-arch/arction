@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { bandwidthRow, formatPct, resolvePowerModes, statusBadgeClass } from "./format";
 import {
@@ -10,12 +11,14 @@ import type {
   CheckStatus,
   PagesModelBundle,
   PowerModeUtilization,
+  Problem,
 } from "./types";
 
 export interface BudgetDashboardProps {
   model: PagesModelBundle;
   view?: import("./index").ArctionViewId;
   onLocate?: (id: string, view?: import("./index").ArctionViewId) => void;
+  renderProblemAction?: (problem: Problem) => ReactNode;
   powerMode?: string;
   onPowerModeChange?: (mode: string) => void;
   problemsScrollRequest?: number;
@@ -49,7 +52,7 @@ function formatPowerMetric(modeUtil: PowerModeUtilization): string {
 }
 
 export function BudgetDashboard({
-  model, view = "communication", onLocate,
+  model, view = "communication", onLocate, renderProblemAction,
   powerMode,
   onPowerModeChange,
   problemsScrollRequest = 0,
@@ -228,6 +231,11 @@ export function BudgetDashboard({
                 </span>
                 <span className="arction-problem__msg">{problem.message}</span>
                 </button>
+                {renderProblemAction && (
+                  <div className="arction-problem__actions">
+                    {renderProblemAction(problem)}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

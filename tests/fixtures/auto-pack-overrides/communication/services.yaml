@@ -1,0 +1,132 @@
+service_bindings:
+  - id: sb-display-video-someip
+    name: Composited Cockpit Display SOME/IP
+    interface: if-display-video
+    protocol: someip
+    network: net-eth-backbone
+    vlan_id: 20
+    provider:
+      node: node-ccu
+      ip: 10.20.0.10
+      l4_port: 30510
+      l4_protocol: udp
+    consumers:
+      - node: node-ivi-display
+        ip: 10.20.0.40
+        l4_port: dynamic
+        l4_protocol: udp
+        major_version: 1
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      sd:
+        multicast_ip: 224.244.224.245
+        port: 30490
+        ttl_s: 3
+        initial_delay_ms: 100
+        cyclic_offer_ms: 1000
+      methods:
+        - id: 0x0001
+          name: SetDisplayLayout
+          kind: request_response
+          avg_mbps: 1.0
+          peak_mbps: 2.0
+      events:
+        - id: 0x8001
+          name: CompositedFrameStream
+          avg_mbps: 278.0
+          peak_mbps: 416.0
+      fields:
+        - name: BacklightLevel
+          getter_id: 0x0002
+          setter_id: 0x0003
+          notifier_id: 0x8002
+          avg_mbps: 1.0
+          peak_mbps: 2.0
+      eventgroups:
+        - id: 1
+          name: DisplayVideoEvents
+          events:
+            - 0x8001
+            - 0x8002
+          multicast_ip: 239.20.0.1
+          multicast_port: 30511
+  - id: sb-vehicle-body-state-dds
+    name: Vehicle Body & Comfort State DDS
+    interface: if-vehicle-body-state
+    protocol: dds
+    network: net-eth-backbone
+    vlan_id: 10
+    provider:
+      node: node-zcu-front
+      ip: 10.10.0.20
+      l4_port: 7400
+      l4_protocol: udp
+    consumers:
+      - node: node-ccu
+        ip: 10.10.0.10
+        l4_port: dynamic
+        l4_protocol: udp
+      - node: node-zcu-rear
+        ip: 10.10.0.21
+        l4_port: dynamic
+        l4_protocol: udp
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/DoorAndLockState
+          type_name: DoorLockStateMsg
+          qos:
+            reliability: reliable
+            durability: transient_local
+            history: keep_last
+            depth: 10
+            deadline_ms: 50
+            latency_budget_ms: 10
+          readers:
+            - node: node-ccu
+              qos:
+                reliability: reliable
+                durability: transient_local
+                history: keep_last
+                depth: 5
+                deadline_ms: 100
+                latency_budget_ms: 20
+            - node: node-zcu-rear
+              qos:
+                reliability: reliable
+                durability: volatile
+                history: keep_last
+                depth: 4
+                deadline_ms: 100
+          avg_mbps: 1.5
+          peak_mbps: 3.0
+        - name: Vehicle/LightingAndWiperState
+          type_name: LightingWiperStateMsg
+          qos:
+            reliability: reliable
+            durability: volatile
+            history: keep_last
+            depth: 5
+            deadline_ms: 100
+            latency_budget_ms: 15
+          readers:
+            - node: node-ccu
+              qos:
+                reliability: best_effort
+                durability: volatile
+                history: keep_last
+                depth: 1
+                deadline_ms: 200
+            - node: node-zcu-rear
+              qos:
+                reliability: reliable
+                durability: volatile
+                history: keep_last
+                depth: 2
+                deadline_ms: 150
+          avg_mbps: 1.0
+          peak_mbps: 2.0

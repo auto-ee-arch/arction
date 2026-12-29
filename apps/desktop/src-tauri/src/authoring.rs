@@ -17,8 +17,9 @@ use arction_core::mutation::{
     validate_project_yaml_path, PduLayoutGuard, WriteObserver,
 };
 use arction_core::{
-    load_project, DeleteOutcome, EntityRecord, FieldPatch, LayoutError, MutationError,
-    MutationOutcome, NodeLayout, ViewLayout,
+    apply_pack_guarded, load_project, suggest_pack, DeleteOutcome, EntityRecord, FieldPatch,
+    LayoutError, MutationError, MutationOutcome, NodeLayout, PackApplyOutcome, PackError,
+    PackOptions, PackPlan, ViewLayout,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,6 +80,12 @@ pub struct ProjectFileWriteResponse {
     pub snapshot: DesktopProjectSnapshot,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutoPackApplyResponse {
+    pub outcome: PackApplyOutcome,
+    pub snapshot: DesktopProjectSnapshot,
+}
+
 fn map_file_error(err: MutationError) -> DesktopCommandError {
     DesktopCommandError::new(DesktopErrorCode::FileError, err.to_string())
 }
@@ -121,6 +128,40 @@ fn resolve_safe_project_file(
 
 fn map_layout_error(err: LayoutError) -> DesktopCommandError {
     DesktopCommandError::new(DesktopErrorCode::LayoutError, err.to_string())
+}
+
+pub fn map_pack_error(err: PackError) -> DesktopCommandError {
+    match err {
+        PackError::ProjectLoadFailed(problems) => DesktopCommandError::with_problems(
+            DesktopErrorCode::MutationError,
+            format!(
+                "failed to load Architecture Project ({} problems)",
+                problems.len()
+            ),
+            problems,
+        ),
+        PackError::Mutation(m) => map_mutation_error(m),
+        other => DesktopCommandError::new(DesktopErrorCode::MutationError, other.to_string()),
+    }
+}
+
+pub fn preview_project_auto_pack(
+    project_root: &Path,
+    options: &PackOptions,
+) -> Result<PackPlan, DesktopCommandError> {
+    suggest_pack(project_root, options).map_err(map_pack_error)
+}
+
+pub fn apply_project_auto_pack(
+    project_root: &Path,
+    options: &PackOptions,
+    expected_revision: &str,
+    tracker: Option<&dyn WriteObserver>,
+) -> Result<AutoPackApplyResponse, DesktopCommandError> {
+    let outcome = apply_pack_guarded(project_root, options, tracker, Some(expected_revision))
+        .map_err(map_pack_error)?;
+    let snapshot = load_project_snapshot(project_root)?;
+    Ok(AutoPackApplyResponse { outcome, snapshot })
 }
 
 pub fn map_mutation_error(err: MutationError) -> DesktopCommandError {

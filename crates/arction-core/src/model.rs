@@ -437,6 +437,10 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub(crate) fn min_lin_slot_ms(&self, speed_mbps: f64) -> f64 {
+        self.lin_bits() * 1.4 / (speed_mbps * 1000.0)
+    }
+
     pub(crate) fn lin_bits(&self) -> f64 {
         // Break, delimiter, sync and protected ID, then data and checksum.
         34.0 + 10.0 * (self.length_bytes as f64 + 1.0)

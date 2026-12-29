@@ -1,0 +1,29 @@
+schema_version: 2
+project:
+  id: ee-arch-example3
+  name: Central Compute + Front/Rear Zonal E/E Reference Architecture
+  description: >-
+    Official Arction reference Architecture Project modeling a next-generation
+    Central Compute + Front/Rear Zonal vehicle E/E architecture across ADAS,
+    Cockpit, Body, and Powertrain domains with 10G Ethernet backbone, CAN-FD
+    zonal buses, 48V/12V cascading and dual-redundant N-1 power distribution,
+    multi-partition central compute, and two intentional ~75% warning hotspots.
+power_modes:
+  - sleep
+  - standby
+  - normal
+  - peak
+budgets:
+  network:
+    warning_pct: 70.0
+    error_pct: 85.0
+  power:
+    warning_pct: 75.0
+    error_pct: 90.0
+    modes:
+      sleep:
+        warning_pct: 80.0
+        error_pct: 95.0
+  compute:
+    warning_pct: 70.0
+    error_pct: 90.0

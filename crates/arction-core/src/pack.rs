@@ -4,16 +4,14 @@ use crate::model::{
     BusProtocol, ByteOrder, CommunicationFile, EntityKind, Frame, FrameFields, IdFormat, Interface,
     InterfaceKind, L4Port, LengthKind, Link, LoadedProject, Network, NodeKind, Pdu, PortNetworks,
     ScheduleSlot, ScheduleTable, SendType, ServiceBinding, ServiceEndpoint, ServiceProtocol,
-    SignalMapping, SocketConnection, SocketEndpoint, SocketProtocol, SomeIpConfig,
-    SomeIpTransport, Sourced,
+    SignalMapping, SocketConnection, SocketEndpoint, SocketProtocol, SomeIpConfig, SomeIpTransport,
+    Sourced,
 };
 use crate::mutation::{
     atomic_write_file, default_target_file, validate_target_file_matches_layer,
     validate_target_file_path, EntityRecord, MutationError, WriteObserver,
 };
-use crate::network_budget::{
-    classify_ethernet_links, evaluate_network_budget, socket_covered_eth_links,
-};
+use crate::network_budget::{classify_ethernet_links, socket_covered_eth_links};
 use crate::problems::{
     CheckStatus, Problem, ResolvedInterfaceRoute, RouteKind, Severity, UnpackedInterface,
 };
@@ -91,6 +89,7 @@ pub struct PackApplyOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackError {
+    Conflicts(Vec<String>),
     RequiresSchemaV2 { schema_version: u32 },
     ProjectLoadFailed(Vec<Problem>),
     UnknownInterface { interface_id: String },
@@ -102,6 +101,7 @@ pub enum PackError {
 impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Conflicts(messages) => write!(f, "Auto-pack blocked: {}", messages.join("; ")),
             Self::RequiresSchemaV2 { schema_version } => write!(
                 f,
                 "Auto-pack requires schema_version: 2 (project uses schema_version: {schema_version})"
@@ -249,11 +249,10 @@ struct IdAllocator {
     next_someip_port: u16,
 }
 
+type EndpointIps<'a> = (Ipv4Addr, Vec<(&'a str, Ipv4Addr)>);
+
 impl IdAllocator {
-    fn new(
-        project: &LoadedProject,
-        routes: &BTreeMap<String, ResolvedInterfaceRoute>,
-    ) -> Self {
+    fn new(project: &LoadedProject, routes: &BTreeMap<String, ResolvedInterfaceRoute>) -> Self {
         let used_entity_ids = project.all_entity_ids();
         let mut used_can_ids: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
         let mut used_lin_ids: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
@@ -326,7 +325,10 @@ impl IdAllocator {
                         .map(String::as_str)
                         .filter(|n| eth_net_ids.contains(n))
                         .collect();
-                    (nets.len() == 1).then_some(nets[0])
+                    match nets.as_slice() {
+                        [only] => Some(*only),
+                        _ => None,
+                    }
                 })
             });
 
@@ -348,7 +350,8 @@ impl IdAllocator {
                             && ep.protocol == SocketProtocol::Udp
                             && (DEFAULT_UDP_SOCKET_PORT_START..60000).contains(&port)
                         {
-                            max_udp_socket_port = Some(max_udp_socket_port.map_or(port, |m| m.max(port)));
+                            max_udp_socket_port =
+                                Some(max_udp_socket_port.map_or(port, |m| m.max(port)));
                         } else if subject.entity_kind == "ServiceBinding"
                             && ep.is_provider
                             && (DEFAULT_SOMEIP_PORT_START..60000).contains(&port)
@@ -392,7 +395,11 @@ impl IdAllocator {
             .unwrap_or(DEFAULT_SOMEIP_SERVICE_ID_START)
             .max(DEFAULT_SOMEIP_SERVICE_ID_START);
         for inst in 1u16..=0xFFFE {
-            let sid_start = if inst == 1 { start } else { DEFAULT_SOMEIP_SERVICE_ID_START };
+            let sid_start = if inst == 1 {
+                start
+            } else {
+                DEFAULT_SOMEIP_SERVICE_ID_START
+            };
             for sid in (sid_start..=0xFFFE).chain(1..sid_start) {
                 if self.used_someip_ids.insert((sid, inst)) {
                     return Some((sid, inst));
@@ -422,7 +429,7 @@ impl IdAllocator {
         network: Option<&str>,
         vlan_id: Option<u16>,
         networks_by_id: &BTreeMap<&str, &Network>,
-    ) -> Ipv4Addr {
+    ) -> Option<Ipv4Addr> {
         let resolved_net = network.or_else(|| {
             let vid = vlan_id?;
             let matches: Vec<&str> = networks_by_id
@@ -435,12 +442,15 @@ impl IdAllocator {
                 })
                 .map(|n| n.id.as_str())
                 .collect();
-            (matches.len() == 1).then_some(matches[0])
+            match matches.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
         });
         let net_opt = resolved_net.map(str::to_string);
         let key = (node.to_string(), net_opt.clone(), vlan_id);
         if let Some(&existing) = self.node_vlan_ip.get(&key) {
-            return existing;
+            return Some(existing);
         }
         // Also reuse if an existing unscoped entry exists for the same node & VLAN.
         if net_opt.is_some() {
@@ -450,7 +460,7 @@ impl IdAllocator {
                     .entry((net_opt, vlan_id))
                     .or_default()
                     .insert(existing);
-                return existing;
+                return Some(existing);
             }
         }
 
@@ -474,27 +484,41 @@ impl IdAllocator {
             pick_host_in_cidr(cidr, used)
         } else {
             let second = vlan_id.map_or(0, |v| (v % 250) as u8);
-            let mut candidate = Ipv4Addr::new(10, second, 0, 10);
-            for host in 10u16..=254 {
-                let ip = Ipv4Addr::new(10, second, 0, host as u8);
-                if !used.contains(&ip) {
-                    candidate = ip;
-                    break;
-                }
-            }
-            candidate
-        };
+            (10..=254)
+                .map(|host| Ipv4Addr::new(10, second, 0, host))
+                .find(|ip| !used.contains(ip))
+        }?;
 
         used.insert(chosen);
         self.node_vlan_ip.insert(key, chosen);
-        chosen
+        Some(chosen)
+    }
+
+    fn endpoint_ips<'a>(
+        &mut self,
+        provider: &str,
+        consumers: BTreeSet<&'a str>,
+        network: Option<&str>,
+        vlan_id: Option<u16>,
+        networks: &BTreeMap<&str, &Network>,
+    ) -> Option<EndpointIps<'a>> {
+        let ip = self.alloc_ip(provider, network, vlan_id, networks)?;
+        let consumers = consumers
+            .into_iter()
+            .map(|node| {
+                self.alloc_ip(node, network, vlan_id, networks)
+                    .map(|addr| (node, addr))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((ip, consumers))
     }
 
     fn alloc_udp_socket_port(&mut self, ip: Ipv4Addr) -> Option<u16> {
         let start = self.next_udp_socket_port.max(1);
         for port in (start..=65535).chain(1..start) {
             if self.used_ports.insert((ip, port, SocketProtocol::Udp)) {
-                self.next_udp_socket_port = port.checked_add(1).unwrap_or(DEFAULT_UDP_SOCKET_PORT_START);
+                self.next_udp_socket_port =
+                    port.checked_add(1).unwrap_or(DEFAULT_UDP_SOCKET_PORT_START);
                 return Some(port);
             }
         }
@@ -548,10 +572,7 @@ impl IdAllocator {
     }
 }
 
-fn pick_host_in_cidr(cidr: IpCidr, used: &BTreeSet<Ipv4Addr>) -> Ipv4Addr {
-    if cidr.prefix_len == 32 {
-        return cidr.addr;
-    }
+fn pick_host_in_cidr(cidr: IpCidr, used: &BTreeSet<Ipv4Addr>) -> Option<Ipv4Addr> {
     let mask = if cidr.prefix_len == 0 {
         0u32
     } else {
@@ -569,19 +590,10 @@ fn pick_host_in_cidr(cidr: IpCidr, used: &BTreeSet<Ipv4Addr>) -> Ipv4Addr {
     } else {
         first_host
     };
-    for raw in preferred_start..=last_host {
-        let ip = Ipv4Addr::from(raw);
-        if !ip.is_multicast() && !used.contains(&ip) {
-            return ip;
-        }
-    }
-    for raw in first_host..preferred_start {
-        let ip = Ipv4Addr::from(raw);
-        if !ip.is_multicast() && !used.contains(&ip) {
-            return ip;
-        }
-    }
-    Ipv4Addr::from(first_host)
+    (preferred_start..=last_host)
+        .chain(first_host..preferred_start)
+        .map(Ipv4Addr::from)
+        .find(|ip| !ip.is_multicast() && !used.contains(ip))
 }
 
 fn find_first_matching_node_on_route<'a>(
@@ -699,8 +711,8 @@ fn uncovered_eth_components<'a>(
         queue.push_back(seed);
         while let Some(lid) = queue.pop_front() {
             if let Some(link) = links_by_id.get(lid) {
-                let endpoints = std::iter::once(link.from_node.as_str())
-                    .chain(link.to_node.as_deref());
+                let endpoints =
+                    std::iter::once(link.from_node.as_str()).chain(link.to_node.as_deref());
                 for node in endpoints {
                     if let Some(incident) = node_to_links.get(node) {
                         for &next_lid in incident {
@@ -804,8 +816,14 @@ fn build_pack_plan(
     }
 
     let target_file = resolve_target_file(&project, options.target_file.as_deref())?;
-    let baseline_budget = evaluate_network_budget(&project);
-    let unpacked_list = baseline_budget.unpacked_interfaces.unwrap_or_default();
+    let (baseline, unpacked) = check_loaded_project_with_unpacked(
+        &project,
+        loaded.schema_version,
+        project_root.display().to_string(),
+        loaded.problems.clone(),
+    );
+    let routes = &baseline.budgets.network.routes;
+    let unpacked_list = unpacked.unwrap_or_default();
 
     let mut candidate_ifaces: Vec<&Interface> = unpacked_list
         .iter()
@@ -870,10 +888,7 @@ fn build_pack_plan(
     let mut existing_signal_pdus: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut pdu_lengths: BTreeMap<String, (LengthKind, Option<u64>)> = BTreeMap::new();
     for p in &project.pdus {
-        pdu_lengths.insert(
-            p.item.id.clone(),
-            (p.item.length_kind, p.item.length_bytes),
-        );
+        pdu_lengths.insert(p.item.id.clone(), (p.item.length_kind, p.item.length_bytes));
         for m in &p.item.mappings {
             if let Some(target) = signals.resolve(m) {
                 if let Some(elem) = target.element {
@@ -895,7 +910,7 @@ fn build_pack_plan(
         .map(|f| (f.item.pdu.clone(), f.item.network.clone()))
         .collect();
 
-    let mut allocator = IdAllocator::new(&project, &baseline_budget.report.routes);
+    let mut allocator = IdAllocator::new(&project, routes);
     let mut records: Vec<EntityRecord> = Vec::new();
     let mut planned: Vec<PlannedPackEntity> = Vec::new();
     let mut skipped: Vec<SkippedPackInterface> = Vec::new();
@@ -907,23 +922,32 @@ fn build_pack_plan(
         let Some(&producer_node) = iface.producer_id().and_then(|p| fn_to_node.get(p)) else {
             continue;
         };
-        let route = baseline_budget
-            .report
-            .routes
+        let route = routes
             .get(&iface.id)
             .filter(|r| r.kind != RouteKind::Unrouted);
+
+        let Some(route) = route else {
+            let msg = format!(
+                "Interface '{}' has no resolved route; carrier generation skipped",
+                iface.id
+            );
+            skipped.push(SkippedPackInterface {
+                interface_id: iface.id.clone(),
+                name: iface.name.clone(),
+                reason: msg.clone(),
+            });
+            conflict_messages.push(msg);
+            continue;
+        };
 
         match iface.kind {
             InterfaceKind::Signal => {
                 let bus_nets: Vec<&Network> = route
-                    .map(|r| {
-                        r.traversed_networks
-                            .iter()
-                            .filter_map(|nid| networks_by_id.get(nid.as_str()).copied())
-                            .filter(|n| n.bus_protocol().is_some())
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                    .traversed_networks
+                    .iter()
+                    .filter_map(|nid| networks_by_id.get(nid.as_str()).copied())
+                    .filter(|n| n.bus_protocol().is_some())
+                    .collect();
                 let crosses_can_fd = bus_nets
                     .iter()
                     .any(|n| n.bus_protocol() == Some(BusProtocol::CanFd));
@@ -1003,28 +1027,28 @@ fn build_pack_plan(
                         &iface_stem(&iface.id),
                         &mut allocator.used_entity_ids,
                     );
-                    let (length_kind, length_bytes, max_length_bytes, summary) = if is_variable_media
-                    {
-                        (
+                    let (length_kind, length_bytes, max_length_bytes, summary) =
+                        if is_variable_media {
+                            (
                             LengthKind::Variable,
                             None,
                             Some(DEFAULT_VARIABLE_PDU_MAX_BYTES),
                             format!("variable (max {DEFAULT_VARIABLE_PDU_MAX_BYTES} B, opaque Signal)"),
                         )
-                    } else {
-                        let raw_bytes = iface.payload_bytes.unwrap_or(8).max(1);
-                        let len = if crosses_can_fd {
-                            valid_can_fd_length(raw_bytes)
                         } else {
-                            raw_bytes
+                            let raw_bytes = iface.payload_bytes.unwrap_or(8).max(1);
+                            let len = if crosses_can_fd {
+                                valid_can_fd_length(raw_bytes)
+                            } else {
+                                raw_bytes
+                            };
+                            (
+                                LengthKind::Fixed,
+                                Some(len),
+                                None,
+                                format!("fixed {len} B (opaque Signal)"),
+                            )
                         };
-                        (
-                            LengthKind::Fixed,
-                            Some(len),
-                            None,
-                            format!("fixed {len} B (opaque Signal)"),
-                        )
-                    };
                     let pdu = Pdu {
                         id: pdu_id.clone(),
                         name: iface.name.clone(),
@@ -1054,20 +1078,6 @@ fn build_pack_plan(
                     });
                     records.push(EntityRecord::Pdu(pdu));
                 }
-
-                let Some(route) = route else {
-                    let msg = format!(
-                        "Interface '{}' has no resolved route; carrier generation skipped",
-                        iface.id
-                    );
-                    skipped.push(SkippedPackInterface {
-                        interface_id: iface.id.clone(),
-                        name: iface.name.clone(),
-                        reason: msg.clone(),
-                    });
-                    conflict_messages.push(msg);
-                    continue;
-                };
 
                 // 2. Draft Frames for uncovered bus segments.
                 for pdu_id in &iface_pdus {
@@ -1208,11 +1218,12 @@ fn build_pack_plan(
                                     f64::INFINITY
                                 };
                                 let preferred = safe_min.max(10.0);
-                                let delay_ms = if max_period_ms.is_finite() && preferred > max_period_ms {
-                                    safe_min
-                                } else {
-                                    preferred
-                                };
+                                let delay_ms =
+                                    if max_period_ms.is_finite() && preferred > max_period_ms {
+                                        safe_min
+                                    } else {
+                                        preferred
+                                    };
                                 framed_segments.insert((pdu_id.clone(), net.id.clone()));
                                 planned.push(PlannedPackEntity {
                                     kind: EntityKind::Frame,
@@ -1270,10 +1281,8 @@ fn build_pack_plan(
                                 ));
                             }
                         }
-                        let uncovered_eth: BTreeSet<&str> = route_eth_links
-                            .difference(&covered_eth)
-                            .copied()
-                            .collect();
+                        let uncovered_eth: BTreeSet<&str> =
+                            route_eth_links.difference(&covered_eth).copied().collect();
                         if uncovered_eth.is_empty() {
                             continue;
                         }
@@ -1337,21 +1346,22 @@ fn build_pack_plan(
                                 continue;
                             }
 
-                            let prov_ip = allocator.alloc_ip(
+                            let Some((prov_ip, consumer_ips)) = allocator.endpoint_ips(
                                 sock_provider_node,
+                                sock_consumer_nodes,
                                 comp_net,
                                 vlan_id,
                                 &networks_by_id,
-                            );
-                            let mut consumers = Vec::with_capacity(sock_consumer_nodes.len());
+                            ) else {
+                                conflict_messages.push(format!(
+                        "[ip_pool_exhausted] No free IP for Interface '{}' on Network {:?}, VLAN {:?}",
+                        iface.id, comp_net, vlan_id
+                    ));
+                                continue;
+                            };
+                            let mut consumers = Vec::with_capacity(consumer_ips.len());
                             let mut port_exhausted = false;
-                            for c_node in sock_consumer_nodes {
-                                let cons_ip = allocator.alloc_ip(
-                                    c_node,
-                                    comp_net,
-                                    vlan_id,
-                                    &networks_by_id,
-                                );
+                            for (c_node, cons_ip) in consumer_ips {
                                 let Some(port) = allocator.alloc_udp_socket_port(cons_ip) else {
                                     conflict_messages.push(format!(
                                         "no free UDP L4 ports remaining on IP {cons_ip} for '{}'",
@@ -1418,19 +1428,6 @@ fn build_pack_plan(
                 }
             }
             InterfaceKind::Service => {
-                let Some(route) = route else {
-                    let msg = format!(
-                        "Service Interface '{}' has no resolved route; ServiceBinding generation skipped",
-                        iface.id
-                    );
-                    skipped.push(SkippedPackInterface {
-                        interface_id: iface.id.clone(),
-                        name: iface.name.clone(),
-                        reason: msg.clone(),
-                    });
-                    conflict_messages.push(msg);
-                    continue;
-                };
                 let eth_net = route
                     .traversed_networks
                     .iter()
@@ -1453,8 +1450,19 @@ fn build_pack_plan(
                     ));
                     continue;
                 };
-                let prov_ip =
-                    allocator.alloc_ip(producer_node, eth_net, vlan_id, &networks_by_id);
+                let Some((prov_ip, consumer_ips)) = allocator.endpoint_ips(
+                    producer_node,
+                    remote_consumer_nodes,
+                    eth_net,
+                    vlan_id,
+                    &networks_by_id,
+                ) else {
+                    conflict_messages.push(format!(
+                "[ip_pool_exhausted] No free IP for Interface '{}' on Network {:?}, VLAN {:?}",
+                iface.id, eth_net, vlan_id
+            ));
+                    continue;
+                };
                 let Some(prov_port) = allocator.alloc_someip_port(prov_ip) else {
                     conflict_messages.push(format!(
                         "no free UDP L4 ports remaining on IP {prov_ip} for Service '{}'",
@@ -1462,18 +1470,14 @@ fn build_pack_plan(
                     ));
                     continue;
                 };
-                let consumers: Vec<ServiceEndpoint> = remote_consumer_nodes
+                let consumers: Vec<ServiceEndpoint> = consumer_ips
                     .into_iter()
-                    .map(|c_node| {
-                        let cons_ip =
-                            allocator.alloc_ip(c_node, eth_net, vlan_id, &networks_by_id);
-                        ServiceEndpoint {
-                            node: c_node.to_string(),
-                            ip: cons_ip.to_string(),
-                            l4_port: L4Port::Dynamic,
-                            l4_protocol: SocketProtocol::Udp,
-                            major_version: Some(1),
-                        }
+                    .map(|(c_node, cons_ip)| ServiceEndpoint {
+                        node: c_node.to_string(),
+                        ip: cons_ip.to_string(),
+                        l4_port: L4Port::Dynamic,
+                        l4_protocol: SocketProtocol::Udp,
+                        major_version: Some(1),
                     })
                     .collect();
                 let sb_id = alloc_entity_id(
@@ -1534,10 +1538,7 @@ fn build_pack_plan(
         for item in slots_info {
             let placed = groups.iter_mut().find(|group| {
                 let next_total: f64 = group.iter().map(|g| g.2).sum::<f64>() + item.2;
-                let min_period = group
-                    .iter()
-                    .map(|g| g.3)
-                    .fold(item.3, f64::min);
+                let min_period = group.iter().map(|g| g.3).fold(item.3, f64::min);
                 next_total <= min_period + 1e-9
             });
             if let Some(group) = placed {
@@ -1592,9 +1593,8 @@ fn build_pack_plan(
     let abs_target = project_root.join(&target_file);
     let existed = abs_target.exists();
     let original_content = if existed {
-        fs::read_to_string(&abs_target).map_err(|err| {
-            PackError::IoError(format!("failed to read '{target_file}': {err}"))
-        })?
+        fs::read_to_string(&abs_target)
+            .map_err(|err| PackError::IoError(format!("failed to read '{target_file}': {err}")))?
     } else {
         String::new()
     };
@@ -1613,9 +1613,7 @@ fn build_pack_plan(
 
     // Validate the resulting project in memory without mutating disk.
     let mut preview_project = project.clone();
-    let mut drafted_ids: BTreeSet<String> = BTreeSet::new();
     for rec in &records {
-        drafted_ids.insert(rec.id().to_string());
         match rec {
             EntityRecord::Pdu(v) => preview_project.pdus.push(Sourced {
                 item: v.clone(),
@@ -1632,13 +1630,11 @@ fn build_pack_plan(
                 file: target_file.clone(),
                 span: None,
             }),
-            EntityRecord::SocketConnection(v) => {
-                preview_project.socket_connections.push(Sourced {
-                    item: v.clone(),
-                    file: target_file.clone(),
-                    span: None,
-                })
-            }
+            EntityRecord::SocketConnection(v) => preview_project.socket_connections.push(Sourced {
+                item: v.clone(),
+                file: target_file.clone(),
+                span: None,
+            }),
             EntityRecord::ServiceBinding(v) => preview_project.service_bindings.push(Sourced {
                 item: v.clone(),
                 file: target_file.clone(),
@@ -1657,13 +1653,17 @@ fn build_pack_plan(
     let remaining_unpacked = remaining_opt.unwrap_or_default();
 
     for problem in &preview_report.problems {
-        if problem.severity == Severity::Error
-            && problem
-                .entity_id
-                .as_deref()
-                .is_some_and(|id| drafted_ids.contains(id))
-        {
+        if problem.severity == Severity::Error && !baseline.problems.contains(problem) {
             conflict_messages.push(format!("[{}] {}", problem.code, problem.message));
+        }
+    }
+    for item in &remaining_unpacked {
+        if ordered_interface_ids.contains(&item.interface_id) {
+            conflict_messages.push(format!(
+                "Interface '{}' remains unpacked: {}",
+                item.interface_id,
+                item.reasons.join("; ")
+            ));
         }
     }
     let has_conflicts = !conflict_messages.is_empty();
@@ -1703,6 +1703,9 @@ pub fn apply_pack_observed(
     observer: Option<&dyn WriteObserver>,
 ) -> Result<PackApplyOutcome, PackError> {
     let built = build_pack_plan(project_root, options)?;
+    if built.plan.has_conflicts {
+        return Err(PackError::Conflicts(built.plan.conflict_messages));
+    }
     let mut written_files = Vec::new();
     for patch in &built.plan.file_patches {
         let abs = project_root.join(&patch.file);

@@ -1,0 +1,68 @@
+socket_connections:
+  - id: sock-camera-video
+    name: Front Camera Video UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    priority: 6
+    pdus:
+      - pdu-camera-video
+    provider:
+      node: node-front-camera
+      ip: 10.10.0.30
+      l4_port: dynamic
+    consumers:
+      - node: node-ccu
+        ip: 10.10.0.10
+        l4_port: 5000
+  - id: sock-front-zonal-telemetry
+    name: Front Zonal Telemetry UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus:
+      - pdu-front-radar
+      - pdu-inverter-status
+    provider:
+      node: node-zcu-front
+      ip: 10.10.0.20
+      l4_port: dynamic
+    consumers:
+      - node: node-ccu
+        ip: 10.10.0.10
+        l4_port: 5010
+  - id: sock-rear-zonal-telemetry
+    name: Rear Zonal Telemetry UDP
+    protocol: udp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus:
+      - pdu-rear-radar
+      - pdu-battery
+    provider:
+      node: node-zcu-rear
+      ip: 10.10.0.21
+      l4_port: dynamic
+    consumers:
+      - node: node-ccu
+        ip: 10.10.0.10
+        l4_port: 5020
+  - id: sock-motion-control-tcp
+    name: Motion & Power Control TCP
+    protocol: tcp
+    network: net-eth-backbone
+    vlan_id: 10
+    pdus:
+      - pdu-motion-request
+      - pdu-power-limit
+    provider:
+      node: node-ccu
+      ip: 10.10.0.10
+      l4_port: 30500
+    consumers:
+      - node: node-zcu-front
+        ip: 10.10.0.20
+        l4_port: dynamic
+    tcp:
+      role: server
+      connection: persistent

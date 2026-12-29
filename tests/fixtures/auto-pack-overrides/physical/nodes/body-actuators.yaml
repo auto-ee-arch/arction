@@ -1,0 +1,60 @@
+nodes:
+  - id: node-front-lighting
+    name: Matrix LED Headlamp Module
+    kind: actuator
+    domain: domain-body
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.001
+      standby:
+        power_w: 1.0
+      normal:
+        power_w: 38.0
+      peak:
+        power_w: 65.0
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+    description: Adaptive matrix LED headlamp assembly controlled over Front CAN-FD.
+  - id: node-rear-body-module
+    name: Rear Tailgate & Lighting Module
+    kind: actuator
+    domain: domain-body
+    voltage_v: 12.0
+    power_draw:
+      sleep:
+        current_a: 0.002
+      standby:
+        power_w: 1.5
+      normal:
+        power_w: 16.0
+      peak:
+        power_w: 48.0
+    ports:
+      - id: can0
+        name: CAN0
+        technology: can_fd
+        max_bandwidth_mbps: 5.0
+      - id: lin0
+        name: Latch LIN Master
+        technology: lin
+        max_bandwidth_mbps: 0.0192
+    description: Rear exterior lighting, latch, and powered tailgate actuator module on Rear CAN-FD.
+  - id: node-latch
+    name: Smart Latch
+    kind: actuator
+    domain: domain-body
+    voltage_v: 12
+    power_draw:
+      sleep: {current_a: 0.001}
+      standby: {power_w: 0.3}
+      normal: {power_w: 2}
+      peak: {power_w: 12}
+    ports:
+      - id: lin0
+        name: Latch LIN Slave
+        technology: lin
+        max_bandwidth_mbps: 0.0192

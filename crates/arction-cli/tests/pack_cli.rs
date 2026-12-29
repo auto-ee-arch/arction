@@ -207,7 +207,8 @@ interfaces:
 #[test]
 fn cli_pack_suggest_rejects_v1_and_supports_target_file_and_interface_filter() {
     // v1 minimal-project fixture should fail clearly.
-    let v1_fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/minimal-project");
+    let v1_fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/minimal-project");
     let v1_out = arction_cli()
         .args(["pack", v1_fixture.to_str().unwrap(), "--suggest"])
         .output()
@@ -220,6 +221,32 @@ fn cli_pack_suggest_rejects_v1_and_supports_target_file_and_interface_filter() {
     );
 
     // Test --interface filter and --target-file comment preservation on a temp v2 project.
+    let dir = filter_project();
+    let out = arction_cli()
+        .args([
+            "pack",
+            dir.path().to_str().unwrap(),
+            "--suggest",
+            "--interface",
+            "if-one",
+            "--target-file",
+            "communication/custom.yaml",
+            "--apply",
+        ])
+        .output()
+        .expect("run filtered pack --apply");
+    assert!(
+        out.status.success(),
+        "filtered pack failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let custom = fs::read_to_string(dir.path().join("communication/custom.yaml")).unwrap();
+    assert!(custom.contains("# Keep this header comment"));
+    assert!(custom.contains("pdu-one"));
+    assert!(!custom.contains("pdu-two"));
+}
+
+fn filter_project() -> TempDir {
     let dir = TempDir::new().unwrap();
     write_file(
         dir.path(),
@@ -257,26 +284,48 @@ fn cli_pack_suggest_rejects_v1_and_supports_target_file_and_interface_filter() {
         "# Keep this header comment\npdus: []\n",
     );
 
+    dir
+}
+
+#[test]
+fn cli_apply_rejects_invalid_can_fd_length_without_writing_any_entities() {
+    let dir = filter_project();
+    let sig = dir.path().join("logical/sig.yaml");
+    fs::write(
+        &sig,
+        fs::read_to_string(&sig).unwrap().replace(
+            "payload_bytes: 4, rate_hz: 50",
+            "payload_bytes: 65, rate_hz: 50",
+        ),
+    )
+    .unwrap();
+    let target = dir.path().join("communication/custom.yaml");
+    let before = fs::read(&target).unwrap();
     let out = arction_cli()
-        .args([
-            "pack",
-            dir.path().to_str().unwrap(),
-            "--suggest",
-            "--interface",
-            "if-one",
-            "--target-file",
-            "communication/custom.yaml",
-            "--apply",
-        ])
+        .arg("pack")
+        .arg(dir.path())
+        .args(["--apply", "--target-file", "communication/custom.yaml"])
         .output()
-        .expect("run filtered pack --apply");
-    assert!(
-        out.status.success(),
-        "filtered pack failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid_can_dlc"));
+    assert_eq!(fs::read(target).unwrap(), before);
+}
+
+#[test]
+fn cli_does_not_claim_unrouted_targets_are_already_packed() {
+    let dir = filter_project();
+    write_file(
+        dir.path(),
+        "physical/networks/nets.yaml",
+        "networks: []\nlinks: []\n",
     );
-    let custom = fs::read_to_string(dir.path().join("communication/custom.yaml")).unwrap();
-    assert!(custom.contains("# Keep this header comment"));
-    assert!(custom.contains("pdu-one"));
-    assert!(!custom.contains("pdu-two"));
+    let out = arction_cli()
+        .arg("pack")
+        .arg(dir.path())
+        .arg("--suggest")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no resolved route"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("No unpacked"));
 }

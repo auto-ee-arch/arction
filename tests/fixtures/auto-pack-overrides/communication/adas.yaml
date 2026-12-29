@@ -1,0 +1,33 @@
+pdus:
+  - id: pdu-camera-video
+    name: Front Camera Encoded Video
+    length_kind: variable
+    max_length_bytes: 2097152
+    mappings:
+      - interface: if-front-camera-stream
+        start_bit: 0
+        byte_order: big_endian
+  - id: pdu-front-radar
+    name: Front Radar
+    length_kind: fixed
+    length_bytes: 64
+    mappings:
+      - interface: if-front-radar-tracks
+        start_bit: 0
+        byte_order: little_endian
+  - id: pdu-rear-radar
+    name: Rear Radar
+    length_kind: fixed
+    length_bytes: 64
+    mappings:
+      - interface: if-rear-radar-tracks
+        start_bit: 0
+        byte_order: little_endian
+  - id: pdu-motion-request
+    name: Motion Request
+    length_kind: fixed
+    length_bytes: 48
+    mappings:
+      - interface: if-motion-request
+        start_bit: 0
+        byte_order: little_endian

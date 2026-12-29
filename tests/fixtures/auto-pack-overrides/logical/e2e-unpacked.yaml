@@ -1,0 +1,52 @@
+interfaces:
+  - id: if-e2e-canfd
+    name: E2E CAN-FD Wheel Speed
+    kind: signal
+    domain: domain-adas
+    producer: fn-front-radar-acq
+    consumers: [fn-front-zone-io]
+    payload_bytes: 6
+    rate_hz: 100
+    data_elements:
+      - id: de-e2e-fl
+        name: Wheel Speed FL
+        type: uint
+        length_bits: 16
+      - id: de-e2e-fr
+        name: Wheel Speed FR
+        type: uint
+        length_bits: 16
+  - id: if-e2e-lin
+    name: E2E LIN Latch Status
+    kind: signal
+    domain: domain-body
+    producer: fn-latch-drive
+    consumers: [fn-rear-access-ctrl]
+    payload_bytes: 2
+    rate_hz: 20
+  - id: if-e2e-udp
+    name: E2E Camera Telemetry UDP
+    kind: signal
+    domain: domain-adas
+    producer: fn-camera-capture
+    consumers: [fn-perception]
+    payload_bytes: 32
+    rate_hz: 50
+    vlan_id: 10
+  - id: if-e2e-service
+    name: E2E Cockpit Audio Service
+    kind: service
+    domain: domain-cockpit
+    producer: fn-cluster-hmi
+    consumers: [fn-display-render]
+    avg_mbps: 4.0
+    peak_mbps: 8.0
+    vlan_id: 20
+  - id: if-e2e-intra
+    name: E2E Intra CCU Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-perception
+    consumers: [fn-sensor-fusion]
+    payload_bytes: 8
+    rate_hz: 50

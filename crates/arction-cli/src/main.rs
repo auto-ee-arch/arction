@@ -311,7 +311,7 @@ fn run_pack(
                 for msg in &plan.conflict_messages {
                     eprintln!("WARNING: {msg}");
                 }
-                if plan.draft_yaml.is_empty() {
+                if plan.draft_yaml.is_empty() && !plan.has_conflicts {
                     println!("# No unpacked cross-Node Interfaces found.");
                 } else {
                     print!("{}", plan.draft_yaml);

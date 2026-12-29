@@ -1947,150 +1947,27 @@ frames:
     }
   });
 
-  it("verifies CLI pack --suggest and Desktop Auto-pack assistant against a temporary copy of ee-arch-example3", async () => {
+  const overrides = path.join(workspaceRoot, "tests/fixtures/auto-pack-overrides");
+  const examples = [{ source: "pinned fixture", externalDir: "" }];
+  if (process.env.ARCTION_EXAMPLE3_DIR) {
+    examples.push({ source: "external checkout", externalDir: process.env.ARCTION_EXAMPLE3_DIR });
+  }
+  it.each(examples)("verifies CLI pack --suggest and Desktop Auto-pack against ee-arch-example3 ($source)", async ({ externalDir }) => {
     const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-autopack-e2e-"));
     const bridge = startIpcBridge();
     let server: StaticServer | null = null;
 
     try {
-      const candidateExample3 =
-        process.env.ARCTION_EXAMPLE3_DIR ??
-        path.resolve(workspaceRoot, "../ee-arch-example3");
-      const hasExample3 = fs.existsSync(path.join(candidateExample3, "arction.yaml"));
-
-      if (hasExample3) {
-        for (const entry of fs.readdirSync(candidateExample3, { withFileTypes: true })) {
-          if (entry.name === ".git") continue;
-          const srcPath = path.join(candidateExample3, entry.name);
-          const dstPath = path.join(tmpRepo, entry.name);
-          if (entry.isDirectory()) {
-            copyDirRecursive(srcPath, dstPath);
-          } else {
-            fs.copyFileSync(srcPath, dstPath);
-          }
-        }
+      if (externalDir) {
+        fs.cpSync(externalDir, tmpRepo, {
+          recursive: true,
+          filter: (src) => path.basename(src) !== ".git",
+        });
+        fs.copyFileSync(path.join(overrides, "logical/e2e-unpacked.yaml"), path.join(tmpRepo, "logical/e2e-unpacked.yaml"));
       } else {
-        // CI fallback when sibling ee-arch-example3 checkout is absent: use zonal-vehicle + LIN bus + default unpacked_interface: error
         copyDirRecursive(zonalVehicle, tmpRepo);
-        writeProjectFile(
-          tmpRepo,
-          "arction.yaml",
-          fs
-            .readFileSync(path.join(tmpRepo, "arction.yaml"), "utf-8")
-            .replace(/rules:\s*\n\s*unpacked_interface:\s*off\s*/m, ""),
-        );
-        writeProjectFile(
-          tmpRepo,
-          "physical/nodes/latch.yaml",
-          `nodes:
-  - id: node-latch
-    name: Tailgate Latch
-    kind: actuator
-    domain: domain-body
-`,
-        );
-        writeProjectFile(
-          tmpRepo,
-          "physical/networks/latch.yaml",
-          `networks:
-  - id: net-lin-latch
-    name: Tailgate LIN
-    technology: lin
-    topology: bus
-    max_bandwidth_mbps: 0.0192
-    domain: domain-body
-links:
-  - id: link-lin-master
-    name: Tailgate LIN Master
-    from_node: node-rear-body-module
-    network: net-lin-latch
-    domain: domain-body
-  - id: link-lin-latch
-    name: Latch LIN Tap
-    from_node: node-latch
-    network: net-lin-latch
-    domain: domain-body
-`,
-        );
-        writeProjectFile(
-          tmpRepo,
-          "logical/latch.yaml",
-          `functions:
-  - id: fn-latch-drive
-    name: Latch Actuator
-    domain: domain-body
-`,
-        );
-        writeProjectFile(
-          tmpRepo,
-          "allocations/latch.yaml",
-          `function_allocations:
-  - id: alloc-latch-drive
-    function: fn-latch-drive
-    node: node-latch
-    domain: domain-body
-`,
-        );
+        copyDirRecursive(overrides, tmpRepo);
       }
-
-      // Add 4 newly unpacked cross-Node Interfaces (CAN-FD, LIN, UDP, Service) + 1 intra-Node Signal.
-      writeProjectFile(
-        tmpRepo,
-        "logical/e2e-unpacked.yaml",
-        `interfaces:
-  - id: if-e2e-canfd
-    name: E2E CAN-FD Wheel Speed
-    kind: signal
-    domain: domain-adas
-    producer: fn-front-radar-acq
-    consumers: [fn-front-zone-io]
-    payload_bytes: 6
-    rate_hz: 100
-    data_elements:
-      - id: de-e2e-fl
-        name: Wheel Speed FL
-        type: uint
-        length_bits: 16
-      - id: de-e2e-fr
-        name: Wheel Speed FR
-        type: uint
-        length_bits: 16
-  - id: if-e2e-lin
-    name: E2E LIN Latch Status
-    kind: signal
-    domain: domain-body
-    producer: fn-latch-drive
-    consumers: [fn-rear-access-ctrl]
-    payload_bytes: 2
-    rate_hz: 20
-  - id: if-e2e-udp
-    name: E2E Camera Telemetry UDP
-    kind: signal
-    domain: domain-adas
-    producer: fn-camera-capture
-    consumers: [fn-perception]
-    payload_bytes: 32
-    rate_hz: 50
-    vlan_id: 10
-  - id: if-e2e-service
-    name: E2E Cockpit Audio Service
-    kind: service
-    domain: domain-cockpit
-    producer: fn-cluster-hmi
-    consumers: [fn-display-render]
-    avg_mbps: 4.0
-    peak_mbps: 8.0
-    vlan_id: 20
-  - id: if-e2e-intra
-    name: E2E Intra CCU Signal
-    kind: signal
-    domain: domain-adas
-    producer: fn-perception
-    consumers: [fn-sensor-fusion]
-    payload_bytes: 8
-    rate_hz: 50
-`,
-      );
       // Pre-seed communication/auto-pack.yaml with a comment to prove comment-preserving atomic write.
       writeProjectFile(
         tmpRepo,
@@ -2103,6 +1980,10 @@ links:
       const cliDraft = execFileSync(cliBin, ["pack", tmpRepo, "--suggest"], {
         encoding: "utf-8",
       });
+      const preview = JSON.parse(
+        execFileSync(cliBin, ["pack", tmpRepo, "--suggest", "--format", "json"], { encoding: "utf-8" }),
+      ) as { conflict_messages: string[] };
+      expect(preview.conflict_messages).toEqual([]);
       expect(cliDraft).toContain("pdu-e2e-canfd");
       expect(cliDraft).toContain("frame-e2e-lin");
       expect(cliDraft).toContain("sock-e2e-udp");
@@ -2175,12 +2056,10 @@ links:
       expect(writtenYaml).toContain("pdu-e2e-canfd");
       expect(writtenYaml).toContain("sb-e2e-service-someip");
 
-      if (hasExample3) {
-        const checkAfter = JSON.parse(
-          execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
-        ) as { summary: { errors: number } };
-        expect(checkAfter.summary.errors).toBe(0);
-      }
+      const checkAfter = JSON.parse(
+        execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
+      ) as { summary: { errors: number } };
+      expect(checkAfter.summary.errors).toBe(0);
 
       session.assertCleanOffline();
       await context.close();

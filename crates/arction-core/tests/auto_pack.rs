@@ -1246,3 +1246,219 @@ function_allocations:
     assert_eq!(plan.skipped[0].interface_id, "if-island-svc");
     assert!(plan.entities.is_empty());
 }
+
+fn two_node_project(network: &str, links: &str, payload: u64, hz: u32) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_can_fixture(root, 2);
+    fs::remove_file(root.join("communication/existing.yaml")).unwrap();
+    write_file(
+        root,
+        "physical/networks/buses.yaml",
+        &format!("{network}\nlinks:\n{links}\n"),
+    );
+    let logical = fs::read_to_string(root.join("logical/signals.yaml")).unwrap();
+    write_file(
+        root,
+        "logical/signals.yaml",
+        &format!(
+            "{}interfaces:
+  - id: if-test
+    name: Measurement
+    kind: signal
+    domain: domain-adas
+    producer: fn-sensor
+    consumers: [fn-zcu-a]
+    payload_bytes: {payload}
+    rate_hz: {hz}
+",
+            logical.split_once("interfaces:").unwrap().0
+        ),
+    );
+    dir
+}
+
+const DIRECT_LINK: &str = "  - {id: link-direct, name: Direct, ethernet: {}, from_node: node-sensor, to_node: node-zcu, max_bandwidth_mbps: 1000, domain: domain-adas}";
+
+#[test]
+fn independent_ethernet_link_can_be_previewed_again_after_apply() {
+    let dir = two_node_project("", DIRECT_LINK, 16, 20);
+    let options = PackOptions::default();
+    let outcome = apply_pack(dir.path(), &options).unwrap();
+    assert!(outcome
+        .created_entities
+        .iter()
+        .any(|e| e.kind == EntityKind::SocketConnection));
+    let again = suggest_pack(dir.path(), &options).unwrap();
+    assert!(again.entities.is_empty() && again.file_patches.is_empty() && !again.has_conflicts);
+}
+
+#[test]
+fn preview_reports_new_budget_errors_on_existing_networks() {
+    let dir = TempDir::new().unwrap();
+    copy_dir_recursive(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/zonal-vehicle"),
+        dir.path(),
+    );
+    assert_eq!(check_project(dir.path()).summary.errors, 0);
+    let options = PackOptions::default();
+    let plan = suggest_pack(dir.path(), &options).unwrap();
+    assert!(
+        plan.has_conflicts
+            && plan
+                .conflict_messages
+                .iter()
+                .any(|m| m.contains("network_budget_exceeded") && m.contains("net-canfd-front"))
+    );
+    assert!(apply_pack(dir.path(), &options).is_err());
+    assert!(!dir.path().join("communication/auto-pack.yaml").exists());
+}
+
+#[test]
+fn unrouted_signal_does_not_leave_an_orphan_pdu() {
+    let dir = two_node_project("", "  []", 16, 20);
+    let options = PackOptions::default();
+    let plan = suggest_pack(dir.path(), &options).unwrap();
+    assert!(plan.has_conflicts);
+    assert!(plan.entities.is_empty() && plan.file_patches.is_empty());
+    assert!(apply_pack(dir.path(), &options).is_err());
+}
+
+const TAPS: &str =
+    "  - {id: l1, name: Sender, from_node: node-sensor, network: net-test, domain: domain-adas}
+  - {id: l2, name: Receiver, from_node: node-zcu, network: net-test, domain: domain-platform}";
+
+#[test]
+fn incomplete_target_blocks_apply_even_when_unpacked_rule_is_off() {
+    let dir = two_node_project("networks:
+  - {id: net-test, name: CAN, technology: can_fd, topology: bus, max_bandwidth_mbps: 5, domain: domain-adas}", TAPS, 8, 20);
+    let manifest = dir.path().join("arction.yaml");
+    fs::write(
+        &manifest,
+        format!(
+            "{}\nrules: {{unpacked_interface: off}}\n",
+            fs::read_to_string(&manifest).unwrap()
+        ),
+    )
+    .unwrap();
+    write_file(
+        dir.path(),
+        "communication/existing.yaml",
+        "pdus:
+  - id: pdu-existing
+    name: Variable
+    length_kind: variable
+    max_length_bytes: 64
+    mappings: [{interface: if-test, start_bit: 0, byte_order: little_endian}]
+",
+    );
+    let options = PackOptions::default();
+    let plan = suggest_pack(dir.path(), &options).unwrap();
+    assert_eq!(plan.remaining_unpacked.len(), 1);
+    assert!(plan.has_conflicts && plan.conflict_messages.iter().any(|m| m.contains("if-test")));
+    assert!(apply_pack(dir.path(), &options).is_err());
+}
+
+#[test]
+fn vlan_pool_exhaustion_never_reuses_another_nodes_unicast_ip() {
+    for subnet in ["10.10.0.1/32", "10.10.0.0/31", "10.10.0.0/30"] {
+        let dir = TempDir::new().unwrap();
+        write_ethernet_gateway_fixture(dir.path());
+        let net = dir.path().join("physical/networks/nets.yaml");
+        fs::write(
+            &net,
+            fs::read_to_string(&net)
+                .unwrap()
+                .replace("10.10.0.0/24", subnet),
+        )
+        .unwrap();
+        let sockets = dir.path().join("communication/existing.yaml");
+        let text = fs::read_to_string(&sockets).unwrap();
+        if subnet.ends_with("/32") {
+            fs::remove_file(sockets).unwrap();
+        } else {
+            let other = if subnet.ends_with("/31") {
+                "10.10.0.0"
+            } else {
+                "10.10.0.2"
+            };
+            fs::write(
+                sockets,
+                text.replace("10.10.0.20", other)
+                    .replace("10.10.0.10", "10.10.0.1"),
+            )
+            .unwrap();
+        }
+        let options = PackOptions {
+            interface_ids: Some(vec!["if-cam-media".into()]),
+            target_file: None,
+        };
+        let plan = suggest_pack(dir.path(), &options).unwrap();
+        assert!(
+            plan.conflict_messages
+                .iter()
+                .any(|m| m.contains("ip_pool_exhausted")),
+            "{subnet}: {:?}",
+            plan.conflict_messages
+        );
+        assert!(!plan.draft_yaml.contains("socket_connections"));
+        assert!(apply_pack(dir.path(), &options).is_err());
+    }
+}
+
+const SHARED_ETH: &str = "networks:
+  - {id: net-test, name: Ethernet, technology: automotive_ethernet_10g, topology: switched, max_bandwidth_mbps: 10000, domain: domain-adas}";
+
+#[test]
+fn no_subnet_fallback_exhaustion_is_a_conflict() {
+    let dir = two_node_project(SHARED_ETH, TAPS, 16, 20);
+    let mut nodes = String::from("nodes:\n");
+    let mut links = String::from("links:\n");
+    let mut functions = String::from("functions:\n");
+    let mut allocations = String::from("function_allocations:\n");
+    let mut consumers = Vec::new();
+    // The local fallback range contains 245 addresses, including the provider.
+    for n in 1..=245 {
+        nodes.push_str(&format!(
+            "  - {{id: node-{n}, name: N{n}, kind: ecu, domain: domain-adas}}\n"
+        ));
+        links.push_str(&format!("  - {{id: link-{n}, name: L{n}, from_node: node-{n}, network: net-test, domain: domain-adas}}\n"));
+        functions.push_str(&format!(
+            "  - {{id: fn-{n}, name: F{n}, domain: domain-adas}}\n"
+        ));
+        allocations.push_str(&format!(
+            "  - {{id: a-{n}, function: fn-{n}, node: node-{n}, domain: domain-adas}}\n"
+        ));
+        consumers.push(format!("fn-{n}"));
+    }
+    write_file(dir.path(), "physical/nodes/extra.yaml", &nodes);
+    write_file(dir.path(), "physical/networks/extra.yaml", &links);
+    write_file(dir.path(), "allocations/extra.yaml", &allocations);
+    functions.push_str(&format!("interfaces:\n  - {{id: if-many, name: Broadcast, kind: service, domain: domain-adas, producer: fn-sensor, consumers: [{}], avg_mbps: 1.0, peak_mbps: 2.0}}\n", consumers.join(", ")));
+    write_file(dir.path(), "logical/extra.yaml", &functions);
+    let plan = suggest_pack(
+        dir.path(),
+        &PackOptions {
+            interface_ids: Some(vec!["if-many".into()]),
+            target_file: None,
+        },
+    )
+    .unwrap();
+    assert!(plan
+        .conflict_messages
+        .iter()
+        .any(|m| m.contains("ip_pool_exhausted")));
+    assert!(plan.entities.is_empty());
+}
+
+#[test]
+fn independent_link_with_no_matching_vlan_catalog_does_not_panic() {
+    let dir = two_node_project("", DIRECT_LINK, 16, 20);
+    let inputs = dir.path().join("logical/signals.yaml");
+    let mut signal = fs::read_to_string(&inputs).unwrap();
+    signal.push_str("    vlan_id: 999\n");
+    fs::write(&inputs, signal).unwrap();
+    let plan = suggest_pack(dir.path(), &PackOptions::default()).unwrap();
+    assert_eq!(plan.ordered_interface_ids, vec!["if-test"]);
+    assert!(!dir.path().join("communication/auto-pack.yaml").exists());
+}

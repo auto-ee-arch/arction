@@ -95,10 +95,17 @@ export interface PowerBudgetConfigInput {
   modes?: Record<string, ThresholdConfigInput>;
 }
 
+export interface ReprogrammingBudgetConfigInput {
+  efficiency?: number | null;
+  warning_pct?: number | null;
+  error_pct?: number | null;
+}
+
 export interface BudgetConfigInput {
   network?: ThresholdConfigInput;
   power?: PowerBudgetConfigInput;
   compute?: ThresholdConfigInput;
+  reprogramming?: ReprogrammingBudgetConfigInput;
 }
 
 export interface InitTeamInput {
@@ -331,7 +338,14 @@ type NetworkMetric = "avg_mbps" | "peak_mbps" | "max_bandwidth_mbps"
   | "avg_utilization_pct" | "peak_utilization_pct";
 type PowerMetric = "power_w" | "current_a" | "max_power_w" | "max_current_a" | "utilization_pct";
 type ComputeMetric = "demand" | "capacity" | "utilization_pct";
-export type BudgetMetric = NetworkMetric | PowerMetric | ComputeMetric;
+type ReprogrammingMetric =
+  | "image_mb"
+  | "max_time_min"
+  | "efficiency"
+  | "bottleneck_mbps"
+  | "estimated_time_min"
+  | "utilization_pct";
+export type BudgetMetric = NetworkMetric | PowerMetric | ComputeMetric | ReprogrammingMetric;
 
 export type Measurements<M extends BudgetMetric> =
   Record<`before_${M}` | `after_${M}`, number | null>
@@ -360,6 +374,11 @@ type ComputeDelta = BudgetStatus & Measurements<ComputeMetric> & {
   node_id: string;
   partition_id?: string;
   dimension: keyof ComputeResources;
+};
+type ReprogrammingDelta = BudgetStatus & Measurements<ReprogrammingMetric> & {
+  node_id: string;
+  before_bottleneck_id?: string | null;
+  after_bottleneck_id?: string | null;
 };
 
 export type ImpactCategory =
@@ -393,7 +412,12 @@ export interface DiffReport {
     head_file?: string;
     field_changes?: { field: string; before: unknown; after: unknown }[];
   })[];
-  budgets: { network: NetworkDelta[]; power: PowerDelta[]; compute: ComputeDelta[] };
+  budgets: {
+    network: NetworkDelta[];
+    power: PowerDelta[];
+    compute: ComputeDelta[];
+    reprogramming?: ReprogrammingDelta[];
+  };
   direct_changes: (Team & { changes: EntityChange[] })[];
   impacted_teams: (Team & {
     reasons: {
@@ -451,6 +475,9 @@ export interface DesktopBackend {
     relPath: string,
     content: string,
   ): Promise<ProjectFileWriteResponse>;
+  updateReprogrammingBudgetConfig(
+    config: ReprogrammingBudgetConfigInput,
+  ): Promise<DesktopProjectSnapshot>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -667,6 +694,14 @@ export function createTauriBackend(): DesktopBackend {
         relPath,
         content,
       });
+    },
+
+    async updateReprogrammingBudgetConfig(config) {
+      assertTauriRuntime();
+      return invoke<DesktopProjectSnapshot>(
+        "update_reprogramming_budget_config",
+        { config },
+      );
     },
   };
 }

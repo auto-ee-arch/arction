@@ -1,11 +1,11 @@
 use super::{
     normalize_zero, opt_f64_changed, union_keys, BudgetDeltas, BudgetStateChange,
     ComputeBudgetDelta, ComputeResourceKind, NetworkBudgetDelta, NetworkResourceKind,
-    PowerBudgetDelta, PowerResourceKind,
+    PowerBudgetDelta, PowerResourceKind, ReprogrammingBudgetDelta,
 };
 use crate::problems::{
     BandwidthUtilization, BudgetReport, ComputeBudgetReport, ComputeDimensionUtilization,
-    NetworkBudgetReport, PowerBudgetReport, PowerModeUtilization,
+    NetworkBudgetReport, PowerBudgetReport, PowerModeUtilization, ReprogrammingBudgetReport,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +14,7 @@ pub(super) fn diff_budgets(base: &BudgetReport, head: &BudgetReport) -> BudgetDe
         network: diff_network_budgets(&base.network, &head.network),
         power: diff_power_budgets(&base.power, &head.power),
         compute: diff_compute_budgets(&base.compute, &head.compute),
+        reprogramming: diff_reprogramming_budgets(&base.reprogramming, &head.reprogramming),
     }
 }
 
@@ -348,4 +349,79 @@ fn diff_compute_dimensions(
             state_change: BudgetStateChange::classify(before_status, after_status),
         });
     }
+}
+
+fn diff_reprogramming_budgets(
+    base: &ReprogrammingBudgetReport,
+    head: &ReprogrammingBudgetReport,
+) -> Vec<ReprogrammingBudgetDelta> {
+    let mut out = Vec::new();
+
+    for node_id in union_keys(Some(&base.nodes), Some(&head.nodes)) {
+        let b = base.nodes.get(node_id);
+        let h = head.nodes.get(node_id);
+
+        let before_image_mb = b.map(|u| u.image_mb);
+        let after_image_mb = h.map(|u| u.image_mb);
+        let before_max_time_min = b.map(|u| u.max_time_min);
+        let after_max_time_min = h.map(|u| u.max_time_min);
+        let before_efficiency = b.map(|u| u.efficiency);
+        let after_efficiency = h.map(|u| u.efficiency);
+        let before_bottleneck_id = b.and_then(|u| u.bottleneck_id.clone());
+        let after_bottleneck_id = h.and_then(|u| u.bottleneck_id.clone());
+        let before_bottleneck_mbps = b.and_then(|u| u.bottleneck_mbps);
+        let after_bottleneck_mbps = h.and_then(|u| u.bottleneck_mbps);
+        let before_est = b.and_then(|u| u.estimated_time_min);
+        let after_est = h.and_then(|u| u.estimated_time_min);
+        let before_pct = b.and_then(|u| u.utilization_pct);
+        let after_pct = h.and_then(|u| u.utilization_pct);
+        let before_status = b.map(|u| u.status);
+        let after_status = h.map(|u| u.status);
+
+        let changed = b.is_none()
+            || h.is_none()
+            || opt_f64_changed(before_image_mb, after_image_mb)
+            || opt_f64_changed(before_max_time_min, after_max_time_min)
+            || opt_f64_changed(before_efficiency, after_efficiency)
+            || before_bottleneck_id != after_bottleneck_id
+            || opt_f64_changed(before_bottleneck_mbps, after_bottleneck_mbps)
+            || opt_f64_changed(before_est, after_est)
+            || opt_f64_changed(before_pct, after_pct)
+            || before_status != after_status;
+
+        if !changed {
+            continue;
+        }
+
+        out.push(ReprogrammingBudgetDelta {
+            node_id: node_id.to_string(),
+            before_image_mb,
+            after_image_mb,
+            before_max_time_min,
+            after_max_time_min,
+            before_efficiency,
+            after_efficiency,
+            before_bottleneck_id,
+            after_bottleneck_id,
+            before_bottleneck_mbps,
+            after_bottleneck_mbps,
+            before_estimated_time_min: before_est,
+            after_estimated_time_min: after_est,
+            delta_estimated_time_min: opt_quantity_delta(
+                b.is_some(),
+                h.is_some(),
+                before_est,
+                after_est,
+            ),
+            before_utilization_pct: before_pct,
+            after_utilization_pct: after_pct,
+            delta_utilization_pct: opt_utilization_delta(before_pct, after_pct),
+            before_status,
+            after_status,
+            state_change: BudgetStateChange::classify(before_status, after_status),
+        });
+    }
+
+    out.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+    out
 }

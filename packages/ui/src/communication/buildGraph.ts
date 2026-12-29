@@ -23,6 +23,7 @@ import {
   type NodeEntity,
   type PagesModelBundle,
 } from "../types";
+import type { DiagnosticOverlayHighlight } from "./diagnosticOverlay";
 import type { TopologyPathHighlight } from "../vlan";
 import { resolveNodePorts } from "./ports";
 import {
@@ -880,8 +881,10 @@ function buildHardwareFlowNodes(
 
     const owner = ownerById.get(node.id);
     const computeUtil = bundle.budgets.compute.nodes[node.id];
+    const reprogUtil = bundle.budgets.reprogramming?.nodes[node.id];
     const status: CheckStatus = worstStatus(
       computeUtil?.status,
+      reprogUtil?.status,
       getProblemStatus(bundle, node.id),
     );
     const hostedSwitchIds = integratedSwitchesByHost.get(node.id) ?? [];
@@ -1026,12 +1029,14 @@ export function applyCommunicationHighlights(
   selectedEntityId?: string | null,
   traceChain?: TraceabilityChain | null,
   pathHighlight?: TopologyPathHighlight,
+  diagnosticOverlay?: DiagnosticOverlayHighlight,
 ): CommunicationGraphLayout {
-  const trimmedQuery = pathHighlight ? "" : query.trim();
+  const effectiveHighlight = diagnosticOverlay ?? pathHighlight;
+  const trimmedQuery = effectiveHighlight ? "" : query.trim();
 
   const nodes = layout.nodes.map((node) => {
-    const traceRole = pathHighlight
-      ? pathHighlight.nodes.has(node.id) ? "related" : "dimmed"
+    const traceRole = effectiveHighlight
+      ? effectiveHighlight.nodes.has(node.id) ? "related" : "dimmed"
       : getEntityTraceRole(node.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const portSearchTokens = (node.data.ports ?? []).flatMap((p) => [
@@ -1056,27 +1061,31 @@ export function applyCommunicationHighlights(
         ],
         trimmedQuery,
       );
+    const nextDiagOverlay = diagnosticOverlay?.nodeOverlays.get(node.id);
     if (
-      !pathHighlight && node.data.isHighlighted === isHighlighted &&
+      !effectiveHighlight &&
+      !node.data.diagnosticOverlay &&
+      node.data.isHighlighted === isHighlighted &&
       node.data.traceRole === traceRole
     ) {
       return node;
     }
     const markPorts = (ports?: DisplayPort[]) => ports?.map(port => ({
       ...port,
-      highlighted: !!pathHighlight?.ports.get(node.id)?.has(port.id) ||
-        port.connectedLinkIds.some(id => pathHighlight?.links.has(id)),
+      highlighted: !!effectiveHighlight?.ports.get(node.id)?.has(port.id) ||
+        port.connectedLinkIds.some(id => effectiveHighlight?.links.has(id)),
     }));
     return {
       ...node,
       data: {
         ...node.data,
-        ...(pathHighlight && {
+        ...(effectiveHighlight && {
           ports: markPorts(node.data.ports),
           hostPorts: markPorts(node.data.hostPorts),
           externalSidePorts: markPorts(node.data.externalSidePorts),
           busPorts: markPorts(node.data.busPorts),
         }),
+        diagnosticOverlay: nextDiagOverlay,
         isHighlighted,
         traceRole,
       },
@@ -1087,8 +1096,8 @@ export function applyCommunicationHighlights(
     const data = edge.data;
     const status: CheckStatus = data?.status ?? "ok";
     const linkKind: CommunicationLinkKind = data?.linkKind ?? "switched_p2p";
-    const traceRole = pathHighlight
-      ? pathHighlight.links.has(edge.id) ? "related" : "dimmed"
+    const traceRole = effectiveHighlight
+      ? effectiveHighlight.links.has(edge.id) ? "related" : "dimmed"
       : getEntityTraceRole(edge.id, traceChain);
     const isTraceActive = isActiveTraceRole(traceRole);
     const isSearchMatch = matchesSearchText(
@@ -1107,16 +1116,25 @@ export function applyCommunicationHighlights(
       trimmedQuery,
     );
     const isHighlighted = selectedEntityId === edge.id || isTraceActive || isSearchMatch;
+    const diagLinkStatus = diagnosticOverlay?.linkStatuses.get(edge.id);
     const baseStroke = baseEdgeStrokeColor(status, linkKind);
-    const stroke = isTraceActive
-      ? traceStrokeColor(traceRole, baseStroke)
-      : isHighlighted
-        ? "#38bdf8"
-        : baseStroke;
+    const stroke =
+      diagnosticOverlay && diagLinkStatus
+        ? diagLinkStatus === "error"
+          ? "#ef4444"
+          : diagLinkStatus === "warning"
+            ? "#f59e0b"
+            : "#a855f7"
+        : isTraceActive
+          ? traceStrokeColor(traceRole, baseStroke)
+          : isHighlighted
+            ? "#38bdf8"
+            : baseStroke;
 
     const classNames = [
       isHighlighted ? "arction-rf-edge--highlighted" : "",
       traceRole !== "none" ? `arction-rf-edge--trace-${traceRole}` : "",
+      diagnosticOverlay && diagLinkStatus ? "arction-rf-edge--diagnostic" : "",
     ]
       .filter(Boolean)
       .join(" ");

@@ -2,6 +2,7 @@ import type { Edge, Node } from "@xyflow/react";
 import { bandwidthRow, formatBandwidthLimit, formatPct } from "../format";
 import type { RoutePoint } from "../orthogonalRouting";
 import type { TraceRole } from "../traceability";
+import type { DiagnosticNodeOverlay } from "./diagnosticOverlay";
 import type {
   CheckStatus,
   LinkEntity,
@@ -89,6 +90,7 @@ export interface CommunicationNodeData extends Record<string, unknown> {
   isContext: boolean;
   isHighlighted: boolean;
   traceRole: TraceRole;
+  diagnosticOverlay?: DiagnosticNodeOverlay;
   layoutSource: "auto" | "override";
   layoutX: number;
   layoutY: number;

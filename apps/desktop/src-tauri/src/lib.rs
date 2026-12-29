@@ -679,6 +679,17 @@ mod commands {
     }
 
     #[tauri::command]
+    pub async fn update_reprogramming_budget_config(
+        config: arction_core::model::ReprogrammingBudgetConfig,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<DesktopProjectSnapshot, DesktopCommandError> {
+        run_project_write(state, move |project_path, tracker| {
+            authoring::update_reprogramming_budget_config(project_path, &config, Some(tracker))
+        })
+        .await
+    }
+
+    #[tauri::command]
     pub async fn write_project_file(
         rel_path: String,
         content: String,
@@ -718,6 +729,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::reset_view_layout,
         commands::read_project_file,
         commands::write_project_file,
+        commands::update_reprogramming_budget_config,
     ])
 }
 

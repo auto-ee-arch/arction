@@ -175,11 +175,73 @@ pub struct ComputeBudgetReport {
     pub nodes: BTreeMap<String, ComputeNodeUtilization>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReprogrammingBottleneckKind {
+    Network,
+    Link,
+}
+
+impl ReprogrammingBottleneckKind {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Network => "Network",
+            Self::Link => "Link",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ReprogrammingNodeBudget {
+    pub node_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tester_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_id: Option<String>,
+    pub image_mb: f64,
+    pub max_time_min: f64,
+    pub efficiency: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottleneck_kind: Option<ReprogrammingBottleneckKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottleneck_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottleneck_mbps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_time_min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utilization_pct: Option<f64>,
+    pub status: CheckStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ReprogrammingBudgetReport {
+    pub efficiency: f64,
+    pub warning_pct: f64,
+    pub error_pct: f64,
+    pub nodes: BTreeMap<String, ReprogrammingNodeBudget>,
+}
+
+impl Default for ReprogrammingBudgetReport {
+    fn default() -> Self {
+        Self {
+            efficiency: crate::model::DEFAULT_REPROGRAMMING_EFFICIENCY,
+            warning_pct: crate::model::DEFAULT_REPROGRAMMING_WARNING_PCT,
+            error_pct: crate::model::DEFAULT_REPROGRAMMING_ERROR_PCT,
+            nodes: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct BudgetReport {
     pub network: NetworkBudgetReport,
     pub power: PowerBudgetReport,
     pub compute: ComputeBudgetReport,
+    #[serde(default)]
+    pub reprogramming: ReprogrammingBudgetReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

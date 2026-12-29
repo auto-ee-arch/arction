@@ -82,6 +82,7 @@ export interface ArctionShellProps {
   renderViewToolbarActions?: (view: ArctionViewId) => ReactNode;
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   renderProblemAction?: (problem: Problem) => ReactNode;
+  renderReprogrammingAction?: () => ReactNode;
   onSaveNodeLayouts?: (
     view: ArctionViewId,
     updates: Record<string, NodeLayout>,
@@ -111,6 +112,7 @@ export function ArctionShell({
   renderViewToolbarActions,
   renderInspectorAuthoring,
   renderProblemAction,
+  renderReprogrammingAction,
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
@@ -518,6 +520,7 @@ export function ArctionShell({
               }}
               model={model}
               renderProblemAction={mode === "desktop" ? renderProblemAction : undefined}
+              renderReprogrammingAction={mode === "desktop" ? renderReprogrammingAction : undefined}
               powerMode={activePowerMode}
               onPowerModeChange={handlePowerModeChange}
               problemsScrollRequest={revealProblemsRequest}

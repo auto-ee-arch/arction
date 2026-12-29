@@ -1645,4 +1645,123 @@ mkdir -p "${runnerTemp}/arction-cli-bin"
       fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("renders Reprogramming Budget deltas and status transitions in pr-review.yml sticky comments", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pr-reprog-"));
+    const repoDir = path.join(tmpDir, "repo");
+    const outDir = path.join(tmpDir, "out");
+    fs.mkdirSync(repoDir, { recursive: true });
+    try {
+      writeProjectFile(
+        repoDir,
+        "arction.yaml",
+        `schema_version: 2\nproject:\n  id: reprog-pr\n  name: Reprogramming PR Demo\nbudgets:\n  reprogramming:\n    efficiency: 0.5\n    warning_pct: 80.0\n    error_pct: 100.0\n`,
+      );
+      writeProjectFile(
+        repoDir,
+        "teams.yaml",
+        `teams:\n  - {id: team-platform, name: Platform, github_team: "@auto-ee/platform"}\n  - {id: team-powertrain, name: Powertrain, github_team: "@auto-ee/powertrain"}\ndomains:\n  - {id: domain-platform, name: Platform, default_owner: team-platform}\n  - {id: domain-powertrain, name: Powertrain, default_owner: team-powertrain}\n`,
+      );
+      writeProjectFile(repoDir, "logical/empty.yaml", "functions: []\ninterfaces: []\n");
+      writeProjectFile(repoDir, "communication/comm.yaml", "pdus: []\n");
+      writeProjectFile(
+        repoDir,
+        "physical/nodes/nodes.yaml",
+        `nodes:
+  - id: node-tester
+    name: Tester
+    kind: ecu
+    domain: domain-platform
+    diagnostics:
+      role: tester
+      doip: {logical_address: 0x0E00}
+  - id: node-inverter
+    name: Traction Inverter
+    kind: ecu
+    domain: domain-powertrain
+    diagnostics:
+      role: node
+      cantp: {physical_request_id: 0x720, response_id: 0x728}
+      reprogramming:
+        image_mb: 15.0
+        max_time_min: 2.0
+`,
+      );
+      writeProjectFile(
+        repoDir,
+        "physical/networks/nets.yaml",
+        `networks:
+  - id: net-canfd
+    name: CAN-FD Bus
+    technology: can_fd
+    can_fd: {arbitration_bitrate_kbps: 500, data_bitrate_kbps: 5000}
+    topology: bus
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+links:
+  - {id: link-tester-can, name: Tester CAN Tap, from_node: node-tester, network: net-canfd, domain: domain-platform}
+  - {id: link-inv-can, name: Inverter CAN Tap, from_node: node-inverter, network: net-canfd, domain: domain-powertrain}
+`,
+      );
+      writeProjectFile(repoDir, "allocations/diag.yaml", "diagnostic_routes: []\n");
+      execFileSync(bin, ["sync-codeowners", repoDir], { encoding: "utf-8" });
+      const baseSha = commitFixtureBaseline(repoDir);
+
+      // Push image_mb from 15.0 (0.8 min, 40% ok) to 33.75 (1.8 min, 90% warning)
+      commitFixtureBranch(repoDir, "feat/reprog-warning", (dir) => {
+        writeProjectFile(
+          dir,
+          "physical/nodes/nodes.yaml",
+          fs
+            .readFileSync(path.join(dir, "physical/nodes/nodes.yaml"), "utf-8")
+            .replace("image_mb: 15.0", "image_mb: 33.75"),
+        );
+      });
+
+      const reusable = loadPrReviewWorkflow();
+      const analysisStep = getReviewStep(reusable, "run-analysis");
+      const publishStep = getReviewStep(reusable, "publish-comment");
+      const gateStep = getReviewStep(reusable, "gate-status");
+
+      const analysis = runBashStep(
+        analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: baseSha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: outDir,
+        },
+        repoDir,
+      );
+      expect(analysis.status, analysis.stderr).toBe(0);
+      expect(analysis.outputs.check_exit_code).toBe("0");
+      expect(analysis.outputs.diff_exit_code).toBe("0");
+
+      const gate = runBashStep(gateStep.run!, gateEnvFromOutputs(analysis.outputs));
+      expect(gate.status, gate.stderr).toBe(0);
+
+      const api = createFakeGithubApi();
+      await runGithubScriptStep(
+        publishStep.with!.script as string,
+        publishEnvFromOutputs(analysis.outputs),
+        api.github,
+        api.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 88, user: { login: "architect" } } },
+        },
+      );
+      expect(api.comments).toHaveLength(1);
+      const body = api.comments[0].body;
+      expect(body).toContain("#### Reprogramming Budgets");
+      expect(body).toContain("`node-inverter`");
+      expect(body).toContain("0.80 → 1.80 (+1.00)");
+      expect(body).toContain("**New Warning**");
+      expect(body).toContain("`reprogramming_budget_warning`");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

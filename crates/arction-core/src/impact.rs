@@ -102,6 +102,7 @@ pub(crate) fn analyze_impact(
     propagate_network_deltas(&ctx, &budgets.network, &mut record);
     propagate_power_deltas(&ctx, &budgets.power, &mut record);
     propagate_compute_deltas(&ctx, &budgets.compute, &mut record);
+    propagate_reprogramming_deltas(&ctx, &budgets.reprogramming, &mut record);
 
     let impacted_teams = reasons_by_team
         .into_iter()
@@ -1902,6 +1903,8 @@ fn format_diagnostics_aspect(entity: &EntityDiff) -> String {
             aspects.insert("CAN-TP IDs");
         } else if f.starts_with("diagnostics.uds") {
             aspects.insert("UDS capability catalog");
+        } else if f.starts_with("diagnostics.reprogramming") {
+            aspects.insert("reprogramming budget settings");
         } else if f == "diagnostics" {
             aspects.insert("diagnostics block");
         }
@@ -1910,5 +1913,41 @@ fn format_diagnostics_aspect(entity: &EntityDiff) -> String {
         "diagnostics configuration".to_string()
     } else {
         aspects.into_iter().collect::<Vec<_>>().join(", ")
+    }
+}
+
+fn propagate_reprogramming_deltas<F>(
+    ctx: &ImpactContext,
+    deltas: &[crate::diff::ReprogrammingBudgetDelta],
+    record: &mut F,
+) where
+    F: FnMut(Option<&str>, ImpactReason),
+{
+    for delta in deltas {
+        let before = delta
+            .before_estimated_time_min
+            .map(|v| format!("{v:.2} min"))
+            .unwrap_or_else(|| "—".to_string());
+        let after = delta
+            .after_estimated_time_min
+            .map(|v| format!("{v:.2} min"))
+            .unwrap_or_else(|| "—".to_string());
+        let via = delta
+            .after_bottleneck_id
+            .clone()
+            .or_else(|| delta.before_bottleneck_id.clone())
+            .unwrap_or_else(|| delta.node_id.clone());
+        record(
+            ctx.owner_of(&delta.node_id),
+            ImpactReason {
+                category: ImpactCategory::Communication,
+                affected_entity_id: delta.node_id.clone(),
+                via_entity_id: via,
+                reason: format!(
+                    "Node '{}' Reprogramming Budget changed ({before} → {after}, status {:?} → {:?})",
+                    delta.node_id, delta.before_status, delta.after_status
+                ),
+            },
+        );
     }
 }

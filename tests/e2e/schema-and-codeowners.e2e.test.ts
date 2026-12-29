@@ -384,7 +384,7 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
         }),
       ).toBe(true);
 
-      // Out-of-scope reprogramming and ECU-internal DID/DTC fields must be rejected
+      // Issue 10 reprogramming is valid on non-tester Nodes, while ECU-internal DID/DTC fields remain rejected
       expect(
         validators["nodes.schema.json"]({
           nodes: [
@@ -395,6 +395,21 @@ describe("arction-cli export-schema & sync-codeowners E2E", () => {
               diagnostics: {
                 role: "node",
                 reprogramming: { image_mb: 10, max_time_min: 5 },
+              },
+            },
+          ],
+        }),
+      ).toBe(true);
+      expect(
+        validators["nodes.schema.json"]({
+          nodes: [
+            {
+              id: "node-did-bad",
+              name: "Bad DID",
+              kind: "ecu",
+              diagnostics: {
+                role: "node",
+                uds: { services: ["0x22"], dids: ["0xF190"] },
               },
             },
           ],
@@ -882,5 +897,89 @@ interface_routes:
       encoding: "utf-8",
     });
     expect(syncCheck.status).toBe(0);
+  });
+
+  it("strictly validates Node.diagnostics.reprogramming and manifest budgets.reprogramming via AJV Draft-07", () => {
+    const schemasDir = path.join(zonalVehicle, ".arction/schemas");
+    const validators = loadValidators(schemasDir);
+
+    // Valid manifest budgets.reprogramming
+    expect(
+      validators["arction.schema.json"]({
+        schema_version: 2,
+        budgets: {
+          reprogramming: { efficiency: 0.5, warning_pct: 80, error_pct: 100 },
+        },
+        rules: {
+          reprogramming_budget_warning: "warning",
+          reprogramming_budget_exceeded: "error",
+        },
+      }),
+    ).toBe(true);
+
+    // Invalid efficiency (0 and > 1) rejected
+    expect(
+      validators["arction.schema.json"]({
+        schema_version: 2,
+        budgets: { reprogramming: { efficiency: 0 } },
+      }),
+    ).toBe(false);
+    expect(
+      validators["arction.schema.json"]({
+        schema_version: 2,
+        budgets: { reprogramming: { efficiency: 1.2 } },
+      }),
+    ).toBe(false);
+
+    // Valid target Node with reprogramming accepted
+    expect(
+      validators["nodes.schema.json"]({
+        nodes: [
+          {
+            id: "node-ecu-target",
+            name: "Target ECU",
+            kind: "ecu",
+            diagnostics: {
+              role: "node",
+              reprogramming: { image_mb: 32, max_time_min: 2.5 },
+            },
+          },
+        ],
+      }),
+    ).toBe(true);
+
+    // Tester Node declaring reprogramming rejected by allOf if/then
+    expect(
+      validators["nodes.schema.json"]({
+        nodes: [
+          {
+            id: "node-tester",
+            name: "OBD-II Tester",
+            kind: "ecu",
+            diagnostics: {
+              role: "tester",
+              reprogramming: { image_mb: 32, max_time_min: 2.5 },
+            },
+          },
+        ],
+      }),
+    ).toBe(false);
+
+    // Non-positive image_mb rejected
+    expect(
+      validators["nodes.schema.json"]({
+        nodes: [
+          {
+            id: "node-ecu-bad",
+            name: "Bad ECU",
+            kind: "ecu",
+            diagnostics: {
+              role: "node",
+              reprogramming: { image_mb: 0, max_time_min: 2.5 },
+            },
+          },
+        ],
+      }),
+    ).toBe(false);
   });
 });

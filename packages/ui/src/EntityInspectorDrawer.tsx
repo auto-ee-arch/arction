@@ -539,6 +539,34 @@ function resolveInspectedEntity(
             value: d.uds.security_levels.join(", "),
           });
         }
+        if (d.reprogramming) {
+          details.push({
+            label: "Reprogramming Target",
+            value: `${d.reprogramming.image_mb} MB · max ${d.reprogramming.max_time_min} min`,
+          });
+        }
+        const reprogBudget = bundle.budgets.reprogramming?.nodes[node.id];
+        if (reprogBudget) {
+          const est =
+            reprogBudget.estimated_time_min != null
+              ? `${reprogBudget.estimated_time_min.toFixed(2)} / ${reprogBudget.max_time_min.toFixed(2)} min (${formatPct(reprogBudget.utilization_pct)})`
+              : `n/a / ${reprogBudget.max_time_min.toFixed(2)} min`;
+          const margin =
+            reprogBudget.margin_min != null
+              ? ` · margin ${reprogBudget.margin_min >= 0 ? "+" : ""}${reprogBudget.margin_min.toFixed(2)} min`
+              : "";
+          const bn = reprogBudget.bottleneck_id
+            ? ` · via ${reprogBudget.bottleneck_id}${
+                reprogBudget.bottleneck_mbps != null
+                  ? ` (${formatBandwidthLimit(reprogBudget.bottleneck_mbps)})`
+                  : ""
+              }`
+            : "";
+          details.push({
+            label: "Reprogramming Budget",
+            value: `${est}${margin}${bn} · eff ${reprogBudget.efficiency}`,
+          });
+        }
         const diagRoutes = (bundle.resolved_diagnostic_routes ?? []).filter(
           (r) => r.target === node.id,
         );
@@ -553,6 +581,7 @@ function resolveInspectedEntity(
         }
       }
 
+      const reprogStatus = bundle.budgets.reprogramming?.nodes[node.id]?.status;
       return {
         id: node.id,
         name: node.name,
@@ -562,7 +591,7 @@ function resolveInspectedEntity(
         owner: resolveEntityOwner(node, bundle),
         sourceFile: node.source_file,
         description: node.description ?? undefined,
-        status: worstStatus(problemStatus, computeUtil?.status),
+        status: worstStatus(problemStatus, computeUtil?.status, reprogStatus),
         details,
         computeDimensions: computeUtil?.dimensions,
       };

@@ -483,6 +483,8 @@ pub(crate) fn check_loaded_project_with_unpacked(
         interface_routes: project.interface_routes.len(),
     };
 
+    let reprogramming_report = diagnostics.reprogramming.clone();
+
     let report = CheckReport::finalize(
         schema_version,
         root_display,
@@ -492,6 +494,7 @@ pub(crate) fn check_loaded_project_with_unpacked(
             network: network_budget.report,
             power: power_budget.report,
             compute: compute_budget.report,
+            reprogramming: reprogramming_report,
         },
         problems,
     );

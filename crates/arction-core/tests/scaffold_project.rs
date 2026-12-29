@@ -289,6 +289,7 @@ fn custom_metadata_teams_domains_power_modes_budgets_and_blank_physical_entities
                 warning_pct: Some(72.0),
                 error_pct: Some(88.0),
             },
+            reprogramming: Default::default(),
         }),
         nodes: Some(vec![Node {
             id: "node-adas-ecu".to_string(),

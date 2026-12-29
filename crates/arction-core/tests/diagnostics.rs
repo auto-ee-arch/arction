@@ -599,8 +599,8 @@ fn exported_schemas_cover_node_diagnostics_and_diagnostic_routes_within_issue_09
     assert!(diag_def["properties"].get("doip").is_some());
     assert!(diag_def["properties"].get("cantp").is_some());
     assert!(diag_def["properties"].get("uds").is_some());
-    // Out-of-scope Issue 10 reprogramming & ECU-internal catalogs must NOT be present.
-    assert!(diag_def["properties"].get("reprogramming").is_none());
+    assert!(diag_def["properties"].get("reprogramming").is_some());
+    // Out-of-scope ECU-internal catalogs must NOT be present.
     let uds_props = &nodes_schema.schema["definitions"]["UdsConfig"]["properties"];
     assert!(uds_props.get("services").is_some());
     assert!(uds_props.get("sessions").is_some());
@@ -765,6 +765,7 @@ fn comment_preserving_mutations_support_node_diagnostics_and_diagnostic_routes()
             sessions: vec!["default".into(), "extended".into()],
             security_levels: vec!["level_1".into()],
         }),
+        reprogramming: None,
     };
     patch_entity(
         dir.path(),

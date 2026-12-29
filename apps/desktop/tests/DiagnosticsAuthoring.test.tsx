@@ -361,4 +361,88 @@ describe("Desktop Diagnostics Authoring", () => {
       ),
     );
   });
+
+  it("edits Node.diagnostics.reprogramming and manifest reprogramming efficiency/thresholds", async () => {
+    const bundle = createV2DiagnosticsBundle();
+    bundle.budgets.reprogramming = {
+      efficiency: 0.5,
+      warning_pct: 80,
+      error_pct: 100,
+      nodes: {},
+    };
+    const snapshot = makeSnapshot(bundle);
+    const updateReprogrammingBudgetConfig = vi.fn(async () => snapshot);
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => "/tmp/diag-project"),
+      openProject: vi.fn(async () => snapshot),
+      patchEntityFields: vi.fn(async (entityId) => ({
+        outcome: {
+          entity_id: entityId,
+          kind: "node" as const,
+          file: "physical/nodes/compute.yaml",
+          span: null,
+        },
+        snapshot,
+      })),
+      updateReprogrammingBudgetConfig,
+    });
+    render(<App backend={backend} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("search-results")).toBeTruthy(),
+    );
+
+    // 1. Open Reprogramming Budget Settings modal and update efficiency & thresholds
+    const settingsBtn = await screen.findByTestId("reprogramming-settings-btn");
+    fireEvent.click(settingsBtn);
+    const modal = await screen.findByTestId("reprogramming-settings-modal");
+    fireEvent.change(within(modal).getByLabelText(/Transfer Efficiency/i), {
+      target: { value: "0.65" },
+    });
+    fireEvent.change(within(modal).getByLabelText(/Warning Threshold/i), {
+      target: { value: "75" },
+    });
+    fireEvent.change(within(modal).getByLabelText(/Error Threshold/i), {
+      target: { value: "95" },
+    });
+    fireEvent.click(within(modal).getByRole("button", { name: /^Save Settings$/i }));
+    await waitFor(() =>
+      expect(updateReprogrammingBudgetConfig).toHaveBeenCalledWith({
+        efficiency: 0.65,
+        warning_pct: 75,
+        error_pct: 95,
+      }),
+    );
+
+    // 2. Edit Node.diagnostics.reprogramming on node-ccu
+    fireEvent.click(
+      within(screen.getByTestId("search-results")).getByRole("button", {
+        name: /Central Compute Unit/i,
+      }),
+    );
+    const inspector = await screen.findByTestId("entity-inspector");
+    fireEvent.change(within(inspector).getByLabelText(/Image Size \(MB\)/i), {
+      target: { value: "1500" },
+    });
+    // Missing max_time_min triggers live hint
+    expect(within(inspector).getByTestId("diagnostics-live-hints").textContent).toContain(
+      "max_time_min",
+    );
+    fireEvent.change(within(inspector).getByLabelText(/Max Flashing Time \(min\)/i), {
+      target: { value: "10" },
+    });
+    fireEvent.click(within(inspector).getByRole("button", { name: /^Save Changes$/i }));
+    await waitFor(() =>
+      expect(backend.patchEntityFields).toHaveBeenCalledWith("node-ccu", [
+        {
+          path: ["diagnostics"],
+          op: "set",
+          value: expect.objectContaining({
+            role: "gateway",
+            reprogramming: { image_mb: 1500, max_time_min: 10 },
+          }),
+        },
+      ]),
+    );
+  });
 });

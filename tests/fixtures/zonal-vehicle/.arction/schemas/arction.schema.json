@@ -30,6 +30,29 @@
       },
       "type": "object"
     },
+    "ReprogrammingBudgetConfig": {
+      "additionalProperties": false,
+      "description": "Schema v2 Reprogramming Budget transfer efficiency and Warning/Error threshold percentages.",
+      "properties": {
+        "efficiency": {
+          "description": "Effective transfer efficiency factor in (0.0, 1.0] applied to nominal path bottleneck capacity (defaults to 0.5).",
+          "exclusiveMinimum": 0.0,
+          "maximum": 1.0,
+          "type": "number"
+        },
+        "error_pct": {
+          "description": "Reprogramming time utilization percentage above which an Error problem is emitted (defaults to 100.0).",
+          "minimum": 0.0,
+          "type": "number"
+        },
+        "warning_pct": {
+          "description": "Reprogramming time utilization percentage above which a Warning problem is emitted (defaults to 80.0).",
+          "minimum": 0.0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "SlugId": {
       "description": "Globally unique lowercase slug identifier (ASCII lowercase letters, digits, '-', or '_', starting with a letter or digit).",
       "pattern": "^[a-z0-9][a-z0-9_-]*$",
@@ -73,7 +96,7 @@
   "properties": {
     "budgets": {
       "additionalProperties": false,
-      "description": "Configurable Warning and Error utilization thresholds for Network, Power, and Compute Budgets.",
+      "description": "Configurable Warning and Error utilization thresholds for Network, Power, Compute, and Reprogramming Budgets.",
       "properties": {
         "compute": {
           "$ref": "#/definitions/ThresholdConfig"
@@ -83,6 +106,9 @@
         },
         "power": {
           "$ref": "#/definitions/PowerBudgetConfig"
+        },
+        "reprogramming": {
+          "$ref": "#/definitions/ReprogrammingBudgetConfig"
         }
       },
       "type": "object"
@@ -289,6 +315,24 @@
         },
         "power_rail_budget_warning": {
           "description": "Severity override for validation rule 'power_rail_budget_warning'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "reprogramming_budget_exceeded": {
+          "description": "Severity override for validation rule 'reprogramming_budget_exceeded'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
+        },
+        "reprogramming_budget_warning": {
+          "description": "Severity override for validation rule 'reprogramming_budget_warning'.",
           "enum": [
             "error",
             "warning",

@@ -8,6 +8,8 @@ import {
   applyCommunicationHighlights,
   buildCommunicationGraph,
   communicationPathHighlight,
+  diagnosticPathHighlight,
+  hasDiagnosticOverlayData,
   layoutCommunicationGraph,
   type CommunicationFlowEdge,
   type CommunicationFlowNode,
@@ -101,6 +103,10 @@ export function CommunicationTopologyView({
   onCanvasConnect,
 }: CommunicationTopologyViewProps) {
   const [selectedNetworkIds, setSelectedNetworkIds] = useState<string[]>([]);
+  const [diagnosticOverlayActive, setDiagnosticOverlayActive] = useState(false);
+
+  const hasDiagnostics = useMemo(() => hasDiagnosticOverlayData(model), [model]);
+  const effectiveDiagOverlay = hasDiagnostics && diagnosticOverlayActive;
 
   const availableNetworks = useMemo(
     () =>
@@ -125,11 +131,21 @@ export function CommunicationTopologyView({
     () => ethernet && ethernetHighlight(model.model, ethernet, vid),
     [model, ethernet, vid],
   );
-  const commPath = useMemo(
-    () => (!ethernet ? communicationPathHighlight(model, selectedEntityId) : undefined),
-    [model, ethernet, selectedEntityId],
+  const diagnosticPath = useMemo(
+    () =>
+      !ethernet
+        ? diagnosticPathHighlight(model, effectiveDiagOverlay, selectedEntityId)
+        : undefined,
+    [model, ethernet, effectiveDiagOverlay, selectedEntityId],
   );
-  const highlight = ethernetPath ?? commPath;
+  const commPath = useMemo(
+    () =>
+      !ethernet && !diagnosticPath
+        ? communicationPathHighlight(model, selectedEntityId)
+        : undefined,
+    [model, ethernet, diagnosticPath, selectedEntityId],
+  );
+  const highlight = ethernetPath ?? diagnosticPath ?? commPath;
   const commTraceChain = useMemo(
     () =>
       !highlight && traceChain
@@ -166,9 +182,10 @@ export function CommunicationTopologyView({
   );
   const dense = availableNetworks.filter(n => n.topology === "bus").length >= 6;
   const [folds, setFolds] = useState<Record<string,boolean>>({});
-  const commUnfoldedBusKey = dense && commPath
+  const activePathHighlight = diagnosticPath ?? commPath;
+  const commUnfoldedBusKey = dense && activePathHighlight
     ? availableNetworks
-        .filter(n => n.topology === "bus" && commPath.nodes.has(n.id))
+        .filter(n => n.topology === "bus" && activePathHighlight.nodes.has(n.id))
         .map(n => n.id)
         .join(",")
     : "";
@@ -245,6 +262,7 @@ export function CommunicationTopologyView({
       selectedEntityId,
       commTraceChain,
       highlight,
+      diagnosticPath,
     );
     const nodes = decorateNodes(
       highlighted.nodes,
@@ -258,6 +276,7 @@ export function CommunicationTopologyView({
     selectedEntityId,
     commTraceChain,
     highlight,
+    diagnosticPath,
     readonly,
     decorateNodes,
     decorateEdgesForDrag,
@@ -295,6 +314,30 @@ export function CommunicationTopologyView({
           onToggleNetwork={toggleNetworkFilter}
         >
           {toggle}
+          {hasDiagnostics && (
+            <button
+              type="button"
+              className={`arction-net-chip arction-diag-overlay-btn${effectiveDiagOverlay ? " arction-net-chip--active" : ""}`}
+              aria-pressed={effectiveDiagOverlay}
+              data-testid="toggle-diagnostic-paths-overlay"
+              onClick={() => {
+                if (ethernet) onSelectEntity?.(null);
+                setDiagnosticOverlayActive((prev) => !prev);
+              }}
+            >
+              Diagnostic Paths
+            </button>
+          )}
+          {diagnosticPath && (
+            <span role="status" className="arction-inline-label" data-testid="diagnostic-paths-status">
+              {diagnosticPath.focusedLabel ? `Trace: ${diagnosticPath.focusedLabel} · ` : ""}
+              {diagnosticPath.routeCount} route{diagnosticPath.routeCount === 1 ? "" : "s"} ·{" "}
+              {diagnosticPath.targetCount} target{diagnosticPath.targetCount === 1 ? "" : "s"}
+              {model.budgets.reprogramming
+                ? ` · eff ${model.budgets.reprogramming.efficiency}`
+                : ""}
+            </span>
+          )}
           {vlans.length > 0 && (
             <label className="arction-inline-label">
               VLAN{" "}

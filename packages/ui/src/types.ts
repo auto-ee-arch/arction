@@ -357,11 +357,17 @@ export interface UdsConfig {
   security_levels?: string[];
 }
 
+export interface ReprogrammingConfig {
+  image_mb: number;
+  max_time_min: number;
+}
+
 export interface NodeDiagnostics {
   role: DiagnosticRole;
   doip?: DoIpConfig | null;
   cantp?: CanTpConfig | null;
   uds?: UdsConfig | null;
+  reprogramming?: ReprogrammingConfig | null;
 }
 
 export interface NodeEntity extends OwnedBundleFields {
@@ -626,10 +632,36 @@ export interface ComputeBudgetReport {
   nodes: Record<string, ComputeNodeUtilization>;
 }
 
+export type ReprogrammingBottleneckKind = "network" | "link";
+
+export interface ReprogrammingNodeBudget {
+  node_id: string;
+  tester_id?: string | null;
+  route_id?: string | null;
+  image_mb: number;
+  max_time_min: number;
+  efficiency: number;
+  bottleneck_kind?: ReprogrammingBottleneckKind | null;
+  bottleneck_id?: string | null;
+  bottleneck_mbps?: number | null;
+  estimated_time_min?: number | null;
+  margin_min?: number | null;
+  utilization_pct?: number | null;
+  status: CheckStatus;
+}
+
+export interface ReprogrammingBudgetReport {
+  efficiency: number;
+  warning_pct: number;
+  error_pct: number;
+  nodes: Record<string, ReprogrammingNodeBudget>;
+}
+
 export interface BudgetReport {
   network: NetworkBudgetReport;
   power: PowerBudgetReport;
   compute: ComputeBudgetReport;
+  reprogramming?: ReprogrammingBudgetReport;
 }
 
 export type EntityLayer = "governance" | "logical" | "communication" | "physical" | "allocation";

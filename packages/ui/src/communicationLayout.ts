@@ -1,4 +1,10 @@
 export {
+  diagnosticPathHighlight,
+  hasDiagnosticOverlayData,
+  type DiagnosticNodeOverlay,
+  type DiagnosticOverlayHighlight,
+} from "./communication/diagnosticOverlay";
+export {
   applyCommunicationHighlights,
   buildCommunicationGraph,
 } from "./communication/buildGraph";

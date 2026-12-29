@@ -155,6 +155,12 @@ function buildNodeDataAttributes(
       : {}),
     ...(extra?.includeParentId ? { "data-parent-id": data.parentEntityId } : {}),
     ...(extra?.integratedHost ? { "data-integrated-host": "true" } : {}),
+    ...(data.diagnosticOverlay
+      ? {
+          "data-diag-role": data.diagnosticOverlay.role,
+          "data-diag-overlay-status": data.diagnosticOverlay.status,
+        }
+      : {}),
     "data-status": data.status,
     "data-highlighted": data.isHighlighted ? "true" : "false",
     "data-trace-role": data.traceRole,
@@ -224,6 +230,21 @@ function TopologyNodeFrame({
         {data.name}
       </div>
       <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
+      {data.diagnosticOverlay && (
+        <div
+          className={`arction-diag-badge arction-diag-badge--${data.diagnosticOverlay.role}`}
+        >
+          <span className="arction-diag-badge__role">
+            {data.diagnosticOverlay.role}
+            {data.diagnosticOverlay.isTranslation ? " · xlat" : ""}
+          </span>
+          {data.diagnosticOverlay.reprogLabel && (
+            <span className={statusBadgeClass(data.diagnosticOverlay.status)}>
+              {data.diagnosticOverlay.reprogLabel}
+            </span>
+          )}
+        </div>
+      )}
       {children}
     </div>
   );
@@ -399,6 +420,21 @@ function IntegratedHostContainer({ data }: NodeProps<CommunicationFlowNode>) {
           {data.name}
         </div>
         <div className="arction-rf-node__id arction-mono">{data.entityId}</div>
+        {data.diagnosticOverlay && (
+          <div
+            className={`arction-diag-badge arction-diag-badge--${data.diagnosticOverlay.role}`}
+          >
+            <span className="arction-diag-badge__role">
+              {data.diagnosticOverlay.role}
+              {data.diagnosticOverlay.isTranslation ? " · xlat" : ""}
+            </span>
+            {data.diagnosticOverlay.reprogLabel && (
+              <span className={statusBadgeClass(data.diagnosticOverlay.status)}>
+                {data.diagnosticOverlay.reprogLabel}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {externalSidePorts.length > 0 && (

@@ -18,6 +18,7 @@ import { EntityAuthoringForm } from "./EntityAuthoringForm";
 import { ImpactPreview } from "./ImpactPreview";
 import { createTauriBackend, type DesktopBackend } from "./ipc";
 import { NewProjectWizardModal } from "./NewProjectWizardModal";
+import { ReprogrammingSettingsModal } from "./ReprogrammingSettingsModal";
 import {
   EntityComposerModal,
   type EntityDraftKind,
@@ -57,6 +58,7 @@ export function App({ backend }: AppProps) {
   const [layout, setLayout] = useState<LayoutSession | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [reprogSettingsOpen, setReprogSettingsOpen] = useState(false);
   const [locateRequest, setLocateRequest] = useState<{id: string; createdNode?: boolean}>();
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
@@ -104,6 +106,7 @@ export function App({ backend }: AppProps) {
     handleUpdatePartition,
     handleSetPartitions,
     handleDeleteEntity,
+    handleUpdateReprogrammingBudgetConfig,
   } = project;
 
   const activePowerMode = useMemo(
@@ -246,6 +249,23 @@ export function App({ backend }: AppProps) {
     },
     [snapshot?.bundle.schema_version, authoringBusy],
   );
+
+  const renderReprogrammingAction = useCallback(() => {
+    if (!supportsV2Packing(snapshot?.bundle.schema_version)) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+        disabled={authoringBusy}
+        data-testid="reprogramming-settings-btn"
+        onClick={() => setReprogSettingsOpen(true)}
+      >
+        Settings…
+      </button>
+    );
+  }, [snapshot?.bundle.schema_version, authoringBusy]);
 
   const renderInspectorAuthoring = useCallback(
     (ctx: InspectorAuthoringContext) => (
@@ -419,6 +439,7 @@ export function App({ backend }: AppProps) {
         renderViewToolbarActions={renderViewToolbarActions}
         renderInspectorAuthoring={renderInspectorAuthoring}
         renderProblemAction={renderProblemAction}
+        renderReprogrammingAction={renderReprogrammingAction}
         onSaveNodeLayouts={(view, updates) =>
           void project.handleSaveNodeLayouts(view, updates)
         }
@@ -441,6 +462,16 @@ export function App({ backend }: AppProps) {
           backend={resolvedBackend}
           refreshRevision={project.previewRevision}
           onClose={() => setPreviewOpen(false)}
+        />
+      )}
+      {snapshot && reprogSettingsOpen && (
+        <ReprogrammingSettingsModal
+          initialEfficiency={snapshot.bundle.budgets.reprogramming?.efficiency ?? 0.5}
+          initialWarningPct={snapshot.bundle.budgets.reprogramming?.warning_pct ?? 80}
+          initialErrorPct={snapshot.bundle.budgets.reprogramming?.error_pct ?? 100}
+          busy={authoringBusy}
+          onSave={handleUpdateReprogrammingBudgetConfig}
+          onClose={() => setReprogSettingsOpen(false)}
         />
       )}
       {snapshot && entityDraft && (

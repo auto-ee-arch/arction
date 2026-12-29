@@ -11,6 +11,8 @@ import {
   createV1Vehicle,
   startStaticServer,
   workspaceRoot,
+  writePackingProject,
+  writeProjectFile,
 } from "./helpers";
 import {
   getWorkflowStep,
@@ -1390,6 +1392,257 @@ mkdir -p "${runnerTemp}/arction-cli-bin"
       expect(gate.status, gate.stderr).toBe(0);
     } finally {
       fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  function setupV1AndV2PackingRepo() {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-pr-v2-"));
+    const repoDir = path.join(tmpDir, "repo");
+    const outDir = path.join(tmpDir, "out");
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    writePackingProject(repoDir, {
+      projectId: "pr-v2-demo",
+      projectName: "PR v2 Demo",
+      schemaVersion: 1,
+    });
+    execFileSync(bin, ["sync-codeowners", repoDir], { encoding: "utf-8" });
+    const v1Sha = commitFixtureBaseline(repoDir);
+
+    const v2Sha = commitFixtureBranch(repoDir, "feat/v2-packing", (dir) => {
+      writePackingProject(dir, {
+        projectId: "pr-v2-demo",
+        projectName: "PR v2 Demo",
+        schemaVersion: 2,
+      });
+      execFileSync(bin, ["sync-codeowners", dir], { encoding: "utf-8" });
+    });
+
+    const reusable = loadPrReviewWorkflow();
+    return {
+      tmpDir,
+      repoDir,
+      outDir,
+      v1Sha,
+      v2Sha,
+      analysisStep: getReviewStep(reusable, "run-analysis"),
+      publishStep: getReviewStep(reusable, "publish-comment"),
+      gateStep: getReviewStep(reusable, "gate-status"),
+    };
+  }
+
+  it("passes PR gate and reports added communication entities on a v1->v2 upgrade", async () => {
+    const ctx = setupV1AndV2PackingRepo();
+    try {
+      const analysis = runBashStep(
+        ctx.analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: ctx.v1Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(ctx.outDir, "v1-to-v2"),
+        },
+        ctx.repoDir,
+      );
+      expect(analysis.status, analysis.stderr).toBe(0);
+      expect(analysis.outputs.check_exit_code).toBe("0");
+      expect(analysis.outputs.diff_exit_code).toBe("0");
+
+      const gate = runBashStep(ctx.gateStep.run!, gateEnvFromOutputs(analysis.outputs));
+      expect(gate.status, gate.stderr).toBe(0);
+
+      const fakeApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        ctx.publishStep.with!.script as string,
+        publishEnvFromOutputs(analysis.outputs),
+        fakeApi.github,
+        fakeApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 76, user: { login: "architect" } } },
+        },
+      );
+      expect(fakeApi.comments).toHaveLength(1);
+      expect(fakeApi.comments[0].body).toContain("`pdu-speed`");
+      expect(fakeApi.comments[0].body).toContain("`frame-speed`");
+      expect(fakeApi.comments[0].body).toContain("`sb-body`");
+    } finally {
+      fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes SignalMapping bit offset and Frame ID impact reasons identically to arction-cli diff", async () => {
+    const ctx = setupV1AndV2PackingRepo();
+    try {
+      runGit(ctx.repoDir, ["checkout", "-B", "feat/v2-comm-edit", ctx.v2Sha]);
+      writeProjectFile(
+        ctx.repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(ctx.repoDir, "communication/comm.yaml"), "utf-8")
+          .replace("start_bit: 0", "start_bit: 8")
+          .replace("can_id: 0x100", "can_id: 0x120"),
+      );
+      runGit(ctx.repoDir, ["add", "."]);
+      runGit(ctx.repoDir, ["commit", "-m", "edit comm bit offset and frame id"]);
+
+      const analysis = runBashStep(
+        ctx.analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: ctx.v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(ctx.outDir, "v2-edit"),
+        },
+        ctx.repoDir,
+      );
+      expect(analysis.status, analysis.stderr).toBe(0);
+      expect(analysis.outputs.check_exit_code).toBe("0");
+
+      const expectedCliMd = execFileSync(
+        bin,
+        ["diff", "--repo", ctx.repoDir, "--base", ctx.v2Sha, "--head", "HEAD", "--format", "markdown"],
+        { encoding: "utf-8" },
+      )
+        .replace(/^##\s+Arction Architecture Impact Report\s*\r?\n+/, "")
+        .trim();
+
+      const fakeApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        ctx.publishStep.with!.script as string,
+        publishEnvFromOutputs(analysis.outputs, {
+          ARCTION_AUTO_REQUEST_REVIEWERS: "true",
+        }),
+        fakeApi.github,
+        fakeApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 77, user: { login: "architect" } } },
+        },
+      );
+      expect(fakeApi.comments).toHaveLength(1);
+      const commentBody = fakeApi.comments[0].body;
+      expect(commentBody).toContain(expectedCliMd);
+      expect(commentBody).toContain("SignalMapping bit offset changed");
+      expect(commentBody).toContain("Frame ID changed");
+      expect(fakeApi.reviewerRequests).toEqual([
+        {
+          owner: "auto-ee",
+          repo: "vehicle-arch",
+          pull_number: 77,
+          team_reviewers: ["body"],
+        },
+      ]);
+    } finally {
+      fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes ServiceBinding SOME/IP ID impact reasons and requests consumer team review", async () => {
+    const ctx = setupV1AndV2PackingRepo();
+    try {
+      runGit(ctx.repoDir, ["checkout", "-B", "feat/v2-service-edit", ctx.v2Sha]);
+      writeProjectFile(
+        ctx.repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(ctx.repoDir, "communication/comm.yaml"), "utf-8")
+          .replace("service_id: 0x1001", "service_id: 0x1002"),
+      );
+      runGit(ctx.repoDir, ["add", "."]);
+      runGit(ctx.repoDir, ["commit", "-m", "edit service_id"]);
+
+      const analysis = runBashStep(
+        ctx.analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: ctx.v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(ctx.outDir, "v2-svc-edit"),
+        },
+        ctx.repoDir,
+      );
+      expect(analysis.status, analysis.stderr).toBe(0);
+
+      const svcApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        ctx.publishStep.with!.script as string,
+        publishEnvFromOutputs(analysis.outputs, {
+          ARCTION_AUTO_REQUEST_REVIEWERS: "true",
+        }),
+        svcApi.github,
+        svcApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 79, user: { login: "architect" } } },
+        },
+      );
+      expect(svcApi.comments[0].body).toContain("ServiceBinding 'sb-body' whose ID changed");
+      expect(svcApi.reviewerRequests).toEqual([
+        {
+          owner: "auto-ee",
+          repo: "vehicle-arch",
+          pull_number: 79,
+          team_reviewers: ["platform"],
+        },
+      ]);
+    } finally {
+      fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks PR gate with unpacked_interface error when a cross-Node Service lacks a ServiceBinding", async () => {
+    const ctx = setupV1AndV2PackingRepo();
+    try {
+      runGit(ctx.repoDir, ["checkout", "-B", "feat/v2-unpacked", ctx.v2Sha]);
+      writeProjectFile(
+        ctx.repoDir,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(ctx.repoDir, "communication/comm.yaml"), "utf-8")
+          .split("service_bindings:")[0],
+      );
+      runGit(ctx.repoDir, ["add", "."]);
+      runGit(ctx.repoDir, ["commit", "-m", "remove service binding"]);
+
+      const analysis = runBashStep(
+        ctx.analysisStep.run!,
+        {
+          ARCTION_CLI: bin,
+          ARCTION_PROJECT_PATH: ".",
+          ARCTION_CHECK_CODEOWNERS: "true",
+          ARCTION_BASE_REF: ctx.v2Sha,
+          ARCTION_HEAD_REF: "HEAD",
+          ARCTION_OUT_DIR: path.join(ctx.outDir, "v2-unpacked"),
+        },
+        ctx.repoDir,
+      );
+      expect(analysis.outputs.check_exit_code).not.toBe("0");
+      expect(analysis.outputs.has_failure).toBe("true");
+      const gate = runBashStep(ctx.gateStep.run!, gateEnvFromOutputs(analysis.outputs));
+      expect(gate.status).not.toBe(0);
+
+      const unpackedApi = createFakeGithubApi();
+      await runGithubScriptStep(
+        ctx.publishStep.with!.script as string,
+        publishEnvFromOutputs(analysis.outputs),
+        unpackedApi.github,
+        unpackedApi.core,
+        {
+          repo: { owner: "auto-ee", repo: "vehicle-arch" },
+          payload: { pull_request: { number: 78, user: { login: "architect" } } },
+        },
+      );
+      expect(unpackedApi.comments[0].body).toContain("`unpacked_interface`");
+      expect(unpackedApi.comments[0].body).toContain("`if-body-svc`");
+    } finally {
+      fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
     }
   });
 });

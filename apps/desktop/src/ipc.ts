@@ -308,6 +308,7 @@ type ComputeDelta = BudgetStatus & Measurements<ComputeMetric> & {
 
 export type ImpactCategory =
   | "logical_interface"
+  | "communication"
   | "network_budget"
   | "power_topology"
   | "compute_node"

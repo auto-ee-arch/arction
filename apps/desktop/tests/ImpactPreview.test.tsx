@@ -203,4 +203,146 @@ describe("ImpactPreview", () => {
     await waitFor(() => expect(previewImpact).toHaveBeenCalledTimes(4));
     expect(listGitRefs).toHaveBeenCalledTimes(2);
   });
+
+  it("displays v2 communication entity diffs, SignalMapping bit offsets, Budget deltas, and consumer causal impact explanations", async () => {
+    const v2Report = createSampleReport({
+      summary: {
+        added: 1,
+        modified: 3,
+        removed: 0,
+        budget_changes: 1,
+        introduced_errors: 0,
+        introduced_warnings: 0,
+        resolved_errors: 0,
+        resolved_warnings: 0,
+      },
+      entities: [
+        {
+          layer: "communication",
+          kind: "pdu",
+          id: "pdu-speed",
+          name: "Speed PDU",
+          change: "modified",
+          base_owner: "team-adas",
+          head_owner: "team-adas",
+          base_file: "communication/adas.yaml",
+          head_file: "communication/adas.yaml",
+          field_changes: [{ field: "mappings[de-speed].start_bit", before: 0, after: 16 }],
+        },
+        {
+          layer: "communication",
+          kind: "frame",
+          id: "frame-speed",
+          name: "Speed Frame",
+          change: "modified",
+          base_owner: "team-platform",
+          head_owner: "team-platform",
+          base_file: "communication/can.yaml",
+          head_file: "communication/can.yaml",
+          field_changes: [{ field: "can_id", before: 272, after: 288 }],
+        },
+        {
+          layer: "communication",
+          kind: "socket_connection",
+          id: "sock-radar",
+          name: "Radar UDP",
+          change: "added",
+          head_owner: "team-platform",
+          head_file: "communication/sockets.yaml",
+        },
+        {
+          layer: "communication",
+          kind: "service_binding",
+          id: "sb-body",
+          name: "Body DDS",
+          change: "modified",
+          base_owner: "team-body",
+          head_owner: "team-body",
+          base_file: "communication/services.yaml",
+          head_file: "communication/services.yaml",
+          field_changes: [
+            { field: "dds.topics[BodyState].qos.deadline_ms", before: 50, after: 80 },
+          ],
+        },
+      ],
+      budgets: {
+        network: [
+          {
+            kind: "network",
+            id: "net-canfd",
+            state_change: "unchanged",
+            before_status: "ok",
+            after_status: "ok",
+            before_avg_mbps: 1.2,
+            after_avg_mbps: 1.5,
+            delta_avg_mbps: 0.3,
+            before_peak_mbps: 1.2,
+            after_peak_mbps: 1.5,
+            delta_peak_mbps: 0.3,
+            before_max_bandwidth_mbps: 5,
+            after_max_bandwidth_mbps: 5,
+            before_avg_utilization_pct: 24,
+            after_avg_utilization_pct: 30,
+            delta_avg_utilization_pct: 6,
+            before_peak_utilization_pct: 24,
+            after_peak_utilization_pct: 30,
+            delta_peak_utilization_pct: 6,
+          },
+        ],
+        power: [],
+        compute: [],
+      },
+      direct_changes: [
+        {
+          team_id: "team-adas",
+          team_name: "ADAS Team",
+          github_team: "@auto-ee/adas",
+          changes: [
+            {
+              layer: "communication",
+              kind: "pdu",
+              id: "pdu-speed",
+              name: "Speed PDU",
+              change: "modified",
+            },
+          ],
+        },
+      ],
+      impacted_teams: [
+        {
+          team_id: "team-cockpit",
+          team_name: "Cockpit Team",
+          github_team: "@auto-ee/cockpit",
+          reasons: [
+            {
+              category: "communication",
+              affected_entity_id: "fn-cluster-hmi",
+              via_entity_id: "pdu-speed",
+              reason:
+                "LogicalFunction 'fn-cluster-hmi' consumes Interface 'if-speed' which is carried by PDU 'pdu-speed' whose SignalMapping bit offset changed (mappings[de-speed].start_bit: 0 -> 16)",
+            },
+          ],
+        },
+      ],
+    });
+    const backend = {
+      listGitRefs: vi.fn(async () => ["HEAD"]),
+      previewImpact: vi.fn(async () => v2Report),
+    } as unknown as DesktopBackend;
+
+    render(<ImpactPreview backend={backend} refreshRevision={1} onClose={vi.fn()} />);
+
+    await screen.findByText("Speed PDU");
+    expect(screen.getByText(/Communication \/ PDU · pdu-speed/)).toBeTruthy();
+    expect(screen.getByText(/Communication \/ Frame · frame-speed/)).toBeTruthy();
+    expect(screen.getByText(/Communication \/ SocketConnection · sock-radar/)).toBeTruthy();
+    expect(screen.getByText(/Communication \/ ServiceBinding · sb-body/)).toBeTruthy();
+    expect(screen.getByText("mappings[de-speed].start_bit")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Budget deltas" })).toBeTruthy();
+    expect(screen.getByText("net-canfd")).toBeTruthy();
+    expect(screen.getByText(/Average \(Mbps\) 1\.2 → 1\.5 \(\+0\.3\)/)).toBeTruthy();
+    expect(screen.getByText(/Average \(%\) 24 → 30 \(\+6pp\)/)).toBeTruthy();
+    expect(screen.getByText(/SignalMapping bit offset changed/)).toBeTruthy();
+    expect(screen.getByText("Cockpit Team")).toBeTruthy();
+  });
 });

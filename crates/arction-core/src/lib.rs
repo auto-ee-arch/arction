@@ -31,7 +31,7 @@ pub use problems::{
     ComputeBudgetReport, ComputeDimensionUtilization, ComputeNodeUtilization,
     ComputePartitionUtilization, Problem, EntityCounts, NetworkBudgetReport, PowerBudgetReport,
     PowerChannelUtilization, PowerModeThresholds, PowerModeUtilization, PowerRailUtilization,
-    ResolvedInterfaceRoute, RouteKind, Severity,
+    ResolvedInterfaceRoute, RouteKind, Severity, UnpackedInterface,
 };
 pub use diff::{
     compute_diff, diff_directories, diff_revisions, BudgetDeltas, BudgetStateChange, ChangeKind,

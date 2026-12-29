@@ -67,20 +67,24 @@ function ServiceEndpointRow({
           <input type="number" min="0" max="255" disabled={busy} placeholder="auto" value={draft.major_version} onChange={(e) => onChange({ ...draft, major_version: e.target.value })} />
         </label>
       )}
-      {allowDynamic && (
-        <button
-          type="button"
-          className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
-          disabled={busy}
-          onClick={() => onChange({ ...draft, l4_port: draft.l4_port.trim() === "dynamic" ? "" : "dynamic" })}
-        >
-          {draft.l4_port.trim() === "dynamic" ? "Fixed" : "Dynamic"}
-        </button>
-      )}
-      {onRemove && (
-        <button type="button" className="arction-desktop-btn arction-desktop-btn--sm" aria-label={`Remove ${label}`} disabled={busy} onClick={onRemove}>
-          ×
-        </button>
+      {(allowDynamic || onRemove) && (
+        <div className="arction-socket-ep-row__actions">
+          {allowDynamic && (
+            <button
+              type="button"
+              className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+              disabled={busy}
+              onClick={() => onChange({ ...draft, l4_port: draft.l4_port.trim() === "dynamic" ? "" : "dynamic" })}
+            >
+              {draft.l4_port.trim() === "dynamic" ? "Fixed" : "Dynamic"}
+            </button>
+          )}
+          {onRemove && (
+            <button type="button" className="arction-desktop-btn arction-desktop-btn--sm" aria-label={`Remove ${label}`} disabled={busy} onClick={onRemove}>
+              ×
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

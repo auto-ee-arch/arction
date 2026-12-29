@@ -5,11 +5,12 @@ use crate::budget_common::{
     resolve_utilization_breach, resolve_zero_capacity_breach, severity_to_status, BudgetThresholds,
 };
 use crate::problems::{
-    BandwidthUtilization, CheckStatus, Problem, NetworkBudgetReport, ResolvedInterfaceRoute,
-    RouteKind, Severity,
+    BandwidthUtilization, CheckStatus, NetworkBudgetReport, Problem, ResolvedInterfaceRoute,
+    RouteKind, Severity, UnpackedInterface,
 };
 use crate::model::{
-    EthernetQueue, Interface, InterfaceKind, InterfaceRoute, LoadedProject, Sourced,
+    EthernetQueue, Interface, InterfaceKind, InterfaceRoute, Link, LoadedProject, PortNetworks,
+    Sourced,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -635,6 +636,7 @@ enum ExplicitRouteOutcome<'a> {
 pub struct NetworkBudgetOutput {
     pub report: NetworkBudgetReport,
     pub problems: Vec<Problem>,
+    pub unpacked_interfaces: Option<Vec<UnpackedInterface>>,
 }
 
 fn check_ethernet(
@@ -797,6 +799,74 @@ fn resolve_vlan(
     usable.first().copied()
 }
 
+fn build_fn_to_node<'a>(
+    project: &'a LoadedProject,
+    node_ids: &BTreeSet<&'a str>,
+) -> BTreeMap<&'a str, &'a str> {
+    let function_ids: BTreeSet<&str> = project
+        .functions
+        .iter()
+        .map(|s| s.item.id.as_str())
+        .collect();
+    let mut fn_to_node: BTreeMap<&str, &str> = BTreeMap::new();
+    for s in &project.function_allocations {
+        let alloc = &s.item;
+        if function_ids.contains(alloc.function.as_str())
+            && node_ids.contains(alloc.node.as_str())
+        {
+            fn_to_node
+                .entry(alloc.function.as_str())
+                .or_insert(alloc.node.as_str());
+        }
+    }
+    fn_to_node
+}
+
+fn classify_ethernet_links<'a, V>(
+    project: &'a LoadedProject,
+    eth_networks: &BTreeMap<&'a str, V>,
+    links: &BTreeMap<&'a str, &'a Link>,
+    bindings: &PortNetworks<'a>,
+) -> BTreeSet<&'a str> {
+    let port_tech: BTreeMap<(&str, &str), bool> = project
+        .nodes
+        .iter()
+        .flat_map(|node| {
+            node.item.ports.iter().map(move |p| {
+                let is_eth = p.ethernet.is_some()
+                    || p.technology
+                        .as_deref()
+                        .is_some_and(crate::model::is_ethernet);
+                ((node.item.id.as_str(), p.id.as_str()), is_eth)
+            })
+        })
+        .collect();
+    let mut eth_links = BTreeSet::new();
+    for (&id, link) in links {
+        let is_eth_link = match bindings.effective(link) {
+            Some(net_id) => eth_networks.contains_key(net_id),
+            None => {
+                let from_eth = link
+                    .from_port
+                    .as_deref()
+                    .and_then(|p| port_tech.get(&(link.from_node.as_str(), p)).copied())
+                    .unwrap_or(false);
+                let to_eth = link
+                    .to_node
+                    .as_deref()
+                    .zip(link.to_port.as_deref())
+                    .and_then(|key| port_tech.get(&key).copied())
+                    .unwrap_or(false);
+                link.ethernet.is_some() || from_eth || to_eth
+            }
+        };
+        if is_eth_link {
+            eth_links.insert(id);
+        }
+    }
+    eth_links
+}
+
 pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
     let mut problems = Vec::new();
     let (warning_pct, error_pct) = project.manifest.budgets.network_thresholds();
@@ -824,44 +894,11 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                 .filter_map(move |p| p.ethernet.as_ref().map(|eth| ((&node.item.id, &p.id), eth)))
         })
         .collect();
-    let mut wires = BTreeMap::new();
-    let mut eth_links: BTreeSet<&str> = BTreeSet::new();
-    let port_tech: BTreeMap<(&String, &String), bool> = project
-        .nodes
-        .iter()
-        .flat_map(|node| {
-            node.item.ports.iter().map(move |p| {
-                let is_eth = p.ethernet.is_some()
-                    || p.technology
-                        .as_deref()
-                        .is_some_and(crate::model::is_ethernet);
-                ((&node.item.id, &p.id), is_eth)
-            })
-        })
-        .collect();
     let bindings = project.port_networks();
+    let eth_links = classify_ethernet_links(project, &eth_networks, &links, &bindings);
+    let mut wires = BTreeMap::new();
     for (&id, link) in &links {
         let eff_net = bindings.effective(link);
-        let is_eth_link = match eff_net {
-            Some(net_id) => eth_networks.contains_key(net_id),
-            None => {
-                let from_eth = link
-                    .from_port
-                    .as_ref()
-                    .and_then(|p| port_tech.get(&(&link.from_node, p)).copied())
-                    .unwrap_or(false);
-                let to_eth = link
-                    .to_node
-                    .as_ref()
-                    .zip(link.to_port.as_ref())
-                    .and_then(|key| port_tech.get(&key).copied())
-                    .unwrap_or(false);
-                link.ethernet.is_some() || from_eth || to_eth
-            }
-        };
-        if is_eth_link {
-            eth_links.insert(id);
-        }
         let mut wire = WireVlans::default();
         if let Some(net) = eff_net.and_then(|id| eth_networks.get(id)) {
             if let Some(eth) = net.filter(|eth| !eth.vlans.is_empty()) {
@@ -901,23 +938,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         }
         wires.insert(id, wire);
     }
-    let function_ids: BTreeSet<&str> = project
-        .functions
-        .iter()
-        .map(|s| s.item.id.as_str())
-        .collect();
-
-    let mut fn_to_node: BTreeMap<&str, &str> = BTreeMap::new();
-    for s in &project.function_allocations {
-        let alloc = &s.item;
-        if function_ids.contains(alloc.function.as_str())
-            && graph.node_ids.contains(alloc.node.as_str())
-        {
-            fn_to_node
-                .entry(alloc.function.as_str())
-                .or_insert(alloc.node.as_str());
-        }
-    }
+    let fn_to_node = build_fn_to_node(project, &graph.node_ids);
 
     let mut routes_by_interface: BTreeMap<&str, Vec<&Sourced<InterfaceRoute>>> = BTreeMap::new();
     for route in &project.interface_routes {
@@ -1309,6 +1330,48 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
 
     packing.charge_network_frames(&mut network_loads);
     frames::check_gateway_segments(project, &routes, &mut problems);
+    let socket_topo = sockets::SocketTopologyContext {
+        links: &links,
+        bindings: &bindings,
+        eth_links: &eth_links,
+    };
+    let unpacked_interfaces = project.manifest.supports_v2_packing().then(|| {
+        let unpacked =
+            packing::compute_unpacked_interfaces(project, &routes, &fn_to_node, &socket_topo);
+        if let Some(severity) =
+            crate::validator::rule_severity(project, "unpacked_interface", Severity::Error)
+        {
+            let iface_sites: BTreeMap<&str, (&str, Option<usize>)> = project
+                .interfaces
+                .iter()
+                .map(|s| {
+                    (
+                        s.item.id.as_str(),
+                        (s.file.as_str(), s.span.map(|sp| sp.start_line)),
+                    )
+                })
+                .collect();
+            for item in &unpacked {
+                let (file, line) = iface_sites
+                    .get(item.interface_id.as_str())
+                    .copied()
+                    .unwrap_or(("", None));
+                problems.push(Problem {
+                    code: "unpacked_interface".into(),
+                    severity,
+                    message: format!(
+                        "Interface '{}' is not fully packed: {}",
+                        item.interface_id,
+                        item.reasons.join("; ")
+                    ),
+                    file: (!file.is_empty()).then(|| file.to_string()),
+                    line,
+                    entity_id: Some(item.interface_id.clone()),
+                });
+            }
+        }
+        unpacked
+    });
     if project.manifest.supports_v2_packing()
         && (!project.socket_connections.is_empty() || !project.service_bindings.is_empty())
     {
@@ -1395,6 +1458,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
             routes,
         },
         problems,
+        unpacked_interfaces,
     }
 }
 

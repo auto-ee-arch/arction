@@ -410,7 +410,7 @@ pub fn compute_diff(
         check: head_check,
     };
 
-    let entities = entities::diff_entities(base.project, head.project);
+    let entities = entities::diff_entities(base, head);
     let budgets = budgets::diff_budgets(&base.check.budgets, &head.check.budgets);
     let impact = analyze_impact(base, head, &entities, &budgets);
 

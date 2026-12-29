@@ -647,7 +647,7 @@ fn mixed_network_keeps_estimates_and_reports_configurable_warning() {
     let path = dir.path().join("arction.yaml");
     fs::write(
         &path,
-        fs::read_to_string(&path).unwrap() + "rules: {partially_packed: off}\n",
+        fs::read_to_string(&path).unwrap() + "rules: {partially_packed: off, unpacked_interface: off}\n",
     )
     .unwrap();
     assert!(check_project(dir.path()).problems.is_empty());

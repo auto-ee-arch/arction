@@ -369,7 +369,7 @@ socket_connections:
       - {{node: node-hmi, ip: 10.20.0.30, l4_port: 5002}}
 "#
     );
-    let ok_dir = eth_project(2, "", DEFAULT_NETWORKS, &multi_vlan_comm);
+    let ok_dir = eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, &multi_vlan_comm);
     let logical_path = ok_dir.path().join("logical/adas.yaml");
     // Insert fn-hmi under functions and if-hmi-status under interfaces
     let logical = fs::read_to_string(&logical_path)
@@ -531,7 +531,7 @@ socket_connections:
       - {{node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}}
 "#
     );
-    let ok = check_project(eth_project(2, "", DEFAULT_NETWORKS, &valid_mcast).path());
+    let ok = check_project(eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, &valid_mcast).path());
     assert_eq!(ok.summary.errors, 0, "{:?}", ok.problems);
 
     // TCP multicast rejected
@@ -755,7 +755,7 @@ socket_connections:
     };
 
     // Default severity: Warning
-    let report = check_project(make_dir("").path());
+    let report = check_project(make_dir("rules:\n  unpacked_interface: off\n").path());
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
     let frag = report
         .problems
@@ -833,7 +833,7 @@ socket_connections:
       role: server
       connection: per_request
 "#;
-    let dir = eth_project(2, "", DEFAULT_NETWORKS, comm);
+    let dir = eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, comm);
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
     // net-eth has: if-cam-video (320 avg), if-radar-obj (0.08 est), pdu-plan-2seg (2.4864 TCP)
@@ -1006,13 +1006,13 @@ socket_connections:
     provider: {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
     consumers:
       - {node: node-ccu, ip: 10.10.0.10, l4_port: 5001}
-  - id: sock-serdes-wrong-span
+  - id: sock-serdes-eth
     name: Bridged UDP
     protocol: udp
     network: net-eth-shared
     vlan_id: 10
     pdus: [pdu-serdes]
-    provider: {node: node-sensor, ip: 10.10.0.30, l4_port: dynamic}
+    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
     consumers:
       - {node: node-ccu, ip: 10.10.0.10, l4_port: 5002}
 "#,
@@ -1247,7 +1247,7 @@ socket_connections:
       - {{node: node-ccu, ip: 10.10.0.10, l4_port: 5001}}
 "#
     );
-    let dir = eth_project(2, "", DEFAULT_NETWORKS, &comm);
+    let dir = eth_project(2, "rules:\n  unpacked_interface: off\n", DEFAULT_NETWORKS, &comm);
     // Remove explicit vlan_id from if-radar-obj so route.vlan_id is inferred solely from port pvid: 10.
     let logical_path = dir.path().join("logical/adas.yaml");
     let logical = fs::read_to_string(&logical_path).unwrap().replacen(

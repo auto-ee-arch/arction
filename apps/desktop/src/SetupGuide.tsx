@@ -1,5 +1,10 @@
 import { useState } from "react";
-import type { ArctionViewId, PagesModelBundle } from "@arction/ui";
+import {
+  supportsV2Packing,
+  type ArctionViewId,
+  type PagesModelBundle,
+  type UnpackedInterface,
+} from "@arction/ui";
 import type { EntityDraftKind } from "./EntityComposerModal";
 
 const STORAGE_PREFIX = "arction:setup-guide:dismissed:";
@@ -60,6 +65,7 @@ export interface SetupMilestone {
     | "power"
     | "logical"
     | "allocations"
+    | "packing"
     | "validation";
   stepNumber: number;
   title: string;
@@ -73,6 +79,27 @@ export interface SetupMilestone {
 function unattachedNetworks({ model }: PagesModelBundle) {
   const attached = new Set(model.links.map(link => link.network));
   return model.networks.filter(net => !attached.has(net.id));
+}
+
+function crossNodeInterfaces({ model }: PagesModelBundle) {
+  const fnToNode = new Map<string, string>();
+  for (const alloc of model.function_allocations) {
+    if (!fnToNode.has(alloc.function)) {
+      fnToNode.set(alloc.function, alloc.node);
+    }
+  }
+  return model.interfaces.filter(iface => {
+    const pNode = iface.producer ? fnToNode.get(iface.producer) : undefined;
+    if (!pNode) return false;
+    return iface.consumers.some(c => {
+      const cNode = fnToNode.get(c);
+      return cNode !== undefined && cNode !== pNode;
+    });
+  });
+}
+
+export function unpackedCrossNodeInterfaces(bundle: PagesModelBundle): UnpackedInterface[] {
+  return supportsV2Packing(bundle.schema_version) ? (bundle.unpacked_interfaces ?? []) : [];
 }
 
 export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone[] {
@@ -91,8 +118,11 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
     hasModelEntities && bundle.summary.errors === 0 && bundle.status !== "error";
   const needsNodeOrNetworkForLink =
     m.nodes.length === 0 || (m.nodes.length < 2 && m.networks.length === 0);
+  const v2 = supportsV2Packing(bundle.schema_version);
+  const crossNodeCount = crossNodeInterfaces(bundle).length;
+  const unpacked = unpackedCrossNodeInterfaces(bundle);
 
-  return [
+  const milestones: SetupMilestone[] = [
     {
       id: "governance",
       stepNumber: 1,
@@ -171,14 +201,36 @@ export function computeSetupMilestones(bundle: PagesModelBundle): SetupMilestone
       targetView: "allocation",
       primaryKind: "function_allocation",
     },
-    {
-      id: "validation",
-      stepNumber: 7,
-      title: "Model Validation",
-      summary: `Problems (${bundle.problems.length}) · ${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
-      done: zeroErrors,
-    },
   ];
+
+  if (v2) {
+    const packedCount = Math.max(0, crossNodeCount - unpacked.length);
+    milestones.push({
+      id: "packing",
+      stepNumber: 7,
+      title: "Communication Packing",
+      summary:
+        m.interfaces.length === 0 || m.function_allocations.length === 0
+          ? "Add Interfaces & Allocations first"
+          : unpacked.length === 0
+            ? crossNodeCount > 0
+              ? `${crossNodeCount} / ${crossNodeCount} packed`
+              : "0 cross-Node Interfaces"
+            : `${packedCount} / ${Math.max(crossNodeCount, unpacked.length)} packed · ${unpacked.length} unpacked`,
+      done: m.interfaces.length > 0 && m.function_allocations.length > 0 && unpacked.length === 0,
+      targetView: "matrix",
+    });
+  }
+
+  milestones.push({
+    id: "validation",
+    stepNumber: v2 ? 8 : 7,
+    title: "Model Validation",
+    summary: `Problems (${bundle.problems.length}) · ${bundle.summary.errors} Errors · ${bundle.summary.warnings} Warnings`,
+    done: zeroErrors,
+  });
+
+  return milestones;
 }
 
 export function isSetupComplete(bundle: PagesModelBundle): boolean {
@@ -192,7 +244,7 @@ export interface SetupGuideProps {
     view: ArctionViewId | undefined,
     kind: EntityDraftKind | undefined,
   ) => void;
-  onLocate: (id: string) => void;
+  onLocate: (id: string, view?: ArctionViewId) => void;
   onDismiss: () => void;
 }
 
@@ -205,6 +257,7 @@ export function SetupGuide({
 }: SetupGuideProps) {
   const [collapsed, setCollapsed] = useState(false);
   const milestones = computeSetupMilestones(model);
+  const unpacked = unpackedCrossNodeInterfaces(model);
   const next = milestones.find(m => !m.done);
   const completedCount = milestones.filter((m) => m.done).length;
   const counts = <>
@@ -281,10 +334,34 @@ export function SetupGuide({
                 </button>
                 {step.id === "communication" && unattachedNetworks(model).map(net => (
                   <button type="button" className="arction-setup-guide__quick-btn" key={net.id}
-                    disabled={busy} onClick={() => onLocate(net.id)}>
+                    disabled={busy} onClick={() => onLocate(net.id, "communication")}>
                     Unattached · {net.name} ↗
                   </button>
                 ))}
+                {step.id === "packing" && unpacked.length > 0 && (
+                  <div className="arction-setup-guide__quick">
+                    {unpacked.map(item => (
+                      <button
+                        type="button"
+                        className="arction-setup-guide__quick-btn"
+                        key={item.interface_id}
+                        title={item.reasons.join("; ")}
+                        disabled={busy}
+                        onClick={() => onLocate(item.interface_id, "logical")}
+                      >
+                        Unpacked · {item.name} ↗
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="arction-setup-guide__quick-btn"
+                      disabled={busy}
+                      onClick={() => onTriggerStep("matrix", undefined)}
+                    >
+                      Communication Matrix ↗
+                    </button>
+                  </div>
+                )}
                 {step.quickActions && (
                   <div className="arction-setup-guide__quick">
                     {step.quickActions.map((qa) => (

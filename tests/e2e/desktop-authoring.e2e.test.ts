@@ -16,6 +16,8 @@ import {
   buildCli,
   fixtureRoot,
   createV1Vehicle,
+  writePackingProject,
+  writeProjectFile,
   zonalVehicle,
   workspaceRoot,
   type StaticServer,
@@ -1861,6 +1863,78 @@ frames:
         execFileSync(cliBin, ["check", tmpRepo, "--format", "json"], { encoding: "utf-8" }),
       ) as { summary: { errors: number } };
       expect(checkReport.summary.errors).toBe(0);
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies v2 Setup Guide Communication Packing milestone (even with unpacked_interface off) and v2 Local Impact Preview parity offline", async () => {
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-packing-guide-e2e-"));
+    const bridge = startIpcBridge();
+    let server: StaticServer | null = null;
+
+    try {
+      writePackingProject(tmpRepo, {
+        projectId: "packing-e2e",
+        projectName: "Packing E2E Vehicle",
+        schemaVersion: 2,
+        rulesYaml: "rules:\n  unpacked_interface: off",
+        includePower: true,
+        includeServiceBinding: false,
+      });
+      commitBaseline(tmpRepo);
+
+      // Modify PDU SignalMapping bit offset & Frame CAN ID in working tree for Local Impact Preview
+      writeProjectFile(
+        tmpRepo,
+        "communication/comm.yaml",
+        fs
+          .readFileSync(path.join(tmpRepo, "communication/comm.yaml"), "utf-8")
+          .replace("start_bit: 0", "start_bit: 16")
+          .replace("can_id: 0x100", "can_id: 0x120"),
+      );
+
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpRepo);
+      await page.getByText("Open Path").click();
+      await page.getByRole("heading", { name: "Packing E2E Vehicle" }).waitFor();
+
+      // 1) Open Setup Guide: Model Validation has 0 Errors (unpacked_interface is off),
+      //    while Communication Packing lists unpacked if-body-svc with jump links!
+      await page.getByRole("button", { name: "Setup Guide" }).click();
+      const guide = page.getByTestId("setup-guide");
+      await guide.getByTestId("setup-step-validation").waitFor();
+      expect(await guide.getByTestId("setup-step-validation").textContent()).toContain("0 Errors");
+      expect(await guide.getByTestId("setup-step-packing").textContent()).toContain("Communication Packing");
+      expect(await guide.getByTestId("setup-step-packing").textContent()).not.toContain("✓");
+
+      await guide.getByRole("button", { name: /Unpacked · Body Service/i }).click();
+      expect(await page.getByRole("tab", { name: "Logical Interfaces" }).getAttribute("aria-selected")).toBe("true");
+      expect(await page.getByTestId("entity-inspector").textContent()).toContain("if-body-svc");
+
+      await guide.getByRole("button", { name: /Communication Matrix/i }).click();
+      expect(await page.getByRole("tab", { name: "Communication Matrix" }).getAttribute("aria-selected")).toBe("true");
+
+      // 2) Open Local Impact Preview: verifies PDU bit offset & Frame ID diffs + consumer impact reasons
+      await page.getByRole("button", { name: "Local Impact Preview" }).click();
+      const preview = page.getByRole("dialog", { name: "Local Impact Preview" });
+      await preview.getByText("mappings[de-speed].start_bit", { exact: true }).waitFor();
+      await preview.getByText(/Communication \/ PDU · pdu-speed/).waitFor();
+      await preview.getByText(/Communication \/ Frame · frame-speed/).waitFor();
+      await preview.getByText(/SignalMapping bit offset changed/).first().waitFor();
+      await preview.getByText(/Frame ID changed/).first().waitFor();
+      await preview.getByText("Body Team", { exact: true }).waitFor();
+      await preview.getByRole("button", { name: "Close" }).click();
 
       session.assertCleanOffline();
       await context.close();

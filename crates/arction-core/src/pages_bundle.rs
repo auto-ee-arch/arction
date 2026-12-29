@@ -1,7 +1,7 @@
-use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem};
+use crate::problems::{BudgetReport, CheckStatus, CheckSummary, Problem, UnpackedInterface};
 use crate::layout::LayoutError;
 pub use crate::layout::{NodeLayout, ViewLayout, DEFAULT_VIEWS_LAYOUT_DIR};
-use crate::loader::{check_loaded_project, load_project_with_layout_error};
+use crate::loader::{check_loaded_project_with_unpacked, load_project_with_layout_error};
 use crate::model::{
     Domain, EntityKind, EntityLayer, FrameFields, FunctionAllocation, Interface, InterfaceRoute,
     Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail, ProjectMetadata,
@@ -139,6 +139,8 @@ pub struct PagesModelBundle {
     pub partition_spans: BTreeMap<String, SourceSpan>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpacked_interfaces: Option<Vec<UnpackedInterface>>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -151,7 +153,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
 
     let layouts = project.layouts.clone();
-    let report = check_loaded_project(
+    let (report, unpacked_interfaces) = check_loaded_project_with_unpacked(
         &project,
         loaded.schema_version,
         String::new(),
@@ -217,6 +219,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         partition_spans: project.partition_spans,
         data_element_spans,
         source_files,
+        unpacked_interfaces,
         layouts,
     })
 }

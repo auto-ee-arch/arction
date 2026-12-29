@@ -331,6 +331,15 @@
             "off"
           ],
           "type": "string"
+        },
+        "unpacked_interface": {
+          "description": "Severity override for validation rule 'unpacked_interface'.",
+          "enum": [
+            "error",
+            "warning",
+            "off"
+          ],
+          "type": "string"
         }
       },
       "type": "object"

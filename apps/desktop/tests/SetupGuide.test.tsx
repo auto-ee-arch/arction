@@ -538,3 +538,120 @@ it("locates an unattached starter bus even with problems suppressed", async () =
   expect(screen.getByTestId("entity-inspector").textContent).toContain("net-canfd-front");
   expect((await screen.findByTestId("rf-node-net-canfd-front")).dataset.traceRole).toBe("selected");
 });
+
+it("shows v2 Communication Packing milestone under Modeling Completeness with Interface and Matrix jump links even when unpacked_interface is off", async () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  bundle.status = "ok";
+  bundle.summary.errors = 0;
+  bundle.summary.warnings = 0;
+  bundle.problems = [];
+  // Make fn-perception reside on node-front-radar so if-objects and if-radar-health are cross-Node,
+  // while if-intra-local (fn-planning -> fn-ccu-helper, both on node-ccu) is intra-Node.
+  bundle.model.function_allocations[0].node = "node-front-radar";
+  bundle.model.functions.push({
+    id: "fn-ccu-helper",
+    name: "CCU Helper",
+    domain: "domain-adas",
+    source_file: "logical/adas.yaml",
+  });
+  bundle.model.function_allocations.push({
+    id: "alloc-ccu-helper",
+    function: "fn-ccu-helper",
+    node: "node-ccu",
+    domain: "domain-adas",
+    source_file: "allocations/alloc.yaml",
+  });
+  bundle.model.interfaces.push(
+    {
+      id: "if-radar-health",
+      name: "Radar Health Signal",
+      kind: "signal",
+      producer: "fn-perception",
+      consumers: ["fn-planning"],
+      payload_bytes: 4,
+      rate_hz: 10,
+      domain: "domain-adas",
+      source_file: "logical/adas.yaml",
+    },
+    {
+      id: "if-intra-local",
+      name: "Intra Local Signal",
+      kind: "signal",
+      producer: "fn-planning",
+      consumers: ["fn-ccu-helper"],
+      payload_bytes: 8,
+      rate_hz: 10,
+      domain: "domain-adas",
+      source_file: "logical/adas.yaml",
+    },
+  );
+  // Keep problems empty (simulating rules: { unpacked_interface: off }) while
+  // cross-Node interface `if-objects` remains unpacked in the model (if-radar-health is packed).
+  bundle.unpacked_interfaces = [
+    {
+      interface_id: "if-objects",
+      name: "Detected Objects",
+      reasons: ["missing ServiceBinding"],
+    },
+  ];
+
+  const { backend } = createStatefulGuideBackend(bundle, "/tmp/v2-packing-guide");
+  backend.getInitialProjectPath = async () => "/tmp/v2-packing-guide";
+  render(<App backend={backend} />);
+
+  await screen.findByRole("heading", { name: bundle.project.name });
+  fireEvent.click(screen.getByRole("button", { name: "Setup Guide" }));
+  const guide = within(screen.getByTestId("setup-guide"));
+
+  // Model Validation (Problems) shows 0 errors / 0 warnings, strictly separate from Communication Packing
+  expect(guide.getByTestId("setup-step-validation").textContent).toContain(
+    "Problems (0) · 0 Errors · 0 Warnings",
+  );
+  const packingStep = guide.getByTestId("setup-step-packing");
+  expect(packingStep.textContent).toContain("Communication Packing");
+  // Denominator is 2 cross-Node Interfaces (if-objects + if-radar-health), proving if-intra-local is excluded
+  expect(packingStep.textContent).toContain("1 / 2 packed · 1 unpacked");
+  expect(packingStep.textContent).not.toContain("✓");
+  // Lists unpacked cross-Node Interface, never intra-Node Interface
+  const ifaceJump = guide.getByRole("button", { name: /unpacked.*Detected Objects/i });
+  expect(ifaceJump).toBeTruthy();
+  expect(guide.queryByRole("button", { name: /Intra Local Signal/i })).toBeNull();
+
+  // Click jump link to Interface -> switches to Logical Interfaces and selects it in Inspector
+  fireEvent.click(ifaceJump);
+  expect(
+    screen.getByRole("tab", { name: "Logical Interfaces" }).getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(screen.getByTestId("entity-inspector").textContent).toContain("if-objects");
+
+  // Click jump link to Communication Matrix -> switches to Communication Matrix tab
+  const matrixJump = guide.getByRole("button", { name: /Communication Matrix/i });
+  fireEvent.click(matrixJump);
+  expect(
+    screen.getByRole("tab", { name: "Communication Matrix" }).getAttribute("aria-selected"),
+  ).toBe("true");
+});
+
+it("marks Communication Packing complete when all cross-Node Interfaces are packed on v2", async () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  bundle.status = "ok";
+  bundle.summary.errors = 0;
+  bundle.summary.warnings = 0;
+  bundle.problems = [];
+  bundle.unpacked_interfaces = [];
+
+  const { backend } = createStatefulGuideBackend(bundle, "/tmp/v2-fully-packed");
+  backend.getInitialProjectPath = async () => "/tmp/v2-fully-packed";
+  render(<App backend={backend} />);
+
+  await screen.findByRole("heading", { name: bundle.project.name });
+  fireEvent.click(screen.getByRole("button", { name: "Setup Guide" }));
+  const guide = within(screen.getByTestId("setup-guide"));
+
+  const packingStep = guide.getByTestId("setup-step-packing");
+  expect(packingStep.textContent).toContain("Communication Packing");
+  expect(packingStep.textContent).toContain("✓");
+  expect(guide.getByTestId("setup-guide-progress").textContent).toContain("8 / 8");
+});

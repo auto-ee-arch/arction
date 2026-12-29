@@ -1,6 +1,10 @@
-import { bandwidthUnit } from "@arction/ui";
+import { bandwidthUnit, ENTITY_KIND_LABELS, ENTITY_LAYER_LABELS } from "@arction/ui";
 import { useEffect, useRef, useState } from "react";
 import { formatDesktopError, type BudgetMetric, type DesktopBackend, type DiffReport, type Measurements } from "./ipc";
+
+function formatFieldValue(value: unknown): string {
+  return value == null ? "none" : JSON.stringify(value);
+}
 
 const metricLabels: Record<BudgetMetric, string> = {
   avg_mbps: "Average (Mbps)", peak_mbps: "Peak (Mbps)", max_bandwidth_mbps: "Limit (Mbps)",
@@ -100,7 +104,7 @@ function Report({ report }: { report: DiffReport }) {
       {entities.map(entity => (
         <article key={entity.kind + entity.id}>
           <span className="arction-impact-change" data-change={entity.change}>{entity.change}</span>
-          <strong>{entity.name ?? entity.id}</strong> · {entity.layer} / {entity.kind} · {entity.id}
+          <strong>{entity.name ?? entity.id}</strong> · {ENTITY_LAYER_LABELS[entity.layer] ?? entity.layer} / {ENTITY_KIND_LABELS[entity.kind] ?? entity.kind} · {entity.id}
           <div className="arction-muted">
             {entity.base_file === entity.head_file ? entity.base_file :
               `${entity.base_file ?? "—"} → ${entity.head_file ?? "—"}`}
@@ -109,7 +113,7 @@ function Report({ report }: { report: DiffReport }) {
           {entity.field_changes?.map(change => (
             <div className="arction-impact-field" key={change.field}>
               <code>{change.field}</code>
-              <code>{JSON.stringify(change.before)} → {JSON.stringify(change.after)}</code>
+              <code>{formatFieldValue(change.before)} → {formatFieldValue(change.after)}</code>
             </div>
           ))}
         </article>
@@ -130,7 +134,7 @@ function Report({ report }: { report: DiffReport }) {
         <article key={team.team_id}>
           <strong>{team.team_name}</strong> · {team.team_id} {team.github_team}
           {team.changes.map(change => (
-            <div key={change.kind + change.id}>{change.change} {change.kind} · {change.id}</div>
+            <div key={change.kind + change.id}>{change.change} {ENTITY_KIND_LABELS[change.kind] ?? change.kind} · {change.id}</div>
           ))}
         </article>
       ))}

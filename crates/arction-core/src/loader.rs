@@ -1,5 +1,7 @@
 use crate::compute_budget::evaluate_compute_budget;
-use crate::problems::{BudgetReport, CheckReport, Problem, EntityCounts, Severity};
+use crate::problems::{
+    BudgetReport, CheckReport, EntityCounts, Problem, Severity, UnpackedInterface,
+};
 use crate::layout::{load_view_layouts, LayoutError};
 use crate::model::{
     is_supported_schema_version, AllocationsFile, LoadedProject, LogicalFile, Manifest,
@@ -417,8 +419,17 @@ pub fn check_loaded_project(
     project: &LoadedProject,
     schema_version: u32,
     root_display: String,
-    mut problems: Vec<Problem>,
+    problems: Vec<Problem>,
 ) -> CheckReport {
+    check_loaded_project_with_unpacked(project, schema_version, root_display, problems).0
+}
+
+pub(crate) fn check_loaded_project_with_unpacked(
+    project: &LoadedProject,
+    schema_version: u32,
+    root_display: String,
+    mut problems: Vec<Problem>,
+) -> (CheckReport, Option<Vec<UnpackedInterface>>) {
     let validation = validate_project(project);
     problems.extend(validation.problems);
 
@@ -445,7 +456,7 @@ pub fn check_loaded_project(
         interface_routes: project.interface_routes.len(),
     };
 
-    CheckReport::finalize(
+    let report = CheckReport::finalize(
         schema_version,
         root_display,
         counts,
@@ -456,7 +467,8 @@ pub fn check_loaded_project(
             compute: compute_budget.report,
         },
         problems,
-    )
+    );
+    (report, network_budget.unpacked_interfaces)
 }
 
 fn is_unsafe_relative_glob(pattern: &str) -> bool {

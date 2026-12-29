@@ -141,8 +141,8 @@ export function App({ backend }: AppProps) {
       }
       if (kind) {
         setEntityDraft({ kind });
-      } else {
-        // Step 7 (Model Validation): reveal the right Details dock, switch to Budget, and scroll to Problems
+      } else if (!view) {
+        // Model Validation step: reveal the right Details dock, switch to Budget, and scroll to Problems
         setProblemsRevealRequest((seq) => seq + 1);
       }
     },
@@ -318,7 +318,11 @@ export function App({ backend }: AppProps) {
                 model={snapshot.bundle}
                 busy={project.authoringBusy}
                 onTriggerStep={handleSetupGuideTrigger}
-                onLocate={id => { setActiveView("communication"); setSelectedEntityId(id); setLocateRequest({id}); }}
+                onLocate={(id, view = "communication") => {
+                  setActiveView(view);
+                  setSelectedEntityId(id);
+                  setLocateRequest({ id });
+                }}
                 onDismiss={handleDismissSetupGuide}
               />
             )}

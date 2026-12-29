@@ -196,6 +196,11 @@ fn valid_someip_and_dds_service_bindings_inherit_owner_and_export_schema_without
 "#,
     );
 
+    fs::write(
+        dir.path().join("arction.yaml"),
+        "schema_version: 2\nrules:\n  unpacked_interface: off\n",
+    )
+    .unwrap();
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "problems: {:#?}", report.problems);
     assert_eq!(
@@ -606,6 +611,11 @@ fn validates_dds_infinite_deadline_keep_all_depth_topic_bandwidth_and_someip_fie
         - {id: 1, name: BrightnessGroup, events: [0x8002]}
 "#,
     );
+    fs::write(
+        someip_ok.path().join("arction.yaml"),
+        "schema_version: 2\nrules:\n  unpacked_interface: off\n",
+    )
+    .unwrap();
     let ok_report = check_project(someip_ok.path());
     assert_eq!(ok_report.summary.errors, 0, "problems: {:#?}", ok_report.problems);
     assert_eq!(
@@ -878,6 +888,11 @@ fn peak_only_service_interface_bandwidth_and_inherited_vlan_traceability() {
     );
     fs::write(&logical_path, logical).unwrap();
 
+    fs::write(
+        dir.path().join("arction.yaml"),
+        "schema_version: 2\nrules:\n  unpacked_interface: off\n",
+    )
+    .unwrap();
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "problems: {:#?}", report.problems);
 

@@ -595,6 +595,33 @@ export type EntityKind =
   | "function_allocation"
   | "interface_route";
 
+export const ENTITY_LAYER_LABELS: Record<EntityLayer, string> = {
+  governance: "Governance",
+  logical: "Logical",
+  communication: "Communication",
+  physical: "Physical",
+  allocation: "Allocation",
+};
+
+export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
+  team: "Team",
+  domain: "Domain",
+  logical_function: "LogicalFunction",
+  interface: "Interface",
+  pdu: "PDU",
+  frame: "Frame",
+  schedule_table: "ScheduleTable",
+  socket_connection: "SocketConnection",
+  service_binding: "ServiceBinding",
+  node: "Node",
+  network: "Network",
+  link: "Link",
+  power_rail: "PowerRail",
+  power_channel: "PowerChannel",
+  function_allocation: "FunctionAllocation",
+  interface_route: "InterfaceRoute",
+};
+
 export interface TraceabilityEntry {
   entity_id: string;
   kind: EntityKind;
@@ -616,11 +643,18 @@ export interface ViewLayout {
   nodes: Record<string, NodeLayout>;
 }
 
+export interface UnpackedInterface {
+  interface_id: string;
+  name: string;
+  reasons: string[];
+}
+
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
   partition_spans?: Record<string, SourceSpan>;
   source_files?: Record<string, string>;
+  unpacked_interfaces?: UnpackedInterface[];
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

@@ -182,3 +182,203 @@ export function stageReleaseFixture(
     );
   }
 }
+
+export interface PackingProjectOptions {
+  projectId: string;
+  projectName: string;
+  schemaVersion: 1 | 2;
+  rulesYaml?: string;
+  includePower?: boolean;
+  includeServiceBinding?: boolean;
+}
+
+export function writeProjectFile(rootDir: string, rel: string, content: string): void {
+  const target = path.join(rootDir, rel);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+}
+
+export function writePackingProject(rootDir: string, options: PackingProjectOptions): void {
+  const isV2 = options.schemaVersion >= 2;
+  const manifestLines = [
+    `schema_version: ${options.schemaVersion}`,
+    "project:",
+    `  id: ${options.projectId}`,
+    `  name: ${options.projectName}`,
+  ];
+  if (options.rulesYaml) {
+    manifestLines.push(options.rulesYaml.trimEnd());
+  }
+  writeProjectFile(rootDir, "arction.yaml", `${manifestLines.join("\n")}\n`);
+
+  writeProjectFile(
+    rootDir,
+    "teams.yaml",
+    [
+      "teams:",
+      "  - {id: team-adas, name: ADAS Team, github_team: '@auto-ee/adas'}",
+      "  - {id: team-body, name: Body Team, github_team: '@auto-ee/body'}",
+      "  - {id: team-platform, name: Platform Team, github_team: '@auto-ee/platform'}",
+      "domains:",
+      "  - {id: domain-adas, name: ADAS, default_owner: team-adas}",
+      "  - {id: domain-body, name: Body, default_owner: team-body}",
+      "  - {id: domain-platform, name: Platform, default_owner: team-platform}",
+      "",
+    ].join("\n"),
+  );
+
+  const logicalLines = [
+    "functions:",
+    "  - {id: fn-sensor, name: Sensor, domain: domain-adas}",
+    "  - {id: fn-zcu, name: ZCU, domain: domain-body}",
+    "  - {id: fn-ccu, name: CCU, domain: domain-platform}",
+    "interfaces:",
+    "  - id: if-speed",
+    "    name: Speed Signal",
+    "    kind: signal",
+    "    domain: domain-adas",
+    "    producer: fn-sensor",
+    "    consumers: [fn-zcu]",
+    "    payload_bytes: 8",
+    "    rate_hz: 50",
+  ];
+  if (isV2) {
+    logicalLines.push(
+      "    data_elements:",
+      "      - {id: de-speed, name: Speed, type: uint, length_bits: 16}",
+    );
+  }
+  logicalLines.push(
+    "  - id: if-body-svc",
+    "    name: Body Service",
+    "    kind: service",
+    "    domain: domain-body",
+    "    producer: fn-zcu",
+    "    consumers: [fn-ccu]",
+    "    avg_mbps: 2.0",
+    "    peak_mbps: 4.0",
+    "    vlan_id: 10",
+    "",
+  );
+  writeProjectFile(rootDir, "logical/core.yaml", logicalLines.join("\n"));
+
+  writeProjectFile(
+    rootDir,
+    "physical/nodes/nodes.yaml",
+    [
+      "nodes:",
+      "  - {id: node-sensor, name: Sensor, kind: sensor, domain: domain-adas}",
+      "  - id: node-zcu",
+      "    name: ZCU",
+      "    kind: ecu",
+      "    domain: domain-body",
+      "    ports:",
+      "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+      "  - id: node-ccu",
+      "    name: CCU",
+      "    kind: ecu",
+      "    domain: domain-platform",
+      "    ports:",
+      "      - {id: eth0, technology: ethernet, max_bandwidth_mbps: 1000, ethernet: {vlan_network: net-eth, tagged_vlans: [10]}}",
+      "",
+    ].join("\n"),
+  );
+
+  const vlanEntry = isV2
+    ? "        - {id: 10, name: Main, subnet: 10.10.0.0/24}"
+    : "        - {id: 10, name: Main}";
+  writeProjectFile(
+    rootDir,
+    "physical/networks/nets.yaml",
+    [
+      "networks:",
+      "  - {id: net-canfd, name: Front CAN-FD, technology: can_fd, max_bandwidth_mbps: 5.0, domain: domain-platform}",
+      "  - id: net-eth",
+      "    name: Ethernet Backbone",
+      "    technology: ethernet",
+      "    max_bandwidth_mbps: 1000.0",
+      "    domain: domain-platform",
+      "    ethernet:",
+      "      vlans:",
+      vlanEntry,
+      "links:",
+      "  - {id: link-s-can, name: Sensor CAN, from_node: node-sensor, network: net-canfd, domain: domain-platform}",
+      "  - {id: link-z-can, name: ZCU CAN, from_node: node-zcu, network: net-canfd, domain: domain-platform}",
+      "  - {id: link-z-c-eth, name: ZCU CCU Eth, from_node: node-zcu, from_port: eth0, to_node: node-ccu, to_port: eth0, max_bandwidth_mbps: 1000.0, domain: domain-platform}",
+      "",
+    ].join("\n"),
+  );
+
+  if (options.includePower) {
+    writeProjectFile(
+      rootDir,
+      "physical/power/power.yaml",
+      [
+        "power_rails:",
+        "  - {id: rail-12v, name: 12V Rail, voltage_v: 12.0, max_power_w: 500.0, domain: domain-platform}",
+        "power_channels:",
+        "  - {id: ch-main, name: Main Feed, source: rail-12v, targets: [node-ccu, node-zcu, node-sensor], max_power_w: 300.0, domain: domain-platform}",
+        "",
+      ].join("\n"),
+    );
+  }
+
+  writeProjectFile(
+    rootDir,
+    "allocations/alloc.yaml",
+    [
+      "function_allocations:",
+      "  - {id: alloc-s, function: fn-sensor, node: node-sensor, domain: domain-adas}",
+      "  - {id: alloc-z, function: fn-zcu, node: node-zcu, domain: domain-body}",
+      "  - {id: alloc-c, function: fn-ccu, node: node-ccu, domain: domain-platform}",
+      "",
+    ].join("\n"),
+  );
+
+  if (isV2) {
+    const commLines = [
+      "pdus:",
+      "  - id: pdu-speed",
+      "    name: Speed PDU",
+      "    length_kind: fixed",
+      "    length_bytes: 8",
+      "    mappings:",
+      "      - {element: de-speed, start_bit: 0, byte_order: little_endian}",
+      "frames:",
+      "  - id: frame-speed",
+      "    name: Speed Frame",
+      "    network: net-canfd",
+      "    pdu: pdu-speed",
+      "    length_bytes: 8",
+      "    can_id: 0x100",
+      "    id_format: standard",
+      "    fd: true",
+      "    brs: true",
+      "    send_type: cyclic",
+      "    cycle_ms: 20",
+      "    transmitter: node-sensor",
+    ];
+    if (options.includeServiceBinding !== false) {
+      commLines.push(
+        "service_bindings:",
+        "  - id: sb-body",
+        "    name: Body SOME/IP",
+        "    interface: if-body-svc",
+        "    protocol: someip",
+        "    network: net-eth",
+        "    vlan_id: 10",
+        "    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: 30500, l4_protocol: udp}",
+        "    consumers:",
+        "      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp, major_version: 1}",
+        "    someip:",
+        "      service_id: 0x1001",
+        "      instance_id: 1",
+        "      major_version: 1",
+        "      minor_version: 0",
+        "      transport: udp",
+      );
+    }
+    commLines.push("");
+    writeProjectFile(rootDir, "communication/comm.yaml", commLines.join("\n"));
+  }
+}

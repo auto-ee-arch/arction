@@ -13,7 +13,7 @@ export function SomeIpConfigField({
   const draft = parseSomeIpDraft(value);
   const save = (next: SomeIpConfigDraft) => onChange(JSON.stringify(next));
   return (
-    <fieldset className="arction-subitems" disabled={busy}>
+    <fieldset className="arction-subitems arction-service-config" disabled={busy}>
       <legend>SOME/IP Configuration</legend>
       <div className="arction-socket-ep-row">
         <label>
@@ -64,7 +64,7 @@ export function SomeIpConfigField({
         </label>
       </div>
 
-      <div>
+      <div className="arction-service-config__section">
         <strong>Methods (&lt; 0x8000)</strong>
         {draft.methods.map((m, i) => (
           <div key={i} className="arction-socket-ep-row">
@@ -114,7 +114,7 @@ export function SomeIpConfigField({
         </button>
       </div>
 
-      <div>
+      <div className="arction-service-config__section">
         <strong>Events (≥ 0x8000)</strong>
         {draft.events.map((ev, i) => (
           <div key={i} className="arction-socket-ep-row">
@@ -153,7 +153,7 @@ export function SomeIpConfigField({
         </button>
       </div>
 
-      <div>
+      <div className="arction-service-config__section">
         <strong>Fields</strong>
         {draft.fields.map((f, i) => (
           <div key={i} className="arction-socket-ep-row">
@@ -200,7 +200,7 @@ export function SomeIpConfigField({
         </button>
       </div>
 
-      <div>
+      <div className="arction-service-config__section">
         <strong>Eventgroups</strong>
         {draft.eventgroups.map((eg, i) => (
           <div key={i} className="arction-socket-ep-row">

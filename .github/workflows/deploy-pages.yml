@@ -18,6 +18,11 @@ on:
         required: false
         type: string
         default: "."
+      compare:
+        description: "Git refs to compare against the current revision in Pages ('auto' for up to 5 recent tags, 'none'/'false' to disable, or whitespace/comma/newline-separated Git refs or base..head commit ranges)"
+        required: false
+        type: string
+        default: "auto"
       runs_on:
         description: "Runner label (override for self-hosted GHES Linux x86_64/aarch64 runners)"
         required: false
@@ -39,8 +44,41 @@ jobs:
     runs-on: ${{ inputs.runs_on }}
 
     steps:
+      - name: Resolve comparison checkout settings
+        id: resolve-compare
+        shell: bash
+        env:
+          ARCTION_COMPARE: ${{ inputs.compare }}
+        run: |
+          set -euo pipefail
+
+          compare_raw="${ARCTION_COMPARE-auto}"
+          compare_raw="${compare_raw%$'\r'}"
+          compare_trimmed="$(printf '%s' "$compare_raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          compare_lower="$(LC_ALL=C printf '%s' "$compare_trimmed" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+
+          if [[ -z "$compare_lower" || "$compare_lower" == "none" || "$compare_lower" == "false" || "$compare_lower" == "off" || "$compare_lower" == "0" ]]; then
+            compare_disabled="true"
+            fetch_depth="1"
+            fetch_tags="false"
+          else
+            compare_disabled="false"
+            fetch_depth="0"
+            fetch_tags="true"
+          fi
+
+          {
+            echo "compare_disabled=${compare_disabled}"
+            echo "fetch_depth=${fetch_depth}"
+            echo "fetch_tags=${fetch_tags}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ steps.resolve-compare.outputs.fetch_depth }}
+          fetch-tags: ${{ steps.resolve-compare.outputs.fetch_tags }}
 
       - name: Resolve pinned arction-cli and arction-pages-ui artifact URLs
         id: resolve-artifacts
@@ -198,6 +236,7 @@ jobs:
           ARCTION_CLI: ${{ steps.download-artifacts.outputs.cli_path }}
           ARCTION_UI_BUNDLE: ${{ steps.download-artifacts.outputs.ui_bundle_path }}
           ARCTION_PROJECT_PATH: ${{ inputs.project_path }}
+          ARCTION_COMPARE: ${{ inputs.compare }}
         run: |
           set -euo pipefail
 
@@ -207,16 +246,113 @@ jobs:
           mkdir -p "$site_dir"
 
           project_path="${ARCTION_PROJECT_PATH:-.}"
-          "$ARCTION_CLI" build-pages "$project_path" \
-            --ui-bundle "$ARCTION_UI_BUNDLE" \
-            --out "$site_dir"
+          compare_raw="${ARCTION_COMPARE-auto}"
+          compare_raw="${compare_raw%$'\r'}"
+          compare_trimmed="$(printf '%s' "$compare_raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          compare_lower="$(LC_ALL=C printf '%s' "$compare_trimmed" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+          compare_limit="${ARCTION_COMPARE_LIMIT:-5}"
+
+          compare_refs=()
+          append_unique_ref() {
+            local candidate="$1"
+            [[ -z "$candidate" ]] && return 0
+            if (( ${#compare_refs[@]} > 0 )); then
+              local existing
+              for existing in "${compare_refs[@]}"; do
+                if [[ "$existing" == "$candidate" ]]; then
+                  return 0
+                fi
+              done
+            fi
+            compare_refs+=("$candidate")
+          }
+
+          if [[ -z "$compare_lower" || "$compare_lower" == "none" || "$compare_lower" == "false" || "$compare_lower" == "off" || "$compare_lower" == "0" ]]; then
+            :
+          elif [[ "$compare_lower" == "auto" ]]; then
+            if git --no-optional-locks -C "$project_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+              head_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet HEAD^{commit} 2>/dev/null || true)"
+              rel_prefix="$(git --no-optional-locks -C "$project_path" rev-parse --show-prefix 2>/dev/null || true)"
+              rel_prefix="${rel_prefix#/}"
+              while IFS= read -r tag; do
+                [[ -z "$tag" ]] && continue
+                tag_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet "${tag}^{commit}" 2>/dev/null || true)"
+                [[ -z "$tag_oid" ]] && continue
+                if [[ -n "$head_oid" && "$tag_oid" == "$head_oid" ]]; then
+                  continue
+                fi
+                if ! git --no-optional-locks -C "$project_path" cat-file -e "${tag}:${rel_prefix}arction.yaml" 2>/dev/null; then
+                  continue
+                fi
+                append_unique_ref "$tag"
+                if (( ${#compare_refs[@]} >= compare_limit )); then
+                  break
+                fi
+              done < <(git --no-optional-locks -C "$project_path" tag --sort=-v:refname --sort=-creatordate 2>/dev/null || true)
+            fi
+          else
+            normalized_refs="$(printf '%s' "$compare_trimmed" | tr ',\r\n\t' '    ')"
+            read -r -a raw_tokens <<< "$normalized_refs"
+            head_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet HEAD^{commit} 2>/dev/null || true)"
+            for token in "${raw_tokens[@]}"; do
+              [[ -z "$token" ]] && continue
+              if [[ "$token" == -* ]]; then
+                echo "ERROR: compare ref '${token}' must not start with '-'" >&2
+                exit 1
+              fi
+              if [[ "$token" == *"..."* ]]; then
+                echo "ERROR: unsupported three-dot range '${token}' in compare input (use 'base..head' or explicit Git refs)" >&2
+                exit 1
+              elif [[ "$token" == *".."* ]]; then
+                range_base="${token%%..*}"
+                range_head="${token#*..}"
+                if [[ -z "$range_base" || -z "$range_head" || "$range_head" == *".."* ]]; then
+                  echo "ERROR: invalid commit range '${token}' in compare input" >&2
+                  exit 1
+                fi
+                if ! base_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet --end-of-options "${range_base}^{commit}")"; then
+                  echo "ERROR: invalid range base '${range_base}' in compare input '${token}'" >&2
+                  exit 1
+                fi
+                if ! git --no-optional-locks -C "$project_path" rev-parse --verify --quiet --end-of-options "${range_head}^{commit}" >/dev/null; then
+                  echo "ERROR: invalid range head '${range_head}' in compare input '${token}'" >&2
+                  exit 1
+                fi
+                while IFS= read -r rev_oid; do
+                  [[ -z "$rev_oid" ]] && continue
+                  if [[ -n "$head_oid" && "$rev_oid" == "$head_oid" ]]; then
+                    continue
+                  fi
+                  short_oid="$(git --no-optional-locks -C "$project_path" rev-parse --short=7 "$rev_oid")"
+                  append_unique_ref "$short_oid"
+                done < <(git --no-optional-locks -C "$project_path" rev-list --first-parent "${range_base}..${range_head}")
+                if [[ -z "$head_oid" || "$base_oid" != "$head_oid" ]]; then
+                  append_unique_ref "$range_base"
+                fi
+              else
+                append_unique_ref "$token"
+              fi
+            done
+          fi
+
+          build_args=("build-pages" "$project_path" "--ui-bundle" "$ARCTION_UI_BUNDLE" "--out" "$site_dir")
+          if (( ${#compare_refs[@]} > 0 )); then
+            for ref in "${compare_refs[@]}"; do
+              build_args+=("--compare" "$ref")
+            done
+          fi
+
+          "$ARCTION_CLI" "${build_args[@]}"
 
           if [[ ! -f "${site_dir}/index.html" || ! -f "${site_dir}/model.json" ]]; then
             echo "ERROR: assembled Pages site at '${site_dir}' is missing index.html or model.json" >&2
             exit 1
           fi
 
-          echo "site_dir=${site_dir}" >> "$GITHUB_OUTPUT"
+          {
+            echo "site_dir=${site_dir}"
+            echo "compare_count=${#compare_refs[@]}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Configure GitHub Pages
         id: configure-pages

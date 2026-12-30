@@ -1,105 +1,32 @@
-import { bandwidthUnit, ENTITY_KIND_LABELS, ENTITY_LAYER_LABELS } from "@arction/ui";
+import {
+  ENTITY_KIND_LABELS,
+  ENTITY_LAYER_LABELS,
+  flattenBudgetDeltas,
+  formatBudgetMetrics,
+  formatBudgetResource,
+  formatFieldValue,
+} from "@arction/ui";
 import { useEffect, useRef, useState } from "react";
-import { formatDesktopError, type BudgetMetric, type DesktopBackend, type DiffReport, type Measurements } from "./ipc";
-
-function formatFieldValue(value: unknown): string {
-  return value == null ? "none" : JSON.stringify(value);
-}
-
-const metricLabels: Record<BudgetMetric, string> = {
-  avg_mbps: "Average (Mbps)", peak_mbps: "Peak (Mbps)", max_bandwidth_mbps: "Limit (Mbps)",
-  avg_utilization_pct: "Average (%)", peak_utilization_pct: "Peak (%)",
-  power_w: "Power (W)", current_a: "Current (A)", max_power_w: "Limit (W)", max_current_a: "Limit (A)",
-  demand: "Demand", capacity: "Capacity", utilization_pct: "Utilization (%)",
-  image_mb: "Image (MB)", max_time_min: "Max Time (min)", efficiency: "Efficiency",
-  bottleneck_mbps: "Bottleneck (Mbps)", estimated_time_min: "Est. Time (min)",
-};
-
-const metricDecimals: Record<BudgetMetric, number> = {
-  avg_mbps: 2, peak_mbps: 2, max_bandwidth_mbps: 2,
-  avg_utilization_pct: 1, peak_utilization_pct: 1,
-  power_w: 2, current_a: 3, max_power_w: 2, max_current_a: 3,
-  demand: 2, capacity: 2, utilization_pct: 1,
-  image_mb: 2, max_time_min: 2, efficiency: 2,
-  bottleneck_mbps: 2, estimated_time_min: 2,
-};
-
-const percentageMetrics = new Set<BudgetMetric>([
-  "avg_utilization_pct",
-  "peak_utilization_pct",
-  "utilization_pct",
-]);
-
-function formatMetricNumber(field: BudgetMetric, value: number): string {
-  const normalized = Math.abs(value) < 1e-9 ? 0 : value;
-  const rounded = Number(normalized.toFixed(metricDecimals[field]));
-  return Object.is(rounded, -0) ? "0" : String(rounded);
-}
-
-function formatMetricDelta(field: BudgetMetric, delta: number): string {
-  const formatted = formatMetricNumber(field, delta);
-  const sign = Number(formatted) > 0 ? "+" : "";
-  const suffix = percentageMetrics.has(field) ? "pp" : "";
-  return ` (${sign}${formatted}${suffix})`;
-}
-
-type BudgetDelta =
-  | DiffReport["budgets"]["network"][number]
-  | DiffReport["budgets"]["power"][number]
-  | DiffReport["budgets"]["compute"][number]
-  | (NonNullable<DiffReport["budgets"]["reprogramming"]>[number] & { kind: "reprogramming" });
+import { formatDesktopError, type DesktopBackend, type DiffReport } from "./ipc";
 
 function BudgetChanges({ budgets }: Pick<DiffReport, "budgets">) {
-  const changes: BudgetDelta[] = [
-    ...budgets.network,
-    ...budgets.power,
-    ...budgets.compute,
-    ...(budgets.reprogramming ?? []).map((item) => ({ ...item, kind: "reprogramming" as const })),
-  ];
+  const changes = flattenBudgetDeltas(budgets);
   return changes.map(budget => {
-    const resource = budget.kind === "reprogramming"
-      ? budget.node_id
-      : "node_id" in budget
-        ? [budget.node_id, budget.partition_id, budget.dimension].filter(Boolean).join(" / ")
-        : "mode" in budget ? `${budget.id} / ${budget.mode}` : budget.id;
-    const values: Partial<Measurements<BudgetMetric>> = budget;
+    const resource = formatBudgetResource(budget);
+    const metrics = formatBudgetMetrics(budget);
     return (
-      <article key={budget.kind + resource}>
+      <article key={budget.section + budget.kind + resource}>
         <strong>{resource}</strong> · {budget.kind} · {budget.state_change.replaceAll("_", " ")}
         <div className="arction-impact-metrics">
-          {(Object.keys(metricLabels) as BudgetMetric[]).map(field => {
-            const before = values[`before_${field}`];
-            const after = values[`after_${field}`];
-            if (before == null && after == null) return null;
-            const delta = values[`delta_${field}`];
-            const unit = field.endsWith("_mbps")
-              ? bandwidthUnit(
-                  values.after_max_bandwidth_mbps ??
-                    values.before_max_bandwidth_mbps ??
-                    values.after_bottleneck_mbps ??
-                    values.before_bottleneck_mbps,
-                )
-              : null;
-            const display = (v: number) => unit ? unit.number(v) : formatMetricNumber(field, v);
-            return (
-              <span key={field}>
-                {metricLabels[field].replace("Mbps", unit?.label ?? "Mbps")}{" "}
-                {before == null ? "—" : display(before)} →{" "}
-                {after == null ? "—" : display(after)}
-                {typeof delta === "number" && (unit ? ` (${delta > 0 ? "+" : ""}${display(delta)})` : formatMetricDelta(field, delta))}
-              </span>
-            );
-          })}
-          {budget.kind === "reprogramming" && (budget.before_bottleneck_id || budget.after_bottleneck_id) && (
-            <span>
-              Bottleneck {budget.before_bottleneck_id ?? "—"} → {budget.after_bottleneck_id ?? "—"}
+          {metrics.map(metric => (
+            <span key={metric.key}>
+              {metric.label} {metric.value}
             </span>
-          )}
-          <span>Status {budget.before_status ?? "—"} → {budget.after_status ?? "—"}</span>
+          ))}
         </div>
-        {"added_interfaces" in budget && budget.added_interfaces &&
+        {budget.section === "Network Budget" && budget.added_interfaces && budget.added_interfaces.length > 0 &&
           <div>Added interfaces · {budget.added_interfaces.join(", ")}</div>}
-        {"removed_interfaces" in budget && budget.removed_interfaces &&
+        {budget.section === "Network Budget" && budget.removed_interfaces && budget.removed_interfaces.length > 0 &&
           <div>Removed interfaces · {budget.removed_interfaces.join(", ")}</div>}
       </article>
     );

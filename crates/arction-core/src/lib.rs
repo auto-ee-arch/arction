@@ -18,6 +18,7 @@ pub mod network_budget;
 pub mod ownership;
 pub mod pack;
 pub mod pages_bundle;
+pub mod pages_comparisons;
 pub mod power_budget;
 pub mod reprogramming_budget;
 pub mod scaffold;
@@ -80,9 +81,12 @@ pub use pack::{
     PackOptions, PackPlan, PlannedPackEntity, SkippedPackInterface, DEFAULT_AUTOPACK_FILE,
 };
 pub use pages_bundle::{
-    assemble_pages_site, build_pages_bundle, resolve_model_json_path, write_pages_bundle,
-    BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, MatrixExportAssets,
-    PagesModelBundle, TraceabilityEntry, DEFAULT_MATRIX_EXPORTS_DIR, PAGES_BUNDLE_VERSION,
+    assemble_pages_site, assemble_pages_site_with_options, build_pages_bundle,
+    resolve_model_json_path, write_pages_bundle, write_pages_bundle_with_options, BuildPagesError,
+    BuildPagesOptions, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, ComparisonManifest,
+    ComparisonPairSummary, MatrixExportAssets, PagesModelBundle, TraceabilityEntry,
+    COMPARISON_MANIFEST_VERSION, DEFAULT_COMPARISONS_DIR, DEFAULT_MATRIX_EXPORTS_DIR,
+    PAGES_BUNDLE_VERSION,
 };
 pub use scaffold::{
     init_project, preview_init_project, CompanionFilesConfig, InitProjectError, InitProjectOutcome,

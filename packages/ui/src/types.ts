@@ -775,6 +775,198 @@ export interface MatrixExportAssets {
   html: string;
 }
 
+export type ChangeKind = "added" | "modified" | "removed";
+
+export type BudgetStateChange =
+  | "unchanged"
+  | "introduced_warning"
+  | "introduced_error"
+  | "resolved_warning"
+  | "resolved_error"
+  | "downgraded_to_warning";
+
+export interface DiffSummary {
+  added: number;
+  modified: number;
+  removed: number;
+  budget_changes: number;
+  introduced_warnings: number;
+  introduced_errors: number;
+  resolved_warnings: number;
+  resolved_errors: number;
+  direct_teams?: number;
+  impacted_teams?: number;
+}
+
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface EntityDiff {
+  layer: EntityLayer;
+  kind: EntityKind;
+  id: string;
+  name?: string | null;
+  change: ChangeKind;
+  base_file?: string | null;
+  head_file?: string | null;
+  base_owner?: string | null;
+  head_owner?: string | null;
+  field_changes?: FieldChange[];
+}
+
+export type NetworkBudgetMetric =
+  | "avg_mbps"
+  | "peak_mbps"
+  | "max_bandwidth_mbps"
+  | "avg_utilization_pct"
+  | "peak_utilization_pct";
+
+export type PowerBudgetMetric =
+  | "power_w"
+  | "current_a"
+  | "max_power_w"
+  | "max_current_a"
+  | "utilization_pct";
+
+export type ComputeBudgetMetric = "demand" | "capacity" | "utilization_pct";
+
+export type ReprogrammingBudgetMetric =
+  | "image_mb"
+  | "max_time_min"
+  | "efficiency"
+  | "bottleneck_mbps"
+  | "estimated_time_min"
+  | "utilization_pct";
+
+export type BudgetMetric =
+  | NetworkBudgetMetric
+  | PowerBudgetMetric
+  | ComputeBudgetMetric
+  | ReprogrammingBudgetMetric;
+
+export type Measurements<M extends BudgetMetric> = Record<
+  `before_${M}` | `after_${M}`,
+  number | null
+> &
+  Partial<Record<`delta_${M}`, number | null>>;
+
+export interface BudgetDeltaStatus {
+  before_status: CheckStatus | null;
+  after_status: CheckStatus | null;
+  state_change: BudgetStateChange;
+}
+
+export type NetworkBudgetDelta = BudgetDeltaStatus &
+  Measurements<NetworkBudgetMetric> & {
+    kind: "network" | "link";
+    id: string;
+    added_interfaces?: string[];
+    removed_interfaces?: string[];
+  };
+
+export type PowerBudgetDelta = BudgetDeltaStatus &
+  Measurements<PowerBudgetMetric> & {
+    kind: "power_rail" | "power_channel";
+    id: string;
+    mode: string;
+  };
+
+export type ComputeBudgetDelta = BudgetDeltaStatus &
+  Measurements<ComputeBudgetMetric> & {
+    kind: "node" | "compute_partition";
+    node_id: string;
+    partition_id?: string | null;
+    dimension: keyof ComputeResources;
+  };
+
+export type ReprogrammingBudgetDelta = BudgetDeltaStatus &
+  Measurements<ReprogrammingBudgetMetric> & {
+    node_id: string;
+    before_bottleneck_id?: string | null;
+    after_bottleneck_id?: string | null;
+  };
+
+export interface BudgetDeltas {
+  network: NetworkBudgetDelta[];
+  power: PowerBudgetDelta[];
+  compute: ComputeBudgetDelta[];
+  reprogramming?: ReprogrammingBudgetDelta[];
+}
+
+export interface TeamRef {
+  team_id: string;
+  team_name: string;
+  github_team?: string | null;
+}
+
+export interface DirectEntityChange {
+  layer: EntityLayer;
+  kind: EntityKind;
+  id: string;
+  name?: string | null;
+  change: ChangeKind;
+}
+
+export interface DirectOwnerChange extends TeamRef {
+  changes: DirectEntityChange[];
+}
+
+export type ImpactCategory =
+  | "logical_interface"
+  | "communication"
+  | "network_budget"
+  | "power_topology"
+  | "compute_node"
+  | "allocation";
+
+export interface ImpactReason {
+  category: ImpactCategory;
+  affected_entity_id: string;
+  via_entity_id: string;
+  reason: string;
+}
+
+export interface ImpactedTeam extends TeamRef {
+  reasons: ImpactReason[];
+}
+
+export interface DiffReport {
+  base: string;
+  full_ref?: string | null;
+  head: string;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
+  summary: DiffSummary;
+  entities: EntityDiff[];
+  budgets: BudgetDeltas;
+  direct_changes: DirectOwnerChange[];
+  impacted_teams: ImpactedTeam[];
+}
+
+export interface ComparisonPairSummary {
+  id: string;
+  base_ref: string;
+  base_commit?: string | null;
+  head_ref: string;
+  head_commit?: string | null;
+  label: string;
+  diff_path: string;
+  base_schema_version: number;
+  head_schema_version: number;
+  base_status: CheckStatus;
+  head_status: CheckStatus;
+  summary: DiffSummary;
+}
+
+export interface ComparisonManifest {
+  manifest_version: number;
+  index_path: string;
+  pairs: ComparisonPairSummary[];
+}
+
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
@@ -784,6 +976,7 @@ export interface PagesModelBundle {
   resolved_diagnostic_routes?: ResolvedDiagnosticRoute[];
   derived_diagnostic_can_rows?: DerivedDiagnosticCanRow[];
   matrix_exports?: MatrixExportAssets;
+  comparisons?: ComparisonManifest | null;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

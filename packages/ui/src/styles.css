@@ -2048,3 +2048,226 @@ select option {
   max-height: 168px;
   overflow-y: auto;
 }
+
+/* Read-only Version Comparison view */
+.arction-comparison-view {
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--arction-text);
+  background: var(--arction-bg);
+}
+
+.arction-comparison-empty-card {
+  max-width: 620px;
+  margin: 32px auto;
+  padding: 20px 24px;
+  border-radius: 10px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-surface);
+  line-height: 1.6;
+}
+
+.arction-comparison-empty-card h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.arction-comparison-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.arction-comparison-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--arction-muted);
+}
+
+.arction-comparison-control select {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-surface);
+  color: var(--arction-text);
+  font-size: 13px;
+}
+
+.arction-comparison-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-surface);
+  font-size: 13px;
+}
+
+.arction-comparison-summary__refs,
+.arction-comparison-summary__counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.arction-comparison-summary__counts {
+  color: var(--arction-muted);
+  font-size: 12px;
+}
+
+.arction-comparison-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.arction-comparison-sections h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.arction-comparison-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arction-comparison-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-surface);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.arction-comparison-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.arction-comparison-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--arction-accent);
+  font-weight: 600;
+}
+
+.arction-comparison-change {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #fde68a;
+}
+
+.arction-comparison-change[data-change="added"],
+.arction-comparison-change[data-change="ok"] {
+  color: #a7f3d0;
+}
+
+.arction-comparison-change[data-change="removed"],
+.arction-comparison-change[data-change="error"] {
+  color: #fecaca;
+}
+
+.arction-comparison-state {
+  font-size: 11px;
+  color: var(--arction-muted);
+}
+
+.arction-comparison-state[data-state="introduced_error"] {
+  color: #fecaca;
+  font-weight: 600;
+}
+
+.arction-comparison-state[data-state="introduced_warning"] {
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.arction-comparison-state[data-state="resolved_error"],
+.arction-comparison-state[data-state="resolved_warning"] {
+  color: #a7f3d0;
+  font-weight: 600;
+}
+
+.arction-comparison-fields {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.arction-comparison-field {
+  display: grid;
+  grid-template-columns: minmax(140px, 32%) 1fr;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.arction-comparison-field code:first-child {
+  color: var(--arction-accent);
+}
+
+.arction-comparison-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.arction-comparison-subrow,
+.arction-comparison-reason {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.arction-comparison-reason {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.arction-comparison-inspect-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px solid var(--arction-border);
+  background: transparent;
+  color: var(--arction-accent);
+  cursor: pointer;
+}
+
+.arction-comparison-inspect-btn:hover {
+  border-color: var(--arction-accent);
+}
+
+.arction-comparison-error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fecaca;
+  font-size: 13px;
+}

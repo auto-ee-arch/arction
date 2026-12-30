@@ -179,8 +179,9 @@ export function App({ backend }: AppProps) {
 
   const renderViewToolbarActions = useCallback(
     (view: ArctionViewId) => {
-      const actions = createActionsByView[view].filter((action) =>
-        isCreateActionAvailable(action, snapshot?.bundle.schema_version));
+      const actions = (view === "comparison" ? [] : createActionsByView[view]).filter(
+        (action) => isCreateActionAvailable(action, snapshot?.bundle.schema_version),
+      );
       const hasCustomLayout = Boolean(
         snapshot?.bundle.layouts[view] &&
           Object.keys(snapshot.bundle.layouts[view].nodes).length > 0,

@@ -8,6 +8,12 @@ use crate::model::{
     InterfaceRoute, Link, LoadedProject, LogicalFunction, Network, Node, PowerChannel, PowerRail,
     ProjectMetadata, SourceSpan, Sourced, Team,
 };
+pub use crate::pages_comparisons::{
+    ComparisonManifest, ComparisonPairSummary, COMPARISON_MANIFEST_VERSION, DEFAULT_COMPARISONS_DIR,
+};
+use crate::pages_comparisons::{
+    precompute_comparisons, write_precomputed_comparisons, PrecomputedComparisons,
+};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +25,11 @@ use tar::{Archive, EntryType};
 
 pub const PAGES_BUNDLE_VERSION: u32 = 1;
 pub const DEFAULT_MATRIX_EXPORTS_DIR: &str = "exports";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildPagesOptions {
+    pub compare_refs: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MatrixExportAssets {
@@ -54,6 +65,7 @@ pub enum BuildPagesError {
     LoadFailed(Vec<Problem>),
     LayoutError { file: String, message: String },
     UiBundleError(String),
+    CompareError(String),
     IoError(String),
     SerializeError(String),
 }
@@ -84,8 +96,9 @@ impl fmt::Display for BuildPagesError {
                 write!(f, "invalid layout override '{file}': {message}")
             }
             Self::UiBundleError(msg) => write!(f, "invalid UI bundle: {msg}"),
+            Self::CompareError(msg) => write!(f, "comparison failed: {msg}"),
             Self::IoError(msg) => write!(f, "I/O error: {msg}"),
-            Self::SerializeError(msg) => write!(f, "failed to serialize model.json: {msg}"),
+            Self::SerializeError(msg) => write!(f, "failed to serialize JSON artifact: {msg}"),
         }
     }
 }
@@ -180,6 +193,8 @@ pub struct PagesModelBundle {
     pub derived_diagnostic_can_rows: Vec<DerivedDiagnosticCanRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_exports: Option<MatrixExportAssets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparisons: Option<ComparisonManifest>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -295,6 +310,7 @@ fn build_bundle_from_loaded(
         resolved_diagnostic_routes: diagnostics_eval.routes,
         derived_diagnostic_can_rows: diagnostics_eval.derived_can_rows,
         matrix_exports: None,
+        comparisons: None,
         layouts,
     }
 }
@@ -303,13 +319,6 @@ fn has_json_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-}
-
-fn serialize_pages_bundle(bundle: &PagesModelBundle) -> Result<String, BuildPagesError> {
-    let mut json = serde_json::to_string_pretty(bundle)
-        .map_err(|err| BuildPagesError::SerializeError(err.to_string()))?;
-    json.push('\n');
-    Ok(json)
 }
 
 pub fn resolve_model_json_path(out: &Path) -> PathBuf {
@@ -382,8 +391,57 @@ fn write_bundled_matrix_exports(
     Ok(())
 }
 
+pub(crate) fn write_pretty_json_atomic<T: Serialize>(
+    dest: &Path,
+    value: &T,
+    label: &str,
+) -> Result<(), BuildPagesError> {
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to create directory '{}' for {label}: {err}",
+                parent.display()
+            ))
+        })?;
+    }
+    let mut json = serde_json::to_string_pretty(value)
+        .map_err(|err| BuildPagesError::SerializeError(format!("{label}: {err}")))?;
+    json.push('\n');
+    crate::mutation::atomic_write_file(dest, json.as_bytes()).map_err(|err| {
+        BuildPagesError::IoError(format!("failed to write {label} '{}': {err}", dest.display()))
+    })
+}
+
+fn finalize_pages_bundle_dir(
+    bundle: &mut PagesModelBundle,
+    precomputed: Option<&PrecomputedComparisons>,
+    target_dir: &Path,
+    model_path: &Path,
+) -> Result<(), BuildPagesError> {
+    let mut export_assets = MatrixExportAssets::default_paths();
+    write_bundled_matrix_exports(bundle, &mut export_assets, target_dir)?;
+    bundle.matrix_exports = Some(export_assets);
+
+    if let Some(comp) = precomputed {
+        write_precomputed_comparisons(comp, target_dir)?;
+        bundle.comparisons = Some(comp.manifest.clone());
+    }
+
+    write_pretty_json_atomic(model_path, bundle, "model.json")
+}
+
 pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, BuildPagesError> {
+    write_pages_bundle_with_options(project_root, out, &BuildPagesOptions::default())
+}
+
+pub fn write_pages_bundle_with_options(
+    project_root: &Path,
+    out: &Path,
+    options: &BuildPagesOptions,
+) -> Result<PathBuf, BuildPagesError> {
     let mut bundle = build_pages_bundle(project_root)?;
+    let precomputed = precompute_comparisons(project_root, &options.compare_refs)?;
+
     let target_file = resolve_model_json_path(out);
     let base_dir = target_file
         .parent()
@@ -396,18 +454,7 @@ pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, Bu
         ))
     })?;
 
-    let mut export_assets = MatrixExportAssets::default_paths();
-    write_bundled_matrix_exports(&bundle, &mut export_assets, base_dir)?;
-    bundle.matrix_exports = Some(export_assets);
-
-    let json = serialize_pages_bundle(&bundle)?;
-
-    fs::write(&target_file, json).map_err(|err| {
-        BuildPagesError::IoError(format!(
-            "failed to write '{}': {err}",
-            target_file.display()
-        ))
-    })?;
+    finalize_pages_bundle_dir(&mut bundle, precomputed.as_ref(), base_dir, &target_file)?;
 
     Ok(target_file)
 }
@@ -416,6 +463,20 @@ pub fn assemble_pages_site(
     project_root: &Path,
     ui_bundle: &Path,
     out_dir: &Path,
+) -> Result<PathBuf, BuildPagesError> {
+    assemble_pages_site_with_options(
+        project_root,
+        ui_bundle,
+        out_dir,
+        &BuildPagesOptions::default(),
+    )
+}
+
+pub fn assemble_pages_site_with_options(
+    project_root: &Path,
+    ui_bundle: &Path,
+    out_dir: &Path,
+    options: &BuildPagesOptions,
 ) -> Result<PathBuf, BuildPagesError> {
     if !ui_bundle.exists() {
         return Err(BuildPagesError::UiBundleError(format!(
@@ -458,7 +519,7 @@ pub fn assemble_pages_site(
     }
 
     let mut bundle = build_pages_bundle(project_root)?;
-    let mut export_assets = MatrixExportAssets::default_paths();
+    let precomputed = precompute_comparisons(project_root, &options.compare_refs)?;
 
     let staging = create_staging_dir(&abs_out)?;
     if bundle_is_dir {
@@ -474,16 +535,13 @@ pub fn assemble_pages_site(
         )));
     }
 
-    write_bundled_matrix_exports(&bundle, &mut export_assets, staging.path())?;
-    bundle.matrix_exports = Some(export_assets);
-    let json = serialize_pages_bundle(&bundle)?;
     let model_path = staging.path().join("model.json");
-    fs::write(&model_path, json).map_err(|err| {
-        BuildPagesError::IoError(format!(
-            "failed to write '{}': {err}",
-            model_path.display()
-        ))
-    })?;
+    finalize_pages_bundle_dir(
+        &mut bundle,
+        precomputed.as_ref(),
+        staging.path(),
+        &model_path,
+    )?;
 
     let nojekyll_path = staging.path().join(".nojekyll");
     fs::write(&nojekyll_path, "").map_err(|err| {

@@ -1173,3 +1173,1057 @@ fn build_pages_with_ui_bundle_directory_rejects_overlapping_paths_and_symlinks()
         );
     }
 }
+
+fn run_git(repo: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn init_git_repo(repo: &Path) {
+    run_git(repo, &["init", "-b", "main"]);
+    run_git(repo, &["config", "user.name", "Arction Test"]);
+    run_git(repo, &["config", "user.email", "test@arction.local"]);
+}
+
+fn commit_all(repo: &Path, message: &str) -> String {
+    run_git(repo, &["add", "-A"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            message,
+        ],
+    );
+    run_git(repo, &["rev-parse", "HEAD"])
+}
+
+fn collect_rel_files(root: &Path) -> Vec<String> {
+    fn walk(base: &Path, cur: &Path, out: &mut Vec<String>) {
+        let mut entries: Vec<_> = fs::read_dir(cur)
+            .expect("read_dir")
+            .map(|e| e.expect("dir entry"))
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let p = entry.path();
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .expect("strip prefix")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push(rel);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[test]
+fn build_pages_compare_generates_deterministic_diff_json_and_manifest_without_wasm_or_historical_models() {
+    let project = create_pages_fixture_project(true);
+    let root = project.path();
+    init_git_repo(root);
+
+    let sha_v1 = commit_all(root, "v1.0.0 baseline");
+    run_git(root, &["tag", "v1.0.0"]);
+
+    // Commit 2: modify interface bandwidth (triggers network budget delta & team impact)
+    write_file(
+        root,
+        "logical/adas.yaml",
+        r#"
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 4.0
+      ram_mb: 1024.0
+      npu_tops: 80.0
+  - id: fn-planning
+    name: Path Planning
+    domain: domain-adas
+    owner: team-platform
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 512.0
+interfaces:
+  - id: if-objects
+    name: Detected Objects
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 650.0
+    peak_mbps: 800.0
+"#,
+    );
+    let sha_v1_1 = commit_all(root, "v1.1 increase objects bandwidth");
+    run_git(root, &["tag", "release/v1.1"]);
+    run_git(root, &["tag", "release-v1.1"]);
+
+    // Commit 3: add a new function and raise bandwidth further
+    write_file(
+        root,
+        "logical/adas.yaml",
+        r#"
+functions:
+  - id: fn-perception
+    name: Perception
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 4.0
+      ram_mb: 1024.0
+      npu_tops: 80.0
+  - id: fn-planning
+    name: Path Planning
+    domain: domain-adas
+    owner: team-platform
+    compute_demand:
+      cpu_cores: 2.0
+      ram_mb: 512.0
+  - id: fn-fusion
+    name: Sensor Fusion
+    domain: domain-adas
+    compute_demand:
+      cpu_cores: 1.0
+      ram_mb: 256.0
+interfaces:
+  - id: if-objects
+    name: Detected Objects
+    kind: service
+    domain: domain-adas
+    producer: fn-perception
+    consumers:
+      - fn-planning
+    avg_mbps: 650.0
+    peak_mbps: 880.0
+"#,
+    );
+    let sha_head = commit_all(root, "v1.2 add fusion and raise peak bandwidth");
+
+    let out1 = TempDir::new().expect("out1");
+    let out2 = TempDir::new().expect("out2");
+
+    let run_compare_build = |out_dir: &Path| {
+        run_arction_cli(&[
+            "build-pages",
+            root.to_str().unwrap(),
+            "--compare",
+            "v1.0.0",
+            "--compare",
+            "release/v1.1",
+            "--compare",
+            "release-v1.1",
+            "--compare",
+            "v1.0.0",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ])
+    };
+
+    let res1 = run_compare_build(out1.path());
+    assert!(
+        res1.status.success(),
+        "expected build-pages --compare to succeed, stderr: {}",
+        String::from_utf8_lossy(&res1.stderr)
+    );
+    let res2 = run_compare_build(out2.path());
+    assert!(res2.status.success());
+
+    // Byte-for-byte determinism across runs
+    let files1 = collect_rel_files(out1.path());
+    let files2 = collect_rel_files(out2.path());
+    assert_eq!(files1, files2);
+    for rel in &files1 {
+        assert_eq!(
+            fs::read(out1.path().join(rel)).unwrap(),
+            fs::read(out2.path().join(rel)).unwrap(),
+            "file {rel} must be byte-for-byte deterministic"
+        );
+    }
+
+    // Zero WASM and no historical full models
+    assert!(
+        !files1.iter().any(|f| f.ends_with(".wasm")),
+        "must not emit any WASM files: {files1:?}"
+    );
+    let model_json_files: Vec<_> = files1
+        .iter()
+        .filter(|f| f.ends_with("model.json"))
+        .collect();
+    assert_eq!(
+        model_json_files,
+        vec!["model.json"],
+        "must ship only the current model.json and zero historical full models"
+    );
+
+    // Verify comparison index manifest and model.json pointer
+    let index_raw = fs::read_to_string(out1.path().join("comparisons/index.json"))
+        .expect("read comparisons/index.json");
+    let index_doc: Value = serde_json::from_str(&index_raw).expect("valid index.json");
+    let model_doc: Value =
+        serde_json::from_str(&fs::read_to_string(out1.path().join("model.json")).unwrap())
+            .expect("valid model.json");
+
+    assert_eq!(index_doc["manifest_version"], 1);
+    assert_eq!(index_doc["index_path"], "comparisons/index.json");
+    assert_eq!(model_doc["comparisons"], index_doc);
+
+    let pairs = index_doc["pairs"].as_array().expect("pairs array");
+    assert_eq!(pairs.len(), 3, "duplicate --compare refs must be deduplicated");
+    assert_eq!(pairs[0]["base_ref"], "v1.0.0");
+    assert_eq!(pairs[0]["id"], "v1.0.0");
+    assert_eq!(pairs[0]["base_commit"], sha_v1);
+    assert_eq!(pairs[0]["head_ref"], "current");
+    assert_eq!(pairs[0]["head_commit"], sha_head);
+    assert_eq!(pairs[0]["diff_path"], "comparisons/v1.0.0/diff.json");
+    assert_eq!(pairs[0]["base_schema_version"], 1);
+    assert_eq!(pairs[0]["head_schema_version"], 1);
+    assert_eq!(pairs[0]["base_status"], "warning");
+    assert_eq!(pairs[0]["head_status"], "error");
+    assert_eq!(pairs[0]["summary"]["added"], 1);
+    assert_eq!(pairs[0]["summary"]["modified"], 1);
+
+    // Slug collision between release/v1.1 and release-v1.1 produces distinct deterministic diff paths
+    assert_eq!(pairs[1]["base_ref"], "release/v1.1");
+    assert_eq!(pairs[1]["base_commit"], sha_v1_1);
+    assert_eq!(pairs[2]["base_ref"], "release-v1.1");
+    assert_eq!(pairs[2]["base_commit"], sha_v1_1);
+    assert_ne!(pairs[1]["id"], pairs[2]["id"]);
+    assert_ne!(pairs[1]["diff_path"], pairs[2]["diff_path"]);
+
+    // Verify diff.json matches `arction-cli diff --format json`
+    let v1_diff_path = out1.path().join(pairs[0]["diff_path"].as_str().unwrap());
+    let precomputed_diff: Value =
+        serde_json::from_str(&fs::read_to_string(&v1_diff_path).unwrap()).expect("valid diff.json");
+    let cli_diff_out = run_arction_cli(&[
+        "diff",
+        "--repo",
+        root.to_str().unwrap(),
+        "--base",
+        "v1.0.0",
+        "--head",
+        ".",
+        "--format",
+        "json",
+    ]);
+    assert!(cli_diff_out.status.success());
+    let mut expected_diff: Value =
+        serde_json::from_slice(&cli_diff_out.stdout).expect("valid cli diff json");
+    expected_diff["head"] = Value::String("current".to_string());
+    assert_eq!(precomputed_diff, expected_diff);
+
+    // Invalid ref fails cleanly
+    let bad_out = TempDir::new().expect("bad out");
+    let bad_res = run_arction_cli(&[
+        "build-pages",
+        root.to_str().unwrap(),
+        "--compare",
+        "nonexistent-tag-999",
+        "--out",
+        bad_out.path().to_str().unwrap(),
+    ]);
+    assert!(!bad_res.status.success());
+    assert!(String::from_utf8_lossy(&bad_res.stderr).contains("nonexistent-tag-999"));
+}
+
+#[test]
+fn build_pages_compare_supports_cross_schema_v1_to_v2_comm_tsn_diagnostics_reprogramming_and_ui_bundle() {
+    let dir = TempDir::new().expect("create tempdir");
+    let root = dir.path();
+    init_git_repo(root);
+
+    // Commit 1: schema_version: 1 baseline
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 1
+project:
+  id: cross-schema-pages
+  name: Cross Schema Pages Demo
+"#,
+    );
+    write_file(
+        root,
+        "teams.yaml",
+        r#"
+teams:
+  - id: team-adas
+    name: ADAS Team
+    github_team: "@org/adas"
+  - id: team-body
+    name: Body Team
+    github_team: "@org/body"
+  - id: team-platform
+    name: Platform Team
+    github_team: "@org/platform"
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform
+"#,
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        r#"
+functions:
+  - id: fn-cam
+    name: Camera
+    domain: domain-adas
+  - id: fn-zcu
+    name: ZCU App
+    domain: domain-body
+  - id: fn-ccu
+    name: CCU App
+    domain: domain-platform
+interfaces:
+  - id: if-speed
+    name: Speed Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-cam
+    consumers: [fn-zcu]
+    payload_bytes: 8
+    rate_hz: 50
+  - id: if-video
+    name: Camera Stream
+    kind: signal
+    domain: domain-adas
+    producer: fn-cam
+    consumers: [fn-ccu]
+    bandwidth_mbps: 100.0
+    vlan_id: 10
+    priority: 5
+  - id: if-body-svc
+    name: Body Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    );
+    write_file(
+        root,
+        "physical/nodes/nodes.yaml",
+        r#"
+nodes:
+  - id: node-cam
+    name: Front Camera
+    kind: sensor
+    domain: domain-adas
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: { vlan_network: net-eth, tagged_vlans: [10] }
+      - id: eth1
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: { vlan_network: net-eth, tagged_vlans: [10] }
+  - id: node-zcu
+    name: Front ZCU
+    kind: ecu
+    domain: domain-body
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: { vlan_network: net-eth, tagged_vlans: [10] }
+  - id: node-ccu
+    name: Central Compute
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: { vlan_network: net-eth, tagged_vlans: [10] }
+      - id: eth1
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: { vlan_network: net-eth, tagged_vlans: [10] }
+  - id: node-latch
+    name: Door Latch
+    kind: actuator
+    domain: domain-body
+"#,
+    );
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        r#"
+networks:
+  - id: net-canfd
+    name: Front CAN-FD
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: net-lin
+    name: Door LIN
+    technology: lin
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - { id: 10, name: Main }
+links:
+  - id: link-cam-can
+    name: Cam CAN
+    from_node: node-cam
+    network: net-canfd
+    domain: domain-platform
+  - id: link-zcu-can
+    name: ZCU CAN
+    from_node: node-zcu
+    network: net-canfd
+    domain: domain-platform
+  - id: link-zcu-lin
+    name: ZCU LIN
+    from_node: node-zcu
+    network: net-lin
+    domain: domain-body
+  - id: link-latch-lin
+    name: Latch LIN
+    from_node: node-latch
+    network: net-lin
+    domain: domain-body
+  - id: link-cam-ccu-primary
+    name: Cam CCU Primary
+    from_node: node-cam
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth0
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-cam-ccu-backup
+    name: Cam CCU Backup
+    from_node: node-cam
+    from_port: eth1
+    to_node: node-ccu
+    to_port: eth1
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-zcu-ccu
+    name: ZCU CCU Eth
+    from_node: node-zcu
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth0
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - { id: alloc-cam, function: fn-cam, node: node-cam, domain: domain-adas }
+  - { id: alloc-zcu, function: fn-zcu, node: node-zcu, domain: domain-body }
+  - { id: alloc-ccu, function: fn-ccu, node: node-ccu, domain: domain-platform }
+interface_routes:
+  - id: route-video
+    interface: if-video
+    path: [link-cam-ccu-primary]
+    domain: domain-adas
+"#,
+    );
+    commit_all(root, "v1 baseline");
+    run_git(root, &["tag", "v1-baseline"]);
+
+    // Commit 2: schema_version: 2 with communication entities, TSN, diagnostics, Reprogramming Budget
+    write_file(
+        root,
+        "arction.yaml",
+        r#"
+schema_version: 2
+project:
+  id: cross-schema-pages
+  name: Cross Schema Pages Demo
+budgets:
+  reprogramming:
+    efficiency: 0.5
+    warning_pct: 80.0
+    error_pct: 100.0
+"#,
+    );
+    write_file(
+        root,
+        "logical/core.yaml",
+        r#"
+functions:
+  - id: fn-cam
+    name: Camera
+    domain: domain-adas
+  - id: fn-zcu
+    name: ZCU App
+    domain: domain-body
+  - id: fn-ccu
+    name: CCU App
+    domain: domain-platform
+  - id: fn-latch
+    name: Latch Control
+    domain: domain-body
+interfaces:
+  - id: if-speed
+    name: Speed Signal
+    kind: signal
+    domain: domain-adas
+    producer: fn-cam
+    consumers: [fn-zcu]
+    payload_bytes: 8
+    rate_hz: 50
+    data_elements:
+      - { id: de-speed, name: Speed, type: uint, length_bits: 16 }
+  - id: if-latch
+    name: Latch Command
+    kind: signal
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-latch]
+    payload_bytes: 2
+    rate_hz: 10
+    data_elements:
+      - { id: de-latch, name: LatchState, type: uint, length_bits: 8 }
+  - id: if-video
+    name: Camera Stream
+    kind: signal
+    domain: domain-adas
+    producer: fn-cam
+    consumers: [fn-ccu]
+    bandwidth_mbps: 100.0
+    vlan_id: 10
+    priority: 5
+    tsn_stream: { stream_id: "0x0101", traffic_class: 5 }
+  - id: if-body-svc
+    name: Body Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    );
+    let write_v2_nodes = |image_mb: f64| {
+        write_file(
+            root,
+            "physical/nodes/nodes.yaml",
+            &format!(
+                r#"
+nodes:
+  - id: node-tester
+    name: OBD Tester
+    kind: ecu
+    domain: domain-platform
+    diagnostics:
+      role: tester
+      doip: {{ logical_address: 0x0E80 }}
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 100
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10] }}
+  - id: node-cam
+    name: Front Camera
+    kind: sensor
+    domain: domain-adas
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet:
+          vlan_network: net-eth
+          tagged_vlans: [10]
+          gptp_role: slave
+          tsn:
+            qbv:
+              cycle_us: 1000
+              gates:
+                - {{ queue: 5, open_us: 0, close_us: 300 }}
+            cbs:
+              - {{ queue: 5, idle_slope_pct: 30 }}
+      - id: eth1
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: slave }}
+  - id: node-zcu
+    name: Front ZCU
+    kind: ecu
+    domain: domain-body
+    diagnostics:
+      role: node
+      doip: {{ logical_address: 0x1002 }}
+      uds:
+        services: ["0x10", "0x22", "0x34"]
+        sessions: [default, programming]
+      reprogramming:
+        image_mb: {image_mb}
+        max_time_min: 10.0
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: slave }}
+  - id: node-ccu
+    name: Central Compute
+    kind: ecu
+    domain: domain-platform
+    diagnostics:
+      role: gateway
+      doip: {{ logical_address: 0x1001, routing_activation: [default] }}
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: master }}
+      - id: eth1
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: master }}
+      - id: eth2
+        technology: ethernet
+        max_bandwidth_mbps: 100
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: passive }}
+      - id: eth3
+        technology: ethernet
+        max_bandwidth_mbps: 1000
+        ethernet: {{ vlan_network: net-eth, tagged_vlans: [10], gptp_role: master }}
+  - id: node-latch
+    name: Door Latch
+    kind: actuator
+    domain: domain-body
+"#
+            ),
+        );
+    };
+    write_v2_nodes(1000.0);
+    write_file(
+        root,
+        "physical/networks/nets.yaml",
+        r#"
+networks:
+  - id: net-canfd
+    name: Front CAN-FD
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: net-lin
+    name: Door LIN
+    technology: lin
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      gptp:
+        domain: 0
+        grandmaster_node: node-ccu
+      vlans:
+        - { id: 10, name: Main, subnet: 10.10.0.0/24 }
+      queues:
+        - { id: 5, name: Video, vlan_id: 10 }
+links:
+  - id: link-cam-can
+    name: Cam CAN
+    from_node: node-cam
+    network: net-canfd
+    domain: domain-platform
+  - id: link-zcu-can
+    name: ZCU CAN
+    from_node: node-zcu
+    network: net-canfd
+    domain: domain-platform
+  - id: link-zcu-lin
+    name: ZCU LIN
+    from_node: node-zcu
+    network: net-lin
+    domain: domain-body
+  - id: link-latch-lin
+    name: Latch LIN
+    from_node: node-latch
+    network: net-lin
+    domain: domain-body
+  - id: link-cam-ccu-primary
+    name: Cam CCU Primary
+    from_node: node-cam
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth0
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-cam-ccu-backup
+    name: Cam CCU Backup
+    from_node: node-cam
+    from_port: eth1
+    to_node: node-ccu
+    to_port: eth1
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-zcu-ccu
+    name: ZCU CCU Eth
+    from_node: node-zcu
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth3
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-tester-ccu
+    name: Tester OBD Link
+    from_node: node-tester
+    from_port: eth0
+    to_node: node-ccu
+    to_port: eth2
+    max_bandwidth_mbps: 100.0
+    domain: domain-platform
+"#,
+    );
+    write_file(
+        root,
+        "allocations/alloc.yaml",
+        r#"
+function_allocations:
+  - { id: alloc-cam, function: fn-cam, node: node-cam, domain: domain-adas }
+  - { id: alloc-zcu, function: fn-zcu, node: node-zcu, domain: domain-body }
+  - { id: alloc-ccu, function: fn-ccu, node: node-ccu, domain: domain-platform }
+  - { id: alloc-latch, function: fn-latch, node: node-latch, domain: domain-body }
+interface_routes:
+  - id: route-video
+    interface: if-video
+    path: [link-cam-ccu-primary]
+    redundant_paths:
+      - [link-cam-ccu-backup]
+    frer:
+      replication_node: node-cam
+      elimination_node: node-ccu
+      max_differential_delay_us: 2000
+      sequence_recovery:
+        algorithm: vector
+        history_length: 32
+        reset_timeout_ms: 50
+    domain: domain-adas
+diagnostic_routes:
+  - id: droute-zcu
+    tester: node-tester
+    target: node-zcu
+    path: [link-tester-ccu, link-zcu-ccu]
+    domain: domain-body
+"#,
+    );
+    let write_v2_comm = |can_id: &str| {
+        write_file(
+            root,
+            "communication/comm.yaml",
+            &format!(
+                r#"
+pdus:
+  - id: pdu-speed
+    name: Speed PDU
+    length_kind: fixed
+    length_bytes: 8
+    mappings:
+      - {{ element: de-speed, start_bit: 0, byte_order: little_endian }}
+  - id: pdu-latch
+    name: Latch PDU
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - {{ element: de-latch, start_bit: 0, byte_order: little_endian }}
+  - id: pdu-video
+    name: Video PDU
+    length_kind: variable
+    max_length_bytes: 1400
+    mappings:
+      - {{ interface: if-video, start_bit: 0, byte_order: little_endian }}
+frames:
+  - id: frame-speed
+    name: Speed Frame
+    network: net-canfd
+    pdu: pdu-speed
+    length_bytes: 8
+    can_id: {can_id}
+    id_format: standard
+    fd: true
+    brs: true
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-cam
+  - id: frame-latch
+    name: Latch Frame
+    network: net-lin
+    pdu: pdu-latch
+    length_bytes: 2
+    frame_id: 0x10
+    publisher: node-zcu
+schedule_tables:
+  - id: sched-lin
+    name: Door LIN Schedule
+    network: net-lin
+    slots:
+      - {{ frame: frame-latch, delay_ms: 20 }}
+socket_connections:
+  - id: sock-video
+    name: Camera Stream Socket
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    priority: 5
+    pdus: [pdu-video]
+    provider: {{ node: node-cam, ip: 10.10.0.2, l4_port: 5000 }}
+    consumers:
+      - {{ node: node-ccu, ip: 10.10.0.1, l4_port: 5000 }}
+service_bindings:
+  - id: sb-body
+    name: Body SOME/IP
+    interface: if-body-svc
+    protocol: someip
+    network: net-eth
+    vlan_id: 10
+    provider: {{ node: node-zcu, ip: 10.10.0.3, l4_port: 30500, l4_protocol: udp }}
+    consumers:
+      - {{ node: node-ccu, ip: 10.10.0.1, l4_port: dynamic, l4_protocol: udp, major_version: 1 }}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+"#
+            ),
+        );
+    };
+    write_v2_comm("0x100");
+    commit_all(root, "v2 baseline");
+    run_git(root, &["tag", "v2-baseline"]);
+
+    // Commit 3: bump reprogramming image_mb (4000 MB over 100 Mbps @ 0.5 eff => 10.67 min > 10 min error)
+    // and change TSN max_differential_delay_us (2000 -> 2500)
+    write_v2_nodes(4000.0);
+    let alloc_updated = fs::read_to_string(root.join("allocations/alloc.yaml"))
+        .unwrap()
+        .replace(
+            "max_differential_delay_us: 2000",
+            "max_differential_delay_us: 2500",
+        );
+    write_file(root, "allocations/alloc.yaml", &alloc_updated);
+    commit_all(root, "v2.1 update reprogramming and TSN delay");
+    run_git(root, &["tag", "v2.1-reprog"]);
+
+    // Commit 4: change frame-speed CAN ID only (owned by team-platform -> indirectly impacts consumer team-body and producer team-adas)
+    write_v2_comm("0x120");
+    commit_all(root, "v2.2 change CAN frame ID");
+
+    // Assemble full Pages site with --ui-bundle and --compare
+    let tmp = TempDir::new().expect("tmp");
+    let ui_bundle = tmp.path().join("ui-dist");
+    write_file(&ui_bundle, "index.html", "<!doctype html><html><body>OK</body></html>\n");
+    write_file(&ui_bundle, "assets/app.js", "console.log('pages');\n");
+    let site_dir = tmp.path().join("site");
+
+    let res = run_arction_cli(&[
+        "build-pages",
+        root.to_str().unwrap(),
+        "--ui-bundle",
+        ui_bundle.to_str().unwrap(),
+        "--compare",
+        "v1-baseline",
+        "--compare",
+        "v2-baseline",
+        "--compare",
+        "v2.1-reprog",
+        "--out",
+        site_dir.to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages --ui-bundle --compare failed: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    assert!(site_dir.join("index.html").is_file());
+    assert!(site_dir.join(".nojekyll").is_file());
+    assert!(site_dir.join("model.json").is_file());
+    assert!(site_dir.join("comparisons/index.json").is_file());
+    assert!(site_dir.join("comparisons/v1-baseline/diff.json").is_file());
+    assert!(site_dir.join("comparisons/v2-baseline/diff.json").is_file());
+    assert!(site_dir.join("comparisons/v2.1-reprog/diff.json").is_file());
+
+    let index_doc: Value = serde_json::from_str(
+        &fs::read_to_string(site_dir.join("comparisons/index.json")).unwrap(),
+    )
+    .unwrap();
+    let pairs = index_doc["pairs"].as_array().unwrap();
+    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs[0]["base_schema_version"], 1);
+    assert_eq!(pairs[0]["head_schema_version"], 2);
+    assert_eq!(pairs[1]["base_schema_version"], 2);
+    assert_eq!(pairs[1]["head_schema_version"], 2);
+    assert_eq!(pairs[2]["base_schema_version"], 2);
+    assert_eq!(pairs[2]["head_schema_version"], 2);
+
+    // Pair 0 (v1 -> v2 cross-schema): communication entities, TSN, diagnostics, Reprogramming Budget
+    let v1_diff: Value = serde_json::from_str(
+        &fs::read_to_string(site_dir.join("comparisons/v1-baseline/diff.json")).unwrap(),
+    )
+    .unwrap();
+    let v1_entities = v1_diff["entities"].as_array().unwrap();
+    for expected_kind in [
+        "pdu",
+        "frame",
+        "schedule_table",
+        "socket_connection",
+        "service_binding",
+        "diagnostic_route",
+    ] {
+        assert!(
+            v1_entities.iter().any(|e| e["kind"] == expected_kind && e["change"] == "added"),
+            "cross-schema v1->v2 diff must include added {expected_kind}"
+        );
+    }
+    let video_entity = v1_entities
+        .iter()
+        .find(|e| e["id"] == "if-video")
+        .expect("if-video diff");
+    assert!(video_entity["field_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|fc| fc["field"].as_str().unwrap().starts_with("tsn_stream")));
+    assert!(
+        !v1_diff["budgets"]["reprogramming"].as_array().unwrap().is_empty(),
+        "v1->v2 diff must report added Reprogramming Budget deltas"
+    );
+
+    // Pair 1 (v2 -> v2.1): Reprogramming Budget delta, TSN FRER field diff, Frame CAN ID impact
+    let v2_diff: Value = serde_json::from_str(
+        &fs::read_to_string(site_dir.join("comparisons/v2-baseline/diff.json")).unwrap(),
+    )
+    .unwrap();
+    let reprog = v2_diff["budgets"]["reprogramming"].as_array().unwrap();
+    let zcu_reprog = reprog
+        .iter()
+        .find(|r| r["node_id"] == "node-zcu")
+        .expect("node-zcu reprogramming delta");
+    assert_eq!(zcu_reprog["before_status"], "ok");
+    assert_eq!(zcu_reprog["after_status"], "error");
+    assert_eq!(zcu_reprog["state_change"], "introduced_error");
+    assert!(zcu_reprog["delta_estimated_time_min"].as_f64().unwrap() > 0.0);
+
+    let route_diff = v2_diff["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "route-video")
+        .expect("route-video diff");
+    assert!(route_diff["field_changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|fc| fc["field"] == "frer.max_differential_delay_us"
+            && fc["before"] == 2000
+            && fc["after"] == 2500));
+
+    assert!(
+        !v2_diff["direct_changes"].as_array().unwrap().is_empty(),
+        "expected direct team changes"
+    );
+
+    // Pair 2 (v2.1-reprog -> current): Frame CAN ID change owned by team-platform impacts consumer team-body with causal reason
+    let v2_1_diff: Value = serde_json::from_str(
+        &fs::read_to_string(site_dir.join("comparisons/v2.1-reprog/diff.json")).unwrap(),
+    )
+    .unwrap();
+    let direct_teams = v2_1_diff["direct_changes"].as_array().unwrap();
+    assert_eq!(direct_teams.len(), 1);
+    assert_eq!(direct_teams[0]["team_id"], "team-platform");
+    let impacted_teams = v2_1_diff["impacted_teams"].as_array().unwrap();
+    let body_impact = impacted_teams
+        .iter()
+        .find(|t| t["team_id"] == "team-body")
+        .expect("team-body must be indirectly impacted by Frame CAN ID change");
+    assert!(body_impact["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["via_entity_id"] == "frame-speed"
+            && r["reason"].as_str().unwrap().contains("Frame ID")));
+}
+
+#[test]
+fn build_pages_compare_avoids_index_json_manifest_collision() {
+    let project = create_pages_fixture_project(false);
+    let root = project.path();
+    init_git_repo(root);
+    commit_all(root, "baseline");
+    run_git(root, &["tag", "index.json"]);
+
+    let out = TempDir::new().expect("out");
+    let res = run_arction_cli(&[
+        "build-pages",
+        root.to_str().unwrap(),
+        "--compare",
+        "index.json",
+        "--out",
+        out.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages --compare index.json must succeed without colliding with comparisons/index.json, stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let index_path = out.path().join("comparisons/index.json");
+    assert!(index_path.is_file(), "comparisons/index.json must be a regular file");
+    let index_doc: Value =
+        serde_json::from_str(&fs::read_to_string(&index_path).unwrap()).expect("valid index.json");
+    let pairs = index_doc["pairs"].as_array().expect("pairs array");
+    assert_eq!(pairs.len(), 1);
+    let id = pairs[0]["id"].as_str().expect("pair id");
+    assert!(
+        id.starts_with("index.json-") && id.len() == "index.json-".len() + 8,
+        "expected hashed id for reserved slug 'index.json', got '{id}'"
+    );
+    let diff_path = out.path().join(pairs[0]["diff_path"].as_str().expect("diff_path"));
+    assert!(diff_path.is_file(), "expected diff.json at {}", diff_path.display());
+}

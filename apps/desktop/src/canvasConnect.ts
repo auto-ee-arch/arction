@@ -2,6 +2,7 @@ import {
   resolvePortId,
   type ArctionViewId,
   type CanvasConnectRequest,
+  type CanvasViewId,
   type PagesModelBundle,
 } from "@arction/ui";
 import type {
@@ -11,7 +12,7 @@ import type {
 } from "./EntityComposerModal";
 
 export const relationByView: Record<
-  Exclude<ArctionViewId, "matrix">,
+  CanvasViewId,
   { label: string; kind: RelationDraftKind }
 > = {
   logical: { label: "+ Add Interface", kind: "interface" },
@@ -21,7 +22,7 @@ export const relationByView: Record<
 };
 
 export const createActionsByView: Record<
-  ArctionViewId,
+  Exclude<ArctionViewId, "comparison">,
   Array<{ label: string; kind: EntityDraftKind }>
 > = {
   matrix: [
@@ -55,7 +56,6 @@ export function resolveCanvasConnectDraft(
   model: PagesModelBundle,
   req: CanvasConnectRequest,
 ): EntityDraftSeed | null {
-  if (req.view === "matrix") return null;
   const { kind } = relationByView[req.view];
   let { sourceId, targetId, sourceHandle, targetHandle } = req;
 

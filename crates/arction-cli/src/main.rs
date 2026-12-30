@@ -1,10 +1,11 @@
 use arction_core::{
-    apply_pack, assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
-    export_communication_matrix, export_schemas_to_dir, init_project, render_diff_markdown,
-    suggest_pack, sync_codeowners, write_matrix_export, write_pages_bundle, BandwidthUtilization,
-    CheckReport, CheckStatus, CompanionFilesConfig, ComputeDimensionUtilization,
-    InitProjectRequest, InitTemplate, MatrixExportFormat, MatrixExportOptions, PackOptions,
-    PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
+    apply_pack, assemble_pages_site_with_options, check_project, check_schemas_in_dir,
+    diff_revisions, export_communication_matrix, export_schemas_to_dir, init_project,
+    render_diff_markdown, suggest_pack, sync_codeowners, write_matrix_export,
+    write_pages_bundle_with_options, BandwidthUtilization, BuildPagesOptions, CheckReport,
+    CheckStatus, CompanionFilesConfig, ComputeDimensionUtilization, InitProjectRequest,
+    InitTemplate, MatrixExportFormat, MatrixExportOptions, PackOptions, PowerModeUtilization,
+    SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{self, Write};
@@ -122,6 +123,10 @@ enum Commands {
         /// Output directory or .json file path (writes <dir>/model.json for directories; must be a directory with --ui-bundle)
         #[arg(short, long, default_value = "model.json")]
         out: PathBuf,
+
+        /// Precompute deterministic diff.json comparisons from one or more Git base refs to the current revision (repeatable)
+        #[arg(long = "compare", value_name = "REF")]
+        compare: Vec<String>,
     },
     /// Generate or apply deterministic draft Packing for unpacked cross-Node Interfaces (schema v2)
     Pack {
@@ -268,7 +273,8 @@ fn main() -> ExitCode {
             path,
             ui_bundle,
             out,
-        } => run_build_pages(&path, ui_bundle.as_deref(), &out),
+            compare,
+        } => run_build_pages(&path, ui_bundle.as_deref(), &out, compare),
         Commands::Pack {
             path,
             suggest,
@@ -419,10 +425,18 @@ fn run_init(request: InitProjectRequest) -> ExitCode {
     }
 }
 
-fn run_build_pages(path: &Path, ui_bundle: Option<&Path>, out: &Path) -> ExitCode {
+fn run_build_pages(
+    path: &Path,
+    ui_bundle: Option<&Path>,
+    out: &Path,
+    compare: Vec<String>,
+) -> ExitCode {
+    let options = BuildPagesOptions {
+        compare_refs: compare,
+    };
     let result = match ui_bundle {
-        Some(bundle) => assemble_pages_site(path, bundle, out),
-        None => write_pages_bundle(path, out),
+        Some(bundle) => assemble_pages_site_with_options(path, bundle, out, &options),
+        None => write_pages_bundle_with_options(path, out, &options),
     };
     match result {
         Ok(written_path) => {

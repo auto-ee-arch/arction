@@ -405,6 +405,31 @@ pub(crate) fn materialize_git_ref(
     .materialize()
 }
 
+pub(crate) fn resolve_commit_oid(
+    rev: &str,
+    repo_root: &Path,
+    policy: GitCommandPolicy,
+) -> Option<String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return None;
+    }
+    let commitish = format!("{rev}^{{commit}}");
+    let out = policy
+        .command(repo_root)
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options", &commitish])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if oid.is_empty() {
+        None
+    } else {
+        Some(oid)
+    }
+}
+
 fn is_project_dir(path: &Path) -> bool {
     path.is_dir() && path.join(MANIFEST_FILENAME).is_file()
 }

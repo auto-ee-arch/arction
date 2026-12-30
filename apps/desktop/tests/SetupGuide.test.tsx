@@ -178,6 +178,7 @@ function createStatefulGuideBackend(initialBundle: PagesModelBundle, projectPath
     })),
     previewInitProject: vi.fn(async (req: InitProjectRequest) => ({
       target_dir: req.target_dir,
+      schema_version: 2,
       planned_files: ["arction.yaml", "teams.yaml"],
       status: "ok" as const,
       problems: [],

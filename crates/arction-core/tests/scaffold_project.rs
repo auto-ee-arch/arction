@@ -51,6 +51,7 @@ fn blank_template_previews_without_writing_and_initializes_clean_project() {
         ".vscode/settings.json",
         "allocations/function_allocations.yaml",
         "arction.yaml",
+        "communication/communication.yaml",
         "logical/functions.yaml",
         "physical/networks/networks.yaml",
         "physical/nodes/nodes.yaml",
@@ -142,7 +143,6 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached
     assert_eq!(report.summary.entities.interfaces, 1);
     assert_eq!(report.summary.entities.function_allocations, 2);
 
-    // Cross-node routing over link-ccu-zone-front with live non-zero utilization out of the box
     let link_budget = report
         .budgets
         .network
@@ -150,20 +150,13 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached
         .get("link-ccu-zone-front")
         .expect("starter link budget report");
     assert_eq!(link_budget.status, CheckStatus::Ok);
-    assert!(
-        link_budget.avg_mbps > 0.0 && link_budget.peak_mbps > 0.0,
-        "expected non-zero cross-node bandwidth on link-ccu-zone-front, got: {link_budget:?}"
-    );
-    assert!(
-        link_budget
-            .peak_utilization_pct
-            .is_some_and(|pct| pct > 0.0),
-        "expected non-zero link utilization percentage, got: {link_budget:?}"
-    );
-    assert_eq!(link_budget.interfaces, vec!["if-vehicle-state".to_string()]);
+    assert_eq!(link_budget.avg_mbps, 0.0);
+    assert_eq!(link_budget.peak_mbps, 0.0);
+    assert!(link_budget.interfaces.is_empty());
 
     let loaded = load_project(&target);
     let project = loaded.project.expect("loaded minimal project");
+    assert_eq!(project.manifest.schema_version, 2);
     assert_eq!(project.functions.len(), 2);
     assert!(project
         .functions
@@ -192,7 +185,7 @@ fn minimal_template_initializes_connected_four_layer_baseline_with_an_unattached
     assert!(project
         .function_allocations
         .iter()
-        .any(|a| a.item.function == "fn-front-zone-io" && a.item.node == "node-zone-front"));
+        .any(|a| a.item.function == "fn-front-zone-io" && a.item.node == "node-ccu"));
     assert_eq!(project.networks.len(), 1);
     let starter_net = &project.networks[0].item;
     assert_eq!(starter_net.id, "net-canfd-front");

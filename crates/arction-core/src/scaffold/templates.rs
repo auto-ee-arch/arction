@@ -418,9 +418,9 @@ fn build_starter_logical_and_allocations(
         owner: ownership.owner.clone(),
     }];
 
-    let consumer_id = if let Some(zonal_node) = secondary_node {
+    let consumer_id = if secondary_node.is_some() {
         let (zonal_partition, zonal_demand) =
-            build_starter_compute_demand(zonal_node, 0.25, 64.0, 256.0);
+            build_starter_compute_demand(primary_node, 0.25, 64.0, 256.0);
         functions.push(LogicalFunction {
             id: "fn-front-zone-io".to_string(),
             name: "Front Zone I/O".to_string(),
@@ -432,7 +432,7 @@ fn build_starter_logical_and_allocations(
         allocations.push(FunctionAllocation {
             id: "alloc-fn-front-zone-io".to_string(),
             function: "fn-front-zone-io".to_string(),
-            node: zonal_node.id.clone(),
+            node: primary_node.id.clone(),
             partition: zonal_partition,
             domain: ownership.domain.clone(),
             owner: ownership.owner.clone(),
@@ -443,7 +443,7 @@ fn build_starter_logical_and_allocations(
     };
 
     let interfaces = vec![Interface {
-            tsn_stream: None,
+        tsn_stream: None,
         data_elements: Vec::new(),
         max_latency_ms: None,
         priority: None,
@@ -461,7 +461,7 @@ fn build_starter_logical_and_allocations(
         bandwidth_mbps: None,
         avg_mbps: None,
         peak_mbps: None,
-        description: Some("Starter cross-node vehicle operating state Signal".to_string()),
+        description: Some("Starter local vehicle operating state Signal".to_string()),
     }];
 
     (functions, interfaces, allocations)

@@ -9,6 +9,16 @@ fn arction_cli() -> Command {
 }
 
 fn assert_project_checks(target: &Path) -> Value {
+    let manifest = fs::read_to_string(target.join("arction.yaml")).unwrap();
+    assert!(manifest.lines().any(|line| line == "schema_version: 2"));
+    assert!(target.join("communication/communication.yaml").is_file());
+    let settings: Value = serde_json::from_slice(
+        &fs::read(target.join(".vscode/settings.json")).unwrap(),
+    ).unwrap();
+    assert_eq!(
+        settings["yaml.schemas"]["./.arction/schemas/communication.schema.json"],
+        "communication/**/*.y*ml"
+    );
     let check = arction_cli()
         .args(["check", target.to_str().unwrap(), "--format", "json"])
         .output()
@@ -125,10 +135,7 @@ fn cli_init_minimal_with_metadata_workflows_and_gitignore_passes_all_checks() {
     let link_peak = report["budgets"]["network"]["links"]["link-ccu-zone-front"]["peak_mbps"]
         .as_f64()
         .expect("starter link peak_mbps");
-    assert!(
-        link_peak > 0.0,
-        "expected non-zero cross-node link bandwidth on link-ccu-zone-front, got {link_peak}"
-    );
+    assert_eq!(link_peak, 0.0);
 }
 
 #[test]

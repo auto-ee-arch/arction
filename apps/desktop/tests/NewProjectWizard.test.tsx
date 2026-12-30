@@ -44,6 +44,7 @@ function createWizardTestBackend(options?: {
     async (request: InitProjectRequest): Promise<InitProjectPreview> =>
       options?.previewResult ?? {
         target_dir: request.target_dir,
+        schema_version: 2,
         planned_files: [
           "arction.yaml",
           "teams.yaml",
@@ -260,6 +261,7 @@ describe("New Project 5-Step Initialization Wizard", () => {
     const { backend, previewInitProject, initProject } = createWizardTestBackend({
       previewResult: {
         target_dir: "/tmp/existing-repo",
+        schema_version: 2,
         planned_files: ["arction.yaml", "teams.yaml"],
         status: "ok",
         problems: [],

@@ -131,15 +131,7 @@ pub(super) fn detect_path_conflicts<'a>(
         return Vec::new();
     }
     let mut conflicts = Vec::new();
-    for rel in planned_paths {
-        let full = target_dir.join(rel);
-        if fs::symlink_metadata(&full).is_ok() {
-            conflicts.push(PathConflict {
-                path: rel.clone(),
-                reason: "path already exists".to_string(),
-            });
-            continue;
-        }
+    'planned: for rel in planned_paths {
         // Check whether any intermediate parent segment exists as a non-directory file.
         let mut cursor = target_dir.to_path_buf();
         if let Some(parent) = Path::new(rel).parent() {
@@ -154,13 +146,66 @@ pub(super) fn detect_path_conflicts<'a>(
                                 normalize_rel_path(target_dir, &cursor)
                             ),
                         });
-                        break;
+                        continue 'planned;
                     }
                 }
             }
         }
+        let full = target_dir.join(rel);
+        if fs::symlink_metadata(&full).is_ok() {
+            conflicts.push(PathConflict {
+                path: rel.clone(),
+                reason: "path already exists".to_string(),
+            });
+        }
     }
+    let communication = target_dir.join("communication");
+    if fs::symlink_metadata(&communication).is_ok_and(|meta| meta.is_dir()) {
+        if let Err(err) = check_communication_inputs(target_dir, communication, &mut conflicts) {
+            conflicts.push(PathConflict {
+                path: "communication".into(),
+                reason: format!("cannot inspect existing communication inputs: {err}"),
+            });
+        }
+    }
+    conflicts.sort_by(|a, b| a.path.cmp(&b.path));
+    conflicts.dedup_by(|a, b| a.path == b.path);
     conflicts
+}
+
+// The v2 loader reads all communication YAML, including files absent from staging.
+fn check_communication_inputs(
+    target_dir: &Path,
+    root: PathBuf,
+    conflicts: &mut Vec<PathConflict>,
+) -> std::io::Result<()> {
+    let mut pending = vec![root];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let reason = if kind.is_symlink() {
+                "cannot safely inspect symbolic links under communication/"
+            } else if name.ends_with(".yaml") || name.ends_with(".yml") {
+                "existing YAML would be loaded as communication data"
+            } else {
+                continue;
+            };
+            let rel = normalize_rel_path(target_dir, &path);
+            conflicts.push(PathConflict {
+                path: rel,
+                reason: reason.into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn write_planned_files(

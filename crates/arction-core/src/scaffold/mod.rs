@@ -8,7 +8,6 @@ use crate::problems::{
 use crate::loader::check_project;
 use crate::model::{
     default_power_modes, BudgetConfig, Domain, Network, Node, PowerRail, Team, TeamsFile,
-    DEFAULT_SCHEMA_VERSION,
 };
 use crate::mutation::prune_empty_defaults;
 use companions::stage_companion_files;
@@ -20,6 +19,7 @@ use std::fmt;
 use std::path::PathBuf;
 use templates::{build_layers, default_domains, default_teams};
 
+const SCAFFOLD_SCHEMA_VERSION: u32 = 2;
 pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.6.0";
 
 fn default_true() -> bool {
@@ -97,6 +97,7 @@ pub struct PathConflict {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InitProjectPreview {
+    pub schema_version: u32,
     pub target_dir: PathBuf,
     pub planned_files: Vec<String>,
     pub status: CheckStatus,
@@ -183,6 +184,7 @@ pub fn preview_init_project(
     let plan = build_staged_plan(request)?;
     let can_create = plan.can_create();
     Ok(InitProjectPreview {
+        schema_version: SCAFFOLD_SCHEMA_VERSION,
         target_dir: request.target_dir.clone(),
         planned_files: plan.planned_paths.into_iter().collect(),
         status: plan.status,
@@ -231,7 +233,7 @@ fn build_staged_plan(request: &InitProjectRequest) -> Result<StagedPlan, InitPro
 
     let layers = build_layers(request, &teams, &domains, &power_modes);
 
-    let base_files: [(&str, String); 7] = [
+    let base_files: [(&str, String); 8] = [
         (
             "arction.yaml",
             render_manifest_yaml(
@@ -248,6 +250,10 @@ fn build_staged_plan(request: &InitProjectRequest) -> Result<StagedPlan, InitPro
                 teams: teams.clone(),
                 domains,
             })?,
+        ),
+        (
+            "communication/communication.yaml",
+            render_clean_yaml(&crate::model::CommunicationFile::default())?,
         ),
         ("logical/functions.yaml", render_clean_yaml(&layers.logical)?),
         ("physical/nodes/nodes.yaml", render_clean_yaml(&layers.nodes)?),
@@ -390,7 +396,7 @@ fn render_manifest_yaml(
     let desc = description.map(str::trim).filter(|s| !s.is_empty());
     let budgets_val = render_budgets_value(budgets)?;
     let doc = ManifestYaml {
-        schema_version: DEFAULT_SCHEMA_VERSION,
+        schema_version: SCAFFOLD_SCHEMA_VERSION,
         project: ManifestYamlProject {
             id: project_id,
             name: project_name,

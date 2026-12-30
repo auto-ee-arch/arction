@@ -186,6 +186,7 @@ export interface PathConflict {
 }
 
 export interface InitProjectPreview {
+  schema_version: number;
   target_dir: string;
   planned_files: string[];
   status: CheckStatus;

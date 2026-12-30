@@ -94,6 +94,7 @@ export function WizardReviewStep({
       {preview && (
         <>
           <div className="arction-wizard-status-row">
+            <span className="arction-mono">schema_version: {preview.schema_version}</span>
             <span>
               Validation status:{" "}
               <strong

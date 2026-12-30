@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   desktopDistDir,
@@ -16,6 +16,26 @@ function runGit(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
     encoding: "utf-8",
   });
+}
+
+async function expectV2Preview(wizard: Locator) {
+  expect(await wizard.getByTestId("wizard-review-step").textContent()).toContain("schema_version: 2");
+  const tree = wizard.getByRole("tree", { name: "Planned Files" });
+  await tree.getByTitle("communication/communication.yaml", { exact: true }).waitFor();
+  await tree.getByTitle(".arction/schemas/communication.schema.json", { exact: true }).waitFor();
+}
+
+async function verifyNewProject(page: Page, cli: string, dir: string) {
+  expect(fs.readFileSync(path.join(dir, "arction.yaml"), "utf8")).toContain("schema_version: 2");
+  expect(fs.existsSync(path.join(dir, "communication/communication.yaml"))).toBe(true);
+  execFileSync(cli, ["export-schema", "--out-dir", path.join(dir, ".arction/schemas"), "--check"]);
+  execFileSync(cli, ["sync-codeowners", dir, "--check"]);
+  const packing = page.getByTestId("setup-step-packing");
+  expect(await packing.textContent()).toContain("Communication Packing");
+  await packing.click();
+  expect(await page.getByRole("tab", { name: "Communication Matrix" }).getAttribute("aria-selected")).toBe("true");
+  await page.getByTestId("setup-step-validation").click();
+  await page.getByTestId("problems-section").waitFor({ state: "visible" });
 }
 
 describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live Setup Guide E2E", () => {
@@ -99,6 +119,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await plannedTree.getByText(".github/", { exact: true }).waitFor();
       await plannedTree.getByText("CODEOWNERS", { exact: true }).waitFor();
       await plannedTree.getByText(".gitignore", { exact: true }).waitFor();
+      await expectV2Preview(wizard);
 
       // Jump directly to Step 2 via stepper button and straight back to Step 5
       await wizard.getByRole("button", { name: /2\s*Teams & Domains/i }).click();
@@ -117,7 +138,8 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await guide.waitFor();
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
-      ).toContain("6 / 7");
+      ).toContain("7 / 8");
+      await verifyNewProject(page, cliBin, projectDir);
       await guide.getByRole("button", {name:/Unattached.*Front CAN-FD Bus/}).click();
       expect(await page.getByTestId("entity-inspector").getAttribute("data-entity-id")).toBe("net-canfd-front");
 
@@ -132,7 +154,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       );
       expect(fs.existsSync(path.join(projectDir, ".gitignore"))).toBe(true);
 
-      // Passes arction-cli check with one unattached bus warning, 2 functions, 2 allocations, and live cross-node link utilization
+      // Passes arction-cli check with one unattached bus warning, 2 functions, 2 allocations, and an idle Ethernet link
       const checkOut = JSON.parse(
         execFileSync(cliBin, ["check", projectDir, "--format", "json"], {
           encoding: "utf-8",
@@ -155,10 +177,10 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       expect(checkOut.summary.warnings).toBe(1);
       expect(checkOut.summary.entities.functions).toBe(2);
       expect(checkOut.summary.entities.function_allocations).toBe(2);
-      expect(checkOut.budgets.network.links["link-ccu-zone-front"].peak_mbps).toBeGreaterThan(0);
+      expect(checkOut.budgets.network.links["link-ccu-zone-front"].peak_mbps).toBe(0);
       expect(
         checkOut.budgets.network.links["link-ccu-zone-front"].peak_utilization_pct ?? 0,
-      ).toBeGreaterThan(0);
+      ).toBe(0);
       expect(fs.readFileSync(path.join(projectDir, "arction.yaml"), "utf-8")).toContain(
         "sleep:",
       );
@@ -246,6 +268,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       expect(await wizard.getByLabel("Node 1 ID").count()).toBe(0);
       await wizard.getByRole("button", { name: "Next" }).click();
       await wizard.getByText("arction.yaml", { exact: true }).waitFor();
+      await expectV2Preview(wizard);
       await wizard.getByRole("button", { name: "Create & Open Project" }).click();
       await wizard.waitFor({ state: "detached" });
 
@@ -256,15 +279,22 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         "main",
       );
 
-      // Setup Guide auto-opens with 1 / 7 complete (Governance only; Zero Errors requires non-empty model)
+      // Setup Guide auto-opens with 1 / 8 complete (Governance only; Zero Errors requires non-empty model)
       const guide = page.getByTestId("setup-guide");
+      const waitForGuideProgress = (completed: number) =>
+        guide.getByTestId("setup-guide-progress")
+          .filter({ hasText: `${completed} / 8` })
+          .waitFor();
       await guide.waitFor();
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
-      ).toContain("1 / 7");
+      ).toContain("1 / 8");
+      await verifyNewProject(page, cliBin, repoDir);
+      const blank = JSON.parse(execFileSync(cliBin, ["check", repoDir, "--format", "json"], { encoding: "utf8" }));
+      expect(blank.summary).toMatchObject({ errors: 0, warnings: 0 });
 
       await guide.getByRole("button", { name: "Collapse Setup Guide" }).click();
-      const compact = guide.getByRole("button", { name: /1\/7 complete · Next: Physical Nodes/ });
+      const compact = guide.getByRole("button", { name: /1\/8 complete · Next: Physical Nodes/ });
       expect((await compact.boundingBox())!.height).toBeLessThan(40);
       await compact.click();
 
@@ -329,11 +359,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/cpu_cores/i, "8", "fill"],
         [/ram_mb/i, "8192", "fill"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("3 / 7"),
-      );
+      await waitForGuideProgress(3);
 
       await page.getByTestId("rf-node-node-hpc").waitFor();
       expect(await page.getByRole("checkbox", { name: "Show unconnected nodes (1)" }).isChecked()).toBe(false);
@@ -382,11 +408,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["Network", "net-canfd-front", "select"],
         ["Domain", "domain-adas", "select"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("4 / 7"),
-      );
+      await waitForGuideProgress(4);
 
       // Step 4 (Power): PowerRail then PowerChannel via Setup Guide
       await guide.getByTestId("setup-step-power").click();
@@ -415,11 +437,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await chDialog.getByLabel("Domain", { exact: true }).selectOption("domain-adas");
       await chDialog.getByRole("button", { name: "Create", exact: true }).click();
       await chDialog.waitFor({ state: "detached" });
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("5 / 7"),
-      );
+      await waitForGuideProgress(5);
 
       // Step 5 (Logical): 2 LogicalFunctions (Step 5 keeps + LogicalFunction primary while < 2 exist) + 1 Interface
       await guide.getByTestId("setup-step-logical").click();
@@ -458,13 +476,9 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/peak_mbps/i, "20", "fill"],
         ["Domain", "domain-adas", "select"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("6 / 7"),
-      );
+      await waitForGuideProgress(6);
 
-      // Step 6 (Allocations): allocate both functions via Setup Guide & toolbar
+      // Step 6 (Allocations): keep both functions local to the HPC via Setup Guide & toolbar
       await guide.getByTestId("setup-step-allocations").click();
       expect(
         await page
@@ -481,17 +495,13 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       expect(await page.getByRole("dialog").getByLabel(/LogicalFunction/i).inputValue()).toBe("fn-radar-drv");
       await submitCreate("Create Allocation", [
         ["ID", "alloc-radar", "fill"],
-        [/Target Node/i, "node-radar", "select"],
+        [/Target Node/i, "node-hpc", "select"],
         ["Domain", "domain-adas", "select"],
       ]);
 
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("7 / 7"),
-      );
+      await waitForGuideProgress(8);
 
-      // Step 7 (Zero Errors): collapse Details dock, click Milestone 7 -> reopens Details dock & reveals Problems in Budget
+      // Step 8 (Zero Errors): collapse Details dock, click Milestone 8 -> reopens Details dock & reveals Problems in Budget
       const detailsBtn = page.getByRole("button", { name: "Details", exact: true });
       await detailsBtn.click();
       expect(await detailsBtn.getAttribute("aria-expanded")).toBe("false");
@@ -546,7 +556,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await page.getByTestId("setup-guide").waitFor();
       expect(
         await page.getByTestId("setup-guide-progress").textContent(),
-      ).toContain("7 / 7");
+      ).toContain("8 / 8");
 
       session.assertCleanOffline();
       await context.close();

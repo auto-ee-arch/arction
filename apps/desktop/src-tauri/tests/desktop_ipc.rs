@@ -1764,8 +1764,10 @@ fn init_blank_project_and_author_all_four_layers_via_create_entity_ipc() {
 
     let final_snap: DesktopProjectSnapshot =
         serde_json::from_value(final_res["snapshot"].clone()).unwrap();
-    assert_eq!(final_snap.bundle.status, CheckStatus::Ok);
-    assert_eq!(final_snap.bundle.summary.errors, 0);
+    // Moving the producer across Nodes requires a ServiceBinding in a new v2 project.
+    assert_eq!(final_snap.bundle.status, CheckStatus::Error);
+    assert_eq!(final_snap.bundle.summary.errors, 1);
+    assert_eq!(final_snap.bundle.problems[0].code, "unpacked_interface");
     assert_eq!(final_snap.bundle.model.nodes.len(), 2);
     assert_eq!(final_snap.bundle.model.functions.len(), 2);
     assert_eq!(final_snap.bundle.model.interfaces.len(), 1);

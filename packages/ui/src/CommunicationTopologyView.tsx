@@ -124,7 +124,8 @@ export function CommunicationTopologyView({
     [isDiagOverlayControlled, onDiagnosticOverlayChange],
   );
 
-  const tsn = useMemo(() => tsnOverlay(model), [model]);
+  const [tsnRoute, setTsnRoute] = useState<string>();
+  const tsn = useMemo(() => tsnOverlay(model, tsnRoute, setTsnRoute), [model, tsnRoute]);
   const [showTsn, setShowTsn] = useState(false);
   const hasDiagnostics = useMemo(() => hasDiagnosticOverlayData(model), [model]);
   const ethernet = model.model.networks.find(n => n.id === selectedEntityId && isEthernetNetwork(n));

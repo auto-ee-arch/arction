@@ -1093,7 +1093,7 @@ export function Fields({ fields, values, busy, model, nodeId, kind, onChange }: 
       </fieldset>;
     }
     if (editor === "redundant_paths" && model) {
-      return <RedundantPaths key={key} model={model} value={value} busy={busy} onChange={next => onChange(key,next)} />;
+      return <RedundantPaths key={key} draft={values} model={model} value={value} busy={busy} onChange={next => onChange(key,next)} />;
     }
     if (editor === "route_path" && model) {
       return (

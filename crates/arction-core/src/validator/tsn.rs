@@ -1,13 +1,14 @@
 use super::{communication::error, LoadedProject, Problem, ProblemSite};
-use crate::model::GptpRole::{Master, Passive};
+use crate::model::GptpRole::{Master, Passive, Slave};
 use crate::model::PortNetworks;
-use crate::topology::ShortestEdges;
-use crate::topology::{ExplicitHopWalk, TopologyGraph, Vertex};
+use crate::model::{CommunicationPort, Link};
+use crate::problems::NetworkBudgetReport;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate(
     project: &LoadedProject,
     networks: &PortNetworks,
+    budget: &NetworkBudgetReport,
     problems: &mut Vec<Problem>,
 ) {
     if !project.manifest.supports_v2_packing() {
@@ -46,7 +47,7 @@ pub(super) fn validate(
     } else {
         validate_domains(project, networks, problems);
         validate_shaping(project, problems);
-        validate_routes(project, networks, problems);
+        validate_routes(project, networks, budget, problems);
     }
 }
 
@@ -118,6 +119,60 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
         }
     }
     for (net, g) in domains.values() {
+        let domain_ports: Vec<_> = bindings
+            .iter()
+            .filter(|(_, (network, _))| *network == net.item.id)
+            .filter_map(|(key, (_, peer))| Some((key.0, roles.get(key).copied().flatten()?, peer)))
+            .collect();
+        let medium_masters: Vec<_> = domain_ports
+            .iter()
+            .filter(|(_, role, peer)| *role == Master && peer.is_none())
+            .map(|(node, _, _)| *node)
+            .collect();
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        let mut active = BTreeSet::new();
+        let mut slaves = BTreeMap::new();
+        for (id, role, peer) in domain_ports {
+            if role == Passive {
+                continue;
+            }
+            active.insert(id);
+            if role == Slave {
+                *slaves.entry(id).or_insert(0) += 1;
+                let parent = match peer {
+                    Some(key) if roles.get(key) == Some(&Some(Master)) => Some(key.0),
+                    None if medium_masters.len() == 1 => Some(medium_masters[0]),
+                    _ => None,
+                };
+                if let Some(parent) = parent {
+                    children.entry(parent).or_default().push(id);
+                }
+            }
+        }
+        let mut reachable = BTreeSet::new();
+        let mut pending = vec![&g.grandmaster_node];
+        while let Some(node) = pending.pop() {
+            if reachable.insert(node) {
+                pending.extend(children.remove(node).unwrap_or_default());
+            }
+        }
+        for node in &project.nodes {
+            let id = &node.item.id;
+            if active.contains(id)
+                && (!reachable.contains(id) || slaves.get(id).copied().unwrap_or(0) > 1)
+            {
+                problems.push(error(
+                    ProblemSite::from_sourced(node),
+                    id,
+                    "invalid_gptp_role",
+                    format!(
+                        "Active node '{id}' needs a single clock path from grandmaster '{}' on '{}'",
+                        g.grandmaster_node, net.item.id
+                    ),
+                ));
+            }
+        }
+
         if !attached.contains(&net.item.id) {
             problems.push(error(
                 ProblemSite::from_sourced(net),
@@ -130,6 +185,11 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
             ));
         }
     }
+}
+
+// Allow rounding from up to eight queue additions and the rate conversion.
+fn exceeds_cbs_limit(value: f64, limit: f64) -> bool {
+    value - limit > 16.0 * f64::EPSILON * limit.abs()
 }
 
 fn validate_shaping(project: &LoadedProject, problems: &mut Vec<Problem>) {
@@ -168,7 +228,7 @@ fn validate_shaping(project: &LoadedProject, problems: &mut Vec<Problem>) {
             };
             let total: f64 = tsn.cbs.iter().map(|c| c.idle_slope_pct).sum();
             let mut queues = BTreeSet::new();
-            if total > 100.0
+            if exceeds_cbs_limit(total, 100.0)
                 || tsn.cbs.iter().any(|c| {
                     c.queue > 7
                         || !queues.insert(c.queue)
@@ -177,7 +237,10 @@ fn validate_shaping(project: &LoadedProject, problems: &mut Vec<Problem>) {
             {
                 fail("invalid_cbs","Qav needs unique queues 0–7 with nonnegative idle slopes totaling at most 100%");
             } else if let Some((link, capacity)) = capacities.get(&(&node.item.id, &port.id)) {
-                if port.capacity_mbps().unwrap_or(*capacity) * total / 100.0 > *capacity {
+                if exceeds_cbs_limit(
+                    port.capacity_mbps().unwrap_or(*capacity) * total / 100.0,
+                    *capacity,
+                ) {
                     fail(
                         "tsn_capacity_exceeded",
                         &format!("Qav reservation exceeds Link '{}' capacity", link.id),
@@ -203,7 +266,12 @@ fn validate_shaping(project: &LoadedProject, problems: &mut Vec<Problem>) {
     }
 }
 
-fn validate_routes(project: &LoadedProject, networks: &PortNetworks, problems: &mut Vec<Problem>) {
+fn validate_routes(
+    project: &LoadedProject,
+    networks: &PortNetworks,
+    budget: &NetworkBudgetReport,
+    problems: &mut Vec<Problem>,
+) {
     if !project
         .interfaces
         .iter()
@@ -228,13 +296,13 @@ fn validate_routes(project: &LoadedProject, networks: &PortNetworks, problems: &
         .collect();
     let eth_links =
         crate::network_budget::classify_ethernet_links(project, &ethernet, &links, networks);
-    let graph = TopologyGraph::build(project);
+
     let allocations: BTreeMap<_, _> = project
         .function_allocations
         .iter()
         .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
         .collect();
-    validate_streams(project, &graph, &allocations, problems);
+    validate_streams(project, &links, &allocations, budget, problems);
     for route in &project.interface_routes {
         let r = &route.item;
         let mut fail = |code: &str, message: String| {
@@ -256,72 +324,44 @@ fn validate_routes(project: &LoadedProject, networks: &PortNetworks, problems: &
         if r.redundant_paths.is_empty() && r.shared_points.is_empty() {
             continue;
         }
-        let producer = interface
-            .producer
-            .as_deref()
-            .and_then(|f| allocations.get(f));
-        let consumers: BTreeSet<_> = interface
-            .consumers
-            .iter()
-            .filter_map(|f| allocations.get(f.as_str()).copied())
-            .collect();
-        let Some(start) =
-            producer.filter(|_| interface.tsn_stream.is_some() && !r.redundant_paths.is_empty())
-        else {
+        if interface.tsn_stream.is_none() || r.redundant_paths.is_empty() {
             fail(
                 "invalid_redundant_path",
-                "FRER needs a TSN Stream, allocated producer and at least two paths".into(),
+                "FRER needs a TSN Stream and at least two paths".into(),
             );
             continue;
-        };
-        let mut target = None;
+        }
         let mut seen = BTreeSet::new();
-        for (index, path) in std::iter::once(&r.path)
-            .chain(&r.redundant_paths)
-            .enumerate()
-        {
-            let ExplicitHopWalk::Reached {
-                end: Vertex::Node(end),
-                visited_vertices,
-                used_links,
-                ..
-            } = graph.walk_explicit_hops("InterfaceRoute", &r.id, start, path, true)
-            else {
-                fail(
-                    "invalid_redundant_path",
-                    format!(
-                        "Member {} must be a connected, acyclic path of known Links to a consumer",
-                        index + 1
-                    ),
-                );
+        let members: Vec<_> = budget
+            .routes
+            .get(&interface.id)
+            .into_iter()
+            .flat_map(|route| &route.tsn_paths)
+            .filter(|p| p.route_id.as_ref() == Some(&r.id))
+            .collect();
+        for index in 0..=r.redundant_paths.len() {
+            let mut matching = members.iter().filter(|m| m.member_index == index);
+            let Some(path) = matching.next().filter(|_| matching.next().is_none()) else {
+                fail("invalid_redundant_path",format!("Member {} must connect the same producer and consumer over an acyclic Ethernet path",index+1));
                 continue;
             };
-            if !used_links.is_subset(&eth_links) {
-                fail(
-                    "invalid_redundant_path",
-                    format!("FRER member {} requires Ethernet Links", index + 1),
-                );
+            let mut nodes = BTreeSet::new();
+            for id in &path.links {
+                if !eth_links.contains(id.as_str()) {
+                    fail(
+                        "invalid_redundant_path",
+                        format!("FRER member {} requires Ethernet Links", index + 1),
+                    );
+                }
+                let link = links[id.as_str()];
+                nodes.insert(link.from_node.as_str());
+                nodes.extend(link.to_node.as_deref());
             }
-            if used_links.is_empty()
-                || !consumers.contains(end)
-                || *target.get_or_insert(end) != end
-            {
-                fail(
-                    "invalid_redundant_path",
-                    format!(
-                        "Member {} must connect the same producer and consumer",
-                        index + 1
-                    ),
-                );
-            }
-            let nodes = visited_vertices.iter().filter_map(|v| match v {
-                Vertex::Node(id) => Some(*id),
-                _ => None,
-            });
-            for (id, code) in used_links
-                .into_iter()
-                .map(|l| (l, "undeclared_shared_link"))
-                .chain(nodes.map(|n| (n, "undeclared_shared_node")))
+            for (id, code) in path
+                .links
+                .iter()
+                .map(|l| (l.as_str(), "undeclared_shared_link"))
+                .chain(nodes.into_iter().map(|n| (n, "undeclared_shared_node")))
             {
                 if !seen.insert(id) && !r.shared_points.iter().any(|point| point == id) {
                     fail(
@@ -347,14 +387,20 @@ fn validate_routes(project: &LoadedProject, networks: &PortNetworks, problems: &
 
 fn validate_streams(
     project: &LoadedProject,
-    graph: &TopologyGraph,
+    links: &BTreeMap<&str, &Link>,
     allocations: &BTreeMap<&str, &str>,
+    budget: &NetworkBudgetReport,
     problems: &mut Vec<Problem>,
 ) {
-    let links: BTreeMap<_, _> = project
-        .links
+    let ports: BTreeMap<_, _> = project
+        .nodes
         .iter()
-        .map(|l| (l.item.id.as_str(), &l.item))
+        .flat_map(|n| {
+            n.item
+                .ports
+                .iter()
+                .map(|port| ((n.item.id.as_str(), port.id.as_str()), port))
+        })
         .collect();
     let nodes: BTreeMap<_, _> = project
         .nodes
@@ -388,45 +434,15 @@ fn validate_streams(
         else {
             continue;
         };
-        let mut paths = Vec::new();
-        let mut uncovered: BTreeSet<_> = interface
-            .consumers
-            .iter()
-            .filter_map(|f| allocations.get(f.as_str()).copied())
-            .filter(|target| *target != start)
-            .collect();
-        for r in project
-            .interface_routes
-            .iter()
-            .map(|s| &s.item)
-            .filter(|r| r.interface == interface.id)
-        {
-            for path in std::iter::once(&r.path).chain(&r.redundant_paths) {
-                if let ExplicitHopWalk::Reached {
-                    ordered_edges,
-                    end: Vertex::Node(target),
-                    ..
-                } = graph.walk_explicit_hops("InterfaceRoute", &r.id, start, path, true)
-                {
-                    uncovered.remove(target);
-                    paths.push(ordered_edges);
-                }
-            }
-        }
-        for target in uncovered {
-            if let (_, ShortestEdges::Unique(edges)) =
-                graph.shortest_path_edges(start, target, |_| true)
-            {
-                paths.push(edges);
-            }
-        }
-        for (index, path) in paths.iter().enumerate() {
-            let mut here = Vertex::Node(start);
+        let Some(resolved) = budget.routes.get(&interface.id) else {
+            continue;
+        };
+        for (index, path) in resolved.tsn_paths.iter().enumerate() {
+            let mut here = start;
             let mut cycles = Vec::new();
             let mut latency_us = 0.0;
-            for &idx in path {
-                let edge = &graph.edges[idx];
-                let link = links[edge.link_id];
+            for id in &path.links {
+                let link = links[id.as_str()];
                 if let (Some(bytes), Some(cap)) = (
                     interface.payload_bytes,
                     crate::reprogramming_budget::link_nominal_capacity_mbps(link, &nodes)
@@ -434,26 +450,22 @@ fn validate_streams(
                 ) {
                     latency_us += bytes as f64 * 8.0 / cap;
                 }
-                let from = here;
-                let Some(next) = edge.other(here) else { break };
-                here = next;
-                let Vertex::Node(node) = from else { continue };
-                let port = if from == edge.from {
-                    &link.from_port
+                let (port, next) = if here == link.from_node {
+                    (
+                        link.from_port.as_deref(),
+                        link.to_node.as_deref().or(link.network.as_deref()),
+                    )
                 } else {
-                    &link.to_port
+                    (link.to_port.as_deref(), Some(link.from_node.as_str()))
                 };
-                let qbv = port
-                    .as_ref()
-                    .and_then(|id| nodes[node].item.ports.iter().find(|p| &p.id == id))
-                    .and_then(|p| p.ethernet.as_ref())
-                    .and_then(|e| e.tsn.as_ref())
-                    .and_then(|t| t.qbv.as_ref());
-                if let Some(q) = qbv.filter(|q| {
-                    q.cycle_us > 0 && q.gates.iter().any(|g| g.queue == stream.traffic_class)
-                }) {
-                    cycles.push(q.cycle_us);
+                if let Some(cycle) = port
+                    .and_then(|id| ports.get(&(here, id)))
+                    .and_then(|p| egress_cycle(p, stream.traffic_class))
+                {
+                    cycles.push(cycle);
                 }
+                let Some(next) = next else { break };
+                here = next;
             }
             latency_us += cycles.iter().copied().map(f64::from).sum::<f64>();
             if let Some(limit) = interface
@@ -487,4 +499,9 @@ fn validate_streams(
             }
         }
     }
+}
+
+fn egress_cycle(port: &CommunicationPort, class: u8) -> Option<u32> {
+    let qbv = port.ethernet.as_ref()?.tsn.as_ref()?.qbv.as_ref()?;
+    (qbv.cycle_us > 0 && qbv.gates.iter().any(|gate| gate.queue == class)).then_some(qbv.cycle_us)
 }

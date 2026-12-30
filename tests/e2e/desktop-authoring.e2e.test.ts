@@ -160,8 +160,17 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
       expect(await add.count()).toBe(1);
       await add.click();
       const replica = form.getByRole("group",{name:"Redundant Path 2"});
-      await replica.getByLabel("Add path hop").selectOption("link-c");
+      const candidates = replica.getByLabel("Add path hop");
+      const choices = () => candidates.locator("option").evaluateAll(options =>
+        options.map(option => option.getAttribute("value")).filter(Boolean));
+      expect(await choices()).toEqual(["link-a", "link-c"]);
+      await candidates.selectOption("link-a");
       await replica.getByText("+ Add Hop").click();
+      expect(await choices()).toEqual(["link-b"]);
+      await replica.getByLabel("Remove hop 1").click();
+      await candidates.selectOption("link-c");
+      await replica.getByText("+ Add Hop").click();
+      expect(await choices()).toEqual([]);
       await form.getByRole("checkbox",{name:/node-a/}).check();
       await save();
       const problems = page.getByTestId("problems-section");
@@ -194,6 +203,18 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     }, repo => {
       const file = path.join(repo, "allocations/a.yaml");
       fs.writeFileSync(file, fs.readFileSync(file,"utf8").split("    redundant_paths:")[0]);
+      const nodes = path.join(repo, "physical/nodes/a.yaml");
+      fs.writeFileSync(nodes, fs.readFileSync(nodes,"utf8").replace(/ {6}- \{id: ([cd]), technology: ethernet\}/g,
+        (row, id) => row + "\n      - {id: can, technology: can}\n" +
+          "      - {id: other, technology: ethernet, ethernet: {vlan_network: net-a, gptp_role: " +
+          (id === "c" ? "master" : "passive") + "}}"));
+      const network = path.join(repo, "physical/networks/a.yaml");
+      fs.writeFileSync(network, fs.readFileSync(network,"utf8")
+        .replace("      gptp:", "      vlans: [{id: 10}, {id: 20}]\n      gptp:") +
+        "  - {id: link-can, name: CAN, domain: domain-a, from_node: node-a, from_port: can, to_node: node-b, to_port: can}\n" +
+        "  - {id: link-other, name: Other, domain: domain-a, from_node: node-a, from_port: other, to_node: node-b, to_port: other, ethernet: {allowed_vlans: [20]}}\n");
+      const logical = path.join(repo, "logical/a.yaml");
+      fs.writeFileSync(logical, fs.readFileSync(logical,"utf8").replace("    tsn_stream:", "    vlan_id: 10\n    tsn_stream:"));
     }, path.join(workspaceRoot, "tests/fixtures/tsn"));
   }, 60000);
 

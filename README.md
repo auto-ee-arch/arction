@@ -263,7 +263,7 @@ diagnostic_routes:
 
 ### Time-Sensitive Networking (schema v2)
 
-Open **Communication Topology → TSN** in Desktop or Pages to see gPTP domains, grandmasters (GM), port roles and Qbv/Qav indicators. Solid and dashed lines distinguish FRER members. Shared links are orange. The legend flags undeclared shared points. In Desktop, select a Problem and choose **View in YAML** to inspect its source.
+Open **Communication Topology → TSN** in Desktop or Pages to see gPTP domains, grandmasters (GM), port roles and Qbv/Qav indicators. Solid and dashed lines distinguish FRER members. Shared links are orange. When several routes share wiring, use **FRER route** to inspect one stream at a time. The legend flags undeclared shared points. Hover over a path label to see its ordered Links, including implicit Network attachments. In Desktop, select a Problem and choose **View in YAML** to inspect its source.
 
 The [small TSN project](tests/fixtures/tsn) is a complete example. Use the same fields in Desktop or YAML.
 
@@ -293,10 +293,11 @@ ethernet:
       - {queue: 2, idle_slope_pct: 10}
 ```
 
+- **gPTP** requires a directed clock path from the grandmaster to each active Node in the Network. Each downstream Node has one upstream slave port and may serve other Nodes through master ports. Passive ports do not forward the clock.
 - **Qbv** windows are half-open intervals within a positive cycle. Adjacent windows can touch. For each path, matching egress cycles must divide the longest matching cycle and, when `rate_hz` is available, the stream period.
 - **Qav** reserves a percentage of the port rate per queue. The sum must fit both 100% and the bound Link capacity. A 10% reservation on this port consumes 100 Mbps. Missing port rates fall back to Link capacity.
-- **Latency** is checked independently for each member against `max_latency_ms`. The estimate adds one matching Qbv cycle per egress and, where payload size and positive Link capacity are known, `8 × payload_bytes / capacity_mbps` microseconds per Link. These static checks do not synthesize schedules or guarantee a response time under load.
-- **802.1CB FRER** members must connect the same producer and consumer over acyclic Ethernet paths. The Network Budget counts the stream on each traversed Link, once per distinct resource. Run `arction-cli check tests/fixtures/tsn` to validate the example.
+- **Latency** is checked independently for each member against `max_latency_ms`. Inferred routes use the same VLAN-compatible path as the Network Budget. The estimate adds one matching Qbv cycle per egress and, where payload size and positive Link capacity are known, `8 × payload_bytes / capacity_mbps` microseconds per Link. These static checks do not synthesize schedules or guarantee a response time under load.
+- **802.1CB FRER** members must connect the same producer and consumer over acyclic Ethernet paths. Desktop filters replica hops to Ethernet paths that can still reach the selected consumer on a common VLAN. The Network Budget counts the stream once per distinct traversed resource. Replicas ending at a different Node report a Problem and add no load. Run `arction-cli check tests/fixtures/tsn` to validate the example.
 
 ## Upgrading to 1.0.0
 

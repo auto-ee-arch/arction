@@ -8,7 +8,7 @@ use crate::budget_common::{
 };
 use crate::problems::{
     BandwidthUtilization, CheckStatus, NetworkBudgetReport, Problem, ResolvedInterfaceRoute,
-    RouteKind, Severity, UnpackedInterface,
+    ResolvedTsnPath, RouteKind, Severity, UnpackedInterface,
 };
 use crate::model::{
     EthernetQueue, Interface, InterfaceKind, InterfaceRoute, Link, LoadedProject, PortNetworks,
@@ -113,6 +113,22 @@ impl<'a> BudgetTopology<'a> {
         Self(TopologyGraph::build(project))
     }
 
+    fn tsn_path(
+        &self,
+        route_id: Option<&str>,
+        member_index: usize,
+        edges: &[usize],
+    ) -> ResolvedTsnPath {
+        ResolvedTsnPath {
+            route_id: route_id.map(str::to_owned),
+            member_index,
+            links: edges
+                .iter()
+                .map(|&idx| self.0.edges[idx].link_id.to_owned())
+                .collect(),
+        }
+    }
+
     fn has_vlan_path(
         &self,
         from_node: &'a str,
@@ -169,7 +185,7 @@ impl<'a> BudgetTopology<'a> {
             ShortestEdges::Unique(edge_indices) => {
                 let mut networks = BTreeSet::new();
                 let mut links = BTreeSet::new();
-                for edge_idx in edge_indices {
+                for &edge_idx in &edge_indices {
                     let edge = &self.0.edges[edge_idx];
                     links.insert(edge.link_id);
                     if let Some(net) = edge.network_id {
@@ -182,7 +198,11 @@ impl<'a> BudgetTopology<'a> {
                         networks.insert(net);
                     }
                 }
-                PathResult::Unique { networks, links }
+                PathResult::Unique {
+                    networks,
+                    links,
+                    ordered_edges: edge_indices,
+                }
             }
         };
         (dist, path)
@@ -272,36 +292,85 @@ impl<'a> BudgetTopology<'a> {
         }
     }
 
-    fn validate_explicit_route(
+    fn resolve_explicit_route(
         &self,
-        sourced_route: &'a Sourced<InterfaceRoute>,
-        iface_id: &str,
+        route: &'a InterfaceRoute,
+        producer: &'a str,
+        consumers: &BTreeSet<&'a str>,
+        ethernet: &BTreeSet<&str>,
+        tsn: bool,
+    ) -> ExplicitRouteOutcome<'a> {
+        let mut primary =
+            self.resolve_member(route, &route.path, producer, consumers, tsn.then_some(0));
+        if !tsn {
+            return primary;
+        }
+        if let ExplicitRouteOutcome::Valid {
+            dest_nodes,
+            paths,
+            networks,
+            links,
+        } = &mut primary
+        {
+            for (index, hops) in route.redundant_paths.iter().enumerate() {
+                let ExplicitRouteOutcome::Valid {
+                    dest_nodes: targets,
+                    paths: copies,
+                    links: wires,
+                    networks: nets,
+                } = self.resolve_member(route, hops, producer, consumers, Some(index + 1))
+                else {
+                    continue;
+                };
+                // FRER validation reports missing member indices. Keep invalid
+                // copies out of both the bandwidth and timing calculations.
+                if targets.len() == 1 && targets == *dest_nodes && wires.is_subset(ethernet) {
+                    paths.extend(copies);
+                    links.extend(wires);
+                    networks.extend(nets);
+                }
+            }
+        }
+        primary
+    }
+
+    fn resolve_member(
+        &self,
+        route: &'a InterfaceRoute,
+        path: &'a [String],
         producer_node: &'a str,
         remote_consumer_nodes: &BTreeSet<&'a str>,
+        member: Option<usize>,
     ) -> ExplicitRouteOutcome<'a> {
-        let route = &sourced_route.item;
-        if route.path.is_empty() {
+        let iface_id = &route.interface;
+        if path.is_empty() {
             return ExplicitRouteOutcome::Invalid(format!(
                 "explicit InterfaceRoute '{}' for Interface '{}' must declare at least one Network or Link hop",
                 route.id, iface_id
             ));
         }
 
-        let (current, mut used_links, used_networks, saw_any_link) = match self
-            .0
-            .walk_explicit_hops("InterfaceRoute", &route.id, producer_node, &route.path, false)
-        {
-            ExplicitHopWalk::Reached {
-                end,
-                used_links,
-                used_networks,
-                saw_any_link,
-                ..
-            } => (end, used_links, used_networks, saw_any_link),
-            ExplicitHopWalk::Invalid(msg) => return ExplicitRouteOutcome::Invalid(msg),
-            ExplicitHopWalk::SkippedDangling => return ExplicitRouteOutcome::SkippedDangling,
-        };
+        let (current, mut used_links, used_networks, saw_any_link, ordered_edges) =
+            match self.0.walk_explicit_hops(
+                "InterfaceRoute",
+                &route.id,
+                producer_node,
+                path,
+                !route.redundant_paths.is_empty(),
+            ) {
+                ExplicitHopWalk::Reached {
+                    end,
+                    used_links,
+                    used_networks,
+                    saw_any_link,
+                    ordered_edges,
+                    ..
+                } => (end, used_links, used_networks, saw_any_link, ordered_edges),
+                ExplicitHopWalk::Invalid(msg) => return ExplicitRouteOutcome::Invalid(msg),
+                ExplicitHopWalk::SkippedDangling => return ExplicitRouteOutcome::SkippedDangling,
+            };
 
+        let mut paths = Vec::new();
         let dest_nodes = match current {
             Vertex::Node(node_id) => {
                 if !remote_consumer_nodes.contains(node_id) {
@@ -310,12 +379,15 @@ impl<'a> BudgetTopology<'a> {
                         route.id, node_id, iface_id
                     ));
                 }
+                if let Some(index) = member {
+                    paths.push(self.tsn_path(Some(&route.id), index, &ordered_edges));
+                }
                 vec![node_id]
             }
             Vertex::Network(net_id) if !saw_any_link => {
                 let mut targets = Vec::with_capacity(remote_consumer_nodes.len());
                 for &target_node in remote_consumer_nodes {
-                    if let Err(msg) = self.0.resolve_unique_attachment(
+                    match self.0.resolve_unique_attachment(
                         "InterfaceRoute",
                         &route.id,
                         target_node,
@@ -326,7 +398,14 @@ impl<'a> BudgetTopology<'a> {
                             route.id, net_id, target_node
                         ),
                     ) {
-                        return ExplicitRouteOutcome::Invalid(msg);
+                        Err(msg) => return ExplicitRouteOutcome::Invalid(msg),
+                        Ok(idx) => {
+                            if let Some(index) = member {
+                                let mut edges = ordered_edges.clone();
+                                edges.push(idx);
+                                paths.push(self.tsn_path(Some(&route.id),index,&edges));
+                            }
+                        }
                     }
                     targets.push(target_node);
                 }
@@ -342,6 +421,7 @@ impl<'a> BudgetTopology<'a> {
 
         ExplicitRouteOutcome::Valid {
             dest_nodes,
+            paths,
             networks: used_networks,
             links: used_links,
         }
@@ -351,6 +431,7 @@ impl<'a> BudgetTopology<'a> {
 #[derive(PartialEq, Eq)]
 enum PathResult<'a> {
     Unique {
+        ordered_edges: Vec<usize>,
         networks: BTreeSet<&'a str>,
         links: BTreeSet<&'a str>,
     },
@@ -361,6 +442,7 @@ enum PathResult<'a> {
 enum ExplicitRouteOutcome<'a> {
     Valid {
         dest_nodes: Vec<&'a str>,
+        paths: Vec<ResolvedTsnPath>,
         networks: BTreeSet<&'a str>,
         links: BTreeSet<&'a str>,
     },
@@ -736,6 +818,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         let mut traversed_networks: BTreeSet<&str> = BTreeSet::new();
         let mut traversed_links: BTreeSet<&str> = BTreeSet::new();
 
+        let mut tsn_paths = Vec::new();
         let mut pinned = None;
         let kind = match producer_node {
             None => {
@@ -808,11 +891,12 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                     let mut explicit_covered: BTreeSet<&str> = BTreeSet::new();
 
                     for route in explicit_routes {
-                        match graph.validate_explicit_route(
-                            route,
-                            &iface.item.id,
+                        match graph.resolve_explicit_route(
+                            &route.item,
                             p_node,
                             &remote_consumer_nodes,
+                            &eth_links,
+                            iface.item.tsn_stream.is_some(),
                         ) {
                             ExplicitRouteOutcome::SkippedDangling => {
                                 explicit_failed = true;
@@ -830,6 +914,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                             }
                             ExplicitRouteOutcome::Valid {
                                 dest_nodes,
+                                paths,
                                 networks,
                                 links,
                             } => {
@@ -854,16 +939,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                                 if !dup {
                                     traversed_networks.extend(networks);
                                     traversed_links.extend(links);
-                                    for path in &route.item.redundant_paths {
-                                        if let ExplicitHopWalk::Reached {
-                                            used_links, used_networks, ..
-                                        } = graph.0.walk_explicit_hops(
-                                            "InterfaceRoute", &route.item.id, p_node, path, true,
-                                        ) {
-                                            traversed_links.extend(used_links);
-                                            traversed_networks.extend(used_networks);
-                                        }
-                                    }
+                                    tsn_paths.extend(paths);
                                     saw_explicit = true;
                                 }
                             }
@@ -887,7 +963,14 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
                         }
                         for (c_node, path) in targets.into_iter().zip(paths) {
                             match path {
-                                PathResult::Unique { networks, links } => {
+                                PathResult::Unique {
+                                    networks,
+                                    links,
+                                    ordered_edges,
+                                } => {
+                                    if !blocked && iface.item.tsn_stream.is_some() {
+                                        tsn_paths.push(graph.tsn_path(None, 0, &ordered_edges));
+                                    }
                                     traversed_networks.extend(networks);
                                     traversed_links.extend(links);
                                     saw_inferred = !blocked;
@@ -1062,6 +1145,7 @@ pub fn evaluate_network_budget(project: &LoadedProject) -> NetworkBudgetOutput {
         routes.insert(
             iface.item.id.clone(),
             ResolvedInterfaceRoute {
+                tsn_paths,
                 vlan_id,
                 interface_id: iface.item.id.clone(),
                 avg_mbps: demand.avg_mbps,

@@ -11,7 +11,7 @@ use crate::model::{
 };
 use crate::network_budget::evaluate_network_budget;
 use crate::power_budget::evaluate_power_budget;
-use crate::validator::validate_project;
+use crate::validator::validate_with_budget;
 use crate::yaml_cst::{extract_section_item_spans, nested_sequence_spans};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
@@ -454,10 +454,9 @@ pub(crate) fn check_loaded_project_with_unpacked(
     Option<Vec<UnpackedInterface>>,
     DiagnosticsEvaluation,
 ) {
-    let validation = validate_project(project);
-    problems.extend(validation.problems);
-
     let network_budget = evaluate_network_budget(project);
+    let validation = validate_with_budget(project, &network_budget.report);
+    problems.extend(validation.problems);
     problems.extend(network_budget.problems);
 
     let power_budget = evaluate_power_budget(project);

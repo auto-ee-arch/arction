@@ -131,6 +131,7 @@ fn gptp_requires_an_attached_grandmaster_and_consistent_peer_roles() {
         "node-b",
     );
 }
+
 #[test]
 fn qbv_windows_are_nonempty_bounded_and_disjoint() {
     for (before, after) in [
@@ -142,6 +143,7 @@ fn qbv_windows_are_nonempty_bounded_and_disjoint() {
         expect_problem(&[(before, after)], "invalid_qbv_gates", "node-a");
     }
 }
+
 #[test]
 fn cbs_limits_per_port_credit_and_bound_link_reservations() {
     expect_problem(
@@ -151,6 +153,7 @@ fn cbs_limits_per_port_credit_and_bound_link_reservations() {
     );
     expect_problem(&[("pct: 10", "pct: 11")], "tsn_capacity_exceeded", "node-a");
 }
+
 #[test]
 fn frer_members_connect_the_same_endpoints_and_only_share_declared_nodes_and_links() {
     for (before, after, code) in [
@@ -167,6 +170,7 @@ fn frer_members_connect_the_same_endpoints_and_only_share_declared_nodes_and_lin
         expect_problem(&[(before, after)], code, "route-a");
     }
 }
+
 #[test]
 fn stream_period_and_longest_cycle_must_be_divisible_by_egress_cycles() {
     expect_problem(
@@ -180,6 +184,7 @@ fn stream_period_and_longest_cycle_must_be_divisible_by_egress_cycles() {
         "if-a",
     );
 }
+
 #[test]
 fn deterministic_latency_accumulates_egress_cycles_and_serialization_per_member() {
     // 1 ms + 0.5 ms + two 100 byte transmissions at 100 Mbps = 1.516 ms.
@@ -195,11 +200,13 @@ fn deterministic_latency_accumulates_egress_cycles_and_serialization_per_member(
         0
     );
 }
+
 #[test]
 fn replica_links_carry_stream_demand() {
     let report = check_project(project(&[]).path());
     assert_eq!(report.budgets.network.links["link-c"].interfaces, ["if-a"]);
 }
+
 #[test]
 fn ordinary_ethernet_peers_need_no_gptp_roles() {
     let dir = project(&[
@@ -210,6 +217,7 @@ fn ordinary_ethernet_peers_need_no_gptp_roles() {
     let report = check_project(dir.path());
     assert_eq!(report.summary.errors, 0, "{:?}", report.problems);
 }
+
 #[test]
 fn stream_identifiers_and_traffic_classes_match_exported_schema() {
     for (before, after) in [
@@ -219,6 +227,7 @@ fn stream_identifiers_and_traffic_classes_match_exported_schema() {
         expect_problem(&[(before, after)], "invalid_tsn_stream", "if-a");
     }
 }
+
 #[test]
 fn stream_latency_is_checked_beyond_the_first_consumer_route() {
     for second in [
@@ -234,6 +243,7 @@ fn stream_latency_is_checked_beyond_the_first_consumer_route() {
         ],"tsn_latency_exceeded","if-a");
     }
 }
+
 #[test]
 fn replicas_cannot_use_non_ethernet_links() {
     expect_problem(
@@ -243,5 +253,239 @@ fn replicas_cannot_use_non_ethernet_links() {
         ],
         "invalid_redundant_path",
         "route-a",
+    );
+}
+
+#[test]
+fn automatic_tsn_checks_follow_the_vlan_compatible_route() {
+    let dir = project(&[
+        (
+            "      gptp:",
+            "      vlans: [{id: 10}, {id: 20}]\n      gptp:",
+        ),
+        (
+            "from_port: c,",
+            "from_port: c, ethernet: {allowed_vlans: [20]},",
+        ),
+        (
+            "id: c, technology: ethernet",
+            "id: c, technology: ethernet, ethernet: {vlan_network: net-a, gptp_role: master}",
+        ),
+        (
+            "id: d, technology: ethernet",
+            "id: d, technology: ethernet, ethernet: {gptp_role: passive}",
+        ),
+        ("max_latency_ms: 3", "max_latency_ms: 1\n    vlan_id: 10"),
+        ("cycle_us: 500", "cycle_us: 400"),
+    ]);
+    let file = dir.path().join("allocations/a.yaml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .split("interface_routes:")
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let report = check_project(dir.path());
+    assert_eq!(
+        report.budgets.network.routes["if-a"].traversed_links,
+        ["link-a", "link-b"]
+    );
+    for code in ["tsn_latency_exceeded", "incompatible_qbv_cycle"] {
+        assert!(
+            report.problems.iter().any(|p| p.code == code),
+            "{code} missing: {:?}",
+            report.problems
+        );
+    }
+}
+
+#[test]
+fn invalid_replica_is_reported_without_charging_the_wrong_destination() {
+    let dir = project(&[
+        ("[link-a, link-b] # primary", "[link-c]"),
+        ("[[link-c]]", "[[link-a]]"),
+    ]);
+    let report = check_project(dir.path());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.code == "invalid_redundant_path"));
+    assert_eq!(
+        report.budgets.network.routes["if-a"].traversed_links,
+        ["link-c"]
+    );
+}
+
+#[test]
+fn cbs_decimal_limits_allow_exact_sums_but_reject_excess() {
+    for (rate, a, b, c, expected) in [
+        (100, 16.1, 48.2, 35.7, None),
+        (100, 16.1, 48.2, 35.700001, Some("invalid_cbs")),
+        (1000, 0.05, 7.98, 1.97, None),
+        (1000, 0.05, 7.98, 1.970001, Some("tsn_capacity_exceeded")),
+    ] {
+        let dir = project(&[
+            ("max_bandwidth_mbps: 1000\n        ethernet:", &format!("max_bandwidth_mbps: {rate}\n        ethernet:")),
+            ("cbs: [{queue: 2, idle_slope_pct: 10}]", &format!("cbs: [{{queue: 2, idle_slope_pct: {a}}}, {{queue: 3, idle_slope_pct: {b}}}, {{queue: 4, idle_slope_pct: {c}}}]")),
+        ]);
+        let report = check_project(dir.path());
+        assert_eq!(
+            report
+                .problems
+                .iter()
+                .map(|p| p.code.as_str())
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn gptp_clock_direction_must_trace_back_to_the_grandmaster() {
+    expect_problem(
+        &[
+            (
+                "gptp_role: master\n          tsn: {",
+                "gptp_role: slave\n          tsn: {",
+            ),
+            (
+                "id: b, technology: ethernet, ethernet: {gptp_role: slave}",
+                "id: b, technology: ethernet, ethernet: {gptp_role: master}",
+            ),
+        ],
+        "invalid_gptp_role",
+        "node-s",
+    );
+    let passive = project(&[(
+        "id: b, technology: ethernet, ethernet: {gptp_role: slave}",
+        "id: b, technology: ethernet, ethernet: {gptp_role: passive}",
+    )]);
+    assert_eq!(check_project(passive.path()).summary.errors, 0);
+}
+
+#[test]
+fn port_shaping_edits_preserve_comments_and_untouched_rows() {
+    let dir = project(&[
+        ("qbv: {cycle_us: 1000, gates: [{queue: 6, open_us: 0, close_us: 200}, {queue: 5, open_us: 200, close_us: 500}]}", "qbv:\n              cycle_us: 1000\n              gates:\n                - queue: 6\n                  open_us: 0\n                  close_us: 200 # deadline\n                # backup\n                - {queue: 5, open_us: 200, close_us: 500} # untouched"),
+        ("cbs: [{queue: 2, idle_slope_pct: 10}]","cbs:\n              - {queue: 2, idle_slope_pct: 10} # credit"),
+    ]);
+    let file = dir.path().join("physical/nodes/a.yaml");
+    let before = fs::read_to_string(&file).unwrap();
+    let expected = before
+        .replace("200 # deadline", "190 # deadline")
+        .replace("10} # credit", "8} # credit");
+    let data: serde_yaml_ng::Value = serde_yaml_ng::from_str(&expected).unwrap();
+    arction_core::patch_entity(
+        dir.path(),
+        "node-a",
+        &[arction_core::FieldPatch::set(["ports"], &data["nodes"][0]["ports"]).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), expected);
+}
+
+#[test]
+fn frer_comments_follow_surviving_members() {
+    let dir=project(&[("redundant_paths: [[link-c]]","redundant_paths:\n      - [link-c] # backup\n      # selected\n      - [link-a, link-b] # original")]);
+    let file = dir.path().join("allocations/a.yaml");
+    for paths in [
+        vec![vec!["link-a", "link-b"], vec!["link-c"], vec!["link-a"]],
+        vec![vec!["link-a", "link-b"]],
+    ] {
+        arction_core::patch_entity(
+            dir.path(),
+            "route-a",
+            &[arction_core::FieldPatch::set(["redundant_paths"], &paths).unwrap()],
+        )
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains(
+                "redundant_paths:\n      # selected\n      - [link-a, link-b] # original"
+            ),
+            "{text}"
+        );
+        assert_eq!(text.contains("- [link-c] # backup"), paths.len() > 1);
+    }
+}
+
+#[test]
+fn flow_gate_edits_only_change_the_target_scalar() {
+    let dir = project(&[(
+        "close_us: 200}, {queue: 5",
+        "close_us: 200}, # first gate\n              {queue: 5",
+    )]);
+    let file = dir.path().join("physical/nodes/a.yaml");
+    let expected = fs::read_to_string(&file)
+        .unwrap()
+        .replace("close_us: 500", "close_us: 450");
+    let data: serde_yaml_ng::Value = serde_yaml_ng::from_str(&expected).unwrap();
+    arction_core::patch_entity(
+        dir.path(),
+        "node-a",
+        &[arction_core::FieldPatch::set(["ports"], &data["nodes"][0]["ports"]).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), expected);
+}
+
+#[test]
+fn frer_hop_edits_preserve_block_member_comments() {
+    let dir = project(&[(
+        "redundant_paths: [[link-c]]",
+        "redundant_paths:\n      - - link-a # trunk\n        - link-b # last",
+    )]);
+    let file = dir.path().join("allocations/a.yaml");
+    let expected = fs::read_to_string(&file)
+        .unwrap()
+        .replace("link-b # last", "link-c # last");
+    arction_core::patch_entity(
+        dir.path(),
+        "route-a",
+        &[arction_core::FieldPatch::set(["redundant_paths"], [["link-a", "link-c"]]).unwrap()],
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), expected);
+}
+#[test]
+fn appending_a_flow_member_keeps_existing_inline_comments() {
+    let dir = project(&[(
+        "redundant_paths: [[link-c]]",
+        "redundant_paths: [[link-c], # dedicated\n                      [link-a, link-b]] # paths",
+    )]);
+    let file = dir.path().join("allocations/a.yaml");
+    arction_core::patch_entity(
+        dir.path(),
+        "route-a",
+        &[arction_core::FieldPatch::set(
+            ["redundant_paths"],
+            [vec!["link-c"], vec!["link-a", "link-b"], vec!["link-c"]],
+        )
+        .unwrap()],
+    )
+    .unwrap();
+    let text = fs::read_to_string(file).unwrap();
+    assert!(text.contains("redundant_paths: [[link-c], # dedicated\n                      [link-a, link-b], [link-c]] # paths"),"{text}");
+}
+#[test]
+fn removing_a_flow_member_preserves_the_survivors_comment() {
+    let dir = project(&[(
+        "redundant_paths: [[link-c]]",
+        "redundant_paths: [[link-c], # dedicated\n                      [link-a, link-b]] # paths",
+    )]);
+    let file = dir.path().join("allocations/a.yaml");
+    arction_core::patch_entity(
+        dir.path(),
+        "route-a",
+        &[arction_core::FieldPatch::set(["redundant_paths"], [["link-c"]]).unwrap()],
+    )
+    .unwrap();
+    let text = fs::read_to_string(file).unwrap();
+    assert!(
+        text.contains("[link-c], # dedicated") && text.contains("] # paths"),
+        "{text}"
     );
 }

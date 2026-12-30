@@ -68,7 +68,17 @@ pub enum RouteKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ResolvedTsnPath {
+    pub route_id: Option<String>,
+    pub member_index: usize,
+    /// Producer-to-consumer order, including implicit Network attachments.
+    pub links: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ResolvedInterfaceRoute {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tsn_paths: Vec<ResolvedTsnPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlan_id: Option<u16>,
     pub interface_id: String,

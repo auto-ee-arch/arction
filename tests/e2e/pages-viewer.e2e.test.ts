@@ -65,6 +65,7 @@ async function withServedPagesSite(
     tmpPrefix: string;
     sourceProjectDir: string;
     layoutYaml: string;
+    prepare?: (project: string) => void;
   },
   run: (ctx: ServedSiteContext) => Promise<void>,
 ): Promise<void> {
@@ -80,6 +81,7 @@ async function withServedPagesSite(
       filter: (src) => !src.includes(`${path.sep}.git`),
     });
 
+    options.prepare?.(projectCopy);
     const layoutDir = path.join(projectCopy, ".arction/views");
     fs.mkdirSync(layoutDir, { recursive: true });
     fs.writeFileSync(path.join(layoutDir, "communication.layout.yaml"), options.layoutYaml);
@@ -158,6 +160,61 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
       expect(outboundRequests).toEqual([]);
       expect(pageErrors).toEqual([]);
+    });
+  });
+  it("shows implicit attachment Links and shared endpoints on the TSN overlay", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-bus-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const network = path.join(project, "physical/networks/a.yaml");
+        fs.writeFileSync(network, fs.readFileSync(network, "utf8")
+          .replace(/to_node: node-s, to_port: [xy]/g, "network: net-a"));
+        const nodes = path.join(project, "physical/nodes/a.yaml");
+        fs.writeFileSync(nodes, fs.readFileSync(nodes, "utf8")
+          .replace(/ {2}- id: node-s[\s\S]*? {2}- id: node-b/, "  - id: node-b"));
+        const routes = path.join(project, "allocations/a.yaml");
+        fs.writeFileSync(routes, fs.readFileSync(routes, "utf8").replace("[link-a, link-b]", "[net-a, link-b]"));
+      },
+    }, async ({page,compiled}) => {
+      expect(compiled.summary.errors).toBe(0);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.getByText(/FRER/).locator("..").textContent()).toContain("node-a");
+      expect(await legend.textContent()).toContain("node-b");
+      expect(await legend.getByText("Path 1").getAttribute("title")).toBe("link-a → link-b");
+    });
+  });
+  it("isolates TSN routes with opposite primary and replica Link styles", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-multi-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const logical = path.join(project, "logical/a.yaml");
+        const data = fs.readFileSync(logical, "utf8");
+        fs.appendFileSync(logical, data.slice(data.indexOf("  - id: if-a"))
+          .replace("if-a", "if-b").replace("Video", "Preview").replace("video", "preview"));
+        const routes = path.join(project, "allocations/a.yaml");
+        const text = fs.readFileSync(routes, "utf8");
+        const first = text.slice(text.indexOf("  - id: route-a"));
+        const second = first.replace("route-a", "route-b").replace("if-a", "if-b")
+          .replace("[link-a, link-b]", "[link-c]").replace("[[link-c]]", "[[link-a, link-b]]");
+        fs.writeFileSync(routes, text.replace(first, second + first));
+      },
+    }, async ({page,compiled}) => {
+      expect(compiled.summary.errors).toBe(0);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      const selector = page.getByLabel("FRER route");
+      expect(await selector.count()).toBe(1);
+      expect(await selector.inputValue()).toBe("route-a");
+      const dash = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => getComputedStyle(el).strokeDasharray);
+      expect(await dash("link-a")).toBe("none");
+      expect(await dash("link-c")).not.toBe("none");
+      await selector.selectOption("route-b");
+      expect(await dash("link-c")).toBe("none");
+      expect(await dash("link-a")).not.toBe("none");
+      expect(await page.getByTestId("tsn-legend").textContent()).toContain("FRER · preview");
     });
   });
   it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async () => {

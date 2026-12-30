@@ -538,6 +538,7 @@ export interface BundleModel {
 }
 
 export interface ResolvedInterfaceRoute {
+  tsn_paths?: { route_id?: string | null; member_index: number; links: string[] }[];
   vlan_id?: number;
   interface_id: string;
   avg_mbps: number;

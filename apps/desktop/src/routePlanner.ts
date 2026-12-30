@@ -1,4 +1,4 @@
-import { vlanLinkSets, type PagesModelBundle } from "@arction/ui";
+import { isEthernetNetwork, vlanLinkSets, type PagesModelBundle } from "@arction/ui";
 
 type Model = PagesModelBundle["model"];
 type Draft = Record<string, string>;
@@ -115,7 +115,22 @@ function reachableFrom(graph: Map<string, Step[]>, goal: string, blocked: Set<st
   return reachable;
 }
 
-export function planRoute(m: Model, draft: Draft) {
+// Match core's effective Network first, then fall back to point-to-point port technology.
+export function ethernetTopology(model: Model): Model {
+  const networks = model.networks.filter(isEthernetNetwork);
+  const ids = new Set(networks.map(n => n.id));
+  const ports = new Map(model.nodes.map(n => [n.id, new Map(n.ports?.map(p => [p.id, p]))]));
+  const links = model.links.filter(link => {
+    const from = ports.get(link.from_node)?.get(link.from_port ?? "");
+    const to = ports.get(link.to_node ?? "")?.get(link.to_port ?? "");
+    const network = link.network ?? from?.ethernet?.vlan_network ?? to?.ethernet?.vlan_network;
+    return network ? ids.has(network) : !!link.ethernet ||
+      [from, to].some(p => p?.ethernet || /ethernet|^eth$/i.test(p?.technology ?? ""));
+  });
+  return { ...model, networks, links };
+}
+
+export function planRoute(m: Model, draft: Draft, otherMembers: string[][] = []) {
   const info = endpoints(m, draft.interface);
   const { producer, targets, group } = info;
   const graph = adjacency(m);
@@ -138,6 +153,12 @@ export function planRoute(m: Model, draft: Draft) {
         routeWalk.used.forEach(id => pinned.add(id));
       }
     }
+  }
+
+  // Every copy uses the same VLAN, including implicit Network attachments.
+  for (const path of otherMembers) {
+    const links = path.length === 1 && shared(path[0]) ? busLinks(path[0]) : walk(graph, start, path)?.used;
+    links?.forEach(id => pinned.add(id));
   }
 
   const hops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);

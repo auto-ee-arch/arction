@@ -43,13 +43,25 @@ pub struct ValidationOutput {
 }
 
 pub fn validate_project(project: &LoadedProject) -> ValidationOutput {
+    let budget = if project.interfaces.iter().any(|i| i.item.tsn_stream.is_some()) {
+        crate::network_budget::evaluate_network_budget(project).report
+    } else {
+        Default::default()
+    };
+    validate_with_budget(project, &budget)
+}
+
+pub(crate) fn validate_with_budget(
+    project: &LoadedProject,
+    budget: &crate::problems::NetworkBudgetReport,
+) -> ValidationOutput {
     let mut problems = Vec::new();
     validate_manifest(project, &mut problems);
     communication::validate(project, &mut problems);
     validate_ids(project, &mut problems);
     validate_names_and_handles(project, &mut problems);
     let networks = project.port_networks();
-    tsn::validate(project, &networks, &mut problems);
+    tsn::validate(project, &networks, budget, &mut problems);
     validate_numeric_fields(project, &networks, &mut problems);
     validate_references(project, &networks, &mut problems);
     let resolved_owners = resolve_and_validate_owners(project, &mut problems);

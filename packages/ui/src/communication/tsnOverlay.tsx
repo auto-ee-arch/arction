@@ -9,7 +9,11 @@ function memberStyle(index: number) {
   };
 }
 
-export function tsnOverlay({ model }: PagesModelBundle) {
+export function tsnOverlay(
+  { model, budgets }: PagesModelBundle,
+  selectedId: string | undefined,
+  onSelect: (id: string) => void,
+) {
   const domains = model.networks.flatMap((n) =>
     n.ethernet?.gptp ? [{ ...n.ethernet.gptp, network: n.name }] : [],
   );
@@ -29,13 +33,22 @@ export function tsnOverlay({ model }: PagesModelBundle) {
   const links = new Map(model.links.map((l) => [l.id, l]));
   const styles = new Map<string, ReturnType<typeof memberStyle>>();
   const shared = new Set<string>();
-  const routes = (model.interface_routes ?? [])
+  const choices = (model.interface_routes ?? [])
     .filter((r) => r.redundant_paths?.length)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const selected = choices.find((r) => r.id === selectedId) ?? choices[0];
+  const routes = choices
+    .filter((route) => route === selected)
     .map((route) => {
       const stream = model.interfaces.find((i) => i.id === route.interface)?.tsn_stream;
       const seen = new Set<string>();
       const common = new Set<string>();
-      const members = [route.path, ...route.redundant_paths!];
+      const resolved = budgets.network.routes[route.interface]?.tsn_paths?.filter(
+        (p) => p.route_id === route.id,
+      );
+      const members = [route.path, ...route.redundant_paths!].map(
+        (hops, index) => resolved?.find((p) => p.member_index === index)?.links ?? hops,
+      );
       members.forEach((path, index) => {
         const points = new Set<string>();
         for (const hop of path) {
@@ -84,6 +97,18 @@ export function tsnOverlay({ model }: PagesModelBundle) {
           gPTP {d.domain} · {d.network} · GM {d.grandmaster_node}
         </span>
       ))}
+      {choices.length > 1 && (
+        <label>
+          FRER route
+          <select value={selected.id} onChange={(event) => onSelect(event.target.value)}>
+            {choices.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.id} · {r.interface}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {routes}
     </div>
   );

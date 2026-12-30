@@ -30,6 +30,8 @@ export function createMockDesktopBackend(
     readProjectFile: vi.fn(),
     writeProjectFile: vi.fn(),
     updateReprogrammingBudgetConfig: vi.fn(),
+    pickMatrixExportPath: vi.fn(async () => null),
+    exportMatrix: vi.fn(),
     ...overrides,
   };
 }

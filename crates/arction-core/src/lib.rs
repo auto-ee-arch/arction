@@ -11,6 +11,7 @@ mod git_snapshot;
 pub mod impact;
 pub mod layout;
 pub mod loader;
+pub mod matrix;
 pub mod model;
 pub mod mutation;
 pub mod network_budget;
@@ -61,6 +62,11 @@ pub use layout::{
 pub use loader::{
     check_loaded_project, check_project, load_project, load_semantic_project, LoadResult,
 };
+pub use matrix::{
+    derive_communication_matrix, derive_communication_matrix_from_bundle,
+    export_communication_matrix, render_communication_matrix, write_matrix_export,
+    CommunicationMatrix, MatrixExportError, MatrixExportFormat, MatrixExportOptions,
+};
 pub use model::{EntityLocation, SourceSpan};
 pub use mutation::{
     atomic_write_file, create_entity, delete_entity, patch_entity,
@@ -75,8 +81,8 @@ pub use pack::{
 };
 pub use pages_bundle::{
     assemble_pages_site, build_pages_bundle, resolve_model_json_path, write_pages_bundle,
-    BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, PagesModelBundle,
-    TraceabilityEntry, PAGES_BUNDLE_VERSION,
+    BuildPagesError, BundleGovernanceEntity, BundleModel, BundleOwnedEntity, MatrixExportAssets,
+    PagesModelBundle, TraceabilityEntry, DEFAULT_MATRIX_EXPORTS_DIR, PAGES_BUNDLE_VERSION,
 };
 pub use scaffold::{
     init_project, preview_init_project, CompanionFilesConfig, InitProjectError, InitProjectOutcome,

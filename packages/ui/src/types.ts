@@ -768,6 +768,12 @@ export interface UnpackedInterface {
   reasons: string[];
 }
 
+export interface MatrixExportAssets {
+  csv: string;
+  xlsx: string;
+  html: string;
+}
+
 export interface PagesModelBundle {
   inherited_link_ids?: string[];
   data_element_spans?: Record<string, SourceSpan>;
@@ -776,6 +782,7 @@ export interface PagesModelBundle {
   unpacked_interfaces?: UnpackedInterface[];
   resolved_diagnostic_routes?: ResolvedDiagnosticRoute[];
   derived_diagnostic_can_rows?: DerivedDiagnosticCanRow[];
+  matrix_exports?: MatrixExportAssets;
   bundle_version: number;
   schema_version: number;
   project: ProjectMetadata;

@@ -1,0 +1,98 @@
+functions:
+  - id: fn-radar
+    name: Radar Sensing
+    domain: domain-adas
+  - id: fn-ccu
+    name: Central Compute
+    domain: domain-platform
+  - id: fn-zcu
+    name: Zone Controller
+    domain: domain-body
+  - id: fn-latch
+    name: Door Latch
+    domain: domain-body
+  - id: fn-hmi
+    name: Cockpit Display
+    domain: domain-platform
+interfaces:
+  - id: if-radar-can
+    name: Radar Targets
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-ccu]
+    payload_bytes: 8
+    rate_hz: 50
+    data_elements:
+      - id: de-radar-dist
+        name: Target Distance
+        type: uint
+        length_bits: 16
+        factor: 0.05
+        offset: 0
+        min: 0
+        max: 250
+        unit: m
+        enum: {"0": Idle, "1": Track, "2": Hold}
+  - id: if-latch-cmd
+    name: Latch Command
+    kind: signal
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-latch]
+    payload_bytes: 2
+    rate_hz: 50
+    data_elements:
+      - id: de-latch-pos
+        name: Latch Position
+        type: uint
+        length_bits: 8
+        min: 0
+        max: 1
+  - id: if-cam-udp
+    name: Camera Stream
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-ccu]
+    avg_mbps: 100.0
+    peak_mbps: 150.0
+    vlan_id: 10
+  - id: if-ctrl-tcp
+    name: Control Command
+    kind: signal
+    domain: domain-platform
+    producer: fn-ccu
+    consumers: [fn-zcu]
+    payload_bytes: 4
+    rate_hz: 100
+    vlan_id: 10
+    data_elements:
+      - id: de-ctrl-mode
+        name: Control Mode
+        type: uint
+        length_bits: 8
+        factor: 0.5
+        offset: 0
+        min: 0
+        max: 100
+        unit: "%"
+        enum: {"0": Off, "1": Active}
+  - id: if-display-someip
+    name: Display Video Service
+    kind: service
+    domain: domain-platform
+    producer: fn-ccu
+    consumers: [fn-hmi]
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+    vlan_id: 20
+  - id: if-body-dds
+    name: Body State Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10

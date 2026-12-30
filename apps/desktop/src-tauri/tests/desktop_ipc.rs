@@ -3703,3 +3703,115 @@ fn v2_reprogramming_budget_node_and_manifest_ipc_preserves_comments() {
 
     let _ = invoke_ipc(&webview, "close_project", json!({}));
 }
+
+#[test]
+fn export_matrix_writes_csv_xlsx_and_html_and_rejects_yaml_writeback() {
+    let tmp = TempDir::new().expect("create project tempdir");
+    let root = tmp.path();
+
+    fs::write(
+        root.join("arction.yaml"),
+        "schema_version: 2\nproject:\n  id: desktop-matrix\n  name: Desktop Matrix Fixture\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("teams.yaml"),
+        "teams:\n  - {id: team-platform, name: Platform Team}\ndomains:\n  - {id: domain-platform, name: Platform, default_owner: team-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("logical")).unwrap();
+    fs::write(
+        root.join("logical/core.yaml"),
+        "functions:\n  - {id: fn-a, name: Fn A, domain: domain-platform}\n  - {id: fn-b, name: Fn B, domain: domain-platform}\ninterfaces:\n  - id: if-sig\n    name: Speed Signal\n    kind: signal\n    domain: domain-platform\n    producer: fn-a\n    consumers: [fn-b]\n    payload_bytes: 2\n    rate_hz: 50\n    data_elements:\n      - {id: de-speed, name: Speed, type: uint, length_bits: 16}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/nodes")).unwrap();
+    fs::write(
+        root.join("physical/nodes/nodes.yaml"),
+        "nodes:\n  - {id: node-a, name: Node A, kind: ecu, domain: domain-platform}\n  - {id: node-b, name: Node B, kind: ecu, domain: domain-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("physical/networks")).unwrap();
+    fs::write(
+        root.join("physical/networks/can.yaml"),
+        "networks:\n  - {id: net-can, name: Main CAN-FD, technology: can_fd, max_bandwidth_mbps: 5, domain: domain-platform}\nlinks:\n  - {id: link-a, name: A CAN, from_node: node-a, network: net-can, domain: domain-platform}\n  - {id: link-b, name: B CAN, from_node: node-b, network: net-can, domain: domain-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("allocations")).unwrap();
+    fs::write(
+        root.join("allocations/alloc.yaml"),
+        "function_allocations:\n  - {id: alloc-a, function: fn-a, node: node-a, domain: domain-platform}\n  - {id: alloc-b, function: fn-b, node: node-b, domain: domain-platform}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("communication")).unwrap();
+    let comm_path = root.join("communication/can.yaml");
+    let comm_yaml = "pdus:\n  - id: pdu-speed\n    name: Speed PDU\n    length_kind: fixed\n    length_bytes: 2\n    mappings:\n      - {element: de-speed, start_bit: 0, byte_order: little_endian}\nframes:\n  - id: frame-speed\n    name: Speed Frame\n    network: net-can\n    pdu: pdu-speed\n    can_id: 0x101\n    id_format: standard\n    fd: true\n    brs: true\n    length_bytes: 2\n    send_type: cyclic\n    cycle_ms: 20\n    transmitter: node-a\n";
+    fs::write(&comm_path, comm_yaml).unwrap();
+
+    let (_app, webview) = build_test_app(None);
+    let out_dir = TempDir::new().expect("create export tempdir");
+
+    // No open project -> no_project_open
+    let no_proj = invoke_ipc(
+        &webview,
+        "export_matrix",
+        json!({
+            "format": "csv",
+            "outputPath": out_dir.path().join("early.csv"),
+            "network": null
+        }),
+    )
+    .expect_err("export_matrix without open project must fail");
+    assert_eq!(no_proj["code"], "no_project_open");
+
+    invoke_ipc(&webview, "open_project", json!({"path": root})).unwrap();
+
+    let csv_out = out_dir.path().join("matrix.csv");
+    let xlsx_out = out_dir.path().join("matrix.xlsx");
+    let html_out = out_dir.path().join("matrix.html");
+
+    let csv_res = invoke_ipc(
+        &webview,
+        "export_matrix",
+        json!({"format": "csv", "outputPath": csv_out, "network": null}),
+    )
+    .unwrap();
+    assert_eq!(csv_res["format"], "csv");
+    assert!(csv_res["bytes_written"].as_u64().unwrap() > 0);
+    let csv_text = fs::read_to_string(&csv_out).unwrap();
+    assert!(csv_text.contains("0x101"));
+    assert!(csv_text.contains("Speed"));
+
+    let xlsx_res = invoke_ipc(
+        &webview,
+        "export_matrix",
+        json!({"format": "xlsx", "outputPath": xlsx_out, "network": null}),
+    )
+    .unwrap();
+    assert_eq!(xlsx_res["format"], "xlsx");
+    assert_eq!(&fs::read(&xlsx_out).unwrap()[..4], b"PK\x03\x04");
+
+    let html_res = invoke_ipc(
+        &webview,
+        "export_matrix",
+        json!({"format": "html", "outputPath": html_out, "network": null}),
+    )
+    .unwrap();
+    assert_eq!(html_res["format"], "html");
+    let html_text = fs::read_to_string(&html_out).unwrap();
+    assert!(html_text.starts_with("<!DOCTYPE html>"));
+    assert!(!html_text.to_ascii_lowercase().contains("http://"));
+    assert!(!html_text.to_ascii_lowercase().contains("https://"));
+
+    // Reject writing matrix exports into YAML
+    let yaml_err = invoke_ipc(
+        &webview,
+        "export_matrix",
+        json!({"format": "csv", "outputPath": comm_path, "network": null}),
+    )
+    .expect_err("export_matrix must reject YAML targets");
+    assert_eq!(yaml_err["code"], "matrix_export_failed");
+    assert_eq!(fs::read_to_string(&comm_path).unwrap(), comm_yaml);
+
+    let _ = invoke_ipc(&webview, "close_project", json!({}));
+}

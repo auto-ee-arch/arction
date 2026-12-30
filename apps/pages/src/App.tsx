@@ -22,10 +22,17 @@ function isPagesModelBundle(value: unknown): value is PagesModelBundle {
   );
 }
 
+function resolveBaseDir(modelUrl: string): string {
+  const pathOnly = modelUrl.split(/[?#]/, 1)[0] ?? "";
+  const slashIdx = pathOnly.lastIndexOf("/");
+  return slashIdx < 0 ? "./" : pathOnly.slice(0, slashIdx + 1);
+}
+
 export function App({ modelUrl = "./model.json" }: PagesAppProps) {
   const [model, setModel] = useState<PagesModelBundle | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const matrixExportBaseUrl = resolveBaseDir(modelUrl);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,6 +80,7 @@ export function App({ modelUrl = "./model.json" }: PagesAppProps) {
       model={model}
       loading={loading}
       error={error}
+      matrixExportBaseUrl={matrixExportBaseUrl}
     />
   );
 }

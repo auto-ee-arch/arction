@@ -1953,6 +1953,32 @@ select option {
   border-color: rgba(16, 185, 129, 0.45);
   color: #6ee7b7;
 }
+.arction-matrix-downloads {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.arction-matrix-downloads__label {
+  color: var(--arction-muted);
+  font-size: 11px;
+}
+.arction-matrix-download-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--arction-border);
+  background: var(--arction-bg);
+  color: var(--arction-accent);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.arction-matrix-download-link:hover {
+  border-color: var(--arction-accent);
+  background: rgba(56, 189, 248, 0.12);
+}
 
 .arction-diag-badge {
   display: flex;

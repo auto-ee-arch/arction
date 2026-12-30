@@ -18,6 +18,8 @@ export const cliBinary = path.join(
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".js": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PagesModelBundle } from "@arction/ui";
 import { App } from "../src/App";
@@ -163,5 +163,81 @@ describe("Pages App", () => {
       expect(screen.getByRole("alert").textContent).toContain("404");
     });
     expect(screen.getByText("Mode: Read-Only Viewer")).toBeTruthy();
+  });
+
+  it("resolves bundled matrix export download links relative to modelUrl", async () => {
+    const withExports: PagesModelBundle = {
+      ...sampleBundle,
+      matrix_exports: {
+        csv: "exports/communication-matrix.csv",
+        xlsx: "exports/communication-matrix.xlsx",
+        html: "exports/communication-matrix.html",
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(withExports), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    render(<App modelUrl="/subpath/model.json" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+
+    await waitFor(() => {
+      const downloads = screen.getByTestId("matrix-export-downloads");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.csv"]')?.getAttribute("href"),
+      ).toBe("/subpath/exports/communication-matrix.csv");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.xlsx"]')?.getAttribute("href"),
+      ).toBe("/subpath/exports/communication-matrix.xlsx");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.html"]')?.getAttribute("href"),
+      ).toBe("/subpath/exports/communication-matrix.html");
+    });
+  });
+
+  it("strips query string and hash fragments containing slashes before resolving matrix export base directory", async () => {
+    const withExports: PagesModelBundle = {
+      ...sampleBundle,
+      matrix_exports: {
+        csv: "exports/communication-matrix.csv",
+        xlsx: "exports/communication-matrix.xlsx",
+        html: "exports/communication-matrix.html",
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(withExports), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    render(<App modelUrl="/repo/model.json?ref=feat/branch#top/section" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+
+    await waitFor(() => {
+      const downloads = screen.getByTestId("matrix-export-downloads");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.csv"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.csv");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.xlsx"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.xlsx");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.html"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.html");
+    });
   });
 });

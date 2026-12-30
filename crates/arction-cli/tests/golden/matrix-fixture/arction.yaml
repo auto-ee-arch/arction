@@ -1,0 +1,9 @@
+schema_version: 2
+project:
+  id: matrix-golden
+  name: Matrix Golden Fixture
+budgets:
+  reprogramming:
+    efficiency: 0.5
+    warning_pct: 80.0
+    error_pct: 100.0

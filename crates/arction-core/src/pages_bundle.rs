@@ -18,6 +18,33 @@ use std::path::{Component, Path, PathBuf};
 use tar::{Archive, EntryType};
 
 pub const PAGES_BUNDLE_VERSION: u32 = 1;
+pub const DEFAULT_MATRIX_EXPORTS_DIR: &str = "exports";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MatrixExportAssets {
+    pub csv: String,
+    pub xlsx: String,
+    pub html: String,
+}
+
+impl MatrixExportAssets {
+    pub fn default_paths() -> Self {
+        Self {
+            csv: format!(
+                "{DEFAULT_MATRIX_EXPORTS_DIR}/{}",
+                crate::matrix::MatrixExportFormat::Csv.default_filename()
+            ),
+            xlsx: format!(
+                "{DEFAULT_MATRIX_EXPORTS_DIR}/{}",
+                crate::matrix::MatrixExportFormat::Xlsx.default_filename()
+            ),
+            html: format!(
+                "{DEFAULT_MATRIX_EXPORTS_DIR}/{}",
+                crate::matrix::MatrixExportFormat::Html.default_filename()
+            ),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildPagesError {
@@ -148,6 +175,8 @@ pub struct PagesModelBundle {
     pub resolved_diagnostic_routes: Vec<ResolvedDiagnosticRoute>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived_diagnostic_can_rows: Vec<DerivedDiagnosticCanRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix_exports: Option<MatrixExportAssets>,
 }
 
 pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, BuildPagesError> {
@@ -158,13 +187,44 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     if let Some(err) = layout_error {
         return Err(map_layout_error(err));
     }
+    Ok(build_bundle_from_loaded(
+        project_root,
+        project,
+        loaded.schema_version,
+        loaded.problems,
+        true,
+    ))
+}
 
+pub(crate) fn build_semantic_pages_bundle(
+    project_root: &Path,
+) -> Result<PagesModelBundle, BuildPagesError> {
+    let loaded = crate::loader::load_semantic_project(project_root);
+    let Some(project) = loaded.project else {
+        return Err(BuildPagesError::LoadFailed(loaded.problems));
+    };
+    Ok(build_bundle_from_loaded(
+        project_root,
+        project,
+        loaded.schema_version,
+        loaded.problems,
+        false,
+    ))
+}
+
+fn build_bundle_from_loaded(
+    project_root: &Path,
+    project: LoadedProject,
+    schema_version: u32,
+    load_problems: Vec<Problem>,
+    include_source_files: bool,
+) -> PagesModelBundle {
     let layouts = project.layouts.clone();
     let (report, unpacked_interfaces, diagnostics_eval) = check_loaded_project_with_unpacked(
         &project,
-        loaded.schema_version,
+        schema_version,
         String::new(),
-        loaded.problems,
+        load_problems,
     );
 
     let project_meta = project
@@ -202,15 +262,17 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
     }
 
     let mut source_files = BTreeMap::new();
-    for loc in project.entity_locations().values() {
-        if !loc.file.is_empty() && !source_files.contains_key(&loc.file) {
-            if let Ok(content) = fs::read_to_string(project_root.join(&loc.file)) {
-                source_files.insert(loc.file.clone(), content);
+    if include_source_files {
+        for loc in project.entity_locations().values() {
+            if !loc.file.is_empty() && !source_files.contains_key(&loc.file) {
+                if let Ok(content) = fs::read_to_string(project_root.join(&loc.file)) {
+                    source_files.insert(loc.file.clone(), content);
+                }
             }
         }
     }
 
-    Ok(PagesModelBundle {
+    PagesModelBundle {
         bundle_version: PAGES_BUNDLE_VERSION,
         schema_version: report.schema_version,
         project: project_meta,
@@ -229,8 +291,9 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
         unpacked_interfaces,
         resolved_diagnostic_routes: diagnostics_eval.routes,
         derived_diagnostic_can_rows: diagnostics_eval.derived_can_rows,
+        matrix_exports: None,
         layouts,
-    })
+    }
 }
 
 fn has_json_extension(path: &Path) -> bool {
@@ -255,19 +318,59 @@ pub fn resolve_model_json_path(out: &Path) -> PathBuf {
     }
 }
 
-pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, BuildPagesError> {
-    let bundle = build_pages_bundle(project_root)?;
-    let target_file = resolve_model_json_path(out);
-    if let Some(parent) = target_file.parent() {
-        if !parent.as_os_str().is_empty() {
+fn write_bundled_matrix_exports(
+    bundle: &PagesModelBundle,
+    assets: &MatrixExportAssets,
+    root_dir: &Path,
+) -> Result<(), BuildPagesError> {
+    let matrix = crate::matrix::derive_communication_matrix_from_bundle(
+        bundle,
+        &crate::matrix::MatrixExportOptions::default(),
+    )
+    .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
+    let targets = [
+        (crate::matrix::MatrixExportFormat::Csv, assets.csv.as_str()),
+        (crate::matrix::MatrixExportFormat::Xlsx, assets.xlsx.as_str()),
+        (crate::matrix::MatrixExportFormat::Html, assets.html.as_str()),
+    ];
+    for (format, rel) in targets {
+        let dest = root_dir.join(rel);
+        if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|err| {
                 BuildPagesError::IoError(format!(
-                    "failed to create output directory '{}': {err}",
+                    "failed to create matrix export directory '{}': {err}",
                     parent.display()
                 ))
             })?;
         }
+        let bytes = crate::matrix::render_communication_matrix(&matrix, format);
+        fs::write(&dest, bytes).map_err(|err| {
+            BuildPagesError::IoError(format!(
+                "failed to write bundled matrix export '{}': {err}",
+                dest.display()
+            ))
+        })?;
     }
+    Ok(())
+}
+
+pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, BuildPagesError> {
+    let mut bundle = build_pages_bundle(project_root)?;
+    let target_file = resolve_model_json_path(out);
+    let base_dir = target_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(base_dir).map_err(|err| {
+        BuildPagesError::IoError(format!(
+            "failed to create output directory '{}': {err}",
+            base_dir.display()
+        ))
+    })?;
+
+    let export_assets = MatrixExportAssets::default_paths();
+    write_bundled_matrix_exports(&bundle, &export_assets, base_dir)?;
+    bundle.matrix_exports = Some(export_assets);
 
     let json = serialize_pages_bundle(&bundle)?;
 
@@ -326,7 +429,9 @@ pub fn assemble_pages_site(
         }
     }
 
-    let bundle = build_pages_bundle(project_root)?;
+    let mut bundle = build_pages_bundle(project_root)?;
+    let export_assets = MatrixExportAssets::default_paths();
+    bundle.matrix_exports = Some(export_assets.clone());
     let json = serialize_pages_bundle(&bundle)?;
 
     let staging = create_staging_dir(&abs_out)?;
@@ -350,6 +455,8 @@ pub fn assemble_pages_site(
             model_path.display()
         ))
     })?;
+
+    write_bundled_matrix_exports(&bundle, &export_assets, staging.path())?;
 
     let nojekyll_path = staging.path().join(".nojekyll");
     fs::write(&nojekyll_path, "").map_err(|err| {
@@ -1150,4 +1257,40 @@ fn build_traceability_index(
     }
 
     tb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn build_semantic_pages_bundle_does_not_load_visual_layouts_or_ingest_layout_errors() {
+        let dir = TempDir::new().expect("tempdir");
+        fs::write(
+            dir.path().join("arction.yaml"),
+            "schema_version: 2\nproject:\n  id: sem-test\n  name: Semantic Test\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".arction/views")).unwrap();
+        fs::write(
+            dir.path().join(".arction/views/communication.layout.yaml"),
+            "not: [valid: yaml: {{{",
+        )
+        .unwrap();
+
+        let bundle = build_semantic_pages_bundle(dir.path()).expect("semantic bundle");
+        assert!(
+            bundle.layouts.is_empty(),
+            "semantic bundle must not load visual layouts"
+        );
+        assert!(
+            !bundle
+                .problems
+                .iter()
+                .any(|p| p.code == "invalid_layout_file"),
+            "semantic bundle must not ingest invalid_layout_file problems: {:?}",
+            bundle.problems
+        );
+    }
 }

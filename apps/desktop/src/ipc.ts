@@ -19,7 +19,7 @@ import type {
 } from "@arction/ui";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 export const PROJECT_RELOADED_EVENT = "arction://project-reloaded";
 
@@ -63,6 +63,7 @@ export type DesktopErrorCode =
   | "project_load_failed"
   | "init_project_failed"
   | "impact_preview_failed"
+  | "matrix_export_failed"
   | "layout_error"
   | "mutation_error"
   | "file_error"
@@ -309,6 +310,14 @@ export interface AutoPackApplyResponse {
   snapshot: DesktopProjectSnapshot;
 }
 
+export type MatrixExportFormat = "csv" | "xlsx" | "html";
+
+export interface MatrixExportResponse {
+  output_path: string;
+  format: MatrixExportFormat;
+  bytes_written: number;
+}
+
 export interface DesktopCommandError {
   code: DesktopErrorCode;
   message: string;
@@ -478,6 +487,15 @@ export interface DesktopBackend {
   updateReprogrammingBudgetConfig(
     config: ReprogrammingBudgetConfigInput,
   ): Promise<DesktopProjectSnapshot>;
+  pickMatrixExportPath(
+    format: MatrixExportFormat,
+    defaultFilename?: string,
+  ): Promise<string | null>;
+  exportMatrix(
+    format: MatrixExportFormat,
+    outputPath: string,
+    network?: string | null,
+  ): Promise<MatrixExportResponse>;
 }
 
 export function isTauriRuntime(): boolean {
@@ -702,6 +720,32 @@ export function createTauriBackend(): DesktopBackend {
         "update_reprogramming_budget_config",
         { config },
       );
+    },
+
+    async pickMatrixExportPath(format, defaultFilename) {
+      if (!isTauriRuntime()) {
+        return null;
+      }
+      const filterMap: Record<MatrixExportFormat, { name: string; extensions: string[] }> = {
+        csv: { name: "CSV (Comma-Separated Values)", extensions: ["csv"] },
+        xlsx: { name: "Excel Workbook (XLSX)", extensions: ["xlsx"] },
+        html: { name: "Self-Contained HTML", extensions: ["html"] },
+      };
+      const selected = await saveDialog({
+        title: "Export Communication Matrix",
+        defaultPath: defaultFilename ?? `communication-matrix.${format}`,
+        filters: [filterMap[format]],
+      });
+      return typeof selected === "string" && selected.length > 0 ? selected : null;
+    },
+
+    async exportMatrix(format, outputPath, network = null) {
+      assertTauriRuntime();
+      return invoke<MatrixExportResponse>("export_matrix", {
+        format,
+        outputPath,
+        network,
+      });
     },
   };
 }

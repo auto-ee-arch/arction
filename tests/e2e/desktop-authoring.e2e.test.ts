@@ -2201,4 +2201,58 @@ frames:
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it("exports Communication Matrix to CSV, XLSX, and HTML via Desktop toolbar IPC without modifying project YAML", async () => {
+    const goldenFixture = path.join(workspaceRoot, "crates/arction-cli/tests/golden/matrix-fixture");
+    const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-desktop-export-proj-"));
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "arction-desktop-export-out-"));
+    copyDirRecursive(goldenFixture, tmpProject);
+    const bridge = startSharedIpcBridge({ tracePrefix: "arction-export-net-", expectGitExec: false });
+    let server: StaticServer | null = null;
+    try {
+      const yamlBefore = fs.readFileSync(path.join(tmpProject, "communication/matrix.yaml"), "utf-8");
+      const session = await openOfflineDesktopSession(browser, bridge);
+      server = session.server;
+      const { page, context } = session;
+
+      await page.getByLabel("Architecture Project Path").fill(tmpProject);
+      await page.getByText("Open Path").click();
+      await page.getByRole("tab", { name: "Communication Matrix" }).waitFor();
+
+      await page.getByRole("tab", { name: "Communication Matrix" }).click();
+      await page.getByTestId("matrix-export-btn").click();
+      const dialog = page.getByRole("dialog", { name: "Export Communication Matrix" });
+
+      for (const [format, filename] of [
+        ["csv", "matrix.csv"],
+        ["xlsx", "matrix.xlsx"],
+        ["html", "matrix.html"],
+      ] as const) {
+        const dest = path.join(tmpOut, filename);
+        await dialog.getByLabel("Format").selectOption(format);
+        await dialog.getByLabel("Save Path").fill(dest);
+        await dialog.getByRole("button", { name: "Export", exact: true }).click();
+        await dialog.getByTestId("export-matrix-success").waitFor();
+        expect(fs.existsSync(dest)).toBe(true);
+
+        const cliBytes = execFileSync(cliBin, ["export-matrix", tmpProject, "--format", format]);
+        expect(fs.readFileSync(dest).equals(cliBytes)).toBe(true);
+      }
+
+      // Semantic YAML remains completely untouched
+      expect(fs.readFileSync(path.join(tmpProject, "communication/matrix.yaml"), "utf-8")).toBe(
+        yamlBefore,
+      );
+
+      session.assertCleanOffline();
+      await context.close();
+    } finally {
+      await bridge.closeAndCheckOffline();
+      if (server) {
+        await server.close();
+      }
+      fs.rmSync(tmpProject, { recursive: true, force: true });
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
 });

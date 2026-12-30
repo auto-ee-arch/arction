@@ -1,0 +1,94 @@
+nodes:
+  - id: node-tester
+    name: OBD-II DoIP Tester
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 100.0
+        ethernet: {vlan_network: net-eth, tagged_vlans: [10, 20]}
+    diagnostics:
+      role: tester
+      doip:
+        logical_address: 0x0E00
+        routing_activation: [default]
+      uds:
+        services: ["0x10", "0x22", "0x34", "0x36", "0x37"]
+        sessions: [default, programming]
+        security_levels: [programming]
+  - id: node-ccu
+    name: Central Compute Unit
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000.0
+        ethernet: {vlan_network: net-eth, tagged_vlans: [10, 20]}
+    diagnostics:
+      role: gateway
+      doip:
+        logical_address: 0x0100
+        routing_activation: [default]
+      uds:
+        services: ["0x10", "0x22", "0x34", "0x36", "0x37"]
+        sessions: [default, extended, programming]
+        security_levels: [level_1, programming]
+      reprogramming:
+        image_mb: 120.0
+        max_time_min: 10.0
+  - id: node-zcu
+    name: Zone Controller
+    kind: ecu
+    domain: domain-body
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000.0
+        ethernet: {vlan_network: net-eth, tagged_vlans: [10]}
+    diagnostics:
+      role: edge
+      doip:
+        logical_address: 0x0200
+        routing_activation: [default]
+      uds:
+        services: ["0x10", "0x22"]
+        sessions: [default]
+      reprogramming:
+        image_mb: 32.0
+        max_time_min: 5.0
+  - id: node-radar
+    name: Front Radar
+    kind: sensor
+    domain: domain-adas
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000.0
+        ethernet: {vlan_network: net-eth, tagged_vlans: [10]}
+    diagnostics:
+      role: node
+      cantp:
+        physical_request_id: 0x710
+        functional_request_id: 0x7DF
+        response_id: 0x718
+      uds:
+        services: ["0x10", "0x22"]
+        sessions: [default, extended]
+      reprogramming:
+        image_mb: 4.0
+        max_time_min: 5.0
+  - id: node-latch
+    name: Door Latch Actuator
+    kind: actuator
+    domain: domain-body
+  - id: node-hmi
+    name: Cockpit Display
+    kind: ecu
+    domain: domain-platform
+    ports:
+      - id: eth0
+        technology: ethernet
+        max_bandwidth_mbps: 1000.0
+        ethernet: {vlan_network: net-eth, tagged_vlans: [20]}

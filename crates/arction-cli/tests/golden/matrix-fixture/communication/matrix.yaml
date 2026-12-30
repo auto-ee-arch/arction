@@ -1,0 +1,119 @@
+pdus:
+  - id: pdu-radar
+    name: Radar Targets PDU
+    length_kind: fixed
+    length_bytes: 8
+    e2e: {reserved_bits: 16}
+    secoc: {reserved_bits: 64}
+    mappings:
+      - {element: de-radar-dist, start_bit: 0, byte_order: little_endian}
+  - id: pdu-latch
+    name: Latch Command PDU
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - {element: de-latch-pos, start_bit: 0, byte_order: little_endian}
+  - id: pdu-cam
+    name: Camera Video PDU
+    length_kind: variable
+    max_length_bytes: 65536
+    mappings:
+      - {interface: if-cam-udp, start_bit: 0, byte_order: big_endian}
+  - id: pdu-ctrl
+    name: Control Command PDU
+    length_kind: fixed
+    length_bytes: 4
+    e2e: {reserved_bits: 32}
+    mappings:
+      - {element: de-ctrl-mode, start_bit: 0, byte_order: little_endian}
+frames:
+  - id: frame-radar
+    name: Radar Frame
+    network: net-canfd
+    pdu: pdu-radar
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 8
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-radar
+  - id: frame-latch
+    name: Latch Frame
+    network: net-lin
+    pdu: pdu-latch
+    frame_id: 16
+    length_bytes: 2
+    publisher: node-zcu
+schedule_tables:
+  - id: sched-latch
+    name: Latch Schedule
+    network: net-lin
+    slots:
+      - {frame: frame-latch, delay_ms: 20}
+socket_connections:
+  - id: sock-cam-udp
+    name: Camera Stream UDP
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-cam]
+    provider: {node: node-radar, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5000}
+  - id: sock-ctrl-tcp
+    name: Control Command TCP
+    protocol: tcp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-ctrl]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+service_bindings:
+  - id: sb-display-someip
+    name: Display Video SOME/IP
+    interface: if-display-someip
+    protocol: someip
+    network: net-eth
+    vlan_id: 20
+    provider: {node: node-ccu, ip: 10.20.0.10, l4_port: 30510, l4_protocol: udp}
+    consumers:
+      - {node: node-hmi, ip: 10.20.0.40, l4_port: dynamic, l4_protocol: udp, major_version: 1}
+    someip:
+      service_id: 0x1001
+      instance_id: 1
+      major_version: 1
+      minor_version: 0
+      transport: udp
+      sd: {multicast_ip: 224.244.224.245, port: 30490, ttl_s: 3}
+      methods:
+        - {id: 0x0001, name: SetLayout, kind: request_response, avg_mbps: 1.0, peak_mbps: 2.0}
+      events:
+        - {id: 0x8001, name: VideoFrame, avg_mbps: 9.0, peak_mbps: 18.0}
+      eventgroups:
+        - {id: 1, name: VideoEvents, events: [0x8001], multicast_ip: 239.20.0.1, multicast_port: 30511}
+  - id: sb-body-dds
+    name: Body State DDS
+    interface: if-body-dds
+    protocol: dds
+    network: net-eth
+    vlan_id: 10
+    provider: {node: node-zcu, ip: 10.10.0.20, l4_port: 7400, l4_protocol: udp}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: dynamic, l4_protocol: udp}
+    dds:
+      domain_id: 0
+      topics:
+        - name: Vehicle/BodyState
+          type_name: BodyStateMsg
+          qos: {reliability: reliable, durability: transient_local, history: keep_last, depth: 10, deadline_ms: 50}
+          readers:
+            - {node: node-ccu, qos: {reliability: reliable, durability: transient_local, history: keep_last, depth: 5, deadline_ms: 100}}
+          avg_mbps: 2.0
+          peak_mbps: 4.0

@@ -1,0 +1,17 @@
+teams:
+  - id: team-adas
+    name: ADAS Team
+  - id: team-body
+    name: Body Team
+  - id: team-platform
+    name: Platform Team
+domains:
+  - id: domain-adas
+    name: ADAS
+    default_owner: team-adas
+  - id: domain-body
+    name: Body
+    default_owner: team-body
+  - id: domain-platform
+    name: Platform
+    default_owner: team-platform

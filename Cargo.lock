@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "arction-cli"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "arction-core",
  "clap",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "arction-core"
-version = "2.6.0"
+version = "2.7.0"
 dependencies = [
  "flate2",
  "glob",

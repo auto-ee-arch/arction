@@ -178,7 +178,7 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     const inputs = workflow.on?.workflow_call?.inputs ?? {};
 
     expect(inputs.version?.type).toBe("string");
-    expect(inputs.version?.default).toBe("v2.6.0");
+    expect(inputs.version?.default).toBe("v2.7.0");
     expect(inputs.release_base_url?.type).toBe("string");
     expect(inputs.project_path?.default).toBe(".");
     expect(inputs.compare?.type).toBe("string");
@@ -728,7 +728,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
     60_000,
   );
 
-  function packagePagesUiArchive(tmpDir: string, version = "v2.6.0"): string {
+  function packagePagesUiArchive(tmpDir: string, version = "v2.7.0"): string {
     const distDir = path.join(tmpDir, "release-dist");
     execFileSync(
       "bash",

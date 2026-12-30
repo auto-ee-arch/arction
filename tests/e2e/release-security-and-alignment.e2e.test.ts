@@ -525,13 +525,35 @@ describe("cross-workflow pinned version alignment and README hygiene", () => {
   it("aligns default and documented pinned release versions across reusable workflows and README", () => {
     const prReview = loadWorkflow(".github/workflows/pr-review.yml");
     const canonicalVersion = getCanonicalReleaseVersion();
-    expect(canonicalVersion).toBe("v2.6.0");
+    expect(canonicalVersion).toBe("v2.7.0");
     expect(canonicalVersion).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+$/);
     expect(prReview.on?.workflow_call?.inputs?.version?.default).toBe(canonicalVersion);
 
     const readme = fs.readFileSync(path.join(workspaceRoot, "README.md"), "utf-8");
     assertAllWorkflowRefsMatch(readme, canonicalVersion, "arction/README.md");
     expect(readme).toContain(`arction-pages-ui-${canonicalVersion}.tar.gz`);
+  });
+
+  it("aligns Rust, frontend and Tauri versions with the reusable workflow release", () => {
+    const version = getCanonicalReleaseVersion().slice(1);
+    for (const manifest of ["Cargo.toml", "apps/desktop/src-tauri/Cargo.toml"]) {
+      const metadata = execFileSync("cargo", [
+        "metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest,
+      ], { cwd: workspaceRoot, encoding: "utf8" });
+      for (const pkg of JSON.parse(metadata).packages) {
+        expect(pkg.version, pkg.name).toBe(version);
+      }
+    }
+    for (const file of [
+      "package.json",
+      "packages/ui/package.json",
+      "apps/pages/package.json",
+      "apps/desktop/package.json",
+      "apps/desktop/src-tauri/tauri.conf.json",
+    ]) {
+      const config = JSON.parse(fs.readFileSync(path.join(workspaceRoot, file), "utf8"));
+      expect(config.version, file).toBe(version);
+    }
   });
 
   it("aligns fixture workflow refs and JSON Schemas with canonical release version", () => {

@@ -4,10 +4,10 @@ on:
   workflow_call:
     inputs:
       version:
-        description: "Pinned arction-cli release tag (e.g. v2.6.0)"
+        description: "Pinned arction-cli release tag (e.g. v2.7.0)"
         required: false
         type: string
-        default: "v2.6.0"
+        default: "v2.7.0"
       release_base_url:
         description: "Base URL for prebuilt arction-cli release artifacts (<base>/<version>/<asset>); override for GHES or air-gapped mirrors"
         required: false
@@ -64,7 +64,7 @@ jobs:
           version="${version%"${version##*[![:blank:]]}"}"
           lower_version="$(LC_ALL=C printf '%s' "$version" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
           if [[ -z "$version" || "$lower_version" == "latest" ]]; then
-            echo "ERROR: version input must be a pinned release tag (e.g. v2.6.0), got '${version}'" >&2
+            echo "ERROR: version input must be a pinned release tag (e.g. v2.7.0), got '${version}'" >&2
             exit 1
           fi
           if ! ( export LC_ALL=C; [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ && "$version" != *".."* ]] ); then

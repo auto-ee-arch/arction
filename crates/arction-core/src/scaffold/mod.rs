@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use templates::{build_layers, default_domains, default_teams};
 
 const SCAFFOLD_SCHEMA_VERSION: u32 = 2;
-pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.6.0";
+pub const DEFAULT_WORKFLOW_RELEASE_TAG: &str = "v2.7.0";
 
 fn default_true() -> bool {
     true

@@ -48,10 +48,12 @@ export function tsnOverlay(
       const resolved = budgets.network.routes[route.interface]?.tsn_paths?.filter(
         (p) => p.route_id === route.id,
       );
-      const members = [route.path, ...route.redundant_paths!].map(
-        (hops, index) => resolved?.find((p) => p.member_index === index)?.links ?? hops,
-      );
-      members.forEach((path, index) => {
+      const members = [route.path, ...route.redundant_paths!].map((declared, index) => {
+        const matches = resolved?.filter((p) => p.member_index === index) ?? [];
+        return { path: matches.length === 1 ? matches[0].links : undefined, declared };
+      });
+      members.forEach(({ path }, index) => {
+        if (!path) return;
         const points = new Set<string>();
         for (const hop of path) {
           const link = links.get(hop);
@@ -72,22 +74,36 @@ export function tsnOverlay(
       return (
         <span key={route.id}>
           <strong>FRER · {stream?.stream_id ?? route.interface}</strong>{" "}
-          {members.map((path, i) => (
-            <span
-              key={i}
-              title={path.join(" → ")}
-              style={{
-                borderBottom: `3px ${i ? "dashed" : "solid"} ${memberStyle(i).stroke}`,
-                marginRight: 6,
-              }}
-            >
-              Path {i + 1}
-            </span>
-          ))}
-          Shared ·{" "}
-          {[...common]
-            .map((id) => (route.shared_points?.includes(id) ? id : `⚠ ${id} (undeclared)`))
-            .join(", ")}
+          {members.map(({ path, declared }, i) =>
+            path ? (
+              <span
+                key={i}
+                title={path.join(" → ")}
+                style={{
+                  borderBottom: `3px ${i ? "dashed" : "solid"} ${memberStyle(i).stroke}`,
+                  marginRight: 6,
+                }}
+              >
+                Path {i + 1}
+              </span>
+            ) : (
+              <span
+                key={i}
+                title={`Unresolved: ${declared.join(" → ")}`}
+                style={{ marginRight: 6 }}
+              >
+                Path {i + 1} · Unresolved
+              </span>
+            ),
+          )}
+          {common.size > 0 && (
+            <>
+              Shared ·{" "}
+              {[...common]
+                .map((id) => (route.shared_points?.includes(id) ? id : `⚠ ${id} (undeclared)`))
+                .join(", ")}
+            </>
+          )}
         </span>
       );
     });

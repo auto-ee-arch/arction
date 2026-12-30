@@ -1538,6 +1538,12 @@ pub struct InterfaceRoute {
     pub owner: Option<String>,
 }
 
+impl InterfaceRoute {
+    pub(crate) fn has_frer_declarations(&self) -> bool {
+        self.frer.is_some() || !self.redundant_paths.is_empty() || !self.shared_points.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticRoute {

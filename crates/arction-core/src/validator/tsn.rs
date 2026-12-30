@@ -42,10 +42,7 @@ pub(super) fn validate(
             }
         }
         for r in &project.interface_routes {
-            if r.item.frer.is_some()
-                || !r.item.redundant_paths.is_empty()
-                || !r.item.shared_points.is_empty()
-            {
+            if r.item.has_frer_declarations() {
                 reject(ProblemSite::from_sourced(r), &r.item.id);
             }
         }
@@ -57,6 +54,12 @@ pub(super) fn validate(
 }
 
 fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: &mut Vec<Problem>) {
+    enum Peer<'a> {
+        Port(&'a String, &'a String),
+        SharedMedium,
+        MissingPort,
+    }
+
     let domains: BTreeMap<_, _> = project
         .networks
         .iter()
@@ -78,6 +81,11 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
         let to = l.to_node.as_ref().zip(l.to_port.as_ref());
         for (port, peer) in [(from, to), (to, from)] {
             if let Some(key) = port {
+                let peer = match peer {
+                    Some((node, port)) => Peer::Port(node, port),
+                    None if l.to_node.is_none() && l.network.is_some() => Peer::SharedMedium,
+                    None => Peer::MissingPort,
+                };
                 bindings.insert(key, (net, peer));
             }
         }
@@ -101,8 +109,10 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
                 None => role.is_none(),
             };
             let conflict = binding
-                .and_then(|(_, peer)| peer.as_ref())
-                .and_then(|key| roles.get(key))
+                .and_then(|(_, peer)| match peer {
+                    Peer::Port(node, port) => roles.get(&(*node, *port)),
+                    _ => None,
+                })
                 .is_some_and(|peer| role.is_some() && role != Some(Passive) && role == *peer);
             if !valid || conflict {
                 let reason = match domain {
@@ -131,7 +141,7 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
             .collect();
         let medium_masters: Vec<_> = domain_ports
             .iter()
-            .filter(|(_, role, peer)| *role == Master && peer.is_none())
+            .filter(|(_, role, peer)| *role == Master && matches!(peer, Peer::SharedMedium))
             .map(|(node, _, _)| *node)
             .collect();
         let mut children = BTreeMap::<_, Vec<_>>::new();
@@ -145,8 +155,10 @@ fn validate_domains(project: &LoadedProject, networks: &PortNetworks, problems: 
             if role == Slave {
                 *slaves.entry(id).or_insert(0) += 1;
                 let parent = match peer {
-                    Some(key) if roles.get(key) == Some(&Some(Master)) => Some(key.0),
-                    None if medium_masters.len() == 1 => Some(medium_masters[0]),
+                    Peer::Port(node, port) if roles.get(&(*node, *port)) == Some(&Some(Master)) => {
+                        Some(*node)
+                    }
+                    Peer::SharedMedium if medium_masters.len() == 1 => Some(medium_masters[0]),
                     _ => None,
                 };
                 if let Some(parent) = parent {
@@ -281,11 +293,10 @@ fn validate_routes(
         .interfaces
         .iter()
         .any(|i| i.item.tsn_stream.is_some())
-        && !project.interface_routes.iter().any(|r| {
-            r.item.frer.is_some()
-                || !r.item.redundant_paths.is_empty()
-                || !r.item.shared_points.is_empty()
-        })
+        && !project
+            .interface_routes
+            .iter()
+            .any(|r| r.item.has_frer_declarations())
     {
         return;
     }
@@ -327,7 +338,7 @@ fn validate_routes(
         else {
             continue;
         };
-        if r.frer.is_none() && r.redundant_paths.is_empty() && r.shared_points.is_empty() {
+        if !r.has_frer_declarations() {
             continue;
         }
         if interface.tsn_stream.is_none() || r.redundant_paths.is_empty() {
@@ -504,10 +515,12 @@ fn validate_streams<'a>(
                     stops,
                 });
             }
-            if let Some(limit) = interface
-                .max_latency_ms
-                .filter(|ms| latency_us > *ms * 1000.0)
-            {
+            // Account for two additions per Link and the unit conversions.
+            let rounding = (2 * path.links.len() + 4) as f64 * f64::EPSILON;
+            if let Some(limit) = interface.max_latency_ms.filter(|ms| {
+                let limit_us = *ms * 1000.0;
+                latency_us - limit_us > rounding * limit_us.abs()
+            }) {
                 fail(
                     "tsn_latency_exceeded",
                     format!(

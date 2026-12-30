@@ -130,12 +130,22 @@ export function ethernetTopology(model: Model): Model {
   return { ...model, networks, links };
 }
 
+export function parseRedundantPaths(raw?: string): string[][] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function commonMemberNodes(model: Model, draft: Draft) {
   const { producer, targets } = endpoints(model, draft.interface);
   if (!producer.node) return [];
   const graph = adjacency(ethernetTopology(model));
   const primary = (draft.path ?? "").split(",").map(id => id.trim()).filter(Boolean);
-  const copies: string[][] = JSON.parse(draft.redundant_paths || "[]");
+  const copies = parseRedundantPaths(draft.redundant_paths);
   const members = [primary, ...copies].map(hops => {
     const member = walk(graph, producer.node!, hops);
     if (!member) return new Set<string>();
@@ -164,14 +174,31 @@ export function planRoute(m: Model, draft: Draft, otherMembers: string[][] = [])
   const busLinks = (net: string) => [start, ...targets].map(n => taps(n, net)[0].id);
   for (const route of m.interface_routes) {
     if (route.interface !== draft.interface || route.id === draft.id) continue;
+    let routeTarget: string | undefined;
+    let routeMatched = false;
     if (route.path.length === 1 && shared(route.path[0])) {
       targets.forEach(t => covered.add(t));
       busLinks(route.path[0]).forEach(id => pinned.add(id));
+      routeMatched = true;
     } else {
       const routeWalk = walk(graph, start, route.path);
       if (routeWalk && targets.includes(routeWalk.at)) {
         covered.add(routeWalk.at);
         routeWalk.used.forEach(id => pinned.add(id));
+        routeTarget = routeWalk.at;
+        routeMatched = true;
+      }
+    }
+    if (routeMatched) {
+      for (const replica of route.redundant_paths ?? []) {
+        if (replica.length === 1 && shared(replica[0])) {
+          if (targets.length === 1) busLinks(replica[0]).forEach(id => pinned.add(id));
+        } else {
+          const replicaWalk = walk(graph, start, replica);
+          if (replicaWalk && (routeTarget ? replicaWalk.at === routeTarget : targets.length === 1 && replicaWalk.at === targets[0])) {
+            replicaWalk.used.forEach(id => pinned.add(id));
+          }
+        }
       }
     }
   }
@@ -235,6 +262,22 @@ export function planRoute(m: Model, draft: Draft, otherMembers: string[][] = [])
     }
   }
   return { ...info, target, covered, duplicate, allConsumers, vlanBlocked, valid, paths, candidates };
+}
+
+export function isRouteDraftValid(m: Model, draft: Draft): boolean {
+  const copies = parseRedundantPaths(draft.redundant_paths);
+  if (!copies.length) return planRoute(m, draft).valid;
+  const topology = ethernetTopology(m);
+  const primaryHops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  const primary = planRoute(topology, draft, copies);
+  if (!primary.valid || (primary.allConsumers && primary.targets.length > 1)) return false;
+  return copies.every((hops, i) =>
+    planRoute(
+      topology,
+      { ...draft, target: primary.target, path: hops.join(", ") },
+      [primaryHops, ...copies.filter((_, j) => i !== j)],
+    ).valid,
+  );
 }
 
 export function prefillRoute(m: Model, id: string, target = "", routeId = "") {

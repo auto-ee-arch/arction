@@ -9,6 +9,7 @@ import {
   computeTraceabilityChain,
   layoutCommunicationGraph,
 } from "../src/index";
+import { tsnOverlay } from "../src/communication/tsnOverlay";
 import { createFixtureBundle } from "./fixtureModel";
 
 afterEach(() => {
@@ -1675,4 +1676,77 @@ it("projects ServiceBinding communication path onto its Ethernet links and endpo
   expect(path!.nodes.has("node-eth-switch")).toBe(true);
   expect(path!.nodes.has("net-canfd-front")).toBe(false);
   expect(path!.nodes.has("node-pdu-primary")).toBe(false);
+});
+
+it("marks Core-rejected FRER replicas as Unresolved without styling their links or counting shared points", async () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  const m = bundle.model;
+  m.networks = [
+    {
+      ...m.networks[0],
+      id: "net-a",
+      name: "Backbone",
+      technology: "ethernet",
+      topology: "switched",
+      ethernet: { gptp: { domain: 1, grandmaster_node: "node-a" }, vlans: [], queues: [] },
+    },
+  ];
+  m.nodes = [
+    { ...m.nodes[1], id: "node-a", name: "Sender", kind: "ecu", partitions: [] },
+    { ...m.nodes[1], id: "node-s", name: "Switch", kind: "switch", partitions: [] },
+    { ...m.nodes[1], id: "node-b", name: "Receiver", kind: "ecu", partitions: [] },
+  ];
+  const baseLink = m.links[0];
+  m.links = [
+    { ...baseLink, id: "link-a", name: "A to Switch", from_node: "node-a", to_node: "node-s", network: "net-a" },
+    { ...baseLink, id: "link-b", name: "Switch to B", from_node: "node-s", to_node: "node-b", network: "net-a" },
+    { ...baseLink, id: "link-c", name: "Direct A to B", from_node: "node-a", to_node: "node-b", network: "net-a" },
+  ];
+  m.interfaces[0].id = "if-a";
+  m.interfaces[0].tsn_stream = { stream_id: "video", traffic_class: 6 };
+  m.interface_routes = [
+    {
+      id: "route-a",
+      interface: "if-a",
+      path: ["link-c"],
+      redundant_paths: [["link-a"]],
+      shared_points: ["node-a", "node-b"],
+      domain: "domain-adas",
+      source_file: "allocations/a.yaml",
+    },
+  ];
+  // Core resolved only primary member 0 (`link-c`) and rejected broken replica member 1 (`link-a`).
+  bundle.budgets.network.routes = {
+    "if-a": {
+      interface_id: "if-a",
+      avg_mbps: 1,
+      peak_mbps: 1,
+      kind: "explicit",
+      traversed_networks: ["net-a"],
+      traversed_links: ["link-c"],
+      tsn_paths: [{ route_id: "route-a", member_index: 0, links: ["link-c"] }],
+    },
+  };
+
+  const graph = buildCommunicationGraph(bundle, { domainId: "", teamId: "" });
+  const overlay = tsnOverlay(bundle, undefined, () => {});
+  expect(overlay).toBeDefined();
+  const decorated = overlay!.decorate(graph);
+  const primaryEdge = decorated.edges.find((e) => e.id === "link-c");
+  const rejectedReplicaEdge = decorated.edges.find((e) => e.id === "link-a");
+  expect(primaryEdge?.style?.stroke).toBe("#29d3bd");
+  expect(rejectedReplicaEdge?.style?.stroke).not.toBe("#df82fa");
+  expect(rejectedReplicaEdge?.style?.strokeDasharray).toBeUndefined();
+  expect(decorated.nodes.find((n) => n.id === "node-a")?.data.tsnBadge).not.toContain("Shared");
+
+  render(<ArctionShell mode="readonly" model={bundle} />);
+  await screen.findByTestId("rf-node-node-a");
+  fireEvent.click(screen.getByRole("button", { name: "TSN" }));
+  const legend = screen.getByTestId("tsn-legend");
+  expect(legend.textContent).toContain("Path 1");
+  expect(legend.textContent).toContain("Path 2");
+  expect(legend.textContent).toContain("Unresolved");
+  expect(legend.textContent).not.toContain("Shared ·");
+  expect(screen.getByTestId("rf-node-node-a").textContent).not.toContain("Shared");
 });

@@ -435,3 +435,197 @@ it("rejects inverted v2 Signal media bandwidth and inverted DataElement min/max 
   expect(saveElement).not.toHaveBeenCalled();
   expect((await screen.findByRole("alert")).textContent).toContain("min");
 });
+
+it("warns about FRER and gPTP references before deleting Nodes, Networks, and Links without double-counting", () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  const m = bundle.model;
+  m.networks[0].ethernet = {
+    gptp: { domain: 1, grandmaster_node: "node-ccu" },
+    vlans: [],
+    queues: [],
+  };
+  m.nodes.push({
+    ...m.nodes[1],
+    id: "node-mid",
+    name: "Mid Switch",
+    kind: "switch",
+    partitions: [],
+  });
+  const baseLink = m.links[0];
+  m.links.push(
+    {
+      ...baseLink,
+      id: "link-replica",
+      name: "Replica Link",
+      from_node: "node-ccu",
+      to_node: "node-front-radar",
+      network: null,
+    },
+    {
+      ...baseLink,
+      id: "link-shared-only",
+      name: "Shared Point Link",
+      from_node: "node-mid",
+      to_node: "node-front-radar",
+      network: null,
+    },
+  );
+  m.interface_routes = [
+    {
+      id: "route-tsn",
+      interface: m.interfaces[0].id,
+      path: ["link-ccu-eth"],
+      redundant_paths: [["link-replica"], ["net-eth-backbone"]],
+      shared_points: ["node-ccu", "node-mid", "link-replica", "link-shared-only"],
+      frer: {
+        replication_node: "node-ccu",
+        elimination_node: "node-front-radar",
+        max_differential_delay_us: 2000,
+        sequence_recovery: { algorithm: "vector", history_length: 4, reset_timeout_ms: 100 },
+      },
+      domain: "domain-adas",
+      source_file: "allocations/tsn.yaml",
+    },
+  ];
+
+  const openConfirm = (entityId: string) => {
+    cleanup();
+    form(bundle, entityId);
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    return screen.getByTestId("delete-confirmation").textContent ?? "";
+  };
+
+  // Link referenced in redundant_paths and shared_points appears once for route-tsn
+  const replicaLinkText = openConfirm("link-replica");
+  expect(replicaLinkText).toContain("affects 1 referencing entity");
+  expect(replicaLinkText).toContain("1 InterfaceRoute (route-tsn)");
+
+  // Link referenced only in shared_points
+  const sharedLinkText = openConfirm("link-shared-only");
+  expect(sharedLinkText).toContain("affects 1 referencing entity");
+  expect(sharedLinkText).toContain("1 InterfaceRoute (route-tsn)");
+
+  // Network referenced only in redundant_paths (not primary path)
+  const netText = openConfirm("net-eth-backbone");
+  expect(netText).toContain("1 InterfaceRoute (route-tsn)");
+
+  // Node referenced as grandmaster_node, replication_node, and shared_points (deduplicated)
+  const gmNodeText = openConfirm("node-ccu");
+  expect(gmNodeText).toContain("1 Network (net-eth-backbone)");
+  expect(gmNodeText).toContain("1 InterfaceRoute (route-tsn)");
+
+  // Node referenced as elimination_node only (not in shared_points)
+  const elimNodeText = openConfirm("node-front-radar");
+  expect(elimNodeText).toContain("1 InterfaceRoute (route-tsn)");
+
+  // Node referenced in shared_points only
+  const midNodeText = openConfirm("node-mid");
+  expect(midNodeText).toContain("1 InterfaceRoute (route-tsn)");
+});
+
+it("enforces other consumers' FRER replica VLANs (including implicit Network taps) and blocks saving conflicting replicas", () => {
+  const bundle = createFixtureBundle();
+  bundle.schema_version = 2;
+  const m = bundle.model;
+  m.networks[0].ethernet = { vlans: [{ id: 10 }, { id: 20 }], queues: [] };
+  m.nodes.push({
+    ...m.nodes[1],
+    id: "node-c",
+    name: "Consumer C",
+    kind: "ecu",
+    partitions: [],
+  });
+  m.functions.push({
+    id: "fn-consumer-c",
+    name: "Consumer C Fn",
+    domain: "domain-adas",
+    source_file: "logical/adas.yaml",
+  });
+  m.interfaces[0].producer = "fn-perception";
+  m.interfaces[0].consumers = ["fn-planning", "fn-consumer-c"];
+  m.interfaces[0].tsn_stream = { stream_id: "cam", traffic_class: 6 };
+  m.function_allocations = [
+    { id: "alloc-a", function: "fn-perception", node: "node-ccu", domain: "domain-adas", source_file: "allocations/a.yaml" },
+    { id: "alloc-b", function: "fn-planning", node: "node-front-radar", domain: "domain-adas", source_file: "allocations/a.yaml" },
+    { id: "alloc-c", function: "fn-consumer-c", node: "node-c", domain: "domain-adas", source_file: "allocations/a.yaml" },
+  ];
+  const base = m.links[0];
+  m.links = [
+    { ...base, id: "link-b-primary", name: "B Primary", from_node: "node-ccu", to_node: "node-front-radar", network: "net-eth-backbone", ethernet: { allowed_vlans: [10, 20] } },
+    { ...base, id: "link-b-replica", name: "B Replica", from_node: "node-ccu", to_node: "node-front-radar", network: "net-eth-backbone", ethernet: { allowed_vlans: [10] } },
+    { ...base, id: "link-c-primary", name: "C Primary", from_node: "node-ccu", to_node: "node-c", network: "net-eth-backbone", ethernet: { allowed_vlans: [10, 20] } },
+    { ...base, id: "link-c-replica-20", name: "C Replica 20", from_node: "node-ccu", to_node: "node-c", network: "net-eth-backbone", ethernet: { allowed_vlans: [20] } },
+    { ...base, id: "link-c-replica-10", name: "C Replica 10", from_node: "node-ccu", to_node: "node-c", network: "net-eth-backbone", ethernet: { allowed_vlans: [10] } },
+  ];
+  m.interface_routes = [
+    {
+      id: "route-b",
+      interface: m.interfaces[0].id,
+      path: ["link-b-primary"],
+      redundant_paths: [["link-b-replica"]],
+      domain: "domain-adas",
+      source_file: "allocations/a.yaml",
+    },
+  ];
+
+  // 1. Create form: Consumer C replica must honor Consumer B's replica (VLAN 10 only)
+  const createSave = form(bundle, { kind: "interface_route", sourceId: m.interfaces[0].id });
+  fireEvent.click(screen.getByRole("button", { name: "Add Redundant Path" }));
+  const replicaGroup = screen.getByRole("group", { name: "Redundant Path 2" });
+  const replicaSelect = within(replicaGroup).getByLabelText("Add path hop") as HTMLSelectElement;
+  expect(replicaSelect.textContent).toContain("link-c-replica-10");
+  expect(replicaSelect.textContent).not.toContain("link-c-replica-20");
+  // Empty replica blocks Create
+  const createBtn = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
+  expect(createBtn.disabled).toBe(true);
+  fireEvent.submit(createBtn.form!);
+  expect(createSave).not.toHaveBeenCalled();
+
+  // Choosing the compatible VLAN 10 replica enables Create
+  fireEvent.change(replicaSelect, { target: { value: "link-c-replica-10" } });
+  fireEvent.click(within(replicaGroup).getByRole("button", { name: "+ Add Hop" }));
+  expect(createBtn.disabled).toBe(false);
+
+  // 2. Edit form: saved route-c with VLAN-20 replica is blocked from saving
+  cleanup();
+  m.interface_routes.push({
+    id: "route-c",
+    interface: m.interfaces[0].id,
+    path: ["link-c-primary"],
+    redundant_paths: [["link-c-replica-20"]],
+    domain: "domain-adas",
+    source_file: "allocations/a.yaml",
+  });
+  const editSave = form(bundle, "route-c");
+  const editReplica = screen.getByRole("group", { name: "Redundant Path 2" });
+  expect(within(editReplica).getByRole("alert").textContent).toContain("same VLAN");
+  // Make the form dirty via shared_points; Save Changes must stay disabled
+  fireEvent.click(screen.getByRole("checkbox", { name: /node-ccu/ }));
+  const saveBtn = screen.getByRole("button", { name: "Save Changes" }) as HTMLButtonElement;
+  expect(saveBtn.disabled).toBe(true);
+  fireEvent.submit(saveBtn.form!);
+  expect(editSave).not.toHaveBeenCalled();
+
+  // 3. Implicit Network access link in Consumer B's replica restricts Consumer C to empty VLAN intersection
+  cleanup();
+  m.links = [
+    { ...base, id: "link-b-primary", name: "B Primary", from_node: "node-ccu", to_node: "node-front-radar", network: "net-eth-backbone", ethernet: { allowed_vlans: [10, 20] } },
+    { ...base, id: "tap-a", name: "Tap A", from_node: "node-ccu", to_node: null, network: "net-eth-backbone", ethernet: { allowed_vlans: [10] } },
+    { ...base, id: "tap-b", name: "Tap B", from_node: "node-front-radar", to_node: null, network: "net-eth-backbone", ethernet: { allowed_vlans: [10, 20] } },
+    { ...base, id: "link-c-only-20", name: "C Only 20", from_node: "node-ccu", to_node: "node-c", network: "net-eth-backbone", ethernet: { allowed_vlans: [20] } },
+  ];
+  m.interface_routes = [
+    {
+      id: "route-b",
+      interface: m.interfaces[0].id,
+      path: ["link-b-primary"],
+      redundant_paths: [["net-eth-backbone", "tap-b"]],
+      domain: "domain-adas",
+      source_file: "allocations/a.yaml",
+    },
+  ];
+  form(bundle, { kind: "interface_route", sourceId: m.interfaces[0].id });
+  expect(screen.getByText(/no VLAN-compatible path/i)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
+});

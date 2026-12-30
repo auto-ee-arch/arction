@@ -22,8 +22,9 @@ function addGroup(
   singular: string,
   ids: string[],
 ) {
-  if (ids.length > 0) {
-    groups.push({ label, singular, ids });
+  const unique = [...new Set(ids)];
+  if (unique.length > 0) {
+    groups.push({ label, singular, ids: unique });
   }
 }
 
@@ -116,6 +117,27 @@ export function collectDeleteImpact(
       );
       addGroup(
         groups,
+        "Networks",
+        "Network",
+        m.networks
+          .filter((n) => n.ethernet?.gptp?.grandmaster_node === entityId)
+          .map((n) => n.id),
+      );
+      addGroup(
+        groups,
+        "InterfaceRoutes",
+        "InterfaceRoute",
+        m.interface_routes
+          .filter(
+            (r) =>
+              Boolean(r.shared_points?.includes(entityId)) ||
+              r.frer?.replication_node === entityId ||
+              r.frer?.elimination_node === entityId,
+          )
+          .map((r) => r.id),
+      );
+      addGroup(
+        groups,
         "DiagnosticRoutes",
         "DiagnosticRoute",
         (m.diagnostic_routes ?? [])
@@ -137,7 +159,11 @@ export function collectDeleteImpact(
         "InterfaceRoutes",
         "InterfaceRoute",
         m.interface_routes
-          .filter((r) => r.path.includes(entityId))
+          .filter(
+            (r) =>
+              r.path.includes(entityId) ||
+              Boolean(r.redundant_paths?.some((p) => p.includes(entityId))),
+          )
           .map((r) => r.id),
       );
       addGroup(
@@ -157,7 +183,12 @@ export function collectDeleteImpact(
         "InterfaceRoutes",
         "InterfaceRoute",
         m.interface_routes
-          .filter((r) => r.path.includes(entityId))
+          .filter(
+            (r) =>
+              r.path.includes(entityId) ||
+              Boolean(r.redundant_paths?.some((p) => p.includes(entityId))) ||
+              Boolean(r.shared_points?.includes(entityId)),
+          )
           .map((r) => r.id),
       );
       addGroup(

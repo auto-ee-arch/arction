@@ -1,7 +1,7 @@
 import type { LayoutSession } from "./BitLayoutModal";
 import { packingDraft } from "./PackingFields";
 import { formatBandwidthLimit, supportsV2Packing } from "@arction/ui";
-import { planRoute } from "./routePlanner";
+import { isRouteDraftValid } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
@@ -345,7 +345,7 @@ export function EntityAuthoringForm({
 
   const pdu = kind === "PDU" ? model.model.pdus?.find(p => p.id === entityId) : undefined;
   const invalidDraft = fields.some(f => f.error) ||
-    (kind === "InterfaceRoute" && !planRoute(model.model, values).valid);
+    (kind === "InterfaceRoute" && !isRouteDraftValid(model.model, values));
   const submitDraft = async () => {
     if (busy || invalidDraft) return;
     clearMessages();

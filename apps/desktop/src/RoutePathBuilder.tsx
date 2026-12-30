@@ -1,4 +1,4 @@
-import { ethernetTopology, planRoute } from "./routePlanner";
+import { ethernetTopology, parseRedundantPaths, planRoute } from "./routePlanner";
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
 import { FieldHeader, parseList } from "./authoringFields";
@@ -196,7 +196,7 @@ export function RoutePathBuilder({
   required = true,
   onChange,
 }: RoutePathBuilderProps) {
-  const plan = planRoute(model.model, draft);
+  const plan = planRoute(model.model, draft, parseRedundantPaths(draft.redundant_paths));
   const blocked = busy || plan.group !== "cross" || plan.duplicate;
   const hops = useMemo(() => parseList(value), [value]);
   const emit = (nextHops: string[]) => onChange(nextHops.join(", "));

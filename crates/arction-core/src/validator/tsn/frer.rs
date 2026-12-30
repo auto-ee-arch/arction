@@ -13,9 +13,17 @@ pub(super) fn recovery_error(config: &Frer, rate_hz: Option<f64>) -> Option<Stri
     }
     // With one frame per period, keep the current sequence number and
     // any older frames still in flight within the configured delay bound.
-    let periods = rate_hz
-        .filter(|hz| *hz > 0.0)
-        .map(|hz| f64::from(delay) * hz / 1e6);
+    let periods = rate_hz.filter(|hz| *hz > 0.0).map(|hz| {
+        let count = f64::from(delay) * hz / 1e6;
+        // Rate conversion and the two operations may straddle an exact
+        // period. Snap only within rounding error, before Match or ceil.
+        let nearest = count.round();
+        if (count - nearest).abs() <= 3.0 * f64::EPSILON * count {
+            nearest
+        } else {
+            count
+        }
+    });
     match recovery.algorithm {
         RecoveryAlgorithm::Match if recovery.history_length != 1 || periods.is_some_and(|n| n >= 1.0) =>
             Some("Match recovery needs history_length 1 and differential delay below one known stream period".into()),

@@ -674,3 +674,140 @@ fn editing_frer_recovery_preserves_inline_settings_and_comments() {
     .unwrap();
     assert_eq!(fs::read_to_string(file).unwrap(), expected);
 }
+
+#[test]
+fn gptp_cannot_infer_a_clock_from_an_incomplete_point_to_point_link() {
+    // A real shared medium carries the clock. Point-to-point Links missing a
+    // peer port cannot serve or join that medium, even when both sit on net-a.
+    for (master, slave, valid) in [
+        ("network: net-a", "network: net-a", true),
+        ("to_node: node-s", "network: net-a", false),
+        ("network: net-a", "to_node: node-s", false),
+        ("to_node: node-s", "to_node: node-s", false),
+    ] {
+        let dir = project(&[
+            ("to_node: node-s, to_port: x", master),
+            ("to_node: node-s, to_port: y", slave),
+            (
+                "id: x, technology: ethernet, ethernet: {gptp_role: slave}",
+                "id: x, technology: ethernet",
+            ),
+            ("gptp_role: master\n          tsn: {", "tsn: {"),
+            ("[link-a, link-b] # primary", "[link-c]"),
+            (
+                "    redundant_paths: [[link-c]]\n    shared_points: [node-a, node-b]",
+                "",
+            ),
+        ]);
+        let r = check_project(dir.path());
+        assert_eq!(
+            r.problems
+                .iter()
+                .any(|p| p.code == "invalid_gptp_role" && p.entity_id.as_deref() == Some("node-b")),
+            !valid,
+            "master={master}, slave={slave}: {:?}",
+            r.problems
+        );
+    }
+}
+
+#[test]
+fn vector_window_rounds_up_only_for_a_real_fractional_period() {
+    // At 140.8 Hz exactly 33 periods span 234375 µs, so Vector needs history 34;
+    // Match stays strictly below one period (7102 µs < 1/140.8 s < 7103 µs).
+    for (algorithm, history, delay, valid) in [
+        ("vector", 34, 234375, true),
+        ("vector", 33, 234375, false),
+        ("vector", 34, 234376, false),
+        ("match", 1, 7102, true),
+        ("match", 1, 7103, false),
+    ] {
+        let config = FRER
+            .replace("vector", algorithm)
+            .replace("length: 4", &format!("length: {history}"))
+            .replace("delay_us: 2000", &format!("delay_us: {delay}"))
+            .replace("timeout_ms: 100", "timeout_ms: 300");
+        let dir = project(&[
+            ("shared_points:", &config),
+            ("rate_hz: 100", "rate_hz: 140.8"),
+            ("traffic_class: 6", "traffic_class: 3"),
+        ]);
+        let r = check_project(dir.path());
+        assert_eq!(
+            r.problems.iter().any(|p| p.code == "invalid_frer_recovery"),
+            !valid,
+            "{algorithm} history={history} delay={delay}: {:?}",
+            r.problems
+        );
+    }
+}
+
+#[test]
+fn latency_at_a_fractional_microsecond_limit_is_allowed() {
+    // 1500 µs in gates and two transmissions of 40 bytes at 100 Mbps = 1506.4 µs.
+    for (limit, valid) in [("1.5064", true), ("1.5063999999", false)] {
+        let dir = project(&[
+            ("payload_bytes: 100", "payload_bytes: 40"),
+            ("max_latency_ms: 3", &format!("max_latency_ms: {limit}")),
+        ]);
+        let r = check_project(dir.path());
+        assert_eq!(
+            r.problems.iter().any(|p| p.code == "tsn_latency_exceeded"),
+            !valid,
+            "{limit}: {:?}",
+            r.problems
+        );
+    }
+    // Single hop: 1000 µs gate + 125 bytes at 1000 Mbps (1 µs) = 1001 µs vs 1.001 ms.
+    for (limit, valid) in [("1.001", true), ("1.000999", false)] {
+        let dir = project(&[
+            ("payload_bytes: 100", "payload_bytes: 125"),
+            (
+                "to_node: node-s, to_port: x, max_bandwidth_mbps: 100",
+                "to_node: node-b, to_port: d, max_bandwidth_mbps: 1000",
+            ),
+            (
+                "\n  - {id: link-c, name: C, domain: domain-a, from_node: node-a, from_port: c, to_node: node-b, to_port: d, max_bandwidth_mbps: 100}",
+                "",
+            ),
+            ("path: [link-a, link-b] # primary", "path: [link-a] # primary"),
+            (
+                "    redundant_paths: [[link-c]]\n    shared_points: [node-a, node-b]",
+                "",
+            ),
+            ("max_latency_ms: 3", &format!("max_latency_ms: {limit}")),
+        ]);
+        let r = check_project(dir.path());
+        assert_eq!(
+            r.problems.iter().any(|p| p.code == "tsn_latency_exceeded"),
+            !valid,
+            "{limit}: {:?}",
+            r.problems
+        );
+    }
+}
+
+#[test]
+fn replacing_a_flow_hop_preserves_other_members_and_comments() {
+    for raw in [
+        "redundant_paths: [[link-c], # dedicated\n                      [link-a, link-b]] # paths",
+        "redundant_paths: [[link-c], # dedicated\n                      [link-a, # trunk\n                       link-b]] # paths",
+    ] {
+        let dir = project(&[("redundant_paths: [[link-c]]", raw)]);
+        let file = dir.path().join("allocations/a.yaml");
+        let expected = fs::read_to_string(&file)
+            .unwrap()
+            .replace("link-b]]", "link-c]]");
+        arction_core::patch_entity(
+            dir.path(),
+            "route-a",
+            &[arction_core::FieldPatch::set(
+                ["redundant_paths"],
+                [vec!["link-c"], vec!["link-a", "link-c"]],
+            )
+            .unwrap()],
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), expected);
+    }
+}

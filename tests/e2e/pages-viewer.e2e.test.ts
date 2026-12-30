@@ -236,6 +236,41 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       expect(await page.getByTestId("tsn-legend").textContent()).toContain("FRER · preview");
     });
   });
+  it("marks a Core-rejected FRER replica as Unresolved and matches Problems", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-unresolved-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const routes = path.join(project, "allocations/a.yaml");
+        fs.writeFileSync(
+          routes,
+          fs.readFileSync(routes, "utf8")
+            .replace("[link-a, link-b] # primary", "[link-c]")
+            .replace("[[link-c]]", "[[link-a]]"),
+        );
+      },
+    }, async ({ page, compiled, pageErrors }) => {
+      expect(compiled.summary.errors).toBeGreaterThan(0);
+      expect(await page.getByTestId("problems-section").textContent()).toContain("invalid_redundant_path");
+      await page.getByRole("button", { name: "TSN", exact: true }).click();
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.textContent()).toContain("Path 1");
+      expect(await legend.textContent()).toContain("Path 2 · Unresolved");
+      expect(await legend.textContent()).not.toContain("Shared ·");
+      expect(await page.getByTestId("rf-node-node-a").textContent()).not.toContain("Shared");
+      const edgeStyle = (id: string) =>
+        page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`).evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { stroke: style.stroke, dash: style.strokeDasharray };
+        });
+      const primary = await edgeStyle("link-c");
+      const rejected = await edgeStyle("link-a");
+      expect(primary.stroke).toBe("rgb(41, 211, 189)");
+      expect(rejected.stroke).not.toBe("rgb(223, 130, 250)");
+      expect(rejected.dash).toBe("none");
+      expect(pageErrors).toEqual([]);
+    });
+  });
   const example3 = process.env.ARCTION_EXAMPLE3_DIR;
   it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
     await withServedPagesSite({

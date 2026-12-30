@@ -151,6 +151,25 @@ pub(super) fn edit_flow(src: &str, range: std::ops::Range<usize>, value: &Value)
             FlowEdit::Scalar(key, next) => {
                 edit_flow_scalar(&text, 0..text.len(), &[key], Some(next), &current)?
             }
+            FlowEdit::Hop(next) => {
+                let scalar = format_yaml_scalar(next).ok()?;
+                // A hop may follow a comment on the preceding line. Verify
+                // the entire collection to target the right occurrence of an ID.
+                text.match_indices(['[', ',', '\n'])
+                    .find_map(|(start, _)| {
+                        let rest = text[start + 1..].trim_start();
+                        let token = rest.split([',', ']', '\n', '\r']).next()?;
+                        let token = strip_inline_comment_in_value(token).0.trim_end();
+                        if token.is_empty() || token.starts_with('[') {
+                            return None;
+                        }
+                        let offset = text.len() - rest.len();
+                        let mut candidate = text.clone();
+                        candidate.replace_range(offset..offset + token.len(), &scalar);
+                        (serde_yaml_ng::from_str::<Value>(&candidate).ok()? == current)
+                            .then_some(candidate)
+                    })?
+            }
             FlowEdit::Remove => remove_flow_row(&text, &current)?,
             FlowEdit::Append(next) => {
                 // Find the correct closing bracket, even inside a nested flow mapping.
@@ -209,6 +228,7 @@ fn remove_flow_row(text: &str, expected: &Value) -> Option<String> {
 
 enum FlowEdit<'a> {
     Scalar(String, &'a Value),
+    Hop(&'a Value),
     Append(&'a Value),
     Remove,
 }
@@ -245,6 +265,10 @@ fn next_change<'a>(old: &mut Value, new: &'a Value) -> Option<FlowEdit<'a>> {
         }
         (Value::Sequence(a), Value::Sequence(b)) if a.len() == b.len() => {
             let (prev, next) = a.iter_mut().zip(b).find(|(prev, next)| **prev != **next)?;
+            if prev.is_string() && next.is_string() {
+                *prev = next.clone();
+                return Some(FlowEdit::Hop(next));
+            }
             next_change(prev, next)
         }
         _ => None,

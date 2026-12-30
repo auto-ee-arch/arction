@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PagesModelBundle } from "@arction/ui";
 import { App } from "../src/App";
-import type { DesktopProjectSnapshot } from "../src/ipc";
+import type { DesktopProjectSnapshot, MatrixExportFormat } from "../src/ipc";
 import { createMockDesktopBackend } from "./mockBackend";
 
 afterEach(() => {
@@ -129,7 +129,7 @@ describe("Desktop Communication Matrix Export", () => {
   it("exposes Export Matrix… in the Communication Matrix toolbar and exports CSV, XLSX, and HTML via IPC with save-location selection", async () => {
     const snapshot = createV2Snapshot();
     const pickMatrixExportPath = vi.fn(async () => "/exports/vehicle-matrix.xlsx");
-    const exportMatrix = vi.fn(async (format: "csv" | "xlsx" | "html", outputPath: string) => ({
+    const exportMatrix = vi.fn(async (format: MatrixExportFormat, outputPath: string) => ({
       output_path: outputPath,
       format,
       bytes_written: 4096,

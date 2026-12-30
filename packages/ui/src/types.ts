@@ -769,6 +769,7 @@ export interface UnpackedInterface {
 }
 
 export interface MatrixExportAssets {
+  buses?: string[];
   csv: string;
   xlsx: string;
   html: string;

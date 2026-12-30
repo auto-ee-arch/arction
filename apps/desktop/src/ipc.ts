@@ -310,7 +310,7 @@ export interface AutoPackApplyResponse {
   snapshot: DesktopProjectSnapshot;
 }
 
-export type MatrixExportFormat = "csv" | "xlsx" | "html";
+export type MatrixExportFormat = "csv" | "xlsx" | "html" | "dbc" | "ldf";
 
 export interface MatrixExportResponse {
   output_path: string;
@@ -726,7 +726,12 @@ export function createTauriBackend(): DesktopBackend {
       if (!isTauriRuntime()) {
         return null;
       }
+      if ((format === "dbc" || format === "ldf") && !defaultFilename) {
+        return openDialog({ title: "Export all buses to directory", directory: true, multiple: false });
+      }
       const filterMap: Record<MatrixExportFormat, { name: string; extensions: string[] }> = {
+        dbc: { name: "CAN / CAN-FD Database", extensions: ["dbc"] },
+        ldf: { name: "LIN Description File", extensions: ["ldf"] },
         csv: { name: "CSV (Comma-Separated Values)", extensions: ["csv"] },
         xlsx: { name: "Excel Workbook (XLSX)", extensions: ["xlsx"] },
         html: { name: "Self-Contained HTML", extensions: ["html"] },

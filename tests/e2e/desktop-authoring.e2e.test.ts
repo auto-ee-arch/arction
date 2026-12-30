@@ -2202,7 +2202,7 @@ frames:
     }
   });
 
-  it("exports Communication Matrix to CSV, XLSX, and HTML via Desktop toolbar IPC without modifying project YAML", async () => {
+  it("exports Communication Matrix to CSV, XLSX, HTML, DBC and LDF via Desktop toolbar IPC without modifying project YAML", async () => {
     const goldenFixture = path.join(workspaceRoot, "crates/arction-cli/tests/golden/matrix-fixture");
     const tmpProject = fs.mkdtempSync(path.join(os.tmpdir(), "arction-desktop-export-proj-"));
     const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "arction-desktop-export-out-"));
@@ -2237,6 +2237,23 @@ frames:
 
         const cliBytes = execFileSync(cliBin, ["export-matrix", tmpProject, "--format", format]);
         expect(fs.readFileSync(dest).equals(cliBytes)).toBe(true);
+      }
+
+      for (const [format, network] of [["dbc", "net-canfd"], ["ldf", "net-lin"]]) {
+        expect(await dialog.getByLabel("Format").locator(`option[value="${format}"]`).count()).toBe(1);
+        await dialog.getByLabel("Format").selectOption(format);
+        const scope = dialog.getByLabel("Network Scope");
+        expect(await scope.locator("option").allTextContents()).toHaveLength(2);
+        await dialog.getByLabel("Output Directory").fill(tmpOut);
+        await dialog.getByRole("button", { name: "Export", exact: true }).click();
+        await dialog.getByTestId("export-matrix-success").waitFor();
+        const all = fs.readFileSync(path.join(tmpOut, `${network}.${format}`));
+        await scope.selectOption(network);
+        const dest = path.join(tmpOut, `single.${format}`);
+        await dialog.getByLabel("Save Path").fill(dest);
+        await dialog.getByRole("button", { name: "Export", exact: true }).click();
+        await dialog.getByTestId("export-matrix-success").waitFor();
+        expect(fs.readFileSync(dest).equals(all)).toBe(true);
       }
 
       // Semantic YAML remains completely untouched

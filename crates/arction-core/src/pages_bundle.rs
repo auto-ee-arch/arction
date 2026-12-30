@@ -25,11 +25,14 @@ pub struct MatrixExportAssets {
     pub csv: String,
     pub xlsx: String,
     pub html: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<String>,
 }
 
 impl MatrixExportAssets {
     pub fn default_paths() -> Self {
         Self {
+            buses: Vec::new(),
             csv: format!(
                 "{DEFAULT_MATRIX_EXPORTS_DIR}/{}",
                 crate::matrix::MatrixExportFormat::Csv.default_filename()
@@ -320,7 +323,7 @@ pub fn resolve_model_json_path(out: &Path) -> PathBuf {
 
 fn write_bundled_matrix_exports(
     bundle: &PagesModelBundle,
-    assets: &MatrixExportAssets,
+    assets: &mut MatrixExportAssets,
     root_dir: &Path,
 ) -> Result<(), BuildPagesError> {
     let matrix = crate::matrix::derive_communication_matrix_from_bundle(
@@ -330,8 +333,14 @@ fn write_bundled_matrix_exports(
     .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
     let targets = [
         (crate::matrix::MatrixExportFormat::Csv, assets.csv.as_str()),
-        (crate::matrix::MatrixExportFormat::Xlsx, assets.xlsx.as_str()),
-        (crate::matrix::MatrixExportFormat::Html, assets.html.as_str()),
+        (
+            crate::matrix::MatrixExportFormat::Xlsx,
+            assets.xlsx.as_str(),
+        ),
+        (
+            crate::matrix::MatrixExportFormat::Html,
+            assets.html.as_str(),
+        ),
     ];
     for (format, rel) in targets {
         let dest = root_dir.join(rel);
@@ -343,13 +352,27 @@ fn write_bundled_matrix_exports(
                 ))
             })?;
         }
-        let bytes = crate::matrix::render_communication_matrix(&matrix, format);
+        let bytes = crate::matrix::render_communication_matrix(&matrix, format)
+            .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
         fs::write(&dest, bytes).map_err(|err| {
             BuildPagesError::IoError(format!(
                 "failed to write bundled matrix export '{}': {err}",
                 dest.display()
             ))
         })?;
+    }
+    for format in [
+        crate::matrix::MatrixExportFormat::Dbc,
+        crate::matrix::MatrixExportFormat::Ldf,
+    ] {
+        let files = crate::matrix::bus_files(&matrix, format)
+            .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
+        for (filename, bytes) in files {
+            let path = format!("{DEFAULT_MATRIX_EXPORTS_DIR}/{filename}");
+            crate::matrix::write_export_bytes(&root_dir.join(&path), &bytes)
+                .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
+            assets.buses.push(path);
+        }
     }
     Ok(())
 }
@@ -368,8 +391,8 @@ pub fn write_pages_bundle(project_root: &Path, out: &Path) -> Result<PathBuf, Bu
         ))
     })?;
 
-    let export_assets = MatrixExportAssets::default_paths();
-    write_bundled_matrix_exports(&bundle, &export_assets, base_dir)?;
+    let mut export_assets = MatrixExportAssets::default_paths();
+    write_bundled_matrix_exports(&bundle, &mut export_assets, base_dir)?;
     bundle.matrix_exports = Some(export_assets);
 
     let json = serialize_pages_bundle(&bundle)?;
@@ -430,9 +453,7 @@ pub fn assemble_pages_site(
     }
 
     let mut bundle = build_pages_bundle(project_root)?;
-    let export_assets = MatrixExportAssets::default_paths();
-    bundle.matrix_exports = Some(export_assets.clone());
-    let json = serialize_pages_bundle(&bundle)?;
+    let mut export_assets = MatrixExportAssets::default_paths();
 
     let staging = create_staging_dir(&abs_out)?;
     if bundle_is_dir {
@@ -448,6 +469,9 @@ pub fn assemble_pages_site(
         )));
     }
 
+    write_bundled_matrix_exports(&bundle, &mut export_assets, staging.path())?;
+    bundle.matrix_exports = Some(export_assets);
+    let json = serialize_pages_bundle(&bundle)?;
     let model_path = staging.path().join("model.json");
     fs::write(&model_path, json).map_err(|err| {
         BuildPagesError::IoError(format!(
@@ -455,8 +479,6 @@ pub fn assemble_pages_site(
             model_path.display()
         ))
     })?;
-
-    write_bundled_matrix_exports(&bundle, &export_assets, staging.path())?;
 
     let nojekyll_path = staging.path().join(".nojekyll");
     fs::write(&nojekyll_path, "").map_err(|err| {

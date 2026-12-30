@@ -1954,6 +1954,7 @@ select option {
   color: #6ee7b7;
 }
 .arction-matrix-downloads {
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;

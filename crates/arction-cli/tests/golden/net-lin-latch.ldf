@@ -1,0 +1,44 @@
+LIN_description_file;
+LIN_protocol_version = "2.2";
+LIN_language_version = "2.2";
+LIN_speed = 19.2 kbps;
+
+Nodes {
+    Master: node_rear_body_module, 1 ms, 0 ms;
+    Slaves: node_latch;
+}
+
+Signals {
+    de_latch_target: 10, 0, node_rear_body_module, node_latch;
+    if_latch_feedback: 16, 0, node_latch, node_rear_body_module;
+}
+
+Frames {
+    frame_lin_request: 16, node_rear_body_module, 2 {
+        de_latch_target, 0;
+    }
+    frame_lin_feedback: 17, node_latch, 2 {
+        if_latch_feedback, 0;
+    }
+}
+
+Schedule_tables {
+    schedule_latch {
+        frame_lin_request delay 10 ms;
+        frame_lin_feedback delay 10 ms;
+    }
+}
+
+Signal_encoding_types {
+    enc_de_latch_target {
+        physical_value, 0, 1000, 0.1, 0, "%";
+    }
+    enc_if_latch_feedback {
+        physical_value, 0, 65535, 1, 0, "";
+    }
+}
+
+Signal_representation {
+    enc_de_latch_target: de_latch_target;
+    enc_if_latch_feedback: if_latch_feedback;
+}

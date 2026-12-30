@@ -13,10 +13,12 @@ export interface ExportMatrixModalProps {
   onClose: () => void;
 }
 
-const FORMAT_OPTIONS: Array<{ value: MatrixExportFormat; label: string; filename: string }> = [
+const FORMAT_OPTIONS: Array<{ value: MatrixExportFormat; label: string; filename?: string }> = [
   { value: "csv", label: "CSV (.csv)", filename: "communication-matrix.csv" },
   { value: "xlsx", label: "Excel Workbook (.xlsx — multi-sheet)", filename: "communication-matrix.xlsx" },
   { value: "html", label: "Self-Contained HTML (.html)", filename: "communication-matrix.html" },
+  { value: "dbc", label: "CAN / CAN-FD Database (.dbc)" },
+  { value: "ldf", label: "LIN Description File (.ldf)" },
 ];
 
 function replaceMatrixExtension(currentPath: string, nextFormat: MatrixExportFormat): string {
@@ -42,8 +44,16 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MatrixExportResponse | null>(null);
 
-  const defaultFilename =
-    FORMAT_OPTIONS.find((opt) => opt.value === format)?.filename ?? `communication-matrix.${format}`;
+  const perBus = format === "dbc" || format === "ldf";
+  const directory = perBus && !network;
+  const networks = model.model.networks.filter((net) =>
+    !perBus || model.model.frames?.some((frame) =>
+      frame.network === net.id && (format === "dbc" ? "can_id" in frame : "frame_id" in frame),
+    ),
+  );
+  const defaultFilename = perBus
+    ? (network ? `${network}.${format}` : undefined)
+    : FORMAT_OPTIONS.find((opt) => opt.value === format)?.filename;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,7 +67,12 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
 
   function handleFormatChange(nextFormat: MatrixExportFormat) {
     setFormat(nextFormat);
-    setOutputPath((prev) => replaceMatrixExtension(prev, nextFormat));
+    if (perBus || nextFormat === "dbc" || nextFormat === "ldf") {
+      setNetwork("");
+      setOutputPath("");
+    } else {
+      setOutputPath((prev) => replaceMatrixExtension(prev, nextFormat));
+    }
     setError(null);
     setResult(null);
   }
@@ -166,12 +181,14 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
               value={network}
               disabled={exporting}
               onChange={(e) => {
+                if (perBus) setOutputPath("");
+                setError(null);
                 setNetwork(e.target.value);
                 setResult(null);
               }}
             >
-              <option value="">All Networks</option>
-              {model.model.networks.map((net) => (
+              <option value="">{perBus ? "All matching buses" : "All Networks"}</option>
+              {networks.map((net) => (
                 <option key={net.id} value={net.id}>
                   {net.name} ({net.id})
                 </option>
@@ -181,14 +198,14 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
 
           <div className="arction-authoring-field">
             <label className="arction-authoring-field__label" htmlFor="export-matrix-path">
-              Save Path
+              {directory ? "Output Directory" : "Save Path"}
             </label>
             <div className="arction-wizard-row-inline">
               <input
                 id="export-matrix-path"
                 className="arction-wizard-grow"
                 type="text"
-                placeholder={defaultFilename}
+                placeholder={directory ? "One file per bus" : defaultFilename}
                 value={outputPath}
                 disabled={exporting}
                 onChange={(e) => {
@@ -208,6 +225,10 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
             </div>
           </div>
 
+          {perBus && !networks.length && (
+            <div role="status">No matching buses with frames.</div>
+          )}
+
           {error && (
             <div className="arction-authoring-error" role="alert">
               {error}
@@ -225,7 +246,7 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
             <button
               type="submit"
               className="arction-desktop-btn"
-              disabled={exporting}
+              disabled={exporting || (perBus && !networks.length)}
             >
               {exporting ? "Exporting…" : "Export"}
             </button>

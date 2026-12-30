@@ -688,6 +688,14 @@ export function CommunicationMatrix({
             >
               HTML
             </a>
+            {matrixExports.buses?.map((href) => {
+              const filename = downloadFilename(href, "matrix");
+              return (
+                <a key={href} className="arction-matrix-download-link" href={href} download={filename}>
+                  {filename}
+                </a>
+              );
+            })}
           </div>
         )}
       </div>

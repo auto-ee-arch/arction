@@ -475,3 +475,308 @@ fn cli_export_matrix_rejects_unknown_network_and_filters_example3_diagnostics_ac
         "filtered tester row must report filtered target count rather than all project targets"
     );
 }
+
+fn check_dbc(text: &str) {
+    let mut messages = BTreeMap::new();
+    let mut current = None;
+    let mut nodes = vec![];
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[0] {
+            "VERSION" | "NS_" | "BS_:" => {}
+            "BU_:" => nodes.extend_from_slice(&fields[1..]),
+            "BO_" => {
+                let id = fields[1].parse::<u32>().unwrap();
+                assert!(id <= 2047 || (0x80000000..=0x9fffffff).contains(&id));
+                assert!(fields[2].ends_with(':') && nodes.contains(&fields[4]));
+                let bits = fields[3].parse::<usize>().unwrap() * 8;
+                assert!(bits <= 512 && messages.insert(id, bits).is_none());
+                current = Some(bits);
+            }
+            "SG_" => {
+                assert_eq!(fields[2], ":");
+                let (position, order) = fields[3].split_once('@').unwrap();
+                assert!(matches!(order, "1+" | "1-" | "0+" | "0-"));
+                let (start, len) = position.split_once('|').unwrap();
+                let mut bit = start.parse::<usize>().unwrap();
+                for _ in 0..len.parse::<usize>().unwrap() {
+                    assert!(bit < current.unwrap());
+                    bit = if order.starts_with('1') {
+                        bit + 1
+                    } else if bit % 8 == 0 {
+                        bit + 15
+                    } else {
+                        bit - 1
+                    };
+                }
+                for receiver in fields.last().unwrap().split(',') {
+                    assert!(nodes.contains(&receiver));
+                }
+            }
+            "VAL_" | "BA_" | "BA_DEF_" => {
+                assert!(line.ends_with(';'));
+                if fields[0] == "VAL_" || fields.get(2) == Some(&"BO_") {
+                    let index = if fields[0] == "VAL_" { 1 } else { 3 };
+                    assert!(messages.contains_key(&fields[index].parse::<u32>().unwrap()));
+                }
+            }
+            _ => panic!("invalid DBC line {line}"),
+        }
+    }
+    assert!(!messages.is_empty());
+}
+
+#[test]
+fn export_dbc_bus() {
+    let out = run_cli(&[
+        "export-matrix",
+        golden_dir().join("matrix-fixture").to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--network",
+        "net-canfd",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dbc = String::from_utf8(out.stdout).unwrap();
+    check_dbc(&dbc);
+    assert_eq!(dbc, include_str!("golden/net-canfd.dbc"));
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let src = entry.unwrap().path();
+        let dst = to.join(src.file_name().unwrap());
+        if src.is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            fs::copy(src, dst).unwrap();
+        }
+    }
+}
+
+#[test]
+fn export_extended_motorola_can() {
+    let dir = TempDir::new().unwrap();
+    copy_tree(&golden_dir().join("matrix-fixture"), dir.path());
+    let file = dir.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "0x100\n    id_format: standard",
+            "0x12345\n    id_format: extended",
+        )
+        .replace("fd: true", "fd: false")
+        .replace("brs: true", "brs: false")
+        .replacen("little_endian", "big_endian", 1);
+    fs::write(file, yaml).unwrap();
+    let out = run_cli(&[
+        "export-matrix",
+        dir.path().to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--network",
+        "net-canfd",
+    ]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    check_dbc(&text);
+    assert!(text.contains("BO_ 2147558213 frame_radar: 8 node_radar"));
+    assert!(text.contains(" SG_ de_radar_dist : 7|16@0+"));
+    assert!(!text.contains("CANFD_BRS"));
+}
+
+#[test]
+fn export_example3_dbc_per_bus() {
+    let Some(project) = example3_dir() else {
+        return;
+    };
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path().join("buses");
+    let out = run_cli(&[
+        "export-matrix",
+        project.to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(dir.read_dir().unwrap().count(), 2);
+    for filename in ["net-canfd-front.dbc", "net-canfd-rear.dbc"] {
+        let text = fs::read_to_string(dir.join(filename)).unwrap();
+        check_dbc(&text);
+        assert_eq!(
+            text,
+            fs::read_to_string(golden_dir().join(filename)).unwrap()
+        );
+    }
+}
+
+fn check_ldf(text: &str) {
+    let mut stack = vec![];
+    let mut frames = BTreeMap::new();
+    let mut signals = BTreeMap::new();
+    let mut slots = 0;
+    assert!(text.starts_with("LIN_description_file;"));
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let parts = line
+            .trim_end_matches(';')
+            .split([' ', ':', ','])
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        if line.ends_with('{') {
+            if stack.first() == Some(&"Frames") {
+                assert!(parts[1].parse::<u8>().unwrap() <= 59);
+                let bytes = parts[3].parse::<usize>().unwrap();
+                assert!((1..=8).contains(&bytes));
+                assert!(frames.insert(parts[0], bytes).is_none());
+            }
+            stack.push(parts[0]);
+        } else if line == "}" {
+            stack.pop().unwrap();
+        } else {
+            assert!(line.ends_with(';'));
+            match stack.first().copied() {
+                Some("Signals") => {
+                    assert!(parts.len() >= 5);
+                    signals.insert(parts[0], parts[1].parse::<usize>().unwrap());
+                }
+                Some("Frames") => assert!(
+                    parts[1].parse::<usize>().unwrap() + signals[parts[0]] <= 8 * frames[stack[1]]
+                ),
+                Some("Schedule_tables") => {
+                    assert!(frames.contains_key(parts[0]));
+                    assert_eq!(parts[1], "delay");
+                    assert!(parts[2].parse::<f64>().unwrap() > 0.);
+                    assert_eq!(parts[3], "ms");
+                    slots += 1;
+                }
+                Some("Signal_representation") => assert!(signals.contains_key(parts[1])),
+                _ => {}
+            }
+        }
+    }
+    assert!(stack.is_empty() && slots > 0);
+}
+
+#[test]
+fn export_lin_schedule() {
+    for (project, network) in [
+        (Some(golden_dir().join("matrix-fixture")), "net-lin"),
+        (example3_dir(), "net-lin-latch"),
+    ] {
+        let Some(project) = project else { continue };
+        let out = run_cli(&[
+            "export-matrix",
+            project.to_str().unwrap(),
+            "--format",
+            "ldf",
+            "--network",
+            network,
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        check_ldf(&text);
+        if network == "net-lin-latch" {
+            assert_eq!(text, include_str!("golden/net-lin-latch.ldf"));
+        } else {
+            assert!(text.contains("frame_latch delay 20 ms;"));
+        }
+    }
+}
+
+#[test]
+fn export_pages_bus_manifest() {
+    let dir = TempDir::new().unwrap();
+    let out = run_cli(&[
+        "build-pages",
+        golden_dir().join("matrix-fixture").to_str().unwrap(),
+        "--out",
+        dir.path().to_str().unwrap(),
+    ]);
+    assert!(out.status.success());
+    let json: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("model.json")).unwrap()).unwrap();
+    assert_eq!(
+        json["matrix_exports"]["buses"],
+        serde_json::json!(["exports/net-canfd.dbc", "exports/net-lin.ldf"])
+    );
+    check_dbc(&fs::read_to_string(dir.path().join("exports/net-canfd.dbc")).unwrap());
+    check_ldf(&fs::read_to_string(dir.path().join("exports/net-lin.ldf")).unwrap());
+}
+
+#[test]
+fn export_dbc_keeps_distinct_slug_ids_after_normalization() {
+    let dir = TempDir::new().unwrap();
+    copy_tree(&golden_dir().join("matrix-fixture"), dir.path());
+    let file = dir.path().join("communication/matrix.yaml");
+    let yaml = fs::read_to_string(&file).unwrap().replace(
+        "  - id: frame-latch",
+        "  - id: frame_radar
+    name: Second Radar
+    network: net-canfd
+    pdu: pdu-radar
+    can_id: 0x101
+    id_format: extended
+    fd: true
+    brs: false
+    length_bytes: 8
+    send_type: event
+    transmitter: node_ccu
+  - id: frame-latch",
+    );
+    fs::write(
+        dir.path().join("physical/nodes/extra.yaml"),
+        "nodes: [{id: node_ccu, name: Extra, kind: ecu, domain: domain-platform}]",
+    ).unwrap();
+    fs::write(file, yaml).unwrap();
+    let out = run_cli(&[
+        "export-matrix",
+        dir.path().to_str().unwrap(),
+        "--format",
+        "dbc",
+        "--network",
+        "net-canfd",
+    ]);
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("BO_ 2147483905 frame_radar_2: 8 node_ccu_2"),
+        "{text}"
+    );
+    assert!(text.contains("BA_ \"VFrameFormat\" BO_ 2147483905 15;"));
+}
+
+#[test]
+fn export_single_matching_bus_to_named_file_and_reject_wrong_protocol() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join("custom.ldf");
+    let project = golden_dir().join("matrix-fixture");
+    let args = [
+        "export-matrix",
+        project.to_str().unwrap(),
+        "--format",
+        "ldf",
+        "--out",
+        target.to_str().unwrap(),
+    ];
+    assert!(run_cli(&args).status.success());
+    let saved = fs::read_to_string(&target).unwrap();
+    check_ldf(&saved);
+    let mut invalid = args.to_vec();
+    invalid.extend(["--network", "net-canfd"]);
+    assert!(!run_cli(&invalid).status.success());
+    assert_eq!(fs::read_to_string(target).unwrap(), saved);
+}

@@ -1394,7 +1394,7 @@ fn xlsx_reprogramming_budget_cells_are_numeric_and_xml_escaping_is_xml10_safe() 
         derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
     matrix.can_rows[0].frame_name = "\tRadar\u{FFFE}\u{FFFF}\nFrame".to_string();
     let rendered =
-        arction_core::matrix::render_communication_matrix(&matrix, MatrixExportFormat::Xlsx);
+        arction_core::matrix::render_communication_matrix(&matrix, MatrixExportFormat::Xlsx).unwrap();
     let custom_entries = read_zip_entries(&rendered);
     let sheet1 = std::str::from_utf8(&custom_entries["xl/worksheets/sheet1.xml"]).unwrap();
     assert!(!sheet1.contains('\u{FFFE}'), "XML 1.0 must strip U+FFFE");
@@ -1421,7 +1421,7 @@ fn html_export_escapes_xss_metacharacters_and_labels_socket_rows_accurately() {
     let html = String::from_utf8(arction_core::matrix::render_communication_matrix(
         &matrix,
         MatrixExportFormat::Html,
-    ))
+    ).unwrap())
     .unwrap();
 
     assert!(

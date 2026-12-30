@@ -1052,3 +1052,73 @@ fn rendered_entity_yaml_omits_nested_structs_whose_fields_are_all_none() {
         "all-None nested compute_capacity should be omitted from YAML, got:\n{nodes_yaml}"
     );
 }
+
+#[test]
+fn minimal_shares_compute_capacity_between_local_functions() {
+    let target = TempDir::new().unwrap();
+    let node = |id: &str, cores| Node {
+        id: id.into(),
+        name: id.into(),
+        kind: NodeKind::Ecu,
+        parent_node: None,
+        domain: Some("domain-platform".into()),
+        owner: None,
+        voltage_v: Some(12.0),
+        power_draw: BTreeMap::new(),
+        compute_capacity: Some(ComputeResources {
+            cpu_cores: Some(cores),
+            ..Default::default()
+        }),
+        partitions: vec![],
+        ports: vec![],
+        diagnostics: None,
+        description: None,
+    };
+    let req = InitProjectRequest {
+        target_dir: target.path().into(),
+        template: InitTemplate::Minimal,
+        nodes: Some(vec![node("node-primary", 1.0), node("node-secondary", 2.0)]),
+        budgets: Some(BudgetConfig {
+            compute: ThresholdConfig {
+                warning_pct: Some(30.0),
+                error_pct: Some(40.0),
+            },
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let preview = preview_init_project(&req).unwrap();
+    assert!(preview.can_create, "{:?}", preview.problems);
+    init_project(&req).unwrap();
+    let report = check_project(target.path());
+    assert_eq!(report.summary.errors, 0);
+    assert!(!report
+        .problems
+        .iter()
+        .any(|p| p.code.starts_with("compute_")));
+}
+
+#[test]
+fn existing_communication_yaml_blocks_creation_without_writes() {
+    for rel in ["communication/notes.yaml", "communication/subdir/notes.yml"] {
+        let target = TempDir::new().unwrap();
+        let file = target.path().join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"notes: []\n").unwrap();
+        let req = InitProjectRequest {
+            target_dir: target.path().into(),
+            ..Default::default()
+        };
+        let preview = preview_init_project(&req).unwrap();
+        assert!(!preview.can_create, "{rel}");
+        assert!(preview.conflicts.iter().any(|c| c.path == rel));
+        assert!(matches!(
+            init_project(&req),
+            Err(InitProjectError::PathConflicts(_))
+        ));
+        for planned in preview.planned_files {
+            assert!(!target.path().join(planned).exists());
+        }
+        assert_eq!(fs::read(file).unwrap(), b"notes: []\n");
+    }
+}

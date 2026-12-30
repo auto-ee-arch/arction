@@ -281,6 +281,10 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
 
       // Setup Guide auto-opens with 1 / 8 complete (Governance only; Zero Errors requires non-empty model)
       const guide = page.getByTestId("setup-guide");
+      const waitForGuideProgress = (completed: number) =>
+        guide.getByTestId("setup-guide-progress")
+          .filter({ hasText: `${completed} / 8` })
+          .waitFor();
       await guide.waitFor();
       expect(
         await guide.getByTestId("setup-guide-progress").textContent(),
@@ -355,11 +359,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/cpu_cores/i, "8", "fill"],
         [/ram_mb/i, "8192", "fill"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("3 / 8"),
-      );
+      await waitForGuideProgress(3);
 
       await page.getByTestId("rf-node-node-hpc").waitFor();
       expect(await page.getByRole("checkbox", { name: "Show unconnected nodes (1)" }).isChecked()).toBe(false);
@@ -408,11 +408,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["Network", "net-canfd-front", "select"],
         ["Domain", "domain-adas", "select"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("4 / 8"),
-      );
+      await waitForGuideProgress(4);
 
       // Step 4 (Power): PowerRail then PowerChannel via Setup Guide
       await guide.getByTestId("setup-step-power").click();
@@ -441,11 +437,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
       await chDialog.getByLabel("Domain", { exact: true }).selectOption("domain-adas");
       await chDialog.getByRole("button", { name: "Create", exact: true }).click();
       await chDialog.waitFor({ state: "detached" });
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("5 / 8"),
-      );
+      await waitForGuideProgress(5);
 
       // Step 5 (Logical): 2 LogicalFunctions (Step 5 keeps + LogicalFunction primary while < 2 exist) + 1 Interface
       await guide.getByTestId("setup-step-logical").click();
@@ -484,11 +476,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         [/peak_mbps/i, "20", "fill"],
         ["Domain", "domain-adas", "select"],
       ]);
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("6 / 8"),
-      );
+      await waitForGuideProgress(6);
 
       // Step 6 (Allocations): keep both functions local to the HPC via Setup Guide & toolbar
       await guide.getByTestId("setup-step-allocations").click();
@@ -511,11 +499,7 @@ describe("Arction Desktop Initialization Wizard, Full Entity Creation, and Live 
         ["Domain", "domain-adas", "select"],
       ]);
 
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-testid="setup-guide-progress"]')
-          ?.textContent?.includes("8 / 8"),
-      );
+      await waitForGuideProgress(8);
 
       // Step 8 (Zero Errors): collapse Details dock, click Milestone 8 -> reopens Details dock & reveals Problems in Budget
       const detailsBtn = page.getByRole("button", { name: "Details", exact: true });

@@ -1,7 +1,7 @@
 import type { LayoutSession } from "./BitLayoutModal";
 import { packingDraft } from "./PackingFields";
 import { formatBandwidthLimit, supportsV2Packing } from "@arction/ui";
-import { planRoute } from "./routePlanner";
+import { isRouteDraftValid } from "./routePlanner";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type {
   ComputePartition,
@@ -117,7 +117,7 @@ function asValues(item: object, version?: number, kind?: SearchableEntityKind): 
       } else if (kind === "Node" && key === "diagnostics" && typeof value === "object") {
         values[key] = encodeNodeDiagnostics(value as NodeDiagnostics);
       }
-      else if (key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
+      else if (key === "frer" || key === "redundant_paths" || key === "tsn_stream" || key === "ethernet" || key === "can_fd" || key === "slots") values[key] = JSON.stringify(value);
       else if (Array.isArray(value)) values[prefix + key] = value.join(", ");
       else if (typeof value === "object") visit(value, prefix + key + ".");
       else values[prefix + key] = String(value);
@@ -345,7 +345,7 @@ export function EntityAuthoringForm({
 
   const pdu = kind === "PDU" ? model.model.pdus?.find(p => p.id === entityId) : undefined;
   const invalidDraft = fields.some(f => f.error) ||
-    (kind === "InterfaceRoute" && !planRoute(model.model, values).valid);
+    (kind === "InterfaceRoute" && !isRouteDraftValid(model.model, values));
   const submitDraft = async () => {
     if (busy || invalidDraft) return;
     clearMessages();

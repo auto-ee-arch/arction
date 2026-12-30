@@ -1,4 +1,4 @@
-import { vlanLinkSets, type PagesModelBundle } from "@arction/ui";
+import { isEthernetNetwork, vlanLinkSets, type PagesModelBundle } from "@arction/ui";
 
 type Model = PagesModelBundle["model"];
 type Draft = Record<string, string>;
@@ -115,7 +115,53 @@ function reachableFrom(graph: Map<string, Step[]>, goal: string, blocked: Set<st
   return reachable;
 }
 
-export function planRoute(m: Model, draft: Draft) {
+// Match core's effective Network first, then fall back to point-to-point port technology.
+export function ethernetTopology(model: Model): Model {
+  const networks = model.networks.filter(isEthernetNetwork);
+  const ids = new Set(networks.map(n => n.id));
+  const ports = new Map(model.nodes.map(n => [n.id, new Map(n.ports?.map(p => [p.id, p]))]));
+  const links = model.links.filter(link => {
+    const from = ports.get(link.from_node)?.get(link.from_port ?? "");
+    const to = ports.get(link.to_node ?? "")?.get(link.to_port ?? "");
+    const network = link.network ?? from?.ethernet?.vlan_network ?? to?.ethernet?.vlan_network;
+    return network ? ids.has(network) : !!link.ethernet ||
+      [from, to].some(p => p?.ethernet || /ethernet|^eth$/i.test(p?.technology ?? ""));
+  });
+  return { ...model, networks, links };
+}
+
+export function parseRedundantPaths(raw?: string): string[][] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function commonMemberNodes(model: Model, draft: Draft) {
+  const { producer, targets } = endpoints(model, draft.interface);
+  if (!producer.node) return [];
+  const graph = adjacency(ethernetTopology(model));
+  const primary = (draft.path ?? "").split(",").map(id => id.trim()).filter(Boolean);
+  const copies = parseRedundantPaths(draft.redundant_paths);
+  const members = [primary, ...copies].map(hops => {
+    const member = walk(graph, producer.node!, hops);
+    if (!member) return new Set<string>();
+    // A standalone Network hop implicitly includes the consumer attachment.
+    if (hops.length === 1 && targets.length === 1 && member.at === hops[0] &&
+        graph.get(member.at)?.some(step => step.to === targets[0])) {
+      member.seen.add(targets[0]);
+    }
+    return member.seen;
+  });
+  const nodes = new Map(model.nodes.map(node => [node.id, node]));
+  return [...members[0]].filter(id => nodes.has(id) && members.every(path => path.has(id)))
+    .map(id => nodes.get(id)!);
+}
+
+export function planRoute(m: Model, draft: Draft, otherMembers: string[][] = []) {
   const info = endpoints(m, draft.interface);
   const { producer, targets, group } = info;
   const graph = adjacency(m);
@@ -128,16 +174,39 @@ export function planRoute(m: Model, draft: Draft) {
   const busLinks = (net: string) => [start, ...targets].map(n => taps(n, net)[0].id);
   for (const route of m.interface_routes) {
     if (route.interface !== draft.interface || route.id === draft.id) continue;
+    let routeTarget: string | undefined;
+    let routeMatched = false;
     if (route.path.length === 1 && shared(route.path[0])) {
       targets.forEach(t => covered.add(t));
       busLinks(route.path[0]).forEach(id => pinned.add(id));
+      routeMatched = true;
     } else {
       const routeWalk = walk(graph, start, route.path);
       if (routeWalk && targets.includes(routeWalk.at)) {
         covered.add(routeWalk.at);
         routeWalk.used.forEach(id => pinned.add(id));
+        routeTarget = routeWalk.at;
+        routeMatched = true;
       }
     }
+    if (routeMatched) {
+      for (const replica of route.redundant_paths ?? []) {
+        if (replica.length === 1 && shared(replica[0])) {
+          if (targets.length === 1) busLinks(replica[0]).forEach(id => pinned.add(id));
+        } else {
+          const replicaWalk = walk(graph, start, replica);
+          if (replicaWalk && (routeTarget ? replicaWalk.at === routeTarget : targets.length === 1 && replicaWalk.at === targets[0])) {
+            replicaWalk.used.forEach(id => pinned.add(id));
+          }
+        }
+      }
+    }
+  }
+
+  // Every copy uses the same VLAN, including implicit Network attachments.
+  for (const path of otherMembers) {
+    const links = path.length === 1 && shared(path[0]) ? busLinks(path[0]) : walk(graph, start, path)?.used;
+    links?.forEach(id => pinned.add(id));
   }
 
   const hops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);
@@ -193,6 +262,22 @@ export function planRoute(m: Model, draft: Draft) {
     }
   }
   return { ...info, target, covered, duplicate, allConsumers, vlanBlocked, valid, paths, candidates };
+}
+
+export function isRouteDraftValid(m: Model, draft: Draft): boolean {
+  const copies = parseRedundantPaths(draft.redundant_paths);
+  if (!copies.length) return planRoute(m, draft).valid;
+  const topology = ethernetTopology(m);
+  const primaryHops = (draft.path ?? "").split(",").map(s => s.trim()).filter(Boolean);
+  const primary = planRoute(topology, draft, copies);
+  if (!primary.valid || (primary.allConsumers && primary.targets.length > 1)) return false;
+  return copies.every((hops, i) =>
+    planRoute(
+      topology,
+      { ...draft, target: primary.target, path: hops.join(", ") },
+      [primaryHops, ...copies.filter((_, j) => i !== j)],
+    ).valid,
+  );
 }
 
 export function prefillRoute(m: Model, id: string, target = "", routeId = "") {

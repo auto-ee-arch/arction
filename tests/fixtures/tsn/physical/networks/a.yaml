@@ -1,0 +1,12 @@
+networks:
+  - id: net-a
+    name: Backbone
+    domain: domain-a
+    technology: ethernet
+    max_bandwidth_mbps: 1000
+    ethernet:
+      gptp: {domain: 1, grandmaster_node: node-a} # backbone clock
+links:
+  - {id: link-a, name: A, domain: domain-a, from_node: node-a, from_port: a, to_node: node-s, to_port: x, max_bandwidth_mbps: 100}
+  - {id: link-b, name: B, domain: domain-a, from_node: node-b, from_port: b, to_node: node-s, to_port: y, max_bandwidth_mbps: 100}
+  - {id: link-c, name: C, domain: domain-a, from_node: node-a, from_port: c, to_node: node-b, to_port: d, max_bandwidth_mbps: 100}

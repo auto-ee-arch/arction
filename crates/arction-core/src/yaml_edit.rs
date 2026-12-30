@@ -7,6 +7,8 @@ use crate::yaml_cst::{
 };
 use serde_yaml_ng::Value;
 
+mod tsn;
+
 pub(crate) fn detect_line_ending(src: &str) -> &'static str {
     if src.contains("\r\n") {
         "\r\n"
@@ -816,6 +818,24 @@ fn replace_entry_value(
     value: &Value,
     eol: &str,
 ) -> Result<String, String> {
+    if matches!(entry.key.as_str(), "gates" | "cbs" | "redundant_paths") && !entry.has_inline_value {
+        if let Value::Sequence(items) = value {
+            if let Some(updated) = tsn::edit_rows(src, lines, entry, items)? {
+                return Ok(updated);
+            }
+        }
+    }
+    if entry.is_flow_value
+        && (matches!(
+            entry.key.as_str(),
+            "tsn" | "qbv" | "gates" | "cbs" | "redundant_paths" | "frer" | "sequence_recovery"
+        ) || (entry.key == "ethernet" && value.get("tsn").is_some()))
+    {
+        let start = lines[entry.key_line_idx].start + entry.colon_byte_in_line + 1;
+        if let Some(updated) = tsn::edit_flow(src, start..lines[entry.end_line_idx].end, value) {
+            return Ok(updated);
+        }
+    }
     let key_line = &lines[entry.key_line_idx];
     let raw_prefix = &key_line.content[..=entry.colon_byte_in_line];
     let rest_on_key_line = &key_line.content[entry.colon_byte_in_line + 1..];

@@ -184,6 +184,24 @@
         "ethernet": {
           "additionalProperties": false,
           "properties": {
+            "gptp": {
+              "additionalProperties": false,
+              "properties": {
+                "domain": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "grandmaster_node": {
+                  "$ref": "#/definitions/SlugId"
+                }
+              },
+              "required": [
+                "domain",
+                "grandmaster_node"
+              ],
+              "type": "object"
+            },
             "queues": {
               "items": {
                 "additionalProperties": false,

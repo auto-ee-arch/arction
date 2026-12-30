@@ -65,6 +65,7 @@ async function withServedPagesSite(
     tmpPrefix: string;
     sourceProjectDir: string;
     layoutYaml: string;
+    prepare?: (project: string) => void;
   },
   run: (ctx: ServedSiteContext) => Promise<void>,
 ): Promise<void> {
@@ -80,6 +81,7 @@ async function withServedPagesSite(
       filter: (src) => !src.includes(`${path.sep}.git`),
     });
 
+    options.prepare?.(projectCopy);
     const layoutDir = path.join(projectCopy, ".arction/views");
     fs.mkdirSync(layoutDir, { recursive: true });
     fs.writeFileSync(path.join(layoutDir, "communication.layout.yaml"), options.layoutYaml);
@@ -134,6 +136,163 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await browser?.close();
   });
 
+  it("toggles the read-only TSN overlay with gPTP, shaping and distinct FRER members", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-", layoutYaml: "view: communication\nnodes: {}\n",
+    }, async ({page, outboundRequests, pageErrors}) => {
+      page.setDefaultTimeout(4000);
+      const toggle = page.getByRole("button", {name: "TSN", exact: true});
+      expect(await toggle.count()).toBe(1);
+      expect(await toggle.getAttribute("aria-pressed")).toBe("false");
+      await toggle.click();
+      const sender = page.getByTestId("rf-node-node-a");
+      for (const text of ["GM · 1", "master", "Qbv", "Qav"]) expect(await sender.textContent()).toContain(text);
+      expect(await page.getByTestId("rf-node-node-b").textContent()).toContain("slave");
+      const legend = page.getByTestId("tsn-legend");
+      for (const text of ["gPTP", "FRER", "video", "node-a", "node-b"]) expect(await legend.textContent()).toContain(text);
+      const dash = (id:string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => getComputedStyle(el).strokeDasharray);
+      expect(await dash("link-a")).not.toBe(await dash("link-c"));
+      await toggle.click();
+      expect(await legend.count()).toBe(0);
+      expect(await sender.textContent()).not.toContain("Qbv");
+      expect(await page.getByTestId("entity-authoring-form").count()).toBe(0);
+      expect(outboundRequests).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
+  it("shows implicit attachment Links and shared endpoints on the TSN overlay", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-bus-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const network = path.join(project, "physical/networks/a.yaml");
+        fs.writeFileSync(network, fs.readFileSync(network, "utf8")
+          .replace(/to_node: node-s, to_port: [xy]/g, "network: net-a"));
+        const nodes = path.join(project, "physical/nodes/a.yaml");
+        fs.writeFileSync(nodes, fs.readFileSync(nodes, "utf8")
+          .replace(/ {2}- id: node-s[\s\S]*? {2}- id: node-b/, "  - id: node-b"));
+        const routes = path.join(project, "allocations/a.yaml");
+        fs.writeFileSync(routes, fs.readFileSync(routes, "utf8").replace("[link-a, link-b]", "[net-a, link-b]"));
+      },
+    }, async ({page,compiled}) => {
+      expect(compiled.summary.errors).toBe(0);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.getByText(/FRER/).locator("..").textContent()).toContain("node-a");
+      expect(await legend.textContent()).toContain("node-b");
+      expect(await legend.getByText("Path 1").getAttribute("title")).toBe("link-a → link-b");
+    });
+  });
+  it("isolates TSN routes with opposite primary and replica Link styles", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-multi-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const logical = path.join(project, "logical/a.yaml");
+        const data = fs.readFileSync(logical, "utf8");
+        fs.appendFileSync(logical, data.slice(data.indexOf("  - id: if-a"))
+          .replace("if-a", "if-b").replace("Video", "Preview").replace("video", "preview"));
+        const routes = path.join(project, "allocations/a.yaml");
+        const text = fs.readFileSync(routes, "utf8");
+        const first = text.slice(text.indexOf("  - id: route-a"));
+        const second = first.replace("route-a", "route-b").replace("if-a", "if-b")
+          .replace("[link-a, link-b]", "[link-c]").replace("[[link-c]]", "[[link-a, link-b]]");
+        const configured = first.replace("    shared_points:", [
+          "    frer:",
+          "      replication_node: node-a",
+          "      elimination_node: node-b",
+          "      max_differential_delay_us: 2000",
+          "      sequence_recovery: {algorithm: vector, history_length: 64, reset_timeout_ms: 100}",
+          "    shared_points:",
+        ].join("\n"));
+        fs.writeFileSync(routes, text.replace(first, second + configured));
+      },
+    }, async ({page,compiled}) => {
+      expect(compiled.summary.errors).toBe(0);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      const selector = page.getByLabel("FRER route");
+      expect(await selector.count()).toBe(1);
+      expect(await selector.inputValue()).toBe("route-a");
+      const sender = page.getByTestId("rf-node-node-a");
+      const receiver = page.getByTestId("rf-node-node-b");
+      expect(await sender.textContent()).toContain("Replicate");
+      expect(await receiver.textContent()).toContain("Eliminate");
+      const recovery = page.getByTestId("tsn-legend");
+      for (const label of ["node-a → node-b", "Δ ≤ 2000 µs", "Vector", "History 64", "Reset 100 ms"]) {
+        expect(await recovery.textContent()).toContain(label);
+      }
+      const dash = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => getComputedStyle(el).strokeDasharray);
+      expect(await dash("link-a")).toBe("none");
+      expect(await dash("link-c")).not.toBe("none");
+      await selector.selectOption("route-b");
+      expect(await sender.textContent()).not.toContain("Replicate");
+      expect(await receiver.textContent()).not.toContain("Eliminate");
+      expect(await recovery.textContent()).not.toContain("Reset 100 ms");
+      expect(await dash("link-c")).toBe("none");
+      expect(await dash("link-a")).not.toBe("none");
+      expect(await page.getByTestId("tsn-legend").textContent()).toContain("FRER · preview");
+    });
+  });
+  it("marks a Core-rejected FRER replica as Unresolved and matches Problems", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: path.join(workspaceRoot, "tests/fixtures/tsn"),
+      tmpPrefix: "arction-tsn-unresolved-", layoutYaml: "view: communication\nnodes: {}\n",
+      prepare(project) {
+        const routes = path.join(project, "allocations/a.yaml");
+        fs.writeFileSync(
+          routes,
+          fs.readFileSync(routes, "utf8")
+            .replace("[link-a, link-b] # primary", "[link-c]")
+            .replace("[[link-c]]", "[[link-a]]"),
+        );
+      },
+    }, async ({ page, compiled, pageErrors }) => {
+      expect(compiled.summary.errors).toBeGreaterThan(0);
+      expect(await page.getByTestId("problems-section").textContent()).toContain("invalid_redundant_path");
+      await page.getByRole("button", { name: "TSN", exact: true }).click();
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.textContent()).toContain("Path 1");
+      expect(await legend.textContent()).toContain("Path 2 · Unresolved");
+      expect(await legend.textContent()).not.toContain("Shared ·");
+      expect(await page.getByTestId("rf-node-node-a").textContent()).not.toContain("Shared");
+      const edgeStyle = (id: string) =>
+        page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`).evaluate((el) => {
+          const style = getComputedStyle(el);
+          return { stroke: style.stroke, dash: style.strokeDasharray };
+        });
+      const primary = await edgeStyle("link-c");
+      const rejected = await edgeStyle("link-a");
+      expect(primary.stroke).toBe("rgb(41, 211, 189)");
+      expect(rejected.stroke).not.toBe("rgb(223, 130, 250)");
+      expect(rejected.dash).toBe("none");
+      expect(pageErrors).toEqual([]);
+    });
+  });
+  const example3 = process.env.ARCTION_EXAMPLE3_DIR;
+  it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
+    await withServedPagesSite({
+      browser, cliBin, sourceProjectDir: example3!,
+      tmpPrefix: "arction-tsn-zcu-", layoutYaml: "view: communication\nnodes: {}\n",
+    }, async ({page, compiled, pageErrors}) => {
+      expect(compiled.summary.errors).toBe(0);
+      expect(compiled.model.nodes.some(n => n.id === "node-frer-switch")).toBe(false);
+      await page.getByRole("button", {name: "TSN", exact: true}).click();
+      expect(await page.getByTestId("rf-node-node-zcu-front").textContent()).toContain("Replicate");
+      expect(await page.getByTestId("rf-node-node-zcu-rear").textContent()).toContain("Eliminate");
+      const legend = page.getByTestId("tsn-legend");
+      expect(await legend.textContent()).toContain("node-zcu-front → node-zcu-rear");
+      const line = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
+        .evaluate(el => ({ style: getComputedStyle(el).strokeDasharray, path: el.getAttribute("d") }));
+      const a = await line("link-zcu-cb-a");
+      const b = await line("link-zcu-cb-b");
+      expect(a.style).not.toBe(b.style);
+      expect(a.path).not.toBe(b.path);
+      expect(pageErrors).toEqual([]);
+    });
+  });
   it("shows nested DataElements and inherited PDU ownership in a read-only v2 site", async () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: zonalVehicle, tmpPrefix: "arction-pdu-",

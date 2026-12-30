@@ -1,4 +1,4 @@
-import { planRoute } from "./routePlanner";
+import { ethernetTopology, parseRedundantPaths, planRoute } from "./routePlanner";
 import { useMemo, useState } from "react";
 import type { PagesModelBundle } from "@arction/ui";
 import { FieldHeader, parseList } from "./authoringFields";
@@ -196,7 +196,7 @@ export function RoutePathBuilder({
   required = true,
   onChange,
 }: RoutePathBuilderProps) {
-  const plan = planRoute(model.model, draft);
+  const plan = planRoute(model.model, draft, parseRedundantPaths(draft.redundant_paths));
   const blocked = busy || plan.group !== "cross" || plan.duplicate;
   const hops = useMemo(() => parseList(value), [value]);
   const emit = (nextHops: string[]) => onChange(nextHops.join(", "));
@@ -325,5 +325,56 @@ export function DiagnosticRoutePathBuilder({
       />
       {hint && <small className="arction-muted">{hint}</small>}
     </div>
+  );
+}
+
+export function RedundantPaths({
+  draft,
+  model,
+  value,
+  busy,
+  onChange,
+}: Pick<RoutePathBuilderProps, "draft" | "model" | "value" | "busy" | "onChange">) {
+  const paths: string[][] = JSON.parse(value || "[]");
+  const topology = useMemo(() => ethernetTopology(model.model), [model.model]);
+  const primary = planRoute(topology, draft);
+  const emit = (next: string[][]) => onChange(next.length ? JSON.stringify(next) : "");
+  return (
+    <section className="arction-route-builder" data-yaml-key="redundant_paths">
+      <strong>802.1CB FRER</strong>
+      <p>The primary path is member 1. Declare all shared Nodes and Links, including endpoints.</p>
+      {paths.map((hops, i) => {
+        const plan = planRoute(topology, { ...draft, target: primary.target, path: hops.join(", ") },
+          [parseList(draft.path ?? ""), ...paths.filter((_, j) => i !== j)]);
+        return (
+          <fieldset key={i} className="arction-subitems" disabled={busy}>
+            <legend>Redundant Path {i + 2}</legend>
+            <OrderedHopsEditor
+              model={model}
+              hops={hops}
+              candidates={plan.candidates}
+              blocked={!!busy || !primary.valid || (primary.allConsumers && primary.targets.length > 1)}
+              onEmit={(next) => emit(paths.map((path, j) => (i === j ? next : path)))}
+            />
+            <button
+              type="button"
+              className="arction-desktop-btn arction-desktop-btn--secondary"
+              onClick={() => emit(paths.filter((_, j) => i !== j))}
+            >
+              Remove Redundant Path
+            </button>
+            {!plan.valid && <p role="alert">Select an Ethernet path to {primary.target} on the same VLAN.</p>}
+          </fieldset>
+        );
+      })}
+      <button
+        type="button"
+        className="arction-desktop-btn arction-desktop-btn--secondary"
+        disabled={busy}
+        onClick={() => emit([...paths, []])}
+      >
+        Add Redundant Path
+      </button>
+    </section>
   );
 }

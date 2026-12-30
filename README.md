@@ -261,6 +261,69 @@ diagnostic_routes:
 - **Reprogramming Budget & `Diagnostic Paths` overlay**: Configure project-level transfer `efficiency` (default `0.5`, in `(0, 1]`) and `warning_pct` / `error_pct` thresholds (default `80%` / `100%`) under `budgets.reprogramming` in `arction.yaml` (`schema_version: 2`, with configurable `reprogramming_budget_warning` and `reprogramming_budget_exceeded` rule severities). `arction-core` computes each target **Node**'s estimated reprogramming time as `image_mb × 8 ÷ (nominal path bottleneck capacity × efficiency)` (using nominal Link/Network capacity without subtracting driving-state load and with zero leakage into network bandwidth **Budgets**), reports `Reprogramming Budget` in `arction-cli check` (human & JSON), `build-pages` `model.json`, `arction-cli diff` / `pr-review.yml`, and Desktop **Local Impact Preview**, and displays a dedicated **Reprogramming Budget** section in the **Budget** Dashboard (strictly separate from **Problems**). On **Communication Topology** (both Desktop and Pages), toggle **Diagnostic Paths** to highlight Testers, `gateway`/`edge` translation **Nodes**, targets, and resolved/explicit `DiagnosticRoute` paths with click-to-trace focus and consistent status colors across canvas, Inspector, and dashboard.
 - **Semantic diff, Impacted Teams, Matrix & Desktop authoring**: `arction-cli diff` and Desktop **Local Impact Preview** surface changes to `Node.diagnostics{}` and `DiagnosticRoutes` alongside before → after **Reprogramming Budget** deltas and status transitions, and report impacted Tester, downstream target, route, and CAN-bus **Teams**. Open **Communication Matrix → Diagnostics** (in Pages or Desktop) to inspect target **Nodes**, **Diagnostic Role**, DoIP logical addresses & routing activation, derived UDS CAN-TP rows, UDS capability summaries, and resolved Tester→target paths—filterable by **Network**, **Domain**, and **Team**, with row clicks jumping to the Inspector and YAML. In Desktop, edit `Node.diagnostics{}` (including `reprogramming.image_mb` and `reprogramming.max_time_min`) inside the Node Inspector, click **Settings…** in the **Reprogramming Budget** dashboard section to edit `arction.yaml` reprogramming `efficiency`/thresholds, or click **+ Add DiagnosticRoute** in the Matrix toolbar—all with live validation hints and comment-preserving minimal-diff YAML write-back.
 
+### Time-Sensitive Networking (schema v2)
+
+Open **Communication Topology → TSN** in Desktop or Pages to see gPTP domains, grandmasters (GM), port roles and Qbv/Qav indicators. Solid and dashed lines distinguish FRER members. Shared links are orange. When several routes share wiring, use **FRER route** to inspect one stream at a time. The legend flags undeclared shared points. Hover over a path label to see its ordered Links, including implicit Network attachments. In Desktop, select a Problem and choose **View in YAML** to inspect its source.
+
+The [small TSN project](tests/fixtures/tsn) is a complete example. Use the same fields in Desktop or YAML.
+
+| Desktop editor | Declaration |
+| --- | --- |
+| Ethernet Network | Select a **Grandmaster Node** and a gPTP domain number (0–255) under `ethernet.gptp`. |
+| Node → Manage Ports | Set `ethernet.gptp_role` on attached ports. Grandmaster ports use `master`. A peer can be `slave` or `passive`. Edit gates and credit reservations under `ethernet.tsn`. |
+| Interface | Enter a **TSN Stream ID** and traffic class (0–7) under `tsn_stream`. Clear the ID to remove the stream. |
+| InterfaceRoute | Keep the primary `path`, add ordered replica paths in `redundant_paths`, then list the shared Node and Link IDs in `shared_points`, including common endpoints. |
+
+For example, the following Ethernet port participates in a gPTP domain and shapes two traffic classes.
+
+```yaml
+id: eth0
+technology: ethernet
+max_bandwidth_mbps: 1000
+ethernet:
+  vlan_network: net-a
+  gptp_role: master
+  tsn:
+    qbv:
+      cycle_us: 1000
+      gates:
+        - {queue: 6, open_us: 0, close_us: 200}
+        - {queue: 2, open_us: 200, close_us: 500}
+    cbs:
+      - {queue: 2, idle_slope_pct: 10}
+```
+
+- **gPTP** requires a directed clock path from the grandmaster to each active Node in the Network. Each downstream Node has one upstream slave port and may serve other Nodes through master ports. Passive ports do not forward the clock.
+- **Qbv** windows are half-open intervals within a positive cycle. Adjacent windows can touch. For each path, matching egress cycles must divide the longest matching cycle and, when `rate_hz` is available, the stream period.
+- **Qav** reserves a percentage of the port rate per queue. The sum must fit both 100% and the bound Link capacity. A 10% reservation on this port consumes 100 Mbps. Missing port rates fall back to Link capacity.
+- **Latency** is checked independently for each member against `max_latency_ms`. Inferred routes use the same VLAN-compatible path as the Network Budget. The estimate adds one matching Qbv cycle per egress and, where payload size and positive Link capacity are known, `8 × payload_bytes / capacity_mbps` microseconds per Link. These static checks do not synthesize schedules or guarantee a response time under load.
+- **802.1CB FRER** members must connect the same producer and consumer over acyclic Ethernet paths. Desktop filters replica hops to Ethernet paths that can still reach the selected consumer on a common VLAN. The Network Budget counts the stream once per distinct traversed resource. Replicas ending at a different Node report a Problem and add no load. Run `arction-cli check tests/fixtures/tsn` to validate the example.
+
+#### Configuring the FRER protection segment
+
+On a schema v2 **InterfaceRoute**, add at least one **Redundant Path**, then select **Enable FRER recovery**. Choose two Nodes common to every member in producer-to-consumer order. Desktop writes the optional `frer` block below. Existing routes without this block keep their previous path and shared-point checks.
+
+```yaml
+frer:
+  replication_node: node-zcu-front
+  elimination_node: node-zcu-rear
+  max_differential_delay_us: 2000
+  sequence_recovery:
+    algorithm: vector
+    history_length: 64
+    reset_timeout_ms: 100
+```
+
+All six values are required when the block is present. Every member still describes an end-to-end path. Its Links before replication and after elimination must match across members. The protected segments must differ. Include every shared Node and Link in `shared_points`, including the two endpoints of the protected segment. In **Communication Topology → TSN**, **Replicate** and **Eliminate** mark those Nodes. The legend shows the configured delay limit and recovery settings for the selected route.
+
+Arction applies these static consistency checks.
+
+- **Delay** compares the slowest and fastest segment between the two Nodes using the same egress cycles and known serialization times as the latency check. The difference must fit the positive `max_differential_delay_us` limit. The calculation excludes common ingress and egress Links. The Interface latency check still covers the full path.
+- **Recovery** requires a positive integer history length and a reset timeout in milliseconds strictly longer than the configured delay limit. **Match** retains one sequence number. If `rate_hz` is known, the delay limit must be shorter than one period for Match.
+- **Vector** retains the current sequence number and a window for delayed frames. For periodic traffic Arction assumes one frame per period and requires at least `1 + ceil(max_differential_delay_us × rate_hz / 1,000,000)` entries. Media streams declared only by bandwidth have no known period, so Arction skips rate-dependent checks. Select a window based on actual frame timing and burst behavior.
+
+These checks describe the architecture. They do not configure device firmware or model queueing jitter, loss or recovery under load.
+
 ## Upgrading to 1.0.0
 
 Keep `schema_version: 1`. The allowed `NodeKind` values are `ecu`, `switch`, `sensor`, `actuator`, and `pdu`. Change `central_compute`, `zone_controller`, and `gateway` to `ecu` for controllers. Use `switch` for switching hardware. Preserve IDs so allocations and links keep working. Refresh the checked-in schemas with `arction-cli export-schema` from the project root and run `arction-cli check .`.
@@ -412,7 +475,7 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz)
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.5.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.6.0.tar.gz --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -505,9 +568,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.5.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.6.0
     with:
-      version: v2.5.0
+      version: v2.6.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -545,9 +608,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.5.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.6.0
     with:
-      version: v2.5.0
+      version: v2.6.0
       project_path: "."
       # Optional: override for GHES or air-gapped internal artifact mirrors
       # release_base_url: "https://artifacts.corp.internal/arction/releases"
@@ -560,7 +623,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.5.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.6.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)

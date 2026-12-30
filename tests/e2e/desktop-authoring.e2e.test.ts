@@ -111,9 +111,10 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
   async function withLayoutProject(
     test: (page: Page, repo: string) => Promise<void>,
     prepare?: (repo: string) => void,
+    source = zonalVehicle,
   ) {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "arction-layout-"));
-    fs.cpSync(zonalVehicle, repo, { recursive: true });
+    fs.cpSync(source, repo, { recursive: true });
     prepare?.(repo);
     commitBaseline(repo);
     const bridge = startIpcBridge();
@@ -137,6 +138,135 @@ describe("Arction Desktop bidirectional authoring E2E against a real temporary G
     await page.getByRole("button", { name: "Bit Layout…" }).click();
     return page.getByRole("dialog", { name: "Bit Layout" });
   }
+
+  it("configures and clears TSN FRER recovery through Desktop IPC", async () => {
+    await withLayoutProject(async (page, repo) => {
+      const select = (id: string) => page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();
+      const form = page.getByTestId("entity-authoring-form");
+      const save = async () => {
+        await form.getByRole("button", {name: "Save Changes"}).click();
+        await form.getByText("Saved minimal YAML diff.").waitFor();
+      };
+      const read = () => fs.readFileSync(path.join(repo, "allocations/a.yaml"), "utf8");
+      const before = read();
+      await select("route-a");
+      const enable = form.getByLabel("Enable FRER recovery");
+      expect(await enable.count()).toBe(1);
+      await enable.check();
+      const settings = form.getByRole("group", {name: "IEEE 802.1CB"});
+      expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const controls = await settings.locator("select, input[type=number]").evaluateAll(elements =>
+        elements.map(el => el.getBoundingClientRect()));
+      expect(controls).toHaveLength(6);
+      expect(controls.slice(1).every((box, i) => box.top >= controls[i].bottom)).toBe(true);
+      const replication = form.getByLabel("Replication node");
+      expect(await replication.locator('option[value="node-s"]').count()).toBe(0);
+      await replication.selectOption("node-a");
+      await form.getByLabel("Elimination node").selectOption("node-b");
+      await form.getByLabel("Maximum differential delay (µs)").fill("1500");
+      await form.getByLabel("Recovery algorithm").selectOption("vector");
+      await form.getByLabel("History length").fill("32");
+      await form.getByLabel("Reset timeout (ms)").fill("50");
+      await save();
+      const problem = page.getByTestId("problems-section").getByText("frer_differential_delay_exceeded");
+      await page.getByRole("button", {name: "Close inspector"}).click();
+      await problem.waitFor();
+      await select("if-a");
+      await select("route-a");
+      expect(await form.getByLabel("History length").inputValue()).toBe("32");
+      await form.getByLabel("Maximum differential delay (µs)").fill("2000");
+      await save();
+      await problem.waitFor({state:"detached"});
+      for (const part of ["replication_node: node-a", "elimination_node: node-b", "max_differential_delay_us: 2000",
+        "algorithm: vector", "history_length: 32", "reset_timeout_ms: 50", "# primary"]) expect(read()).toContain(part);
+      execFileSync(cliBin, ["check",repo]);
+      await enable.uncheck();
+      await save();
+      expect(read()).toBe(before);
+    }, repo => {
+      const file = path.join(repo, "physical/nodes/a.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("name: Sender", "name: Front Zone Controller (ZCU-F) for camera frame replication"));
+    }, path.join(workspaceRoot, "tests/fixtures/tsn"));
+  }, 60000);
+
+  it("edits TSN constraints through Desktop IPC without rewriting unrelated YAML", async () => {
+    await withLayoutProject(async (page, repo) => {
+      const select = (id: string) => page.getByTestId("search-results").locator(`[data-entity-id="${id}"]`).click();
+      const form = page.getByTestId("entity-authoring-form");
+      const save = async () => {
+        await form.getByRole("button", { name: "Save Changes" }).click();
+        await form.getByText("Saved minimal YAML diff.").waitFor();
+      };
+      const read = (file: string) => fs.readFileSync(path.join(repo, file), "utf8");
+      await select("net-a");
+      expect(await form.getByLabel("Grandmaster Node").count()).toBe(1);
+      await form.getByLabel("gPTP Domain", {exact:true}).fill("3");
+      await save();
+      const network = read("physical/networks/a.yaml");
+      expect(network).toContain("domain: 3");
+      expect(network).toContain("# backbone clock");
+      await select("route-a");
+      const add = form.getByRole("button",{name:"Add Redundant Path"});
+      expect(await add.count()).toBe(1);
+      await add.click();
+      const replica = form.getByRole("group",{name:"Redundant Path 2"});
+      const candidates = replica.getByLabel("Add path hop");
+      const choices = () => candidates.locator("option").evaluateAll(options =>
+        options.map(option => option.getAttribute("value")).filter(Boolean));
+      expect(await choices()).toEqual(["link-a", "link-c"]);
+      await candidates.selectOption("link-a");
+      await replica.getByText("+ Add Hop").click();
+      expect(await choices()).toEqual(["link-b"]);
+      await replica.getByLabel("Remove hop 1").click();
+      await candidates.selectOption("link-c");
+      await replica.getByText("+ Add Hop").click();
+      expect(await choices()).toEqual([]);
+      await form.getByRole("checkbox",{name:/node-a/}).check();
+      await save();
+      const problems = page.getByTestId("problems-section");
+      await page.getByRole("button",{name:"Close inspector"}).click();
+      await problems.getByText("undeclared_shared_node").click();
+      await page.getByRole("button",{name:"View in YAML"}).click();
+      await page.getByTestId("yaml-source-pane").getByText(/id: route-a/).first().waitFor();
+      await form.getByRole("checkbox",{name:/node-b/}).check();
+      await save();
+      await problems.getByText("undeclared_shared_node").waitFor({state:"detached"});
+      expect(read("allocations/a.yaml")).toContain("path: [link-a, link-b] # primary");
+      await select("if-a");
+      expect(await form.getByLabel("TSN Stream ID").count()).toBe(1);
+      await form.getByLabel("TSN Stream ID").fill("video-new");
+      await form.getByLabel("Traffic class").selectOption("5");
+      await save();
+      expect(read("logical/a.yaml")).toContain("stream_id: video-new");
+      expect(read("logical/a.yaml")).toContain("traffic_class: 5");
+      await select("node-a");
+      await page.getByRole("button",{name:/Manage Ports/}).click();
+      expect(await page.getByLabel("a gPTP role", {exact:true}).count()).toBe(1);
+      await page.getByLabel("a Qbv cycle (µs)").fill("2000");
+      await page.getByLabel("a Gate 1 close (µs)").fill("190");
+      await page.getByLabel("a CBS 1 idle slope (%)").fill("8");
+      await page.getByRole("button",{name:"Save Ports"}).click();
+      await page.getByRole("dialog",{name:/Manage Communication Ports/}).waitFor({state:"detached"});
+      const nodes = read("physical/nodes/a.yaml");
+      for (const part of ["cycle_us: 2000", "close_us: 190", "idle_slope_pct: 8", "# preserve port membership"]) expect(nodes).toContain(part);
+      execFileSync(cliBin, ["check",repo]);
+    }, repo => {
+      const file = path.join(repo, "allocations/a.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file,"utf8").split("    redundant_paths:")[0]);
+      const nodes = path.join(repo, "physical/nodes/a.yaml");
+      fs.writeFileSync(nodes, fs.readFileSync(nodes,"utf8").replace(/ {6}- \{id: ([cd]), technology: ethernet\}/g,
+        (row, id) => row + "\n      - {id: can, technology: can}\n" +
+          "      - {id: other, technology: ethernet, ethernet: {vlan_network: net-a, gptp_role: " +
+          (id === "c" ? "master" : "passive") + "}}"));
+      const network = path.join(repo, "physical/networks/a.yaml");
+      fs.writeFileSync(network, fs.readFileSync(network,"utf8")
+        .replace("      gptp:", "      vlans: [{id: 10}, {id: 20}]\n      gptp:") +
+        "  - {id: link-can, name: CAN, domain: domain-a, from_node: node-a, from_port: can, to_node: node-b, to_port: can}\n" +
+        "  - {id: link-other, name: Other, domain: domain-a, from_node: node-a, from_port: other, to_node: node-b, to_port: other, ethernet: {allowed_vlans: [20]}}\n");
+      const logical = path.join(repo, "logical/a.yaml");
+      fs.writeFileSync(logical, fs.readFileSync(logical,"utf8").replace("    tsn_stream:", "    vlan_id: 10\n    tsn_stream:"));
+    }, path.join(workspaceRoot, "tests/fixtures/tsn"));
+  }, 60000);
 
   it("matrix authoring detects CAN conflicts, refreshes the budget and jumps to editable YAML", async () => {
     await withLayoutProject(async page => {

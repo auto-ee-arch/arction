@@ -1,4 +1,4 @@
-import { defaultInterface, planRoute, prefillRoute } from "./routePlanner";
+import { defaultInterface, isRouteDraftValid, prefillRoute } from "./routePlanner";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   busProtocol,
@@ -324,7 +324,7 @@ export function EntityComposerModal({
   const closeGuard = useModalCloseGuard({ isDirty, busy, onClose });
 
   const invalidDraft = fields.some(f => f.error) ||
-    (seed.kind === "interface_route" && !planRoute(model.model, values).valid);
+    (seed.kind === "interface_route" && !isRouteDraftValid(model.model, values));
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || invalidDraft) return;

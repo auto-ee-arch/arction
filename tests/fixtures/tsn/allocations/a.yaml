@@ -1,0 +1,10 @@
+function_allocations:
+  - {id: alloc-a, function: fn-a, node: node-a, domain: domain-a}
+  - {id: alloc-b, function: fn-b, node: node-b, domain: domain-a}
+interface_routes:
+  - id: route-a
+    domain: domain-a
+    interface: if-a
+    path: [link-a, link-b] # primary
+    redundant_paths: [[link-c]]
+    shared_points: [node-a, node-b]

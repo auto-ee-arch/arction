@@ -849,6 +849,24 @@ interface_routes:
     }
   });
 
+  it("accepts v2 TSN declarations and rejects invalid queue indices", () => {
+    const validators = loadValidators(path.join(zonalVehicle, ".arction/schemas"));
+    const node = (queue: number) => ({nodes: [{id:"node-a", name:"A", kind:"ecu", ports:[
+      {id:"eth0", technology:"ethernet", ethernet:{gptp_role:"slave", tsn:{
+        qbv:{cycle_us:1000, gates:[{queue, open_us:0, close_us:300}]},
+        cbs:[{queue:2, idle_slope_pct:10}],
+      }}},
+    ]}]});
+    expect(validators["nodes.schema.json"](node(6))).toBe(true);
+    expect(validators["nodes.schema.json"](node(8))).toBe(false);
+    expect(validators["networks.schema.json"]({networks:[{id:"net-a",name:"A",technology:"ethernet",
+      ethernet:{gptp:{domain:1,grandmaster_node:"node-a"}}}]})).toBe(true);
+    expect(validators["logical.schema.json"]({interfaces:[{id:"if-a",name:"A",kind:"signal",
+      tsn_stream:{stream_id:"camera",traffic_class:6}}]})).toBe(true);
+    expect(validators["allocations.schema.json"]({interface_routes:[{id:"route-a",interface:"if-a",
+      path:["link-a"], redundant_paths:[["link-b"]], shared_points:["node-a"]}]})).toBe(true);
+  });
+
   it("validates v2 zonal vehicle packing and exported schemas", () => {
     const project = zonalVehicle;
     const dir = path.join(project, ".arction/schemas");

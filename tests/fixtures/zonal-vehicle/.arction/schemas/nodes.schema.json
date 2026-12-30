@@ -82,6 +82,13 @@
         "ethernet": {
           "additionalProperties": false,
           "properties": {
+            "gptp_role": {
+              "enum": [
+                "master",
+                "slave",
+                "passive"
+              ]
+            },
             "pvid": {
               "maximum": 4094,
               "minimum": 1,
@@ -121,6 +128,80 @@
               },
               "type": "array",
               "uniqueItems": true
+            },
+            "tsn": {
+              "additionalProperties": false,
+              "properties": {
+                "cbs": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "idle_slope_pct": {
+                        "maximum": 100,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "queue": {
+                        "maximum": 7,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "queue",
+                      "idle_slope_pct"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "qbv": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cycle_us": {
+                      "maximum": 4294967295,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "gates": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "close_us": {
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "open_us": {
+                            "maximum": 4294967295,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "queue": {
+                            "maximum": 7,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "queue",
+                          "open_us",
+                          "close_us"
+                        ],
+                        "type": "object"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "cycle_us",
+                    "gates"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
             },
             "vlan_network": {
               "$ref": "#/definitions/SlugId"

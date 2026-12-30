@@ -2189,3 +2189,41 @@ service_bindings:
         .any(|r| r["via_entity_id"] == "frame-speed"
             && r["reason"].as_str().unwrap().contains("Frame ID")));
 }
+
+#[test]
+fn build_pages_compare_avoids_index_json_manifest_collision() {
+    let project = create_pages_fixture_project(false);
+    let root = project.path();
+    init_git_repo(root);
+    commit_all(root, "baseline");
+    run_git(root, &["tag", "index.json"]);
+
+    let out = TempDir::new().expect("out");
+    let res = run_arction_cli(&[
+        "build-pages",
+        root.to_str().unwrap(),
+        "--compare",
+        "index.json",
+        "--out",
+        out.path().to_str().unwrap(),
+    ]);
+    assert!(
+        res.status.success(),
+        "build-pages --compare index.json must succeed without colliding with comparisons/index.json, stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    let index_path = out.path().join("comparisons/index.json");
+    assert!(index_path.is_file(), "comparisons/index.json must be a regular file");
+    let index_doc: Value =
+        serde_json::from_str(&fs::read_to_string(&index_path).unwrap()).expect("valid index.json");
+    let pairs = index_doc["pairs"].as_array().expect("pairs array");
+    assert_eq!(pairs.len(), 1);
+    let id = pairs[0]["id"].as_str().expect("pair id");
+    assert!(
+        id.starts_with("index.json-") && id.len() == "index.json-".len() + 8,
+        "expected hashed id for reserved slug 'index.json', got '{id}'"
+    );
+    let diff_path = out.path().join(pairs[0]["diff_path"].as_str().expect("diff_path"));
+    assert!(diff_path.is_file(), "expected diff.json at {}", diff_path.display());
+}

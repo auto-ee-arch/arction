@@ -44,12 +44,41 @@ jobs:
     runs-on: ${{ inputs.runs_on }}
 
     steps:
+      - name: Resolve comparison checkout settings
+        id: resolve-compare
+        shell: bash
+        env:
+          ARCTION_COMPARE: ${{ inputs.compare }}
+        run: |
+          set -euo pipefail
+
+          compare_raw="${ARCTION_COMPARE-auto}"
+          compare_raw="${compare_raw%$'\r'}"
+          compare_trimmed="$(printf '%s' "$compare_raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          compare_lower="$(LC_ALL=C printf '%s' "$compare_trimmed" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+
+          if [[ -z "$compare_lower" || "$compare_lower" == "none" || "$compare_lower" == "false" || "$compare_lower" == "off" || "$compare_lower" == "0" ]]; then
+            compare_disabled="true"
+            fetch_depth="1"
+            fetch_tags="false"
+          else
+            compare_disabled="false"
+            fetch_depth="0"
+            fetch_tags="true"
+          fi
+
+          {
+            echo "compare_disabled=${compare_disabled}"
+            echo "fetch_depth=${fetch_depth}"
+            echo "fetch_tags=${fetch_tags}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         id: checkout
         uses: actions/checkout@v5
         with:
-          fetch-depth: ${{ (inputs.compare == '' || inputs.compare == 'none' || inputs.compare == 'false' || inputs.compare == 'off' || inputs.compare == '0') && 1 || 0 }}
-          fetch-tags: ${{ !(inputs.compare == '' || inputs.compare == 'none' || inputs.compare == 'false' || inputs.compare == 'off' || inputs.compare == '0') }}
+          fetch-depth: ${{ steps.resolve-compare.outputs.fetch_depth }}
+          fetch-tags: ${{ steps.resolve-compare.outputs.fetch_tags }}
 
       - name: Resolve pinned arction-cli and arction-pages-ui artifact URLs
         id: resolve-artifacts
@@ -217,7 +246,7 @@ jobs:
           mkdir -p "$site_dir"
 
           project_path="${ARCTION_PROJECT_PATH:-.}"
-          compare_raw="${ARCTION_COMPARE:-auto}"
+          compare_raw="${ARCTION_COMPARE-auto}"
           compare_raw="${compare_raw%$'\r'}"
           compare_trimmed="$(printf '%s' "$compare_raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           compare_lower="$(LC_ALL=C printf '%s' "$compare_trimmed" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
@@ -281,7 +310,7 @@ jobs:
                   echo "ERROR: invalid commit range '${token}' in compare input" >&2
                   exit 1
                 fi
-                if ! git --no-optional-locks -C "$project_path" rev-parse --verify --quiet --end-of-options "${range_base}^{commit}" >/dev/null; then
+                if ! base_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet --end-of-options "${range_base}^{commit}")"; then
                   echo "ERROR: invalid range base '${range_base}' in compare input '${token}'" >&2
                   exit 1
                 fi
@@ -297,7 +326,6 @@ jobs:
                   short_oid="$(git --no-optional-locks -C "$project_path" rev-parse --short=7 "$rev_oid")"
                   append_unique_ref "$short_oid"
                 done < <(git --no-optional-locks -C "$project_path" rev-list --first-parent "${range_base}..${range_head}")
-                base_oid="$(git --no-optional-locks -C "$project_path" rev-parse --verify --quiet --end-of-options "${range_base}^{commit}")"
                 if [[ -z "$head_oid" || "$base_oid" != "$head_oid" ]]; then
                   append_unique_ref "$range_base"
                 fi

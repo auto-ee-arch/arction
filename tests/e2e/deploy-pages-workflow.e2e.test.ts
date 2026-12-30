@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -185,12 +185,39 @@ describe("reusable deploy-pages.yml workflow contract", () => {
     expect(inputs.compare?.default).toBe("auto");
     expect(inputs.runs_on?.default).toBe("ubuntu-latest");
 
+    const resolveCompareStep = getBuildStep(workflow, "resolve-compare");
+    expect(resolveCompareStep.run).toBeDefined();
+
     const checkoutStep = (workflow.jobs?.build?.steps ?? []).find((s) =>
       (s.uses ?? "").startsWith("actions/checkout@"),
     );
     expect(checkoutStep, "missing checkout step in deploy-pages.yml").toBeDefined();
-    expect(String(checkoutStep?.with?.["fetch-depth"] ?? "")).toContain("inputs.compare");
-    expect(String(checkoutStep?.with?.["fetch-depth"] ?? "")).toContain("0");
+    expect(String(checkoutStep?.with?.["fetch-depth"] ?? "")).toContain(
+      "steps.resolve-compare.outputs.fetch_depth",
+    );
+    expect(String(checkoutStep?.with?.["fetch-tags"] ?? "")).toContain(
+      "steps.resolve-compare.outputs.fetch_tags",
+    );
+
+    for (const disabledInput of ["", "   ", "none", " NONE ", "false", "OFF", "0"]) {
+      const disabledRes = runBashStep(resolveCompareStep.run!, {
+        ARCTION_COMPARE: disabledInput,
+      });
+      expect(disabledRes.status, disabledRes.stderr).toBe(0);
+      expect(disabledRes.outputs.compare_disabled).toBe("true");
+      expect(disabledRes.outputs.fetch_depth).toBe("1");
+      expect(disabledRes.outputs.fetch_tags).toBe("false");
+    }
+
+    for (const enabledInput of ["auto", " AUTO ", "v1.0.0", "v1.0.0..HEAD"]) {
+      const enabledRes = runBashStep(resolveCompareStep.run!, {
+        ARCTION_COMPARE: enabledInput,
+      });
+      expect(enabledRes.status, enabledRes.stderr).toBe(0);
+      expect(enabledRes.outputs.compare_disabled).toBe("false");
+      expect(enabledRes.outputs.fetch_depth).toBe("0");
+      expect(enabledRes.outputs.fetch_tags).toBe("true");
+    }
 
     expect(workflow.permissions).toEqual({
       contents: "read",
@@ -701,6 +728,50 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
     60_000,
   );
 
+  function packagePagesUiArchive(tmpDir: string, version = "v2.6.0"): string {
+    const distDir = path.join(tmpDir, "release-dist");
+    execFileSync(
+      "bash",
+      [
+        path.join(workspaceRoot, "scripts/release/package-pages-ui.sh"),
+        "--version",
+        version,
+        "--dist-dir",
+        path.join(workspaceRoot, "apps/pages/dist"),
+        "--out-dir",
+        distDir,
+      ],
+      { cwd: workspaceRoot, encoding: "utf-8" },
+    );
+    return path.join(distDir, `arction-pages-ui-${version}.tar.gz`);
+  }
+
+  async function withSubPathPagesSite(
+    siteDir: string,
+    mountPath: string,
+    fn: (
+      page: Page,
+      monitor: ReturnType<typeof attachPageRequestMonitor>,
+    ) => Promise<void>,
+  ): Promise<void> {
+    let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      server = await startSubPathStaticServer(siteDir, mountPath);
+      const monitor = attachPageRequestMonitor(page, server.origin);
+      await page.goto(server.siteUrl, { waitUntil: "networkidle" });
+      await page.waitForSelector(
+        '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+      );
+      await fn(page, monitor);
+    } finally {
+      await page.close();
+      if (server) {
+        await server.close();
+      }
+    }
+  }
+
   it(
     "assembles multi-version comparisons via deploy-pages.yml against fixture Git tags/branches (auto, none, explicit) and renders in Pages under a sub-path",
     async () => {
@@ -708,8 +779,6 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
       const buildSiteStep = getBuildStep(workflow, "build-site");
 
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-compare-fixture-"));
-      let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
-      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
       const runGit = (cwd: string, args: string[], envExtra?: Record<string, string>) => {
         execFileSync("git", args, {
@@ -720,21 +789,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
       };
 
       try {
-        const distDir = path.join(tmpDir, "release-dist");
-        execFileSync(
-          "bash",
-          [
-            path.join(workspaceRoot, "scripts/release/package-pages-ui.sh"),
-            "--version",
-            "v2.6.0",
-            "--dist-dir",
-            path.join(workspaceRoot, "apps/pages/dist"),
-            "--out-dir",
-            distDir,
-          ],
-          { cwd: workspaceRoot, encoding: "utf-8" },
-        );
-        const uiArchive = path.join(distDir, "arction-pages-ui-v2.6.0.tar.gz");
+        const uiArchive = packagePagesUiArchive(tmpDir);
 
         // Build a fixture Git repo with tags and a branch
         const repoDir = path.join(tmpDir, "fixture-repo");
@@ -798,22 +853,35 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         ) as { pairs: Array<{ base_ref: string; diff_path: string }> };
         expect(autoManifest.pairs.map((p) => p.base_ref)).toEqual(["v1.1.0", "v1.0.0"]);
 
-        // 2. compare=none omits comparisons directory completely
-        const runnerNone = path.join(tmpDir, "runner-none");
-        fs.mkdirSync(runnerNone, { recursive: true });
-        const noneBuilt = runBashStep(
-          buildSiteStep.run!,
-          {
-            RUNNER_TEMP: runnerNone,
-            ARCTION_CLI: cliBin,
-            ARCTION_UI_BUNDLE: uiArchive,
-            ARCTION_PROJECT_PATH: ".",
-            ARCTION_COMPARE: "none",
-          },
-          repoDir,
-        );
-        expect(noneBuilt.status, noneBuilt.stderr).toBe(0);
-        expect(fs.existsSync(path.join(noneBuilt.outputs.site_dir, "comparisons"))).toBe(false);
+        // 2. compare=none, compare="", and compare=" NONE " omit comparisons directory and model.comparisons completely
+        for (const [label, compareValue] of [
+          ["none", "none"],
+          ["empty", ""],
+          ["trimmed-none", " NONE "],
+        ] as const) {
+          const runnerDisabled = path.join(tmpDir, `runner-${label}`);
+          fs.mkdirSync(runnerDisabled, { recursive: true });
+          const disabledBuilt = runBashStep(
+            buildSiteStep.run!,
+            {
+              RUNNER_TEMP: runnerDisabled,
+              ARCTION_CLI: cliBin,
+              ARCTION_UI_BUNDLE: uiArchive,
+              ARCTION_PROJECT_PATH: ".",
+              ARCTION_COMPARE: compareValue,
+            },
+            repoDir,
+          );
+          expect(disabledBuilt.status, disabledBuilt.stderr).toBe(0);
+          expect(disabledBuilt.outputs.compare_count).toBe("0");
+          expect(
+            fs.existsSync(path.join(disabledBuilt.outputs.site_dir, "comparisons")),
+          ).toBe(false);
+          const disabledModel = JSON.parse(
+            fs.readFileSync(path.join(disabledBuilt.outputs.site_dir, "model.json"), "utf-8"),
+          ) as { comparisons?: unknown };
+          expect(disabledModel.comparisons).toBeUndefined();
+        }
 
         // 3. Explicit branch + tag list
         const runnerExplicit = path.join(tmpDir, "runner-explicit");
@@ -837,33 +905,26 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         expect(explicitManifest.pairs.map((p) => p.base_ref)).toEqual(["release-v1.1", "v1.0.0"]);
 
         // Serve assembled site under sub-path and verify Version Comparison in Playwright
-        server = await startSubPathStaticServer(explicitSite, "/fixture-repo");
-        const { outboundRequests, failedResponses, pageErrors } = attachPageRequestMonitor(
-          page,
-          server.origin,
+        await withSubPathPagesSite(
+          explicitSite,
+          "/fixture-repo",
+          async (page, { outboundRequests, failedResponses, pageErrors }) => {
+            await page.getByRole("tab", { name: "Version Comparison" }).click();
+            const view = page.getByTestId("version-comparison-view");
+            await view.waitFor({ state: "visible" });
+            await page.getByTestId("comparison-budget-deltas").waitFor({ state: "visible" });
+            expect(await view.textContent()).toContain("release-v1.1");
+            await view.getByLabel("Comparison pair").selectOption("v1.0.0");
+            await page.waitForFunction(() => {
+              const el = document.querySelector('[data-testid="comparison-summary"]');
+              return !!el && (el.textContent ?? "").includes("v1.0.0");
+            });
+            expect(failedResponses).toEqual([]);
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+          },
         );
-        await page.goto(server.siteUrl, { waitUntil: "networkidle" });
-        await page.waitForSelector(
-          '[data-testid="communication-topology-view"][data-layout-ready="true"]',
-        );
-        await page.getByRole("tab", { name: "Version Comparison" }).click();
-        const view = page.getByTestId("version-comparison-view");
-        await view.waitFor({ state: "visible" });
-        await page.getByTestId("comparison-budget-deltas").waitFor({ state: "visible" });
-        expect(await view.textContent()).toContain("release-v1.1");
-        await view.getByLabel("Comparison pair").selectOption("v1.0.0");
-        await page.waitForFunction(() => {
-          const el = document.querySelector('[data-testid="comparison-summary"]');
-          return !!el && (el.textContent ?? "").includes("v1.0.0");
-        });
-        expect(failedResponses).toEqual([]);
-        expect(outboundRequests).toEqual([]);
-        expect(pageErrors).toEqual([]);
       } finally {
-        await page.close();
-        if (server) {
-          await server.close();
-        }
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     },
@@ -884,25 +945,9 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
       const buildSiteStep = getBuildStep(workflow, "build-site");
 
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "arction-deploy-example3-"));
-      let server: Awaited<ReturnType<typeof startSubPathStaticServer>> | null = null;
-      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
       try {
-        const distDir = path.join(tmpDir, "release-dist");
-        execFileSync(
-          "bash",
-          [
-            path.join(workspaceRoot, "scripts/release/package-pages-ui.sh"),
-            "--version",
-            "v2.6.0",
-            "--dist-dir",
-            path.join(workspaceRoot, "apps/pages/dist"),
-            "--out-dir",
-            distDir,
-          ],
-          { cwd: workspaceRoot, encoding: "utf-8" },
-        );
-        const uiArchive = path.join(distDir, "arction-pages-ui-v2.6.0.tar.gz");
+        const uiArchive = packagePagesUiArchive(tmpDir);
 
         const runnerTemp = path.join(tmpDir, "runner-example3");
         fs.mkdirSync(runnerTemp, { recursive: true });
@@ -938,46 +983,39 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
         expect(crossSchemaPair?.head_schema_version).toBe(2);
 
         // Serve assembled site under sub-path and verify switching pairs in Playwright
-        server = await startSubPathStaticServer(siteDir, "/ee-arch-example3");
-        const { requestedUrls, outboundRequests, failedResponses, pageErrors } =
-          attachPageRequestMonitor(page, server.origin);
+        await withSubPathPagesSite(
+          siteDir,
+          "/ee-arch-example3",
+          async (page, { requestedUrls, outboundRequests, failedResponses, pageErrors }) => {
+            await page.getByRole("tab", { name: "Version Comparison" }).click();
+            const view = page.getByTestId("version-comparison-view");
+            await view.waitFor({ state: "visible" });
+            await page.getByTestId("comparison-entity-changes").waitFor({ state: "visible" });
 
-        await page.goto(server.siteUrl, { waitUntil: "networkidle" });
-        await page.waitForSelector(
-          '[data-testid="communication-topology-view"][data-layout-ready="true"]',
+            // Pair 0 (7c2202c -> current): TSN additions
+            expect(await view.textContent()).toContain("tsn_stream");
+
+            // Pair 1 (5ccb288 -> current): Reprogramming Budget additions/deltas
+            await view.getByLabel("Comparison pair").selectOption("5ccb288");
+            await page.waitForFunction(() => {
+              const el = document.querySelector('[data-testid="comparison-budget-deltas"]');
+              return !!el && (el.textContent ?? "").includes("Reprogramming Budget");
+            });
+
+            // Pair 2 (50fcaf9 -> current): Cross-schema v1 -> v2
+            await view.getByLabel("Comparison pair").selectOption("50fcaf9");
+            await page.waitForFunction(() => {
+              const el = document.querySelector('[data-testid="comparison-summary"]');
+              return !!el && (el.textContent ?? "").includes("Schema v1 → v2");
+            });
+
+            expect(requestedUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
+            expect(failedResponses).toEqual([]);
+            expect(outboundRequests).toEqual([]);
+            expect(pageErrors).toEqual([]);
+          },
         );
-
-        await page.getByRole("tab", { name: "Version Comparison" }).click();
-        const view = page.getByTestId("version-comparison-view");
-        await view.waitFor({ state: "visible" });
-        await page.getByTestId("comparison-entity-changes").waitFor({ state: "visible" });
-
-        // Pair 0 (7c2202c -> current): TSN additions
-        expect(await view.textContent()).toContain("tsn_stream");
-
-        // Pair 1 (5ccb288 -> current): Reprogramming Budget additions/deltas
-        await view.getByLabel("Comparison pair").selectOption("5ccb288");
-        await page.waitForFunction(() => {
-          const el = document.querySelector('[data-testid="comparison-budget-deltas"]');
-          return !!el && (el.textContent ?? "").includes("Reprogramming Budget");
-        });
-
-        // Pair 2 (50fcaf9 -> current): Cross-schema v1 -> v2
-        await view.getByLabel("Comparison pair").selectOption("50fcaf9");
-        await page.waitForFunction(() => {
-          const el = document.querySelector('[data-testid="comparison-summary"]');
-          return !!el && (el.textContent ?? "").includes("Schema v1 → v2");
-        });
-
-        expect(requestedUrls.some((u) => u.endsWith(".wasm"))).toBe(false);
-        expect(failedResponses).toEqual([]);
-        expect(outboundRequests).toEqual([]);
-        expect(pageErrors).toEqual([]);
       } finally {
-        await page.close();
-        if (server) {
-          await server.close();
-        }
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     },

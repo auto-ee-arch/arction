@@ -370,4 +370,313 @@ describe("Pages App", () => {
     expect(fetchedUrls).toContain("/repo/comparisons/index.json");
     expect(fetchedUrls).toContain("/repo/comparisons/v1.0.0/diff.json");
   });
+
+  it("keeps the user's selected comparison pair and avoids re-fetching diff.json when deferred comparisons/index.json resolves with identical content", async () => {
+    const summaryBase = {
+      added: 1,
+      modified: 0,
+      removed: 0,
+      budget_changes: 0,
+      introduced_warnings: 0,
+      introduced_errors: 0,
+      resolved_warnings: 0,
+      resolved_errors: 0,
+      direct_teams: 1,
+      impacted_teams: 0,
+    };
+    const manifest = {
+      manifest_version: 1,
+      index_path: "comparisons/index.json",
+      pairs: [
+        {
+          id: "v1.0.0",
+          base_ref: "v1.0.0",
+          base_commit: "1111111",
+          head_ref: "current",
+          head_commit: "3333333",
+          label: "v1.0.0 → current",
+          diff_path: "comparisons/v1.0.0/diff.json",
+          base_schema_version: 1,
+          head_schema_version: 2,
+          base_status: "ok" as const,
+          head_status: "ok" as const,
+          summary: summaryBase,
+        },
+        {
+          id: "v2.0.0",
+          base_ref: "v2.0.0",
+          base_commit: "2222222",
+          head_ref: "current",
+          head_commit: "3333333",
+          label: "v2.0.0 → current",
+          diff_path: "comparisons/v2.0.0/diff.json",
+          base_schema_version: 2,
+          head_schema_version: 2,
+          base_status: "ok" as const,
+          head_status: "ok" as const,
+          summary: summaryBase,
+        },
+      ],
+    };
+    const withComparisons: PagesModelBundle = {
+      ...sampleBundle,
+      comparisons: manifest,
+    };
+    const makeDiff = (base: string, entityName: string) => ({
+      base,
+      head: "current",
+      base_status: "ok",
+      head_status: "ok",
+      summary: summaryBase,
+      entities: [
+        {
+          layer: "physical",
+          kind: "node",
+          id: "node-a",
+          name: entityName,
+          change: "added",
+          head_file: "physical/nodes/a.yaml",
+          head_owner: "team-core",
+          field_changes: [],
+        },
+      ],
+      budgets: { network: [], power: [], compute: [], reprogramming: [] },
+      direct_changes: [],
+      impacted_teams: [],
+    });
+
+    let resolveIndexFetch!: (response: Response) => void;
+    const indexPromise = new Promise<Response>((resolve) => {
+      resolveIndexFetch = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url === "./model.json") {
+        return Promise.resolve(
+          new Response(JSON.stringify(withComparisons), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url === "./comparisons/index.json") {
+        return indexPromise;
+      }
+      if (url === "./comparisons/v1.0.0/diff.json") {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeDiff("v1.0.0", "Node From V1")), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url === "./comparisons/v2.0.0/diff.json") {
+        return Promise.resolve(
+          new Response(JSON.stringify(makeDiff("v2.0.0", "Node From V2")), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response("Not Found", { status: 404 }));
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("version-comparison-view").textContent).toContain("Node From V1");
+    });
+
+    const pairSelect = screen.getByLabelText("Comparison pair") as HTMLSelectElement;
+    fireEvent.change(pairSelect, { target: { value: "v2.0.0" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("version-comparison-view").textContent).toContain("Node From V2");
+    });
+
+    // Resolve deferred comparisons/index.json with equivalent content
+    resolveIndexFetch(
+      new Response(JSON.stringify(structuredClone(manifest)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 25));
+
+    expect((screen.getByLabelText("Comparison pair") as HTMLSelectElement).value).toBe("v2.0.0");
+    expect(screen.getByTestId("version-comparison-view").textContent).toContain("Node From V2");
+    const v2Fetches = fetchSpy.mock.calls.filter(
+      ([u]) => String(u) === "./comparisons/v2.0.0/diff.json",
+    );
+    const v1Fetches = fetchSpy.mock.calls.filter(
+      ([u]) => String(u) === "./comparisons/v1.0.0/diff.json",
+    );
+    expect(v2Fetches).toHaveLength(1);
+    expect(v1Fetches).toHaveLength(1);
+  });
+
+  it("rejects malformed diff.json missing nested budget arrays and shows an accessible alert instead of crashing", async () => {
+    const manifest = {
+      manifest_version: 1,
+      index_path: "comparisons/index.json",
+      pairs: [
+        {
+          id: "v1.0.0",
+          base_ref: "v1.0.0",
+          head_ref: "current",
+          label: "v1.0.0 → current",
+          diff_path: "comparisons/v1.0.0/diff.json",
+          base_schema_version: 1,
+          head_schema_version: 2,
+          base_status: "ok" as const,
+          head_status: "warning" as const,
+          summary: {
+            added: 0,
+            modified: 0,
+            removed: 0,
+            budget_changes: 1,
+            introduced_warnings: 1,
+            introduced_errors: 0,
+            resolved_warnings: 0,
+            resolved_errors: 0,
+            direct_teams: 0,
+            impacted_teams: 0,
+          },
+        },
+      ],
+    };
+    const withComparisons: PagesModelBundle = {
+      ...sampleBundle,
+      comparisons: manifest,
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "./model.json") {
+        return new Response(JSON.stringify(withComparisons), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "./comparisons/index.json") {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "./comparisons/v1.0.0/diff.json") {
+        return new Response(
+          JSON.stringify({
+            base: "v1.0.0",
+            head: "current",
+            summary: { budget_changes: 1 },
+            entities: [],
+            budgets: {},
+            direct_changes: [],
+            impacted_teams: [],
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Invalid Arction diff report format");
+    });
+  });
+
+  it("ignores an unsafe comparisons.index_path and retains the embedded comparison manifest cleanly", async () => {
+    const manifest = {
+      manifest_version: 1,
+      index_path: "../evil.json",
+      pairs: [
+        {
+          id: "v1.0.0",
+          base_ref: "v1.0.0",
+          head_ref: "current",
+          label: "v1.0.0 → current",
+          diff_path: "comparisons/v1.0.0/diff.json",
+          base_schema_version: 1,
+          head_schema_version: 2,
+          base_status: "ok" as const,
+          head_status: "ok" as const,
+          summary: {
+            added: 0,
+            modified: 0,
+            removed: 0,
+            budget_changes: 0,
+            introduced_warnings: 0,
+            introduced_errors: 0,
+            resolved_warnings: 0,
+            resolved_errors: 0,
+            direct_teams: 0,
+            impacted_teams: 0,
+          },
+        },
+      ],
+    };
+    const withComparisons: PagesModelBundle = {
+      ...sampleBundle,
+      comparisons: manifest,
+    };
+    const diffPayload = {
+      base: "v1.0.0",
+      head: "current",
+      base_status: "ok",
+      head_status: "ok",
+      summary: manifest.pairs[0].summary,
+      entities: [],
+      budgets: { network: [], power: [], compute: [], reprogramming: [] },
+      direct_changes: [],
+      impacted_teams: [],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "./model.json") {
+        return new Response(JSON.stringify(withComparisons), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "./comparisons/v1.0.0/diff.json") {
+        return new Response(JSON.stringify(diffPayload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    // Wait a tick for the post-model index_path handling to settle
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("evil.json"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("version-comparison-view").textContent).toContain("v1.0.0");
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

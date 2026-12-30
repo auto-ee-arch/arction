@@ -1,5 +1,6 @@
 import {
   ArctionShell,
+  resolveSafeRelativeAssetUrl,
   type ComparisonManifest,
   type ComparisonPairSummary,
   type DiffReport,
@@ -45,16 +46,42 @@ function isDiffReport(value: unknown): value is DiffReport {
     return false;
   }
   const obj = value as Record<string, unknown>;
+  if (
+    typeof obj.base !== "string" ||
+    typeof obj.head !== "string" ||
+    !Array.isArray(obj.entities) ||
+    !Array.isArray(obj.direct_changes) ||
+    !Array.isArray(obj.impacted_teams)
+  ) {
+    return false;
+  }
+  if (!obj.summary || typeof obj.summary !== "object") {
+    return false;
+  }
+  const summary = obj.summary as Record<string, unknown>;
+  for (const field of [
+    "added",
+    "modified",
+    "removed",
+    "budget_changes",
+    "introduced_errors",
+    "introduced_warnings",
+    "resolved_errors",
+    "resolved_warnings",
+  ]) {
+    if (typeof summary[field] !== "number") {
+      return false;
+    }
+  }
+  if (!obj.budgets || typeof obj.budgets !== "object") {
+    return false;
+  }
+  const budgets = obj.budgets as Record<string, unknown>;
   return (
-    typeof obj.base === "string" &&
-    typeof obj.head === "string" &&
-    typeof obj.summary === "object" &&
-    obj.summary !== null &&
-    Array.isArray(obj.entities) &&
-    typeof obj.budgets === "object" &&
-    obj.budgets !== null &&
-    Array.isArray(obj.direct_changes) &&
-    Array.isArray(obj.impacted_teams)
+    Array.isArray(budgets.network) &&
+    Array.isArray(budgets.power) &&
+    Array.isArray(budgets.compute) &&
+    (budgets.reprogramming === undefined || Array.isArray(budgets.reprogramming))
   );
 }
 
@@ -62,25 +89,6 @@ function resolveBaseDir(modelUrl: string): string {
   const pathOnly = modelUrl.split(/[?#]/, 1)[0] ?? "";
   const slashIdx = pathOnly.lastIndexOf("/");
   return slashIdx < 0 ? "./" : pathOnly.slice(0, slashIdx + 1);
-}
-
-function resolveSafeRelativeAssetUrl(baseDir: string, relPath: string): string {
-  const trimmed = relPath.trim();
-  if (
-    !trimmed ||
-    trimmed.startsWith("/") ||
-    trimmed.includes("://") ||
-    trimmed.startsWith("//")
-  ) {
-    throw new Error(`Unsafe relative asset path: ${relPath}`);
-  }
-  const cleanRel = trimmed.replace(/^\.\/+/, "");
-  const segments = cleanRel.split("/");
-  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
-    throw new Error(`Unsafe relative asset path: ${relPath}`);
-  }
-  const cleanBase = baseDir.endsWith("/") ? baseDir : `${baseDir}/`;
-  return `${cleanBase}${cleanRel}`;
 }
 
 export function App({ modelUrl = "./model.json" }: PagesAppProps) {
@@ -120,23 +128,27 @@ export function App({ modelUrl = "./model.json" }: PagesAppProps) {
         setLoading(false);
 
         if (embeddedManifest?.index_path) {
-          const indexUrl = resolveSafeRelativeAssetUrl(
-            assetBaseUrl,
-            embeddedManifest.index_path,
-          );
           try {
+            const indexUrl = resolveSafeRelativeAssetUrl(
+              assetBaseUrl,
+              embeddedManifest.index_path,
+            );
             const indexRes = await fetch(indexUrl, {
               signal: controller.signal,
               headers: { Accept: "application/json" },
             });
             if (indexRes.ok) {
               const indexPayload: unknown = await indexRes.json();
-              if (!controller.signal.aborted && isComparisonManifest(indexPayload)) {
+              if (
+                !controller.signal.aborted &&
+                isComparisonManifest(indexPayload) &&
+                JSON.stringify(indexPayload) !== JSON.stringify(embeddedManifest)
+              ) {
                 setComparisonManifest(indexPayload);
               }
             }
           } catch {
-            // Retain embedded manifest summary if index fetch is aborted or unavailable
+            // Retain embedded manifest summary if index path is unsafe or fetch fails
           }
         }
       })

@@ -1,3 +1,4 @@
+import { resolveSafeRelativeAssetUrl } from "./assetUrl";
 import { CommunicationMatrix } from "./CommunicationMatrix";
 import { ReadonlyYamlPane, resolveReadonlySourceTarget } from "./ReadonlyYamlPane";
 import type { CanvasConnection } from "./flowInteraction";
@@ -26,6 +27,8 @@ import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
 export * from "./types";
+export * from "./assetUrl";
+export * from "./diffFormatting";
 export * from "./busProtocol";
 export * from "./ipAddressing";
 export * from "./vlan";
@@ -48,17 +51,12 @@ export { PowerTopologyView } from "./PowerTopologyView";
 export { VersionComparisonView } from "./VersionComparisonView";
 
 export type ArctionShellMode = "readonly" | "desktop";
-export type ArctionViewId =
-  | "logical"
-  | "communication"
-  | "power"
-  | "allocation"
-  | "matrix"
-  | "comparison";
+export type CanvasViewId = "logical" | "communication" | "power" | "allocation";
+export type ArctionViewId = CanvasViewId | "matrix" | "comparison";
 
 export type { CanvasConnection };
 export interface CanvasConnectRequest extends CanvasConnection {
-  view: ArctionViewId;
+  view: CanvasViewId;
 }
 
 export interface InspectorAuthoringContext {
@@ -76,22 +74,26 @@ const VIEW_TABS: Array<{ id: ArctionViewId; label: string; readonlyOnly?: boolea
   { id: "comparison", label: "Version Comparison", readonlyOnly: true },
 ];
 
-function resolveExportAssetHref(relPath: string, baseUrl: string): string {
-  const cleanRel = relPath.replace(/^\.\/+/, "").replace(/^\/+/, "");
-  const cleanBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-  return `${cleanBase}${cleanRel}`;
-}
-
 function resolveMatrixExportAssets(
   assets: MatrixExportAssets,
   baseUrl: string,
-): MatrixExportAssets {
-  return {
-    buses: assets.buses?.map((path) => resolveExportAssetHref(path, baseUrl)),
-    csv: resolveExportAssetHref(assets.csv, baseUrl),
-    xlsx: resolveExportAssetHref(assets.xlsx, baseUrl),
-    html: resolveExportAssetHref(assets.html, baseUrl),
-  };
+): MatrixExportAssets | undefined {
+  try {
+    return {
+      buses: assets.buses?.flatMap((path) => {
+        try {
+          return [resolveSafeRelativeAssetUrl(baseUrl, path)];
+        } catch {
+          return [];
+        }
+      }),
+      csv: resolveSafeRelativeAssetUrl(baseUrl, assets.csv),
+      xlsx: resolveSafeRelativeAssetUrl(baseUrl, assets.xlsx),
+      html: resolveSafeRelativeAssetUrl(baseUrl, assets.html),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ArctionShellProps {
@@ -368,6 +370,8 @@ export function ArctionShell({
   }
 
   const editable = mode === "desktop";
+  const activeCanvasView: CanvasViewId | null =
+    activeView === "matrix" || activeView === "comparison" ? null : activeView;
   const flowProps = {
     initialFocus: jump.id === effectiveSelectedEntityId ? canvasEntityId : null,
     model,
@@ -381,8 +385,8 @@ export function ArctionShell({
     onSaveNodeLayouts: editable && onSaveNodeLayouts
       ? (updates: Record<string, NodeLayout>) => onSaveNodeLayouts(activeView, updates)
       : undefined,
-    onCanvasConnect: editable && onCanvasConnect
-      ? (request: CanvasConnection) => onCanvasConnect({ ...request, view: activeView })
+    onCanvasConnect: editable && onCanvasConnect && activeCanvasView
+      ? (request: CanvasConnection) => onCanvasConnect({ ...request, view: activeCanvasView })
       : undefined,
   };
 
@@ -648,7 +652,7 @@ export function ArctionShell({
               {(model.model.service_bindings ?? []).length} ServiceBindings
             </>
           )}
-          {activeView === "comparison" && (
+          {activeView === "comparison" && mode === "readonly" && (
             <>
               {effectiveComparisonManifest && effectiveComparisonManifest.pairs.length > 0
                 ? `${effectiveComparisonManifest.pairs.length} comparison pair${effectiveComparisonManifest.pairs.length === 1 ? "" : "s"}`

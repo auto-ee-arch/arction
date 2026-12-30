@@ -389,4 +389,52 @@ describe("Version Comparison view in ArctionShell", () => {
       expect(screen.getByRole("alert").textContent).toContain("404");
     });
   });
+
+  it("preserves selected pair and cached diff when re-rendered with a structurally identical manifest", async () => {
+    const model = createFixtureBundle();
+    const loadComparisonDiff = vi.fn(async (pair: ComparisonPairSummary) => {
+      if (pair.id === "v1.0.0") return diffV1;
+      if (pair.id === "v2.0.0") return diffV2;
+      throw new Error(`unexpected pair ${pair.id}`);
+    });
+
+    const { rerender } = render(
+      <ArctionShell
+        mode="readonly"
+        model={model}
+        comparisonManifest={structuredClone(sampleManifest)}
+        loadComparisonDiff={loadComparisonDiff}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Version Comparison" }));
+    const view = await screen.findByTestId("version-comparison-view");
+    await waitFor(() => {
+      expect(within(view).getByText("Radar Object List")).toBeTruthy();
+    });
+
+    const pairSelect = within(view).getByLabelText("Comparison pair") as HTMLSelectElement;
+    fireEvent.change(pairSelect, { target: { value: "v2.0.0" } });
+    await waitFor(() => {
+      expect(within(view).getByText(/diagnostics\.reprogramming\.image_mb/)).toBeTruthy();
+    });
+    expect(loadComparisonDiff).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ArctionShell
+        mode="readonly"
+        model={model}
+        comparisonManifest={structuredClone(sampleManifest)}
+        loadComparisonDiff={loadComparisonDiff}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        (within(view).getByLabelText("Comparison pair") as HTMLSelectElement).value,
+      ).toBe("v2.0.0");
+    });
+    expect(within(view).getByText(/diagnostics\.reprogramming\.image_mb/)).toBeTruthy();
+    expect(loadComparisonDiff).toHaveBeenCalledTimes(2);
+  });
 });

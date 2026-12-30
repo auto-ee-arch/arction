@@ -794,8 +794,8 @@ export interface DiffSummary {
   introduced_errors: number;
   resolved_warnings: number;
   resolved_errors: number;
-  direct_teams: number;
-  impacted_teams: number;
+  direct_teams?: number;
+  impacted_teams?: number;
 }
 
 export interface FieldChange {
@@ -817,92 +817,77 @@ export interface EntityDiff {
   field_changes?: FieldChange[];
 }
 
-export interface NetworkBudgetDelta {
-  kind: "network" | "link";
-  id: string;
-  before_avg_mbps: number | null;
-  after_avg_mbps: number | null;
-  delta_avg_mbps: number;
-  before_peak_mbps: number | null;
-  after_peak_mbps: number | null;
-  delta_peak_mbps: number;
-  before_max_bandwidth_mbps: number | null;
-  after_max_bandwidth_mbps: number | null;
-  before_avg_utilization_pct: number | null;
-  after_avg_utilization_pct: number | null;
-  delta_avg_utilization_pct: number | null;
-  before_peak_utilization_pct: number | null;
-  after_peak_utilization_pct: number | null;
-  delta_peak_utilization_pct: number | null;
-  before_status: CheckStatus | null;
-  after_status: CheckStatus | null;
-  state_change: BudgetStateChange;
-  added_interfaces?: string[];
-  removed_interfaces?: string[];
-}
+export type NetworkBudgetMetric =
+  | "avg_mbps"
+  | "peak_mbps"
+  | "max_bandwidth_mbps"
+  | "avg_utilization_pct"
+  | "peak_utilization_pct";
 
-export interface PowerBudgetDelta {
-  kind: "power_rail" | "power_channel";
-  id: string;
-  mode: string;
-  before_power_w: number | null;
-  after_power_w: number | null;
-  delta_power_w: number;
-  before_current_a: number | null;
-  after_current_a: number | null;
-  delta_current_a: number | null;
-  before_max_power_w: number | null;
-  after_max_power_w: number | null;
-  before_max_current_a: number | null;
-  after_max_current_a: number | null;
-  before_utilization_pct: number | null;
-  after_utilization_pct: number | null;
-  delta_utilization_pct: number | null;
+export type PowerBudgetMetric =
+  | "power_w"
+  | "current_a"
+  | "max_power_w"
+  | "max_current_a"
+  | "utilization_pct";
+
+export type ComputeBudgetMetric = "demand" | "capacity" | "utilization_pct";
+
+export type ReprogrammingBudgetMetric =
+  | "image_mb"
+  | "max_time_min"
+  | "efficiency"
+  | "bottleneck_mbps"
+  | "estimated_time_min"
+  | "utilization_pct";
+
+export type BudgetMetric =
+  | NetworkBudgetMetric
+  | PowerBudgetMetric
+  | ComputeBudgetMetric
+  | ReprogrammingBudgetMetric;
+
+export type Measurements<M extends BudgetMetric> = Record<
+  `before_${M}` | `after_${M}`,
+  number | null
+> &
+  Partial<Record<`delta_${M}`, number | null>>;
+
+export interface BudgetDeltaStatus {
   before_status: CheckStatus | null;
   after_status: CheckStatus | null;
   state_change: BudgetStateChange;
 }
 
-export interface ComputeBudgetDelta {
-  kind: "node" | "compute_partition";
-  node_id: string;
-  partition_id?: string | null;
-  dimension: string;
-  before_demand: number | null;
-  after_demand: number | null;
-  delta_demand: number;
-  before_capacity: number | null;
-  after_capacity: number | null;
-  before_utilization_pct: number | null;
-  after_utilization_pct: number | null;
-  delta_utilization_pct: number | null;
-  before_status: CheckStatus | null;
-  after_status: CheckStatus | null;
-  state_change: BudgetStateChange;
-}
+export type NetworkBudgetDelta = BudgetDeltaStatus &
+  Measurements<NetworkBudgetMetric> & {
+    kind: "network" | "link";
+    id: string;
+    added_interfaces?: string[];
+    removed_interfaces?: string[];
+  };
 
-export interface ReprogrammingBudgetDelta {
-  node_id: string;
-  before_image_mb: number | null;
-  after_image_mb: number | null;
-  before_max_time_min: number | null;
-  after_max_time_min: number | null;
-  before_efficiency: number | null;
-  after_efficiency: number | null;
-  before_bottleneck_id?: string | null;
-  after_bottleneck_id?: string | null;
-  before_bottleneck_mbps: number | null;
-  after_bottleneck_mbps: number | null;
-  before_estimated_time_min: number | null;
-  after_estimated_time_min: number | null;
-  delta_estimated_time_min: number | null;
-  before_utilization_pct: number | null;
-  after_utilization_pct: number | null;
-  delta_utilization_pct: number | null;
-  before_status: CheckStatus | null;
-  after_status: CheckStatus | null;
-  state_change: BudgetStateChange;
-}
+export type PowerBudgetDelta = BudgetDeltaStatus &
+  Measurements<PowerBudgetMetric> & {
+    kind: "power_rail" | "power_channel";
+    id: string;
+    mode: string;
+  };
+
+export type ComputeBudgetDelta = BudgetDeltaStatus &
+  Measurements<ComputeBudgetMetric> & {
+    kind: "node" | "compute_partition";
+    node_id: string;
+    partition_id?: string | null;
+    dimension: keyof ComputeResources;
+  };
+
+export type ReprogrammingBudgetDelta = BudgetDeltaStatus &
+  Measurements<ReprogrammingBudgetMetric> & {
+    node_id: string;
+    before_bottleneck_id?: string | null;
+    after_bottleneck_id?: string | null;
+  };
 
 export interface BudgetDeltas {
   network: NetworkBudgetDelta[];
@@ -950,6 +935,7 @@ export interface ImpactedTeam extends TeamRef {
 
 export interface DiffReport {
   base: string;
+  full_ref?: string | null;
   head: string;
   base_status: CheckStatus;
   head_status: CheckStatus;

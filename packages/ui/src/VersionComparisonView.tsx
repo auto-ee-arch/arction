@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { bandwidthUnit } from "./format";
+import {
+  flattenBudgetDeltas,
+  formatBudgetMetrics,
+  formatBudgetResource,
+  formatFieldValue,
+} from "./diffFormatting";
 import {
   ENTITY_KIND_LABELS,
   ENTITY_LAYER_LABELS,
@@ -18,128 +23,19 @@ export interface VersionComparisonViewProps {
   onSelectEntity?: (entityId: string) => void;
 }
 
-type BudgetMetricKey =
-  | "avg_mbps"
-  | "peak_mbps"
-  | "max_bandwidth_mbps"
-  | "avg_utilization_pct"
-  | "peak_utilization_pct"
-  | "power_w"
-  | "current_a"
-  | "max_power_w"
-  | "max_current_a"
-  | "demand"
-  | "capacity"
-  | "utilization_pct"
-  | "image_mb"
-  | "max_time_min"
-  | "efficiency"
-  | "bottleneck_mbps"
-  | "estimated_time_min";
-
-const METRIC_LABELS: Record<BudgetMetricKey, string> = {
-  avg_mbps: "Average (Mbps)",
-  peak_mbps: "Peak (Mbps)",
-  max_bandwidth_mbps: "Limit (Mbps)",
-  avg_utilization_pct: "Average (%)",
-  peak_utilization_pct: "Peak (%)",
-  power_w: "Power (W)",
-  current_a: "Current (A)",
-  max_power_w: "Limit (W)",
-  max_current_a: "Limit (A)",
-  demand: "Demand",
-  capacity: "Capacity",
-  utilization_pct: "Utilization (%)",
-  image_mb: "Image (MB)",
-  max_time_min: "Max Time (min)",
-  efficiency: "Efficiency",
-  bottleneck_mbps: "Bottleneck (Mbps)",
-  estimated_time_min: "Est. Time (min)",
-};
-
-const METRIC_DECIMALS: Record<BudgetMetricKey, number> = {
-  avg_mbps: 2,
-  peak_mbps: 2,
-  max_bandwidth_mbps: 2,
-  avg_utilization_pct: 1,
-  peak_utilization_pct: 1,
-  power_w: 2,
-  current_a: 3,
-  max_power_w: 2,
-  max_current_a: 3,
-  demand: 2,
-  capacity: 2,
-  utilization_pct: 1,
-  image_mb: 2,
-  max_time_min: 2,
-  efficiency: 2,
-  bottleneck_mbps: 2,
-  estimated_time_min: 2,
-};
-
-const PERCENTAGE_METRICS = new Set<BudgetMetricKey>([
-  "avg_utilization_pct",
-  "peak_utilization_pct",
-  "utilization_pct",
-]);
-
-function formatMetricNumber(field: BudgetMetricKey, value: number): string {
-  const normalized = Math.abs(value) < 1e-9 ? 0 : value;
-  const rounded = Number(normalized.toFixed(METRIC_DECIMALS[field]));
-  return Object.is(rounded, -0) ? "0" : String(rounded);
-}
-
-function formatMetricDelta(field: BudgetMetricKey, delta: number): string {
-  const formatted = formatMetricNumber(field, delta);
-  const sign = Number(formatted) > 0 ? "+" : "";
-  const suffix = PERCENTAGE_METRICS.has(field) ? "pp" : "";
-  return ` (${sign}${formatted}${suffix})`;
-}
-
-function formatFieldValue(value: unknown): string {
-  return value == null ? "none" : JSON.stringify(value);
-}
-
 function shortCommit(sha?: string | null): string | null {
   return sha ? sha.slice(0, 7) : null;
 }
 
-type UnifiedBudgetDelta =
-  | (BudgetDeltas["network"][number] & { section: "Network Budget" })
-  | (BudgetDeltas["power"][number] & { section: "Power Budget" })
-  | (BudgetDeltas["compute"][number] & { section: "Compute Budget" })
-  | (NonNullable<BudgetDeltas["reprogramming"]>[number] & {
-      kind: "reprogramming";
-      section: "Reprogramming Budget";
-    });
-
 function BudgetDeltaList({ budgets }: { budgets: BudgetDeltas }) {
-  const rows: UnifiedBudgetDelta[] = [
-    ...budgets.network.map((item) => ({ ...item, section: "Network Budget" as const })),
-    ...budgets.power.map((item) => ({ ...item, section: "Power Budget" as const })),
-    ...budgets.compute.map((item) => ({ ...item, section: "Compute Budget" as const })),
-    ...(budgets.reprogramming ?? []).map((item) => ({
-      ...item,
-      kind: "reprogramming" as const,
-      section: "Reprogramming Budget" as const,
-    })),
-  ];
+  const rows = flattenBudgetDeltas(budgets);
 
   return (
     <div className="arction-comparison-list">
       {rows.map((budget) => {
-        const resource =
-          budget.kind === "reprogramming"
-            ? budget.node_id
-            : "node_id" in budget
-              ? [budget.node_id, budget.partition_id, budget.dimension]
-                  .filter(Boolean)
-                  .join(" / ")
-              : "mode" in budget
-                ? `${budget.id} / ${budget.mode}`
-                : budget.id;
-        const record = budget as unknown as Record<string, number | null | undefined>;
+        const resource = formatBudgetResource(budget);
         const stateLabel = budget.state_change.replaceAll("_", " ");
+        const metrics = formatBudgetMetrics(budget);
 
         return (
           <article
@@ -157,58 +53,20 @@ function BudgetDeltaList({ budgets }: { budgets: BudgetDeltas }) {
               </span>
             </div>
             <div className="arction-comparison-metrics">
-              {(Object.keys(METRIC_LABELS) as BudgetMetricKey[]).map((field) => {
-                const before = record[`before_${field}`];
-                const after = record[`after_${field}`];
-                if (before == null && after == null) {
-                  return null;
-                }
-                const delta = record[`delta_${field}`];
-                const unit = field.endsWith("_mbps")
-                  ? bandwidthUnit(
-                      record.after_max_bandwidth_mbps ??
-                        record.before_max_bandwidth_mbps ??
-                        record.after_bottleneck_mbps ??
-                        record.before_bottleneck_mbps ??
-                        null,
-                    )
-                  : null;
-                const display = (v: number) =>
-                  unit ? unit.number(v) : formatMetricNumber(field, v);
-                const label = METRIC_LABELS[field].replace(
-                  "Mbps",
-                  unit?.label ?? "Mbps",
-                );
-                return (
-                  <span key={field} className="arction-comparison-metric">
-                    {label}: {before == null ? "—" : display(before)} →{" "}
-                    {after == null ? "—" : display(after)}
-                    {typeof delta === "number" &&
-                      (unit
-                        ? ` (${delta > 0 ? "+" : ""}${display(delta)})`
-                        : formatMetricDelta(field, delta))}
-                  </span>
-                );
-              })}
-              {budget.kind === "reprogramming" &&
-                (budget.before_bottleneck_id || budget.after_bottleneck_id) && (
-                  <span className="arction-comparison-metric">
-                    Bottleneck: {budget.before_bottleneck_id ?? "—"} →{" "}
-                    {budget.after_bottleneck_id ?? "—"}
-                  </span>
-                )}
-              <span className="arction-comparison-metric">
-                Status: {budget.before_status ?? "—"} → {budget.after_status ?? "—"}
-              </span>
+              {metrics.map((metric) => (
+                <span key={metric.key} className="arction-comparison-metric">
+                  {metric.label}: {metric.value}
+                </span>
+              ))}
             </div>
-            {"added_interfaces" in budget &&
+            {budget.section === "Network Budget" &&
               budget.added_interfaces &&
               budget.added_interfaces.length > 0 && (
                 <div className="arction-muted">
                   Added interfaces: {budget.added_interfaces.join(", ")}
                 </div>
               )}
-            {"removed_interfaces" in budget &&
+            {budget.section === "Network Budget" &&
               budget.removed_interfaces &&
               budget.removed_interfaces.length > 0 && (
                 <div className="arction-muted">
@@ -229,6 +87,16 @@ export function VersionComparisonView({
   onSelectEntity,
 }: VersionComparisonViewProps) {
   const pairs = useMemo(() => manifest?.pairs ?? [], [manifest]);
+  const manifestSignature = useMemo(
+    () =>
+      pairs
+        .map(
+          (pair) =>
+            `${pair.id}\0${pair.diff_path}\0${pair.base_commit ?? ""}\0${pair.head_commit ?? ""}`,
+        )
+        .join("\n"),
+    [pairs],
+  );
   const [selectedPairId, setSelectedPairId] = useState<string>(pairs[0]?.id ?? "");
   const [changeFilter, setChangeFilter] = useState<"" | ChangeKind>("");
   const [layerFilter, setLayerFilter] = useState<"" | EntityLayer>("");
@@ -236,12 +104,7 @@ export function VersionComparisonView({
   const [loadingPairId, setLoadingPairId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const cacheRef = useRef<Record<string, DiffReport>>({});
-  const manifestRef = useRef<ComparisonManifest | null>(manifest);
-
-  if (manifestRef.current !== manifest) {
-    manifestRef.current = manifest;
-    cacheRef.current = {};
-  }
+  const manifestSignatureRef = useRef<string>(manifestSignature);
 
   const activePair = useMemo(() => {
     if (pairs.length === 0) {
@@ -267,11 +130,18 @@ export function VersionComparisonView({
   }, [activeReport, changeFilter, layerFilter]);
 
   useEffect(() => {
+    if (manifestSignatureRef.current === manifestSignature) {
+      return;
+    }
+    manifestSignatureRef.current = manifestSignature;
+    cacheRef.current = {};
     setDiffCache({});
     setLoadError(null);
     setLoadingPairId(null);
-    setSelectedPairId(pairs[0]?.id ?? "");
-  }, [manifest, pairs]);
+    setSelectedPairId((prev) =>
+      pairs.some((pair) => pair.id === prev) ? prev : (pairs[0]?.id ?? ""),
+    );
+  }, [manifestSignature, pairs]);
 
   useEffect(() => {
     if (!activePair) {
@@ -316,7 +186,7 @@ export function VersionComparisonView({
     return () => {
       cancelled = true;
     };
-  }, [activePair, loadDiff]);
+  }, [activePair, loadDiff, manifestSignature]);
 
   if (!activePair) {
     return (
@@ -423,8 +293,8 @@ export function VersionComparisonView({
           </span>
           <span>{activePair.summary.budget_changes} budget deltas</span>
           <span>
-            {activePair.summary.direct_teams} direct teams ·{" "}
-            {activePair.summary.impacted_teams} impacted teams
+            {activePair.summary.direct_teams ?? 0} direct teams ·{" "}
+            {activePair.summary.impacted_teams ?? 0} impacted teams
           </span>
         </div>
       </div>

@@ -18,6 +18,7 @@ pub mod network_budget;
 pub mod ownership;
 pub mod pack;
 pub mod pages_bundle;
+pub mod pages_comparisons;
 pub mod power_budget;
 pub mod reprogramming_budget;
 pub mod scaffold;

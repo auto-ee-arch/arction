@@ -376,7 +376,7 @@ fn diff_loaded_dirs(
     ))
 }
 
-fn load_and_check_dir(
+pub(crate) fn load_and_check_dir(
     side: DiffSide,
     label: &str,
     dir: &Path,

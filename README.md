@@ -498,8 +498,8 @@ cargo run -p arction-cli -- build-pages tests/fixtures/minimal-project --out app
 cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --out dist-pages
 
 # Assemble a complete ready-to-deploy static GitHub Pages directory from a prebuilt arction-pages-ui bundle (dir or .tar.gz), optionally precomputing multi-version diff.json comparisons
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.6.0.tar.gz --out dist-site
-cargo run -p arction-cli -- build-pages /path/to/ee-arch-example3 --ui-bundle dist/arction-pages-ui-v2.6.0.tar.gz --compare v1.0.0 --compare v2.0.0 --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example2 --ui-bundle dist/arction-pages-ui-v2.7.0.tar.gz --out dist-site
+cargo run -p arction-cli -- build-pages /path/to/ee-arch-example3 --ui-bundle dist/arction-pages-ui-v2.7.0.tar.gz --compare 7c2202c --compare 5ccb288 --out dist-site
 ```
 
 Desktop and Pages list validation errors and warnings under **Problems**. Both `check --format json` and the Pages `model.json` expose them in the top-level `problems` array. Update scripts to read this field and rebuild existing Pages sites with matching CLI and viewer versions. There is no compatibility alias. If you track generated schemas, run `arction-cli export-schema --out-dir .arction/schemas` to refresh the threshold descriptions.
@@ -595,9 +595,9 @@ permissions:
 
 jobs:
   arction-review:
-    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.6.0
+    uses: auto-ee-arch/arction/.github/workflows/pr-review.yml@v2.7.0
     with:
-      version: v2.6.0
+      version: v2.7.0
       project_path: "."
       check_codeowners: true
       auto_request_reviewers: false
@@ -635,9 +635,9 @@ concurrency:
 
 jobs:
   arction-pages:
-    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.6.0
+    uses: auto-ee-arch/arction/.github/workflows/deploy-pages.yml@v2.7.0
     with:
-      version: v2.6.0
+      version: v2.7.0
       project_path: "."
       # Optional: 'auto' (default, up to 5 recent tags excluding HEAD), 'none'/'false' to disable,
       # or whitespace/comma/newline-separated Git refs or base..head commit ranges
@@ -654,7 +654,7 @@ On each run, `deploy-pages.yml`:
 
 ### Prebuilt Releases (`release.yml`)
 
-Push a version tag such as `v2.6.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
+Push a version tag such as `v2.7.0` to build and publish the following assets via `.github/workflows/release.yml` (which uses `contents: read` by default and scopes `contents: write` exclusively to the `publish-release` job). Every release archive and desktop installer bundles `LICENSE` and `COMMERCIAL_LICENSE.md`. Pushes to `main` (versioned as `main-<short-sha>`) and manual runs build and upload the same artifacts to GitHub Actions without publishing a GitHub Release.
 
 - Linux `x86_64` (`arction-cli-<tag>-linux-x86_64.tar.gz`)
 - Linux `aarch64` (`arction-cli-<tag>-linux-aarch64.tar.gz`)
@@ -717,6 +717,8 @@ docker compose run --rm dev bash -lc "cargo check --workspace --all-targets && c
 ### Integration test fixtures
 
 Run `pnpm build && pnpm test:e2e` with just this checkout. CI and local runs use the same [fixtures](tests/fixtures). The [budget-warnings](tests/fixtures/budget-warnings) and [zonal-vehicle](tests/fixtures/zonal-vehicle) projects each produce one CAN-FD bandwidth warning and one compute partition warning.
+
+To include the real example in the Desktop, Pages and comparison tests, use a full Git checkout with its history and run `ARCTION_EXAMPLE3_DIR="$PWD/../ee-arch-example3" pnpm test:e2e` after building. In Docker, mount that checkout read-only at `/example` and set `ARCTION_EXAMPLE3_DIR=/example`.
 
 The zonal vehicle covers PDU editing, all four diagrams, VLANs, schema exports, CODEOWNERS and reusable workflow callers. Tests build the schema v1 variant in a temporary directory using [v1 overrides](tests/fixtures/zonal-v1-overrides). Tests that edit YAML or require Git history work in disposable copies.
 

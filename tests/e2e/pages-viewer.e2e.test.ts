@@ -28,6 +28,7 @@ interface CompiledModelSummary {
   model: {
     functions: Array<{ id: string }>;
     interfaces: Array<{ id: string; consumers: string[] }>;
+    interface_routes: Array<{ id: string; frer?: { replication_node: string; elimination_node: string } }>;
     nodes: Array<{ id: string }>;
     networks: Array<{ id: string }>;
     links: Array<{ id: string }>;
@@ -405,8 +406,13 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: example3!,
       tmpPrefix: "arction-tsn-zcu-", layoutYaml: "view: communication\nnodes: {}\n",
-    }, async ({page, compiled, pageErrors}) => {
+    }, async ({page, compiled, outboundRequests, pageErrors}) => {
       expect(compiled.summary.errors).toBe(0);
+      const camera = compiled.model.interface_routes.find(route => route.id === "route-front-camera-stream");
+      expect(camera?.frer).toMatchObject({
+        replication_node: "node-zcu-front-switch",
+        elimination_node: "node-eth-switch",
+      });
       expect(compiled.model.nodes.some(n => n.id === "node-frer-switch")).toBe(false);
       await page.getByRole("button", {name: "TSN", exact: true}).click();
       expect(await page.getByTestId("rf-node-node-zcu-front-switch").textContent()).toContain("Replicate");
@@ -419,6 +425,7 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       const b = await line("link-zcu-ring");
       expect(a.style).not.toBe(b.style);
       expect(a.path).not.toBe(b.path);
+      expect(outboundRequests).toEqual([]);
       expect(pageErrors).toEqual([]);
     });
   });

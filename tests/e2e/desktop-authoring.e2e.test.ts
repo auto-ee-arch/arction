@@ -557,11 +557,16 @@ frames:
     }
   });
 
+  const budgetCodes = ["compute_partition_budget_warning", "network_budget_warning"];
   const example3 = process.env.ARCTION_EXAMPLE3_DIR;
   it.each([
-    ...budgetWarningProjects,
-    ...(example3 ? [{ name: "ee-arch-example3", project: example3 }] : []),
-  ])("shows budget warnings as Problems in $name offline", async ({ project }) => {
+    ...budgetWarningProjects.map(project => ({ ...project, codes: budgetCodes })),
+    ...(example3 ? [{
+      name: "ee-arch-example3",
+      project: example3,
+      codes: [...budgetCodes, "reprogramming_budget_warning"],
+    }] : []),
+  ])("shows budget warnings as Problems in $name offline", async ({ project, codes }) => {
     const bridge = startIpcBridge();
     const session = await openOfflineDesktopSession(browser, bridge);
     try {
@@ -569,12 +574,10 @@ frames:
       await page.getByLabel("Architecture Project Path").fill(project);
       await page.getByText("Open Path").click();
       const problems = page.getByTestId("problems-section");
-      const count = project === example3 ? 3 : 2;
-      await problems.getByRole("heading", { name: `Problems (${count})` }).waitFor();
-      if (project === example3) {
-        await problems.getByText("reprogramming_budget_warning").waitFor();
+      await problems.getByRole("heading", { name: `Problems (${codes.length})` }).waitFor();
+      for (const code of codes) {
+        await problems.getByText(code).waitFor();
       }
-      await problems.getByText("compute_partition_budget_warning").waitFor();
       await problems.getByText("network_budget_warning").click();
       const inspector = page.getByTestId("entity-inspector");
       await inspector.getByRole("heading", { name: "Problems (1)" }).waitFor();

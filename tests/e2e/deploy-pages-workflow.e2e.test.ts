@@ -951,7 +951,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
 
         const runnerTemp = path.join(tmpDir, "runner-example3");
         fs.mkdirSync(runnerTemp, { recursive: true });
-        // Explicit commit range covering diagnostics -> reprogramming budget -> TSN, plus cross-schema v1 baseline 50fcaf9
+        // Compare diagnostics and budget baselines with current TSN, plus v1. Exclude the TSN commit even after HEAD advances.
         const built = runBashStep(
           buildSiteStep.run!,
           {
@@ -959,7 +959,7 @@ describe("Assembled GitHub Pages static site sub-path Playwright E2E", () => {
             ARCTION_CLI: cliBin,
             ARCTION_UI_BUNDLE: uiArchive,
             ARCTION_PROJECT_PATH: ".",
-            ARCTION_COMPARE: "5ccb288..e4b1225, 50fcaf9",
+            ARCTION_COMPARE: "5ccb288..7c2202c, 50fcaf9",
           },
           repoDir,
         );

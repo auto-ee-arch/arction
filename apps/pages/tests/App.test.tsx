@@ -202,4 +202,42 @@ describe("Pages App", () => {
       ).toBe("/subpath/exports/communication-matrix.html");
     });
   });
+
+  it("strips query string and hash fragments containing slashes before resolving matrix export base directory", async () => {
+    const withExports: PagesModelBundle = {
+      ...sampleBundle,
+      matrix_exports: {
+        csv: "exports/communication-matrix.csv",
+        xlsx: "exports/communication-matrix.xlsx",
+        html: "exports/communication-matrix.html",
+      },
+    };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(withExports), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    render(<App modelUrl="/repo/model.json?ref=feat/branch#top/section" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Static Pages Demo E/E" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+
+    await waitFor(() => {
+      const downloads = screen.getByTestId("matrix-export-downloads");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.csv"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.csv");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.xlsx"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.xlsx");
+      expect(
+        downloads.querySelector('a[download="communication-matrix.html"]')?.getAttribute("href"),
+      ).toBe("/repo/exports/communication-matrix.html");
+    });
+  });
 });

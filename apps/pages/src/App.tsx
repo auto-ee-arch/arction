@@ -23,11 +23,9 @@ function isPagesModelBundle(value: unknown): value is PagesModelBundle {
 }
 
 function resolveBaseDir(modelUrl: string): string {
-  const slashIdx = modelUrl.lastIndexOf("/");
-  if (slashIdx < 0) {
-    return "./";
-  }
-  return modelUrl.slice(0, slashIdx + 1);
+  const pathOnly = modelUrl.split(/[?#]/, 1)[0] ?? "";
+  const slashIdx = pathOnly.lastIndexOf("/");
+  return slashIdx < 0 ? "./" : pathOnly.slice(0, slashIdx + 1);
 }
 
 export function App({ modelUrl = "./model.json" }: PagesAppProps) {

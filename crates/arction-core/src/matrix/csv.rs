@@ -1,4 +1,7 @@
-use super::{fmt_num, fmt_opt_fixed1, fmt_opt_fixed2, fmt_opt_num, CommunicationMatrix};
+use super::{
+    fmt_num, fmt_opt_fixed1, fmt_opt_fixed2, fmt_opt_num, format_id_name, CommunicationMatrix,
+    MappedSignalFields,
+};
 
 const CSV_HEADERS: [&str; 16] = [
     "protocol",
@@ -11,9 +14,9 @@ const CSV_HEADERS: [&str; 16] = [
     "sender_provider",
     "receivers_consumers",
     "pdu_or_service",
-    "member_or_signal",
+    "member_or_data_element",
     "member_or_element_id",
-    "bit_layout_or_qos",
+    "signal_mapping_or_qos",
     "scaling_or_bandwidth",
     "end_to_end_consumers",
     "owner",
@@ -22,7 +25,19 @@ const CSV_HEADERS: [&str; 16] = [
 pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
     let mut out = String::new();
     write_csv_row(&mut out, &CSV_HEADERS);
+    write_can_csv(&mut out, matrix);
+    write_lin_csv(&mut out, matrix);
+    write_lin_schedule_csv(&mut out, matrix);
+    write_socket_csv(&mut out, matrix);
+    write_someip_csv(&mut out, matrix);
+    write_dds_csv(&mut out, matrix);
+    write_diagnostic_node_csv(&mut out, matrix);
+    write_diagnostic_can_csv(&mut out, matrix);
+    write_reprogramming_csv(&mut out, matrix);
+    out
+}
 
+fn write_can_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.can_rows {
         let mut transport = vec![r.id_format.clone(), r.bus_type.clone()];
         if r.brs {
@@ -36,13 +51,16 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             Some(c) => format!("{} {} ms", r.send_type, fmt_num(c)),
             None => r.send_type.clone(),
         });
+        if !r.pdu_protection.is_empty() {
+            transport.push(r.pdu_protection.clone());
+        }
 
-        let layout = format_bit_layout(r.start_bit, r.length_bits, &r.byte_order, &r.data_type);
-        let scaling = format_scaling(r.factor, r.offset, r.min, r.max, &r.unit);
-        let pdu_label = format_pair(&r.pdu_id, &r.pdu_name);
+        let layout = format_signal_mapping(&r.signal);
+        let scaling = format_scaling(&r.signal);
+        let pdu_label = format_id_name(&r.pdu_id, &r.pdu_name);
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 r.bus_type.as_str(),
                 r.network.as_str(),
@@ -54,8 +72,8 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
                 r.transmitter.as_str(),
                 &r.bus_receivers.join("; "),
                 &pdu_label,
-                r.signal_name.as_str(),
-                r.element_or_interface_id.as_str(),
+                r.signal.signal_name.as_str(),
+                r.signal.element_or_interface_id.as_str(),
                 &layout,
                 &scaling,
                 &r.consumers.join("; "),
@@ -63,19 +81,24 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_lin_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.lin_rows {
         let mut transport = vec![format!("{} B", r.length_bytes)];
         if !r.schedule_tables.is_empty() {
-            transport.push(format!("schedules: {}", r.schedule_tables.join("; ")));
+            transport.push(format!("schedule_tables: {}", r.schedule_tables.join("; ")));
+        }
+        if !r.pdu_protection.is_empty() {
+            transport.push(r.pdu_protection.clone());
         }
         let lin_id = r.lin_id.to_string();
-        let layout = format_bit_layout(r.start_bit, r.length_bits, &r.byte_order, &r.data_type);
-        let scaling = format_scaling(r.factor, r.offset, r.min, r.max, &r.unit);
-        let pdu_label = format_pair(&r.pdu_id, &r.pdu_name);
+        let layout = format_signal_mapping(&r.signal);
+        let scaling = format_scaling(&r.signal);
+        let pdu_label = format_id_name(&r.pdu_id, &r.pdu_name);
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "LIN",
                 r.network.as_str(),
@@ -87,8 +110,8 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
                 r.publisher.as_str(),
                 &r.bus_receivers.join("; "),
                 &pdu_label,
-                r.signal_name.as_str(),
-                r.element_or_interface_id.as_str(),
+                r.signal.signal_name.as_str(),
+                r.signal.element_or_interface_id.as_str(),
                 &layout,
                 &scaling,
                 &r.consumers.join("; "),
@@ -96,7 +119,9 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_lin_schedule_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.lin_schedule_rows {
         let slot_id = if r.slot_index > 0 {
             format!("slot {}", r.slot_index)
@@ -112,9 +137,9 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
                 .unwrap_or_default()
         );
         write_csv_row(
-            &mut out,
+            out,
             &[
-                "LIN_SCHEDULE",
+                "LIN_SCHEDULE_TABLE",
                 r.network.as_str(),
                 "",
                 r.schedule_id.as_str(),
@@ -133,7 +158,9 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_socket_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.socket_rows {
         let mut transport = vec![r.protocol.clone()];
         if let Some(pcp) = r.priority {
@@ -148,11 +175,21 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
         if !r.pdu_length.is_empty() {
             transport.push(r.pdu_length.clone());
         }
-        let layout = format_bit_layout(r.start_bit, r.length_bits, &r.byte_order, "");
-        let pdu_label = format_pair(&r.pdu_id, &r.pdu_name);
+        if !r.pdu_protection.is_empty() {
+            transport.push(r.pdu_protection.clone());
+        }
+        let layout = format_signal_mapping(&r.signal);
+        let scaling_part = format_scaling(&r.signal);
+        let scaling_or_bw = match (scaling_part.is_empty(), r.bandwidth_mbps.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => scaling_part,
+            (true, false) => r.bandwidth_mbps.clone(),
+            (false, false) => format!("{scaling_part} | {}", r.bandwidth_mbps),
+        };
+        let pdu_label = format_id_name(&r.pdu_id, &r.pdu_name);
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 r.protocol.as_str(),
                 r.network.as_str(),
@@ -164,16 +201,18 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
                 r.provider.as_str(),
                 &r.consumers.join("; "),
                 &pdu_label,
-                r.signal_name.as_str(),
-                r.element_or_interface_id.as_str(),
+                r.signal.signal_name.as_str(),
+                r.signal.element_or_interface_id.as_str(),
                 &layout,
-                r.bandwidth_mbps.as_str(),
+                &scaling_or_bw,
                 &r.end_to_end_consumers.join("; "),
                 r.owner.as_str(),
             ],
         );
     }
+}
 
+fn write_someip_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.someip_rows {
         let identifier = format!("{}/{} {}", r.service_id_hex, r.instance_id_hex, r.version);
         let mut transport = vec![r.transport.clone()];
@@ -197,7 +236,7 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
         }
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "SOME/IP",
                 r.network.as_str(),
@@ -218,14 +257,16 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_dds_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.dds_rows {
         let identifier = format!("domain {}", r.domain_id);
         let transport = match r.priority {
             Some(pcp) => format!("DDS, PCP {pcp}"),
             None => "DDS".to_string(),
         };
-        let topic_label = format_pair(&r.topic_name, &r.type_name);
+        let topic_label = format_id_name(&r.topic_name, &r.type_name);
         let mut qos_parts = Vec::new();
         if !r.writer_qos.is_empty() {
             qos_parts.push(format!("Writer: {}", r.writer_qos));
@@ -235,7 +276,7 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
         }
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "DDS",
                 r.network.as_str(),
@@ -256,7 +297,9 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_diagnostic_node_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.diagnostic_node_rows {
         let mut addr_parts = Vec::new();
         if !r.doip_logical_address.is_empty() {
@@ -293,7 +336,7 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
         }
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "DIAGNOSTICS_NODE",
                 "",
@@ -314,10 +357,12 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_diagnostic_can_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.diagnostic_can_rows {
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "DIAGNOSTICS_CANTP",
                 r.network_id.as_str(),
@@ -338,8 +383,11 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
+}
 
+fn write_reprogramming_csv(out: &mut String, matrix: &CommunicationMatrix) {
     for r in &matrix.reprogramming_rows {
+        let status = r.status.as_str();
         let transport = format!(
             "image={} MB, max={} min, efficiency={:.2}",
             fmt_num(r.image_mb),
@@ -347,11 +395,10 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             r.efficiency
         );
         let budget_summary = format!(
-            "est={} min, margin={} min, util={}%, status={}",
+            "est={} min, margin={} min, util={}%, status={status}",
             fmt_opt_fixed2(r.estimated_time_min),
             fmt_opt_fixed2(r.margin_min),
             fmt_opt_fixed1(r.utilization_pct),
-            r.status
         );
         let cap = r
             .bottleneck_mbps
@@ -359,14 +406,14 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             .unwrap_or_default();
 
         write_csv_row(
-            &mut out,
+            out,
             &[
                 "REPROGRAMMING_BUDGET",
                 "",
                 "",
                 r.node_id.as_str(),
                 r.node_name.as_str(),
-                r.status.as_str(),
+                status,
                 &transport,
                 r.tester_id.as_str(),
                 "",
@@ -380,66 +427,46 @@ pub(crate) fn render_csv(matrix: &CommunicationMatrix) -> String {
             ],
         );
     }
-
-    out
 }
 
-fn format_pair(id: &str, name: &str) -> String {
-    match (id.is_empty(), name.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => id.to_string(),
-        (true, false) => name.to_string(),
-        (false, false) if id == name => id.to_string(),
-        (false, false) => format!("{id} ({name})"),
-    }
-}
-
-fn format_bit_layout(
-    start_bit: Option<u64>,
-    length_bits: Option<u64>,
-    byte_order: &str,
-    data_type: &str,
-) -> String {
+fn format_signal_mapping(sig: &MappedSignalFields) -> String {
     let mut parts = Vec::new();
-    if let Some(sb) = start_bit {
+    if let Some(sb) = sig.start_bit {
         parts.push(format!("start={sb}"));
     }
-    if let Some(lb) = length_bits {
+    if let Some(lb) = sig.length_bits {
         parts.push(format!("len={lb}b"));
     }
-    if !byte_order.is_empty() {
-        parts.push(byte_order.to_string());
+    if !sig.byte_order.is_empty() {
+        parts.push(sig.byte_order.clone());
     }
-    if !data_type.is_empty() {
-        parts.push(data_type.to_string());
+    if !sig.data_type.is_empty() {
+        parts.push(sig.data_type.clone());
     }
     parts.join(", ")
 }
 
-fn format_scaling(
-    factor: Option<f64>,
-    offset: Option<f64>,
-    min: Option<f64>,
-    max: Option<f64>,
-    unit: &str,
-) -> String {
+fn format_scaling(sig: &MappedSignalFields) -> String {
     let mut parts = Vec::new();
-    if factor.is_some() || offset.is_some() {
+    if sig.factor.is_some() || sig.offset.is_some() {
         parts.push(format!(
             "factor={}, offset={}",
-            factor.map(fmt_num).unwrap_or_else(|| "1".to_string()),
-            offset.map(fmt_num).unwrap_or_else(|| "0".to_string())
+            sig.factor.map(fmt_num).unwrap_or_else(|| "1".to_string()),
+            sig.offset.map(fmt_num).unwrap_or_else(|| "0".to_string())
         ));
     }
-    if min.is_some() || max.is_some() {
+    if sig.min.is_some() || sig.max.is_some() {
         parts.push(format!(
             "range=[{}..{}]",
-            fmt_opt_num(min),
-            fmt_opt_num(max)
+            fmt_opt_num(sig.min),
+            fmt_opt_num(sig.max)
         ));
     }
-    if !unit.is_empty() {
-        parts.push(unit.to_string());
+    if !sig.unit.is_empty() {
+        parts.push(sig.unit.clone());
+    }
+    if !sig.enum_values.is_empty() {
+        parts.push(format!("enum=[{}]", sig.enum_values));
     }
     parts.join(" ")
 }

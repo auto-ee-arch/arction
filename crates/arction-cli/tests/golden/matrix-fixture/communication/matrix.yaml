@@ -3,6 +3,8 @@ pdus:
     name: Radar Targets PDU
     length_kind: fixed
     length_bytes: 8
+    e2e: {reserved_bits: 16}
+    secoc: {reserved_bits: 64}
     mappings:
       - {element: de-radar-dist, start_bit: 0, byte_order: little_endian}
   - id: pdu-latch
@@ -21,6 +23,7 @@ pdus:
     name: Control Command PDU
     length_kind: fixed
     length_bytes: 4
+    e2e: {reserved_bits: 32}
     mappings:
       - {element: de-ctrl-mode, start_bit: 0, byte_order: little_endian}
 frames:

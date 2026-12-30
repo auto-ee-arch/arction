@@ -33,6 +33,7 @@ interfaces:
         min: 0
         max: 250
         unit: m
+        enum: {"0": Idle, "1": Track, "2": Hold}
   - id: if-latch-cmd
     name: Latch Command
     kind: signal
@@ -71,6 +72,12 @@ interfaces:
         name: Control Mode
         type: uint
         length_bits: 8
+        factor: 0.5
+        offset: 0
+        min: 0
+        max: 100
+        unit: "%"
+        enum: {"0": Off, "1": Active}
   - id: if-display-someip
     name: Display Video Service
     kind: service

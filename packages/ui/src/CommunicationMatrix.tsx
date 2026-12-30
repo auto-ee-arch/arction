@@ -670,21 +670,21 @@ export function CommunicationMatrix({
             <a
               className="arction-matrix-download-link"
               href={matrixExports.csv}
-              download="communication-matrix.csv"
+              download={downloadFilename(matrixExports.csv, "communication-matrix.csv")}
             >
               CSV
             </a>
             <a
               className="arction-matrix-download-link"
               href={matrixExports.xlsx}
-              download="communication-matrix.xlsx"
+              download={downloadFilename(matrixExports.xlsx, "communication-matrix.xlsx")}
             >
               XLSX
             </a>
             <a
               className="arction-matrix-download-link"
               href={matrixExports.html}
-              download="communication-matrix.html"
+              download={downloadFilename(matrixExports.html, "communication-matrix.html")}
             >
               HTML
             </a>
@@ -860,4 +860,10 @@ export function CommunicationMatrix({
       </div>
     </div>
   );
+}
+
+function downloadFilename(url: string, fallback: string): string {
+  const pathOnly = url.split(/[?#]/, 1)[0] ?? "";
+  const last = pathOnly.split("/").pop()?.trim();
+  return last || fallback;
 }

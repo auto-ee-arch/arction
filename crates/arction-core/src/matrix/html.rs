@@ -1,4 +1,7 @@
-use super::{fmt_num, fmt_opt_fixed1, fmt_opt_fixed2, fmt_opt_num, CommunicationMatrix};
+use super::{
+    fmt_num, fmt_opt_fixed1, fmt_opt_fixed2, fmt_opt_num, format_id_name, CommunicationMatrix,
+};
+use crate::problems::CheckStatus;
 use std::fmt::Write;
 
 const INLINE_CSS: &str = r#"
@@ -96,8 +99,8 @@ pub(crate) fn render_html(matrix: &CommunicationMatrix) -> String {
     let _ = writeln!(out, "<div class=\"summary\">");
     write_card(&mut out, "CAN / CAN-FD Rows", matrix.can_rows.len());
     write_card(&mut out, "LIN Frame Rows", matrix.lin_rows.len());
-    write_card(&mut out, "LIN Schedule Slots", matrix.lin_schedule_rows.len());
-    write_card(&mut out, "SocketConnections", matrix.socket_rows.len());
+    write_card(&mut out, "LIN ScheduleTable Slots", matrix.lin_schedule_rows.len());
+    write_card(&mut out, "SocketConnection Rows", matrix.socket_rows.len());
     write_card(&mut out, "SOME/IP Rows", matrix.someip_rows.len());
     write_card(&mut out, "DDS Rows", matrix.dds_rows.len());
     write_card(&mut out, "Diagnostic Nodes", matrix.diagnostic_node_rows.len());
@@ -159,6 +162,7 @@ fn render_can_section(out: &mut String, matrix: &CommunicationMatrix) {
             "Transmitter",
             "Bus Receivers",
             "PDU",
+            "PDU Protection",
             "Signal / DataElement",
             "Element / Interface ID",
             "Data Type",
@@ -170,6 +174,7 @@ fn render_can_section(out: &mut String, matrix: &CommunicationMatrix) {
             "Min",
             "Max",
             "Unit",
+            "Enum Values",
             "Consumers",
             "Owner",
         ],
@@ -180,12 +185,12 @@ fn render_can_section(out: &mut String, matrix: &CommunicationMatrix) {
         let len_b = r.length_bytes.to_string();
         let cyc = fmt_opt_num(r.cycle_ms);
         let receivers = r.bus_receivers.join(", ");
-        let start = r.start_bit.map(|v| v.to_string()).unwrap_or_default();
-        let bits = r.length_bits.map(|v| v.to_string()).unwrap_or_default();
-        let factor = fmt_opt_num(r.factor);
-        let offset = fmt_opt_num(r.offset);
-        let min = fmt_opt_num(r.min);
-        let max = fmt_opt_num(r.max);
+        let start = r.signal.start_bit.map(|v| v.to_string()).unwrap_or_default();
+        let bits = r.signal.length_bits.map(|v| v.to_string()).unwrap_or_default();
+        let factor = fmt_opt_num(r.signal.factor);
+        let offset = fmt_opt_num(r.signal.offset);
+        let min = fmt_opt_num(r.signal.min);
+        let max = fmt_opt_num(r.signal.max);
         let consumers = r.consumers.join(", ");
         write_tr(
             out,
@@ -204,17 +209,19 @@ fn render_can_section(out: &mut String, matrix: &CommunicationMatrix) {
                 (&r.transmitter, true),
                 (&receivers, true),
                 (&pdu, false),
-                (&r.signal_name, false),
-                (&r.element_or_interface_id, true),
-                (&r.data_type, false),
+                (&r.pdu_protection, false),
+                (&r.signal.signal_name, false),
+                (&r.signal.element_or_interface_id, true),
+                (&r.signal.data_type, false),
                 (&start, true),
                 (&bits, true),
-                (&r.byte_order, false),
+                (&r.signal.byte_order, false),
                 (&factor, true),
                 (&offset, true),
                 (&min, true),
                 (&max, true),
-                (&r.unit, false),
+                (&r.signal.unit, false),
+                (&r.signal.enum_values, false),
                 (&consumers, false),
                 (&r.owner, true),
             ],
@@ -240,6 +247,7 @@ fn render_lin_section(out: &mut String, matrix: &CommunicationMatrix) {
                 "Publisher",
                 "Bus Receivers",
                 "PDU",
+                "PDU Protection",
                 "Signal / DataElement",
                 "Element / Interface ID",
                 "Data Type",
@@ -251,6 +259,7 @@ fn render_lin_section(out: &mut String, matrix: &CommunicationMatrix) {
                 "Min",
                 "Max",
                 "Unit",
+                "Enum Values",
                 "Consumers",
                 "ScheduleTables",
                 "Owner",
@@ -261,12 +270,12 @@ fn render_lin_section(out: &mut String, matrix: &CommunicationMatrix) {
             let len_b = r.length_bytes.to_string();
             let receivers = r.bus_receivers.join(", ");
             let pdu = format_id_name(&r.pdu_id, &r.pdu_name);
-            let start = r.start_bit.map(|v| v.to_string()).unwrap_or_default();
-            let bits = r.length_bits.map(|v| v.to_string()).unwrap_or_default();
-            let factor = fmt_opt_num(r.factor);
-            let offset = fmt_opt_num(r.offset);
-            let min = fmt_opt_num(r.min);
-            let max = fmt_opt_num(r.max);
+            let start = r.signal.start_bit.map(|v| v.to_string()).unwrap_or_default();
+            let bits = r.signal.length_bits.map(|v| v.to_string()).unwrap_or_default();
+            let factor = fmt_opt_num(r.signal.factor);
+            let offset = fmt_opt_num(r.signal.offset);
+            let min = fmt_opt_num(r.signal.min);
+            let max = fmt_opt_num(r.signal.max);
             let consumers = r.consumers.join(", ");
             let schedules = r.schedule_tables.join("; ");
             write_tr(
@@ -280,17 +289,19 @@ fn render_lin_section(out: &mut String, matrix: &CommunicationMatrix) {
                     (&r.publisher, true),
                     (&receivers, true),
                     (&pdu, false),
-                    (&r.signal_name, false),
-                    (&r.element_or_interface_id, true),
-                    (&r.data_type, false),
+                    (&r.pdu_protection, false),
+                    (&r.signal.signal_name, false),
+                    (&r.signal.element_or_interface_id, true),
+                    (&r.signal.data_type, false),
                     (&start, true),
                     (&bits, true),
-                    (&r.byte_order, false),
+                    (&r.signal.byte_order, false),
                     (&factor, true),
                     (&offset, true),
                     (&min, true),
                     (&max, true),
-                    (&r.unit, false),
+                    (&r.signal.unit, false),
+                    (&r.signal.enum_values, false),
                     (&consumers, false),
                     (&schedules, false),
                     (&r.owner, true),
@@ -368,11 +379,19 @@ fn render_socket_section(out: &mut String, matrix: &CommunicationMatrix) {
             "TCP Connection",
             "PDU",
             "PDU Length",
+            "PDU Protection",
             "Signal / DataElement",
             "Element / Interface ID",
+            "Data Type",
             "Start Bit",
             "Length (bits)",
             "Byte Order",
+            "Factor",
+            "Offset",
+            "Min",
+            "Max",
+            "Unit",
+            "Enum Values",
             "Bandwidth (Mbps)",
             "End-to-End Consumers",
             "Owner",
@@ -382,8 +401,12 @@ fn render_socket_section(out: &mut String, matrix: &CommunicationMatrix) {
         let pcp = r.priority.map(|p| p.to_string()).unwrap_or_default();
         let consumers = r.consumers.join("; ");
         let pdu = format_id_name(&r.pdu_id, &r.pdu_name);
-        let start = r.start_bit.map(|v| v.to_string()).unwrap_or_default();
-        let bits = r.length_bits.map(|v| v.to_string()).unwrap_or_default();
+        let start = r.signal.start_bit.map(|v| v.to_string()).unwrap_or_default();
+        let bits = r.signal.length_bits.map(|v| v.to_string()).unwrap_or_default();
+        let factor = fmt_opt_num(r.signal.factor);
+        let offset = fmt_opt_num(r.signal.offset);
+        let min = fmt_opt_num(r.signal.min);
+        let max = fmt_opt_num(r.signal.max);
         let e2e = r.end_to_end_consumers.join(", ");
         write_tr(
             out,
@@ -400,11 +423,19 @@ fn render_socket_section(out: &mut String, matrix: &CommunicationMatrix) {
                 (&r.tcp_connection, false),
                 (&pdu, false),
                 (&r.pdu_length, false),
-                (&r.signal_name, false),
-                (&r.element_or_interface_id, true),
+                (&r.pdu_protection, false),
+                (&r.signal.signal_name, false),
+                (&r.signal.element_or_interface_id, true),
+                (&r.signal.data_type, false),
                 (&start, true),
                 (&bits, true),
-                (&r.byte_order, false),
+                (&r.signal.byte_order, false),
+                (&factor, true),
+                (&offset, true),
+                (&min, true),
+                (&max, true),
+                (&r.signal.unit, false),
+                (&r.signal.enum_values, false),
                 (&r.bandwidth_mbps, true),
                 (&e2e, false),
                 (&r.owner, true),
@@ -650,10 +681,10 @@ fn render_diagnostics_section(out: &mut String, matrix: &CommunicationMatrix) {
             let est = fmt_opt_fixed2(r.estimated_time_min);
             let margin = fmt_opt_fixed2(r.margin_min);
             let util = fmt_opt_fixed1(r.utilization_pct);
-            let pill_cls = match r.status.as_str() {
-                "ok" => "pill pill-ok",
-                "warning" => "pill pill-warning",
-                _ => "pill pill-error",
+            let pill_cls = match r.status {
+                CheckStatus::Ok => "pill pill-ok",
+                CheckStatus::Warning => "pill pill-warning",
+                CheckStatus::Error => "pill pill-error",
             };
             out.push_str("<tr>");
             for (val, mono) in [
@@ -672,25 +703,15 @@ fn render_diagnostics_section(out: &mut String, matrix: &CommunicationMatrix) {
             ] {
                 write_td(out, val, mono);
             }
-            let _ = write!(
+            let _ = writeln!(
                 out,
-                "<td><span class=\"{pill_cls}\">{}</span></td></tr>\n",
-                html_escape(&r.status)
+                "<td><span class=\"{pill_cls}\">{}</span></td></tr>",
+                html_escape(r.status.as_str())
             );
         }
         end_table(out);
     }
     out.push_str("</section>\n");
-}
-
-fn format_id_name(id: &str, name: &str) -> String {
-    match (id.is_empty(), name.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => id.to_string(),
-        (true, false) => name.to_string(),
-        (false, false) if id == name => id.to_string(),
-        (false, false) => format!("{id} ({name})"),
-    }
 }
 
 fn start_table(out: &mut String, headers: &[&str]) {

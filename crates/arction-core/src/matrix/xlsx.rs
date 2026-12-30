@@ -1,4 +1,4 @@
-use super::{fmt_num, fmt_opt_fixed1, fmt_opt_fixed2, fmt_opt_num, CommunicationMatrix};
+use super::CommunicationMatrix;
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
 use std::io::Write;
@@ -144,6 +144,7 @@ fn build_can_sheet(matrix: &CommunicationMatrix) -> Worksheet {
         "Bus Receivers",
         "PDU ID",
         "PDU Name",
+        "PDU Protection",
         "Signal / DataElement",
         "Element / Interface ID",
         "Data Type",
@@ -155,6 +156,7 @@ fn build_can_sheet(matrix: &CommunicationMatrix) -> Worksheet {
         "Min",
         "Max",
         "Unit",
+        "Enum Values",
         "Consumers",
         "Owner",
     ]);
@@ -176,17 +178,19 @@ fn build_can_sheet(matrix: &CommunicationMatrix) -> Worksheet {
             CellValue::text(r.bus_receivers.join(", ")),
             CellValue::text(&r.pdu_id),
             CellValue::text(&r.pdu_name),
-            CellValue::text(&r.signal_name),
-            CellValue::text(&r.element_or_interface_id),
-            CellValue::text(&r.data_type),
-            CellValue::opt_u64(r.start_bit),
-            CellValue::opt_u64(r.length_bits),
-            CellValue::text(&r.byte_order),
-            CellValue::opt_num(r.factor),
-            CellValue::opt_num(r.offset),
-            CellValue::opt_num(r.min),
-            CellValue::opt_num(r.max),
-            CellValue::text(&r.unit),
+            CellValue::text(&r.pdu_protection),
+            CellValue::text(&r.signal.signal_name),
+            CellValue::text(&r.signal.element_or_interface_id),
+            CellValue::text(&r.signal.data_type),
+            CellValue::opt_u64(r.signal.start_bit),
+            CellValue::opt_u64(r.signal.length_bits),
+            CellValue::text(&r.signal.byte_order),
+            CellValue::opt_num(r.signal.factor),
+            CellValue::opt_num(r.signal.offset),
+            CellValue::opt_num(r.signal.min),
+            CellValue::opt_num(r.signal.max),
+            CellValue::text(&r.signal.unit),
+            CellValue::text(&r.signal.enum_values),
             CellValue::text(r.consumers.join(", ")),
             CellValue::text(&r.owner),
         ]);
@@ -206,6 +210,7 @@ fn build_lin_sheet(matrix: &CommunicationMatrix) -> Worksheet {
         "Bus Receivers",
         "PDU ID",
         "PDU Name",
+        "PDU Protection",
         "Signal / DataElement",
         "Element / Interface ID",
         "Data Type",
@@ -217,6 +222,7 @@ fn build_lin_sheet(matrix: &CommunicationMatrix) -> Worksheet {
         "Min",
         "Max",
         "Unit",
+        "Enum Values",
         "Consumers",
         "ScheduleTables",
         "Owner",
@@ -233,17 +239,19 @@ fn build_lin_sheet(matrix: &CommunicationMatrix) -> Worksheet {
             CellValue::text(r.bus_receivers.join(", ")),
             CellValue::text(&r.pdu_id),
             CellValue::text(&r.pdu_name),
-            CellValue::text(&r.signal_name),
-            CellValue::text(&r.element_or_interface_id),
-            CellValue::text(&r.data_type),
-            CellValue::opt_u64(r.start_bit),
-            CellValue::opt_u64(r.length_bits),
-            CellValue::text(&r.byte_order),
-            CellValue::opt_num(r.factor),
-            CellValue::opt_num(r.offset),
-            CellValue::opt_num(r.min),
-            CellValue::opt_num(r.max),
-            CellValue::text(&r.unit),
+            CellValue::text(&r.pdu_protection),
+            CellValue::text(&r.signal.signal_name),
+            CellValue::text(&r.signal.element_or_interface_id),
+            CellValue::text(&r.signal.data_type),
+            CellValue::opt_u64(r.signal.start_bit),
+            CellValue::opt_u64(r.signal.length_bits),
+            CellValue::text(&r.signal.byte_order),
+            CellValue::opt_num(r.signal.factor),
+            CellValue::opt_num(r.signal.offset),
+            CellValue::opt_num(r.signal.min),
+            CellValue::opt_num(r.signal.max),
+            CellValue::text(&r.signal.unit),
+            CellValue::text(&r.signal.enum_values),
             CellValue::text(r.consumers.join(", ")),
             CellValue::text(r.schedule_tables.join("; ")),
             CellValue::text(&r.owner),
@@ -303,11 +311,19 @@ fn build_socket_sheet(matrix: &CommunicationMatrix) -> Worksheet {
         "PDU ID",
         "PDU Name",
         "PDU Length",
+        "PDU Protection",
         "Signal / DataElement",
         "Element / Interface ID",
+        "Data Type",
         "Start Bit",
         "Length (bits)",
         "Byte Order",
+        "Factor",
+        "Offset",
+        "Min",
+        "Max",
+        "Unit",
+        "Enum Values",
         "Bandwidth (Mbps)",
         "End-to-End Consumers",
         "Owner",
@@ -330,11 +346,19 @@ fn build_socket_sheet(matrix: &CommunicationMatrix) -> Worksheet {
             CellValue::text(&r.pdu_id),
             CellValue::text(&r.pdu_name),
             CellValue::text(&r.pdu_length),
-            CellValue::text(&r.signal_name),
-            CellValue::text(&r.element_or_interface_id),
-            CellValue::opt_u64(r.start_bit),
-            CellValue::opt_u64(r.length_bits),
-            CellValue::text(&r.byte_order),
+            CellValue::text(&r.pdu_protection),
+            CellValue::text(&r.signal.signal_name),
+            CellValue::text(&r.signal.element_or_interface_id),
+            CellValue::text(&r.signal.data_type),
+            CellValue::opt_u64(r.signal.start_bit),
+            CellValue::opt_u64(r.signal.length_bits),
+            CellValue::text(&r.signal.byte_order),
+            CellValue::opt_num(r.signal.factor),
+            CellValue::opt_num(r.signal.offset),
+            CellValue::opt_num(r.signal.min),
+            CellValue::opt_num(r.signal.max),
+            CellValue::text(&r.signal.unit),
+            CellValue::text(&r.signal.enum_values),
             CellValue::text(&r.bandwidth_mbps),
             CellValue::text(r.end_to_end_consumers.join(", ")),
             CellValue::text(&r.owner),
@@ -536,11 +560,11 @@ fn build_diagnostics_sheet(matrix: &CommunicationMatrix) -> Worksheet {
             CellValue::num(r.max_time_min),
             CellValue::num(r.efficiency),
             CellValue::text(&r.bottleneck),
-            CellValue::text(fmt_opt_num(r.bottleneck_mbps)),
-            CellValue::text(fmt_opt_fixed2(r.estimated_time_min)),
-            CellValue::text(fmt_opt_fixed2(r.margin_min)),
-            CellValue::text(fmt_opt_fixed1(r.utilization_pct)),
-            CellValue::text(&r.status),
+            CellValue::opt_num(r.bottleneck_mbps),
+            CellValue::opt_num(r.estimated_time_min),
+            CellValue::opt_num(r.margin_min),
+            CellValue::opt_num(r.utilization_pct),
+            CellValue::text(r.status.as_str()),
         ]);
     }
 
@@ -659,18 +683,23 @@ fn build_worksheet_xml(sheet: &Worksheet) -> String {
         let style_id = row.style as u8;
         xml.push_str(&format!(r#"    <row r="{row_num}">"#));
         for (c_idx, cell) in row.cells.iter().enumerate() {
-            let col_ref = format!("{}{}", col_letters(c_idx), row_num);
             match cell {
                 CellValue::Empty => {}
                 CellValue::Number(n) => {
+                    let col_ref = format!("{}{}", col_letters(c_idx), row_num);
+                    let normalized = if *n == 0.0 { 0.0 } else { *n };
                     xml.push_str(&format!(
-                        r#"<c r="{col_ref}" s="{style_id}"><v>{}</v></c>"#,
-                        fmt_num(*n)
+                        r#"<c r="{col_ref}" s="{style_id}"><v>{normalized}</v></c>"#
                     ));
                 }
                 CellValue::Text(s) => {
+                    let col_ref = format!("{}{}", col_letters(c_idx), row_num);
                     let escaped = xml_escape(s);
-                    let space_attr = if s.starts_with(' ') || s.ends_with(' ') {
+                    let space_attr = if s.starts_with(char::is_whitespace)
+                        || s.ends_with(char::is_whitespace)
+                        || s.contains('\n')
+                        || s.contains('\t')
+                    {
                         r#" xml:space="preserve""#
                     } else {
                         ""
@@ -709,6 +738,7 @@ fn xml_escape(input: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
             '\t' | '\n' | '\r' => out.push(ch),
+            '\u{FFFE}' | '\u{FFFF}' => {}
             c if (c as u32) < 0x20 => {}
             other => out.push(other),
         }

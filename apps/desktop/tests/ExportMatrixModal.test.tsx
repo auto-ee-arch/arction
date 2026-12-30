@@ -237,4 +237,43 @@ describe("Desktop Communication Matrix Export", () => {
       expect(within(dialog).getByRole("alert").textContent).toContain("YAML");
     });
   });
+
+  it("closes on Escape when idle and cancels silently when the OS save dialog is dismissed", async () => {
+    const snapshot = createV2Snapshot();
+    const pickMatrixExportPath = vi.fn(async () => null);
+    const exportMatrix = vi.fn();
+
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => snapshot.project_path),
+      openProject: vi.fn(async () => snapshot),
+      pickMatrixExportPath,
+      exportMatrix,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Demo v2 Architecture" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByTestId("matrix-export-btn"));
+
+    const dialog = screen.getByRole("dialog", { name: /export communication matrix/i });
+
+    // Clicking Export with empty path opens save dialog; dismissing it (null) should NOT show an error alert
+    fireEvent.click(within(dialog).getByRole("button", { name: /^export$/i }));
+
+    await waitFor(() => {
+      expect(pickMatrixExportPath).toHaveBeenCalledTimes(1);
+    });
+    expect(exportMatrix).not.toHaveBeenCalled();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    // Pressing Escape closes the modal cleanly
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /export communication matrix/i })).toBeNull();
+    });
+  });
 });

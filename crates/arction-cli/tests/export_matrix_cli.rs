@@ -166,7 +166,7 @@ fn cli_export_matrix_writes_deterministic_csv_xlsx_and_html_without_mutating_pro
     assert!(stdout_csv.status.success());
     assert_eq!(stdout_csv.stdout, fs::read(&csv_path).unwrap());
 
-    // Golden check against committed zonal-vehicle snapshots (auto-verified once golden files exist)
+    // Verify structural invariants on zonal-vehicle exports
     let csv_content = fs::read_to_string(&csv_path).unwrap();
     let html_content = fs::read_to_string(&html_path).unwrap();
     assert!(csv_content.starts_with("protocol,network,vlan,entity_id,"));
@@ -325,13 +325,33 @@ fn cli_export_matrix_and_build_pages_verify_ee_arch_example3_when_present() {
     let diag_xml = std::str::from_utf8(&entries["xl/worksheets/sheet6.xml"]).unwrap();
 
     assert!(can_xml.contains("frame-front-radar"));
+    assert!(can_xml.contains("0=Idle; 1=Open; 2=Close; 3=Stop"));
+    assert!(can_xml.contains("E2E (16b), SecOC (64b)"));
     assert!(lin_xml.contains("schedule-latch"));
     assert!(sock_xml.contains("sock-motion-control-tcp"));
+    assert!(sock_xml.contains("sock-front-zonal-telemetry"));
+    assert!(sock_xml.contains("E2E (32b)"));
+    assert!(sock_xml.contains("N·m"));
+    assert!(sock_xml.contains("-1200"));
+    assert!(sock_xml.contains("°C"));
     assert!(!sock_xml.to_ascii_lowercase().contains("segment"));
     assert!(someip_xml.contains("SetDisplayLayout"));
     assert!(dds_xml.contains("DoorLockStateMsg"));
     assert!(diag_xml.contains("0x0E00"));
     assert!(diag_xml.contains("Reprogramming Budget Summary"));
+
+    assert!(csv_text.contains("0=Idle; 1=Open; 2=Close; 3=Stop"));
+    assert!(csv_text.contains("E2E (16b), SecOC (64b)"));
+    let front_telem_line = csv_text
+        .lines()
+        .find(|l| l.contains("sock-front-zonal-telemetry") && l.contains("de-motor-torque"))
+        .expect("sock-front-zonal-telemetry de-motor-torque CSV line");
+    assert!(front_telem_line.contains("E2E (32b)"));
+    assert!(front_telem_line.contains("int"));
+    assert!(front_telem_line.contains("N·m"));
+    assert!(front_telem_line.contains("-1200..1200"));
+    assert!(html_text.contains("0=Idle; 1=Open; 2=Close; 3=Stop"));
+    assert!(html_text.contains("E2E (16b), SecOC (64b)"));
 }
 
 #[test]
@@ -368,5 +388,90 @@ fn cli_export_matrix_matches_committed_golden_csv_xlsx_and_html_snapshots() {
         read_zip_entries(&xlsx_out.stdout),
         read_zip_entries(&expected_xlsx),
         "XLSX OOXML entries drifted from committed golden snapshot"
+    );
+}
+
+#[test]
+fn cli_export_matrix_rejects_unknown_network_and_filters_example3_diagnostics_accurately() {
+    let project = zonal_vehicle_dir();
+    let bad = run_cli(&[
+        "export-matrix",
+        project.to_str().unwrap(),
+        "--format",
+        "csv",
+        "--network",
+        "net-nonexistent",
+    ]);
+    assert!(!bad.status.success(), "unknown --network must exit non-zero");
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("net-nonexistent"),
+        "stderr should mention unknown network ID: {}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+
+    let Some(example3) = example3_dir() else {
+        return;
+    };
+
+    // Filtering ee-arch-example3 by net-lin-latch must exclude node-rear-body-module from DIAGNOSTICS_NODE
+    let lin_out = run_cli(&[
+        "export-matrix",
+        example3.to_str().unwrap(),
+        "--format",
+        "csv",
+        "--network",
+        "net-lin-latch",
+    ]);
+    assert!(
+        lin_out.status.success(),
+        "net-lin-latch export failed: {}",
+        String::from_utf8_lossy(&lin_out.stderr)
+    );
+    let lin_csv = String::from_utf8(lin_out.stdout).unwrap();
+    assert!(
+        !lin_csv.contains("DIAGNOSTICS_NODE,,,node-rear-body-module,"),
+        "net-lin-latch must exclude node-rear-body-module from DIAGNOSTICS_NODE"
+    );
+
+    // Filtering ee-arch-example3 by net-canfd-front must exclude Ethernet-only node-zcu-front
+    // from REPROGRAMMING_BUDGET and report the filtered tester target count.
+    let can_out = run_cli(&[
+        "export-matrix",
+        example3.to_str().unwrap(),
+        "--format",
+        "csv",
+        "--network",
+        "net-canfd-front",
+    ]);
+    assert!(
+        can_out.status.success(),
+        "net-canfd-front export failed: {}",
+        String::from_utf8_lossy(&can_out.stderr)
+    );
+    let can_csv = String::from_utf8(can_out.stdout).unwrap();
+    assert!(
+        !can_csv.contains("REPROGRAMMING_BUDGET,,,node-zcu-front,"),
+        "net-canfd-front must exclude Ethernet-only node-zcu-front from REPROGRAMMING_BUDGET"
+    );
+    assert!(
+        can_csv.contains("REPROGRAMMING_BUDGET,,,node-inverter-ecu,"),
+        "net-canfd-front must include CAN-FD reprogramming target node-inverter-ecu"
+    );
+
+    // Tester target count must be strictly less than the unfiltered full-project count
+    let full_out = run_cli(&["export-matrix", example3.to_str().unwrap(), "--format", "csv"]);
+    assert!(full_out.status.success());
+    let full_csv = String::from_utf8(full_out.stdout).unwrap();
+    let full_tester_line = full_csv
+        .lines()
+        .find(|l| l.starts_with("DIAGNOSTICS_NODE,,,node-diag-tester,"))
+        .expect("full tester row");
+    let can_tester_line = can_csv
+        .lines()
+        .find(|l| l.starts_with("DIAGNOSTICS_NODE,,,node-diag-tester,"))
+        .expect("filtered tester row");
+    assert_ne!(
+        full_tester_line, can_tester_line,
+        "filtered tester row must report filtered target count rather than all project targets"
     );
 }

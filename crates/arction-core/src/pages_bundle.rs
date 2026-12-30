@@ -199,7 +199,7 @@ pub fn build_pages_bundle(project_root: &Path) -> Result<PagesModelBundle, Build
 pub(crate) fn build_semantic_pages_bundle(
     project_root: &Path,
 ) -> Result<PagesModelBundle, BuildPagesError> {
-    let loaded = crate::loader::load_project(project_root);
+    let loaded = crate::loader::load_semantic_project(project_root);
     let Some(project) = loaded.project else {
         return Err(BuildPagesError::LoadFailed(loaded.problems));
     };
@@ -326,7 +326,8 @@ fn write_bundled_matrix_exports(
     let matrix = crate::matrix::derive_communication_matrix_from_bundle(
         bundle,
         &crate::matrix::MatrixExportOptions::default(),
-    );
+    )
+    .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
     let targets = [
         (crate::matrix::MatrixExportFormat::Csv, assets.csv.as_str()),
         (crate::matrix::MatrixExportFormat::Xlsx, assets.xlsx.as_str()),
@@ -342,8 +343,7 @@ fn write_bundled_matrix_exports(
                 ))
             })?;
         }
-        let bytes = crate::matrix::render_communication_matrix(&matrix, format)
-            .map_err(|err| BuildPagesError::IoError(err.to_string()))?;
+        let bytes = crate::matrix::render_communication_matrix(&matrix, format);
         fs::write(&dest, bytes).map_err(|err| {
             BuildPagesError::IoError(format!(
                 "failed to write bundled matrix export '{}': {err}",
@@ -1257,4 +1257,40 @@ fn build_traceability_index(
     }
 
     tb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn build_semantic_pages_bundle_does_not_load_visual_layouts_or_ingest_layout_errors() {
+        let dir = TempDir::new().expect("tempdir");
+        fs::write(
+            dir.path().join("arction.yaml"),
+            "schema_version: 2\nproject:\n  id: sem-test\n  name: Semantic Test\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".arction/views")).unwrap();
+        fs::write(
+            dir.path().join(".arction/views/communication.layout.yaml"),
+            "not: [valid: yaml: {{{",
+        )
+        .unwrap();
+
+        let bundle = build_semantic_pages_bundle(dir.path()).expect("semantic bundle");
+        assert!(
+            bundle.layouts.is_empty(),
+            "semantic bundle must not load visual layouts"
+        );
+        assert!(
+            !bundle
+                .problems
+                .iter()
+                .any(|p| p.code == "invalid_layout_file"),
+            "semantic bundle must not ingest invalid_layout_file problems: {:?}",
+            bundle.problems
+        );
+    }
 }

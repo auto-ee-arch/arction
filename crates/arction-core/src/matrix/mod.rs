@@ -35,10 +35,6 @@ impl MatrixExportFormat {
         }
     }
 
-    pub const fn extension(self) -> &'static str {
-        self.as_str()
-    }
-
     pub const fn default_filename(self) -> &'static str {
         match self {
             Self::Csv => "communication-matrix.csv",
@@ -57,23 +53,39 @@ pub struct MatrixExportOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MatrixExportError {
     LoadFailed(Vec<Problem>),
+    UnknownNetwork(String),
     InvalidOutputPath(String),
     IoError(String),
-    UnsupportedFormat(String),
 }
 
 impl fmt::Display for MatrixExportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::LoadFailed(problems) => write!(f, "{}", BuildPagesError::LoadFailed(problems.clone())),
+            Self::UnknownNetwork(id) => write!(f, "unknown network '{id}'"),
             Self::InvalidOutputPath(msg) => write!(f, "invalid matrix export path: {msg}"),
             Self::IoError(msg) => write!(f, "matrix export I/O error: {msg}"),
-            Self::UnsupportedFormat(msg) => write!(f, "unsupported matrix export format: {msg}"),
         }
     }
 }
 
 impl std::error::Error for MatrixExportError {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MappedSignalFields {
+    pub signal_name: String,
+    pub element_or_interface_id: String,
+    pub data_type: String,
+    pub start_bit: Option<u64>,
+    pub length_bits: Option<u64>,
+    pub byte_order: String,
+    pub factor: Option<f64>,
+    pub offset: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub unit: String,
+    pub enum_values: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CanMatrixRow {
@@ -93,17 +105,9 @@ pub struct CanMatrixRow {
     pub bus_receivers: Vec<String>,
     pub pdu_id: String,
     pub pdu_name: String,
-    pub signal_name: String,
-    pub element_or_interface_id: String,
-    pub data_type: String,
-    pub start_bit: Option<u64>,
-    pub length_bits: Option<u64>,
-    pub byte_order: String,
-    pub factor: Option<f64>,
-    pub offset: Option<f64>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub unit: String,
+    pub pdu_protection: String,
+    #[serde(flatten)]
+    pub signal: MappedSignalFields,
     pub consumers: Vec<String>,
     pub owner: String,
 }
@@ -119,17 +123,9 @@ pub struct LinMatrixRow {
     pub bus_receivers: Vec<String>,
     pub pdu_id: String,
     pub pdu_name: String,
-    pub signal_name: String,
-    pub element_or_interface_id: String,
-    pub data_type: String,
-    pub start_bit: Option<u64>,
-    pub length_bits: Option<u64>,
-    pub byte_order: String,
-    pub factor: Option<f64>,
-    pub offset: Option<f64>,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub unit: String,
+    pub pdu_protection: String,
+    #[serde(flatten)]
+    pub signal: MappedSignalFields,
     pub consumers: Vec<String>,
     pub schedule_tables: Vec<String>,
     pub owner: String,
@@ -163,11 +159,9 @@ pub struct SocketMatrixRow {
     pub pdu_id: String,
     pub pdu_name: String,
     pub pdu_length: String,
-    pub signal_name: String,
-    pub element_or_interface_id: String,
-    pub start_bit: Option<u64>,
-    pub length_bits: Option<u64>,
-    pub byte_order: String,
+    pub pdu_protection: String,
+    #[serde(flatten)]
+    pub signal: MappedSignalFields,
     pub bandwidth_mbps: String,
     pub end_to_end_consumers: Vec<String>,
     pub owner: String,
@@ -260,7 +254,7 @@ pub struct ReprogrammingBudgetRow {
     pub estimated_time_min: Option<f64>,
     pub margin_min: Option<f64>,
     pub utilization_pct: Option<f64>,
-    pub status: String,
+    pub status: CheckStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -291,7 +285,7 @@ pub fn derive_communication_matrix(
         BuildPagesError::LoadFailed(problems) => MatrixExportError::LoadFailed(problems),
         other => MatrixExportError::IoError(other.to_string()),
     })?;
-    Ok(derive_communication_matrix_from_bundle(&bundle, options))
+    derive_communication_matrix_from_bundle(&bundle, options)
 }
 
 pub fn export_communication_matrix(
@@ -300,18 +294,34 @@ pub fn export_communication_matrix(
     options: &MatrixExportOptions,
 ) -> Result<Vec<u8>, MatrixExportError> {
     let matrix = derive_communication_matrix(project_root, options)?;
-    render_communication_matrix(&matrix, format)
+    Ok(render_communication_matrix(&matrix, format))
 }
 
 pub fn render_communication_matrix(
     matrix: &CommunicationMatrix,
     format: MatrixExportFormat,
-) -> Result<Vec<u8>, MatrixExportError> {
+) -> Vec<u8> {
     match format {
-        MatrixExportFormat::Csv => Ok(csv::render_csv(matrix).into_bytes()),
-        MatrixExportFormat::Xlsx => Ok(xlsx::render_xlsx(matrix)),
-        MatrixExportFormat::Html => Ok(html::render_html(matrix).into_bytes()),
+        MatrixExportFormat::Csv => csv::render_csv(matrix).into_bytes(),
+        MatrixExportFormat::Xlsx => xlsx::render_xlsx(matrix),
+        MatrixExportFormat::Html => html::render_html(matrix).into_bytes(),
     }
+}
+
+fn has_yaml_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+}
+
+fn targets_yaml_path(path: &Path) -> bool {
+    has_yaml_extension(path)
+        || fs::canonicalize(path)
+            .ok()
+            .is_some_and(|resolved| has_yaml_extension(&resolved))
+        || fs::read_link(path)
+            .ok()
+            .is_some_and(|target| has_yaml_extension(&target))
 }
 
 pub fn write_matrix_export(
@@ -325,9 +335,7 @@ pub fn write_matrix_export(
             "output path must not be empty".to_string(),
         ));
     }
-    if output_path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml")
-    }) {
+    if targets_yaml_path(output_path) {
         return Err(MatrixExportError::InvalidOutputPath(
             "Communication Matrix exports cannot be written to YAML files".to_string(),
         ));
@@ -356,10 +364,75 @@ pub fn write_matrix_export(
     Ok((target, bytes.len()))
 }
 
+struct DerivationContext<'a> {
+    bundle: &'a PagesModelBundle,
+    active_net: Option<&'a str>,
+    pdus: BTreeMap<&'a str, &'a Pdu>,
+    interfaces: BTreeMap<&'a str, &'a Interface>,
+    elements: BTreeMap<&'a str, (&'a Interface, &'a DataElement)>,
+    links: BTreeMap<&'a str, &'a Link>,
+    networks: BTreeMap<&'a str, &'a Network>,
+    nodes: BTreeMap<&'a str, &'a Node>,
+    hosts: BTreeMap<&'a str, &'a str>,
+}
+
+impl<'a> DerivationContext<'a> {
+    fn new(bundle: &'a PagesModelBundle, active_net: Option<&'a str>) -> Self {
+        let model = &bundle.model;
+        let pdus = model
+            .pdus
+            .iter()
+            .map(|p| (p.item.id.as_str(), &p.item))
+            .collect();
+        let interfaces = model
+            .interfaces
+            .iter()
+            .map(|i| (i.item.id.as_str(), &i.item))
+            .collect();
+        let mut elements = BTreeMap::new();
+        for iface in &model.interfaces {
+            for elem in &iface.item.data_elements {
+                elements.insert(elem.id.as_str(), (&iface.item, elem));
+            }
+        }
+        let links = model
+            .links
+            .iter()
+            .map(|l| (l.item.id.as_str(), &l.item))
+            .collect();
+        let networks = model
+            .networks
+            .iter()
+            .map(|n| (n.item.id.as_str(), &n.item))
+            .collect();
+        let nodes = model
+            .nodes
+            .iter()
+            .map(|n| (n.item.id.as_str(), &n.item))
+            .collect();
+        let hosts = model
+            .function_allocations
+            .iter()
+            .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
+            .collect();
+        Self {
+            bundle,
+            active_net,
+            pdus,
+            interfaces,
+            elements,
+            links,
+            networks,
+            nodes,
+            hosts,
+        }
+    }
+}
+
 pub fn derive_communication_matrix_from_bundle(
     bundle: &PagesModelBundle,
     options: &MatrixExportOptions,
-) -> CommunicationMatrix {
+) -> Result<CommunicationMatrix, MatrixExportError> {
     let filter_net = options
         .network
         .as_deref()
@@ -368,40 +441,48 @@ pub fn derive_communication_matrix_from_bundle(
         .map(str::to_string);
     let active_net = filter_net.as_deref();
 
-    let model = &bundle.model;
-    let pdus: BTreeMap<&str, &Pdu> = model.pdus.iter().map(|p| (p.item.id.as_str(), &p.item)).collect();
-    let interfaces: BTreeMap<&str, &Interface> = model
-        .interfaces
-        .iter()
-        .map(|i| (i.item.id.as_str(), &i.item))
-        .collect();
-    let mut elements: BTreeMap<&str, (&Interface, &DataElement)> = BTreeMap::new();
-    for iface in &model.interfaces {
-        for elem in &iface.item.data_elements {
-            elements.insert(elem.id.as_str(), (&iface.item, elem));
+    if let Some(net_id) = active_net {
+        if !bundle.model.networks.iter().any(|n| n.item.id == net_id) {
+            return Err(MatrixExportError::UnknownNetwork(net_id.to_string()));
         }
     }
-    let links: BTreeMap<&str, &Link> = model
-        .links
-        .iter()
-        .map(|l| (l.item.id.as_str(), &l.item))
-        .collect();
-    let networks: BTreeMap<&str, &Network> = model
-        .networks
-        .iter()
-        .map(|n| (n.item.id.as_str(), &n.item))
-        .collect();
-    let nodes: BTreeMap<&str, &Node> = model
-        .nodes
-        .iter()
-        .map(|n| (n.item.id.as_str(), &n.item))
-        .collect();
-    let hosts: BTreeMap<&str, &str> = model
-        .function_allocations
-        .iter()
-        .map(|a| (a.item.function.as_str(), a.item.node.as_str()))
-        .collect();
 
+    let ctx = DerivationContext::new(bundle, active_net);
+    let (lin_schedule_rows, frame_to_schedules) = derive_lin_schedules(&ctx);
+    let can_rows = derive_can_rows(&ctx);
+    let lin_rows = derive_lin_rows(&ctx, &frame_to_schedules);
+    let socket_rows = derive_socket_rows(&ctx);
+    let someip_rows = derive_someip_rows(&ctx);
+    let dds_rows = derive_dds_rows(&ctx);
+    let diagnostic_node_rows = derive_diagnostic_node_rows(&ctx);
+    let diagnostic_can_rows = derive_diagnostic_can_rows(&ctx);
+    let reprogramming_rows = derive_reprogramming_rows(&ctx);
+    let reprog = &bundle.budgets.reprogramming;
+
+    Ok(CommunicationMatrix {
+        project_id: bundle.project.id.clone(),
+        project_name: bundle.project.name.clone(),
+        schema_version: bundle.schema_version,
+        network_filter: filter_net,
+        can_rows,
+        lin_rows,
+        lin_schedule_rows,
+        socket_rows,
+        someip_rows,
+        dds_rows,
+        diagnostic_node_rows,
+        diagnostic_can_rows,
+        reprogramming_rows,
+        reprogramming_efficiency: reprog.efficiency,
+        reprogramming_warning_pct: reprog.warning_pct,
+        reprogramming_error_pct: reprog.error_pct,
+    })
+}
+
+fn derive_lin_schedules<'a>(
+    ctx: &DerivationContext<'a>,
+) -> (Vec<LinScheduleRow>, BTreeMap<&'a str, Vec<String>>) {
+    let model = &ctx.bundle.model;
     let mut frame_lin_ids: BTreeMap<&str, i64> = BTreeMap::new();
     for f in &model.frames {
         if let FrameFields::Lin { frame_id, .. } = f.item.fields {
@@ -409,13 +490,12 @@ pub fn derive_communication_matrix_from_bundle(
         }
     }
 
-    // Build LIN ScheduleTables first so LIN Frame rows can list their schedule membership.
-    let mut frame_to_schedules: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut frame_to_schedules: BTreeMap<&'a str, Vec<String>> = BTreeMap::new();
     let mut lin_schedule_rows = Vec::new();
     let mut schedules: Vec<_> = model
         .schedule_tables
         .iter()
-        .filter(|st| active_net.is_none_or(|n| st.item.network == n))
+        .filter(|st| ctx.active_net.is_none_or(|n| st.item.network == n))
         .collect();
     schedules.sort_by(|a, b| (&a.item.network, &a.item.id).cmp(&(&b.item.network, &b.item.id)));
 
@@ -457,23 +537,20 @@ pub fn derive_communication_matrix_from_bundle(
             });
         }
     }
+    (lin_schedule_rows, frame_to_schedules)
+}
 
-    // CAN / CAN-FD and LIN frames
+fn derive_can_rows(ctx: &DerivationContext<'_>) -> Vec<CanMatrixRow> {
     let mut can_frames = Vec::new();
-    let mut lin_frames = Vec::new();
-    for frame in &model.frames {
-        if active_net.is_some_and(|n| frame.item.network != n) {
+    for frame in &ctx.bundle.model.frames {
+        if ctx.active_net.is_some_and(|n| frame.item.network != n) {
             continue;
         }
-        match &frame.item.fields {
-            FrameFields::Can { can_id, .. } => can_frames.push((*can_id, frame)),
-            FrameFields::Lin { frame_id, .. } => lin_frames.push((*frame_id, frame)),
+        if let FrameFields::Can { can_id, .. } = &frame.item.fields {
+            can_frames.push((*can_id, frame));
         }
     }
     can_frames.sort_by(|(id_a, a), (id_b, b)| {
-        (&a.item.network, id_a, &a.item.id).cmp(&(&b.item.network, id_b, &b.item.id))
-    });
-    lin_frames.sort_by(|(id_a, a), (id_b, b)| {
         (&a.item.network, id_a, &a.item.id).cmp(&(&b.item.network, id_b, &b.item.id))
     });
 
@@ -491,28 +568,28 @@ pub fn derive_communication_matrix_from_bundle(
         else {
             continue;
         };
-        let pdu = pdus.get(frame.item.pdu.as_str()).copied();
+        let pdu = ctx.pdus.get(frame.item.pdu.as_str()).copied();
+        let pdu_protection = format_pdu_protection(pdu);
         let owner = frame.resolved_owner.clone().unwrap_or_default();
         let mappings: Vec<Option<&SignalMapping>> = match pdu {
             Some(p) if !p.mappings.is_empty() => p.mappings.iter().map(Some).collect(),
             _ => vec![None],
         };
         for mapping in mappings {
-            let (elem, sig) = resolve_mapping_target(mapping, &elements, &interfaces);
+            let (elem, sig) = resolve_mapping_target(mapping, &ctx.elements, &ctx.interfaces);
             let bus_receivers = compute_bus_receivers(
                 &frame.item.network,
                 transmitter,
                 sig,
-                bundle,
-                &links,
+                ctx.bundle,
+                &ctx.links,
             );
-            let length_bits = mapping.map(|_| {
-                elem.map(|e| e.length_bits).unwrap_or_else(|| {
-                    sig.and_then(|s| s.payload_bytes)
-                        .unwrap_or(frame.item.length_bytes)
-                        * 8
-                })
-            });
+            let signal = build_mapped_signal_fields(
+                mapping,
+                elem,
+                sig,
+                Some(frame.item.length_bytes),
+            );
             can_rows.push(CanMatrixRow {
                 network: frame.item.network.clone(),
                 can_id: *can_id,
@@ -539,32 +616,32 @@ pub fn derive_communication_matrix_from_bundle(
                 bus_receivers,
                 pdu_id: frame.item.pdu.clone(),
                 pdu_name: pdu.map(|p| p.name.clone()).unwrap_or_default(),
-                signal_name: elem
-                    .map(|e| e.name.clone())
-                    .or_else(|| sig.map(|s| s.name.clone()))
-                    .unwrap_or_default(),
-                element_or_interface_id: elem
-                    .map(|e| e.id.clone())
-                    .or_else(|| sig.map(|s| s.id.clone()))
-                    .or_else(|| mapping.and_then(|m| m.element.clone().or_else(|| m.interface.clone())))
-                    .unwrap_or_default(),
-                data_type: elem
-                    .map(|e| e.data_type.clone())
-                    .or_else(|| sig.map(|_| "opaque".to_string()))
-                    .unwrap_or_default(),
-                start_bit: mapping.map(|m| m.start_bit),
-                length_bits,
-                byte_order: mapping.map(|m| byte_order_str(m.byte_order).to_string()).unwrap_or_default(),
-                factor: elem.and_then(|e| e.factor),
-                offset: elem.and_then(|e| e.offset),
-                min: elem.and_then(|e| e.min),
-                max: elem.and_then(|e| e.max),
-                unit: elem.and_then(|e| e.unit.clone()).unwrap_or_default(),
-                consumers: format_signal_consumers(sig, &hosts),
+                pdu_protection: pdu_protection.clone(),
+                signal,
+                consumers: format_signal_consumers(sig, &ctx.hosts),
                 owner: owner.clone(),
             });
         }
     }
+    can_rows
+}
+
+fn derive_lin_rows(
+    ctx: &DerivationContext<'_>,
+    frame_to_schedules: &BTreeMap<&str, Vec<String>>,
+) -> Vec<LinMatrixRow> {
+    let mut lin_frames = Vec::new();
+    for frame in &ctx.bundle.model.frames {
+        if ctx.active_net.is_some_and(|n| frame.item.network != n) {
+            continue;
+        }
+        if let FrameFields::Lin { frame_id, .. } = &frame.item.fields {
+            lin_frames.push((*frame_id, frame));
+        }
+    }
+    lin_frames.sort_by(|(id_a, a), (id_b, b)| {
+        (&a.item.network, id_a, &a.item.id).cmp(&(&b.item.network, id_b, &b.item.id))
+    });
 
     let mut lin_rows = Vec::new();
     for (_, frame) in lin_frames {
@@ -575,7 +652,8 @@ pub fn derive_communication_matrix_from_bundle(
         else {
             continue;
         };
-        let pdu = pdus.get(frame.item.pdu.as_str()).copied();
+        let pdu = ctx.pdus.get(frame.item.pdu.as_str()).copied();
+        let pdu_protection = format_pdu_protection(pdu);
         let owner = frame.resolved_owner.clone().unwrap_or_default();
         let schedule_tables = frame_to_schedules
             .get(frame.item.id.as_str())
@@ -586,21 +664,20 @@ pub fn derive_communication_matrix_from_bundle(
             _ => vec![None],
         };
         for mapping in mappings {
-            let (elem, sig) = resolve_mapping_target(mapping, &elements, &interfaces);
+            let (elem, sig) = resolve_mapping_target(mapping, &ctx.elements, &ctx.interfaces);
             let bus_receivers = compute_bus_receivers(
                 &frame.item.network,
                 publisher,
                 sig,
-                bundle,
-                &links,
+                ctx.bundle,
+                &ctx.links,
             );
-            let length_bits = mapping.map(|_| {
-                elem.map(|e| e.length_bits).unwrap_or_else(|| {
-                    sig.and_then(|s| s.payload_bytes)
-                        .unwrap_or(frame.item.length_bytes)
-                        * 8
-                })
-            });
+            let signal = build_mapped_signal_fields(
+                mapping,
+                elem,
+                sig,
+                Some(frame.item.length_bytes),
+            );
             lin_rows.push(LinMatrixRow {
                 network: frame.item.network.clone(),
                 lin_id: *lin_id,
@@ -611,39 +688,26 @@ pub fn derive_communication_matrix_from_bundle(
                 bus_receivers,
                 pdu_id: frame.item.pdu.clone(),
                 pdu_name: pdu.map(|p| p.name.clone()).unwrap_or_default(),
-                signal_name: elem
-                    .map(|e| e.name.clone())
-                    .or_else(|| sig.map(|s| s.name.clone()))
-                    .unwrap_or_default(),
-                element_or_interface_id: elem
-                    .map(|e| e.id.clone())
-                    .or_else(|| sig.map(|s| s.id.clone()))
-                    .or_else(|| mapping.and_then(|m| m.element.clone().or_else(|| m.interface.clone())))
-                    .unwrap_or_default(),
-                data_type: elem
-                    .map(|e| e.data_type.clone())
-                    .or_else(|| sig.map(|_| "opaque".to_string()))
-                    .unwrap_or_default(),
-                start_bit: mapping.map(|m| m.start_bit),
-                length_bits,
-                byte_order: mapping.map(|m| byte_order_str(m.byte_order).to_string()).unwrap_or_default(),
-                factor: elem.and_then(|e| e.factor),
-                offset: elem.and_then(|e| e.offset),
-                min: elem.and_then(|e| e.min),
-                max: elem.and_then(|e| e.max),
-                unit: elem.and_then(|e| e.unit.clone()).unwrap_or_default(),
-                consumers: format_signal_consumers(sig, &hosts),
+                pdu_protection: pdu_protection.clone(),
+                signal,
+                consumers: format_signal_consumers(sig, &ctx.hosts),
                 schedule_tables: schedule_tables.clone(),
                 owner: owner.clone(),
             });
         }
     }
+    lin_rows
+}
 
-    // Ethernet UDP/TCP SocketConnections (strictly NO segment-count columns)
-    let mut sockets: Vec<_> = model
+fn derive_socket_rows(ctx: &DerivationContext<'_>) -> Vec<SocketMatrixRow> {
+    let mut sockets: Vec<_> = ctx
+        .bundle
+        .model
         .socket_connections
         .iter()
-        .filter(|sc| socket_matches_network(&sc.item, active_net, &pdus, &elements, bundle))
+        .filter(|sc| {
+            socket_matches_network(&sc.item, ctx.active_net, &ctx.pdus, &ctx.elements, ctx.bundle)
+        })
         .collect();
     sockets.sort_by(|a, b| {
         (
@@ -662,7 +726,7 @@ pub fn derive_communication_matrix_from_bundle(
     for sc_ent in sockets {
         let sc = &sc_ent.item;
         let owner = sc_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sc.network.as_deref(), sc.vlan_id, &networks);
+        let vlan = format_vlan(sc.network.as_deref(), sc.vlan_id, &ctx.networks);
         let provider = format_socket_endpoint(&sc.provider);
         let consumers: Vec<String> = sc.consumers.iter().map(format_socket_endpoint).collect();
         let tcp_role = sc
@@ -697,19 +761,21 @@ pub fn derive_communication_matrix_from_bundle(
             sc.pdus.iter().map(|id| Some(id.as_str())).collect()
         };
         for pdu_id_opt in pdu_ids {
-            let pdu = pdu_id_opt.and_then(|id| pdus.get(id).copied());
+            let pdu = pdu_id_opt.and_then(|id| ctx.pdus.get(id).copied());
             let pdu_length = pdu.map(format_pdu_length).unwrap_or_default();
+            let pdu_protection = format_pdu_protection(pdu);
             let mappings: Vec<Option<&SignalMapping>> = match pdu {
                 Some(p) if !p.mappings.is_empty() => p.mappings.iter().map(Some).collect(),
                 _ => vec![None],
             };
             for mapping in mappings {
-                let (elem, sig) = resolve_mapping_target(mapping, &elements, &interfaces);
-                let length_bits = mapping.and_then(|_| {
-                    elem.map(|e| e.length_bits)
-                        .or_else(|| sig.and_then(|s| s.payload_bytes).map(|b| b * 8))
-                        .or_else(|| pdu.and_then(|p| p.length_bytes).map(|b| b * 8))
-                });
+                let (elem, sig) = resolve_mapping_target(mapping, &ctx.elements, &ctx.interfaces);
+                let signal = build_mapped_signal_fields(
+                    mapping,
+                    elem,
+                    sig,
+                    pdu.and_then(|p| p.length_bytes),
+                );
                 let bandwidth_mbps = sig
                     .map(|s| format_bandwidth_pair(s.avg_mbps, s.peak_mbps))
                     .unwrap_or_default();
@@ -727,37 +793,27 @@ pub fn derive_communication_matrix_from_bundle(
                     pdu_id: pdu_id_opt.unwrap_or("").to_string(),
                     pdu_name: pdu.map(|p| p.name.clone()).unwrap_or_default(),
                     pdu_length: pdu_length.clone(),
-                    signal_name: elem
-                        .map(|e| e.name.clone())
-                        .or_else(|| sig.map(|s| s.name.clone()))
-                        .unwrap_or_default(),
-                    element_or_interface_id: elem
-                        .map(|e| e.id.clone())
-                        .or_else(|| sig.map(|s| s.id.clone()))
-                        .or_else(|| {
-                            mapping.and_then(|m| m.element.clone().or_else(|| m.interface.clone()))
-                        })
-                        .unwrap_or_default(),
-                    start_bit: mapping.map(|m| m.start_bit),
-                    length_bits,
-                    byte_order: mapping
-                        .map(|m| byte_order_str(m.byte_order).to_string())
-                        .unwrap_or_default(),
+                    pdu_protection: pdu_protection.clone(),
+                    signal,
                     bandwidth_mbps,
-                    end_to_end_consumers: format_signal_consumers(sig, &hosts),
+                    end_to_end_consumers: format_signal_consumers(sig, &ctx.hosts),
                     owner: owner.clone(),
                 });
             }
         }
     }
+    socket_rows
+}
 
-    // SOME/IP and DDS ServiceBindings
-    let mut someip_bindings: Vec<_> = model
+fn derive_someip_rows(ctx: &DerivationContext<'_>) -> Vec<SomeIpMatrixRow> {
+    let mut someip_bindings: Vec<_> = ctx
+        .bundle
+        .model
         .service_bindings
         .iter()
         .filter(|sb| {
             sb.item.protocol == ServiceProtocol::Someip
-                && service_matches_network(&sb.item, active_net, bundle)
+                && service_matches_network(&sb.item, ctx.active_net, ctx.bundle)
         })
         .collect();
     someip_bindings.sort_by(|a, b| {
@@ -780,7 +836,7 @@ pub fn derive_communication_matrix_from_bundle(
     for sb_ent in someip_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &networks);
+        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.someip.as_ref() else {
@@ -879,7 +935,8 @@ pub fn derive_communication_matrix_from_bundle(
                 id: String::new(),
                 name: String::new(),
                 detail: String::new(),
-                bandwidth: interfaces
+                bandwidth: ctx
+                    .interfaces
                     .get(sb.interface.as_str())
                     .map(|i| format_bandwidth_pair(i.avg_mbps, i.peak_mbps))
                     .unwrap_or_default(),
@@ -891,13 +948,7 @@ pub fn derive_communication_matrix_from_bundle(
             let eventgroups: Vec<String> = cfg
                 .eventgroups
                 .iter()
-                .filter(|eg| {
-                    if !has_members {
-                        true
-                    } else {
-                        member.event_ids.iter().any(|id| eg.events.contains(id))
-                    }
-                })
+                .filter(|eg| !has_members || member.event_ids.iter().any(|id| eg.events.contains(id)))
                 .map(|eg| {
                     let mut label = format!("0x{:04X} {}", eg.id, eg.name);
                     if let Some(mip) = eg.multicast_ip.as_deref() {
@@ -937,13 +988,18 @@ pub fn derive_communication_matrix_from_bundle(
             });
         }
     }
+    someip_rows
+}
 
-    let mut dds_bindings: Vec<_> = model
+fn derive_dds_rows(ctx: &DerivationContext<'_>) -> Vec<DdsMatrixRow> {
+    let mut dds_bindings: Vec<_> = ctx
+        .bundle
+        .model
         .service_bindings
         .iter()
         .filter(|sb| {
             sb.item.protocol == ServiceProtocol::Dds
-                && service_matches_network(&sb.item, active_net, bundle)
+                && service_matches_network(&sb.item, ctx.active_net, ctx.bundle)
         })
         .collect();
     dds_bindings.sort_by(|a, b| {
@@ -956,7 +1012,7 @@ pub fn derive_communication_matrix_from_bundle(
     for sb_ent in dds_bindings {
         let sb = &sb_ent.item;
         let owner = sb_ent.resolved_owner.clone().unwrap_or_default();
-        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &networks);
+        let vlan = format_vlan(sb.network.as_deref(), sb.vlan_id, &ctx.networks);
         let provider = format_service_endpoint(&sb.provider);
         let consumers: Vec<String> = sb.consumers.iter().map(format_service_endpoint).collect();
         let Some(cfg) = sb.dds.as_ref() else {
@@ -977,7 +1033,8 @@ pub fn derive_communication_matrix_from_bundle(
                 consumers,
                 writer_qos: String::new(),
                 reader_qos: Vec::new(),
-                topic_bandwidth: interfaces
+                topic_bandwidth: ctx
+                    .interfaces
                     .get(sb.interface.as_str())
                     .map(|i| format_bandwidth_pair(i.avg_mbps, i.peak_mbps))
                     .unwrap_or_default(),
@@ -1012,20 +1069,23 @@ pub fn derive_communication_matrix_from_bundle(
             }
         }
     }
+    dds_rows
+}
 
-    // Diagnostics Nodes & Resolved Paths
+fn derive_diagnostic_node_rows(ctx: &DerivationContext<'_>) -> Vec<DiagnosticNodeRow> {
     let mut diagnostic_node_rows = Vec::new();
-    let mut diag_nodes: Vec<_> = model
+    let mut diag_nodes: Vec<_> = ctx
+        .bundle
+        .model
         .nodes
         .iter()
         .filter(|n| {
             n.item.diagnostics.is_some()
                 && diag_node_matches_network(
                     &n.item.id,
-                    active_net,
-                    &bundle.resolved_diagnostic_routes,
-                    &bundle.derived_diagnostic_can_rows,
-                    &model.links,
+                    ctx.active_net,
+                    &ctx.bundle.resolved_diagnostic_routes,
+                    &ctx.bundle.derived_diagnostic_can_rows,
                 )
         })
         .collect();
@@ -1090,18 +1150,25 @@ pub fn derive_communication_matrix_from_bundle(
         let mut resolved_paths = Vec::new();
         let mut translation_set = BTreeSet::new();
         if diag.role == DiagnosticRole::Tester {
-            let target_count = bundle
+            let target_count = ctx
+                .bundle
                 .resolved_diagnostic_routes
                 .iter()
-                .filter(|r| r.tester == node.id)
+                .filter(|r| {
+                    r.tester == node.id
+                        && ctx
+                            .active_net
+                            .is_none_or(|net| r.traversed_networks.iter().any(|n| n == net))
+                })
                 .count();
             resolved_paths.push(format!("Initiator ({target_count} targets)"));
         } else {
-            for r in bundle
-                .resolved_diagnostic_routes
-                .iter()
-                .filter(|r| r.target == node.id)
-            {
+            for r in ctx.bundle.resolved_diagnostic_routes.iter().filter(|r| {
+                r.target == node.id
+                    && ctx
+                        .active_net
+                        .is_none_or(|net| r.traversed_networks.iter().any(|n| n == net))
+            }) {
                 let hops = if r.traversed_nodes.is_empty() {
                     format!("{} -> {}", r.tester, r.target)
                 } else {
@@ -1140,12 +1207,15 @@ pub fn derive_communication_matrix_from_bundle(
             owner: node_ent.resolved_owner.clone().unwrap_or_default(),
         });
     }
+    diagnostic_node_rows
+}
 
-    // Derived UDS CAN-TP Rows
-    let mut diagnostic_can_rows: Vec<DiagnosticCanMatrixRow> = bundle
+fn derive_diagnostic_can_rows(ctx: &DerivationContext<'_>) -> Vec<DiagnosticCanMatrixRow> {
+    let mut diagnostic_can_rows: Vec<DiagnosticCanMatrixRow> = ctx
+        .bundle
         .derived_diagnostic_can_rows
         .iter()
-        .filter(|r| active_net.is_none_or(|n| r.network_id == n))
+        .filter(|r| ctx.active_net.is_none_or(|n| r.network_id == n))
         .map(|r| DiagnosticCanMatrixRow {
             network_id: r.network_id.clone(),
             can_id: r.can_id,
@@ -1157,7 +1227,8 @@ pub fn derive_communication_matrix_from_bundle(
             }
             .to_string(),
             target_node_id: r.node_id.clone(),
-            target_node_name: nodes
+            target_node_name: ctx
+                .nodes
                 .get(r.node_id.as_str())
                 .map(|n| n.name.clone())
                 .unwrap_or_else(|| r.node_id.clone()),
@@ -1177,21 +1248,20 @@ pub fn derive_communication_matrix_from_bundle(
                 b.kind.as_str(),
             ))
     });
+    diagnostic_can_rows
+}
 
-    // Reprogramming Budget Summary
-    let reprog = &bundle.budgets.reprogramming;
+fn derive_reprogramming_rows(ctx: &DerivationContext<'_>) -> Vec<ReprogrammingBudgetRow> {
+    let reprog = &ctx.bundle.budgets.reprogramming;
     let mut reprogramming_rows = Vec::new();
     for entry in reprog.nodes.values() {
-        if let Some(net) = active_net {
-            if !diag_node_matches_network(
-                &entry.node_id,
-                Some(net),
-                &bundle.resolved_diagnostic_routes,
-                &bundle.derived_diagnostic_can_rows,
-                &model.links,
-            ) {
-                continue;
-            }
+        if !reprogramming_entry_matches_network(
+            entry,
+            ctx.active_net,
+            &ctx.bundle.resolved_diagnostic_routes,
+            &ctx.bundle.derived_diagnostic_can_rows,
+        ) {
+            continue;
         }
         let bottleneck = match (entry.bottleneck_kind, entry.bottleneck_id.as_deref()) {
             (Some(kind), Some(id)) => format!("{} {}", kind.display_name(), id),
@@ -1199,7 +1269,8 @@ pub fn derive_communication_matrix_from_bundle(
         };
         reprogramming_rows.push(ReprogrammingBudgetRow {
             node_id: entry.node_id.clone(),
-            node_name: nodes
+            node_name: ctx
+                .nodes
                 .get(entry.node_id.as_str())
                 .map(|n| n.name.clone())
                 .unwrap_or_else(|| entry.node_id.clone()),
@@ -1213,27 +1284,19 @@ pub fn derive_communication_matrix_from_bundle(
             estimated_time_min: entry.estimated_time_min,
             margin_min: entry.margin_min,
             utilization_pct: entry.utilization_pct,
-            status: status_label(entry.status).to_string(),
+            status: entry.status,
         });
     }
+    reprogramming_rows
+}
 
-    CommunicationMatrix {
-        project_id: bundle.project.id.clone(),
-        project_name: bundle.project.name.clone(),
-        schema_version: bundle.schema_version,
-        network_filter: filter_net,
-        can_rows,
-        lin_rows,
-        lin_schedule_rows,
-        socket_rows,
-        someip_rows,
-        dds_rows,
-        diagnostic_node_rows,
-        diagnostic_can_rows,
-        reprogramming_rows,
-        reprogramming_efficiency: reprog.efficiency,
-        reprogramming_warning_pct: reprog.warning_pct,
-        reprogramming_error_pct: reprog.error_pct,
+pub(crate) fn format_id_name(id: &str, name: &str) -> String {
+    match (id.is_empty(), name.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => id.to_string(),
+        (true, false) => name.to_string(),
+        (false, false) if id == name => id.to_string(),
+        (false, false) => format!("{id} ({name})"),
     }
 }
 
@@ -1249,12 +1312,78 @@ fn byte_order_str(order: ByteOrder) -> &'static str {
     }
 }
 
-fn status_label(status: CheckStatus) -> &'static str {
-    match status {
-        CheckStatus::Ok => "ok",
-        CheckStatus::Warning => "warning",
-        CheckStatus::Error => "error",
+fn build_mapped_signal_fields(
+    mapping: Option<&SignalMapping>,
+    elem: Option<&DataElement>,
+    sig: Option<&Interface>,
+    fallback_len_bytes: Option<u64>,
+) -> MappedSignalFields {
+    let length_bits = mapping.and_then(|_| {
+        elem.map(|e| e.length_bits)
+            .or_else(|| sig.and_then(|s| s.payload_bytes).map(|b| b * 8))
+            .or_else(|| fallback_len_bytes.map(|b| b * 8))
+    });
+    MappedSignalFields {
+        signal_name: elem
+            .map(|e| e.name.clone())
+            .or_else(|| sig.map(|s| s.name.clone()))
+            .unwrap_or_default(),
+        element_or_interface_id: elem
+            .map(|e| e.id.clone())
+            .or_else(|| sig.map(|s| s.id.clone()))
+            .or_else(|| mapping.and_then(|m| m.element.clone().or_else(|| m.interface.clone())))
+            .unwrap_or_default(),
+        data_type: elem
+            .map(|e| e.data_type.clone())
+            .or_else(|| sig.map(|_| "opaque".to_string()))
+            .unwrap_or_default(),
+        start_bit: mapping.map(|m| m.start_bit),
+        length_bits,
+        byte_order: mapping
+            .map(|m| byte_order_str(m.byte_order).to_string())
+            .unwrap_or_default(),
+        factor: elem.and_then(|e| e.factor),
+        offset: elem.and_then(|e| e.offset),
+        min: elem.and_then(|e| e.min),
+        max: elem.and_then(|e| e.max),
+        unit: elem.and_then(|e| e.unit.clone()).unwrap_or_default(),
+        enum_values: format_enum_values(elem.and_then(|e| e.values.as_ref())),
     }
+}
+
+fn format_enum_values(values: Option<&BTreeMap<String, String>>) -> String {
+    let Some(map) = values else {
+        return String::new();
+    };
+    if map.is_empty() {
+        return String::new();
+    }
+    let mut entries: Vec<(&String, &String)> = map.iter().collect();
+    entries.sort_by(|(ka, _), (kb, _)| match (ka.parse::<i128>(), kb.parse::<i128>()) {
+        (Ok(na), Ok(nb)) => na.cmp(&nb).then_with(|| ka.cmp(kb)),
+        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+        (Err(_), Err(_)) => ka.cmp(kb),
+    });
+    entries
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn format_pdu_protection(pdu: Option<&Pdu>) -> String {
+    let Some(pdu) = pdu else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(e2e) = &pdu.e2e {
+        parts.push(format!("E2E ({}b)", e2e.reserved_bits));
+    }
+    if let Some(secoc) = &pdu.secoc {
+        parts.push(format!("SecOC ({}b)", secoc.reserved_bits));
+    }
+    parts.join(", ")
 }
 
 fn resolve_mapping_target<'a>(
@@ -1385,7 +1514,6 @@ fn diag_node_matches_network(
     active_net: Option<&str>,
     routes: &[ResolvedDiagnosticRoute],
     can_rows: &[crate::diagnostics::DerivedDiagnosticCanRow],
-    links: &[crate::pages_bundle::BundleOwnedEntity<Link>],
 ) -> bool {
     let Some(net_id) = active_net else {
         return true;
@@ -1396,15 +1524,38 @@ fn diag_node_matches_network(
     {
         return true;
     }
-    if routes.iter().any(|r| {
+    routes.iter().any(|r| {
         (r.target == node_id || r.tester == node_id)
             && r.traversed_networks.iter().any(|n| n == net_id)
-    }) {
+    })
+}
+
+fn reprogramming_entry_matches_network(
+    entry: &crate::problems::ReprogrammingNodeBudget,
+    active_net: Option<&str>,
+    routes: &[ResolvedDiagnosticRoute],
+    can_rows: &[crate::diagnostics::DerivedDiagnosticCanRow],
+) -> bool {
+    let Some(net_id) = active_net else {
+        return true;
+    };
+    if can_rows
+        .iter()
+        .any(|r| r.node_id == entry.node_id && r.network_id == net_id)
+    {
         return true;
     }
-    links.iter().any(|l| {
-        l.item.network.as_deref() == Some(net_id)
-            && (l.item.from_node == node_id || l.item.to_node.as_deref() == Some(node_id))
+    routes.iter().any(|r| {
+        r.target == entry.node_id
+            && entry
+                .route_id
+                .as_deref()
+                .is_none_or(|rid| r.route_id.as_deref() == Some(rid))
+            && entry
+                .tester_id
+                .as_deref()
+                .is_none_or(|tid| r.tester == tid)
+            && r.traversed_networks.iter().any(|n| n == net_id)
     })
 }
 
@@ -1534,11 +1685,11 @@ pub(crate) fn fmt_num(value: f64) -> String {
     if !value.is_finite() {
         return String::new();
     }
-    if (value - value.round()).abs() < 1e-9 {
-        format!("{}", value.round() as i64)
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    if normalized.fract() == 0.0 && normalized.abs() <= ((1i64 << 53) as f64) {
+        format!("{}", normalized as i64)
     } else {
-        let s = format!("{value:.6}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        format!("{normalized}")
     }
 }
 
@@ -1558,4 +1709,27 @@ pub(crate) fn fmt_opt_fixed1(value: Option<f64>) -> String {
         .filter(|v| v.is_finite())
         .map(|v| format!("{v:.1}"))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fmt_num_preserves_precision_normalizes_negative_zero_and_avoids_i64_saturation() {
+        assert_eq!(fmt_num(0.0), "0");
+        assert_eq!(fmt_num(-0.0), "0");
+        assert_eq!(fmt_num(42.0), "42");
+        assert_eq!(fmt_num(-42.0), "-42");
+        assert_eq!(fmt_num(0.1), "0.1");
+        assert_eq!(fmt_num(1e-7), "0.0000001");
+        assert_eq!(fmt_num(-1e-7), "-0.0000001");
+        assert_eq!(fmt_num(1.0 / 65536.0), "0.0000152587890625");
+        assert_eq!(fmt_num(1e20).parse::<f64>().unwrap(), 1e20);
+        assert_eq!(fmt_num(-1e20).parse::<f64>().unwrap(), -1e20);
+        assert_ne!(fmt_num(1e20), i64::MAX.to_string());
+        assert_eq!(fmt_num(f64::NAN), "");
+        assert_eq!(fmt_num(f64::INFINITY), "");
+        assert_eq!(fmt_num(f64::NEG_INFINITY), "");
+    }
 }

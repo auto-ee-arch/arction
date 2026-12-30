@@ -1,5 +1,5 @@
 import type { PagesModelBundle } from "@arction/ui";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   formatDesktopError,
   type DesktopBackend,
@@ -45,6 +45,16 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
   const defaultFilename =
     FORMAT_OPTIONS.find((opt) => opt.value === format)?.filename ?? `communication-matrix.${format}`;
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !exporting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [exporting, onClose]);
+
   function handleFormatChange(nextFormat: MatrixExportFormat) {
     setFormat(nextFormat);
     setOutputPath((prev) => replaceMatrixExtension(prev, nextFormat));
@@ -75,7 +85,6 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
       try {
         const picked = await backend.pickMatrixExportPath(format, defaultFilename);
         if (!picked) {
-          setError("Choose a save location before exporting.");
           return;
         }
         targetPath = picked;

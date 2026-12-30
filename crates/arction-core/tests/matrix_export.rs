@@ -579,6 +579,18 @@ fn derives_full_communication_matrix_and_exports_deterministic_csv_without_segme
         !header.iter().any(|h| h.to_ascii_lowercase().contains("segment")),
         "CSV header must never contain segment-count columns: {header:?}"
     );
+    assert!(
+        header.iter().any(|h| h == "signal_mapping_or_qos"),
+        "CSV header must use glossary-aligned 'signal_mapping_or_qos': {header:?}"
+    );
+    assert!(
+        header.iter().any(|h| h == "member_or_data_element"),
+        "CSV header must use glossary-aligned 'member_or_data_element': {header:?}"
+    );
+    assert!(
+        !header.iter().any(|h| h.contains("bit_layout")),
+        "CSV header must not use glossary-forbidden 'bit_layout': {header:?}"
+    );
     for (idx, row) in rows.iter().enumerate() {
         assert_eq!(
             row.len(),
@@ -591,7 +603,7 @@ fn derives_full_communication_matrix_and_exports_deterministic_csv_without_segme
     for expected in [
         "CAN-FD",
         "LIN",
-        "LIN_SCHEDULE",
+        "LIN_SCHEDULE_TABLE",
         "UDP",
         "TCP",
         "SOME/IP",
@@ -605,6 +617,10 @@ fn derives_full_communication_matrix_and_exports_deterministic_csv_without_segme
             "expected protocol section '{expected}' in CSV, got {protocols:?}"
         );
     }
+    assert!(
+        csv_text.contains("schedule_tables: sched-latch"),
+        "LIN CSV transport must use glossary term 'schedule_tables:'"
+    );
 
     // Spot-check key values across sections
     assert!(csv_text.contains("0x100"));
@@ -889,6 +905,7 @@ fn exports_deterministic_self_contained_html_with_zero_external_references_and_e
     for expected in [
         "CAN / CAN-FD",
         "LIN",
+        "LIN ScheduleTable Slots",
         "ScheduleTables",
         "Ethernet UDP / TCP",
         "SOME/IP",
@@ -907,6 +924,10 @@ fn exports_deterministic_self_contained_html_with_zero_external_references_and_e
     ] {
         assert!(html.contains(expected), "HTML export missing '{expected}'");
     }
+    assert!(
+        !html.contains("LIN Schedule Slots"),
+        "HTML must not use glossary-forbidden 'LIN Schedule Slots'"
+    );
 
     // Socket section must never contain a segment-count column header
     let sock_section_start = html.find("id=\"sockets\"").expect("sockets section");
@@ -941,4 +962,514 @@ fn exports_deterministic_self_contained_html_with_zero_external_references_and_e
     assert!(filtered.socket_rows.is_empty());
     assert!(filtered.someip_rows.is_empty());
     assert!(filtered.dds_rows.is_empty());
+}
+
+#[test]
+fn export_matrix_ignores_malformed_visual_layout_files() {
+    let project = create_full_v2_fixture();
+    write_file(
+        project.path(),
+        ".arction/views/communication.layout.yaml",
+        "not: [valid: yaml: {{{",
+    );
+
+    let matrix = derive_communication_matrix(project.path(), &MatrixExportOptions::default())
+        .expect("semantic matrix derivation must ignore visual layout files");
+    assert_eq!(matrix.can_rows.len(), 1);
+
+    let csv_bytes = export_communication_matrix(
+        project.path(),
+        MatrixExportFormat::Csv,
+        &MatrixExportOptions::default(),
+    )
+    .expect("export_communication_matrix must succeed despite malformed layout file");
+    assert!(!csv_bytes.is_empty());
+}
+
+#[test]
+fn network_filter_rejects_unknown_network_and_scopes_diagnostics_and_reprogramming() {
+    let project = create_full_v2_fixture();
+
+    // Unknown Network ID must fail with a clear error instead of returning empty output
+    let err = derive_communication_matrix(
+        project.path(),
+        &MatrixExportOptions {
+            network: Some("net-does-not-exist".to_string()),
+        },
+    )
+    .expect_err("unknown network ID must return an error");
+    assert!(
+        err.to_string().contains("net-does-not-exist"),
+        "error should name the unknown network ID: {err}"
+    );
+
+    // Filtering by net-lin must NOT pull in node-zcu into diagnostics or reprogramming
+    // just because node-zcu has a physical LIN link; its diagnostic path is Ethernet-only.
+    let lin_matrix = derive_communication_matrix(
+        project.path(),
+        &MatrixExportOptions {
+            network: Some("net-lin".to_string()),
+        },
+    )
+    .expect("net-lin filtered matrix");
+    assert!(
+        lin_matrix.diagnostic_node_rows.is_empty(),
+        "net-lin has no diagnostic routes or CAN-TP rows, got {:?}",
+        lin_matrix.diagnostic_node_rows
+    );
+    assert!(
+        lin_matrix.reprogramming_rows.is_empty(),
+        "net-lin has no reprogramming routes, got {:?}",
+        lin_matrix.reprogramming_rows
+    );
+
+    // Filtering by net-canfd includes only diagnostic nodes/reprogramming whose path traverses net-canfd
+    let can_matrix = derive_communication_matrix(
+        project.path(),
+        &MatrixExportOptions {
+            network: Some("net-canfd".to_string()),
+        },
+    )
+    .expect("net-canfd filtered matrix");
+    let diag_ids: Vec<&str> = can_matrix
+        .diagnostic_node_rows
+        .iter()
+        .map(|r| r.node_id.as_str())
+        .collect();
+    assert!(diag_ids.contains(&"node-radar"), "expected node-radar in {diag_ids:?}");
+    assert!(diag_ids.contains(&"node-tester"), "expected node-tester in {diag_ids:?}");
+    assert!(
+        !diag_ids.contains(&"node-zcu"),
+        "Ethernet-only node-zcu must not appear under net-canfd: {diag_ids:?}"
+    );
+    assert!(
+        !diag_ids.contains(&"node-ccu"),
+        "Ethernet-only diagnostic target node-ccu must not appear via physical link fallback: {diag_ids:?}"
+    );
+
+    let tester_row = can_matrix
+        .diagnostic_node_rows
+        .iter()
+        .find(|r| r.node_id == "node-tester")
+        .expect("tester row");
+    assert_eq!(
+        tester_row.resolved_paths,
+        vec!["Initiator (1 targets)".to_string()],
+        "tester target count must reflect only routes traversing net-canfd"
+    );
+
+    let reprog_ids: Vec<&str> = can_matrix
+        .reprogramming_rows
+        .iter()
+        .map(|r| r.node_id.as_str())
+        .collect();
+    assert_eq!(
+        reprog_ids,
+        vec!["node-radar"],
+        "reprogramming rows under net-canfd must exclude Ethernet-only node-ccu and node-zcu"
+    );
+}
+
+#[test]
+fn exports_data_element_enum_pdu_protection_and_socket_scaling_metadata() {
+    let project = create_full_v2_fixture();
+    // Enrich fixture with DataElement enum (including multi-digit numeric keys),
+    // PDU e2e/secoc protection, and SocketConnection DataElement scaling/range/unit.
+    write_file(
+        project.path(),
+        "logical/all.yaml",
+        r#"functions:
+  - id: fn-radar
+    name: Radar Sensing
+    domain: domain-adas
+  - id: fn-ccu
+    name: Central Compute
+    domain: domain-platform
+  - id: fn-zcu
+    name: Zone Controller
+    domain: domain-body
+  - id: fn-latch
+    name: Door Latch
+    domain: domain-body
+  - id: fn-hmi
+    name: Cockpit Display
+    domain: domain-platform
+interfaces:
+  - id: if-radar-can
+    name: Radar Targets
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-ccu]
+    payload_bytes: 8
+    rate_hz: 50
+    data_elements:
+      - id: de-radar-dist
+        name: Target Distance
+        type: uint
+        length_bits: 16
+        factor: 0.05
+        offset: 0
+        min: 0
+        max: 250
+        unit: m
+        enum: {"0": Idle, "1": Track, "10": Alert, "2": Hold}
+  - id: if-latch-cmd
+    name: Latch Command
+    kind: signal
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-latch]
+    payload_bytes: 2
+    rate_hz: 50
+    data_elements:
+      - id: de-latch-pos
+        name: Latch Position
+        type: uint
+        length_bits: 8
+        min: 0
+        max: 1
+        enum: {"0": Closed, "1": Open}
+  - id: if-cam-udp
+    name: Camera Stream
+    kind: signal
+    domain: domain-adas
+    producer: fn-radar
+    consumers: [fn-ccu]
+    avg_mbps: 100.0
+    peak_mbps: 150.0
+    vlan_id: 10
+  - id: if-ctrl-tcp
+    name: Control Command
+    kind: signal
+    domain: domain-platform
+    producer: fn-ccu
+    consumers: [fn-zcu]
+    payload_bytes: 4
+    rate_hz: 100
+    vlan_id: 10
+    data_elements:
+      - id: de-ctrl-mode
+        name: Control Mode
+        type: int
+        length_bits: 16
+        factor: 0.5
+        offset: -10
+        min: -10
+        max: 117.5
+        unit: Nm
+        enum: {"0": Off, "1": Active}
+  - id: if-display-someip
+    name: Display Video Service
+    kind: service
+    domain: domain-platform
+    producer: fn-ccu
+    consumers: [fn-hmi]
+    avg_mbps: 10.0
+    peak_mbps: 20.0
+    vlan_id: 20
+  - id: if-body-dds
+    name: Body State Service
+    kind: service
+    domain: domain-body
+    producer: fn-zcu
+    consumers: [fn-ccu]
+    avg_mbps: 2.0
+    peak_mbps: 4.0
+    vlan_id: 10
+"#,
+    );
+    write_file(
+        project.path(),
+        "communication/matrix.yaml",
+        r#"pdus:
+  - id: pdu-radar
+    name: Radar Targets PDU
+    length_kind: fixed
+    length_bytes: 8
+    e2e: {reserved_bits: 16}
+    secoc: {reserved_bits: 64}
+    mappings:
+      - {element: de-radar-dist, start_bit: 0, byte_order: little_endian}
+  - id: pdu-latch
+    name: Latch Command PDU
+    length_kind: fixed
+    length_bytes: 2
+    mappings:
+      - {element: de-latch-pos, start_bit: 0, byte_order: little_endian}
+  - id: pdu-cam
+    name: Camera Video PDU
+    length_kind: variable
+    max_length_bytes: 65536
+    mappings:
+      - {interface: if-cam-udp, start_bit: 0, byte_order: big_endian}
+  - id: pdu-ctrl
+    name: Control Command PDU
+    length_kind: fixed
+    length_bytes: 4
+    e2e: {reserved_bits: 32}
+    mappings:
+      - {element: de-ctrl-mode, start_bit: 0, byte_order: little_endian}
+frames:
+  - id: frame-radar
+    name: Radar Frame
+    network: net-canfd
+    pdu: pdu-radar
+    can_id: 0x100
+    id_format: standard
+    fd: true
+    brs: true
+    length_bytes: 8
+    send_type: cyclic
+    cycle_ms: 20
+    transmitter: node-radar
+  - id: frame-latch
+    name: Latch Frame
+    network: net-lin
+    pdu: pdu-latch
+    frame_id: 16
+    length_bytes: 2
+    publisher: node-zcu
+schedule_tables:
+  - id: sched-latch
+    name: Latch Schedule
+    network: net-lin
+    slots:
+      - {frame: frame-latch, delay_ms: 20}
+socket_connections:
+  - id: sock-cam-udp
+    name: Camera Stream UDP
+    protocol: udp
+    network: net-eth
+    vlan_id: 10
+    priority: 6
+    pdus: [pdu-cam]
+    provider: {node: node-radar, ip: 10.10.0.30, l4_port: dynamic}
+    consumers:
+      - {node: node-ccu, ip: 10.10.0.10, l4_port: 5000}
+  - id: sock-ctrl-tcp
+    name: Control Command TCP
+    protocol: tcp
+    network: net-eth
+    vlan_id: 10
+    pdus: [pdu-ctrl]
+    provider: {node: node-ccu, ip: 10.10.0.10, l4_port: 30500}
+    consumers:
+      - {node: node-zcu, ip: 10.10.0.20, l4_port: dynamic}
+    tcp:
+      role: server
+      connection: persistent
+"#,
+    );
+
+    let csv = String::from_utf8(
+        export_communication_matrix(
+            project.path(),
+            MatrixExportFormat::Csv,
+            &MatrixExportOptions::default(),
+        )
+        .expect("csv"),
+    )
+    .unwrap();
+    let xlsx = export_communication_matrix(
+        project.path(),
+        MatrixExportFormat::Xlsx,
+        &MatrixExportOptions::default(),
+    )
+    .expect("xlsx");
+    let html = String::from_utf8(
+        export_communication_matrix(
+            project.path(),
+            MatrixExportFormat::Html,
+            &MatrixExportOptions::default(),
+        )
+        .expect("html"),
+    )
+    .unwrap();
+
+    // Numeric-sorted enum values & PDU E2E/SecOC protection in CSV
+    assert!(csv.contains("E2E (16b), SecOC (64b)"), "CSV missing CAN PDU protection: {csv}");
+    assert!(csv.contains("0=Idle; 1=Track; 2=Hold; 10=Alert"), "CSV missing sorted CAN enum: {csv}");
+    assert!(csv.contains("0=Closed; 1=Open"), "CSV missing LIN enum: {csv}");
+    let tcp_csv_line = csv
+        .lines()
+        .find(|l| l.contains("sock-ctrl-tcp"))
+        .expect("TCP socket CSV line");
+    for needle in [
+        "E2E (32b)",
+        "int",
+        "factor=0.5, offset=-10",
+        "range=[-10..117.5]",
+        "Nm",
+        "0=Off; 1=Active",
+    ] {
+        assert!(
+            tcp_csv_line.contains(needle),
+            "TCP socket CSV row missing '{needle}': {tcp_csv_line}"
+        );
+    }
+
+    // XLSX sheets
+    let entries = read_zip_entries(&xlsx);
+    let can_rows = extract_sheet_rows(std::str::from_utf8(&entries["xl/worksheets/sheet1.xml"]).unwrap());
+    assert!(can_rows[0].iter().any(|h| h == "PDU Protection"));
+    assert!(can_rows[0].iter().any(|h| h == "Enum Values"));
+    assert!(can_rows.iter().flatten().any(|c| c == "E2E (16b), SecOC (64b)"));
+    assert!(can_rows.iter().flatten().any(|c| c == "0=Idle; 1=Track; 2=Hold; 10=Alert"));
+
+    let sock_rows = extract_sheet_rows(std::str::from_utf8(&entries["xl/worksheets/sheet3.xml"]).unwrap());
+    assert!(!sock_rows[0].iter().any(|h| h.to_ascii_lowercase().contains("segment")));
+    for col in ["PDU Protection", "Data Type", "Factor", "Offset", "Min", "Max", "Unit", "Enum Values"] {
+        assert!(
+            sock_rows[0].iter().any(|h| h == col),
+            "Ethernet UDP-TCP XLSX sheet missing column '{col}': {:?}",
+            sock_rows[0]
+        );
+    }
+    let tcp_sheet_row = sock_rows
+        .iter()
+        .find(|r| r.iter().any(|c| c == "sock-ctrl-tcp"))
+        .expect("sock-ctrl-tcp XLSX row");
+    for val in ["E2E (32b)", "int", "0.5", "-10", "117.5", "Nm", "0=Off; 1=Active"] {
+        assert!(
+            tcp_sheet_row.iter().any(|c| c == val),
+            "sock-ctrl-tcp XLSX row missing '{val}': {tcp_sheet_row:?}"
+        );
+    }
+
+    // HTML sections
+    assert!(html.contains("E2E (16b), SecOC (64b)"));
+    assert!(html.contains("0=Idle; 1=Track; 2=Hold; 10=Alert"));
+    let sock_start = html.find("id=\"sockets\"").expect("sockets section");
+    let someip_start = html.find("id=\"someip\"").expect("someip section");
+    let sock_html = &html[sock_start..someip_start];
+    assert!(!sock_html.to_ascii_lowercase().contains("segment"));
+    for needle in ["E2E (32b)", "0.5", "-10", "117.5", "Nm", "0=Off; 1=Active"] {
+        assert!(
+            sock_html.contains(needle),
+            "HTML sockets section missing '{needle}'"
+        );
+    }
+}
+
+#[test]
+fn xlsx_reprogramming_budget_cells_are_numeric_and_xml_escaping_is_xml10_safe() {
+    let project = create_full_v2_fixture();
+    let xlsx = export_communication_matrix(
+        project.path(),
+        MatrixExportFormat::Xlsx,
+        &MatrixExportOptions::default(),
+    )
+    .expect("xlsx");
+    let entries = read_zip_entries(&xlsx);
+    let sheet6 = std::str::from_utf8(&entries["xl/worksheets/sheet6.xml"]).unwrap();
+
+    // Find the Reprogramming Budget row for node-ccu (columns I..L are Bottleneck Mbps, Est Time, Margin, Util %)
+    let reprog_row = sheet6
+        .lines()
+        .find(|line| line.contains(">node-ccu</t>") && line.contains(">Link link-tester-eth</t>"))
+        .expect("node-ccu reprogramming budget XML row");
+    for col in ["I", "J", "K", "L"] {
+        let marker = format!("<c r=\"{col}");
+        let start = reprog_row
+            .find(&marker)
+            .unwrap_or_else(|| panic!("missing column {col} in reprogramming row: {reprog_row}"));
+        let cell_end = reprog_row[start..]
+            .find("</c>")
+            .expect("closing </c>")
+            + start;
+        let cell = &reprog_row[start..=cell_end];
+        assert!(
+            !cell.contains("t=\"inlineStr\""),
+            "Reprogramming Budget column {col} must be numeric, not inlineStr: {cell}"
+        );
+        assert!(
+            cell.contains("<v>"),
+            "Reprogramming Budget column {col} must contain numeric <v> element: {cell}"
+        );
+    }
+
+    // Verify XML 1.0 illegal non-characters (\u{FFFE}, \u{FFFF}) are stripped and leading \t / embedded \n get xml:space="preserve"
+    let mut matrix =
+        derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
+    matrix.can_rows[0].frame_name = "\tRadar\u{FFFE}\u{FFFF}\nFrame".to_string();
+    let rendered =
+        arction_core::matrix::render_communication_matrix(&matrix, MatrixExportFormat::Xlsx);
+    let custom_entries = read_zip_entries(&rendered);
+    let sheet1 = std::str::from_utf8(&custom_entries["xl/worksheets/sheet1.xml"]).unwrap();
+    assert!(!sheet1.contains('\u{FFFE}'), "XML 1.0 must strip U+FFFE");
+    assert!(!sheet1.contains('\u{FFFF}'), "XML 1.0 must strip U+FFFF");
+    assert!(
+        sheet1.contains("<t xml:space=\"preserve\">\tRadar\nFrame</t>"),
+        "Leading tab / embedded newline must set xml:space=\"preserve\": {sheet1}"
+    );
+}
+
+#[test]
+fn html_export_escapes_xss_metacharacters_and_labels_socket_rows_accurately() {
+    let project = create_full_v2_fixture();
+    let payload = r#"<script>alert("x")</script> & 'quoted'"#;
+    let escaped = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;quoted&#39;";
+
+    let mut matrix =
+        derive_communication_matrix(project.path(), &MatrixExportOptions::default()).unwrap();
+    matrix.project_name = format!("Project {payload}");
+    matrix.can_rows[0].frame_name = format!("Frame {payload}");
+    matrix.can_rows[0].signal.signal_name = format!("Signal {payload}");
+    matrix.diagnostic_node_rows[0].node_name = format!("Node {payload}");
+
+    let html = String::from_utf8(arction_core::matrix::render_communication_matrix(
+        &matrix,
+        MatrixExportFormat::Html,
+    ))
+    .unwrap();
+
+    assert!(
+        !html.contains("<script>"),
+        "raw <script> tag must never appear in HTML output"
+    );
+    assert!(
+        html.contains(&format!("Project {escaped}")),
+        "project name must be HTML-escaped"
+    );
+    assert!(
+        html.contains(&format!("Frame {escaped}")),
+        "frame name must be HTML-escaped"
+    );
+    assert!(
+        html.contains(&format!("Signal {escaped}")),
+        "signal name must be HTML-escaped"
+    );
+    assert!(
+        html.contains(&format!("Node {escaped}")),
+        "diagnostic node name must be HTML-escaped"
+    );
+    assert!(
+        html.contains("<div class=\"label\">SocketConnection Rows</div>"),
+        "HTML summary card must label row count as 'SocketConnection Rows'"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn write_matrix_export_rejects_symlinks_pointing_to_yaml_files() {
+    use std::os::unix::fs::symlink;
+
+    let project = create_full_v2_fixture();
+    let out_dir = TempDir::new().expect("out dir");
+    let yaml_target = project.path().join("communication/matrix.yaml");
+    let link_path = out_dir.path().join("innocent.csv");
+    symlink(&yaml_target, &link_path).expect("create symlink to yaml");
+
+    let err = arction_core::matrix::write_matrix_export(
+        project.path(),
+        MatrixExportFormat::Csv,
+        &link_path,
+        &MatrixExportOptions::default(),
+    )
+    .expect_err("must reject writing through a symlink targeting a .yaml file");
+    assert!(
+        err.to_string().contains("YAML"),
+        "expected YAML rejection error, got: {err}"
+    );
 }

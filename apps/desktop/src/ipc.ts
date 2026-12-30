@@ -310,7 +310,15 @@ export interface AutoPackApplyResponse {
   snapshot: DesktopProjectSnapshot;
 }
 
-export type MatrixExportFormat = "csv" | "xlsx" | "html" | "dbc" | "ldf";
+export const matrixFormats = {
+  csv: { name: "CSV", frameKey: null },
+  xlsx: { name: "Excel Workbook", frameKey: null },
+  html: { name: "Self-Contained HTML", frameKey: null },
+  dbc: { name: "CAN / CAN-FD Database", frameKey: "can_id" },
+  ldf: { name: "LIN Description File", frameKey: "frame_id" },
+} as const;
+export type MatrixExportFormat = keyof typeof matrixFormats;
+export type MatrixPicker = { mode: "directory" } | { mode: "file"; filename: string };
 
 export interface MatrixExportResponse {
   output_path: string;
@@ -489,7 +497,7 @@ export interface DesktopBackend {
   ): Promise<DesktopProjectSnapshot>;
   pickMatrixExportPath(
     format: MatrixExportFormat,
-    defaultFilename?: string,
+    picker: MatrixPicker,
   ): Promise<string | null>;
   exportMatrix(
     format: MatrixExportFormat,
@@ -722,24 +730,17 @@ export function createTauriBackend(): DesktopBackend {
       );
     },
 
-    async pickMatrixExportPath(format, defaultFilename) {
+    async pickMatrixExportPath(format, picker) {
       if (!isTauriRuntime()) {
         return null;
       }
-      if ((format === "dbc" || format === "ldf") && !defaultFilename) {
+      if (picker.mode === "directory") {
         return openDialog({ title: "Export all buses to directory", directory: true, multiple: false });
       }
-      const filterMap: Record<MatrixExportFormat, { name: string; extensions: string[] }> = {
-        dbc: { name: "CAN / CAN-FD Database", extensions: ["dbc"] },
-        ldf: { name: "LIN Description File", extensions: ["ldf"] },
-        csv: { name: "CSV (Comma-Separated Values)", extensions: ["csv"] },
-        xlsx: { name: "Excel Workbook (XLSX)", extensions: ["xlsx"] },
-        html: { name: "Self-Contained HTML", extensions: ["html"] },
-      };
       const selected = await saveDialog({
         title: "Export Communication Matrix",
-        defaultPath: defaultFilename ?? `communication-matrix.${format}`,
-        filters: [filterMap[format]],
+        defaultPath: picker.filename,
+        filters: [{ name: matrixFormats[format].name, extensions: [format] }],
       });
       return typeof selected === "string" && selected.length > 0 ? selected : null;
     },

@@ -2,6 +2,8 @@ import type { PagesModelBundle } from "@arction/ui";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   formatDesktopError,
+  matrixFormats,
+  type MatrixPicker,
   type DesktopBackend,
   type MatrixExportFormat,
   type MatrixExportResponse,
@@ -13,13 +15,7 @@ export interface ExportMatrixModalProps {
   onClose: () => void;
 }
 
-const FORMAT_OPTIONS: Array<{ value: MatrixExportFormat; label: string; filename?: string }> = [
-  { value: "csv", label: "CSV (.csv)", filename: "communication-matrix.csv" },
-  { value: "xlsx", label: "Excel Workbook (.xlsx — multi-sheet)", filename: "communication-matrix.xlsx" },
-  { value: "html", label: "Self-Contained HTML (.html)", filename: "communication-matrix.html" },
-  { value: "dbc", label: "CAN / CAN-FD Database (.dbc)" },
-  { value: "ldf", label: "LIN Description File (.ldf)" },
-];
+const FORMAT_OPTIONS = Object.keys(matrixFormats) as MatrixExportFormat[];
 
 function replaceMatrixExtension(currentPath: string, nextFormat: MatrixExportFormat): string {
   const trimmed = currentPath.trim();
@@ -44,16 +40,14 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MatrixExportResponse | null>(null);
 
-  const perBus = format === "dbc" || format === "ldf";
-  const directory = perBus && !network;
+  const { frameKey } = matrixFormats[format];
+  const perBus = frameKey !== null;
   const networks = model.model.networks.filter((net) =>
-    !perBus || model.model.frames?.some((frame) =>
-      frame.network === net.id && (format === "dbc" ? "can_id" in frame : "frame_id" in frame),
-    ),
+    !perBus || model.model.frames?.some((frame) => frame.network === net.id && frameKey in frame),
   );
-  const defaultFilename = perBus
-    ? (network ? `${network}.${format}` : undefined)
-    : FORMAT_OPTIONS.find((opt) => opt.value === format)?.filename;
+  const picker: MatrixPicker = perBus && !network
+    ? { mode: "directory" }
+    : { mode: "file", filename: `${perBus ? network : "communication-matrix"}.${format}` };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -67,7 +61,7 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
 
   function handleFormatChange(nextFormat: MatrixExportFormat) {
     setFormat(nextFormat);
-    if (perBus || nextFormat === "dbc" || nextFormat === "ldf") {
+    if (perBus || matrixFormats[nextFormat].frameKey) {
       setNetwork("");
       setOutputPath("");
     } else {
@@ -80,7 +74,7 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
   async function handleBrowse() {
     setError(null);
     try {
-      const picked = await backend.pickMatrixExportPath(format, defaultFilename);
+      const picked = await backend.pickMatrixExportPath(format, picker);
       if (picked) {
         setOutputPath(picked);
         setResult(null);
@@ -98,7 +92,7 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
     let targetPath = outputPath.trim();
     if (!targetPath) {
       try {
-        const picked = await backend.pickMatrixExportPath(format, defaultFilename);
+        const picked = await backend.pickMatrixExportPath(format, picker);
         if (!picked) {
           return;
         }
@@ -165,8 +159,8 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
               onChange={(e) => handleFormatChange(e.target.value as MatrixExportFormat)}
             >
               {FORMAT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                <option key={opt} value={opt}>
+                  {matrixFormats[opt].name} (.{opt})
                 </option>
               ))}
             </select>
@@ -198,14 +192,14 @@ export function ExportMatrixModal({ model, backend, onClose }: ExportMatrixModal
 
           <div className="arction-authoring-field">
             <label className="arction-authoring-field__label" htmlFor="export-matrix-path">
-              {directory ? "Output Directory" : "Save Path"}
+              {picker.mode === "directory" ? "Output Directory" : "Save Path"}
             </label>
             <div className="arction-wizard-row-inline">
               <input
                 id="export-matrix-path"
                 className="arction-wizard-grow"
                 type="text"
-                placeholder={directory ? "One file per bus" : defaultFilename}
+                placeholder={picker.mode === "directory" ? "One file per bus" : picker.filename}
                 value={outputPath}
                 disabled={exporting}
                 onChange={(e) => {

@@ -65,6 +65,13 @@ pub struct InitProjectResponse {
     pub snapshot: DesktopProjectSnapshot,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatrixExportResponse {
+    pub output_path: String,
+    pub format: arction_core::MatrixExportFormat,
+    pub bytes_written: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopErrorCode {
@@ -72,6 +79,7 @@ pub enum DesktopErrorCode {
     ProjectLoadFailed,
     InitProjectFailed,
     ImpactPreviewFailed,
+    MatrixExportFailed,
     LayoutError,
     MutationError,
     FileError,
@@ -700,6 +708,53 @@ mod commands {
         })
         .await
     }
+
+    #[tauri::command]
+    pub async fn export_matrix(
+        format: arction_core::MatrixExportFormat,
+        output_path: String,
+        network: Option<String>,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<MatrixExportResponse, DesktopCommandError> {
+        let project_path = state.require_active_project_path()?;
+        run_blocking(move || {
+            let trimmed = output_path.trim();
+            if trimmed.is_empty() {
+                return Err(DesktopCommandError::new(
+                    DesktopErrorCode::MatrixExportFailed,
+                    "Export output path must not be empty",
+                ));
+            }
+            let options = arction_core::MatrixExportOptions { network };
+            let (written_path, bytes_written) = arction_core::write_matrix_export(
+                &project_path,
+                format,
+                Path::new(trimmed),
+                &options,
+            )
+            .map_err(|err| match err {
+                arction_core::MatrixExportError::LoadFailed(problems) => {
+                    let message =
+                        arction_core::MatrixExportError::LoadFailed(problems.clone()).to_string();
+                    DesktopCommandError::with_problems(
+                        DesktopErrorCode::MatrixExportFailed,
+                        message,
+                        problems,
+                    )
+                }
+                other => DesktopCommandError::new(
+                    DesktopErrorCode::MatrixExportFailed,
+                    other.to_string(),
+                ),
+            })?;
+            Ok(MatrixExportResponse {
+                output_path: written_path.to_string_lossy().into_owned(),
+                format,
+                bytes_written,
+            })
+        })
+        .await
+    }
 }
 
 pub fn configure_builder<R: tauri::Runtime>(
@@ -730,6 +785,7 @@ pub fn configure_builder<R: tauri::Runtime>(
         commands::read_project_file,
         commands::write_project_file,
         commands::update_reprogramming_budget_config,
+        commands::export_matrix,
     ])
 }
 

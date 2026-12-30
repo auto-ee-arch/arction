@@ -1,0 +1,240 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PagesModelBundle } from "@arction/ui";
+import { App } from "../src/App";
+import type { DesktopProjectSnapshot } from "../src/ipc";
+import { createMockDesktopBackend } from "./mockBackend";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function createV2Snapshot(): DesktopProjectSnapshot {
+  const bundle: PagesModelBundle = {
+    bundle_version: 1,
+    schema_version: 2,
+    project: {
+      id: "demo-v2",
+      name: "Demo v2 Architecture",
+      description: null,
+    },
+    status: "ok",
+    summary: {
+      errors: 0,
+      warnings: 0,
+      entities: {
+        teams: 1,
+        domains: 1,
+        functions: 0,
+        interfaces: 0,
+        nodes: 1,
+        networks: 2,
+        links: 0,
+        power_rails: 0,
+        power_channels: 0,
+        function_allocations: 0,
+        interface_routes: 0,
+      },
+    },
+    power_modes: ["normal"],
+    resolved_owners: {},
+    model: {
+      teams: [{ id: "team-core", name: "Core Team", source_file: "teams.yaml" }],
+      domains: [
+        {
+          id: "domain-core",
+          name: "Core",
+          default_owner: "team-core",
+          source_file: "teams.yaml",
+        },
+      ],
+      functions: [],
+      interfaces: [],
+      pdus: [],
+      frames: [],
+      schedule_tables: [],
+      socket_connections: [],
+      service_bindings: [],
+      nodes: [
+        {
+          id: "node-ccu",
+          name: "Central Compute Unit",
+          kind: "ecu",
+          domain: "domain-core",
+          power_draw: {},
+          partitions: [],
+          source_file: "physical/nodes/ccu.yaml",
+        },
+      ],
+      networks: [
+        {
+          id: "net-canfd",
+          name: "Front CAN-FD",
+          technology: "can_fd",
+          topology: "bus",
+          max_bandwidth_mbps: 5,
+          domain: "domain-core",
+          source_file: "physical/networks/can.yaml",
+        },
+        {
+          id: "net-eth",
+          name: "Ethernet Backbone",
+          technology: "ethernet",
+          topology: "switched",
+          max_bandwidth_mbps: 1000,
+          domain: "domain-core",
+          source_file: "physical/networks/eth.yaml",
+        },
+      ],
+      links: [],
+      power_rails: [],
+      power_channels: [],
+      function_allocations: [],
+      interface_routes: [],
+      diagnostic_routes: [],
+    },
+    budgets: {
+      network: { warning_pct: 70, error_pct: 85, networks: {}, links: {}, routes: {} },
+      power: {
+        power_modes: ["normal"],
+        warning_pct: 75,
+        error_pct: 90,
+        mode_thresholds: {},
+        rails: {},
+        channels: {},
+      },
+      compute: { warning_pct: 70, error_pct: 90, nodes: {} },
+      reprogramming: { efficiency: 0.5, warning_pct: 80, error_pct: 100, nodes: {} },
+    },
+    problems: [],
+    traceability: {},
+    layouts: {},
+  };
+
+  return {
+    project_path: "/workspace/demo-v2",
+    bundle,
+    git_status: {
+      is_git_repo: true,
+      branch: "main",
+      modified_files: 0,
+      repo_root: "/workspace/demo-v2",
+    },
+    loaded_at_ms: 1700000000000,
+  };
+}
+
+describe("Desktop Communication Matrix Export", () => {
+  it("exposes Export Matrix… in the Communication Matrix toolbar and exports CSV, XLSX, and HTML via IPC with save-location selection", async () => {
+    const snapshot = createV2Snapshot();
+    const pickMatrixExportPath = vi.fn(async () => "/exports/vehicle-matrix.xlsx");
+    const exportMatrix = vi.fn(async (format: "csv" | "xlsx" | "html", outputPath: string) => ({
+      output_path: outputPath,
+      format,
+      bytes_written: 4096,
+    }));
+
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => snapshot.project_path),
+      openProject: vi.fn(async () => snapshot),
+      pickMatrixExportPath,
+      exportMatrix,
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Demo v2 Architecture" })).toBeTruthy();
+    });
+
+    // Switch to Communication Matrix view
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+
+    const exportBtn = screen.getByTestId("matrix-export-btn");
+    expect(exportBtn.textContent).toBe("Export Matrix…");
+    fireEvent.click(exportBtn);
+
+    const dialog = screen.getByRole("dialog", { name: /export communication matrix/i });
+
+    // Select XLSX format and browse for save location
+    fireEvent.change(within(dialog).getByLabelText(/format/i), {
+      target: { value: "xlsx" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /browse/i }));
+
+    await waitFor(() => {
+      expect(pickMatrixExportPath).toHaveBeenCalledWith("xlsx", "communication-matrix.xlsx");
+      expect((within(dialog).getByLabelText(/save path/i) as HTMLInputElement).value).toBe(
+        "/exports/vehicle-matrix.xlsx",
+      );
+    });
+
+    // Optional Network filter
+    fireEvent.change(within(dialog).getByLabelText(/network scope/i), {
+      target: { value: "net-canfd" },
+    });
+
+    // Export invokes IPC with exact format, path, and network
+    fireEvent.click(within(dialog).getByRole("button", { name: /^export$/i }));
+
+    await waitFor(() => {
+      expect(exportMatrix).toHaveBeenCalledWith(
+        "xlsx",
+        "/exports/vehicle-matrix.xlsx",
+        "net-canfd",
+      );
+      expect(dialog.textContent).toContain("/exports/vehicle-matrix.xlsx");
+    });
+
+    // Changing format updates the extension of the chosen save path automatically
+    fireEvent.change(within(dialog).getByLabelText(/format/i), {
+      target: { value: "html" },
+    });
+    expect((within(dialog).getByLabelText(/save path/i) as HTMLInputElement).value).toBe(
+      "/exports/vehicle-matrix.html",
+    );
+
+    fireEvent.change(within(dialog).getByLabelText(/network scope/i), {
+      target: { value: "" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^export$/i }));
+
+    await waitFor(() => {
+      expect(exportMatrix).toHaveBeenCalledWith("html", "/exports/vehicle-matrix.html", null);
+    });
+  });
+
+  it("surfaces IPC export errors cleanly in an alert inside the Export Matrix modal", async () => {
+    const snapshot = createV2Snapshot();
+    const backend = createMockDesktopBackend({
+      getInitialProjectPath: vi.fn(async () => snapshot.project_path),
+      openProject: vi.fn(async () => snapshot),
+      exportMatrix: vi.fn(async () => {
+        throw {
+          code: "matrix_export_failed",
+          message: "Communication Matrix exports cannot be written to YAML files",
+        };
+      }),
+    });
+
+    render(<App backend={backend} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Demo v2 Architecture" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Communication Matrix" }));
+    fireEvent.click(screen.getByTestId("matrix-export-btn"));
+
+    const dialog = screen.getByRole("dialog", { name: /export communication matrix/i });
+    fireEvent.change(within(dialog).getByLabelText(/save path/i), {
+      target: { value: "/workspace/demo-v2/communication/matrix.yaml" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^export$/i }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert").textContent).toContain("YAML");
+    });
+  });
+});

@@ -16,6 +16,7 @@ import { DesktopNoticeBanner } from "./DesktopNoticeBanner";
 import { DesktopStatusBar } from "./DesktopStatusBar";
 import { BitLayoutModal, type LayoutSession } from "./BitLayoutModal";
 import { EntityAuthoringForm } from "./EntityAuthoringForm";
+import { ExportMatrixModal } from "./ExportMatrixModal";
 import { ImpactPreview } from "./ImpactPreview";
 import { createTauriBackend, type DesktopBackend } from "./ipc";
 import { NewProjectWizardModal } from "./NewProjectWizardModal";
@@ -60,6 +61,7 @@ export function App({ backend }: AppProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [reprogSettingsOpen, setReprogSettingsOpen] = useState(false);
+  const [exportMatrixOpen, setExportMatrixOpen] = useState(false);
   const [locateRequest, setLocateRequest] = useState<{id: string; createdNode?: boolean}>();
   const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [yamlPaneExpanded, setYamlPaneExpanded] = useState<boolean>(false);
@@ -74,6 +76,7 @@ export function App({ backend }: AppProps) {
       setSelectedPowerMode(null);
       setEntityDraft(null);
       setAutoPackSession(null);
+      setExportMatrixOpen(false);
       setLayout(null);
       setYamlJumpRequest(0);
       setProblemsRevealRequest(0);
@@ -186,6 +189,17 @@ export function App({ backend }: AppProps) {
       const unpackedCount = v2 ? (snapshot?.bundle.unpacked_interfaces?.length ?? 0) : 0;
       return (
         <div className="arction-desktop-view-actions">
+          {view === "matrix" && (
+            <button
+              type="button"
+              className="arction-desktop-btn arction-desktop-btn--secondary arction-desktop-btn--sm"
+              disabled={authoringBusy}
+              data-testid="matrix-export-btn"
+              onClick={() => setExportMatrixOpen(true)}
+            >
+              Export Matrix…
+            </button>
+          )}
           {view === "matrix" && v2 && (
             <button
               type="button"
@@ -501,6 +515,13 @@ export function App({ backend }: AppProps) {
           busy={project.authoringBusy}
           onApply={project.handleApplyAutoPack}
           onClose={() => setAutoPackSession(null)}
+        />
+      )}
+      {snapshot && exportMatrixOpen && (
+        <ExportMatrixModal
+          model={snapshot.bundle}
+          backend={resolvedBackend}
+          onClose={() => setExportMatrixOpen(false)}
         />
       )}
       {wizardOpen && (

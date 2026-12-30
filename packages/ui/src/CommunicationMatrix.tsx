@@ -17,6 +17,7 @@ import {
   isEthernetNetwork,
   type DdsTopic,
   type Frame,
+  type MatrixExportAssets,
   type PagesModelBundle,
   type Problem,
   type ServiceBinding,
@@ -31,6 +32,7 @@ interface Props {
   visible: IndexedEntity[];
   selected: string | null;
   onSelect: (id: string) => void;
+  matrixExports?: MatrixExportAssets;
 }
 
 type MatrixTab = "can" | "lin" | "socket" | "someip" | "dds" | "diagnostics";
@@ -122,7 +124,13 @@ function socketMatchesNetworkId(
   return false;
 }
 
-export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Props) {
+export function CommunicationMatrix({
+  bundle,
+  visible,
+  selected,
+  onSelect,
+  matrixExports,
+}: Props) {
   const model = bundle.model;
   const ids = new Set(visible.map((e) => e.id));
   const [tab, setTab] = useState<MatrixTab>("can");
@@ -652,6 +660,36 @@ export function CommunicationMatrix({ bundle, visible, selected, onSelect }: Pro
             </option>
           ))}
         </select>
+        {matrixExports && (
+          <div
+            className="arction-matrix-downloads"
+            data-testid="matrix-export-downloads"
+            aria-label="Download Communication Matrix"
+          >
+            <span className="arction-matrix-downloads__label">Download:</span>
+            <a
+              className="arction-matrix-download-link"
+              href={matrixExports.csv}
+              download="communication-matrix.csv"
+            >
+              CSV
+            </a>
+            <a
+              className="arction-matrix-download-link"
+              href={matrixExports.xlsx}
+              download="communication-matrix.xlsx"
+            >
+              XLSX
+            </a>
+            <a
+              className="arction-matrix-download-link"
+              href={matrixExports.html}
+              download="communication-matrix.html"
+            >
+              HTML
+            </a>
+          </div>
+        )}
       </div>
       <div className="arction-matrix-scroll">
         {tab === "diagnostics" ? (

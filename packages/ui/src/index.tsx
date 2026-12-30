@@ -12,7 +12,7 @@ import { PowerTopologyView } from "./PowerTopologyView";
 import { resolveActivePowerMode } from "./format";
 import { buildEntityIndex, filterEntities } from "./search";
 import { computeTraceabilityChain } from "./traceability";
-import type { NodeLayout, PagesModelBundle, Problem } from "./types";
+import type { MatrixExportAssets, NodeLayout, PagesModelBundle, Problem } from "./types";
 import arctionLogo from "./assets/arction-logo.png";
 import "./styles.css";
 
@@ -59,6 +59,23 @@ const VIEW_TABS: Array<{ id: ArctionViewId; label: string }> = [
   { id: "matrix", label: "Communication Matrix" },
 ];
 
+function resolveExportAssetHref(relPath: string, baseUrl: string): string {
+  const cleanRel = relPath.replace(/^\.\/+/, "").replace(/^\/+/, "");
+  const cleanBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return `${cleanBase}${cleanRel}`;
+}
+
+function resolveMatrixExportAssets(
+  assets: MatrixExportAssets,
+  baseUrl: string,
+): MatrixExportAssets {
+  return {
+    csv: resolveExportAssetHref(assets.csv, baseUrl),
+    xlsx: resolveExportAssetHref(assets.xlsx, baseUrl),
+    html: resolveExportAssetHref(assets.html, baseUrl),
+  };
+}
+
 export interface ArctionShellProps {
   mode: ArctionShellMode;
   projectName?: string;
@@ -83,6 +100,7 @@ export interface ArctionShellProps {
   renderInspectorAuthoring?: (context: InspectorAuthoringContext) => ReactNode;
   renderProblemAction?: (problem: Problem) => ReactNode;
   renderReprogrammingAction?: () => ReactNode;
+  matrixExportBaseUrl?: string;
   onSaveNodeLayouts?: (
     view: ArctionViewId,
     updates: Record<string, NodeLayout>,
@@ -113,6 +131,7 @@ export function ArctionShell({
   renderInspectorAuthoring,
   renderProblemAction,
   renderReprogrammingAction,
+  matrixExportBaseUrl = "./",
   onSaveNodeLayouts,
   onCanvasConnect,
 }: ArctionShellProps) {
@@ -459,6 +478,11 @@ export function ArctionShell({
               bundle={model}
               visible={filteredEntities}
               selected={effectiveSelectedEntityId}
+              matrixExports={
+                mode === "readonly" && model.matrix_exports
+                  ? resolveMatrixExportAssets(model.matrix_exports, matrixExportBaseUrl)
+                  : undefined
+              }
               onSelect={(id) => {
                 setSelectedEntityId(id);
                 if (mode === "readonly") {

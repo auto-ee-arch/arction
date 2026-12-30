@@ -1,0 +1,20 @@
+function_allocations:
+  - {id: alloc-radar, function: fn-radar, node: node-radar, domain: domain-adas}
+  - {id: alloc-ccu, function: fn-ccu, node: node-ccu, domain: domain-platform}
+  - {id: alloc-zcu, function: fn-zcu, node: node-zcu, domain: domain-body}
+  - {id: alloc-latch, function: fn-latch, node: node-latch, domain: domain-body}
+  - {id: alloc-hmi, function: fn-hmi, node: node-hmi, domain: domain-platform}
+interface_routes:
+  - id: route-radar-can
+    interface: if-radar-can
+    path: [link-radar-can, net-canfd, link-ccu-can]
+    domain: domain-adas
+  - id: route-cam-udp
+    interface: if-cam-udp
+    path: [link-radar-eth, net-eth, link-ccu-eth]
+    domain: domain-adas
+diagnostic_routes:
+  - id: droute-radar
+    tester: node-tester
+    target: node-radar
+    path: [link-tester-eth, net-eth, link-ccu-eth, link-ccu-can, net-canfd, link-radar-can]

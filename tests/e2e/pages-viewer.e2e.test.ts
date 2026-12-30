@@ -272,6 +272,108 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     });
   });
   const example3 = process.env.ARCTION_EXAMPLE3_DIR;
+  it("exposes read-only static CSV, XLSX, and HTML matrix download links that resolve offline with zero external requests", async () => {
+    const goldenFixture = path.join(workspaceRoot, "crates/arction-cli/tests/golden/matrix-fixture");
+    await withServedPagesSite(
+      {
+        browser,
+        cliBin,
+        sourceProjectDir: goldenFixture,
+        tmpPrefix: "arction-pages-matrix-dl-",
+        layoutYaml: "view: communication\nnodes: {}\n",
+      },
+      async ({ page, outboundRequests, pageErrors }) => {
+        await page.getByRole("tab", { name: "Communication Matrix" }).click();
+        const downloads = page.getByTestId("matrix-export-downloads");
+        await downloads.waitFor();
+
+        // Strict read-only mode preserved
+        expect(
+          await page.getByRole("button", { name: /save|edit|delete|add|create/i }).count(),
+        ).toBe(0);
+
+        const csvHref = await downloads.getByRole("link", { name: "CSV" }).getAttribute("href");
+        const xlsxHref = await downloads.getByRole("link", { name: "XLSX" }).getAttribute("href");
+        const htmlHref = await downloads.getByRole("link", { name: "HTML" }).getAttribute("href");
+        expect(csvHref).toBe("./exports/communication-matrix.csv");
+        expect(xlsxHref).toBe("./exports/communication-matrix.xlsx");
+        expect(htmlHref).toBe("./exports/communication-matrix.html");
+
+        const baseUrl = new URL(page.url());
+        const csvResp = await page.request.get(new URL(csvHref!, baseUrl).toString());
+        expect(csvResp.status()).toBe(200);
+        const csvBody = await csvResp.text();
+        expect(csvBody.startsWith("protocol,network,vlan,entity_id,")).toBe(true);
+        expect(csvBody).toContain("0x100");
+        expect(csvBody).toContain("sched-latch");
+        expect(csvBody).toContain("sock-ctrl-tcp");
+        expect(csvBody).toContain("REPROGRAMMING_BUDGET");
+        expect(csvBody.split("\n")[0].toLowerCase()).not.toContain("segment");
+
+        const xlsxResp = await page.request.get(new URL(xlsxHref!, baseUrl).toString());
+        expect(xlsxResp.status()).toBe(200);
+        const xlsxBuf = await xlsxResp.body();
+        expect(xlsxBuf.subarray(0, 4).toString("binary")).toBe("PK\x03\x04");
+
+        const htmlUrl = new URL(htmlHref!, baseUrl).toString();
+        const htmlResp = await page.request.get(htmlUrl);
+        expect(htmlResp.status()).toBe(200);
+        const htmlBody = await htmlResp.text();
+        expect(htmlBody.startsWith("<!DOCTYPE html>")).toBe(true);
+        expect(htmlBody.toLowerCase()).not.toContain("http://");
+        expect(htmlBody.toLowerCase()).not.toContain("https://");
+
+        // Opening the standalone exported HTML in a browser page makes zero external requests
+        const htmlPage = await browser.newPage();
+        try {
+          const monitor = attachPageRequestMonitor(htmlPage, baseUrl.origin);
+          await htmlPage.goto(htmlUrl, { waitUntil: "networkidle" });
+          expect(await htmlPage.locator("h1").textContent()).toContain("Communication Matrix");
+          expect(monitor.outboundRequests).toEqual([]);
+          expect(monitor.pageErrors).toEqual([]);
+        } finally {
+          await htmlPage.close();
+        }
+
+        expect(outboundRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+      },
+    );
+  });
+
+  it.skipIf(!example3)("exposes bundled CSV, XLSX, and HTML matrix downloads for ee-arch-example3 with zero external requests", async () => {
+    await withServedPagesSite(
+      {
+        browser,
+        cliBin,
+        sourceProjectDir: example3!,
+        tmpPrefix: "arction-pages-ex3-matrix-",
+        layoutYaml: "view: communication\nnodes: {}\n",
+      },
+      async ({ page, outboundRequests, pageErrors }) => {
+        await page.getByRole("tab", { name: "Communication Matrix" }).click();
+        const downloads = page.getByTestId("matrix-export-downloads");
+        await downloads.waitFor();
+
+        const baseUrl = new URL(page.url());
+        for (const [label, expectedHref] of [
+          ["CSV", "./exports/communication-matrix.csv"],
+          ["XLSX", "./exports/communication-matrix.xlsx"],
+          ["HTML", "./exports/communication-matrix.html"],
+        ]) {
+          const link = downloads.getByRole("link", { name: label });
+          expect(await link.getAttribute("href")).toBe(expectedHref);
+          const resp = await page.request.get(new URL(expectedHref, baseUrl).toString());
+          expect(resp.status()).toBe(200);
+          expect((await resp.body()).length).toBeGreaterThan(200);
+        }
+
+        expect(outboundRequests).toEqual([]);
+        expect(pageErrors).toEqual([]);
+      },
+    );
+  });
+
   it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: example3!,

@@ -1,11 +1,13 @@
 use arction_core::{
     apply_pack, assemble_pages_site, check_project, check_schemas_in_dir, diff_revisions,
-    export_schemas_to_dir, init_project, render_diff_markdown, suggest_pack, sync_codeowners,
-    write_pages_bundle, BandwidthUtilization, CheckReport, CheckStatus, CompanionFilesConfig,
-    ComputeDimensionUtilization, InitProjectRequest, InitTemplate, PackOptions,
+    export_communication_matrix, export_schemas_to_dir, init_project, render_diff_markdown,
+    suggest_pack, sync_codeowners, write_matrix_export, write_pages_bundle, BandwidthUtilization,
+    CheckReport, CheckStatus, CompanionFilesConfig, ComputeDimensionUtilization,
+    InitProjectRequest, InitTemplate, MatrixExportFormat, MatrixExportOptions, PackOptions,
     PowerModeUtilization, SchemaCheckOutcome, SchemaMismatch, Severity, SyncCodeownersOutcome,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -147,6 +149,24 @@ enum Commands {
         #[arg(long)]
         target_file: Option<String>,
     },
+    /// Export the derived Communication Matrix to CSV, multi-sheet XLSX, or self-contained HTML
+    ExportMatrix {
+        /// Path to the Architecture Project root directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Export format
+        #[arg(long, value_enum)]
+        format: MatrixFormatArg,
+
+        /// Output file path (writes to stdout when omitted)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+
+        /// Optional Network ID filter
+        #[arg(long)]
+        network: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -180,6 +200,23 @@ enum DiffOutputFormat {
 enum PackOutputFormat {
     Yaml,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MatrixFormatArg {
+    Csv,
+    Xlsx,
+    Html,
+}
+
+impl From<MatrixFormatArg> for MatrixExportFormat {
+    fn from(value: MatrixFormatArg) -> Self {
+        match value {
+            MatrixFormatArg::Csv => Self::Csv,
+            MatrixFormatArg::Xlsx => Self::Xlsx,
+            MatrixFormatArg::Html => Self::Html,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -236,6 +273,47 @@ fn main() -> ExitCode {
             interfaces,
             target_file,
         } => run_pack(&path, suggest, apply, format, interfaces, target_file),
+        Commands::ExportMatrix {
+            path,
+            format,
+            out,
+            network,
+        } => run_export_matrix(&path, format.into(), out.as_deref(), network),
+    }
+}
+
+fn run_export_matrix(
+    path: &Path,
+    format: MatrixExportFormat,
+    out: Option<&Path>,
+    network: Option<String>,
+) -> ExitCode {
+    let options = MatrixExportOptions { network };
+    match out {
+        Some(target) => match write_matrix_export(path, format, target, &options) {
+            Ok((written_path, _)) => {
+                println!("{}", written_path.display());
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                ExitCode::from(1)
+            }
+        },
+        None => match export_communication_matrix(path, format, &options) {
+            Ok(bytes) => {
+                let mut stdout = io::stdout().lock();
+                if let Err(err) = stdout.write_all(&bytes) {
+                    eprintln!("ERROR: failed to write matrix export to stdout: {err}");
+                    return ExitCode::from(1);
+                }
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                ExitCode::from(1)
+            }
+        },
     }
 }
 

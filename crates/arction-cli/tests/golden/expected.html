@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matrix Golden Fixture — Communication Matrix</title>
+<style>
+:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-alt: #162033;
+  --border: #334155;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 24px 28px 48px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.45;
+  font-size: 13px;
+}
+h1 { margin: 0 0 6px; font-size: 22px; }
+h2 { margin: 28px 0 10px; font-size: 17px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+h3 { margin: 18px 0 8px; font-size: 14px; color: var(--text); }
+.meta { color: var(--muted); margin-bottom: 16px; }
+.nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 20px; }
+.nav a {
+  color: var(--accent);
+  text-decoration: none;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-weight: 500;
+}
+.nav a:hover { border-color: var(--accent); }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 20px; }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.card .value { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; white-space: nowrap; }
+th { background: var(--surface); color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; position: sticky; top: 0; }
+tbody tr:nth-child(even) { background: var(--surface-alt); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); }
+.pill-ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+.pill-warning { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+.pill-error { color: var(--err); border-color: rgba(248, 113, 113, 0.45); }
+.empty { color: var(--muted); font-style: italic; margin: 6px 0 14px; }
+@media print {
+  body { background: #ffffff; color: #0f172a; padding: 12px; }
+  .nav { display: none; }
+  th { background: #f1f5f9; color: #0f172a; }
+  tbody tr:nth-child(even) { background: #f8fafc; }
+  .card { background: #ffffff; border-color: #cbd5e1; }
+  th, td, .table-wrap, h2 { border-color: #cbd5e1; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>Matrix Golden Fixture — Communication Matrix</h1>
+<p class="meta">Project ID: <span class="mono">matrix-golden</span> · Schema v2 · Derived export-only deliverable</p>
+<div class="summary">
+<div class="card"><div class="label">CAN / CAN-FD Rows</div><div class="value">1</div></div>
+<div class="card"><div class="label">LIN Frame Rows</div><div class="value">1</div></div>
+<div class="card"><div class="label">LIN Schedule Slots</div><div class="value">1</div></div>
+<div class="card"><div class="label">SocketConnections</div><div class="value">2</div></div>
+<div class="card"><div class="label">SOME/IP Rows</div><div class="value">2</div></div>
+<div class="card"><div class="label">DDS Rows</div><div class="value">1</div></div>
+<div class="card"><div class="label">Diagnostic Nodes</div><div class="value">4</div></div>
+<div class="card"><div class="label">Reprogramming Targets</div><div class="value">3</div></div>
+</div>
+<nav class="nav" aria-label="Protocol sections"><a href="#can">CAN / CAN-FD</a><a href="#lin">LIN</a><a href="#sockets">Ethernet UDP / TCP</a><a href="#someip">SOME/IP</a><a href="#dds">DDS</a><a href="#diagnostics">Diagnostics</a></nav>
+</header>
+<section id="can">
+<h2>CAN / CAN-FD</h2>
+<div class="table-wrap"><table><thead><tr><th>Network</th><th>CAN ID</th><th>ID Format</th><th>Bus Type</th><th>BRS</th><th>DLC</th><th>Length (B)</th><th>Send Type</th><th>Cycle (ms)</th><th>Frame ID</th><th>Frame Name</th><th>Transmitter</th><th>Bus Receivers</th><th>PDU</th><th>Signal / DataElement</th><th>Element / Interface ID</th><th>Data Type</th><th>Start Bit</th><th>Length (bits)</th><th>Byte Order</th><th>Factor</th><th>Offset</th><th>Min</th><th>Max</th><th>Unit</th><th>Consumers</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">net-canfd</td><td class="mono">0x100</td><td>standard</td><td>CAN-FD</td><td>yes</td><td class="mono">8</td><td class="mono">8</td><td>cyclic</td><td class="mono">20</td><td class="mono">frame-radar</td><td>Radar Frame</td><td class="mono">node-radar</td><td class="mono">node-ccu</td><td>pdu-radar (Radar Targets PDU)</td><td>Target Distance</td><td class="mono">de-radar-dist</td><td>uint</td><td class="mono">0</td><td class="mono">16</td><td>little_endian</td><td class="mono">0.05</td><td class="mono">0</td><td class="mono">0</td><td class="mono">250</td><td>m</td><td>fn-ccu (node-ccu)</td><td class="mono">team-platform</td></tr>
+</tbody></table></div>
+</section>
+<section id="lin">
+<h2>LIN</h2>
+<div class="table-wrap"><table><thead><tr><th>Network</th><th>LIN ID</th><th>Length (B)</th><th>Frame ID</th><th>Frame Name</th><th>Publisher</th><th>Bus Receivers</th><th>PDU</th><th>Signal / DataElement</th><th>Element / Interface ID</th><th>Data Type</th><th>Start Bit</th><th>Length (bits)</th><th>Byte Order</th><th>Factor</th><th>Offset</th><th>Min</th><th>Max</th><th>Unit</th><th>Consumers</th><th>ScheduleTables</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">net-lin</td><td class="mono">16</td><td class="mono">2</td><td class="mono">frame-latch</td><td>Latch Frame</td><td class="mono">node-zcu</td><td class="mono">node-latch</td><td>pdu-latch (Latch Command PDU)</td><td>Latch Position</td><td class="mono">de-latch-pos</td><td>uint</td><td class="mono">0</td><td class="mono">8</td><td>little_endian</td><td>—</td><td>—</td><td class="mono">0</td><td class="mono">1</td><td>—</td><td>fn-latch (node-latch)</td><td>sched-latch (20 ms)</td><td class="mono">team-body</td></tr>
+</tbody></table></div>
+<h3>LIN ScheduleTables</h3>
+<div class="table-wrap"><table><thead><tr><th>Network</th><th>ScheduleTable ID</th><th>ScheduleTable Name</th><th>Cycle (ms)</th><th>Slot</th><th>Frame ID</th><th>LIN ID</th><th>Delay (ms)</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">net-lin</td><td class="mono">sched-latch</td><td>Latch Schedule</td><td class="mono">20</td><td class="mono">1</td><td class="mono">frame-latch</td><td class="mono">16</td><td class="mono">20</td><td class="mono">team-body</td></tr>
+</tbody></table></div>
+</section>
+<section id="sockets">
+<h2>Ethernet UDP / TCP (SocketConnections)</h2>
+<div class="table-wrap"><table><thead><tr><th>Socket ID</th><th>Socket Name</th><th>Protocol</th><th>Network</th><th>VLAN</th><th>Priority (PCP)</th><th>Provider</th><th>Consumers</th><th>TCP Role</th><th>TCP Connection</th><th>PDU</th><th>PDU Length</th><th>Signal / DataElement</th><th>Element / Interface ID</th><th>Start Bit</th><th>Length (bits)</th><th>Byte Order</th><th>Bandwidth (Mbps)</th><th>End-to-End Consumers</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">sock-cam-udp</td><td>Camera Stream UDP</td><td class="mono">UDP</td><td class="mono">net-eth</td><td>VLAN 10 (ADAS) [10.10.0.0/24]</td><td class="mono">6</td><td class="mono">node-radar (10.10.0.30:dynamic)</td><td class="mono">node-ccu (10.10.0.10:5000)</td><td>—</td><td>—</td><td>pdu-cam (Camera Video PDU)</td><td>variable (max 65536 B)</td><td>Camera Stream</td><td class="mono">if-cam-udp</td><td class="mono">0</td><td>—</td><td>big_endian</td><td class="mono">100 / 150 Mbps</td><td>fn-ccu (node-ccu)</td><td class="mono">team-platform</td></tr>
+<tr><td class="mono">sock-ctrl-tcp</td><td>Control Command TCP</td><td class="mono">TCP</td><td class="mono">net-eth</td><td>VLAN 10 (ADAS) [10.10.0.0/24]</td><td>—</td><td class="mono">node-ccu (10.10.0.10:30500)</td><td class="mono">node-zcu (10.10.0.20:dynamic)</td><td>server</td><td>persistent</td><td>pdu-ctrl (Control Command PDU)</td><td>fixed: 4 B</td><td>Control Mode</td><td class="mono">de-ctrl-mode</td><td class="mono">0</td><td class="mono">8</td><td>little_endian</td><td>—</td><td>fn-zcu (node-zcu)</td><td class="mono">team-platform</td></tr>
+</tbody></table></div>
+</section>
+<section id="someip">
+<h2>SOME/IP</h2>
+<div class="table-wrap"><table><thead><tr><th>ServiceBinding ID</th><th>Service Name</th><th>Interface ID</th><th>Service ID</th><th>Instance ID</th><th>Version</th><th>Transport</th><th>Network</th><th>VLAN</th><th>Priority (PCP)</th><th>Provider</th><th>Consumers</th><th>SD Config</th><th>Member Kind</th><th>Member ID</th><th>Member Name</th><th>Member Detail</th><th>Member Bandwidth</th><th>Eventgroups</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">sb-display-someip</td><td>Display Video SOME/IP</td><td class="mono">if-display-someip</td><td class="mono">0x1001</td><td class="mono">0x0001</td><td class="mono">v1.0</td><td>UDP</td><td class="mono">net-eth</td><td>VLAN 20 (Cockpit) [10.20.0.0/24]</td><td>—</td><td class="mono">node-ccu (10.20.0.10:30510 UDP)</td><td class="mono">node-hmi (10.20.0.40:dynamic UDP, v1)</td><td>224.244.224.245:30490, TTL 3s</td><td>method</td><td class="mono">0x0001</td><td>SetLayout</td><td>request_response</td><td class="mono">1 / 2 Mbps</td><td>—</td><td class="mono">team-platform</td></tr>
+<tr><td class="mono">sb-display-someip</td><td>Display Video SOME/IP</td><td class="mono">if-display-someip</td><td class="mono">0x1001</td><td class="mono">0x0001</td><td class="mono">v1.0</td><td>UDP</td><td class="mono">net-eth</td><td>VLAN 20 (Cockpit) [10.20.0.0/24]</td><td>—</td><td class="mono">node-ccu (10.20.0.10:30510 UDP)</td><td class="mono">node-hmi (10.20.0.40:dynamic UDP, v1)</td><td>224.244.224.245:30490, TTL 3s</td><td>event</td><td class="mono">0x8001</td><td>VideoFrame</td><td>event</td><td class="mono">9 / 18 Mbps</td><td>0x0001 VideoEvents (239.20.0.1:30511)</td><td class="mono">team-platform</td></tr>
+</tbody></table></div>
+</section>
+<section id="dds">
+<h2>DDS</h2>
+<div class="table-wrap"><table><thead><tr><th>ServiceBinding ID</th><th>Service Name</th><th>Interface ID</th><th>DDS Domain ID</th><th>Topic Name</th><th>Type Name</th><th>Network</th><th>VLAN</th><th>Priority (PCP)</th><th>Provider</th><th>Consumers</th><th>Writer QoS</th><th>Reader QoS</th><th>Topic Bandwidth</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">sb-body-dds</td><td>Body State DDS</td><td class="mono">if-body-dds</td><td class="mono">0</td><td class="mono">Vehicle/BodyState</td><td class="mono">BodyStateMsg</td><td class="mono">net-eth</td><td>VLAN 10 (ADAS) [10.10.0.0/24]</td><td>—</td><td class="mono">node-zcu (10.10.0.20:7400 UDP)</td><td class="mono">node-ccu (10.10.0.10:dynamic UDP)</td><td>reliable / transient_local / keep_last(10) / deadline 50ms</td><td>node-ccu: reliable / transient_local / keep_last(5) / deadline 100ms</td><td class="mono">2 / 4 Mbps</td><td class="mono">team-body</td></tr>
+</tbody></table></div>
+</section>
+<section id="diagnostics">
+<h2>Diagnostics</h2>
+<h3>Diagnostic Nodes &amp; Resolved Paths</h3>
+<div class="table-wrap"><table><thead><tr><th>Node ID</th><th>Node Name</th><th>Diagnostic Role</th><th>DoIP Logical Address</th><th>DoIP Routing Activation</th><th>CAN-TP Physical Req</th><th>CAN-TP Functional Req</th><th>CAN-TP Response</th><th>UDS Services</th><th>UDS Sessions</th><th>UDS Security Levels</th><th>Resolved Tester -&gt; Target Paths</th><th>Translation Nodes</th><th>Owner</th></tr></thead><tbody>
+<tr><td class="mono">node-ccu</td><td>Central Compute Unit</td><td>gateway</td><td class="mono">0x0100</td><td>default</td><td>—</td><td>—</td><td>—</td><td class="mono">0x10, 0x22, 0x34, 0x36, 0x37</td><td>default, extended, programming</td><td>level_1, programming</td><td>node-tester -&gt; node-ccu [inferred]</td><td>—</td><td class="mono">team-platform</td></tr>
+<tr><td class="mono">node-radar</td><td>Front Radar</td><td>node</td><td>—</td><td>—</td><td class="mono">0x710</td><td class="mono">0x7DF</td><td class="mono">0x718</td><td class="mono">0x10, 0x22</td><td>default, extended</td><td>—</td><td>node-tester -&gt; node-ccu -&gt; node-radar [explicit: droute-radar]</td><td class="mono">node-ccu</td><td class="mono">team-adas</td></tr>
+<tr><td class="mono">node-tester</td><td>OBD-II DoIP Tester</td><td>tester</td><td class="mono">0x0E00</td><td>default</td><td>—</td><td>—</td><td>—</td><td class="mono">0x10, 0x22, 0x34, 0x36, 0x37</td><td>default, programming</td><td>programming</td><td>Initiator (3 targets)</td><td>—</td><td class="mono">team-platform</td></tr>
+<tr><td class="mono">node-zcu</td><td>Zone Controller</td><td>edge</td><td class="mono">0x0200</td><td>default</td><td>—</td><td>—</td><td>—</td><td class="mono">0x10, 0x22</td><td>default</td><td>—</td><td>node-tester -&gt; node-zcu [inferred]</td><td>—</td><td class="mono">team-body</td></tr>
+</tbody></table></div>
+<h3>Derived UDS CAN-TP Rows</h3>
+<div class="table-wrap"><table><thead><tr><th>CAN ID</th><th>Kind</th><th>Network</th><th>Target Node ID</th><th>Target Node Name</th></tr></thead><tbody>
+<tr><td class="mono">0x710</td><td>Physical Request</td><td class="mono">net-canfd</td><td class="mono">node-radar</td><td>Front Radar</td></tr>
+<tr><td class="mono">0x718</td><td>Response</td><td class="mono">net-canfd</td><td class="mono">node-radar</td><td>Front Radar</td></tr>
+<tr><td class="mono">0x7DF</td><td>Functional Request</td><td class="mono">net-canfd</td><td class="mono">node-radar</td><td>Front Radar</td></tr>
+</tbody></table></div>
+<h3>Reprogramming Budget Summary</h3>
+<p class="meta">Efficiency: 0.50 · Warning threshold: &gt; 80.0% · Error threshold: &gt; 100.0%</p>
+<div class="table-wrap"><table><thead><tr><th>Node ID</th><th>Node Name</th><th>Tester ID</th><th>Route ID</th><th>Image (MB)</th><th>Max Time (min)</th><th>Efficiency</th><th>Bottleneck</th><th>Bottleneck Capacity (Mbps)</th><th>Estimated Time (min)</th><th>Margin (min)</th><th>Utilization (%)</th><th>Status</th></tr></thead><tbody>
+<tr><td class="mono">node-ccu</td><td>Central Compute Unit</td><td class="mono">node-tester</td><td>—</td><td class="mono">120</td><td class="mono">10</td><td class="mono">0.50</td><td>Link link-tester-eth</td><td class="mono">100</td><td class="mono">0.32</td><td class="mono">9.68</td><td class="mono">3.2</td><td><span class="pill pill-ok">ok</span></td></tr>
+<tr><td class="mono">node-radar</td><td>Front Radar</td><td class="mono">node-tester</td><td class="mono">droute-radar</td><td class="mono">4</td><td class="mono">5</td><td class="mono">0.50</td><td>Network net-canfd</td><td class="mono">5</td><td class="mono">0.21</td><td class="mono">4.79</td><td class="mono">4.3</td><td><span class="pill pill-ok">ok</span></td></tr>
+<tr><td class="mono">node-zcu</td><td>Zone Controller</td><td class="mono">node-tester</td><td>—</td><td class="mono">32</td><td class="mono">5</td><td class="mono">0.50</td><td>Link link-tester-eth</td><td class="mono">100</td><td class="mono">0.09</td><td class="mono">4.91</td><td class="mono">1.7</td><td><span class="pill pill-ok">ok</span></td></tr>
+</tbody></table></div>
+</section>
+</body>
+</html>

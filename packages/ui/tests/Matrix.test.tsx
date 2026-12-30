@@ -782,6 +782,37 @@ it("renders the Diagnostics tab with DoIP, CAN-TP derived rows, UDS summary, res
   expect(screen.getByTestId("readonly-yaml-pane").textContent).toContain("- id: droute-radar");
 });
 
+it("renders read-only static CSV, XLSX, and HTML download links in readonly mode when matrix_exports are bundled, and hides them in desktop mode", () => {
+  const bundle = vehicle();
+  bundle.matrix_exports = {
+    csv: "exports/communication-matrix.csv",
+    xlsx: "exports/communication-matrix.xlsx",
+    html: "exports/communication-matrix.html",
+  };
+
+  const { unmount } = render(
+    <ArctionShell mode="readonly" model={bundle} initialView="matrix" />,
+  );
+
+  const downloads = screen.getByTestId("matrix-export-downloads");
+  const csvLink = within(downloads).getByRole("link", { name: "CSV" });
+  const xlsxLink = within(downloads).getByRole("link", { name: "XLSX" });
+  const htmlLink = within(downloads).getByRole("link", { name: "HTML" });
+
+  expect(csvLink.getAttribute("href")).toBe("./exports/communication-matrix.csv");
+  expect(csvLink.getAttribute("download")).toBe("communication-matrix.csv");
+  expect(xlsxLink.getAttribute("href")).toBe("./exports/communication-matrix.xlsx");
+  expect(xlsxLink.getAttribute("download")).toBe("communication-matrix.xlsx");
+  expect(htmlLink.getAttribute("href")).toBe("./exports/communication-matrix.html");
+  expect(htmlLink.getAttribute("download")).toBe("communication-matrix.html");
+  expect(screen.queryByRole("button", { name: /save|edit|delete|add|create/i })).toBeNull();
+
+  unmount();
+
+  render(<ArctionShell mode="desktop" model={bundle} initialView="matrix" />);
+  expect(screen.queryByTestId("matrix-export-downloads")).toBeNull();
+});
+
 it("clears incompatible Network filter on diagnostic selection, surfaces route override owners/broken routes, and scopes status pills accurately", () => {
   const bundle = vehicle();
   const m = bundle.model;

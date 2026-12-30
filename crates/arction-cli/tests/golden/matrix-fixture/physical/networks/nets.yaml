@@ -1,0 +1,76 @@
+networks:
+  - id: net-canfd
+    name: Front CAN-FD
+    technology: can_fd
+    max_bandwidth_mbps: 5.0
+    domain: domain-platform
+  - id: net-lin
+    name: Latch LIN Bus
+    technology: lin
+    max_bandwidth_mbps: 0.0192
+    domain: domain-body
+  - id: net-eth
+    name: Ethernet Backbone
+    technology: ethernet
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+    ethernet:
+      vlans:
+        - {id: 10, name: ADAS, subnet: 10.10.0.0/24}
+        - {id: 20, name: Cockpit, subnet: 10.20.0.0/24}
+links:
+  - id: link-radar-can
+    name: Radar CAN
+    from_node: node-radar
+    network: net-canfd
+    domain: domain-platform
+  - id: link-ccu-can
+    name: CCU CAN
+    from_node: node-ccu
+    network: net-canfd
+    domain: domain-platform
+  - id: link-zcu-lin
+    name: ZCU LIN
+    from_node: node-zcu
+    network: net-lin
+    domain: domain-body
+  - id: link-latch-lin
+    name: Latch LIN
+    from_node: node-latch
+    network: net-lin
+    domain: domain-body
+  - id: link-tester-eth
+    name: Tester Eth
+    from_node: node-tester
+    from_port: eth0
+    network: net-eth
+    max_bandwidth_mbps: 100.0
+    domain: domain-platform
+  - id: link-ccu-eth
+    name: CCU Eth
+    from_node: node-ccu
+    from_port: eth0
+    network: net-eth
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-zcu-eth
+    name: ZCU Eth
+    from_node: node-zcu
+    from_port: eth0
+    network: net-eth
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-radar-eth
+    name: Radar Eth
+    from_node: node-radar
+    from_port: eth0
+    network: net-eth
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform
+  - id: link-hmi-eth
+    name: HMI Eth
+    from_node: node-hmi
+    from_port: eth0
+    network: net-eth
+    max_bandwidth_mbps: 1000.0
+    domain: domain-platform

@@ -390,7 +390,7 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
     );
   });
 
-  it.skipIf(!example3)("shows the TSN camera protection segment between the two ZCUs in Example 3", async () => {
+  it.skipIf(!example3)("shows the TSN camera protection segment from the front ZCU switch to the Ethernet switch in Example 3", async () => {
     await withServedPagesSite({
       browser, cliBin, sourceProjectDir: example3!,
       tmpPrefix: "arction-tsn-zcu-", layoutYaml: "view: communication\nnodes: {}\n",
@@ -398,14 +398,14 @@ describe("Pages Static Bundle & Read-Only Shell (Playwright E2E)", () => {
       expect(compiled.summary.errors).toBe(0);
       expect(compiled.model.nodes.some(n => n.id === "node-frer-switch")).toBe(false);
       await page.getByRole("button", {name: "TSN", exact: true}).click();
-      expect(await page.getByTestId("rf-node-node-zcu-front").textContent()).toContain("Replicate");
-      expect(await page.getByTestId("rf-node-node-zcu-rear").textContent()).toContain("Eliminate");
+      expect(await page.getByTestId("rf-node-node-zcu-front-switch").textContent()).toContain("Replicate");
+      expect(await page.getByTestId("rf-node-node-eth-switch").textContent()).toContain("Eliminate");
       const legend = page.getByTestId("tsn-legend");
-      expect(await legend.textContent()).toContain("node-zcu-front → node-zcu-rear");
+      expect(await legend.textContent()).toContain("node-zcu-front-switch → node-eth-switch");
       const line = (id: string) => page.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`)
         .evaluate(el => ({ style: getComputedStyle(el).strokeDasharray, path: el.getAttribute("d") }));
-      const a = await line("link-zcu-cb-a");
-      const b = await line("link-zcu-cb-b");
+      const a = await line("link-zcu-front-backbone");
+      const b = await line("link-zcu-ring");
       expect(a.style).not.toBe(b.style);
       expect(a.path).not.toBe(b.path);
       expect(pageErrors).toEqual([]);
